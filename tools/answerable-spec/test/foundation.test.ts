@@ -19,8 +19,11 @@ async function faults(part: typeof rules, path?: string, before = "", after = ""
     expect(text).toContain(before);
     changes[path] = text.replace(before, after);
   }
-  const { findings } = await inspect([part], openContext(undefined, changes));
-  return findings.map(({ where, what }) => `${where} ${what}`);
+  const { findings, drift } = await inspect([part], openContext(undefined, changes));
+  return [
+    ...findings.map(({ where, what }) => `${where} ${what}`),
+    ...[...drift.keys()].map((file) => `${file} is out of date`),
+  ];
 }
 
 describe("the tables of the overview and of Answerable Core", () => {
@@ -48,14 +51,14 @@ describe("the tables of the overview and of Answerable Core", () => {
       'skos:notation "receipt"',
       'skos:notation "receipts"',
     ],
-  ])("a change of %s is a finding", async (_, path, before, after) => {
+  ])("a change of %s is noticed", async (_, path, before, after) => {
     expect((await faults(foundation, path, before, after)).length).toBeGreaterThan(0);
   });
 
-  it("rows in another order are a finding", async () => {
+  it("rows of a written table in another order are out of date", async () => {
     const third = "| Inbound 3. Mandate | Identity, delegated authority, trust framework |\n";
     expect(await faults(foundation, OVERVIEW, second + third, third + second)).toEqual([
-      `${OVERVIEW}, table of checks and layers has its rows in another order than the RDF`,
+      `${OVERVIEW} is out of date`,
     ]);
   });
 });

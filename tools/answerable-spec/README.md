@@ -78,12 +78,12 @@ code none of its clauses prints. It lists the codes that stand only in the text.
   `ans:excludesVersion` name published versions, so that a tool can decide them against what a
   configuration selects. When neither decides, the answer is unknown, and never yes.
 
-## The overview tables
+## The tables of documents 00, 01 and 06
 
 [`formal/overview/checks-and-layers.ttl`](../../docs/specs/agent/formal/overview/checks-and-layers.ttl)
-says which layers each check draws on. The part [`foundation`](src/parts/foundation.ts) compares that
-with the table of checks in document 00, and the layers and kinds of message of document 01
-with the published vocabularies. It writes nothing.
+says which layers each check draws on. The part [`foundation`](src/parts/foundation.ts) writes the
+table of checks in document 00 from it. It compares the layers and kinds of message of document 01
+with the published vocabularies.
 
 ## The profile tables
 

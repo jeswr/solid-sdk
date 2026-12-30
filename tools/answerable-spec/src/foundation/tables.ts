@@ -7,8 +7,11 @@ export interface Table {
   file: string;
   header: string;
   rows: string[];
-  /** True when the graph gives the order of the rows too. */
-  ordered: boolean;
+  /**
+   * The id of its block, when the graph gives the whole table in its order and letter for letter.
+   * Then it is written into the document. A table without one is only compared with it.
+   */
+  block?: string;
 }
 
 /**
@@ -56,7 +59,7 @@ export function foundationTables(data: Store): Table[] {
       file: `${SPECS}/00-overview.md`,
       header: "| Check | Layers it mainly draws on |",
       rows: checkRows,
-      ordered: true,
+      block: "checks-and-layers",
     },
     {
       name: "layers",
@@ -65,7 +68,6 @@ export function foundationTables(data: Store): Table[] {
       rows: members("layers").map((layer) =>
         row([label(layer), code(layer), one(layer, `${SKOS}definition`)]),
       ),
-      ordered: false,
     },
     {
       name: "kinds of message",
@@ -75,10 +77,13 @@ export function foundationTables(data: Store): Table[] {
       rows: members("message-kinds").map((kind) =>
         row([code(kind), one(kind, `${SKOS}definition`).replace(/\.$/, "")]),
       ),
-      ordered: false,
     },
   ];
 }
+
+/** A whole table, as its document prints it. */
+export const printTable = ({ header, rows }: Table) =>
+  [header, header.replace(/[^|]+/g, "---"), ...rows].join("\n");
 
 /** The rows below a header, or none when the document has no such table. */
 export function printedRows(markdown: string, header: string): string[] {
