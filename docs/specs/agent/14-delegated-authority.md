@@ -30,6 +30,9 @@ Revised 30 December 2026: AU-3 ties a mandate that a principal signs to the agen
 not to its key. Under version 0.2 of `mandate-signed` and of `mandate-credential`, a mandate
 outlives an ordinary change of the agent's key. Version 0.1 of each is not affected (CORE-L-15).
 
+Revised 30 December 2026: `mandate-signed` 0.2 says that a request sent again with a stronger
+approval also carries the challenge binding of CORE-M-15.
+
 **Question: may this agent do this for this person?**
 
 ## What this layer decides
@@ -107,8 +110,8 @@ step-up authorization.
 *Versions.* The form of a status answer, and the rule for a mandate that names no place to
 check status, added on 15 December 2026, the status key, added on 28 December 2026, the
 rule that every date and time states its time zone, added on 29 December 2026, and the
-binding to the agent's identifier, added on 30 December 2026, are version 0.2
-of `mandate-signed`. Version 0.1 is the text its registry entry pins (`ans:definedAt`), and it
+binding to the agent's identifier and the challenge binding in a repeated request, both added on
+30 December 2026, are version 0.2 of `mandate-signed`. Version 0.1 is the text its registry entry pins (`ans:definedAt`), and it
 is unchanged (CORE-L-15): a configuration that selects version 0.1 is not bound by them.
 Version 0.2 has no description in the registry on 30 December 2026, so it cannot yet be
 selected.
@@ -204,15 +207,15 @@ The three levels stay a list in this profile. They are not published as a concep
 their order is one of strength, not of broader and narrower meaning, and `attested` is not
 a kind of `user-verified`.
 
-**Asking for more.** A receiver sets the level it needs for each kind of action. When the
-level presented is too low, the mandate verdict is `ask-more` with reason
-`assurance-insufficient`, and the receiver sends a `challenge` naming the level and the
-methods it accepts. When the receiver asks for stronger approval of the mandate itself
-(CORE-IN-8), the outbound gate asks the principal to approve the same mandate at that
-level. The gate builds the request. The new approval statement is attached and the request
-is sent again with the same content and a new message identifier. When the receiver asks
-for stronger approval of the action, the gate asks the approver the mandate authorizes for
-that action (CORE-OUT-7, CORE-OUT-8).
+**Asking for more.** A receiver sets the level it needs for each kind of action. When the level
+presented is too low, the mandate verdict is `ask-more` with reason `assurance-insufficient`,
+and the receiver sends a `challenge` naming the level and the methods it accepts. When the
+receiver asks for stronger approval of the mandate itself (CORE-IN-8), the outbound gate asks
+the principal to approve the same mandate at that level. The gate builds the request. The agent
+attaches the new approval statement and sends the request with a new identifier and the same
+content apart from the CORE-M-15 challenge binding. When the receiver asks for stronger approval
+of the action, the gate asks the approver the mandate authorizes for that action (CORE-OUT-7,
+CORE-OUT-8).
 
 The receiver checks the identity provider through its trust framework profile, like any other
 source: is this provider accepted for attesting approvals at this level.

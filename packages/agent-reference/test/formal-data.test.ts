@@ -40,7 +40,7 @@ describe("Answerable formal graphs", () => {
   });
 
   it("matches both numbered inventories, evidence maps, sections and verbatim bullet bodies", () => {
-    expect(clauses).toHaveLength(121);
+    expect(clauses).toHaveLength(125);
     expect(
       model.clauses.map(({ id, text, document, section }) => ({ id, text, document, section })),
     ).toEqual(clauses);

@@ -55,8 +55,8 @@ when.
 - **CM-3. The terms digest.** How the exact terms are identified, so that both sides can be
   shown to have agreed to the same thing (CORE-M-7).
 - **CM-4. The acceptance.** How acceptance refers to the offer, who can accept, and what
-  authority the acceptance carries with it. Acceptance of terms that differ from the offer
-  in any way is a new offer.
+  authority the acceptance carries with it. A party that wants different terms MUST send a new
+  offer.
 - **CM-5. Approval.** Which commitments need approval and which need the principal's own
   approval. How approval is bound to the terms digest (CORE-OUT-7). The mandate identifies
   the authorized approver.
@@ -109,11 +109,12 @@ messages, and each can show the agreement to a third party without the other's h
 offeror answers the `accept` with a `receipt` so that the acceptor knows it arrived.
 
 - The first offer of terms in a negotiation MUST have round 1 and no `counters`. A proposal to
-  change or end an agreement starts a new negotiation. A counter-offer MUST name the other
-  party's current offer in `counters`, and its round is one greater than the round of that
-  offer. An offer with another link or round is refused with `protocol-violation`. A proposal
-  of a configuration does not count as a round. A counter-offer need not be about the same
-  operation, unless the domain profile says so.
+  change or end an agreement starts a new negotiation unless it counters an offer in that
+  negotiation. A counter-offer MUST name the other party's current offer in the same negotiation
+  in `counters` and use its round plus one. An admitted counter-offer supersedes the offer it
+  names. Refuse a wrong link or round with `protocol-violation` and a valid round above the
+  applicable limit with `round-limit`. A counter-offer need not be about the same operation,
+  unless the domain profile says so.
 - An `accept` whose digest does not match the offer is refused with `terms-digest-mismatch`.
 - An `accept` after the offer's time is refused with `expired`.
 - An `accept` has one final answer. The offeror answers every verified `accept` of its own offer,
@@ -126,14 +127,16 @@ offeror answers the `accept` with a `receipt` so that the acceptor knows it arri
 - The first final answer settles the offer. The offeror records its decision before it sends the
   answer. It keeps that one answer with the offer for as long as its record holds the offer,
   gives it to every repeat of that `accept`, and never changes it. Where the answer is a
-  `refuse`, the exchange closes, unless it holds an agreement that is in effect or pending, and a
-  new agreement needs a new `propose`. Any other `accept` of
-  a settled offer is refused, with `protocol-violation` where an `accept` was admitted and with
-  `conversation-closed` where none was. That refusal touches neither the agreement nor its
-  exchange, and the offeror need not keep it, because the settled offer always gives the same
-  one. While one `accept` waits for a decision, another gets `indeterminate` with
-  `missing-context`. A question to the principal about an `accept` that is declined, or that ends
-  with no answer, ends in a `refuse`.
+  `refuse`, the exchange closes, unless it holds an agreement that is in effect or pending, and
+  a new agreement needs a new `propose`. Any other `accept` of a settled offer is refused, with
+  `protocol-violation` where an `accept` was admitted and with `conversation-closed` where none
+  was. That refusal touches neither the agreement nor its exchange. The offeror MAY regenerate
+  this reply from the settled offer and MUST record the refusal under CORE-R-1. While one
+  `accept` waits for a decision, a second gets a provisional `indeterminate` with
+  `missing-context` that names the second `accept` and changes no offer, agreement or
+  conversation. CORE-IN-2a still applies to conflicting reuse, but an identical repeat gets the
+  answer due at the time of the repeat. A question to the principal about an `accept` that is
+  declined, or that ends with no answer, ends in a `refuse`.
 - An answer that cannot go out yet waits and does not change. A stop by the principal, a blocked
   recipient and a limit on messages hold a final answer back as they hold back any other message.
   The offeror sends it when they no longer apply.
@@ -259,7 +262,8 @@ What the next version fixes:
   under `signed-offer-acceptance`. The terms digest (CM-3) is the digest of the terms
   that are the credential's subject, computed as under `signed-offer-acceptance`, and
   the `propose` and the `accept` both carry it. A credential whose subject, parties,
-  issuer or status entry differ from the offer in any way is a new offer (CM-4).
+  issuer or status entry differ from the offer in any way does not accept it. A party that
+  wants it so MUST send a new offer (CM-4).
 - **When both are bound.** From the moment the offeror admits the `accept` that carries
   the credential with both proofs verified (CM-6). That is the same event as under
   `signed-offer-acceptance`. Each side then holds the one credential with both proofs.

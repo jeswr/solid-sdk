@@ -75,16 +75,16 @@ g:answers-describe a ans:Guard ; rdfs:label "answers-describe" ;
 g:opening-round a ans:Guard ; rdfs:label "opening-round" ;
     rdfs:comment "An offer that answers no other has round 1 and counters nothing." ;
     rdfs:seeAlso awp:round, awp:counters ;
-    ans:engineOnly "The wire vocabulary says that rounds are one-based. No text says what starts a new sequence of rounds." .
+    ans:engineOnly "The wire vocabulary says that rounds are one-based. The published text does not say what starts a new sequence of rounds. Later configurations have the rule of the 30 December 2026 revision, in signed-offer-acceptance 0.2." .
 g:counters-open-offer a ans:Guard ; rdfs:label "counters-open-offer" ;
     rdfs:comment "The counter names the current open proposal of the opposite side." ;
     ans:statedBy c:CORE-M-7, c:CM-4 ;
     ans:statedIn "06-decision-semantics.md: 5.2 Inbound checks" ;
-    ans:engineOnly "The engine permits a counter only against the currently open proposal of the opposite side. The text states that changed terms are a new offer and that references must resolve." .
+    ans:engineOnly "The engine permits a counter only against the currently open proposal of the opposite side. The published text states that references must resolve. Later configurations have the rule of the 30 December 2026 revision, in signed-offer-acceptance 0.2." .
 g:next-round a ans:Guard ; rdfs:label "next-round" ;
     rdfs:comment "The round of a counter-offer is one more than that of the offer it counters." ;
     rdfs:seeAlso awp:round ;
-    ans:engineOnly "The wire vocabulary says rounds are one-based. It does not specify the increment along a counter chain or which event starts a new chain." .
+    ans:engineOnly "The wire vocabulary says rounds are one-based. It does not specify the increment along a counter chain or which event starts a new chain. Later configurations have the rule of the 30 December 2026 revision, in signed-offer-acceptance 0.2." .
 g:names-open-offer a ans:Guard ; rdfs:label "names-open-offer" ;
     rdfs:comment "The acceptance names the open offer." ;
     ans:statedBy c:CM-4 .
@@ -107,7 +107,7 @@ g:request-without-agreement a ans:Guard ; rdfs:label "request-without-agreement"
 g:challenge-open a ans:Guard ; rdfs:label "challenge-open" ;
     rdfs:comment "The needs deadline of the identified challenge has not passed." ;
     rdfs:seeAlso awp:ChallengeNeedsShape ;
-    ans:engineOnly "The shape states the needs expiry. No text says which reason a stale answer inside a fresh envelope gets." .
+    ans:engineOnly "The shape states the needs expiry. The published text does not say which reason a stale answer inside a fresh envelope gets. Later configurations have the rule of the 30 December 2026 revision, in CORE-M-15." .
 g:asks-to-replace-delivery a ans:Guard ; rdfs:label "asks-to-replace-delivery" ;
     rdfs:comment "The resolved target is the other side's delivery, identified by sender and message identifier. The challenge reopens its answered request under the applicable rule, or asks for a corrected delivery after an intact candidate failed admission and the request stayed open." ;
     ans:statedBy c:CORE-M-11, c:CORE-E-9 .
@@ -144,7 +144,7 @@ g:answers-challenge a ans:Guard ; rdfs:label "answers-challenge" ;
     rdfs:comment "The response names the peer's applicable challenge and echoes its nonce. Single use and fresh inbound evaluation are separate checks." ;
     rdfs:seeAlso awp:nonce, awp:InvokeBodyChallengeShape ;
     ans:statedBy c:CORE-IN-2a ;
-    ans:engineOnly "The exact equality of the retry's needs identifier and the stored challenge identifier is additional to the published nonce binding." .
+    ans:engineOnly "The exact equality of the retry's needs identifier and the stored challenge identifier is additional to the published nonce binding. Later configurations have the rule of the 30 December 2026 revision, in CORE-M-15." .
 g:same-request a ans:Guard ; rdfs:label "same-request" ;
     rdfs:comment "For the mandate-signed stronger-mandate-approval retry, compare the request content with the challenged request and require a new message identifier. Added approval material is allowed. Other challenges use their own applicable response requirements." ;
     ans:statedIn "14-delegated-authority.md: mandate-signed" .
@@ -219,27 +219,27 @@ t:describe-sent a ans:Transition ; rdfs:label "describe-sent" ;
     ans:from s:open ;
     ans:to s:discovering ;
     ans:statedIn "01-core.md: 4.2 Kinds of message" ;
-    ans:engineOnly "The engine restricts describe to its open phase. Core defines its purpose and requires the ability to describe." .
+    ans:engineOnly "The engine restricts describe to its open phase. Core defines its purpose and requires the ability to describe. Later configurations have the rule of the 30 December 2026 revision, in CORE-M-14." .
 t:describe-received a ans:Transition ; rdfs:label "describe-received" ;
     ans:onKind kind:describe ; ans:direction ans:Received ;
     ans:from s:open ;
     ans:to s:described ;
     ans:statedIn "01-core.md: 4.2 Kinds of message" ;
-    ans:engineOnly "The engine restricts describe to its open phase. Core defines its purpose and requires the ability to describe." .
+    ans:engineOnly "The engine restricts describe to its open phase. Core defines its purpose and requires the ability to describe. Later configurations have the rule of the 30 December 2026 revision, in CORE-M-14." .
 t:description-sent a ans:Transition ; rdfs:label "description-sent" ;
     ans:onKind kind:description ; ans:direction ans:Sent ;
     ans:from s:described ;
     ans:to s:described ;
     ans:guard g:answers-describe ;
     ans:statedIn "01-core.md: 4.2 Kinds of message" ;
-    ans:engineOnly "The engine imposes these exact discovery phases. Core specifies the request and answer relationship." .
+    ans:engineOnly "The engine imposes these exact discovery phases. Core specifies the request and answer relationship. Later configurations have the rule of the 30 December 2026 revision, in CORE-M-14." .
 t:description-received a ans:Transition ; rdfs:label "description-received" ;
     ans:onKind kind:description ; ans:direction ans:Received ;
     ans:from s:discovering ;
     ans:to s:described ;
     ans:guard g:answers-describe ;
     ans:statedIn "01-core.md: 4.2 Kinds of message" ;
-    ans:engineOnly "The engine imposes these exact discovery phases. Core specifies the request and answer relationship." .
+    ans:engineOnly "The engine imposes these exact discovery phases. Core specifies the request and answer relationship. Later configurations have the rule of the 30 December 2026 revision, in CORE-M-14." .
 t:propose-first a ans:Transition ; rdfs:label "propose-first" ;
     ans:onKind kind:propose ; ans:direction ans:Sent, ans:Received ;
     ans:from s:open, s:discovering, s:described, s:challenged ;
