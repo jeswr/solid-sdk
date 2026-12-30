@@ -595,8 +595,25 @@ export async function resolveWebIdKey(
   options: ResolveOneWebIdKeyOptions = {},
 ): Promise<ResolvedWebIdKey | undefined> {
   try {
-    const fetchImpl = options.fetch ?? (await guardedFetchDefault());
-    return await resolveWebIdKeyInternal(webId, keyId, options, fetchImpl);
+    const fetch = options.fetch ?? (await guardedFetchDefault());
+    return await readWebIdKey(webId, keyId, { ...options, fetch });
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * {@link resolveWebIdKey} for a caller that brings its own `fetch`, such as one that already
+ * holds the document. The rules are the same. It has no default fetch, so a browser bundle that
+ * uses only this function leaves the Node-only guarded fetch out.
+ */
+export async function readWebIdKey(
+  webId: string,
+  keyId: string,
+  options: ResolveOneWebIdKeyOptions & { readonly fetch: typeof globalThis.fetch },
+): Promise<ResolvedWebIdKey | undefined> {
+  try {
+    return await resolveWebIdKeyInternal(webId, keyId, options, options.fetch);
   } catch {
     return undefined;
   }

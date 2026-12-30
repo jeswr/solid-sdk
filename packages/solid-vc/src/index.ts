@@ -191,6 +191,7 @@ export {
   type ResolvedWebIdKey,
   type ResolveOneWebIdKeyOptions,
   type ResolveWebIdKeyOptions,
+  readWebIdKey,
   resolveWebIdKey,
   type WebIdKeyResolver,
 } from "./webid.js";
