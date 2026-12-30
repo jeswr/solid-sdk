@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { Store } from "n3";
 import { ANS, NS, SKOS, SPECS } from "../names.ts";
+import { reader } from "./read.ts";
 
 export interface Table {
   name: string;
@@ -16,20 +17,8 @@ export interface Table {
  * document prints it.
  */
 export function foundationTables(data: Store): Table[] {
-  const lists = data.extractLists();
-  const values = (subject: string, property: string) =>
-    data.getObjects(subject, property, null).map((term) => term.value);
-  const one = (subject: string, property: string) => {
-    const [value, ...rest] = values(subject, property);
-    if (value === undefined || rest.length)
-      throw new Error(`${subject} needs exactly one ${property}`);
-    return value;
-  };
-  const list = (subject: string, property: string) =>
-    (lists[one(subject, property)] ?? []).map((term) => term.value);
+  const { values, one, list, code, label } = reader(data);
   const row = (cells: string[]) => `| ${cells.join(" | ")} |`;
-  const code = (subject: string) => `\`${one(subject, `${SKOS}notation`)}\``;
-  const label = (subject: string) => one(subject, `${SKOS}prefLabel`);
 
   const checkRows = ["Inbound", "Outbound"].flatMap((side) =>
     list(`${NS}checks/${side.toLowerCase()}`, `${ANS}checkOrder`)

@@ -292,6 +292,7 @@ because the gate records no `decision` and no verdict for it.
 
 ### 5.2 Inbound checks
 
+<!-- generated:inbound-checks from docs/specs/agent/formal by tools/answerable-spec. Do not edit here. -->
 | # | Check | Question |
 |---|---|---|
 | 1 | Integrity | Is the message intact, in its time window, not a changed copy of one seen before, meant for me, and whose key signed it? |
@@ -299,6 +300,7 @@ because the gate records no `decision` and no verdict for it.
 | 3 | Mandate | Is the sending agent acting for who it says, and may that party deal with me in this context? |
 | 4 | Conditions of use | Can I keep the terms attached to this data, and are they compatible with what I need it for? |
 | 5 | Reliance | Is this data good enough for the task: fresh enough, produced in an acceptable way, sure enough, and consistent with what I already hold? |
+<!-- /generated:inbound-checks -->
 
 In the words of the W3C Verifiable Credentials Data Model, integrity is *verification*: is
 this authentic and current. The other four are *validation*: does it meet this receiver's

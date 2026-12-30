@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+import { decisionTables } from "../foundation/decisions.ts";
 import { foundationTables, printedRows, type Table } from "../foundation/tables.ts";
 import type { Finding, Part } from "../model.ts";
 
@@ -22,15 +23,13 @@ function compare({ name, file, ...table }: Table, markdown: string): Finding[] {
   return findings.map((what) => ({ where, what }));
 }
 
-/**
- * Tables of the overview and of Answerable Core. Open pull requests change both documents, so the
- * tables are compared and not written.
- */
+/** Tables of Decision Semantics, which are generated, and of the overview and Core, compared. */
 const part: Part = {
   name: "foundation",
   run(context) {
     const tables = foundationTables(context.data);
     return {
+      blocks: decisionTables(context.data),
       findings: tables.flatMap((table) => compare(table, context.read(table.file))),
       notes: [`${tables.length} tables of the overview and of Answerable Core`],
     };
