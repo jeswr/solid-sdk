@@ -658,6 +658,23 @@ it.each([
   }
 });
 
+it("keeps the terms that went out when the caller changes its own object later", async () => {
+  const terms = { ...quote };
+  const f = await fixture(terms, undefined, false, false, true, {
+    onAgreement: () => ({ requiredOutcomes: [] }),
+  });
+  try {
+    terms.price = 900;
+    const accept = await f.approveAccept();
+    expect((await f.a.receive(accept.wire)).disposition).toBe("accepted");
+    const { agreement } = (accept.message as Message<"accept">).body;
+    expect(f.a["state"].agreements[agreement]?.terms).toEqual(quote);
+  } finally {
+    f.a.close();
+    f.b.close();
+  }
+});
+
 it.each([
   "0.1",
   "0.2",

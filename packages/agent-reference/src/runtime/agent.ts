@@ -4511,7 +4511,6 @@ export class AgentRuntime {
       admission.refuse("replay-conflict");
       throw new RejectError("replay-conflict", detail);
     };
-    if (this.sentMessageId(message.id)) refuseReuse();
     if (seen) {
       // An identical retry is not evaluated again, so it gets no verdict and no outcome.
       if (sameDelivery(seen, replay)) {
@@ -4533,6 +4532,7 @@ export class AgentRuntime {
       }
       refuseReuse();
     }
+    if (this.sentMessageId(message.id)) refuseReuse();
     if (
       message.kind !== "receipt" ||
       !this.options.accepted.includes(message.configuration) ||
@@ -10745,8 +10745,8 @@ export class AgentRuntime {
     const now = Date.parse(at);
     const seen = this.liveMessageReplay(msg, !!signedBy, now);
     if (
-      this.sentMessageId(msg.id) ||
-      (!seen && msg.kind === "propose" && this.conflictingOffer(msg))
+      !seen &&
+      (this.sentMessageId(msg.id) || (msg.kind === "propose" && this.conflictingOffer(msg)))
     ) {
       admission.failIntegrity("replay-conflict", "message id reused with different content");
       this.reject("replay-conflict", "message id reused with different content");
@@ -24382,13 +24382,9 @@ export class AgentRuntime {
         await rememberMessagePacket(wire, new MessageNode(read.root, read.dataset));
       }
       const rememberOffer = () => {
-        if (kind === "propose")
-          // A copy, because the caller can still change its own object.
-          this.setDomain(
-            offerKey,
-            structuredClone((body as JsonObject).terms) as Json,
-            conversationId,
-          );
+        // From the message, because the caller can still change its own object.
+        if (message.kind === "propose")
+          this.setDomain(offerKey, copyData(message.body.terms) as Json, conversationId);
       };
       if (!relayed) rememberOffer();
       const entry: OutboxEntry = {
