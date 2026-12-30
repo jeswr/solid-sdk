@@ -5780,11 +5780,17 @@ export class Admission {
     return;
   }
 
-  async rootAuthority(conv: ConversationState, msg: AnyMessage, handler: OperationHandler) {
+  async rootAuthority(
+    conv: ConversationState,
+    msg: AnyMessage,
+    handler: OperationHandler,
+    /** This message shows its own mandate, and does not rest on the one of the exchange. */
+    shows = false,
+  ) {
     const roots = this.gate.roots!;
     const sender = this.paths[0]!.question;
     const operation = handler.description.id;
-    const saved = this.deps.mandates?.()?.[conv.id];
+    const saved = shows ? undefined : this.deps.mandates?.()?.[conv.id];
     const items = (msg.evidence ?? []).filter((item) => item.role === "representation");
     const proofs = new RootProofs(
       roots,

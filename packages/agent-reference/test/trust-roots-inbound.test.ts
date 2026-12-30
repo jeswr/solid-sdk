@@ -3797,6 +3797,7 @@ describe("inbound trust roots", () => {
       "messageProgress",
       "owedCommitments",
       "waitingAnswers",
+      "invokeUnderAgreement",
     ] as const;
     const unsupported = [
       "reloadMandate",
@@ -3853,7 +3854,6 @@ describe("inbound trust roots", () => {
       "auditRecord",
       "checkRecord",
       "retryChallenge",
-      "invokeUnderAgreement",
       "withdrawOffer",
       "triggerDuties",
       "auditDuties",
@@ -3963,7 +3963,7 @@ describe("inbound trust roots", () => {
     expect(ledger.head()).toEqual(new MemoryLedger().head());
   });
 
-  it("refuses direct ingress, agreement invocation and saved outbound access", async () => {
+  it("refuses direct ingress and saved outbound access", async () => {
     const world = await TrustWorld.create();
     const f = await fixture(world);
     const refused = { reason: "unsupported-configuration" };
@@ -3976,9 +3976,6 @@ describe("inbound trust roots", () => {
         purpose: PURPOSE,
       }),
     ).resolves.toMatchObject({ admitted: 0, refused: 1, ...refused });
-    expect(
-      await f.runtime.invokeUnderAgreement({ conversation: "urn:conv:one", operation, input: {} }),
-    ).toMatchObject(refused);
     expect(() => f.runtime.outboxMessages("urn:conv:one")).toThrow("unsupported-configuration");
     expect(world.web.requests).toEqual([]);
   });

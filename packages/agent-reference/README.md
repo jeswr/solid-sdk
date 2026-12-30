@@ -808,8 +808,14 @@ prose reply still works. It is refused with `protocol-violation` when the proof 
 
 An agent with trust roots also takes in the answers to its own requests: a delivery, a receipt, a challenge, a
 description and a notice that ends the exchange. Each needs a current path for its sender, and a
-delivery or a challenge needs a mandate when the actor acts for somebody else. Agreements still
-don't work with trust roots.
+delivery or a challenge needs a mandate when the actor acts for somebody else.
+
+Agreements under `signed-offer-acceptance` 0.1 work with trust roots, on both sides. Every offer,
+acceptance, request and withdrawal shows its own mandate when the actor acts for somebody else. When
+the agent accepts, it looks up the offeror and their mandate again. An agreement and the duty to call
+`onAgreement` are saved in one write, so `recover()` finishes the plan after a crash or an outage, and
+sends a receipt that is still owed. Terms with a payment, `replaces` or `nothingFurtherDue` are refused
+before any lookup, and the agent can't withdraw its own offer yet.
 The ledger keeps a `path-evidence` row for each path under an item that came in or left: the
 question, the path with its method, the accepted root as it was, and the signed replies with the key
 that verified them. A web document is not signed, so its digest and the method found in it stand

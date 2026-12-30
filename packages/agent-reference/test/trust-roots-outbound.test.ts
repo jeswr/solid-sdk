@@ -9,7 +9,7 @@ import { join } from "path";
 import { types } from "util";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { digestContent, digestOf } from "../src/core/canonical.js";
+import { derivedUrn, digestContent, digestOf } from "../src/core/canonical.js";
 import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { mandateOf, permit } from "../src/fixtures/credentials.js";
 import type { GateContext } from "../src/gates/common.js";
@@ -92,7 +92,7 @@ async function fixture(
   const onInvoke = vi.fn<(ctx: HandlerContext) => HandlerReply | Promise<HandlerReply>>(f.onInvoke);
   const make = (
     extra: Parameters<typeof f.make>[0] = {},
-    gates: Pick<GateContext, "actionClaims"> = {},
+    gates: Pick<GateContext, "actionClaims" | "vocabulary"> = {},
     handler: Partial<OperationHandler> = {},
   ) =>
     f.make({
@@ -2501,5 +2501,669 @@ describe("outbound trust roots", () => {
         .filter((e) => e.check === "recipient")
         .every((e) => !e.resolution?.identity),
     ).toBe(true);
+  });
+
+  describe("agreements", () => {
+    const terms = { purpose: PURPOSE, price: 7 };
+    /** Two sides that negotiate: this agent, and `peer`, whose messages the test signs. */
+    async function negotiation({
+      peer = robin,
+      hold = false,
+      delivers = "offeror",
+    }: {
+      peer?: Peer;
+      hold?: boolean;
+      delivers?: "offeror" | "acceptor";
+    } = {}) {
+      const f = await fixture(hold);
+      const act = (ctx: HandlerContext, parameters = {}) => ({
+        action: "use" as const,
+        operation: operation.id,
+        target: operation.id,
+        recipient: required(ctx.peer.party ?? ctx.peer.actor),
+        conversation: ctx.conversation.id,
+        purpose: PURPOSE,
+        parameters,
+      });
+      const onProposal = vi.fn<NonNullable<OperationHandler["onProposal"]>>((ctx) => ({
+        type: "accept",
+        intent: act(ctx),
+      }));
+      const onAgreement = vi.fn<NonNullable<OperationHandler["onAgreement"]>>((ctx, agreement) => ({
+        requiredOutcomes: [],
+        messages: [
+          {
+            kind: "deliver",
+            body: {
+              ref: agreement.id,
+              basis: { kind: "agreement", agreement: agreement.id },
+              operation,
+              output: { ok: 1 },
+            },
+            intent: act(ctx, { delivers: true }),
+          },
+        ],
+      }));
+      const onDeliver = vi.fn(() => ({ type: "none" as const }));
+      const handler: Partial<OperationHandler> = {
+        description: { ...f.handler.description, pattern: "negotiate" },
+        agreementDelivery: delivers,
+        intentForProposal: (ctx) => act(ctx),
+        intentForInvoke: (ctx) => act(ctx),
+        onProposal,
+        onAgreement,
+        onDeliver,
+      };
+      const open = (extra: Parameters<typeof f.make>[0] = {}) =>
+        f.make(
+          extra,
+          {
+            vocabulary: {
+              "terms.purpose": { type: "identifier" },
+              "terms.price": { type: "number" },
+              "output.ok": { type: "number" },
+            },
+          },
+          handler,
+        );
+      let agent = await open();
+      const reopen = async (extra: Parameters<typeof f.make>[0] = {}) => {
+        agent = await open(extra);
+        return agent;
+      };
+      let number = 0;
+      const mandate = async (more = {}) => ({
+        role: "representation",
+        format: "jws-compact",
+        value: await signCompact(f.world.key("bank"), TYP.representation, {
+          type: "RepresentationStatement",
+          id: "urn:representation:bank",
+          party: WEB.bank,
+          actor: WEB.bankAgent,
+          actorKid: f.world.key("bankAgent").kid,
+          operations: [operation.id],
+          issuedAt: START,
+          validFrom: START,
+          validUntil: later(START, 3600),
+          ...more,
+        }),
+      });
+      const say = async (
+        kind: string,
+        body: Record<string, unknown>,
+        {
+          from = peer,
+          key = peer === robin ? "robinAgent" : "bankAgent",
+          ...extra
+        }: {
+          from?: Peer;
+          key?: Parameters<typeof f.world.key>[0];
+          [field: string]: unknown;
+        } = {},
+      ) => ({
+        format: "awp-jws-compact/0.1",
+        jws: await signCompact(f.world.key(key), TYP.message, {
+          ...f.message(1),
+          id: `urn:msg:peer:${++number}`,
+          conversation: "urn:conversation:offer",
+          kind,
+          from: { actor: from.actor, onBehalfOf: from.party },
+          createdAt: f.world.at,
+          expiresAt: later(f.world.at, 3600),
+          body,
+          evidence: peer === robin ? [] : [await mandate()],
+          ...extra,
+        }),
+      });
+      const offer = (more = {}, options = {}) => {
+        const offered = { ...terms, ...more };
+        return say(
+          "propose",
+          { operation, terms: offered, termsDigest: digestOf(offered), round: 1 },
+          options,
+        );
+      };
+      const acceptance = (
+        { id, conversation }: { id: string; conversation: string },
+        agreed: Record<string, unknown>,
+        options: Parameters<typeof say>[2] = {},
+      ) => {
+        const termsDigest = digestOf(agreed);
+        const agreement = derivedUrn("agreement", { proposal: id, termsDigest, selection: null });
+        return say(
+          "accept",
+          { proposal: id, termsDigest, agreement },
+          { conversation, inReplyTo: id, ...options },
+        );
+      };
+      /** This agent makes the offer, and the peer accepts what `propose` carries. */
+      const propose = async () => {
+        const result = await agent.startNegotiation({
+          peer,
+          operation,
+          terms,
+          models: [],
+          configuration: CONFIG_ED25519,
+          discover: false,
+        });
+        expect(result.outbound, JSON.stringify(result)).toHaveLength(1);
+        const { message } = required(result.outbound[0]);
+        const accept = (options: Parameters<typeof say>[2] = {}) =>
+          acceptance(message, terms, options);
+        return { message, accept };
+      };
+      const kinds = (result: { outbound: readonly { kind: string }[] }) =>
+        result.outbound.map(({ kind }) => kind);
+      const owed = () =>
+        Object.keys(f.store.load().domain).filter((key) => key.startsWith("_agreementAfter:"));
+      return {
+        ...f,
+        get agent() {
+          return agent;
+        },
+        reopen,
+        say,
+        offer,
+        propose,
+        mandate,
+        kinds,
+        owed,
+        rows: (type: string) =>
+          f.ledger
+            .entries()
+            .map(({ record }) => record)
+            .filter((row) => row.type === type),
+        act,
+        acceptance,
+        shipping: (ctx: HandlerContext) => ({
+          requiredOutcomes: ["self" as const],
+          effects: [
+            {
+              adapter: "urn:adapter:shipping",
+              key: "urn:effect:1",
+              params: {},
+              intent: act(ctx),
+              activityType: "example",
+              receipt: { final: true },
+            },
+          ],
+        }),
+        withdraw: (terms: Record<string, unknown>, options = {}) =>
+          say(
+            "refuse",
+            { ref: "urn:msg:peer:1", reason: "status-withdrawn", termsDigest: digestOf(terms) },
+            options,
+          ),
+        onProposal,
+        onAgreement,
+        onDeliver,
+        handlerUsed: handler,
+      };
+    }
+
+    const down = (f: Awaited<ReturnType<typeof negotiation>>, web: string, state?: "down") =>
+      f.world.web.outage(web, state);
+
+    it.each([
+      ["another agent", bank, "bankAgent", undefined],
+      ["the same agent for another party", { ...robin, party: WEB.bank }, "robinAgent", undefined],
+      ["other terms", robin, "robinAgent", { termsDigest: digestOf({}) }],
+    ] as const)("forms no agreement from an acceptance by %s", async (_, from, key, change) => {
+      const f = await negotiation();
+      const { accept, message } = await f.propose();
+      const wire = change
+        ? await f.say(
+            "accept",
+            { proposal: message.id, agreement: "urn:agreement:other", ...change },
+            { conversation: message.conversation, inReplyTo: message.id },
+          )
+        : await accept({ from, key, evidence: [await f.mandate()] });
+      const result = await f.agent.receive(wire);
+      expect(result.disposition, JSON.stringify(result)).toBe("rejected");
+      expect(f.agent.agreements()).toEqual([]);
+      expect(f.owed()).toEqual([]);
+      expect(f.onAgreement).not.toHaveBeenCalled();
+      expect(await f.agent.receive(await accept())).toMatchObject({ admitted: true });
+      expect(f.agent.agreements()).toHaveLength(1);
+      expect(gateRunProblems(f.trace.events())).toEqual([]);
+    });
+
+    it("leaves nothing of an acceptance whose write fails", async () => {
+      const f = await negotiation();
+      const wire = await (await f.propose()).accept();
+      const spy = vi.spyOn(f.store, "save").mockImplementationOnce(() => {
+        throw new Error("disk full");
+      });
+      await expect(f.agent.receive(wire)).rejects.toThrow("disk full");
+      spy.mockRestore();
+      expect(f.store.load().agreements).toEqual({});
+      expect(f.owed()).toEqual([]);
+      expect(f.onAgreement).not.toHaveBeenCalled();
+      const agent = await f.reopen();
+      expect(agent.agreements()).toEqual([]);
+      expect(f.kinds(await agent.receive(wire))).toEqual(["deliver"]);
+      expect(agent.agreements()).toHaveLength(1);
+    });
+
+    it("finishes an agreement's plan once after the process ended in it", async () => {
+      const f = await negotiation();
+      const wire = await (await f.propose()).accept();
+      const plan = required(f.onAgreement.getMockImplementation());
+      f.onAgreement.mockImplementationOnce((...args) => {
+        void f.agent.close();
+        return plan(...args);
+      });
+      await f.agent.receive(wire).catch(() => {});
+      expect(f.owed()).toHaveLength(1);
+      const agent = await f.reopen();
+      expect(agent.agreements()).toHaveLength(1);
+      f.onAgreement.mockImplementation(plan);
+      expect(f.kinds(await agent.recover())).toEqual(["propose", "deliver"]);
+      expect(f.owed()).toEqual([]);
+      expect(f.kinds(await (await f.reopen()).recover())).not.toContain("accept");
+      expect(f.onAgreement).toHaveBeenCalledTimes(2);
+      expect(f.rows("agreement")).toHaveLength(1);
+    });
+
+    it("keeps a step of the plan while the recipient can't be looked up", async () => {
+      const f = await negotiation();
+      const wire = await (await f.propose()).accept();
+      const plan = required(f.onAgreement.getMockImplementation());
+      f.onAgreement.mockImplementationOnce((...args) => {
+        down(f, WEB.robin, "down");
+        return plan(...args);
+      });
+      expect(await f.agent.receive(wire)).toMatchObject({
+        admitted: true,
+        outbound: [],
+        reason: "lookup-failed",
+      });
+      expect(f.agent.agreements()).toHaveLength(1);
+      expect(f.owed()).toHaveLength(1);
+      expect((await f.agent.recover()).outbound).toEqual([]);
+      expect(f.owed()).toHaveLength(1);
+      down(f, WEB.robin);
+      const agent = await f.reopen();
+      expect(f.kinds(await agent.recover())).toEqual(["propose", "deliver"]);
+      expect(f.owed()).toEqual([]);
+      expect(f.onAgreement).toHaveBeenCalledOnce();
+      expect(gateRunProblems(f.trace.events())).toEqual([]);
+    });
+
+    it("keeps no plan for a handler that has none", async () => {
+      const f = await negotiation();
+      const wire = await (await f.propose()).accept();
+      Object.assign(f.handlerUsed, { onAgreement: undefined });
+      const agent = await f.reopen();
+      expect(await agent.receive(wire)).toMatchObject({ admitted: true, outbound: [] });
+      expect(agent.agreements()).toHaveLength(1);
+      expect(f.owed()).toEqual([]);
+    });
+
+    it.each([
+      [
+        "compensation",
+        {
+          compensation: { amount: "5", currency: "GBP", payee: WEB.robin },
+          service: "urn:service:1",
+          validFrom: START,
+          validUntil: later(START, 60),
+        },
+      ],
+      ["replaces", { replaces: "urn:agreement:1" }],
+      ["nothingFurtherDue", { nothingFurtherDue: true }],
+    ])("refuses terms with %s before any lookup", async (_, more) => {
+      const f = await negotiation();
+      down(f, WEB.robin, "down");
+      const reads = vi.spyOn(f.world.web, "begin");
+      expect(await f.agent.receive(await f.offer(more))).toMatchObject({
+        disposition: "rejected",
+        reason: "unsupported-configuration",
+        outbound: [],
+      });
+      expect(reads).not.toHaveBeenCalled();
+      expect(f.onProposal).not.toHaveBeenCalled();
+      expect(f.store.load().conversations).toEqual({});
+      const counter = await f.agent.startNegotiation({
+        peer: robin,
+        operation,
+        terms: { ...terms, ...more } as never,
+        models: [],
+        configuration: CONFIG_ED25519,
+        discover: false,
+      });
+      expect(counter).toMatchObject({
+        disposition: "rejected",
+        reason: "unsupported-configuration",
+        outbound: [],
+      });
+      expect(reads).not.toHaveBeenCalled();
+    });
+
+    it("drops its question about an offer that is withdrawn first", async () => {
+      const f = await negotiation({ hold: true, delivers: "acceptor" });
+      expect(await f.agent.receive(await f.offer())).toMatchObject({
+        disposition: "pending-approval",
+      });
+      expect(f.agent.pendingApprovals()).toHaveLength(1);
+      const result = await f.agent.receive(await f.withdraw(terms));
+      expect(result, JSON.stringify(result)).toMatchObject({ admitted: true, outbound: [] });
+      expect(f.agent.pendingApprovals()).toEqual([]);
+      expect(f.agent.agreements()).toEqual([]);
+      expect(gateRunProblems(f.trace.events())).toEqual([]);
+    });
+
+    it("takes a withdrawal only with the mandate of whoever made the offer", async () => {
+      const f = await negotiation({ peer: bank, hold: true, delivers: "acceptor" });
+      await f.agent.receive(await f.offer());
+      expect(await f.agent.receive(await f.withdraw(terms, { evidence: [] }))).toMatchObject({
+        disposition: "rejected",
+        reason: "representation-missing",
+      });
+      expect(f.agent.pendingApprovals()).toHaveLength(1);
+      expect(await f.agent.receive(await f.withdraw(terms))).toMatchObject({ admitted: true });
+      expect(f.agent.pendingApprovals()).toEqual([]);
+      expect(gateRunProblems(f.trace.events())).toEqual([]);
+    });
+
+    it("voids an agreement when the withdrawal crossed the acceptance", async () => {
+      const f = await negotiation({ delivers: "acceptor" });
+      const offer = await f.offer();
+      const withdrawal = await f.withdraw(terms);
+      expect(f.kinds(await f.agent.receive(offer))).toEqual(["accept", "deliver"]);
+      const result = await f.agent.receive(withdrawal);
+      expect(result, JSON.stringify(result)).toMatchObject({ admitted: true });
+      const agent = await f.reopen();
+      expect(f.rows("agreement-voided")).toHaveLength(1);
+      expect(f.kinds(await agent.recover())).not.toContain("deliver");
+    });
+
+    it.each([
+      ["the offeror's key changed", "key"],
+      ["the offeror can't be looked up", "outage"],
+      ["the principal blocked the offeror", "block"],
+    ] as const)("sends no acceptance when %s before the yes", async (_, change) => {
+      const f = await negotiation({ hold: true, delivers: "acceptor" });
+      await f.agent.receive(await f.offer());
+      if (change === "key") await changeRobin(f);
+      if (change === "outage") down(f, WEB.robin, "down");
+      if (change === "block")
+        f.world.set({
+          policy: {
+            ...f.world.settings.policy,
+            blockedKeys: [{ kid: f.world.key("robinAgent").kid, from: START }],
+          },
+        });
+      const result = await f.approve(f.agent);
+      expect(result.outbound, JSON.stringify(result)).toEqual([]);
+      expect(result.reason).toBe(
+        { key: "source-unknown", outage: "lookup-failed", block: "prohibited" }[change],
+      );
+      expect(f.agent.agreements()).toEqual([]);
+      expect(f.onAgreement).not.toHaveBeenCalled();
+      expect(gateRunProblems(f.trace.events())).toEqual([]);
+    });
+
+    it("accepts after the principal's yes, and then carries out its side", async () => {
+      const f = await negotiation({ hold: true, delivers: "acceptor" });
+      await f.agent.receive(await f.offer());
+      const agent = await f.reopen();
+      const result = await f.approve(agent);
+      expect(f.kinds(result), JSON.stringify(result)).toEqual(["accept"]);
+      expect(agent.agreements()).toHaveLength(1);
+      // The delivery asks the principal by itself.
+      const delivery = await f.approve(agent);
+      expect(f.kinds(delivery), JSON.stringify(delivery)).toEqual(["deliver"]);
+      expect(f.owed()).toEqual([]);
+      expect(gateRunProblems(f.trace.events())).toEqual([]);
+    });
+
+    it("sends no acceptance once the offeror's mandate has ended", async () => {
+      const f = await negotiation({ peer: bank, hold: true, delivers: "acceptor" });
+      await f.agent.receive(
+        await f.offer({}, { evidence: [await f.mandate({ validUntil: later(START, 60) })] }),
+      );
+      f.world.pass(61);
+      const result = await f.approve(f.agent);
+      expect(result.outbound, JSON.stringify(result)).toEqual([]);
+      expect(result.reason).toBe("representation-expired");
+      expect(f.agent.agreements()).toEqual([]);
+    });
+
+    it("refuses an offer without the mandate that it rests on", async () => {
+      const f = await negotiation({ peer: bank });
+      expect(await f.agent.receive(await f.offer({}, { evidence: [] }))).toMatchObject({
+        disposition: "rejected",
+        reason: "representation-missing",
+        outbound: [],
+      });
+      expect(gateRunProblems(f.trace.events())).toEqual([]);
+      expect(f.onProposal).not.toHaveBeenCalled();
+    });
+
+    it("answers an offer with one of its own, which the peer accepts", async () => {
+      const f = await negotiation();
+      const price = { ...terms, price: 8 };
+      f.onProposal.mockImplementationOnce((ctx) => ({
+        type: "counter",
+        terms: price,
+        intent: f.act(ctx),
+      }));
+      const offer = await f.offer();
+      const result = await f.agent.receive(offer);
+      expect(f.kinds(result), JSON.stringify(result)).toEqual(["propose"]);
+      const { message } = required(result.outbound[0]);
+      expect(message.body).toMatchObject({ counters: "urn:msg:peer:1", terms: price });
+      const accept = await f.acceptance(message, price);
+      const agreed = await f.agent.receive(accept);
+      expect(f.kinds(agreed), JSON.stringify(agreed)).toEqual(["deliver"]);
+      expect(f.agent.agreements()).toMatchObject([{ offer: message.id, terms: price }]);
+      expect(gateRunProblems(f.trace.events())).toEqual([]);
+    });
+
+    it("sends no counter-offer whose terms it can't carry out with trust roots", async () => {
+      const f = await negotiation();
+      f.onProposal.mockImplementationOnce((ctx) => ({
+        type: "counter",
+        terms: { ...terms, nothingFurtherDue: true },
+        intent: f.act(ctx),
+      }));
+      expect(await f.agent.receive(await f.offer())).toMatchObject({
+        reason: "unsupported-configuration",
+        outbound: [],
+      });
+      expect(gateRunProblems(f.trace.events())).toEqual([]);
+    });
+
+    it("accepts the peer's counter-offer", async () => {
+      const f = await negotiation({ delivers: "acceptor" });
+      const { message } = await f.propose();
+      const price = { ...terms, price: 9 };
+      const counter = (options = {}) =>
+        f.say(
+          "propose",
+          {
+            operation,
+            terms: price,
+            termsDigest: digestOf(price),
+            round: 2,
+            counters: message.id,
+          },
+          { conversation: message.conversation, inReplyTo: message.id, ...options },
+        );
+      // Somebody else can't counter in this exchange.
+      expect(
+        await f.agent.receive(
+          await counter({ from: bank, key: "bankAgent", evidence: [await f.mandate()] }),
+        ),
+      ).toMatchObject({ disposition: "rejected" });
+      const result = await f.agent.receive(await counter());
+      expect(f.kinds(result), JSON.stringify(result)).toEqual(["accept", "deliver"]);
+      expect(f.agent.agreements()).toMatchObject([{ terms: price }]);
+      expect(gateRunProblems(f.trace.events())).toEqual([]);
+    });
+
+    it("answers a request that rests on the agreement", async () => {
+      const f = await negotiation();
+      f.onAgreement.mockImplementation(() => ({ requiredOutcomes: [] }));
+      const { accept, message } = await f.propose();
+      const request = (agreement: string, options = {}) =>
+        f.say(
+          "invoke",
+          { operation, input: {}, basis: { kind: "agreement", agreement }, purpose: PURPOSE },
+          { conversation: message.conversation, ...options },
+        );
+      expect(await f.agent.receive(await request("urn:agreement:none"))).toMatchObject({
+        disposition: "rejected",
+      });
+      expect(f.onInvoke).not.toHaveBeenCalled();
+      expect(await f.agent.receive(await accept())).toMatchObject({ admitted: true });
+      const { id } = required(f.agent.agreements()[0]);
+      expect(
+        await f.agent.receive(
+          await request(id, { from: bank, key: "bankAgent", evidence: [await f.mandate()] }),
+        ),
+      ).toMatchObject({ disposition: "rejected" });
+      expect(f.onInvoke).not.toHaveBeenCalled();
+      const result = await f.agent.receive(await request(id));
+      expect(f.kinds(result), JSON.stringify(result)).toEqual(["deliver"]);
+      expect(f.onInvoke).toHaveBeenCalledOnce();
+      expect(gateRunProblems(f.trace.events())).toEqual([]);
+    });
+
+    it("makes a request that rests on the agreement", async () => {
+      const f = await negotiation();
+      f.onAgreement.mockImplementation(() => ({ requiredOutcomes: [] }));
+      await f.agent.receive(await (await f.propose()).accept());
+      const agreement = required(f.agent.agreements()[0]);
+      const ask = () =>
+        f.agent.invokeUnderAgreement({
+          conversation: agreement.conversation,
+          operation,
+          input: {},
+          purpose: PURPOSE,
+        });
+      down(f, WEB.robin, "down");
+      expect(await ask()).toMatchObject({ outbound: [], reason: "lookup-failed" });
+      down(f, WEB.robin);
+      const result = await ask();
+      expect(f.kinds(result), JSON.stringify(result)).toEqual(["invoke"]);
+      expect(gateRunProblems(f.trace.events())).toEqual([]);
+    });
+
+    it("does an effect of the plan once, and tells the peer", async () => {
+      const f = await negotiation();
+      const execute = vi.fn(async () => ({ conclusion: "completed" as const, observed: {} }));
+      const effects = [{ id: "urn:adapter:shipping", execute, reconcile: vi.fn() }];
+      f.onAgreement.mockImplementation((ctx) => f.shipping(ctx));
+      const wire = await (await f.propose()).accept();
+      const agent = await f.reopen({ effects });
+      f.onAgreement.mockImplementationOnce((ctx, ...rest) => {
+        down(f, WEB.robin, "down");
+        return required(f.onAgreement.getMockImplementation())(ctx, ...rest);
+      });
+      const held = await agent.receive(wire);
+      expect(held, JSON.stringify(held)).toMatchObject({ admitted: true, outbound: [] });
+      expect(execute).not.toHaveBeenCalled();
+      down(f, WEB.robin);
+      const again = await f.reopen({ effects });
+      const result = await again.recover();
+      expect(f.kinds(result), JSON.stringify(result)).toContain("receipt");
+      await again.recover();
+      expect(execute).toHaveBeenCalledOnce();
+      expect(gateRunProblems(f.trace.events())).toEqual([]);
+    });
+
+    it("sends the receipt of a finished effect once the recipient can be looked up", async () => {
+      const f = await negotiation();
+      const execute = vi.fn(async () => {
+        down(f, WEB.robin, "down");
+        return { conclusion: "completed" as const, observed: {} };
+      });
+      const effects = [{ id: "urn:adapter:shipping", execute, reconcile: vi.fn() }];
+      f.onAgreement.mockImplementation((ctx) => f.shipping(ctx));
+      const wire = await (await f.propose()).accept();
+      const agent = await f.reopen({ effects });
+      expect(await agent.receive(wire)).toMatchObject({ admitted: true, outbound: [] });
+      expect((await agent.recover()).outbound).toEqual([]);
+      down(f, WEB.robin);
+      const again = await f.reopen({ effects });
+      expect(f.kinds(await again.recover())).toEqual(["propose", "receipt"]);
+      expect(execute).toHaveBeenCalledOnce();
+      expect(Object.values(f.store.load().effects)).toMatchObject([
+        { status: "concluded", conclusion: "completed", receiptSent: true },
+      ]);
+      expect(gateRunProblems(f.trace.events())).toEqual([]);
+    });
+
+    it("asks the adapter about an attempt that a crash cut short", async () => {
+      const f = await negotiation();
+      const execute = vi.fn(async () => {
+        void agent.close();
+        return { conclusion: "completed" as const, observed: {} };
+      });
+      const reconcile = vi.fn(async () => ({ conclusion: "completed" as const, observed: {} }));
+      const effects = [{ id: "urn:adapter:shipping", execute, reconcile }];
+      f.onAgreement.mockImplementation((ctx) => f.shipping(ctx));
+      const wire = await (await f.propose()).accept();
+      const agent = await f.reopen({ effects });
+      await agent.receive(wire).catch(() => {});
+      const again = await f.reopen({ effects });
+      expect(f.kinds(await again.recover())).toContain("receipt");
+      expect(execute).toHaveBeenCalledOnce();
+    });
+
+    it("keeps on what the offeror's key and mandate rested when it accepts", async () => {
+      const f = await negotiation({ peer: bank, delivers: "acceptor" });
+      const offer = await f.offer();
+      await f.agent.receive(offer);
+      const rows = f.rows("path-evidence");
+      expect(rows.map(({ itemKind }) => itemKind)).toEqual(
+        expect.arrayContaining(["message-in", "mandate", "message-out"]),
+      );
+      expect(rows.filter(({ messageId }) => messageId === "urn:msg:peer:1").length).toBeGreaterThan(
+        0,
+      );
+    });
+
+    describe.each([
+      ["a direct party", robin],
+      ["an agent with a mandate", bank],
+    ] as const)("with %s", (_, peer) => {
+      it("makes one agreement from an acceptance, and carries it out", async () => {
+        const f = await negotiation({ peer });
+        const { accept, message } = await f.propose();
+        const wire = await accept();
+        const result = await f.agent.receive(wire);
+        expect(result, JSON.stringify(result)).toMatchObject({ admitted: true });
+        expect(f.kinds(result), JSON.stringify(result)).toEqual(["deliver"]);
+        expect(f.agent.agreements()).toMatchObject([
+          {
+            offer: message.id,
+            offeror: { actor: principal.actor },
+            acceptor: { actor: peer.actor },
+          },
+        ]);
+        expect(f.onAgreement.mock.lastCall?.[2]).toBe("offeror");
+        expect(f.owed()).toEqual([]);
+        expect(await f.agent.receive(wire)).toMatchObject({ disposition: "duplicate" });
+        expect(f.agent.agreements()).toHaveLength(1);
+        expect(f.onAgreement).toHaveBeenCalledOnce();
+        expect(gateRunProblems(f.trace.events())).toEqual([]);
+      });
+
+      it("accepts an offer, and carries out its own side", async () => {
+        const f = await negotiation({ peer, delivers: "acceptor" });
+        const result = await f.agent.receive(await f.offer());
+        expect(result, JSON.stringify(result)).toMatchObject({ admitted: true });
+        expect(f.kinds(result), JSON.stringify(result)).toEqual(["accept", "deliver"]);
+        expect(f.onAgreement.mock.lastCall?.[2]).toBe("acceptor");
+        expect(f.agent.agreements()).toMatchObject([
+          { offeror: { actor: peer.actor }, acceptor: { actor: principal.actor } },
+        ]);
+        expect(f.owed()).toEqual([]);
+        expect(gateRunProblems(f.trace.events())).toEqual([]);
+      });
+    });
   });
 });

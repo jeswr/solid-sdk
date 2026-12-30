@@ -9,7 +9,7 @@ import {
   parseBoundedJson,
 } from "../../core/limits.js";
 import { instantAtOrBefore, instantBefore, iso, validateMessage } from "../../core/schema.js";
-import type { AnyMessage, Iri, MessageKind, ReasonCode } from "../../core/types.js";
+import type { AnyMessage, Iri, JsonObject, MessageKind, ReasonCode } from "../../core/types.js";
 import type { AdmittedFact } from "../../gates/common.js";
 import { chainLinks } from "../../mechanisms/authority-chain.js";
 import { peekHeader } from "../../mechanisms/jws.js";
@@ -268,6 +268,12 @@ export type ConversationScope = (message: AnyMessage) => {
   unasked?: boolean;
 };
 
+/** Terms that an agent with trust roots can't carry out yet: a payment and a replacement. */
+export const unsupportedTerms = (terms: JsonObject | undefined): boolean =>
+  terms?.compensation !== undefined ||
+  terms?.replaces !== undefined ||
+  terms?.nothingFurtherDue !== undefined;
+
 /** What only ends an exchange, for which nobody needs a mandate (CORE-E-1, CORE-IN-9). */
 const CLOSING: ReadonlySet<MessageKind> = new Set(["refuse", "unsupported", "indeterminate"]);
 
@@ -355,10 +361,18 @@ export class InboundRootResolver {
       return refuse("unknown-key", "No key is looked up for anyone but the peer of the exchange.");
     if (scope?.unasked)
       return refuse("protocol-violation", "The message answers nothing that was asked here.");
+    if (message.kind === "propose" && unsupportedTerms(message.body.terms))
+      return refuse(
+        "unsupported-configuration",
+        "Payments and replacements are unavailable with trust roots.",
+      );
     const evidence = message.evidence ?? [];
     if (evidence.length > limits.maxEvidenceItems)
       return refuse("bounds-exceeded", "too many evidence items");
-    const closing = CLOSING.has(message.kind);
+    // The withdrawal of an offer changes what was agreed, so it is no mere closing notice.
+    const closing =
+      CLOSING.has(message.kind) &&
+      !(message.kind === "refuse" && message.body.termsDigest !== undefined);
     let count = evidence.length;
     for (const item of evidence) {
       // Its mandate is not read, and a statement would make it more than a closing notice.
@@ -391,7 +405,13 @@ export class InboundRootResolver {
     if (peer && named && !asks && named !== scope?.operation)
       return refuse("protocol-violation", "The message names another operation than its request.");
     const operation = named ?? scope?.operation;
-    if (scope?.purpose && message.kind === "invoke" && message.body.purpose !== scope.purpose)
+    const stated =
+      message.kind === "invoke"
+        ? message.body.purpose
+        : message.kind === "propose"
+          ? message.body.terms.purpose
+          : scope?.purpose;
+    if (scope?.purpose && stated !== scope.purpose)
       return refuse("purpose-not-permitted", "The request changed the conversation purpose.");
     if (typeof purpose !== "string" || !purpose || (!operation && !evidence.length))
       return refuse(

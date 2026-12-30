@@ -3,11 +3,12 @@ import { digestOf } from "../../core/canonical.js";
 import type { ActionIntent, EvidenceItem, Iri, MessageKind, ReasonCode } from "../../core/types.js";
 import type { AdmittedFact } from "../../gates/common.js";
 import { isClaimEvidence, unverifiedEvidenceClaim } from "../../mechanisms/selective.js";
+import type { TrustStore } from "../../mechanisms/trust.js";
 import { type ContentVocabulary, type KnownContent, releaseClaims } from "../../profile/content.js";
 import { isRootIdentifier } from "./entry.js";
-import type { Answer, InboundRootResolver } from "./inbound.js";
-import { EvidenceLookups } from "./proofs.js";
-import type { RootResolution } from "./question.js";
+import { type Answer, type InboundRootResolver, proofExpired } from "./inbound.js";
+import { EvidenceLookups, mandatePaths, matchesMandate, type SavedMandate } from "./proofs.js";
+import type { RootQuestion, RootResolution } from "./question.js";
 
 export interface FactRefusal {
   readonly reason: ReasonCode;
@@ -20,6 +21,8 @@ export class OutboundRoots {
   private scope?: string;
   private budget: EvidenceLookups;
   private refreshed = false;
+  /** What the release rests on besides its recipient, such as who made an accepted offer. */
+  private others: readonly Answer[] = [];
   constructor(
     private readonly roots: InboundRootResolver,
     private readonly limit: number,
@@ -31,6 +34,7 @@ export class OutboundRoots {
   clear() {
     this.path = undefined;
     this.scope = undefined;
+    this.others = [];
     this.refreshed = false;
     this.budget = new EvidenceLookups(this.limit);
   }
@@ -90,6 +94,35 @@ export class OutboundRoots {
     return;
   }
 
+  /** Whoever made the offer that an acceptance names passes again, with a mandate if they need one. */
+  async support(
+    sender: RootQuestion,
+    mandate: SavedMandate | null | undefined,
+    trust: TrustStore,
+    now: string,
+  ): Promise<ReasonCode | undefined> {
+    if (mandate === undefined) return "representation-missing";
+    if (mandate) {
+      if (!matchesMandate(mandate, mandate.conversation, sender)) return "representation-invalid";
+      if (proofExpired(now, mandate)) return "representation-expired";
+      for (const kid of mandate.local)
+        if (this.roots.blockedOwner(kid, now) || !trust.resolver("party", undefined, now)(kid))
+          return "unknown-key";
+    }
+    const others: Answer[] = [];
+    const saved = mandate ? mandatePaths(mandate) : [];
+    for (const question of [sender, ...saved.map((path) => path.question)]) {
+      if (!this.budget.take()) return "bounds-exceeded";
+      const answer = await this.roots.issuer(question, sender.identifier);
+      if (answer.result.verdict !== "pass") return answer.result.reason ?? "lookup-failed";
+      others.push(answer);
+    }
+    // A mandate whose own path ended stays ended, whatever a new lookup finds.
+    if (saved.some((path) => this.roots.ended(path))) return "representation-invalid";
+    this.others = others;
+    return;
+  }
+
   /** If the path ended during a wait, ask once more for the very same release. */
   async refresh() {
     const path = this.path;
@@ -112,7 +145,7 @@ export class OutboundRoots {
   }
 
   snapshot() {
-    const path = this.path;
+    const { path, others } = this;
     return () => {
       if (!path || this.path !== path)
         return { detail: "The recipient needs a new check.", recipient: true };
@@ -124,16 +157,34 @@ export class OutboundRoots {
           reason: result.reason ?? "lookup-failed",
           path: result,
         };
+      for (const other of others) {
+        const support = this.roots.current(other);
+        if (support.verdict !== "pass")
+          return {
+            detail: "The offer rests on a path that is no longer current.",
+            recipient: true,
+            reason: support.reason ?? "lookup-failed",
+            path: support,
+          };
+      }
     };
   }
 
   /** The recipient's path, for the record of the release (TA-13). */
   evidence() {
-    return this.path && this.roots.evidence(this.path);
+    const { path, others } = this;
+    return path && this.roots.evidence(others.length ? { ...path, support: others } : path);
   }
 
+  /** The recipient's path, or the first path under an accepted offer that no longer passes. */
   current(): RootResolution | undefined {
-    return this.path && this.roots.current(this.path);
+    const recipient = this.path && this.roots.current(this.path);
+    if (recipient?.verdict !== "pass") return recipient;
+    return (
+      this.others
+        .map((path) => this.roots.current(path))
+        .find(({ verdict }) => verdict !== "pass") ?? recipient
+    );
   }
 
   resolveRecipient(party: Iri | undefined, actor?: Iri, operation?: Iri, purpose?: Iri) {
