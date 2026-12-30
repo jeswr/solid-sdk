@@ -1035,20 +1035,23 @@ export async function createWorld(
           hasSessionKeys(id) &&
           ownerKey &&
           decodeProtectedHeader(checkpoint.mandate).kid !== ownerKey.kid;
-        const renewedMandate = rotated && decodeJwt<OwnerMandate>(checkpoint.mandate);
+        const savedMandate =
+          ownerKey && checkpoint ? decodeJwt<OwnerMandate>(checkpoint.mandate) : undefined;
+        const builtIn = mandateOf("errand-counterparty", [...(counterpartyRules.get(id) ?? [])])({
+          owner: id,
+          actor,
+          validFrom: savedMandate?.validFrom ?? validFrom,
+          validUntil: savedMandate?.validUntil ?? validUntil,
+        });
+        // A profile keeps the mandates that an earlier version of the app signed. This app signs
+        // for the counterparties, so it gives them the rules that it has now.
+        const renewed =
+          savedMandate &&
+          digestOf(savedMandate) !== digestOf({ ...builtIn, version: savedMandate.version });
+        const version = (savedMandate?.version ?? builtIn.version) + (renewed ? 1 : 0);
         const mandateJws =
-          (!rotated ? checkpoint?.mandate : undefined) ??
-          (ownerKey
-            ? await signMandate(
-                ownerKey,
-                mandateOf("errand-counterparty", [...(counterpartyRules.get(id) ?? [])])({
-                  owner: id,
-                  actor,
-                  validFrom: renewedMandate ? renewedMandate.validFrom : validFrom,
-                  validUntil: renewedMandate ? renewedMandate.validUntil : validUntil,
-                }),
-              )
-            : undefined);
+          (!rotated && !renewed ? checkpoint?.mandate : undefined) ??
+          (ownerKey ? await signMandate(ownerKey, { ...builtIn, version }) : undefined);
         const representation = {
           type: "RepresentationStatement",
           id: newUrn(),
@@ -1066,6 +1069,7 @@ export async function createWorld(
             ? await localSign(ownerKey, "awp-representation+jws", representation)
             : undefined);
         const savedGrant = checkpoint ? cursor.mandateGrant : undefined;
+        const savedDigest = renewed ? digestOf(savedMandate) : undefined;
         if (
           checkpoint &&
           id === SAM &&
@@ -1223,7 +1227,7 @@ export async function createWorld(
         if (revoked && id === SAM) currentMandate = undefined;
         if (
           ((ownerKey || mandateJws) && !digest) ||
-          (checkpoint && digest !== savedGrant?.record.digest)
+          (checkpoint && (savedDigest ?? digest) !== savedGrant?.record.digest)
         )
           throw new Error("The saved shopping mandate was refused");
         return [
@@ -1243,10 +1247,19 @@ export async function createWorld(
     return member;
   }
   async function settleOrder(message: string, conversation: string) {
-    const { runtime, sourceKey } = party(PROVIDER);
+    const { runtime, sourceKey, mandateJws } = party(PROVIDER);
     const order = await runtime.receivedPaymentOrder(message);
     const orderRef = order.facts.invoice;
     if (!sourceKey || !orderRef) throw new Error("The admitted payment cannot be addressed");
+    // Without this rule the receipt is refused after the money has moved.
+    const receiptRule = share(PAYMENT, SAM).id;
+    if (
+      !mandateJws ||
+      !decodeJwt<OwnerMandate>(mandateJws).autonomous.permissions?.some(
+        ({ id }) => id === receiptRule,
+      )
+    )
+      throw new Error("The payment provider may not send a receipt");
     orders.set(message, order);
     try {
       const result = await runtime.runTask({

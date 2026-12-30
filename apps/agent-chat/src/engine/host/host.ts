@@ -596,18 +596,15 @@ export class EngineHost {
   }
 
   get hasMandate(): boolean {
-    return (
-      !!this.#installedMandate && (import.meta.env.MODE !== "real" || !this.#needsRealMandate())
-    );
+    return !!this.#installedMandate && !this.#missingRules().length;
   }
 
-  #needsRealMandate() {
-    return (
-      !!this.#realMarket &&
-      !!this.#installedMandate &&
-      !this.#currentMandate?.autonomous.permissions?.some(
-        ({ id }) => id === `urn:errand:permission:${CHECKOUT}:${PROVIDER}`,
-      )
+  /** The built-in rules that a mandate signed for another market or an earlier version lacks. */
+  #missingRules() {
+    const rules = this.#currentMandate?.autonomous.permissions;
+    if (!this.#installedMandate || !rules) return [];
+    return (this.#world.freshMandate.autonomous.permissions ?? []).filter(
+      ({ id }) => !rules.some((rule) => rule.id === id),
     );
   }
 
@@ -1517,29 +1514,31 @@ export class EngineHost {
     const testShopChange =
       import.meta.env.MODE === "real" && this.testReal && change?.store === PROVIDER;
     if (change && !testShopChange) storeById(change.store);
-    const upgrade = import.meta.env.MODE === "real" && this.#needsRealMandate();
-    if (this.#installedMandate && !change && !upgrade)
+    const missing = this.#missingRules();
+    if (this.#installedMandate && !change && !missing.length)
       throw new Error("A mandate change is required");
     let mandate = change
       ? changeMandate(this.#mandate, change, this.#installedMandate ? undefined : 1)
       : this.#mandate;
-    if (import.meta.env.MODE === "real" && upgrade) {
-      const defaults = this.#world.freshMandate.autonomous.permissions ?? [];
-      const rules = mandate.autonomous.permissions ?? [];
+    if (missing.length) {
+      const approvals = mandate.withApproval.permissions ?? [];
+      const testShop =
+        import.meta.env.MODE === "real" &&
+        this.#realMarket &&
+        !approvals.some(({ id }) => id === TEST_SHOP_APPROVAL);
       mandate = {
         ...mandate,
         version: this.#mandate.version + 1,
         autonomous: {
           ...mandate.autonomous,
-          permissions: [
-            ...rules,
-            ...defaults.filter(({ id }) => !rules.some((rule) => rule.id === id)),
-          ],
+          permissions: [...(mandate.autonomous.permissions ?? []), ...missing],
         },
-        withApproval: {
-          ...mandate.withApproval,
-          permissions: [...(mandate.withApproval.permissions ?? []), testShopApproval(PROVIDER)],
-        },
+        ...(testShop && {
+          withApproval: {
+            ...mandate.withApproval,
+            permissions: [...approvals, testShopApproval(PROVIDER)],
+          },
+        }),
       };
     }
     if (import.meta.env.MODE === "real" && testShopChange && change) {
