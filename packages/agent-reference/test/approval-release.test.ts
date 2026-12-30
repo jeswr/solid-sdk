@@ -277,9 +277,17 @@ it.each([
       expect(result.outbound).toHaveLength(1);
       const binding = ledger
         .entries()
-        .find((entry) => entry.record.type === "message-out" && entry.record.approvalBinding);
-      if (!binding) throw new Error("Missing approval message binding");
-      expect(binding.record).toMatchObject({
+        .find((entry) => entry.record.type === "approval-message-binding");
+      const sent = ledger.entries().find((entry) => entry.record.type === "message-out");
+      if (!binding || !sent) throw new Error("Missing approval message binding");
+      // The sent row can be shown in a record range, so the approval is only in the row before.
+      expect(sent.seq).toBe(binding.seq + 1);
+      expect(sent.record).not.toHaveProperty("approvalBinding");
+      const { conversation } = pending.intent;
+      expect(runtime["rangeMessageRecord"](sent.record, conversation)).toBe(true);
+      expect(runtime["rangeMessageRecord"](binding.record, conversation)).toBe(false);
+      expect(binding.record).toMatchObject({ id: result.outbound[0]!.id, kind: "invoke" });
+      expect(sent.record).toMatchObject({
         actionId: `urn:awp:action:${pending.actionDigest}`,
         actionDigest: pending.actionDigest,
       });

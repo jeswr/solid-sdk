@@ -964,6 +964,9 @@ const ROW_ABOUT = [
 /** The action digest is not copied: an approval or a request gives its own. */
 type RowAbout = Partial<Record<(typeof ROW_ABOUT)[number] | "actionDigest", string>>;
 
+const appliedRuleOf = (id: string): RowAbout =>
+  isSafeAbsoluteIri(id) ? { appliedRule: id } : { appliedRuleId: id };
+
 type RecordQuestion = RecordWork & {
   actionDigest?: string;
   messageDigest?: string;
@@ -1475,9 +1478,7 @@ export class AgentRuntime {
                 : "CORE-R-5");
           const applied =
             ruleId && !ruleClause && ruleId !== configuration && ruleId !== subjectConfiguration
-              ? isSafeAbsoluteIri(ruleId)
-                ? { appliedRule: ruleId }
-                : { appliedRuleId: ruleId }
+              ? appliedRuleOf(ruleId)
               : event.kind === "decision" && !ruleId
                 ? (matched?.applied ?? {})
                 : {};
@@ -1727,6 +1728,7 @@ export class AgentRuntime {
         ? {
             mandateStatus: {
               check: (shown) => statusAnswers.checkShown(shown),
+              recall: (shown) => statusAnswers.recall(shown),
               keep: (conversation, shown) => statusAnswers.keep(conversation, shown),
             },
           }
@@ -1751,6 +1753,8 @@ export class AgentRuntime {
       },
       earlierRepresentation: (conversation, before) =>
         this.earlierRepresentation(conversation, before),
+      establishedPrincipal: (conversation, before) =>
+        this.establishedPrincipal(conversation, before),
       requiresRepresentation: (operation) =>
         this.handlers.get(operationKey(operation))?.requiresRepresentation ?? true,
       recordedMessage: (id) => this.retainedMessageViews.get(id),
@@ -2068,13 +2072,16 @@ export class AgentRuntime {
           },
         };
       },
-      organisationApprovals: (intent, rule, at) => {
-        const { state, valid } = this.designatedApprovals(intent, rule, at, {
+      organisationApprovals: (intent, rule, at, ruleId) => {
+        const { state, counted } = this.designatedApprovals(intent, rule, at, {
           allowUsed: this.reauthorising,
           submitted: this.submittedOrganisationApproval,
         });
         if (state === "pass")
-          this.countedApprovals.set(actionDigest(intent), new Set(valid.map(({ id }) => id)));
+          this.countedApprovals.set(actionDigest(intent), {
+            ids: new Set(counted.map(({ id }) => id)),
+            about: { rule: CHECK_CLAUSE["limits-approval"], ...appliedRuleOf(ruleId) },
+          });
         return this.reauthorising &&
           state === "missing" &&
           this.state.organisationApprovals[actionDigest(intent)]?.length
@@ -13703,23 +13710,24 @@ export class AgentRuntime {
       !orgApprovals.length
     )
       return;
-    const approval = this.state.approvals[digest];
-    // One that has expired, or no longer counts for another reason, was not used.
-    const counted = this.countedApprovals.get(digest);
-    for (const answer of [
-      ...(approval?.decision === "approve" ? [approval] : []),
-      ...orgApprovals.filter(({ id }) => counted?.has(id)),
-    ])
+    const use = (id: Iri, about: RowAbout) =>
       this.recordApprovalUse(
-        answer.id,
+        id,
         digest,
         intent.conversation,
         this.decided?.about.configuration,
+        about,
       );
+    // The owner's yes is to this exact action, so the action spends it under any rule.
+    const approval = this.state.approvals[digest];
+    if (approval?.decision === "approve") use(approval.id, this.askingRule(digest));
+    // The last check before the release says which of the others it counted, and for which rule.
+    const counted = this.countedApprovals.get(digest);
+    if (counted) for (const id of counted.ids) use(id, counted.about);
   }
 
-  /** The rule that asked for the approval, as the question states it. */
-  private approvalRule(digest: string): RowAbout {
+  /** The rule that asked the owner, as the question states it. */
+  private askingRule(digest: string): RowAbout {
     const { rule, appliedRule, appliedRuleId } = this.answers(digest, "approve");
     return {
       ...(rule ? { rule } : {}),
@@ -13733,13 +13741,14 @@ export class AgentRuntime {
     digest: string,
     conversation: Iri,
     configuration: string | undefined,
+    about: RowAbout,
   ): void {
     if (this.state.usedApprovals[id]) return;
     this.record({
       type: "approval-consumed",
       ...this.inConversation(conversation),
       ...actionSubject(digest),
-      ...this.approvalRule(digest),
+      ...about,
       configuration: configuration ?? CONFIGURATION_NONE_SELECTED,
       at: this.now(),
       id,
@@ -14011,6 +14020,7 @@ export class AgentRuntime {
       return reject("approval-mismatch");
 
     const at = this.now();
+    this.countedApprovals.delete(digest);
     const { decision, matched, answer } = this.actionDecision(intent, at, withdrawal, false, true);
     const adapter = this.effectAdapters.get(plan.adapter);
     this.recordReleaseDigest =
@@ -16337,7 +16347,10 @@ export class AgentRuntime {
   }
 
   /** The approvals that the last decision about each action rests on. */
-  private readonly countedApprovals = new Map<string, ReadonlySet<Iri>>();
+  private readonly countedApprovals = new Map<
+    string,
+    { readonly ids: ReadonlySet<Iri>; readonly about: RowAbout }
+  >();
 
   private takeNamedApprovalQuestion(digest: string) {
     if (this.namedApprovalQuestion?.digest !== digest) return undefined;
@@ -16915,7 +16928,7 @@ export class AgentRuntime {
         .some(({ record }) => record.type === "approval-refused" && record.id === approval.id)
     )
       this.recordRefusedApproval(approval, reason);
-    if (!used && reason !== "expired") this.showRefusedApproval(approval.actionDigest, reason);
+    if (!used) this.showRefusedApproval(approval.actionDigest, reason);
     this.state.usedApprovals[approval.id] = true;
     this.persist();
     return this.result("rejected", {
@@ -16935,7 +16948,9 @@ export class AgentRuntime {
       caption:
         reason === "stopped-by-principal"
           ? "The signed approval is refused because of the principal's stop."
-          : "The signed approval is refused because it is for no action that is waiting.",
+          : reason === "expired"
+            ? "The signed approval is refused because the question it answers has expired."
+            : "The signed approval is refused because it is for no action that is waiting.",
     });
   }
 
@@ -17042,6 +17057,7 @@ export class AgentRuntime {
           approval.actionDigest,
           approval.conversation,
           String(hold.intent.parameters.offered),
+          this.askingRule(approval.actionDigest),
         );
       else this.state.usedApprovals[approval.id] = true;
       delete this.state.configurationHolds?.[approval.actionDigest];
@@ -17273,6 +17289,7 @@ export class AgentRuntime {
         a.actionDigest,
         a.conversation,
         this.answers(a.actionDigest, a.decision).configuration,
+        this.askingRule(a.actionDigest),
       );
       delete this.state.pending[a.actionDigest];
       if (conv) this.closeLocally(conv.id, "refused", "execution-failed");
@@ -17730,7 +17747,7 @@ export class AgentRuntime {
   /** The record holds the original signed message, including its native credential projection.
    * Only look backwards from the use, so a later presentation cannot authorize an older delivery.
    */
-  private earlierRepresentation(conv: ConversationState, before: Iri): EvidenceItem | undefined {
+  private earlierRepresentation(conv: ConversationState, before: Iri) {
     const { id: conversation, history } = conv;
     const position = history.findLastIndex(
       (entry) => entry.direction === "in" && entry.id === before,
@@ -17778,15 +17795,23 @@ export class AgentRuntime {
         if (!decision?.admitted || decision.digest !== record.digest) continue;
       }
       const items = message.evidence ?? [];
-      if (record.representationIndex !== undefined) {
-        const item = items[record.representationIndex];
-        return item?.role === "representation" ? item : undefined;
-      }
+      const shown = (item: EvidenceItem | undefined) =>
+        item?.role === "representation" ? { item, party: message.from.onBehalfOf } : undefined;
+      if (record.representationIndex !== undefined) return shown(items[record.representationIndex]);
       const representations = items.filter((item) => item.role === "representation");
       if (representations.length)
-        return representations.length === 1 ? representations[0] : undefined;
+        return representations.length === 1 ? shown(representations[0]) : undefined;
     }
     return undefined;
+  }
+
+  /** Whom the peer acts for in this conversation, by the agreement or the mandate they showed. */
+  private establishedPrincipal(conv: ConversationState, before: Iri): Iri | undefined {
+    const agreement = conv.agreement ? this.state.agreements[conv.agreement] : undefined;
+    const peer = [agreement?.offeror, agreement?.acceptor].find(
+      (party) => party && party.actor !== this.identity.actor,
+    );
+    return peer?.onBehalfOf ?? this.earlierRepresentation(conv, before)?.party;
   }
 
   private async checkRepresentation(
@@ -19528,7 +19553,25 @@ export class AgentRuntime {
         // The payload-free authorisation basis of a protected disclosure (kind + reference).
         ...(opts.conditions ? { conditions: opts.conditions } : {}),
       };
-      const recordDelivery = () => this.record({ type: "message-out", ...deliveryRecord });
+      // A record range can show the row of a sent invocation, and never its approval. So the
+      // approval has a row of its own, just before it.
+      const { approvalBinding, ...sentRecord } = deliveryRecord;
+      const recordDelivery =
+        kind === "invoke" && approvalBinding
+          ? () => {
+              const { id, conversation, digest, at } = sentRecord;
+              this.record({
+                type: "approval-message-binding",
+                id,
+                kind,
+                conversation,
+                digest,
+                approvalBinding,
+                at,
+              });
+              this.record({ type: "message-out", ...sentRecord });
+            }
+          : () => this.record({ type: "message-out", ...deliveryRecord });
       const recordWithdrawal = () => {
         if (withdrawal && message.kind === "refuse") {
           this.record({

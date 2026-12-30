@@ -2327,6 +2327,19 @@ it.each([
     expect(rows.filter((r) => r.type === "approval-refused")).toEqual([
       expect.objectContaining({ actionDigest: digest, reason: "expired" }),
     ]);
+    // The trace says so once, also when the same answer comes again.
+    refused(await runtime.submitApproval(signed), "expired");
+    expect(
+      f.trace
+        .events()
+        .filter(({ caption }) => caption?.startsWith("The signed approval is refused"))
+        .map(({ caption, reason }) => ({ caption, reason })),
+    ).toEqual([
+      {
+        caption: "The signed approval is refused because the question it answers has expired.",
+        reason: "expired",
+      },
+    ]);
     expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual(
       beforeExpiry.filter((finding) => finding.problem !== "hold-open"),
     );

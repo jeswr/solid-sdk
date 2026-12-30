@@ -230,7 +230,7 @@ describe("record audit", () => {
     "other action",
     "other document",
     "expired",
-  ] as const)("review 6: audits a legacy binding given again: %s", async (kind) => {
+  ] as const)("review 6: audits a binding given again, in the sent row or before it: %s", async (kind) => {
     const approval = {
       type: "approval",
       id: "urn:test:legacy-approval",
@@ -251,30 +251,33 @@ describe("record audit", () => {
       messageDigest: binding.messageDigest,
     };
     const other = { ...intent("pay"), parameters: { amount: 1 } };
-    const entries = ledger(
-      approval,
-      approved,
-      check,
-      { ...message, approvalBinding: binding },
-      released,
-      kind === "other action"
-        ? { ...approved, action: other, actionDigest: actionDigest(other) }
-        : approved,
-      check,
-      kind === "other document" ? { ...released, messageDigest: "sha-256:other" } : released,
-    );
-    let verified = 0;
-    const report = await auditReleases(entries, evaluate, {
-      head: entries.at(-1),
-      verifyApproval: async (_, release) => {
-        verified++;
-        return release.digest === approval.actionDigest && (kind !== "expired" || verified === 1);
-      },
-    });
-    expect(report.judged.map(({ verdict }) => verdict)).toEqual([
-      "inside",
-      kind === "same" ? "inside" : "outside",
-    ]);
+    const own = { ...message, type: "approval-message-binding", approvalBinding: binding };
+    for (const rows of [[{ ...message, approvalBinding: binding }], [own, message]]) {
+      const entries = ledger(
+        approval,
+        approved,
+        check,
+        ...rows,
+        released,
+        kind === "other action"
+          ? { ...approved, action: other, actionDigest: actionDigest(other) }
+          : approved,
+        check,
+        kind === "other document" ? { ...released, messageDigest: "sha-256:other" } : released,
+      );
+      let verified = 0;
+      const report = await auditReleases(entries, evaluate, {
+        head: entries.at(-1),
+        verifyApproval: async (_, release) => {
+          verified++;
+          return release.digest === approval.actionDigest && (kind !== "expired" || verified === 1);
+        },
+      });
+      expect(report.judged.map(({ verdict }) => verdict)).toEqual([
+        "inside",
+        kind === "same" ? "inside" : "outside",
+      ]);
+    }
   });
 
   it.each([

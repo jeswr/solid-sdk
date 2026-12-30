@@ -825,6 +825,28 @@ it("refuses an answer to an invocation whose release failed late", async () => {
     reason: "wrong-audience",
     outbound: [],
   });
+  withMirror.close();
+  // Older saved states kept the invocation in the history without its outbox entry.
+  const old = f.store.load();
+  const conv = required(old.conversations[f.conversation]);
+  old.conversations[f.conversation] = {
+    ...conv,
+    history: [...conv.history, { id, direction: "out", kind: "invoke", phaseAfter: conv.phase }],
+  };
+  f.store.save(old);
+  const reopened = await f.make();
+  const again = await craftSigned(f.cast.get(sender.name), {
+    ...f.message(32),
+    kind: "deliver",
+    conversation: f.conversation,
+    inReplyTo: id,
+    body: delivery(id, f.agreement),
+  });
+  expect(await reopened.receive(again, { directHttp: { replyTo: id } })).toMatchObject({
+    disposition: "rejected",
+    reason: "wrong-audience",
+    outbound: [],
+  });
 });
 
 it.each([

@@ -515,6 +515,7 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
   },
   "message-in": message,
   "message-out": message,
+  "approval-message-binding": message,
   "item-received": transfer,
   "item-released": transfer,
   "configuration-memory-evicted": {

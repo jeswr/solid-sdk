@@ -254,13 +254,17 @@ export interface InboundDeps {
   readonly earlierRepresentation?: (
     conversation: ConversationState,
     before: Iri,
-  ) => EvidenceItem | undefined;
+  ) => { readonly item: EvidenceItem; readonly party?: Iri } | undefined;
+  /** Whom the peer acts for here, once known: a later mandate has to come from them (AU-7). */
+  readonly establishedPrincipal?: (conversation: ConversationState, before: Iri) => Iri | undefined;
   readonly requiresRepresentation?: (operation: OperationRef) => boolean;
   readonly configurationFloor?: (message: AnyMessage) => string | undefined;
   readonly rememberConfiguration?: (party: Iri, configuration: string) => void;
   /** `mandate-signed` 0.2: a fresh, signed status for the mandate the sender showed. */
   readonly mandateStatus?: {
     readonly check: (shown: ShownMandate) => Promise<MandateStatusFailure | undefined>;
+    /** What is known of one accepted earlier, for a message with no lasting effect. Asks nobody. */
+    readonly recall: (shown: ShownMandate) => Promise<MandateStatusFailure | undefined>;
     /** Keep the accepted mandate, so that each later action under it is checked again. */
     readonly keep: (conversation: Iri, shown: ShownMandate) => void;
   };
@@ -1529,7 +1533,22 @@ export class InboundGate {
           reason: failure,
         });
     }
-    if (this.deps.mandateStatus && (!recheck || expect.conversation)) {
+    if (this.deps.mandateStatus && s.mandate !== undefined && recheck && !expect.conversation) {
+      const failure = await this.deps.mandateStatus.recall({
+        mandate: s.mandate,
+        party: s.party,
+        actor: s.actor,
+        kids: [s.actorKid],
+      });
+      if (failure)
+        return done({
+          ...base,
+          party: s.party,
+          statement: s.id,
+          outcome: failure === "lookup-failed" ? "unresolved" : "not-accepted",
+          reason: failure,
+        });
+    } else if (this.deps.mandateStatus && (!recheck || expect.conversation)) {
       const shown = {
         mandate: s.mandate,
         party: s.party,
@@ -1606,7 +1625,8 @@ export class InboundGate {
     };
     if (!msg.from.actor || !msg.from.onBehalfOf || (recheck && (!kid || !evidence.length)))
       return done({ ...base, outcome: "not-accepted", reason: "representation-missing" });
-    if (conv.peer.party && conv.peer.party !== msg.from.onBehalfOf)
+    const principal = this.principalOf(conv, msg);
+    if (principal && principal !== msg.from.onBehalfOf)
       return done({ ...base, outcome: "not-accepted", reason: "representation-invalid" });
     if (
       this.deps.gate.authorityChains &&
@@ -1705,6 +1725,10 @@ export class InboundGate {
     );
   }
 
+  principalOf(conv: ConversationState, msg: AnyMessage): Iri | undefined {
+    return conv.peer.party ?? this.deps.establishedPrincipal?.(conv, msg.id);
+  }
+
   /** The first accepted statement, or the last tried. A status check ends the search. */
   async assessShown(
     items: readonly EvidenceItem[],
@@ -1786,7 +1810,7 @@ export class InboundGate {
       msg,
       scope.operation.id,
       kid,
-      earlier ? [earlier] : [],
+      earlier ? [earlier.item] : [],
       (_, shown) => {
         if (shown) accepted?.(shown);
       },
@@ -5282,7 +5306,7 @@ export class Admission {
     party: Iri,
   ) {
     const { actor } = msg.from;
-    if (!actor || (conv.peer.party && conv.peer.party !== party)) return undefined;
+    if (!actor || (this.gate.principalOf(conv, msg) ?? party) !== party) return undefined;
     const evidence = msg.evidence ?? [];
     const items = evidence.filter((e) => e.role === "representation" && e.format === "jws-compact");
     const kid = this.signedBy?.kid;
@@ -5316,7 +5340,10 @@ export class Admission {
     purpose: Iri | undefined,
   ): Promise<RepresentationAssessment | undefined> {
     const evidence = msg.evidence ?? [];
-    if (!evidence.some(({ role }) => role === "representation")) return undefined;
+    // The one accepted earlier, shown again, is checked as the earlier one.
+    const earlier = this.deps.earlierRepresentation?.(conv, msg.id)?.item.value;
+    const others = evidence.filter((e) => e.role === "representation" && e.value !== earlier);
+    if (!others.length) return undefined;
     const within = conv.operation?.id === operation.id ? undefined : conv.operation?.id;
     let index: number | undefined;
     let mandate: ShownMandate | undefined;
@@ -5335,7 +5362,7 @@ export class Admission {
         purpose,
         within,
       );
-    const assessment = await check(operation.id, evidence);
+    const assessment = await check(operation.id, others);
     const item = index === undefined ? undefined : evidence[index];
     if (assessment.outcome !== "accepted" || !item) return undefined;
     // A representation statement was checked for both operations at once.

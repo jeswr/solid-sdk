@@ -128,6 +128,11 @@ export class MandateStatusGate {
     return status.reason;
   }
 
+  /** For a message with no lasting effect: what the last saved answer says (AU-7a). */
+  recall(shown: ShownMandate) {
+    return this.answers.recall(shown);
+  }
+
   /** Keep an accepted mandate, so that each later action under it is checked again. */
   keep(conversation: Iri, shown: ShownMandate): void {
     this.host.set(

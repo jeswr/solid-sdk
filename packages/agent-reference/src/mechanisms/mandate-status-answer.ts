@@ -195,6 +195,14 @@ export class MandateStatusAnswers {
     };
   }
 
+  /** What is already known of a mandate that was accepted before. Nobody is asked. */
+  async recall(shown: ShownMandate): Promise<MandateStatusFailure | undefined> {
+    const read = await this.mandate(shown);
+    if (!read) return "representation-invalid";
+    if (this.options.withdrawn.has(read.digest)) return "mandate-withdrawn";
+    return this.options.withdrawn.full(read.mandate) ? "lookup-failed" : undefined;
+  }
+
   /** Verify a signed withdrawal handed over directly. It is recorded when it is accepted. */
   async withdrawal(shown: ShownMandate, jws: string): Promise<VerifiedWithdrawal | undefined> {
     const read = await this.mandate(shown, true);

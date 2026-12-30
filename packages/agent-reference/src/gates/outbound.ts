@@ -354,6 +354,8 @@ export interface OutboundDeps {
     intent: ActionIntent,
     rule: ApprovalsRule,
     at: string,
+    /** The mandate rule that asks for them, as the verdicts name it. */
+    ruleId: string,
   ) => ApprovalState;
   readonly requestNamedApproval?: (intent: ActionIntent, people: readonly Iri[]) => void;
   /**
@@ -2963,7 +2965,12 @@ export class OutboundGate {
     const relianceDigest = digestOf(reliance.map((h) => h.digest).sort());
     const relianceApproved = this.deps.personApproved?.(intent, at) === true;
     const approvalState = approvals
-      ? (this.deps.organisationApprovals?.(intent, approvals, decision.at) ?? "missing")
+      ? (this.deps.organisationApprovals?.(
+          intent,
+          approvals,
+          decision.at,
+          approvalMatch?.rule.id ?? subject,
+        ) ?? "missing")
       : "pass";
     const mayAskOverBudget =
       !!budgetExceeded && mayAskBudget && this.budgetApprovalAllowed(intent, verifiedPayee);

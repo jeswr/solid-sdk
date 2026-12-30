@@ -125,6 +125,8 @@ async function harness(existing?: { root: string; engine: Engine }) {
     failSave?: boolean;
     /** Override fields of the next release row's approval binding. */
     binding?: { approval?: string; intentDigest?: string };
+    /** Put that binding in a row of its own before the release row, as for an invocation. */
+    ownRow?: boolean;
   } = {};
   const { prompts, sink } = approvalPrompts(undefined, stateDir);
   const runtime = {
@@ -171,16 +173,16 @@ async function harness(existing?: { root: string; engine: Engine }) {
         record({ type: "authorisation-decision", actionDigest: held, outcome: "permit" });
       if (decision === "approve") {
         const approval = hooks.binding?.approval ?? payload.id;
-        record({
-          type: "message-out",
-          id: released,
-          approvalBinding: {
-            type: "approval-message-binding",
-            approval,
-            approvals: [approval],
-            intentDigest: hooks.binding?.intentDigest ?? held,
-          },
-        });
+        const approvalBinding = {
+          type: "approval-message-binding",
+          approval,
+          approvals: [approval],
+          intentDigest: hooks.binding?.intentDigest ?? held,
+        };
+        if (hooks.ownRow) {
+          record({ type: "approval-message-binding", id: released, approvalBinding });
+          record({ type: "message-out", id: released });
+        } else record({ type: "message-out", id: released, approvalBinding });
       }
       // The rows are appended but the state save fails: nothing past the checkpoint is saved.
       if (hooks.failSave) {
@@ -1316,12 +1318,26 @@ test("a later hold of the same digest is never followed from the record alone", 
   });
 });
 
-test("a release row with another approval id or another digest is never a release", async () => {
+test("a release row whose approval is in the row before it is a release", async () => {
+  const h = await harness();
+  const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
+  h.hooks.ownRow = true;
+  h.approve(D1);
+  expect(await h.adapter.status(asked.id)).toMatchObject({ outcome: "go" });
+  const again = await harness({ root: h.root, engine: h.engine });
+  expect(await again.adapter.status(asked.id)).toMatchObject({ outcome: "go" });
+});
+
+test.each([
+  false,
+  true,
+])("a release row with another approval id or another digest is never a release (own row: %s)", async (ownRow) => {
   for (const binding of [
     { approval: "urn:uuid:00000000-0000-4000-8000-00000000abcd" },
     { intentDigest: D2 },
   ]) {
     const h = await harness();
+    h.hooks.ownRow = ownRow;
     const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
     h.hooks.binding = binding;
     h.approve(D1);

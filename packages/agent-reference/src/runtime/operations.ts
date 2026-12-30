@@ -218,7 +218,11 @@ export interface OperationHandler {
   readonly inputSchema?: z.ZodType<JsonObject>;
   readonly referenceEvidenceSchema?: z.ZodType;
   eraseReferenceCopy?(item: Iri, grant: Iri): boolean;
-  /** Peer must present a representation statement covering this operation. */
+  /**
+   * The peer shows a representation statement covering this operation with each `propose`,
+   * `accept` and `invoke`: one shown earlier does not stand in for it. A later `deliver` or
+   * `receipt` rests on the one accepted earlier, unless it shows another (AU-7).
+   */
   readonly requiresRepresentation: boolean;
   /**
    * Responder: the approval level the principal's approval must reach for this operation,

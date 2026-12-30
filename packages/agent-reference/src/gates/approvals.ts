@@ -54,6 +54,8 @@ export type ApprovalState = "pass" | "missing" | "invalid" | "mismatch";
 export interface ApprovalAssessment {
   readonly state: ApprovalState;
   readonly valid: readonly OrganisationApproval[];
+  /** The approvals that a pass rests on, one for each person. Empty in every other state. */
+  readonly counted: readonly OrganisationApproval[];
 }
 
 export const ORGANISATION_APPROVAL_TYP = "awp-organisation-approval+jws";
@@ -85,8 +87,9 @@ export function assessApprovalsForDigest(
   input: ApprovalInputs,
 ): ApprovalAssessment {
   if (input.approvals.some((approval) => approval.actionDigest !== digest))
-    return { state: "mismatch", valid: [] };
-  if (input.rule.distinctFromRequester && !input.requester) return { state: "invalid", valid: [] };
+    return { state: "mismatch", valid: [], counted: [] };
+  if (input.rule.distinctFromRequester && !input.requester)
+    return { state: "invalid", valid: [], counted: [] };
   const roles = input.memory
     .context(input.task)
     .filter(
@@ -131,9 +134,14 @@ export function assessApprovalsForDigest(
     signersByKey.set(kid, signers);
   }
   const valid = eligible.filter(({ kid }) => signersByKey.get(kid)?.size === 1);
-  if (input.submitted && !valid.includes(input.submitted)) return { state: "invalid", valid };
-  const count = new Set(valid.map(({ signer }) => signer)).size;
-  return { state: count >= input.rule.count ? "pass" : "missing", valid };
+  if (input.submitted && !valid.includes(input.submitted))
+    return { state: "invalid", valid, counted: [] };
+  const counted = valid.filter(
+    ({ signer }, index) => valid.findIndex((other) => other.signer === signer) === index,
+  );
+  return counted.length >= input.rule.count
+    ? { state: "pass", valid, counted }
+    : { state: "missing", valid, counted: [] };
 }
 
 export function checkOrganisationApprovals(

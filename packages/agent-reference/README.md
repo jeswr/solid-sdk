@@ -703,6 +703,12 @@ for each layer. New identifiers are under `https://answerableagents.org/ns/`. Th
 does not load these three files; `test/registries-profiles.test.ts` keeps them in step with
 the specification documents and the engine's lists.
 
+A range shows the row of a sent invocation only together with its full signed message. The row
+also gives the identifier and digest of the action and the number of the row that let it go. The
+digest covers the action's purpose. If the message doesn't state the purpose, a reader who
+guesses it can check the guess against the digest. The approval behind the message is in a row
+of its own, which the range leaves out.
+
 A range shown to a forum proves less about the implementation statement than the whole
 record does. The peer's anchor receipt carries the statement digest that the subject gave
 it. The peer cannot check it. `verifyLedgerRange` shows that the entries after the anchor

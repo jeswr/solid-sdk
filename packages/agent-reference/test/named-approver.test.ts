@@ -1303,6 +1303,64 @@ it("counts a current quorum when a surplus approval expires during the final flu
     }).toEqual({ rule, appliedRule, appliedRuleId });
 });
 
+it("spends one approval for each person that a quorum counted", async () => {
+  const f = await fixture({
+    peopleRule: { ...namedRule, count: 2, people: [person, "urn:other"] },
+  });
+  expect((await f.submit({ id: "urn:approval:first" })).disposition).toBe("pending-approval");
+  expect((await f.submit({ id: "urn:approval:second" })).disposition).toBe("pending-approval");
+  const last = await f.submit({ id: "urn:approval:other", signer: "urn:other" }, f.other.actorKey);
+  expect(last.disposition).toBe("accepted");
+  expect(f.released()).toBe(1);
+  const used = f.ledger.entries().filter(({ record }) => record.type === "approval-consumed");
+  expect(used.map(({ record }) => record.id)).toEqual(["urn:approval:first", "urn:approval:other"]);
+  const saved = f.store.load().usedApprovals;
+  expect(Object.keys(saved).sort()).toEqual(["urn:approval:first", "urn:approval:other"]);
+});
+
+it.each([
+  "autonomous",
+  "another rule",
+] as const)("spends what the last check counted, and names its rule: %s", async (then) => {
+  const changeAt = "2026-11-13T09:00:00.001Z";
+  const until = (operator: "lt" | "gteq") => [
+    { leftOperand: "dateTime" as const, operator, rightOperand: changeAt },
+  ];
+  const later = { ...permission, id: "urn:rule:later", constraints: until("gteq") };
+  let onFlush = () => {};
+  const f = await fixture({
+    rules: [
+      { ...permission, id: "urn:rule:first", approvals: namedRule, constraints: until("lt") },
+      ...(then === "autonomous" ? [] : [{ ...later, approvals: namedRule }]),
+    ],
+    autonomousRules: then === "autonomous" ? [later] : [],
+    recordMirror: {
+      async flush() {
+        onFlush();
+        return true;
+      },
+    },
+  });
+  let flushes = 0;
+  onFlush = () => {
+    if (++flushes === 2) f.advance(changeAt);
+  };
+  await f.submit();
+  expect(flushes).toBeGreaterThanOrEqual(2);
+  expect(f.released()).toBe(1);
+  const used = f.ledger
+    .entries()
+    .map(({ record }) => record)
+    .filter(({ type }) => type === "approval-consumed");
+  if (then === "autonomous") {
+    expect(used).toEqual([]);
+    expect(f.store.load().usedApprovals).toEqual({});
+  } else
+    expect(used).toEqual([
+      expect.objectContaining({ id: "urn:approval:note", appliedRule: "urn:rule:later" }),
+    ]);
+});
+
 it("does not execute or consume an approval that expires during the final record flush", async () => {
   let onFlush = () => {};
   const f = await fixture({

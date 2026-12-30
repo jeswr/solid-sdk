@@ -64,6 +64,12 @@ export type ReleaseEvaluator = (
 
 const point = (entry: LedgerEntry): ChainPoint => ({ seq: entry.seq, hash: entry.hash });
 
+/** The row of a sent invocation leaves its approval to the row before it. */
+export const withBinding = (entry: LedgerEntry, approvalBinding: unknown): LedgerEntry =>
+  approvalBinding === undefined || entry.record.approvalBinding !== undefined
+    ? entry
+    : { ...entry, record: { ...entry.record, approvalBinding } };
+
 /** A message binding names the document that the gate actually released. */
 function matchesDocument(
   binding: { message?: unknown; messageDigest?: unknown },
@@ -117,13 +123,17 @@ export async function auditReleases(
   let message: LedgerEntry | undefined;
   const closed = new Set<string>();
   let checks: LedgerEntry["record"][] = [];
+  const bindings = new Map<string, unknown>();
   for (const entry of entries) {
     const record = entry.record as Record<string, unknown>;
     if (record.producer === "core") continue;
+    if (record.type === "approval-message-binding")
+      bindings.set(String(record.id), record.approvalBinding);
     if (record.type === "approval" && typeof record.id === "string")
       approvals.set(record.id, entry);
     if (record.type === "approval-consumed" && typeof record.id === "string") spent.add(record.id);
     if (record.type === "message-release-aborted") {
+      bindings.delete(String(record.id));
       // Checks and authorisation for an aborted release must not judge a later release.
       pending = undefined;
       message = undefined;
@@ -144,7 +154,7 @@ export async function auditReleases(
       // authorisation unsafe to attribute.
       if (message || !action?.conversation || record.conversation !== action.conversation)
         pending = undefined;
-      message = entry;
+      message = withBinding(entry, bindings.get(String(record.id)));
     }
     if (record.type === "gate-check" && record.gate === "outbound-gate") {
       checks.push(entry.record);
