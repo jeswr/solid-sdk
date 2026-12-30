@@ -1,0 +1,9 @@
+{
+  "$comment": "AUTHORED-BY Claude Opus 5.6",
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "erasableSyntaxOnly": false
+  },
+  "include": ["test/conversation.test.ts"],
+  "exclude": []
+}

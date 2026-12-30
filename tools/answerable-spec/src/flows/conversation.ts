@@ -6,18 +6,8 @@
  * state. A guard or effect without a meaning here, or the other way round, is a load error.
  */
 
-import {
-  DatasetWrapper,
-  LiteralAs,
-  OptionalFrom,
-  SetFrom,
-  TermAs,
-  TermFrom,
-  TermWrapper,
-} from "@rdfjs/wrapper";
 import type { Store } from "n3";
-import { DataFactory } from "n3";
-import { ANS } from "../names.ts";
+import { graphOf, localName } from "./graph.ts";
 
 export type Side = "self" | "peer";
 export type Direction = "sent" | "received";
@@ -30,6 +20,8 @@ export interface MessageEvent {
   readonly id: string;
   readonly conversation: string;
   readonly configuration: string;
+  /** The agent at the other end: who sent a received message, or whom a sent one is for. */
+  readonly peer?: string;
   readonly inReplyTo?: string;
   readonly body: Fields;
   readonly at: string;
@@ -68,6 +60,7 @@ export interface Memory {
   readonly conversation: string;
   readonly state: string;
   readonly configuration?: string;
+  readonly peer?: string;
   readonly messages: readonly { readonly id: string; readonly direction: Direction }[];
   readonly operation?: Fields;
   readonly offer?: {
@@ -105,6 +98,8 @@ export interface Transition {
   readonly to?: string;
   readonly guards: readonly string[];
   readonly effects: readonly string[];
+  /** The reason for a message that meant this transition in a state where it does not start. */
+  readonly elsewhere?: string;
 }
 export interface Conversation {
   readonly states: ReadonlyMap<string, boolean>;
@@ -115,7 +110,12 @@ export interface Conversation {
 }
 export type StepResult =
   | { readonly ok: true; readonly memory: Memory; readonly transition: string }
-  | { readonly ok: false; readonly reasons: readonly string[] };
+  | {
+      readonly ok: false;
+      readonly reasons: readonly string[];
+      /** The guards that failed. None means that nothing of this kind can come now. */
+      readonly broken: readonly string[];
+    };
 
 interface Context {
   /** Whether the state of this side is one that the graph calls terminal. */
@@ -176,6 +176,8 @@ const agreementGoverns = (memory: Memory, basis: Fields) =>
 
 const guards: Readonly<Record<string, (context: Context) => boolean>> = {
   "same-conversation": ({ memory, message }) => message?.conversation === memory.conversation,
+  "from-the-peer": ({ memory, message }) =>
+    message?.direction !== "received" || memory.peer === undefined || message.peer === memory.peer,
   "not-closed": (context) => !context.closed || crosses(context),
   "message-limit": (context) =>
     crosses(context) || context.memory.messages.length < context.setting.maxMessages,
@@ -213,7 +215,6 @@ const guards: Readonly<Record<string, (context: Context) => boolean>> = {
     return before(message.at, expiry);
   },
   "asks-to-replace-delivery": (context) => agreedDelivery(context) !== undefined,
-  "asks-about-request": (context) => agreedDelivery(context) === undefined,
   "is-withdrawal": ({ message }) => message?.body.termsDigest !== undefined,
   "no-withdrawal": ({ message }) => message?.body.termsDigest === undefined,
   "withdraws-own-open-offer": ({ memory, message, by }) =>
@@ -233,6 +234,7 @@ const guards: Readonly<Record<string, (context: Context) => boolean>> = {
     message.inReplyTo === message.body.ref,
   "under-agreement": ({ message }) => object(message?.body.basis).kind === "agreement",
   "not-under-agreement": ({ message }) => object(message?.body.basis).kind !== "agreement",
+  "repeats-no-agreed-request": ({ message }) => object(message?.body.basis).kind !== "agreement",
   "names-agreement": ({ memory, message }) => agreementGoverns(memory, object(message?.body.basis)),
   "no-challenge-named": ({ message }) => !message?.body.challenge,
   "answers-challenge": ({ memory, message, by }) => {
@@ -399,36 +401,11 @@ const effects: Readonly<Record<string, (context: Context) => Partial<Memory>>> =
 const acknowledged = (memory: Memory, message: MessageEvent) =>
   message.body.ref === memory.crossing?.acceptance || message.body.ref === memory.agreement?.id;
 
-class TransitionNode extends TermWrapper {
-  names(property: string): string[] {
-    const terms = SetFrom.subjectPredicate(
-      this,
-      ANS + property,
-      TermAs.instance(TermWrapper),
-      TermFrom.instance,
-    );
-    return [...terms].map((term) => localName(term.value));
-  }
-  optional(property: string): string | undefined {
-    return this.names(property)[0];
-  }
-  get terminal() {
-    return OptionalFrom.subjectPredicate(this, `${ANS}terminal`, LiteralAs.boolean) === true;
-  }
-}
-class ConversationGraph extends DatasetWrapper {
-  all(type: string) {
-    return [...this.instancesOf(ANS + type, TransitionNode)];
-  }
-}
-const localName = (iri: string) =>
-  iri.slice(Math.max(iri.lastIndexOf("/"), iri.lastIndexOf("#")) + 1);
-
 /** Reads the conversation and refuses a graph whose guards or effects this file cannot decide. */
 export function loadConversation(data: Store): Conversation {
-  const graph = new ConversationGraph(data, DataFactory);
+  const graph = graphOf(data);
   const states = new Map(
-    graph.all("ConversationState").map((s) => [localName(s.value), s.terminal]),
+    graph.all("ConversationState").map((s) => [localName(s.value), s.flag("terminal")]),
   );
   const every = "every-message";
   const guardNodes = graph.all("Guard");
@@ -458,6 +435,7 @@ export function loadConversation(data: Store): Conversation {
       to: node.optional("to"),
       guards: node.names("guard"),
       effects: node.names("effect"),
+      elsewhere: node.optional("elsewhereReason"),
     };
   });
   const reasons = new Map(
@@ -482,7 +460,11 @@ export function allowed(
   memory: Memory,
   event: MessageEvent | LocalEvent,
   setting: Setting,
-): { readonly transitions: readonly Transition[]; readonly reasons: readonly string[] } {
+): {
+  readonly transitions: readonly Transition[];
+  readonly reasons: readonly string[];
+  readonly broken: readonly string[];
+} {
   const message = isMessage(event) ? event : undefined;
   const context: Context = {
     memory,
@@ -494,25 +476,33 @@ export function allowed(
   const failing = (names: readonly string[]) => names.filter((name) => !guards[name]?.(context));
   const reasonsOf = (names: readonly string[]) =>
     names.flatMap((name) => model.reasons.get(name) ?? []);
-  if (message) {
-    const broken = failing(model.always);
-    if (broken.length > 0) return { transitions: [], reasons: reasonsOf(broken) };
-  }
-  const here = model.transitions.filter(
-    (transition) =>
-      transition.from.has(memory.state) &&
-      (message
-        ? transition.kind === message.kind && transition.directions.includes(message.direction)
-        : transition.event === (event as LocalEvent).event),
+  const broken = message ? failing(model.always) : [];
+  const caused = model.transitions.filter((transition) =>
+    isMessage(event)
+      ? transition.kind === event.kind && transition.directions.includes(event.direction)
+      : transition.event === event.event,
   );
+  const here = caused.filter((transition) => transition.from.has(memory.state));
   const possible = here.filter((transition) => failing(transition.guards).length === 0);
-  if (possible.length > 0) return { transitions: possible, reasons: [] };
+  if (possible.length > 0 && broken.length === 0)
+    return { transitions: possible, reasons: [], broken };
   // A transition whose guards without a reason fail was not the one that the message meant.
-  const meant = here.filter((transition) =>
-    failing(transition.guards).every((name) => model.reasons.has(name)),
-  );
-  const reasons = meant.flatMap((transition) => reasonsOf(failing(transition.guards)));
-  return { transitions: [], reasons: reasons.length > 0 ? [...new Set(reasons)] : [MISFIT] };
+  const isMeant = (transition: Transition) =>
+    failing(transition.guards).every((name) => model.reasons.has(name));
+  const meant = here.filter(isMeant);
+  const elsewhere = caused.filter((entry) => !here.includes(entry) && isMeant(entry));
+  const misfit =
+    meant.length > 0
+      ? meant.flatMap((transition) => reasonsOf(failing(transition.guards)))
+      : possible.length > 0
+        ? []
+        : [MISFIT, ...elsewhere.flatMap((transition) => transition.elsewhere ?? [])];
+  // Any of these reasons may be given (CORE-E-9).
+  return {
+    transitions: [],
+    reasons: [...new Set([...reasonsOf(broken), ...misfit])],
+    broken: [...broken, ...meant.flatMap((transition) => failing(transition.guards))],
+  };
 }
 /** Section 5.2 of Decision Semantics gives this code to a kind that cannot come next. */
 const MISFIT = "protocol-violation";
@@ -523,17 +513,17 @@ export function step(
   event: MessageEvent | LocalEvent,
   setting: Setting,
 ): StepResult {
-  const { transitions, reasons } = allowed(model, memory, event, setting);
+  const { transitions, reasons, broken } = allowed(model, memory, event, setting);
   const [transition] = transitions;
-  if (!transition) return { ok: false, reasons };
+  if (!transition) return { ok: false, reasons, broken };
   const message = isMessage(event) ? event : undefined;
-  let next: Memory = memory;
   const by: Side = message?.direction === "received" ? "peer" : "self";
-  for (const name of transition.effects)
-    next = {
-      ...next,
-      ...effects[name]?.({ memory: next, ...(message && { message }), by, setting, closed: false }),
-    };
+  // Every effect reads the memory as it was, so their order does not matter.
+  const context = { memory, ...(message && { message }), by, setting, closed: false };
+  const next: Memory = Object.assign(
+    { ...memory },
+    ...transition.effects.map((name) => effects[name]?.(context)),
+  );
   return {
     ok: true,
     transition: transition.name,
@@ -542,6 +532,7 @@ export function step(
       state: transition.to ?? memory.state,
       ...(message && {
         messages: [...memory.messages, { id: message.id, direction: message.direction }],
+        ...(message.peer !== undefined && { peer: message.peer }),
         ...(!isNotice(message) && { configuration: message.configuration }),
       }),
     },

@@ -21,7 +21,7 @@
     ans:key :team-key .
 :agent a ans:Entity ; rdfs:label "The operations team's agent" ;
     ans:role ans:Agent ; ans:traceAgent "receiver-agent" ;
-    ans:identifier <urn:fictional:production-change:receiver-agent> ;
+    ans:identifier <urn:fictional:production-change:receiver-agent:actor> ;
     ans:key :agent-key ; ans:actsFor :team .
 :team-key a ans:Key ; rdfs:label "Key of the operations team" .
 :agent-key a ans:Key ; rdfs:label "Key of the agent" .
