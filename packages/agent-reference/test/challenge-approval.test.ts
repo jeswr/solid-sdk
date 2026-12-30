@@ -169,6 +169,7 @@ async function challenged(
     actionDigest: pending.actionDigest,
     statement,
     attest,
+    mandate: owner.mandateJws,
     approval,
     shortApproval,
     expiresAt,
@@ -339,6 +340,17 @@ it("permits the exact admitted face attestation with the caller's approval", asy
   expect(
     (await f.runtime.submitApproval(await f.approval(), { evidence: [evidence] })).outbound,
   ).toHaveLength(1);
+});
+
+it("carries a face attestation and supporting evidence supplied with the answer", async () => {
+  const f = await challenged();
+  const evidence = [
+    await f.attest(),
+    { role: "authorisation" as const, format: "jws-compact", value: f.mandate },
+  ];
+  const result = await f.runtime.submitApproval(await f.approval(), { evidence });
+  expect(result).toMatchObject({ disposition: "accepted", outbound: [{ kind: "invoke" }] });
+  expect(result.outbound[0]?.message.evidence?.slice(-2)).toEqual(evidence);
 });
 
 it("refuses a copy of the admitted attestation with another signature (sst-ans.84)", async () => {
