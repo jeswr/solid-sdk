@@ -26,6 +26,7 @@ import {
   type DoseRecord,
   emptyHealthDocument,
   type HealthDocument,
+  HealthIoError,
   Immunization,
   MedicationStatement,
   type Precondition,
@@ -620,8 +621,10 @@ export async function saveRecord(
     const start = Math.floor(+now / 1000) * 1000;
     generateDueDoses(scheduleFor(iri, input), { start, end: start }, input.timeZone);
   }
-  const document =
-    "create" in condition ? emptyHealthDocument() : (await store.read(path)).document;
+  const stored = "create" in condition ? undefined : await store.read(path);
+  if ("etag" in condition && stored?.etag !== condition.etag)
+    throw new HealthIoError(412, "edit record");
+  const document = stored?.document ?? emptyHealthDocument();
   const reference =
     "create" in condition
       ? `${iri}-concept`
@@ -730,7 +733,36 @@ export async function saveRecord(
   if (kind === "medications" && (input.endDate || fields.text("endDate")))
     fields.setText("endDate", input.endDate ?? "");
   await store.initialize();
-  await store.write(path, document, condition);
+  let attempted = false;
+  let accepted = false;
+  try {
+    await store.write(path, document, condition, {
+      onAttempt: () => {
+        attempted = true;
+      },
+      onAccepted: () => {
+        accepted = true;
+      },
+    });
+  } catch (error) {
+    // A disconnected response can hide a completed write. An acknowledged
+    // write whose privacy check failed must never be turned into success.
+    if (
+      kind !== "medications" ||
+      !attempted ||
+      accepted ||
+      (error instanceof HealthIoError && error.status < 500)
+    )
+      throw error;
+    const read = await store.read(path).catch(() => undefined);
+    if (
+      !read?.etag ||
+      read.document.size !== document.size ||
+      ![...document].every((quad) => read.document.has(quad))
+    )
+      throw error;
+    await store.confirm(read.url, undefined);
+  }
   return iri;
 }
 /** Only a document Health made holds a single record, so only that can be deleted whole. */

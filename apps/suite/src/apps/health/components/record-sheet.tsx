@@ -14,6 +14,7 @@ import {
   type ClinicalRecord,
   canDelete,
   isRecordDate,
+  loadRecords,
   MAX_TIMES,
   type RecordDraft,
   schedule,
@@ -123,9 +124,22 @@ const usableTimes = (times: readonly string[]) => {
 export const zoneName = (timeZone: string) =>
   (timeZone.split("/").at(-1) as string).replaceAll("_", " ");
 
+const editable = [
+  "name",
+  "dose",
+  "note",
+  "date",
+  "endDate",
+  "frequency",
+  "times",
+  "timeZone",
+  "weekdays",
+  "interval",
+] as const;
+
 export function RecordSheet({
   kind,
-  record,
+  record: initial,
   name = "",
   returnTo,
   onClose,
@@ -138,6 +152,9 @@ export function RecordSheet({
   onClose(): void;
 }) {
   const { save, removeRecord, store } = useHealth();
+  const [record, base] = useState(initial);
+  const [latest, compare] = useState<ClinicalRecord>();
+  const [missing, deleted] = useState(false);
   // One identity for every retry of this form, so a lost response never makes a second record.
   const operation = useRef<{ id: string; at: Date } | null>(null);
   const finish = useFinish(onClose);
@@ -158,6 +175,28 @@ export function RecordSheet({
       note: "",
     },
   });
+  const review = () => {
+    if (!record) return;
+    if (latest) {
+      const merged = { ...latest };
+      const mine = form.getValues();
+      for (const key of editable)
+        if (JSON.stringify(mine[key]) !== JSON.stringify(record[key]))
+          Object.assign(merged, { [key]: mine[key] });
+      form.reset(merged, { keepDefaultValues: true });
+    }
+    base(latest);
+    operation.current = null;
+    compare(undefined);
+    deleted(false);
+    setConfirming(false);
+    setError(
+      latest
+        ? "Check your edits on the latest version before saving."
+        : "Check the new record before saving. Earlier dose logs stay separate.",
+    );
+    document.getElementById("hlt-record-name")?.focus();
+  };
   const check = useMedicineCheck(kind === "medications" ? [form.watch("name")] : []);
   const frequency = form.watch("frequency");
   const weekdays = form.watch("weekdays") ?? [];
@@ -198,11 +237,13 @@ export function RecordSheet({
       year: "numeric",
       timeZone: "UTC",
     });
-  const setTimes = (next: string[]) =>
+  const setTimes = (next: string[]) => {
+    setConfirming(false);
     form.setValue("times", next, {
       shouldDirty: true,
       shouldValidate: form.formState.isSubmitted,
     });
+  };
   // Adding or removing a time leaves focus on what comes next, not on a button that has gone.
   const focusNext = useRef("");
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs once the list has been redrawn
@@ -239,7 +280,10 @@ export function RecordSheet({
       {(close) => (
         <HealthForm
           saving={writing || deleting}
+          onChange={() => setConfirming(false)}
           onSubmit={form.handleSubmit(async (values) => {
+            if (latest || missing || deleting || writing) return;
+            setConfirming(false);
             setError("");
             setWriting(true);
             try {
@@ -251,14 +295,28 @@ export function RecordSheet({
               await save(kind, values, record, operation.current);
               finish();
             } catch (cause) {
+              const status =
+                cause && typeof cause === "object" && "status" in cause ? cause.status : undefined;
+              if (record && (status === 412 || status === 404)) {
+                const list = await loadRecords(store, kind).catch(() => undefined);
+                const current = list?.find((entry) => entry.iri === record.iri);
+                if (current) compare(current);
+                else if (list || status === 404) deleted(true);
+                setError(
+                  !current && (list || status === 404)
+                    ? "This record was deleted elsewhere. Your entries are still here."
+                    : "This record changed elsewhere. Your entries are still here.",
+                );
+              } else {
+                setError(
+                  cause instanceof HealthPrivacyError
+                    ? cause.message
+                    : status === 401 || status === 403
+                      ? "You don't have access to save this record. Your entries are still here."
+                      : "Couldn't save this record. Check your connection and try again.",
+                );
+              }
               setWriting(false);
-              setError(
-                cause instanceof HealthPrivacyError
-                  ? cause.message
-                  : record
-                    ? "Couldn't save this record. It may have changed elsewhere. Close this form and reopen the refreshed record before trying again."
-                    : "Couldn't save this record. Check your connection and try again.",
-              );
             }
           }, showTime)}
         >
@@ -491,8 +549,34 @@ export function RecordSheet({
           </p>
           {check.message}
           {error && <p role="alert">{error}</p>}
+          {latest && (
+            <section className="hlt-info-note" aria-label="Latest saved version">
+              <strong>Latest saved version</strong>
+              <p>
+                {[latest.name, latest.dose, kind === "medications" && schedule(latest)]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+              <p>{[latest.date, latest.endDate].filter(Boolean).join(" – ")}</p>
+              {latest.note && <p>{latest.note}</p>}
+              <p>Review keeps the fields you changed and updates the rest.</p>
+              {latest.etag && (
+                <Button type="button" variant="outline" onClick={review}>
+                  Review my changes
+                </Button>
+              )}
+            </section>
+          )}
+          {missing && (
+            <Button type="button" variant="outline" onClick={review}>
+              Review as a new {SINGULAR[kind]}
+            </Button>
+          )}
+          {confirming && form.formState.isDirty && (
+            <p role="alert">Deleting this record will also discard your unsaved changes.</p>
+          )}
           <div className="hlt-form-actions">
-            {record && canDelete(store, record) && (
+            {record && !latest && !missing && canDelete(store, record) && (
               <Button
                 type="button"
                 variant={confirming ? "destructive" : "ghost"}
@@ -531,7 +615,10 @@ export function RecordSheet({
             <Button type="button" variant="outline" onClick={close}>
               Cancel
             </Button>
-            <Button type="submit" disabled={form.formState.isSubmitting || deleting}>
+            <Button
+              type="submit"
+              disabled={form.formState.isSubmitting || deleting || !!latest || missing}
+            >
               {form.formState.isSubmitting
                 ? "Saving…"
                 : check.unverified

@@ -165,3 +165,41 @@ test("the next unanswered time and yesterday's recorded time survive a midnight 
   await expect(panel).toContainText(/Next · Alternate tablet · Tomorrow, 17:00/);
   await accessible(page);
 });
+
+test("review a medicine edited in two tabs before saving both changes", async ({
+  page,
+  context,
+}) => {
+  await createTablet(page);
+  const edit = async (tab: Page) => {
+    await button(tab, "Alternate tablet").press("Enter");
+    await button(tab, "Edit medicine").press("Enter");
+    return tab.getByRole("dialog");
+  };
+  const local = await edit(page);
+  await local.getByLabel("Notes").fill("My draft");
+  const other = await context.newPage();
+  await other.clock.setFixedTime(new Date("2026-11-01T12:00Z"));
+  await ready(other, "/health/medications", "Medicines");
+  const remote = await edit(other);
+  await remote.getByLabel("Number of days").fill("3");
+  await remote.getByLabel("Dose", { exact: true }).fill("Revised amount");
+  await button(other, "Save record").press("Enter");
+  await expect(remote).toBeHidden();
+  await button(page, "Save record").press("Enter");
+  await expect(local).toContainText("changed elsewhere");
+  await expect(local.getByLabel("Notes")).toHaveValue("My draft");
+  await expect(local).toContainText("Revised amount");
+  await button(page, "Review my changes").press("Enter");
+  await expect(local.getByLabel("Number of days")).toHaveValue("3");
+  await expect(local.getByLabel("Notes")).toHaveValue("My draft");
+  await accessible(page);
+  await button(page, "Save record").press("Enter");
+  await expect(local).toBeHidden();
+  await ready(other, "/health/medications", "Medicines");
+  await button(other, "Alternate tablet").press("Enter");
+  await expect(remote).toContainText("Every 3 days");
+  await expect(remote).toContainText("Revised amount");
+  await expect(remote).toContainText("My draft");
+  await other.close();
+});

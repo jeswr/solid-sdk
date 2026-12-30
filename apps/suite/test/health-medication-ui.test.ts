@@ -1452,3 +1452,97 @@ it(
     expect(document.querySelector("#hlt-record-end-error")?.textContent).toContain("2099");
   }),
 );
+
+async function editingPill(session: PodSession) {
+  await openPill(session);
+  await click(button("Edit medicine"));
+  await eventually(() => expect(document.querySelector("#hlt-dose")).toBeTruthy());
+}
+it("lets a stale medicine editor review the latest dates and dose while retaining local edits", async () => {
+  const { store, session, add } = await setup();
+  await add("medications", "pill", repeatPill);
+  const [initial] = await loadRecords(store, "medications");
+  await editingPill(session);
+  await fill("#hlt-record-name", "My tablet");
+  await saveRecord(
+    store,
+    OWNER,
+    "medications",
+    "pill",
+    draft({ ...initial, interval: 3, dose: "Other dose" }),
+    { etag: initial?.etag as string },
+    new Date(),
+  );
+  await submit();
+  await eventually(() => expect(currentSheet().textContent).toMatch(/changed elsewhere/));
+  expect(currentSheet().textContent).toContain("Other dose");
+  await click(button("Review my changes"));
+  const value = (id: string) => document.querySelector<HTMLInputElement>(id)?.value;
+  expect(value("#hlt-record-name")).toBe("My tablet");
+  expect(value("#hlt-interval")).toBe("3");
+  expect(value("#hlt-dose")).toBe("Other dose");
+  await submit();
+  await eventually(() => expect(currentSheet()).toBeNull());
+  expect(await loadRecords(store, "medications")).toMatchObject([
+    { name: "My tablet", dose: "Other dose", interval: 3 },
+  ]);
+});
+it("keeps deliberate deletions on the pod while allowing an editor to keep a new copy", async () => {
+  const { store, session, add } = await setup();
+  const iri = await add("medications", "pill", repeatPill);
+  const [initial] = await loadRecords(store, "medications");
+  await editingPill(session);
+  await fill("#hlt-record-name", "Keep my draft");
+  await store.remove(iri.split("#")[0] as string, initial?.etag as string);
+  await submit();
+  await eventually(() => expect(currentSheet().textContent).toMatch(/deleted elsewhere/));
+  expect(await loadRecords(store, "medications")).toEqual([]);
+  await click(button("Review as a new medicine"));
+  expect(document.querySelector<HTMLInputElement>("#hlt-record-name")?.value).toBe("Keep my draft");
+  await submit();
+  await eventually(() => expect(currentSheet()).toBeNull());
+  const after = await loadRecords(store, "medications");
+  expect(after).toMatchObject([{ name: "Keep my draft" }]);
+  expect(after[0]?.iri).not.toBe(iri);
+});
+it("confirms an edit after losing its PUT reply instead of making the user discard the draft", async () => {
+  let lose = true;
+  const { store, session, add } = await setup(async (input, init, next) => {
+    const response = await next(input, init);
+    if (lose && init?.method === "PUT" && String(input).endsWith("medications/pill.ttl")) {
+      lose = false;
+      throw new TypeError("Lost reply");
+    }
+    return response;
+  });
+  await add("medications", "pill", repeatPill);
+  await editingPill(session);
+  await fill("#hlt-dose", "Half");
+  await submit();
+  await eventually(async () =>
+    expect((await loadRecords(store, "medications"))[0]?.dose).toBe("Half"),
+  );
+  await eventually(() => expect(currentSheet()).toBeNull());
+  expect(await loadRecords(store, "medications")).toHaveLength(1);
+});
+it("keeps a refused medicine draft, warns about unsaved changes before deleting and cancels that choice on input", async () => {
+  let refuse = true;
+  const { session, add } = await setup(async (input, init, next) =>
+    refuse && init?.method === "PUT" && String(input).endsWith("medications/pill.ttl")
+      ? new Response(null, { status: 403 })
+      : next(input, init),
+  );
+  await add("medications", "pill", repeatPill);
+  await editingPill(session);
+  await fill("#hlt-dose", "Two");
+  await submit();
+  await eventually(() => expect(currentSheet().textContent).toMatch(/access/));
+  expect(document.querySelector<HTMLInputElement>("#hlt-dose")?.value).toBe("Two");
+  await click(button("Delete"));
+  expect(currentSheet().textContent).toMatch(/unsaved changes/);
+  await fill("#hlt-dose", "One");
+  button("Delete");
+  refuse = false;
+  await submit();
+  await eventually(() => expect(currentSheet()).toBeNull());
+});
