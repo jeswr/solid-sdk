@@ -1555,6 +1555,16 @@ test("a receipt goes before the work also after its own expiry", async () => {
   expect(runtime.agreementMessages()).toEqual([]);
 });
 
+test("a receipt that is owed goes also when other messages cannot be released", async () => {
+  const { f, runtime, reach } = await unreachable();
+  const before = f.arrived.length;
+  reach();
+  f.advance(3_600_000);
+  vi.spyOn(runtime, "releaseAnswers").mockRejectedValueOnce(new Error("release failed"));
+  await expect(f.adapter.pollApprovals()).rejects.toThrow("release failed");
+  expect(f.arrived.slice(before)).toEqual(["receipt"]);
+});
+
 test("work whose receipt never gets through ends at its own expiry", async () => {
   const { f, runtime, conversation, tries } = await unreachable();
   const before = f.arrived.length;

@@ -983,17 +983,18 @@ export class Adapter {
   private async advanceAgreements() {
     const { runtime } = this.options;
     if (!runtime.holdsForAgreement) return;
-    const released = await this.retries.release();
-    if (released.outbound.length > 0 || released.pendingApproval) {
-      await this.publishApprovals();
-      await this.dispatch(released.outbound);
+    try {
+      const released = await this.retries.release();
+      if (released.outbound.length > 0 || released.pendingApproval) {
+        await this.publishApprovals();
+        await this.dispatch(released.outbound);
+      }
+    } catch (error) {
+      // The peer needs a commitment that is owed, also when other messages cannot be released.
+      await this.dispatchOwed();
+      throw error;
     }
-    // Receipts go before the work they allow: a peer without the receipt refuses that work.
-    for (const { id } of this.retries.owed()) {
-      // The reply to an earlier one can have settled this one.
-      const next = this.retries.owed().find((message) => message.id === id);
-      if (next) await this.dispatch([next]);
-    }
+    await this.dispatchOwed();
     // The stop is asked for again before each message, because it can come during a send.
     for (let next = this.retries.nextDue(); next; next = this.retries.nextDue())
       await this.dispatch([next]);
@@ -1001,6 +1002,15 @@ export class Adapter {
     if (this.following.size === 0) return;
     await this.publishApprovals();
     for (const id of [...this.following]) this.settle(id);
+  }
+
+  /** Receipts go before the work they allow: a peer without the receipt refuses that work. */
+  private async dispatchOwed() {
+    for (const { id } of this.retries.owed()) {
+      // The reply to an earlier one can have settled this one.
+      const next = this.retries.owed().find((message) => message.id === id);
+      if (next) await this.dispatch([next]);
+    }
   }
 
   /** Where a message stands now. A state that is final is kept. */

@@ -890,6 +890,11 @@ export class A2aDispatcher {
       const a2aMessageId = a2aMessageIdFor(m.id);
       let outcome: SendOutcome | undefined;
       let result: TransmitResult;
+      // A receipt that the peer did not admit has not settled the agreement there.
+      const settles =
+        m.kind === "receipt" &&
+        rt.holdsForAgreement &&
+        rt.owedCommitments().some(({ id }) => id === m.id);
       try {
         result = await rt.transmit(
           {
@@ -907,6 +912,16 @@ export class A2aDispatcher {
                 fetch: this.baseFetch,
                 lastCheck,
               });
+              if (
+                settles &&
+                outcome.kind === "processed" &&
+                outcome.ack.disposition !== "accepted" &&
+                outcome.ack.disposition !== "duplicate"
+              )
+                return {
+                  outcome: "rejected",
+                  detail: `the peer did not admit the receipt: ${outcome.ack.reason ?? outcome.ack.disposition}`,
+                };
               if (outcome.kind === "processed")
                 return {
                   outcome: "accepted",
@@ -959,11 +974,7 @@ export class A2aDispatcher {
           detail,
         });
         this.log(`a2a: ${m.id} to ${m.toActor}: ${result.status} (${detail}); kept pending`);
-        // Overtaken by a change: it goes as soon as its agreement is in effect.
-        if (!rt.holdsForAgreement) continue;
-        if (rt.agreementMessages().some(({ id, state }) => id === m.id && state === "waiting"))
-          retries.forget(m.id);
-        else retries.attempted(m.id);
+        this.host.sendFailed(m.id);
       }
     }
     return { delivered, failed, binding: A2A_BINDING, notice: TRANSPORT_ACK_NOTICE };
