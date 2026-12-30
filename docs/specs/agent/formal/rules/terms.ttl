@@ -4,6 +4,7 @@
 @prefix ans: <https://answerableagents.org/ns#>.
 @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+@prefix skos: <http://www.w3.org/2004/02/skos/core#>.
 @prefix owl: <http://www.w3.org/2002/07/owl#>.
 @prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#>.
 
@@ -12,3 +13,4 @@ ans:Applicability a owl:Class; vs:term_status "unstable"; rdfs:label "Applicabil
 ans:appliesUnder a rdf:Property; vs:term_status "unstable"; rdfs:label "Applies under";
     rdfs:comment "Where this rule holds. Every rule in formal/rules/ has exactly one. Outside it the rule says nothing: a table, a figure or a proof that uses the rule has to show it.";
     rdfs:range ans:Applicability.
+ans:orderedCases skos:scopeNote "A case that states no ans:atCheck takes the one of the rule that orders it.".

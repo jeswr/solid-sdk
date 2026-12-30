@@ -22,8 +22,14 @@ These need an editor's decision. Neither the text nor the published vocabularies
 
 - **MW-10, MW-11, MW-13.** The clauses print `context-not-accepted`, `undefined-term` and
   `too-many-blank-nodes` where other clauses print a reason code. They are detail strings, and the reason
-  code is `malformed`. The table in "Reading a document" and MW-13a say so, the clauses don't.
+  code is `malformed`. The table in "Reading a document" and the last row of "The closed lists" say so.
+  Printing "`malformed`, detail ..." in each clause would settle it.
 - **DER-17.** The clause gives `derivation-not-verified` at the inbound integrity check. The registry has
-  this code in the accountability group.
-- **UNS-3.** The clause names the method `self-reported` of version 0.2 of the scheme of methods. The
-  registry has version 0.1, as the clause itself says.
+  this code in the accountability group only. The group can stay: `rules/03-derived-data.ttl` adds the
+  integrity check as a second place.
+- **ID-1 and DA-11 to DA-18.** The clauses use `unsupported-configuration` for a form of name and
+  `rule-not-accepted` for every refusal of a query. The registry's definitions are narrower.
+
+This one isn't a difference but a planned version: UNS-3 names the method `self-reported` of version 0.2
+of the scheme of methods. It binds only where a configuration selects that version and a reliance
+profile that accepts the method. The registry has version 0.1.

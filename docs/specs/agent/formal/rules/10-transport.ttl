@@ -15,4 +15,4 @@ under:transport a ans:Applicability; rdfs:label "Transport, draft 0.5";
 rule:structured-copies-differ a ans:CheckRule; ans:appliesUnder under:transport; ans:outcome o:refuse; ans:replyReason r:conflicting-structured-copies;
     rdfs:comment "A channel carried two structured copies of a message, and they differ (TR-2).".
 rule:readable-copy-differs a ans:CheckRule; ans:appliesUnder under:transport; ans:verdictReason r:human-parity-mismatch;
-    rdfs:comment "The readable copy does not say the same thing as the structured copy (TR-3). The clause names no check.".
+    rdfs:comment "On a channel that people may read, the readable copy does not say the same thing as the structured copy (TR-3). The clause names no check. In the baseline's email the copies are compared after the signature is verified, so an invalid signature gives bad-signature first (BL-11).".

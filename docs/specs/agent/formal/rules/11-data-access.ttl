@@ -15,8 +15,12 @@ under:by-query-0.2 a ans:Applicability; rdfs:label "Version 0.2 of the profile b
     rdfs:comment "A configuration that selects version 0.1 is not bound by it. Version 0.2 has no description in the registry, so it can't be selected yet.".
 
 rule:group-too-small a ans:CheckRule; ans:appliesUnder under:by-query; ans:outcome o:refuse; ans:replyReason r:rule-not-accepted;
-    rdfs:comment "The group check over the holder's earlier releases to the reader refuses a population answer or a subject-scoped one (DA-11, DA-16).".
+    rdfs:comment "The groups that would result from recording this answer are checked, for a population answer or a subject-scoped one, over all the holder's datasets and earlier releases to the reader. The answer is refused when a group fails after the exclusions, and the holder does not or cannot rely on co-consents that cover every unknown record in each failing group (DA-11, DA-16).".
 rule:subject-query-refused a ans:CheckRule; ans:appliesUnder under:by-query; ans:outcome o:refuse; ans:replyReason r:rule-not-accepted;
-    rdfs:comment "Every refusal of a subject-scoped query has this public code. The specific reason stays in the holder's own ledger (DA-13).".
+    rdfs:comment "The public code of the holder's reply for every refusal of a subject-scoped query. The specific reason stays in the holder's own ledger. If the holder shares refusal events, each has the same part, check and reason (DA-13). A reader that refuses an answer that doesn't match its grant is another decision.".
 rule:catalogue-query-refused a ans:CheckRule; ans:appliesUnder under:by-query-0.2; ans:outcome o:refuse; ans:replyReason r:rule-not-accepted;
-    rdfs:comment "A public catalogue query that is not covered by the holder's published offer (DA-18).".
+    rdfs:comment "A public catalogue query fails any condition of DA-18: the holder's signed description offers the dataset to everyone and lists the rule; the request names such a dataset and such a rule; every row is a statement that the party it describes published about itself, or the holder's own published statement; and no row is about a natural person. The offer fixes the purpose too.".
+rule:population-too-small a ans:CheckRule; ans:appliesUnder under:by-query; ans:outcome o:refuse; ans:replyReason r:rule-not-accepted;
+    rdfs:comment "An answer under a population grant covers fewer distinct people than the minimum of the grant, which is at least two. Only people whose records contribute after the rule's checks of input kind, period and validity count (DA-11). The clause gives the code for the group check, and that by-query uses it here too is a reading.".
+rule:release-history-unusable a ans:CheckRule; ans:appliesUnder under:by-query; ans:outcome o:refuse; ans:replyReason r:rule-not-accepted;
+    rdfs:comment "Comes before the groups are checked. The query reads an input kind whose set of aggregable fields differs from the one in the reader's history, or the history has no source bindings, or an earlier population release may be missing or has no recoverable input atoms (DA-16). That these refusals have the code of the group check is a reading.".

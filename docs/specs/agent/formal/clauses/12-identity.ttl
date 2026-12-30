@@ -53,8 +53,9 @@ c:ID-4 a ans:Clause;
     ans:section "What an identity profile must define";
     ans:level level:MUST;
     ans:text "Change. How keys are rotated, how long a key may live, and how a lost or stolen\n  key is replaced. Keys MUST have a stated lifetime. A blocked key MUST fail verification.";
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "The lifetime of a key and how it is replaced are in the profile's text. A blocked key is in the receiver's trust store.".
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:OwnListEntryShape, awp:RegisterEntryShape;
+    ans:proseOnlyBecause "The shapes have places for the end of an entry under pinned-key, which they don't require. That every key has a lifetime, how a key is replaced, and that a blocked key fails are only in the text.".
 
 c:ID-5 a ans:Clause;
     ans:clauseId "ID-5";
@@ -92,4 +93,4 @@ c:ID-8 a ans:Clause;
     dcterms:references c:CORE-E-12;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:public-request;
-    ans:proseOnlyBecause "The rule has the verdicts on a request that names no one. What the receiver takes from the carriage isn't in a trace.".
+    ans:proseOnlyBecause "The rule has the verdicts on a request that names no one. That the carriage never gives the requester a name, except for the rate limit, is only in the text.".

@@ -37,7 +37,7 @@ c:UNS-1 a ans:Clause;
     dcterms:references c:UC-10, c:UC-8;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy awp:ContentPartShape, awp:MessageAuthorshipShape;
-    ans:proseOnlyBecause "The shapes require the media type, the digest and the mark of authorship. The conditions for passing a part on need the agent's memory and the order of its checks.".
+    ans:proseOnlyBecause "The shapes require the media type and the digest of a part, and say what a mark of authorship holds where there is one. That a message has the mark, and the conditions for passing a part on, need the agent's memory and the order of its checks.".
 
 c:UNS-2 a ans:Clause;
     ans:clauseId "UNS-2";
@@ -58,7 +58,7 @@ c:UNS-3 a ans:Clause;
     dcterms:references c:RL-9, method:model-output, method:reported-by-subject, reason:method-not-accepted;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:reading-method-unlisted;
-    ans:proseOnlyBecause "The rule has the reason for a method the profile doesn't accept. Who made a reading, and of which content, needs the statement in the agent's record. The scheme in the registry is version 0.1 and doesn't have self-reported.".
+    ans:proseOnlyBecause "The rule has the method of a person's reading under version 0.1 of the scheme, and the reason where the profile doesn't accept it. Who made the reading, the digest of its content, and that it doesn't carry the authority of the content's author need the statement in the agent's record. The registry doesn't have version 0.2 of the scheme yet.".
 
 c:UNS-4 a ans:Clause;
     ans:clauseId "UNS-4";
@@ -78,8 +78,8 @@ c:UNS-5 a ans:Clause;
     ans:text "Ask for the claim. When an action needs a claim in structured form and it arrived\n  only as unstructured content, the agent does not act on the content and says what is\n  missing with `structured-form-required`, naming the kind of claim. There are two\n  things an agent can then do, and they are different.\n  1. *The reply to the sender.* When the operation of a received message needs the\n     claim, the inbound outcome is ask for more and the reply is a `challenge` to the\n     sender of that message. Under Answerable Decision Semantics this is CORE-IN-21 with\n     its reading: curability is decided first, and the reason is\n     `structured-form-required` only where the content came from a source accepted for\n     the kind and no source rule gives `source-not-authoritative` instead.\n  2. *A request to the source.* When a proposed action needs the claim, the outbound\n     gate stops the action and names the kind of claim and the party to ask\n     (CORE-OUT-15, branch 4). Asking that party is a new action. It is sent only if the\n     mandate covers it and it passes the outbound checks itself (CORE-OUT-12).\n  Where the content's source and its sender differ, the agent SHOULD make the request of\n  item 2 to the source: the merchant for the receipt, not the customer\n  for a better photograph. That request does not take the place of the reply of item 1.";
     dcterms:references c:CORE-IN-21, c:CORE-OUT-12, c:CORE-OUT-15, <https://w3id.org/jeswr/awp#kind/challenge>, reason:source-not-authoritative, reason:structured-form-required;
     ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy rule:support, rule:unstructured;
-    ans:proseOnlyBecause "The rules have the reply to the sender and the stop of an action that needs the claim. Which party to ask, and whether the mandate covers asking, are only in the text.".
+    ans:formalisedBy rule:ask-other-party, rule:support, rule:uncovered, rule:unstructured;
+    ans:proseOnlyBecause "The rules have the reply to the sender and the stop of an action that needs the claim. That the content came from an accepted source, which party to ask, and whether the mandate covers asking, are only in the text.".
 
 c:UNS-6 a ans:Clause;
     ans:clauseId "UNS-6";
@@ -177,7 +177,7 @@ c:UNS-13 a ans:Clause;
     ans:text "Say what it is. Free text sent by an agent MUST be marked as written by a\n  model, and the message MUST say for whom the agent acts.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy awp:MessageAuthorshipShape;
-    ans:proseOnlyBecause "The shape requires the method model-output and the party the agent acts for. That a text was written by a model isn't visible in the message.".
+    ans:proseOnlyBecause "The shape requires the method model-output and the party the agent acts for, where there is a mark. That a free-text message has the mark, and that a text was written by a model, aren't visible in the shape.".
 
 c:UNS-13a a ans:Clause;
     ans:clauseId "UNS-13a";
@@ -188,7 +188,7 @@ c:UNS-13a a ans:Clause;
     dcterms:references c:CORE-M-11, c:UNS-10, c:UNS-11, c:UNS-12, c:UNS-13, c:UNS-2, c:UNS-8, c:UNS-8a, c:UNS-9, c:UNS-9a, <https://w3id.org/jeswr/awp#kind/deliver>;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy awp:ContentPartShape, awp:DeliverBodyShape, awp:MessageShape;
-    ans:proseOnlyBecause "The shapes have the content part, the body of a deliver and inReplyTo. Whether the domain profile accepts a prose answer, and which message is named, need the profile and the conversation.".
+    ans:proseOnlyBecause "The shapes have a content part, the body of a deliver and inReplyTo. The media type text/plain, the link from the body to the part, whether the domain profile accepts a prose answer, which message is named, and that the receiver treats the answer as unstructured are only in the text.".
 
 c:UNS-18 a ans:Clause;
     ans:clauseId "UNS-18";
@@ -209,7 +209,7 @@ c:UNS-19 a ans:Clause;
     dcterms:references c:CORE-OUT-7;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:approval;
-    ans:proseOnlyBecause "The rule builds the request from the action. That the core's own description was not used needs the request that was shown.".
+    ans:proseOnlyBecause "The rule has an approval built from the action. That the gate builds the request, and doesn't use the core's description, needs the request that was shown.".
 
 c:UNS-14 a ans:Clause;
     ans:clauseId "UNS-14";
@@ -220,7 +220,7 @@ c:UNS-14 a ans:Clause;
     dcterms:references c:CORE-C-3, c:CORE-OUT-7;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:step-up, rule:stop;
-    ans:proseOnlyBecause "The rules have the hold for an approver and the stop. Which decisions belong to a person is listed by the domain profile.".
+    ans:proseOnlyBecause "The rules have the hold for an approver and the stop. How the gate classifies an action, which decisions the domain profile gives to a person, and the record of what was shown and decided are only in the text.".
 
 c:UNS-15 a ans:Clause;
     ans:clauseId "UNS-15";
@@ -231,7 +231,7 @@ c:UNS-15 a ans:Clause;
     dcterms:references c:CORE-C-3;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:unknown-term;
-    ans:proseOnlyBecause "The rule covers a term at the conditions of use check. An unknown purpose or kind of claim is only in the text.".
+    ans:proseOnlyBecause "The rule covers a term at the conditions of use check, and so a purpose that the terms state. A purpose or a kind of claim met elsewhere is only in the text.".
 
 c:UNS-16 a ans:Clause;
     ans:clauseId "UNS-16";
@@ -249,5 +249,6 @@ c:UNS-17 a ans:Clause;
     ans:section "5. Judgement";
     ans:level level:MAY;
     ans:text "Low stakes. A domain profile MAY let a step that neither binds the principal nor\n  discloses their data rest on a reading. The checks still run.";
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "Whether a step binds the principal or discloses their data is decided by the domain profile.".
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy gate:outbound, rule:go;
+    ans:proseOnlyBecause "The graph has the checks that still run. Whether a step binds the principal or discloses their data is decided by the domain profile.".
