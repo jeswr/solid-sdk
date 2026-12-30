@@ -209,3 +209,12 @@ table:profiles-13 a ans:SpecTable; rdfs:label "Profiles of 13-shared-meaning";
         <https://answerableagents.org/ns/profile/meaning/negotiated>
         <https://answerableagents.org/ns/profile/meaning/plain-language-upgrade>
     ).
+
+table:profiles-14 a ans:SpecTable; rdfs:label "Profiles of 14-delegated-authority";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/authority/0.5>;
+    ans:rows (
+        <https://answerableagents.org/ns/profile/authority/mandate-signed>
+        <https://answerableagents.org/ns/profile/authority/mandate-credential>
+        <https://answerableagents.org/ns/profile/authority/authorization-server>
+        <https://answerableagents.org/ns/profile/authority/agent-registry>
+    ).
