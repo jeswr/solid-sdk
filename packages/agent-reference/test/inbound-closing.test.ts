@@ -554,18 +554,33 @@ it("ends no conversation for a proposal that can't come next", async () => {
 });
 
 it.each([
-  ["our offer", true, "urn:test:our-offer", ["refuse"], "refused"],
-  ["an absent message", true, "urn:absent", [], "negotiating"],
-  ["our offer", false, "urn:test:our-offer", ["refuse"], "refused"],
-  ["an absent message", false, "urn:absent", [], "negotiating"],
-] as const)("lets a counterproposal with a wrong digest close only what it answers (%s, check %s)", async (_, conversationCheck, inReplyTo, kinds, phase) => {
+  ["a wrong digest", "our offer", true, "urn:test:our-offer", ["refuse"], "refused"],
+  ["a wrong digest", "an absent message", true, "urn:absent", [], "negotiating"],
+  ["a wrong digest", "our offer", false, "urn:test:our-offer", ["refuse"], "refused"],
+  ["a wrong digest", "an absent message", false, "urn:absent", [], "negotiating"],
+  ["a wrong digest", "itself", true, "urn:msg:catalogue:1", [], "negotiating"],
+  ["a wrong digest", "itself", false, "urn:msg:catalogue:1", [], "negotiating"],
+  [
+    "an operation not offered",
+    "our offer",
+    false,
+    "urn:test:our-offer",
+    ["unsupported"],
+    "unsupported",
+  ],
+  ["an operation not offered", "an absent message", false, "urn:absent", [], "negotiating"],
+  ["an operation not offered", "itself", false, "urn:msg:catalogue:1", [], "negotiating"],
+] as const)("lets a counterproposal with %s close only what it answers (%s, check %s)", async (fault, _, conversationCheck, inReplyTo, kinds, phase) => {
   const f = await controlsFixture();
   const runtime = await f.make({
     gates: { conversationCheck, sink: f.trace.sink("receiver") },
     handlers: [
       {
         ...f.handler,
-        description: { ...f.handler.description, pattern: "negotiate" },
+        description: {
+          ...f.handler.description,
+          pattern: fault === "a wrong digest" ? "negotiate" : "invoke",
+        },
         onProposal: () => ({ type: "none" }),
       },
     ],

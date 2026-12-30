@@ -3755,13 +3755,27 @@ it.each([
       inReplyTo: change.id,
       body: { ref: change.id, reason: "unsupported-operation" },
     },
+    {
+      ...later,
+      id: "urn:msg:delivery",
+      kind: "deliver",
+      body: {
+        ref: change.id,
+        basis: { kind: "agreement", agreement: termsOf(change) },
+        operation,
+        output: {},
+      },
+    },
+    {
+      ...later,
+      id: "urn:msg:challenge",
+      kind: "challenge",
+      body: { ref: change.id, needs: { kind: "evidence", claimTypes: ["income"] } },
+    },
   ] as AnyMessage[];
   for (const message of messages) {
     const result = await f.b.receive(await craftSigned(f.cast.get(offeror.name), message));
-    // Without the check, a request waits for the agreement before its operation is judged.
-    const early = message.kind === "invoke" && !conversationCheck;
-    expect(result.outbound.map(({ kind }) => kind)).toEqual(early ? ["indeterminate"] : []);
-    expect(result.disposition).toBe(early ? "accepted" : "rejected");
+    expect(result).toMatchObject({ disposition: "rejected", outbound: [] });
     expect(f.b.conversation(conversation)?.phase).toBe("agreed");
   }
   const settled = await f.b.receive(receipt.wire);

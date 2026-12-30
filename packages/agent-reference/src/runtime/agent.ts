@@ -11207,6 +11207,7 @@ export class AgentRuntime {
       existing.peer.party === msg.from.onBehalfOf &&
       existing.configuration === msg.configuration &&
       ["invoke", "deliver", "challenge", "receipt"].includes(msg.kind) &&
+      (!this.pastIdleLimit(existing) || this.earlyRequest(msg)) &&
       this.messageAgreementRefusal(msg)?.reason === "pending-agreement"
     ) {
       // The verified sender has already been charged. This is a provisional answer,
@@ -12656,9 +12657,21 @@ export class AgentRuntime {
       return fail("protocol-violation", "The referenced message is absent.");
   }
 
-  /** The message that this one answers, if it names one, is part of the exchange. */
+  /** The message that this one answers, if it names one, is part of the exchange before it. */
   private answersKnown(conv: ConversationState, msg: AnyMessage): boolean {
-    return !msg.inReplyTo || conv.history.some(({ id }) => id === msg.inReplyTo);
+    return (
+      !msg.inReplyTo ||
+      (msg.inReplyTo !== msg.id && conv.history.some(({ id }) => id === msg.inReplyTo))
+    );
+  }
+
+  /** A request under agreed terms for an operation that this side offers. */
+  private earlyRequest(msg: AnyMessage): boolean {
+    return (
+      msg.kind === "invoke" &&
+      msg.body.basis.kind === "agreement" &&
+      !!this.handlers.get(operationKey(msg.body.operation))?.onInvoke
+    );
   }
 
   /** `answers` is whether a message that does not fit may get a reply. */
@@ -13227,7 +13240,11 @@ export class AgentRuntime {
 
   private async onPropose(conv: ConversationState, msg: Message<"propose">) {
     const handler = this.handlers.get(operationKey(msg.body.operation));
+    // A counteroffer closes only the negotiation that it answers.
+    const stray = !opensConversation(msg) && !this.answersKnown(conv, msg);
     if (!handler?.onProposal || handler.description.pattern !== "negotiate") {
+      if (stray)
+        this.reject("unsupported-operation", `${operationKey(msg.body.operation)} not offered`);
       return this.replyClose(
         conv,
         msg,
@@ -13237,8 +13254,7 @@ export class AgentRuntime {
       );
     }
     if (digestOf(msg.body.terms) !== msg.body.termsDigest) {
-      if (!opensConversation(msg) && !this.answersKnown(conv, msg))
-        this.reject("terms-digest-mismatch", "termsDigest does not match terms");
+      if (stray) this.reject("terms-digest-mismatch", "termsDigest does not match terms");
       return this.replyClose(
         conv,
         msg,
