@@ -14,5 +14,5 @@ under:domain-schemes a ans:Applicability; rdfs:label "Shared meaning, draft 0.5,
     ans:excludesVersion <https://answerableagents.org/ns/config/baseline/0.1>, <https://answerableagents.org/ns/config/public-read/0.1>, <https://answerableagents.org/ns/config/entry-email/0.1>;
     rdfs:comment "SM-8 was added on that date. The draft number is unchanged, because the published profile versions are pinned to it.".
 
-rule:scheme-version-unlisted a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:domain-schemes; ans:givesVerdict v:indeterminate; ans:verdictReason r:unsupported-term;
+rule:scheme-version-unlisted a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:domain-schemes; ans:givesVerdict v:indeterminate; ans:verdictReason r:unsupported-term;
     rdfs:comment "A term from a scheme that a domain profile adds, whose version the configuration does not list. The check that meets it gives this verdict (SM-8). An addition to one of the common lists follows SM-7.".
