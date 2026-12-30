@@ -558,8 +558,7 @@ export async function writeReleased(
 ): Promise<string[]> {
   if (!a.rt.holdsForAgreement) return [];
   await a.retries.release();
-  const ready = a.rt.undeliveredOutbound().filter(({ id }) => a.retries.ready(id));
-  return writePending(a, outDir, ready, now);
+  return writePending(a, outDir, a.retries.sendable(a.rt.undeliveredOutbound()), now);
 }
 
 /** Finish interrupted work and re-emit anything never handed off (crash recovery). */

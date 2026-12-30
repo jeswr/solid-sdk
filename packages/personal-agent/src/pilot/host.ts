@@ -166,11 +166,7 @@ export class AgentHost {
     await retries.release();
     retries.prune();
     const before = this.#offered;
-    this.#offered = new Set(
-      this.undelivered()
-        .map(({ id }) => id)
-        .filter((id) => retries.ready(id)),
-    );
+    this.#offered = new Set(retries.sendable(this.undelivered()).map(({ id }) => id));
     // Each message is announced once per try, so a poll does not repeat the carriers' other work.
     if ([...this.#offered].some((id) => !before.has(id))) this.#notify();
   }

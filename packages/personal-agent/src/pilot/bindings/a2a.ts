@@ -865,18 +865,18 @@ export class A2aDispatcher {
   async #dispatchOnce(toActor: string | undefined, paced: boolean): Promise<Json> {
     const { retries } = this.host.agent;
     const byActor = new Map(this.peers.map((p) => [p.actor, p]));
-    const queue = await this.host.call(async () =>
-      this.host
-        .undelivered(toActor)
-        .filter((m) => m.toActor && byActor.has(m.toActor) && (!paced || retries.ready(m.id)))
+    const queue = await this.host.call(async () => {
+      const open = this.host.undelivered(toActor);
+      return (paced ? retries.sendable(open) : open)
+        .filter((m) => m.toActor && byActor.has(m.toActor))
         .map((m) => ({
           id: m.id,
           wire: m.wire,
           toActor: m.toActor as string,
           kind: m.kind,
           conversation: m.conversation,
-        })),
-    );
+        }));
+    });
     const rt = this.host.agent.rt;
     const delivered: Json[] = [];
     const failed: Json[] = [];

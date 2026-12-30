@@ -37,6 +37,19 @@ export class AgreementRetries {
     return this.now().getTime() >= (this.tries.get(id)?.next ?? 0);
   }
 
+  /**
+   * Which of these messages can go now, in the order given: their pause has passed, and no receipt
+   * that the work follows is in its own pause. A peer without the receipt refuses that work.
+   */
+  sendable<M extends { id: string; conversation: string }>(messages: readonly M[]): M[] {
+    if (!this.runtime.holdsForAgreement) return [...messages];
+    const paused = this.owedReceipts((id) => !this.ready(id));
+    const due = this.due();
+    return messages.filter(
+      ({ id, conversation }) => this.ready(id) && !(due.has(id) && paused.has(conversation)),
+    );
+  }
+
   /** Count a try of this message, and set the pause before the next one. */
   attempted(id: string): void {
     // During a stop the engine sends nothing, so this is no try.
@@ -89,21 +102,32 @@ export class AgreementRetries {
     const steps = await runtime.releaseAgreementMessages(retry);
     for (const { id } of steps.outbound) this.forget(id);
     const pendingApproval = answers.pendingApproval ?? steps.pendingApproval;
+    // Work whose receipt is still owed stays due, and goes after it.
+    const owed = this.owedReceipts();
+    const due = this.due();
+    const outbound = steps.outbound.filter(
+      ({ id, conversation }) => !(due.has(id) && owed.has(conversation)),
+    );
     return {
-      outbound: [...answers.outbound, ...steps.outbound],
+      outbound: [...answers.outbound, ...outbound],
       ...(pendingApproval && { pendingApproval }),
     };
   }
 
   /**
-   * The next released message that no carrier has taken. Ask again after each send, because a
-   * reply can release more messages or replace the agreement, and a stop can come at any time.
+   * The next released message that no carrier has taken. Send what {@link owed} gives first: work
+   * waits for its own receipt. Ask again after each send, because a reply can release more
+   * messages or replace the agreement, and a stop can come at any time.
    */
   nextDue(): OutboundMessage | undefined {
     if (!this.runtime.holdsForAgreement || this.stopped()) return;
+    const owed = this.owedReceipts();
     const next = this.runtime
       .agreementMessages()
-      .find((message) => message.state === "due" && this.ready(message.id));
+      .find(
+        (message) =>
+          message.state === "due" && this.ready(message.id) && !owed.has(message.conversation),
+      );
     return next?.state === "due" ? next.message : undefined;
   }
 
@@ -122,6 +146,23 @@ export class AgreementRetries {
       ...this.runtime.waitingAnswers(),
     ]);
     for (const id of this.tries.keys()) if (!kept.has(id)) this.tries.delete(id);
+  }
+
+  private due(): ReadonlySet<string> {
+    return new Set(
+      this.runtime.agreementMessages().flatMap(({ state, id }) => (state === "due" ? [id] : [])),
+    );
+  }
+
+  /** The conversations with a receipt that the peer may not have yet. */
+  private owedReceipts(which: (id: string) => boolean = () => true): ReadonlySet<string> {
+    return new Set(
+      this.runtime
+        .owedCommitments()
+        .flatMap(({ id, kind, conversation }) =>
+          kind === "receipt" && which(id) ? [conversation] : [],
+        ),
+    );
   }
 
   private stopped(): boolean {

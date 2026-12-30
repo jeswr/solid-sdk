@@ -16724,7 +16724,19 @@ export class AgentRuntime {
     return this.exclusive(async () => {
       const run: PlanRun = { outbound: [] };
       if (this.hasCommitments02()) {
+        const open = () =>
+          [
+            this.ledger.head().seq,
+            this.waitingAnswers().length,
+            ...[this.state.pending, this.state.trustHolds, this.state.configurationHolds].map(
+              (held) => Object.keys(held ?? {}).length,
+            ),
+          ].join();
+        const before = open();
         this.expireAcceptQuestions();
+        // Save an ended question also when no answer is tried: a host settles no approval while
+        // the record is ahead of the saved state.
+        if (open() !== before) this.persist();
         for (const offer of Object.values(this.state.recordMessages)) {
           if (this.stopped) break;
           if (!offer.settledAccept || offer.answer || !ready(offer.settledAccept)) continue;

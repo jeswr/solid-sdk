@@ -1453,12 +1453,16 @@ test("an answer that its recipient's block held back goes once when the block en
   expect(runtime.waitingAnswers()).toHaveLength(1);
   const before = f.arrived.length;
   const rows = () => f.ledger.entries().length;
-  f.advance(3_600_000);
-  await f.adapter.pollApprovals();
-  const tried = rows();
-  // The next poll comes within the pause, so it leaves no further trace.
-  await f.adapter.pollApprovals();
-  expect(rows()).toBe(tried);
+  // The first try came with the acceptance. Each try leaves a trace, and each pause is longer.
+  for (const pause of [30_000, 60_000, 120_000]) {
+    const tried = rows();
+    f.advance(pause - 1);
+    await f.adapter.pollApprovals();
+    expect(rows()).toBe(tried);
+    f.advance(1);
+    await f.adapter.pollApprovals();
+    expect(rows()).toBeGreaterThan(tried);
+  }
   expect(f.arrived).toHaveLength(before);
   f.block(false);
   f.advance(3_600_000);
@@ -1468,6 +1472,47 @@ test("an answer that its recipient's block held back goes once when the block en
   await f.adapter.pollApprovals();
   expect(f.arrived).toHaveLength(before + 1);
   expect(runtime.waitingAnswers()).toEqual([]);
+});
+
+test("a receipt that failed to go is sent before the work of its agreement", async () => {
+  const f = await fixture();
+  const { runtime } = f;
+  const offered = await runtime.startNegotiation({
+    peer: supplier,
+    operation,
+    terms: { ...quote, replaces: [f.digest] },
+    models: [],
+    discover: false,
+    configuration: CONFIG_TRANSPORT_A2A,
+  });
+  const offer = required(offered.outbound[0]);
+  const accepted = await f.peer.receive(carriageBytes(offer.wire), { binding: DIRECT_BINDING });
+  await runtime.markHandedOff([offer.id]);
+  let route = false;
+  let tried = 0;
+  f.pin({
+    leaving: () => {
+      tried++;
+      if (!route) throw new Error("no route to the peer");
+    },
+  });
+  const before = f.arrived.length;
+  await f.deliver(required(accepted.outbound[0]));
+  // Released, and not yet given to a binding: a poll sends it.
+  await request(runtime, offer.conversation);
+  expect(runtime.owedCommitments().map(({ kind }) => kind)).toEqual(["receipt"]);
+  expect(runtime.agreementMessages()).toMatchObject([{ state: "due" }]);
+  // The receipt fails again, so its work does not go in front of it.
+  f.advance(3_600_000);
+  tried = 0;
+  await f.adapter.pollApprovals();
+  expect(tried).toBe(1);
+  expect(runtime.agreementMessages()).toMatchObject([{ state: "due" }]);
+  route = true;
+  f.advance(3_600_000);
+  await f.adapter.pollApprovals();
+  expect(f.arrived.slice(before)).toEqual(["receipt", "invoke"]);
+  expect(runtime.agreementMessages()).toEqual([]);
 });
 
 test("a stop by the principal holds a step back, and its expiry ends it", async () => {

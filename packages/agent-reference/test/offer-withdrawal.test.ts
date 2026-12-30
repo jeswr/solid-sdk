@@ -4302,6 +4302,31 @@ const planWithApproval =
     };
   };
 
+it("saves the end of an expired performance question, although no answer waits", async () => {
+  const f = await fixture(quote, undefined, false, true, false, {
+    askStep: true,
+    onAgreement: planWithApproval(),
+  });
+  const accept = await f.approveAccept();
+  const answered = await f.a.receive(accept.wire);
+  expect(answered.outbound.map(({ kind }) => kind)).toEqual(["receipt"]);
+  expect(f.a.pendingApprovals()).toHaveLength(1);
+  expect(f.a.waitingAnswers()).toEqual([]);
+  const save = vi.spyOn(f.a["store"], "save");
+  await f.a.releaseAnswers();
+  expect(save).not.toHaveBeenCalled();
+  f.advance(8 * 3600000);
+  await f.a.releaseAnswers();
+  expect(f.a.pendingApprovals()).toEqual([]);
+  // A host settles no other approval while the record is ahead of the saved state.
+  expect(save).toHaveBeenCalledOnce();
+  expect(save.mock.lastCall?.[0].ledgerAuditHead).toEqual(f.a["ledger"].head());
+  await f.a.releaseAnswers();
+  expect(save).toHaveBeenCalledOnce();
+  f.a.close();
+  f.b.close();
+});
+
 const holdRoutes = ["trust", "configuration", "named", "context"] as const;
 const endings = [
   "grant",

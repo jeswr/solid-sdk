@@ -309,3 +309,25 @@ it("writes a released step to files once, and an acceptance again after its paus
   f.advance(3_600_000);
   expect(await write("after")).toEqual([]);
 });
+
+it("keeps work back while the receipt that it follows is in its pause", async () => {
+  const f = await fixture();
+  const { retries } = f.agent;
+  const { offer, accepted } = await f.propose();
+  await f.deliver(accepted.wire);
+  const receipt = required(f.host.undelivered()[0]);
+  // The receipt could not be handed over.
+  retries.attempted(receipt.id);
+  await f.step(offer.conversation);
+  const sendable = () => retries.sendable(f.host.undelivered()).map(({ kind }) => kind);
+  expect(kinds(f.host)).toEqual(["receipt", "invoke"]);
+  expect(sendable()).toEqual([]);
+  expect(retries.nextDue()).toBeUndefined();
+  f.advance(30_000);
+  expect(sendable()).toEqual(["receipt", "invoke"]);
+  // One by one, the work waits until the receipt has gone.
+  expect(retries.nextDue()).toBeUndefined();
+  await f.host.call(() => f.host.ack([receipt.id]));
+  expect(retries.nextDue()?.kind).toBe("invoke");
+  expect(sendable()).toEqual(["invoke"]);
+});

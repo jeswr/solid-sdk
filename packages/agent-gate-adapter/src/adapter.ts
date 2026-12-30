@@ -984,14 +984,15 @@ export class Adapter {
       await this.publishApprovals();
       await this.dispatch(released.outbound);
     }
-    // The stop is asked for again before each message, because it can come during a send.
-    for (let next = this.retries.nextDue(); next; next = this.retries.nextDue())
-      await this.dispatch([next]);
+    // Receipts go before the work they allow: a peer without the receipt refuses that work.
     for (const { id } of this.retries.owed()) {
       // The reply to an earlier one can have settled this one.
       const next = this.retries.owed().find((message) => message.id === id);
       if (next) await this.dispatch([next]);
     }
+    // The stop is asked for again before each message, because it can come during a send.
+    for (let next = this.retries.nextDue(); next; next = this.retries.nextDue())
+      await this.dispatch([next]);
     this.retries.prune();
     if (this.following.size === 0) return;
     await this.publishApprovals();
