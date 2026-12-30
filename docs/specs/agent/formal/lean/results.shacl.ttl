@@ -12,22 +12,35 @@ shape:ProofResult a sh:NodeShape ;
             sh:or ( [ sh:class ans:Guarantee ] [ sh:class ans:GuaranteePart ] [ sh:class ans:Threat ] ) ;
             sh:message "A result is for one guarantee, part of a guarantee, or threat." ] ,
         [ sh:path ans:proofStatus ; sh:minCount 1 ; sh:maxCount 1 ;
-            sh:in ( status:proved status:refuted status:not-modelled ) ] ,
+            sh:in ( status:proved status:refuted status:not-modelled status:not-applicable ) ] ,
         [ sh:path ans:ofStatement ; sh:maxCount 1 ; sh:datatype xsd:string ] ,
+        [ sh:path ans:shows ; sh:maxCount 1 ; sh:datatype xsd:string ] ,
         [ sh:path ans:underConfiguration ; sh:maxCount 1 ] ,
         [ sh:path ans:theorem ; sh:maxCount 1 ; sh:datatype xsd:string ] ,
         [ sh:path ans:satisfiedBy ; sh:maxCount 1 ; sh:datatype xsd:string ] ,
-        [ sh:path ans:underAssumption ; sh:class ans:Assumption ] ,
+        [ sh:path ans:underPremise ; sh:class ans:Premise ] ,
         [ sh:path ans:appliesResult ; sh:maxCount 1 ; sh:class ans:ProofResult ] ;
-    sh:xone (
-        [ sh:property [ sh:path ans:proofStatus ; sh:hasValue status:proved ] ,
-              [ sh:path ans:theorem ; sh:minCount 1 ] ;
-          sh:or ( [ sh:property [ sh:path ans:underAssumption ; sh:minCount 1 ] ]
-                  [ sh:property [ sh:path ans:appliesResult ; sh:minCount 1 ] ]
-                  [ sh:property [ sh:path ans:furtherCondition ; sh:minCount 1 ] ] ) ]
-        [ sh:property [ sh:path ans:proofStatus ; sh:hasValue status:refuted ] ,
-              [ sh:path ans:theorem ; sh:minCount 1 ] ]
-        [ sh:property [ sh:path ans:proofStatus ; sh:hasValue status:not-modelled ] ,
-              [ sh:path ans:theorem ; sh:maxCount 0 ] ,
-              [ sh:path ans:leavesOut ; sh:minCount 1 ] ] ) ;
-    sh:message "A proved result names its theorem and what it assumes, a refuted one its theorem, and one that is not modelled says what the model leaves out." .
+    sh:xone ( shape:Shown shape:Applied shape:WithoutResult ) ;
+    sh:message "A result shows something by a theorem, or applies a general result to a configuration, or says why there is none." .
+
+shape:Shown a sh:NodeShape ;
+    sh:property [ sh:path ans:proofStatus ; sh:in ( status:proved status:refuted ) ] ,
+        [ sh:path ans:shows ; sh:minCount 1 ] ,
+        [ sh:path ans:theorem ; sh:minCount 1 ] ,
+        [ sh:path ans:appliesResult ; sh:maxCount 0 ] .
+shape:Applied a sh:NodeShape ;
+    sh:property [ sh:path ans:proofStatus ; sh:in ( status:proved status:refuted ) ] ,
+        [ sh:path ans:appliesResult ; sh:minCount 1 ] ,
+        [ sh:path ans:underConfiguration ; sh:minCount 1 ] ,
+        [ sh:path ans:shows ; sh:maxCount 0 ] ,
+        [ sh:path ans:theorem ; sh:maxCount 0 ] .
+shape:WithoutResult a sh:NodeShape ;
+    sh:property [ sh:path ans:proofStatus ; sh:in ( status:not-modelled status:not-applicable ) ] ,
+        [ sh:path ans:theorem ; sh:maxCount 0 ] ,
+        [ sh:path ans:appliesResult ; sh:maxCount 0 ] ,
+        [ sh:path ans:leavesOut ; sh:minCount 1 ] .
+
+shape:Premise a sh:NodeShape ;
+    sh:targetClass ans:Premise ;
+    sh:property [ sh:path <http://www.w3.org/2000/01/rdf-schema#comment> ; sh:minCount 1 ] ,
+        [ sh:path ans:standsFor ; sh:class ans:Assumption ] .

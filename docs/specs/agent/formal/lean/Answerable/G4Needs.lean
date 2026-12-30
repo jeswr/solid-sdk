@@ -117,8 +117,9 @@ theorem needs_builtFromAction : Breaks G4 { builtFromAction := false } [] :=
 
 /-- ASM-8. A restored backup has forgotten that the approval was used. -/
 theorem needs_stateKept : Breaks G4 {} [.stateKept] :=
-  breaks world 9 (paid 1)
-    (runOf (given mandate ++ asked ++ goes (paid 1) ++ [.restore 1])) mandate approval rfl
+  breaks world 10 (paid 2)
+    (runOf (given mandate ++ asked ++ goes (paid 1) ++ [.restore 1, .decide (paid 2)])) mandate
+    approval rfl
     (by decide)
     (allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide))
     (fun e => e.once 7 (paid 1) mandate (by decide) rfl rfl)

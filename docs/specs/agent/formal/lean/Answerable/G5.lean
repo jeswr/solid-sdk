@@ -15,11 +15,11 @@ operator.
 namespace Answerable
 variable {D : Type} [DecidableEq D] {env : Env D} {R : Rules} {run : Run D}
 
-/-- The first sentence of G-5, for a whole run. The decision was written before, and the record holds
-it when the action happens and at the end of the run. -/
+/-- The first sentence of G-5, for a whole run. A decision for this action and this gate run was written
+before, and the record holds it when the action happens. -/
 def G5First (_ : Env D) (run : Run D) : Prop :=
   ∀ h t x b, Occurs run h ⟨t, .act x b⟩ →
-    (∃ t', (⟨t', .decide x⟩ : Entry D) ∈ h) ∧ x ∈ ledger h ∧ x ∈ ledger run
+    (∃ t', (⟨t', .decide x⟩ : Entry D) ∈ h) ∧ x ∈ ledger h
 
 theorem ledger_kept (k : RecordKept run) {h : Run D} (s : h <:+ run) {x : Act D}
     (m : x ∈ ledger h) : x ∈ ledger run := by
@@ -36,13 +36,21 @@ theorem ledger_kept (k : RecordKept run) {h : Run D} (s : h <:+ run) {x : Act D}
 
 theorem g5_recorded_first
     (f : follows env R run = true) (rr : R.recordFirst = true)
-    (a1 : Mediated run) (a12 : RecordKept run) : G5First env run := by
+    (a1 : Mediated run) : G5First env run := by
   intro h t x b o
   obtain rfl := a1 t x b o.mem
   have c := act_checked f o
   simp only [actOk, rr, req_true, Bool.and_eq_true] at c
   have m : x ∈ ledger h := by simpa using c.1.1
-  exact ⟨mem_ledger m, m, ledger_kept a12 o.suffix m⟩
+  exact ⟨mem_ledger m, m⟩
+
+/-- The decision is still in the record at the end of the run. The text of G-5 doesn't say so. It is
+what ASM-12 adds, and it is for runs that end before the period for which the entry is kept. -/
+theorem g5_stays_recorded
+    (f : follows env R run = true) (rr : R.recordFirst = true)
+    (a1 : Mediated run) (a12 : RecordKept run) {h : Run D} {t : Time} {x : Act D} {b : Bool}
+    (o : Occurs run h ⟨t, .act x b⟩) : x ∈ ledger run :=
+  ledger_kept a12 o.suffix (g5_recorded_first f rr a1 h t x b o).2
 
 /-- One decision stands for one action: no two actions share a gate run (CORE-C-1d). -/
 def G5OneEach (_ : Env D) (run : Run D) : Prop :=
@@ -100,9 +108,9 @@ theorem headOf_inj {link : H → E → H} {start : H} (c : Collisionless link st
       obtain ⟨h₁, rfl⟩ := c.inj _ _ _ _ h
       rw [ih r' s' (by simpa using hr) h₁]
 
-/-- **G-5, second sentence.** `written` is the record up to the witnessed point, and the receipt is its
-digest. `shown` is the range the reader gets for it. If the digest fits, nothing in it was changed,
-added or left out. So any change shows as a digest that doesn't fit. -/
+/-- **G-5, second sentence, for a range that starts where the record starts.** `written` is the record up
+to the witnessed point, and `receipt` a digest of it that the reader trusts. `shown` is what the reader
+gets for that range. If the digest fits, nothing in it was changed, added or left out. -/
 theorem g5_change_detected {link : H → E → H} {start : H} (c : Collisionless link start)
     (written shown : List E) (receipt : H) (honest : receipt = headOf link start written)
     (changed : shown ≠ written) : headOf link start shown ≠ receipt := by

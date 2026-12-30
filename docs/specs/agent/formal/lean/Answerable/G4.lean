@@ -9,7 +9,8 @@ import Answerable.Basic
 > action is to send the core's own text.
 
 One approval may cover two actions, an acceptance and its delivery, when the request showed both
-(CORE-E-7). So the statement says "an action the approver was shown", and once for each. Not
+(CORE-E-7). So the statement says "an action the approver was shown", and once for each. The model is
+wider than the clause: a request can show any number of actions, and it doesn't say who wrote it. Not
 modelled: roles (an approver is named as a person), a choice from a closed list of an offer, the
 order of the acceptance and its delivery, and the task-budget exception for a payment.
 

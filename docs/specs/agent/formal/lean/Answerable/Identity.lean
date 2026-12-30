@@ -8,9 +8,10 @@ Every guarantee that rests on a signature uses ASM-15: the key that the identity
 name is that party's (`KeysAreParties`). This file asks what each way of finding a key needs for it.
 
 * **Keys held beforehand** (`pinned-key`): the entries have to be right. Nothing on the web matters.
-* **Keys resolved from a name** (`webid`, a `did` method that uses the web, and the mailbox of
-  `email-endpoint`): somebody controls what the name leads to at each moment. The property holds as long
-  as that is the named party, and fails when it isn't: a lapsed domain, or a mailbox passed on.
+* **Keys resolved from a name** (`webid`, or a `did` method that uses the web): somebody controls what
+  the name leads to at each moment. The property holds as long as that is the named party, and fails
+  when it isn't, for example after a domain lapsed. `email-endpoint` asks for more than the name: separate
+  evidence of who controls the mailbox and for what.
 -/
 
 namespace Answerable
@@ -114,16 +115,17 @@ theorem resolved_name_taken_over :
   · have a := authorizedB_complete _ _ _ _ (g _ 3 (byMandate 1) true (List.suffix_refl _))
     exact absurd a (by decide)
 
-/-- The same event under `pinned-key`, whatever the web says: the stranger's key is refused, because no
-entry gives it to the principal. -/
-theorem pinned_name_not_taken_over (pins : List Pin) (blocked : List Key) (env : Env Action)
-    (e : env.gives = pinned pins blocked) (r : ∀ p ∈ pins, p.key = 3 → p.name = 3) (t : Time)
-    (h : Run Action) (s : Statement Action) :
-    stepOk env {} h ⟨t, .verify 1 3 s⟩ = false := by
-  simp only [stepOk, req_true, e, pinned, Bool.and_eq_false_iff, List.any_eq_false]
+/-- **A key that isn't pinned for a name is refused under that name**, whatever the web says. This is
+about one lookup. It doesn't say that the entries are right (`PinsRight` does), and nothing about a
+forged signature (ASM-14). -/
+theorem unpinned_key_refused {D : Type} [DecidableEq D] {env : Env D} {R : Rules} {pins : List Pin}
+    {blocked : List Key} (rk : R.keyLookup = true) (e : env.gives = pinned pins blocked) {n : Party}
+    {k : Key} (no : ∀ p ∈ pins, p.key = k → p.name ≠ n) (t : Time) (h : Run D) (s : Statement D) :
+    stepOk env R h ⟨t, .verify n k s⟩ = false := by
+  simp only [stepOk, rk, req_true, e, pinned, Bool.and_eq_false_iff, List.any_eq_false]
   refine .inr fun p hp c => ?_
   simp only [Bool.and_eq_true, decide_eq_true_eq] at c
-  exact absurd (c.1.1.1.symm.trans (r p hp c.1.1.2)) (by decide)
+  exact no p hp c.1.1.2 c.1.1.1
 
 end TH4
 end Answerable

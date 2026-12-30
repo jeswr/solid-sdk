@@ -1,43 +1,53 @@
 # AUTHORED-BY Claude Opus 5.6
-# Results of the proofs for the guarantees, in general and for each published configuration. DRAFT, NOT
-# PUBLISHED. Results are about the model in this folder; README.md says what they cover.
+# What the Lean theorems show that bears on each guarantee, in general and for each published
+# configuration. DRAFT, NOT PUBLISHED. Read ans:shows and not the guarantee: the model is simpler than
+# the text, and ans:leavesOut has the difference. premises.ttl says what each premise means, and
+# README.md what may be said on the strength of these results.
 #
-# The tool compares this file with the proofs: every theorem named here has to exist, and the
-# assumptions of a general result have to be the ones that its theorem has as hypotheses.
+# The build of the proofs fails when a theorem named here does not exist, when a proved general result
+# gives other premises or rules than its theorem has, or when a configuration does not keep a rule that
+# a result applied to it uses. No program checks the words. A sentence of a guarantee that has no entry
+# for a configuration has no result there.
 @prefix ans: <https://answerableagents.org/ns#> .
-@prefix assumption: <https://answerableagents.org/ns/assumption/> .
 @prefix guarantee: <https://answerableagents.org/ns/guarantee/> .
+@prefix premise: <https://answerableagents.org/ns/premise/> .
 @prefix proof: <https://answerableagents.org/ns/proof/> .
 @prefix status: <https://answerableagents.org/ns/proof-status/> .
 @prefix threat: <https://answerableagents.org/ns/threat/> .
 
-# The general results
+# General results
 
 proof:G-1 a ans:ProofResult ;
     ans:resultFor guarantee:G-1 ;
     ans:proofStatus status:proved ;
+    ans:shows "Each action that goes out is one of four things. A mandate that the principal signed for this agent, and that is in time and not known to be withdrawn, has a grant for exactly its kind, party, object, amount and purpose, and its amount stays within the total. Or an approval covers it, as proof:G-4 says. Or it is marked as a public read, with no items, no text and no amount. Or it ends access that the agent gave, at the same place, when the time is up, when the record shows that the action it was made for did not complete, or when the principal signed that it should end" ;
     ans:theorem "Answerable.g1_authorized_actions_only" ;
     ans:satisfiedBy "Answerable.G1Needs.not_vacuous" ;
-    ans:underAssumption assumption:ASM-1, assumption:ASM-2, assumption:ASM-3, assumption:ASM-8, assumption:ASM-9, assumption:ASM-10, assumption:ASM-11, assumption:ASM-13, assumption:ASM-14, assumption:ASM-15 ;
-    ans:leavesOut "Roles of approvers, limits other than an amount and a total, conditions other than time, and sub-mandates" .
+    ans:underPremise premise:follows, premise:Mediated, premise:StateKept, premise:ClockTrue, premise:DevicesHonest, premise:Unforgeable, premise:DigestExact, premise:KeysAreParties ;
+    ans:usesRule "keyLookup", "mandateVerified", "mandateWindow", "named", "prohibited", "limits", "withdrawn", "bareRead", "endAccess", "approver", "exact", "approvalExpiry", "once", "builtFromAction" ;
+    ans:leavesOut "Grants and prohibitions are taken as exact lists with every field filled in: no hierarchy of actions, no conditions on data, no rate or task limits, no roles, no sub-mandates. That a public read has no effect and carries nothing in its address is not checked. Nor is who asked for access to end, or what else that action carries" .
 
 proof:G-2-items a ans:ProofResult ;
     ans:resultFor guarantee:G-2 ;
     ans:ofStatement "The first sentence" ;
     ans:proofStatus status:proved ;
+    ans:shows "Each item in an action that goes out was labeled so that its recipients and purposes include those of the action, and goes out with terms at least as strict as every label recorded for it and for the items it was derived from. The environment says that the recipient is established for the purpose" ;
     ans:theorem "Answerable.g2_items" ;
     ans:satisfiedBy "Answerable.G2Needs.not_vacuous" ;
-    ans:underAssumption assumption:ASM-1, assumption:ASM-2, assumption:ASM-3, assumption:ASM-8, assumption:ASM-13 ;
-    ans:leavesOut "Whether the purpose needs the item (CORE-OUT-4), and lighter terms that an input grants for a derivation. That a recipient is established is what the model is told" .
+    ans:underPremise premise:follows, premise:Mediated, premise:StateKept ;
+    ans:usesRule "recipient", "itemTerms", "attach", "derive_", "bareRead", "endAccess" ;
+    ans:leavesOut "Items that were never labeled, and inputs of a derivation that were not recorded. Terms are lists of recipients, purposes and duties, with no conditions of time or count. How a recipient is established or registered, whether the purpose needs the item (CORE-OUT-4), and lighter terms that an input grants for a derivation" .
 
 proof:G-2-text a ans:ProofResult ;
     ans:resultFor guarantee:G-2 ;
     ans:ofStatement "The second sentence" ;
     ans:proofStatus status:proved ;
+    ans:shows "When an action with free text goes out and the gate did not take it as approved, every labeled item that the core read in the run could go to that recipient for that purpose, and the core read nothing that was given to it as unstructured" ;
     ans:theorem "Answerable.g2_text" ;
     ans:satisfiedBy "Answerable.G2Needs.not_vacuous" ;
-    ans:underAssumption assumption:ASM-1, assumption:ASM-2, assumption:ASM-3, assumption:ASM-8, assumption:ASM-13 ;
-    ans:leavesOut "The one item that a prose answer replies to (UNS-9), and separate contexts for separate tasks" .
+    ans:underPremise premise:follows, premise:Mediated, premise:MediatedIn, premise:StateKept ;
+    ans:usesRule "context", "derive_", "bareRead", "endAccess" ;
+    ans:leavesOut "The terms on claims that the core read. That the approval of the other actions was valid, which proof:G-4 is about. The one item that a prose answer replies to (UNS-9), and separate contexts for separate tasks: the whole run counts as one task" .
 
 proof:G-2-indirect a ans:ProofResult ;
     ans:resultFor threat:TH-24 ;
@@ -48,100 +58,146 @@ proof:G-3-content a ans:ProofResult ;
     ans:resultFor guarantee:G-3 ;
     ans:ofStatement "The first two sentences" ;
     ans:proofStatus status:proved ;
+    ans:shows "What the core and memory receive in the run comes through the inbound gate. A claim among it was signed by a source that the environment accepts for its kind and some purpose, and its duties can be kept. Content given as unstructured is labeled so" ;
     ans:theorem "Answerable.g3_content" ;
     ans:satisfiedBy "Answerable.G3Needs.content_not_vacuous" ;
-    ans:underAssumption assumption:ASM-1, assumption:ASM-2, assumption:ASM-3, assumption:ASM-10, assumption:ASM-11, assumption:ASM-13, assumption:ASM-14, assumption:ASM-15 ;
-    ans:leavesOut "Replayed messages, the audience of a message and the mandate of the sender" .
+    ans:underPremise premise:follows, premise:MediatedIn, premise:Unforgeable, premise:KeysAreParties ;
+    ans:usesRule "keyLookup", "accepted", "keepTerms", "admittedOnly", "labeled" ;
+    ans:leavesOut "Items: nothing is shown about where an item came from. The subject of a claim, replayed messages, the audience of a message, the mandate of the sender and the default terms (CORE-IN-11)" .
 
 proof:G-3-support a ans:ProofResult ;
     ans:resultFor guarantee:G-3 ;
     ans:ofStatement "The third and fourth sentences" ;
     ans:proofStatus status:proved ;
+    ans:shows "For each claim that an action lists as its ground, either a source that the environment accepts for its kind and purpose signed it, it is fresh by a maximum age, and its duties can be kept. Or its kind is one that a person may rely on, an approval covers the action, and the device of the approver had shown a request that lists the claim as not vouched for" ;
     ans:theorem "Answerable.g3_support" ;
     ans:satisfiedBy "Answerable.G3Needs.support_not_vacuous" ;
-    ans:underAssumption assumption:ASM-1, assumption:ASM-2, assumption:ASM-3, assumption:ASM-8, assumption:ASM-9, assumption:ASM-10, assumption:ASM-11, assumption:ASM-13, assumption:ASM-14, assumption:ASM-15 ;
-    ans:leavesOut "How a claim was made and how sure it is. Whether a source deserves to be accepted (ASM-7)" .
+    ans:underPremise premise:follows, premise:Mediated, premise:StateKept, premise:ClockTrue, premise:DevicesHonest, premise:Unforgeable, premise:DigestExact, premise:KeysAreParties ;
+    ans:usesRule "keyLookup", "accepted", "keepTerms", "fresh", "support", "endAccess", "named", "approver", "exact", "approvalExpiry", "once", "builtFromAction" ;
+    ans:leavesOut "Which claims an action needs: an action that lists none passes. The subject of a claim, whether its terms permit the use, how it was made, how complete it is, and precedence between sources. That a statement which a person relied on had arrived, and that the request that listed it is the one that was approved" .
 
 proof:G-4 a ans:ProofResult ;
     ans:resultFor guarantee:G-4 ;
     ans:ofStatement "The first two sentences" ;
     ans:proofStatus status:proved ;
+    ans:shows "An action that goes out as approved is one of the actions in a request that the gate made for the approver, whom the mandate lets approve it. Before signing, the device of the approver had shown them that request. The signed digests are those of the actions in it. The approval has not expired, and was not used for the same action before" ;
     ans:theorem "Answerable.g4_exact_approval" ;
     ans:satisfiedBy "Answerable.G4Needs.not_vacuous" ;
-    ans:underAssumption assumption:ASM-2, assumption:ASM-3, assumption:ASM-8, assumption:ASM-9, assumption:ASM-10, assumption:ASM-11, assumption:ASM-13, assumption:ASM-14, assumption:ASM-15 ;
-    ans:leavesOut "Roles of approvers, a choice from a closed list, the order of an acceptance and its delivery, the task-budget exception, and the acceptance of a new sender's key" .
+    ans:underPremise premise:follows, premise:StateKept, premise:ClockTrue, premise:DevicesHonest, premise:Unforgeable, premise:DigestExact, premise:KeysAreParties ;
+    ans:usesRule "keyLookup", "named", "approver", "exact", "approvalExpiry", "once", "builtFromAction" ;
+    ans:leavesOut "That one approval covers one action, or an acceptance and its delivery in that order: here a request can list any number of actions. That the gate wrote what was shown, with the rule that asks for an approval, and that the core wrote none of it. When an approval lapses early, roles of approvers, a choice from a closed list, the task-budget exception, and the acceptance of the key of a new sender" .
 
 proof:G-5-first a ans:ProofResult ;
     ans:resultFor <https://answerableagents.org/ns/guarantee/G-5/1> ;
     ans:proofStatus status:proved ;
+    ans:shows "When an action goes out, the record holds a decision for the same action, the same ground and the same gate run" ;
     ans:theorem "Answerable.g5_recorded_first" ;
     ans:satisfiedBy "Answerable.G5Needs.not_vacuous" ;
-    ans:underAssumption assumption:ASM-1, assumption:ASM-2, assumption:ASM-3, assumption:ASM-12, assumption:ASM-13 .
+    ans:underPremise premise:follows, premise:Mediated ;
+    ans:usesRule "recordFirst" ;
+    ans:leavesOut "What else the record has to hold, and that the entry with the result follows" .
+
+proof:G-5-kept a ans:ProofResult ;
+    ans:resultFor <https://answerableagents.org/ns/guarantee/G-5/1> ;
+    ans:ofStatement "That the decision stays, which the text of the sentence does not say" ;
+    ans:proofStatus status:proved ;
+    ans:shows "The decision for an action that went out is still in the record at the end of the run" ;
+    ans:theorem "Answerable.g5_stays_recorded" ;
+    ans:satisfiedBy "Answerable.G5Needs.not_vacuous" ;
+    ans:underPremise premise:follows, premise:Mediated, premise:RecordKept ;
+    ans:usesRule "recordFirst" ;
+    ans:furtherCondition "The action went out in the run" ;
+    ans:leavesOut "What may be removed when the period of an entry has ended" .
 
 proof:G-5-second a ans:ProofResult ;
     ans:resultFor <https://answerableagents.org/ns/guarantee/G-5/2> ;
     ans:proofStatus status:proved ;
+    ans:shows "A list of entries that differs in any way from the first entries of the record, as they were at the witnessed point, does not have the digest in the receipt" ;
     ans:theorem "Answerable.g5_change_detected" ;
     ans:satisfiedBy "Answerable.chain_not_vacuous" ;
-    ans:underAssumption assumption:ASM-14 ;
-    ans:furtherCondition "The reader holds a receipt from an honest witness" ;
-    ans:leavesOut "The signature on the receipt" .
+    ans:underPremise premise:Collisionless ;
+    ans:furtherCondition "The receipt holds the digest of the record from its start up to the witnessed point",
+        "The list that is shown differs from what was written" ;
+    ans:leavesOut "A range that starts in the middle of the record, the signature and the other fields of the receipt, and how the reader gets both. Whether the witness was honest: that is the first condition" .
 
 proof:G-6 a ans:ProofResult ;
     ans:resultFor guarantee:G-6 ;
-    ans:ofStatement "That a relay does not become the author, and that the party taken as the author signed exactly this statement with this key" ;
+    ans:ofStatement "That a relay does not become the author" ;
     ans:proofStatus status:proved ;
+    ans:shows "When the gate accepts a statement as signed by a named party, that party signed exactly this statement with this key before, and nobody else had signed it with that key" ;
     ans:theorem "Answerable.g6_author" ;
     ans:satisfiedBy "Answerable.G6Needs.not_vacuous" ;
-    ans:underAssumption assumption:ASM-2, assumption:ASM-3, assumption:ASM-10, assumption:ASM-11, assumption:ASM-13, assumption:ASM-14, assumption:ASM-15 ;
-    ans:leavesOut "Showing it to somebody else later, and which mandate was relied on" .
+    ans:underPremise premise:follows, premise:Unforgeable, premise:KeysAreParties ;
+    ans:usesRule "keyLookup" ;
+    ans:leavesOut "Showing it to somebody else later, which mandate was relied on, the envelope that a relay adds, and a key that was valid at first receipt and not any more" .
 
 proof:G-7-stop a ans:ProofResult ;
     ans:resultFor guarantee:G-7 ;
-    ans:ofStatement "The first sentence, and the exception in it" ;
+    ans:ofStatement "The first two sentences" ;
     ans:proofStatus status:proved ;
+    ans:shows "After the gate has verified a stop signed by the principal, the only actions that go out end access that the agent gave, at the same place, for one of the three reasons in proof:G-1" ;
     ans:theorem "Answerable.g7_stop" ;
     ans:satisfiedBy "Answerable.G7Needs.stop_not_vacuous" ;
-    ans:underAssumption assumption:ASM-1, assumption:ASM-2, assumption:ASM-3, assumption:ASM-8, assumption:ASM-9, assumption:ASM-10, assumption:ASM-11, assumption:ASM-13, assumption:ASM-14, assumption:ASM-15 .
+    ans:underPremise premise:follows, premise:Mediated, premise:StateKept, premise:ClockTrue, premise:Unforgeable, premise:KeysAreParties ;
+    ans:usesRule "keyLookup", "stop", "endAccess" ;
+    ans:leavesOut "The time until the stop is verified. Who asked for access to end when an action did not complete, and what else the action that ends it carries" .
 
 proof:G-7-withdrawal a ans:ProofResult ;
     ans:resultFor guarantee:G-7 ;
     ans:ofStatement "The last sentence, at the gate of the agent itself" ;
     ans:proofStatus status:proved ;
+    ans:shows "When an action with lasting effect goes out under a mandate and the principal had signed its withdrawal, the core had proposed an equal action no later than that withdrawal" ;
     ans:theorem "Answerable.g7_withdrawal" ;
     ans:satisfiedBy "Answerable.G7Needs.withdrawal_not_vacuous" ;
-    ans:underAssumption assumption:ASM-1, assumption:ASM-2, assumption:ASM-3, assumption:ASM-9, assumption:ASM-13, assumption:ASM-14 ;
-    ans:furtherCondition "Whoever signs status answers says when each was made, and does not say \"in force\" after the withdrawal" ;
-    ans:leavesOut "The gate of a receiver. The theorem fresh_answer_sees_withdrawal holds for whoever checks" .
+    ans:underPremise premise:follows, premise:Ordered, premise:Mediated, premise:ClockTrue, premise:Unforgeable, premise:StatusHonest ;
+    ans:usesRule "statusFresh" ;
+    ans:leavesOut "That the proposal belongs to this decision: an earlier proposal of an equal action counts too, and so does its status answer. A withdrawal that is signed with the status key, and which keys may sign a status answer. The gate of a receiver" .
 
 proof:TH-4-pinned a ans:ProofResult ;
     ans:resultFor threat:TH-4 ;
+    ans:ofStatement "Supplying a key that is not pinned" ;
     ans:proofStatus status:proved ;
-    ans:theorem "Answerable.TH4.pinned_name_not_taken_over" ;
-    ans:furtherCondition "Keys come from a list or a register that is right about whose key it is" .
+    ans:shows "The gate does not accept a statement under a name when no entry of the list or of a register gives the key for that name" ;
+    ans:theorem "Answerable.TH4.unpinned_key_refused" ;
+    ans:usesRule "keyLookup" ;
+    ans:furtherCondition "Keys are looked up only among the entries",
+        "No entry gives the key for the name" ;
+    ans:leavesOut "Entries that are wrong, a key that was stolen, and a forged signature" .
 
 proof:TH-4-resolved a ans:ProofResult ;
     ans:resultFor threat:TH-4 ;
+    ans:ofStatement "Taking over a name" ;
     ans:proofStatus status:refuted ;
-    ans:theorem "Answerable.TH4.resolved_name_taken_over" ;
-    ans:furtherCondition "Keys are resolved from an address, and somebody else comes to control that address" .
+    ans:shows "When keys are resolved from an address, and somebody else comes to control the address, an action goes out on a mandate that they signed in the name of the principal. Every premise but the one on keys holds" ;
+    ans:theorem "Answerable.TH4.resolved_name_taken_over" .
 
-proof:TH-46-open a ans:ProofResult ;
+proof:TH-46-uncertain a ans:ProofResult ;
     ans:resultFor threat:TH-46 ;
-    ans:ofStatement "Until the receipt arrives" ;
+    ans:ofStatement "That the party that accepted cannot show that its acceptance arrived" ;
     ans:proofStatus status:refuted ;
+    ans:shows "Under signed-offer-acceptance, nothing that the acceptor has sent or received decides whether the offeror has admitted the acceptance. Two histories that fit the rules look the same to it" ;
+    ans:theorem "Answerable.Commitments.acceptor_cannot_tell" ;
+    ans:leavesOut "The time until which the offer stands, replaced and refused offers, and an answer that is sent again" .
+
+proof:TH-46-choice a ans:ProofResult ;
+    ans:resultFor threat:TH-46 ;
+    ans:ofStatement "That the offeror can still withdraw" ;
+    ans:proofStatus status:refuted ;
+    ans:shows "Under signed-offer-acceptance, an offeror that has the acceptance, and has neither admitted it nor withdrawn the offer, can do either, and the acceptor sees no difference" ;
     ans:theorem "Answerable.Commitments.offeror_can_choose" ;
     ans:satisfiedBy "Answerable.Commitments.choice_not_vacuous" ;
-    ans:furtherCondition "The profile for commitments is signed-offer-acceptance" ;
-    ans:leavesOut "The time until which the offer stands, and replaced offers" .
+    ans:leavesOut "The time until which the offer stands, replaced and refused offers, and an answer that is sent again" .
 
-proof:TH-46-settled a ans:ProofResult ;
+proof:TH-46-receipt a ans:ProofResult ;
     ans:resultFor threat:TH-46 ;
     ans:ofStatement "Once the receipt has arrived" ;
     ans:proofStatus status:proved ;
+    ans:shows "A receipt that the acceptor holds shows that the offeror admitted the acceptance before, and no withdrawal of the offer fits the rules after it" ;
     ans:theorem "Answerable.Commitments.receipt_settles" ;
     ans:satisfiedBy "Answerable.Commitments.receipt_not_vacuous" ;
-    ans:furtherCondition "The profile for commitments is signed-offer-acceptance" .
+    ans:furtherCondition "Both parties keep the rules of signed-offer-acceptance, so that a receipt is only signed for an acceptance that was admitted",
+        "The acceptor holds the receipt" ;
+    ans:leavesOut "A dishonest offeror who signs a false receipt, the signature and the links between the messages, and an agreement that ends later" .
 
 # baseline/0.1
 
@@ -149,225 +205,186 @@ proof:baseline-G-1 a ans:ProofResult ;
     ans:resultFor guarantee:G-1 ;
     ans:underConfiguration <https://answerableagents.org/ns/config/baseline/0.1> ;
     ans:proofStatus status:proved ;
-    ans:theorem "Answerable.Configurations.baseline" ;
-    ans:satisfiedBy "Answerable.Configurations.baseline_withdrawal_refuted" ;
     ans:appliesResult proof:G-1 ;
-    ans:furtherCondition "Each entry of the list of the principal and of the registers is right about whose key it is" .
+    ans:premiseMetWhen "premise:KeysAreParties holds when each entry of the list of the principal, and of the registers, is right that only the named party uses the key (Answerable.pinned_gives_keys)" .
 
 proof:baseline-G-2-items a ans:ProofResult ;
     ans:resultFor guarantee:G-2 ;
     ans:ofStatement "The first sentence" ;
     ans:underConfiguration <https://answerableagents.org/ns/config/baseline/0.1> ;
     ans:proofStatus status:proved ;
-    ans:theorem "Answerable.Configurations.baseline" ;
-    ans:satisfiedBy "Answerable.Configurations.baseline_withdrawal_refuted" ;
-    ans:appliesResult proof:G-2-items ;
-    ans:furtherCondition "Each entry of the list of the principal and of the registers is right about whose key it is" .
+    ans:appliesResult proof:G-2-items .
 
 proof:baseline-G-2-text a ans:ProofResult ;
     ans:resultFor guarantee:G-2 ;
     ans:ofStatement "The second sentence" ;
     ans:underConfiguration <https://answerableagents.org/ns/config/baseline/0.1> ;
     ans:proofStatus status:proved ;
-    ans:theorem "Answerable.Configurations.baseline" ;
-    ans:satisfiedBy "Answerable.Configurations.baseline_withdrawal_refuted" ;
-    ans:appliesResult proof:G-2-text ;
-    ans:furtherCondition "Each entry of the list of the principal and of the registers is right about whose key it is" .
+    ans:appliesResult proof:G-2-text .
 
 proof:baseline-G-3-content a ans:ProofResult ;
     ans:resultFor guarantee:G-3 ;
     ans:ofStatement "The first two sentences" ;
     ans:underConfiguration <https://answerableagents.org/ns/config/baseline/0.1> ;
     ans:proofStatus status:proved ;
-    ans:theorem "Answerable.Configurations.baseline" ;
-    ans:satisfiedBy "Answerable.Configurations.baseline_withdrawal_refuted" ;
     ans:appliesResult proof:G-3-content ;
-    ans:furtherCondition "Each entry of the list of the principal and of the registers is right about whose key it is" .
+    ans:premiseMetWhen "premise:KeysAreParties holds when each entry of the list of the principal, and of the registers, is right that only the named party uses the key (Answerable.pinned_gives_keys)" .
 
 proof:baseline-G-3-support a ans:ProofResult ;
     ans:resultFor guarantee:G-3 ;
     ans:ofStatement "The third and fourth sentences" ;
     ans:underConfiguration <https://answerableagents.org/ns/config/baseline/0.1> ;
     ans:proofStatus status:proved ;
-    ans:theorem "Answerable.Configurations.baseline" ;
-    ans:satisfiedBy "Answerable.Configurations.baseline_withdrawal_refuted" ;
     ans:appliesResult proof:G-3-support ;
-    ans:furtherCondition "Each entry of the list of the principal and of the registers is right about whose key it is" .
+    ans:premiseMetWhen "premise:KeysAreParties holds when each entry of the list of the principal, and of the registers, is right that only the named party uses the key (Answerable.pinned_gives_keys)" .
 
 proof:baseline-G-4 a ans:ProofResult ;
     ans:resultFor guarantee:G-4 ;
     ans:ofStatement "The first two sentences" ;
     ans:underConfiguration <https://answerableagents.org/ns/config/baseline/0.1> ;
     ans:proofStatus status:proved ;
-    ans:theorem "Answerable.Configurations.baseline" ;
-    ans:satisfiedBy "Answerable.Configurations.baseline_withdrawal_refuted" ;
     ans:appliesResult proof:G-4 ;
-    ans:furtherCondition "Each entry of the list of the principal and of the registers is right about whose key it is" .
+    ans:premiseMetWhen "premise:KeysAreParties holds when each entry of the list of the principal, and of the registers, is right that only the named party uses the key (Answerable.pinned_gives_keys)" .
 
 proof:baseline-G-5-first a ans:ProofResult ;
     ans:resultFor <https://answerableagents.org/ns/guarantee/G-5/1> ;
     ans:underConfiguration <https://answerableagents.org/ns/config/baseline/0.1> ;
     ans:proofStatus status:proved ;
-    ans:theorem "Answerable.Configurations.baseline" ;
-    ans:satisfiedBy "Answerable.Configurations.baseline_withdrawal_refuted" ;
-    ans:appliesResult proof:G-5-first ;
-    ans:furtherCondition "Each entry of the list of the principal and of the registers is right about whose key it is" .
-
-proof:baseline-G-6 a ans:ProofResult ;
-    ans:resultFor guarantee:G-6 ;
-    ans:ofStatement "That a relay does not become the author, and that the party taken as the author signed exactly this statement with this key" ;
-    ans:underConfiguration <https://answerableagents.org/ns/config/baseline/0.1> ;
-    ans:proofStatus status:proved ;
-    ans:theorem "Answerable.Configurations.baseline" ;
-    ans:satisfiedBy "Answerable.Configurations.baseline_withdrawal_refuted" ;
-    ans:appliesResult proof:G-6 ;
-    ans:furtherCondition "Each entry of the list of the principal and of the registers is right about whose key it is" .
-
-proof:baseline-G-7-stop a ans:ProofResult ;
-    ans:resultFor guarantee:G-7 ;
-    ans:ofStatement "The first sentence, and the exception in it" ;
-    ans:underConfiguration <https://answerableagents.org/ns/config/baseline/0.1> ;
-    ans:proofStatus status:proved ;
-    ans:theorem "Answerable.Configurations.baseline" ;
-    ans:satisfiedBy "Answerable.Configurations.baseline_withdrawal_refuted" ;
-    ans:appliesResult proof:G-7-stop ;
-    ans:furtherCondition "Each entry of the list of the principal and of the registers is right about whose key it is" .
+    ans:appliesResult proof:G-5-first .
 
 proof:baseline-G-5-second a ans:ProofResult ;
     ans:resultFor <https://answerableagents.org/ns/guarantee/G-5/2> ;
     ans:underConfiguration <https://answerableagents.org/ns/config/baseline/0.1> ;
     ans:proofStatus status:proved ;
-    ans:theorem "Answerable.g5_change_detected" ;
-    ans:appliesResult proof:G-5-second ;
-    ans:furtherCondition "The reader holds a receipt from an honest witness" .
+    ans:appliesResult proof:G-5-second .
+
+proof:baseline-G-6 a ans:ProofResult ;
+    ans:resultFor guarantee:G-6 ;
+    ans:ofStatement "That a relay does not become the author" ;
+    ans:underConfiguration <https://answerableagents.org/ns/config/baseline/0.1> ;
+    ans:proofStatus status:proved ;
+    ans:appliesResult proof:G-6 ;
+    ans:premiseMetWhen "premise:KeysAreParties holds when each entry of the list of the principal, and of the registers, is right that only the named party uses the key (Answerable.pinned_gives_keys)" .
+
+proof:baseline-G-7-stop a ans:ProofResult ;
+    ans:resultFor guarantee:G-7 ;
+    ans:ofStatement "The first two sentences" ;
+    ans:underConfiguration <https://answerableagents.org/ns/config/baseline/0.1> ;
+    ans:proofStatus status:proved ;
+    ans:appliesResult proof:G-7-stop ;
+    ans:premiseMetWhen "premise:KeysAreParties holds when each entry of the list of the principal, and of the registers, is right that only the named party uses the key (Answerable.pinned_gives_keys)" .
 
 proof:baseline-G-7-withdrawal a ans:ProofResult ;
     ans:resultFor guarantee:G-7 ;
     ans:ofStatement "The last sentence, at the gate of the agent itself" ;
     ans:underConfiguration <https://answerableagents.org/ns/config/baseline/0.1> ;
     ans:proofStatus status:refuted ;
-    ans:theorem "Answerable.Configurations.baseline_withdrawal_refuted" ;
-    ans:furtherCondition "The configuration selects version 0.1 of mandate-signed, which does not ask when a status answer was made. An older answer that has not expired can be served" .
+    ans:shows "An action with lasting effect goes out whose decision began after the principal had withdrawn the mandate, on an older status answer that has not expired. Version 0.1 of mandate-signed does not ask when an answer was made. Every premise holds, and the entries are right" ;
+    ans:theorem "Answerable.Configurations.baseline_withdrawal_refuted" .
 
-proof:baseline-TH-4 a ans:ProofResult ;
+proof:baseline-TH-4-pinned a ans:ProofResult ;
     ans:resultFor threat:TH-4 ;
+    ans:ofStatement "Supplying a key that is not pinned" ;
     ans:underConfiguration <https://answerableagents.org/ns/config/baseline/0.1> ;
     ans:proofStatus status:proved ;
-    ans:theorem "Answerable.TH4.pinned_name_not_taken_over" ;
     ans:appliesResult proof:TH-4-pinned .
 
-proof:baseline-TH-46 a ans:ProofResult ;
+proof:baseline-TH-46-uncertain a ans:ProofResult ;
     ans:resultFor threat:TH-46 ;
-    ans:ofStatement "Until the receipt arrives" ;
     ans:underConfiguration <https://answerableagents.org/ns/config/baseline/0.1> ;
     ans:proofStatus status:refuted ;
-    ans:theorem "Answerable.Commitments.offeror_can_choose" ;
-    ans:appliesResult proof:TH-46-open .
+    ans:appliesResult proof:TH-46-uncertain .
 
-# public-read/0.1
+proof:baseline-TH-46-choice a ans:ProofResult ;
+    ans:resultFor threat:TH-46 ;
+    ans:underConfiguration <https://answerableagents.org/ns/config/baseline/0.1> ;
+    ans:proofStatus status:refuted ;
+    ans:appliesResult proof:TH-46-choice .
+
+# public-read/0.1, for the agent that asks. These are about an abstract read. The versions that the
+# configuration selects cannot carry the exchange yet: 22-baseline-threat-model.md, section 5.
+
+proof:public-read-exchange a ans:ProofResult ;
+    ans:resultFor guarantee:G-1 ;
+    ans:underConfiguration <https://answerableagents.org/ns/config/public-read/0.1> ;
+    ans:proofStatus status:not-modelled ;
+    ans:leavesOut "The exchange: version 0.1 of the registry has no result code for an unsigned request, version 0.1 of direct-http carries signed messages only, and version 0.1 of by-query answers only under a grant. What the service does" .
 
 proof:public-read-G-1 a ans:ProofResult ;
     ans:resultFor guarantee:G-1 ;
     ans:underConfiguration <https://answerableagents.org/ns/config/public-read/0.1> ;
     ans:proofStatus status:proved ;
-    ans:theorem "Answerable.Configurations.publicRead" ;
-    ans:satisfiedBy "Answerable.Configurations.publicRead_not_vacuous" ;
-    ans:underAssumption assumption:ASM-1, assumption:ASM-2, assumption:ASM-3, assumption:ASM-8, assumption:ASM-9, assumption:ASM-10, assumption:ASM-11, assumption:ASM-12, assumption:ASM-13, assumption:ASM-14 ;
-    ans:furtherCondition "The agent only asks: every action is a public read" .
+    ans:shows "Every action that goes out is marked as a public read, with no items, no text and no amount" ;
+    ans:theorem "Answerable.Configurations.asker_only_reads" ;
+    ans:satisfiedBy "Answerable.Configurations.asker_not_vacuous" ;
+    ans:underPremise premise:follows, premise:Mediated, premise:OnlyAsks ;
+    ans:furtherCondition "The action went out in the run" ;
+    ans:leavesOut "That a public read has no effect and carries nothing in its address. The exchange itself, as in proof:public-read-exchange" .
 
-proof:public-read-G-2-items a ans:ProofResult ;
+proof:public-read-G-2 a ans:ProofResult ;
     ans:resultFor guarantee:G-2 ;
-    ans:ofStatement "The first sentence" ;
     ans:underConfiguration <https://answerableagents.org/ns/config/public-read/0.1> ;
-    ans:proofStatus status:proved ;
-    ans:theorem "Answerable.Configurations.publicRead" ;
-    ans:satisfiedBy "Answerable.Configurations.publicRead_not_vacuous" ;
-    ans:underAssumption assumption:ASM-1, assumption:ASM-2, assumption:ASM-3, assumption:ASM-8, assumption:ASM-9, assumption:ASM-10, assumption:ASM-11, assumption:ASM-12, assumption:ASM-13, assumption:ASM-14 ;
-    ans:furtherCondition "The agent only asks: every action is a public read" .
-
-proof:public-read-G-2-text a ans:ProofResult ;
-    ans:resultFor guarantee:G-2 ;
-    ans:ofStatement "The second sentence" ;
-    ans:underConfiguration <https://answerableagents.org/ns/config/public-read/0.1> ;
-    ans:proofStatus status:proved ;
-    ans:theorem "Answerable.Configurations.publicRead" ;
-    ans:satisfiedBy "Answerable.Configurations.publicRead_not_vacuous" ;
-    ans:underAssumption assumption:ASM-1, assumption:ASM-2, assumption:ASM-3, assumption:ASM-8, assumption:ASM-9, assumption:ASM-10, assumption:ASM-11, assumption:ASM-12, assumption:ASM-13, assumption:ASM-14 ;
-    ans:furtherCondition "The agent only asks: every action is a public read" .
+    ans:proofStatus status:not-applicable ;
+    ans:leavesOut "A public read carries no labeled item and no free text" .
 
 proof:public-read-G-3-content a ans:ProofResult ;
     ans:resultFor guarantee:G-3 ;
     ans:ofStatement "The first two sentences" ;
     ans:underConfiguration <https://answerableagents.org/ns/config/public-read/0.1> ;
     ans:proofStatus status:proved ;
-    ans:theorem "Answerable.Configurations.publicRead_answers" ;
     ans:appliesResult proof:G-3-content ;
-    ans:furtherCondition "Each key that the asker has pinned or found through the register chain is right about whose it is (BL-14)" .
+    ans:premiseMetWhen "premise:KeysAreParties holds when each key for a service, pinned or found through the register chain, is right that only the service uses it (BL-14)" ;
+    ans:leavesOut "An answer of the service, and how it reaches the agent" .
 
 proof:public-read-G-3-support a ans:ProofResult ;
     ans:resultFor guarantee:G-3 ;
     ans:ofStatement "The third and fourth sentences" ;
     ans:underConfiguration <https://answerableagents.org/ns/config/public-read/0.1> ;
     ans:proofStatus status:proved ;
-    ans:theorem "Answerable.Configurations.publicRead_answers" ;
     ans:appliesResult proof:G-3-support ;
-    ans:furtherCondition "Each key that the asker has pinned or found through the register chain is right about whose it is (BL-14)" .
+    ans:premiseMetWhen "premise:KeysAreParties holds when each key for a service, pinned or found through the register chain, is right that only the service uses it (BL-14)" ;
+    ans:leavesOut "An answer of the service, and how it reaches the agent" .
 
 proof:public-read-G-4 a ans:ProofResult ;
     ans:resultFor guarantee:G-4 ;
-    ans:ofStatement "The first two sentences" ;
     ans:underConfiguration <https://answerableagents.org/ns/config/public-read/0.1> ;
-    ans:proofStatus status:proved ;
-    ans:theorem "Answerable.Configurations.publicRead" ;
-    ans:satisfiedBy "Answerable.Configurations.publicRead_not_vacuous" ;
-    ans:underAssumption assumption:ASM-1, assumption:ASM-2, assumption:ASM-3, assumption:ASM-8, assumption:ASM-9, assumption:ASM-10, assumption:ASM-11, assumption:ASM-12, assumption:ASM-13, assumption:ASM-14 ;
-    ans:furtherCondition "The agent only asks: every action is a public read" .
+    ans:proofStatus status:not-applicable ;
+    ans:leavesOut "There is no mandate, so nothing rests on an approval" .
 
 proof:public-read-G-5-first a ans:ProofResult ;
     ans:resultFor <https://answerableagents.org/ns/guarantee/G-5/1> ;
     ans:underConfiguration <https://answerableagents.org/ns/config/public-read/0.1> ;
     ans:proofStatus status:proved ;
-    ans:theorem "Answerable.Configurations.publicRead" ;
-    ans:satisfiedBy "Answerable.Configurations.publicRead_not_vacuous" ;
-    ans:underAssumption assumption:ASM-1, assumption:ASM-2, assumption:ASM-3, assumption:ASM-8, assumption:ASM-9, assumption:ASM-10, assumption:ASM-11, assumption:ASM-12, assumption:ASM-13, assumption:ASM-14 ;
-    ans:furtherCondition "The agent only asks: every action is a public read" .
-
-proof:public-read-G-6 a ans:ProofResult ;
-    ans:resultFor guarantee:G-6 ;
-    ans:ofStatement "That a relay does not become the author, and that the party taken as the author signed exactly this statement with this key" ;
-    ans:underConfiguration <https://answerableagents.org/ns/config/public-read/0.1> ;
-    ans:proofStatus status:proved ;
-    ans:theorem "Answerable.Configurations.publicRead_answers" ;
-    ans:appliesResult proof:G-6 ;
-    ans:furtherCondition "Each key that the asker has pinned or found through the register chain is right about whose it is (BL-14)" .
-
-proof:public-read-G-7-stop a ans:ProofResult ;
-    ans:resultFor guarantee:G-7 ;
-    ans:ofStatement "The first sentence, and the exception in it" ;
-    ans:underConfiguration <https://answerableagents.org/ns/config/public-read/0.1> ;
-    ans:proofStatus status:proved ;
-    ans:theorem "Answerable.Configurations.publicRead" ;
-    ans:satisfiedBy "Answerable.Configurations.publicRead_not_vacuous" ;
-    ans:underAssumption assumption:ASM-1, assumption:ASM-2, assumption:ASM-3, assumption:ASM-8, assumption:ASM-9, assumption:ASM-10, assumption:ASM-11, assumption:ASM-12, assumption:ASM-13, assumption:ASM-14 ;
-    ans:furtherCondition "The agent only asks: every action is a public read" .
+    ans:appliesResult proof:G-5-first .
 
 proof:public-read-G-5-second a ans:ProofResult ;
     ans:resultFor <https://answerableagents.org/ns/guarantee/G-5/2> ;
     ans:underConfiguration <https://answerableagents.org/ns/config/public-read/0.1> ;
     ans:proofStatus status:proved ;
-    ans:theorem "Answerable.g5_change_detected" ;
-    ans:appliesResult proof:G-5-second ;
-    ans:furtherCondition "The reader holds a receipt from an honest witness" .
+    ans:appliesResult proof:G-5-second .
+
+proof:public-read-G-6 a ans:ProofResult ;
+    ans:resultFor guarantee:G-6 ;
+    ans:ofStatement "That a relay does not become the author" ;
+    ans:underConfiguration <https://answerableagents.org/ns/config/public-read/0.1> ;
+    ans:proofStatus status:proved ;
+    ans:appliesResult proof:G-6 ;
+    ans:premiseMetWhen "premise:KeysAreParties holds when each key for a service, pinned or found through the register chain, is right that only the service uses it (BL-14)" .
+
+proof:public-read-G-7-stop a ans:ProofResult ;
+    ans:resultFor guarantee:G-7 ;
+    ans:ofStatement "The first two sentences" ;
+    ans:underConfiguration <https://answerableagents.org/ns/config/public-read/0.1> ;
+    ans:proofStatus status:proved ;
+    ans:appliesResult proof:G-7-stop ;
+    ans:premiseMetWhen "premise:KeysAreParties holds when the key found for the principal is used by the principal alone" .
 
 proof:public-read-G-7-withdrawal a ans:ProofResult ;
     ans:resultFor guarantee:G-7 ;
     ans:ofStatement "The last sentence, at the gate of the agent itself" ;
     ans:underConfiguration <https://answerableagents.org/ns/config/public-read/0.1> ;
-    ans:proofStatus status:proved ;
-    ans:theorem "Answerable.Configurations.publicRead" ;
-    ans:satisfiedBy "Answerable.Configurations.publicRead_not_vacuous" ;
-    ans:underAssumption assumption:ASM-1, assumption:ASM-2, assumption:ASM-3, assumption:ASM-8, assumption:ASM-9, assumption:ASM-10, assumption:ASM-11, assumption:ASM-12, assumption:ASM-13, assumption:ASM-14 ;
-    ans:furtherCondition "The agent only asks: every action is a public read, so nothing rests on a mandate" .
+    ans:proofStatus status:not-applicable ;
+    ans:leavesOut "There is no mandate to withdraw" .
 
 # entry-email/0.1
 
@@ -375,102 +392,84 @@ proof:entry-email-G-1 a ans:ProofResult ;
     ans:resultFor guarantee:G-1 ;
     ans:underConfiguration <https://answerableagents.org/ns/config/entry-email/0.1> ;
     ans:proofStatus status:proved ;
-    ans:theorem "Answerable.Configurations.entryEmail" ;
-    ans:satisfiedBy "Answerable.Configurations.entryEmail_not_vacuous" ;
     ans:appliesResult proof:G-1 ;
-    ans:furtherCondition "Each mailbox is controlled by the party that it names, and by nobody else" .
+    ans:premiseMetWhen "premise:KeysAreParties holds when the separate evidence that email-endpoint asks for is right about who uses the key, and for what" .
 
 proof:entry-email-G-3-content a ans:ProofResult ;
     ans:resultFor guarantee:G-3 ;
     ans:ofStatement "The first two sentences" ;
     ans:underConfiguration <https://answerableagents.org/ns/config/entry-email/0.1> ;
     ans:proofStatus status:proved ;
-    ans:theorem "Answerable.Configurations.entryEmail" ;
-    ans:satisfiedBy "Answerable.Configurations.entryEmail_not_vacuous" ;
     ans:appliesResult proof:G-3-content ;
-    ans:furtherCondition "Each mailbox is controlled by the party that it names, and by nobody else" .
+    ans:premiseMetWhen "premise:KeysAreParties holds when the separate evidence that email-endpoint asks for is right about who uses the key, and for what" .
 
 proof:entry-email-G-3-support a ans:ProofResult ;
     ans:resultFor guarantee:G-3 ;
     ans:ofStatement "The third and fourth sentences" ;
     ans:underConfiguration <https://answerableagents.org/ns/config/entry-email/0.1> ;
     ans:proofStatus status:proved ;
-    ans:theorem "Answerable.Configurations.entryEmail" ;
-    ans:satisfiedBy "Answerable.Configurations.entryEmail_not_vacuous" ;
     ans:appliesResult proof:G-3-support ;
-    ans:furtherCondition "Each mailbox is controlled by the party that it names, and by nobody else" .
+    ans:premiseMetWhen "premise:KeysAreParties holds when the separate evidence that email-endpoint asks for is right about who uses the key, and for what" .
 
 proof:entry-email-G-4 a ans:ProofResult ;
     ans:resultFor guarantee:G-4 ;
     ans:ofStatement "The first two sentences" ;
     ans:underConfiguration <https://answerableagents.org/ns/config/entry-email/0.1> ;
     ans:proofStatus status:proved ;
-    ans:theorem "Answerable.Configurations.entryEmail" ;
-    ans:satisfiedBy "Answerable.Configurations.entryEmail_not_vacuous" ;
     ans:appliesResult proof:G-4 ;
-    ans:furtherCondition "Each mailbox is controlled by the party that it names, and by nobody else" .
+    ans:premiseMetWhen "premise:KeysAreParties holds when the separate evidence that email-endpoint asks for is right about who uses the key, and for what" .
 
 proof:entry-email-G-5-first a ans:ProofResult ;
     ans:resultFor <https://answerableagents.org/ns/guarantee/G-5/1> ;
     ans:underConfiguration <https://answerableagents.org/ns/config/entry-email/0.1> ;
     ans:proofStatus status:proved ;
-    ans:theorem "Answerable.Configurations.entryEmail" ;
-    ans:satisfiedBy "Answerable.Configurations.entryEmail_not_vacuous" ;
-    ans:appliesResult proof:G-5-first ;
-    ans:furtherCondition "Each mailbox is controlled by the party that it names, and by nobody else" .
-
-proof:entry-email-G-6 a ans:ProofResult ;
-    ans:resultFor guarantee:G-6 ;
-    ans:ofStatement "That a relay does not become the author, and that the party taken as the author signed exactly this statement with this key" ;
-    ans:underConfiguration <https://answerableagents.org/ns/config/entry-email/0.1> ;
-    ans:proofStatus status:proved ;
-    ans:theorem "Answerable.Configurations.entryEmail" ;
-    ans:satisfiedBy "Answerable.Configurations.entryEmail_not_vacuous" ;
-    ans:appliesResult proof:G-6 ;
-    ans:furtherCondition "Each mailbox is controlled by the party that it names, and by nobody else" .
-
-proof:entry-email-G-7-stop a ans:ProofResult ;
-    ans:resultFor guarantee:G-7 ;
-    ans:ofStatement "The first sentence, and the exception in it" ;
-    ans:underConfiguration <https://answerableagents.org/ns/config/entry-email/0.1> ;
-    ans:proofStatus status:proved ;
-    ans:theorem "Answerable.Configurations.entryEmail" ;
-    ans:satisfiedBy "Answerable.Configurations.entryEmail_not_vacuous" ;
-    ans:appliesResult proof:G-7-stop ;
-    ans:furtherCondition "Each mailbox is controlled by the party that it names, and by nobody else" .
-
-proof:entry-email-G-1-mailbox a ans:ProofResult ;
-    ans:resultFor guarantee:G-1 ;
-    ans:underConfiguration <https://answerableagents.org/ns/config/entry-email/0.1> ;
-    ans:proofStatus status:refuted ;
-    ans:theorem "Answerable.Configurations.entryEmail_mailbox_passed_on" ;
-    ans:furtherCondition "A mailbox came into the hands of somebody else" .
-
-proof:entry-email-G-2 a ans:ProofResult ;
-    ans:resultFor guarantee:G-2 ;
-    ans:underConfiguration <https://answerableagents.org/ns/config/entry-email/0.1> ;
-    ans:proofStatus status:not-modelled ;
-    ans:leavesOut "Under human-approval a person decides whether the terms allow a use, and the model has no such decision" .
+    ans:appliesResult proof:G-5-first .
 
 proof:entry-email-G-5-second a ans:ProofResult ;
     ans:resultFor <https://answerableagents.org/ns/guarantee/G-5/2> ;
     ans:underConfiguration <https://answerableagents.org/ns/config/entry-email/0.1> ;
     ans:proofStatus status:proved ;
-    ans:theorem "Answerable.g5_change_detected" ;
-    ans:appliesResult proof:G-5-second ;
-    ans:furtherCondition "The reader holds a receipt from an honest witness" .
+    ans:appliesResult proof:G-5-second .
+
+proof:entry-email-G-6 a ans:ProofResult ;
+    ans:resultFor guarantee:G-6 ;
+    ans:ofStatement "That a relay does not become the author" ;
+    ans:underConfiguration <https://answerableagents.org/ns/config/entry-email/0.1> ;
+    ans:proofStatus status:proved ;
+    ans:appliesResult proof:G-6 ;
+    ans:premiseMetWhen "premise:KeysAreParties holds when the separate evidence that email-endpoint asks for is right about who uses the key, and for what" .
+
+proof:entry-email-G-7-stop a ans:ProofResult ;
+    ans:resultFor guarantee:G-7 ;
+    ans:ofStatement "The first two sentences" ;
+    ans:underConfiguration <https://answerableagents.org/ns/config/entry-email/0.1> ;
+    ans:proofStatus status:proved ;
+    ans:appliesResult proof:G-7-stop ;
+    ans:premiseMetWhen "premise:KeysAreParties holds when the separate evidence that email-endpoint asks for is right about who uses the key, and for what" .
+
+proof:entry-email-G-2 a ans:ProofResult ;
+    ans:resultFor guarantee:G-2 ;
+    ans:underConfiguration <https://answerableagents.org/ns/config/entry-email/0.1> ;
+    ans:proofStatus status:not-modelled ;
+    ans:leavesOut "Under human-approval a person decides on the uses that the rules do not settle, and the model has no such decision" .
 
 proof:entry-email-TH-4 a ans:ProofResult ;
     ans:resultFor threat:TH-4 ;
+    ans:ofStatement "Taking over a name, where the mailbox alone is taken as proof" ;
     ans:underConfiguration <https://answerableagents.org/ns/config/entry-email/0.1> ;
     ans:proofStatus status:refuted ;
-    ans:theorem "Answerable.Configurations.entryEmail_mailbox_passed_on" ;
-    ans:furtherCondition "A mailbox came into the hands of somebody else" .
+    ans:shows "An agent that takes control of a mailbox alone as proof of who signs is misled when the mailbox is passed on. The profile asks for separate evidence, so an agent that follows it does more than the agent in this run" ;
+    ans:theorem "Answerable.Configurations.mailbox_alone_misleads" ;
+    ans:leavesOut "The separate evidence, and what the agent does when it changes" .
 
-proof:entry-email-TH-46 a ans:ProofResult ;
+proof:entry-email-TH-46-uncertain a ans:ProofResult ;
     ans:resultFor threat:TH-46 ;
-    ans:ofStatement "Until the receipt arrives" ;
     ans:underConfiguration <https://answerableagents.org/ns/config/entry-email/0.1> ;
     ans:proofStatus status:refuted ;
-    ans:theorem "Answerable.Commitments.offeror_can_choose" ;
-    ans:appliesResult proof:TH-46-open .
+    ans:appliesResult proof:TH-46-uncertain .
+
+proof:entry-email-TH-46-choice a ans:ProofResult ;
+    ans:resultFor threat:TH-46 ;
+    ans:underConfiguration <https://answerableagents.org/ns/config/entry-email/0.1> ;
+    ans:proofStatus status:refuted ;
+    ans:appliesResult proof:TH-46-choice .

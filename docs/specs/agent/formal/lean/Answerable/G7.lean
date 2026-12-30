@@ -10,8 +10,9 @@ import Answerable.G1
 > receiver that checks a fresh status.
 
 A stop reaches the gate when the gate verifies it. A mandate is withdrawn when the principal signs the
-withdrawal, whether or not it has arrived anywhere. "After" is measured where AU-7a measures it: an
-action whose decision began after the withdrawal fails.
+withdrawal, whether or not it has arrived anywhere. "After" is measured where AU-7a measures it, at the
+proposal. The model finds some proposal of an equal action no later than the withdrawal. It doesn't show
+that this proposal belongs to the decision that released the action.
 -/
 
 namespace Answerable

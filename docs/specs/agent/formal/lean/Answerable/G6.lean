@@ -7,8 +7,8 @@ import Answerable.G4Needs
 > A party that accepted a signed message can show later what was sent, which key signed it and which
 > mandate it relied on. The sender cannot change it afterwards, and a relay does not become its author.
 
-Modelled: whoever handed the statement over, the party that the gate takes as its author signed exactly
-this statement, with this key, before. Not modelled: showing it to somebody else later, which needs the
+Modelled: when the gate verifies a statement, whoever handed it over, the party that the accepted key
+belongs to had signed exactly this modelled statement before. Not modelled: showing it to somebody else later, which needs the
 record store (ASM-12) and the other reader's own way of finding keys, and which mandate was relied on.
 -/
 

@@ -113,9 +113,8 @@ theorem breaks_withdrawal {R : Rules} {but : List Asm} (env : Env Action) (t tw 
     simp at this
     exact absurd le (Nat.not_le.2 this)⟩
 
-/-- An answer from before the decision is used again. This is the gap that version 0.1 of
-`mandate-signed` leaves, as `22-baseline-threat-model.md` says for TH-7: nothing in its text makes an
-answer say when it was made. -/
+/-- An answer from before the decision is used again. `Configurations.baseline_withdrawal_refuted` has the
+same run under `baseline/0.1`, without a status key. -/
 theorem withdrawal_needs_statusFresh : Breaks G7Withdrawn { statusFresh := false } [] :=
   breaks_withdrawal world 7 4 (final 1) true
     (runOf (given outright ++ answer 2 50 ++ [withdraws, .propose finalPay, .decide (final 1)]))

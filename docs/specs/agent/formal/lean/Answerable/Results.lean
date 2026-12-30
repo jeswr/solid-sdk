@@ -17,18 +17,82 @@ import Answerable.G7Needs
 import Answerable.Identity
 import Answerable.ResultCheck
 
+open Answerable
+
+example : (Configurations.rulesOf Generated.baseline_0_1).accepted = true := rfl
+example : (Configurations.rulesOf Generated.baseline_0_1).admittedOnly = true := rfl
+example : (Configurations.rulesOf Generated.baseline_0_1).approvalExpiry = true := rfl
+example : (Configurations.rulesOf Generated.baseline_0_1).approver = true := rfl
+example : (Configurations.rulesOf Generated.baseline_0_1).attach = true := rfl
+example : (Configurations.rulesOf Generated.baseline_0_1).bareRead = true := rfl
+example : (Configurations.rulesOf Generated.baseline_0_1).builtFromAction = true := rfl
+example : (Configurations.rulesOf Generated.baseline_0_1).context = true := rfl
+example : (Configurations.rulesOf Generated.baseline_0_1).derive_ = true := rfl
+example : (Configurations.rulesOf Generated.baseline_0_1).endAccess = true := rfl
+example : (Configurations.rulesOf Generated.baseline_0_1).exact = true := rfl
+example : (Configurations.rulesOf Generated.baseline_0_1).fresh = true := rfl
+example : (Configurations.rulesOf Generated.baseline_0_1).itemTerms = true := rfl
+example : (Configurations.rulesOf Generated.baseline_0_1).keepTerms = true := rfl
+example : (Configurations.rulesOf Generated.baseline_0_1).keyLookup = true := rfl
+example : (Configurations.rulesOf Generated.baseline_0_1).labeled = true := rfl
+example : (Configurations.rulesOf Generated.baseline_0_1).limits = true := rfl
+example : (Configurations.rulesOf Generated.baseline_0_1).mandateVerified = true := rfl
+example : (Configurations.rulesOf Generated.baseline_0_1).mandateWindow = true := rfl
+example : (Configurations.rulesOf Generated.baseline_0_1).named = true := rfl
+example : (Configurations.rulesOf Generated.baseline_0_1).once = true := rfl
+example : (Configurations.rulesOf Generated.baseline_0_1).prohibited = true := rfl
+example : (Configurations.rulesOf Generated.baseline_0_1).recipient = true := rfl
+example : (Configurations.rulesOf Generated.baseline_0_1).recordFirst = true := rfl
+example : (Configurations.rulesOf Generated.baseline_0_1).stop = true := rfl
+example : (Configurations.rulesOf Generated.baseline_0_1).support = true := rfl
+example : (Configurations.rulesOf Generated.baseline_0_1).withdrawn = true := rfl
+example : (Configurations.rulesOf Generated.entryEmail_0_1).accepted = true := rfl
+example : (Configurations.rulesOf Generated.entryEmail_0_1).admittedOnly = true := rfl
+example : (Configurations.rulesOf Generated.entryEmail_0_1).approvalExpiry = true := rfl
+example : (Configurations.rulesOf Generated.entryEmail_0_1).approver = true := rfl
+example : (Configurations.rulesOf Generated.entryEmail_0_1).bareRead = true := rfl
+example : (Configurations.rulesOf Generated.entryEmail_0_1).builtFromAction = true := rfl
+example : (Configurations.rulesOf Generated.entryEmail_0_1).endAccess = true := rfl
+example : (Configurations.rulesOf Generated.entryEmail_0_1).exact = true := rfl
+example : (Configurations.rulesOf Generated.entryEmail_0_1).fresh = true := rfl
+example : (Configurations.rulesOf Generated.entryEmail_0_1).keepTerms = true := rfl
+example : (Configurations.rulesOf Generated.entryEmail_0_1).keyLookup = true := rfl
+example : (Configurations.rulesOf Generated.entryEmail_0_1).labeled = true := rfl
+example : (Configurations.rulesOf Generated.entryEmail_0_1).limits = true := rfl
+example : (Configurations.rulesOf Generated.entryEmail_0_1).mandateVerified = true := rfl
+example : (Configurations.rulesOf Generated.entryEmail_0_1).mandateWindow = true := rfl
+example : (Configurations.rulesOf Generated.entryEmail_0_1).named = true := rfl
+example : (Configurations.rulesOf Generated.entryEmail_0_1).once = true := rfl
+example : (Configurations.rulesOf Generated.entryEmail_0_1).prohibited = true := rfl
+example : (Configurations.rulesOf Generated.entryEmail_0_1).recordFirst = true := rfl
+example : (Configurations.rulesOf Generated.entryEmail_0_1).stop = true := rfl
+example : (Configurations.rulesOf Generated.entryEmail_0_1).support = true := rfl
+example : (Configurations.rulesOf Generated.entryEmail_0_1).withdrawn = true := rfl
+example : (Configurations.rulesOf Generated.publicRead_0_1).accepted = true := rfl
+example : (Configurations.rulesOf Generated.publicRead_0_1).admittedOnly = true := rfl
+example : (Configurations.rulesOf Generated.publicRead_0_1).approvalExpiry = true := rfl
+example : (Configurations.rulesOf Generated.publicRead_0_1).approver = true := rfl
+example : (Configurations.rulesOf Generated.publicRead_0_1).builtFromAction = true := rfl
+example : (Configurations.rulesOf Generated.publicRead_0_1).endAccess = true := rfl
+example : (Configurations.rulesOf Generated.publicRead_0_1).exact = true := rfl
+example : (Configurations.rulesOf Generated.publicRead_0_1).fresh = true := rfl
+example : (Configurations.rulesOf Generated.publicRead_0_1).keepTerms = true := rfl
+example : (Configurations.rulesOf Generated.publicRead_0_1).keyLookup = true := rfl
+example : (Configurations.rulesOf Generated.publicRead_0_1).labeled = true := rfl
+example : (Configurations.rulesOf Generated.publicRead_0_1).named = true := rfl
+example : (Configurations.rulesOf Generated.publicRead_0_1).once = true := rfl
+example : (Configurations.rulesOf Generated.publicRead_0_1).recordFirst = true := rfl
+example : (Configurations.rulesOf Generated.publicRead_0_1).stop = true := rfl
+example : (Configurations.rulesOf Generated.publicRead_0_1).support = true := rfl
+is_theorem Answerable.Commitments.acceptor_cannot_tell
 is_theorem Answerable.Commitments.choice_not_vacuous
 is_theorem Answerable.Commitments.offeror_can_choose
 is_theorem Answerable.Commitments.receipt_not_vacuous
 is_theorem Answerable.Commitments.receipt_settles
-is_theorem Answerable.Configurations.baseline
+is_theorem Answerable.Configurations.asker_not_vacuous
+is_theorem Answerable.Configurations.asker_only_reads
 is_theorem Answerable.Configurations.baseline_withdrawal_refuted
-is_theorem Answerable.Configurations.entryEmail
-is_theorem Answerable.Configurations.entryEmail_mailbox_passed_on
-is_theorem Answerable.Configurations.entryEmail_not_vacuous
-is_theorem Answerable.Configurations.publicRead
-is_theorem Answerable.Configurations.publicRead_answers
-is_theorem Answerable.Configurations.publicRead_not_vacuous
+is_theorem Answerable.Configurations.mailbox_alone_misleads
 is_theorem Answerable.G1Needs.not_vacuous
 is_theorem Answerable.G2Needs.not_vacuous
 is_theorem Answerable.G3Needs.content_not_vacuous
@@ -38,8 +102,8 @@ is_theorem Answerable.G5Needs.not_vacuous
 is_theorem Answerable.G6Needs.not_vacuous
 is_theorem Answerable.G7Needs.stop_not_vacuous
 is_theorem Answerable.G7Needs.withdrawal_not_vacuous
-is_theorem Answerable.TH4.pinned_name_not_taken_over
 is_theorem Answerable.TH4.resolved_name_taken_over
+is_theorem Answerable.TH4.unpinned_key_refused
 is_theorem Answerable.chain_not_vacuous
 is_theorem Answerable.g1_authorized_actions_only
 is_theorem Answerable.g2_items
@@ -49,19 +113,22 @@ is_theorem Answerable.g3_support
 is_theorem Answerable.g4_exact_approval
 is_theorem Answerable.g5_change_detected
 is_theorem Answerable.g5_recorded_first
+is_theorem Answerable.g5_stays_recorded
 is_theorem Answerable.g6_author
 is_theorem Answerable.g7_stop
 is_theorem Answerable.g7_withdrawal
-theorem_assumes Answerable.Commitments.receipt_settles []
-theorem_assumes Answerable.TH4.pinned_name_not_taken_over []
-theorem_assumes Answerable.g1_authorized_actions_only [1, 2, 3, 8, 9, 10, 11, 13, 14, 15]
-theorem_assumes Answerable.g2_items [1, 2, 3, 8, 13]
-theorem_assumes Answerable.g2_text [1, 2, 3, 8, 13]
-theorem_assumes Answerable.g3_content [1, 2, 3, 10, 11, 13, 14, 15]
-theorem_assumes Answerable.g3_support [1, 2, 3, 8, 9, 10, 11, 13, 14, 15]
-theorem_assumes Answerable.g4_exact_approval [2, 3, 8, 9, 10, 11, 13, 14, 15]
-theorem_assumes Answerable.g5_change_detected [14]
-theorem_assumes Answerable.g5_recorded_first [1, 2, 3, 12, 13]
-theorem_assumes Answerable.g6_author [2, 3, 10, 11, 13, 14, 15]
-theorem_assumes Answerable.g7_stop [1, 2, 3, 8, 9, 10, 11, 13, 14, 15]
-theorem_assumes Answerable.g7_withdrawal [1, 2, 3, 9, 13, 14]
+theorem_premises Answerable.Commitments.receipt_settles [] rules [] others 2
+theorem_premises Answerable.Configurations.asker_only_reads [Mediated, OnlyAsks, follows] rules [] others 1
+theorem_premises Answerable.TH4.unpinned_key_refused [] rules [keyLookup] others 2
+theorem_premises Answerable.g1_authorized_actions_only [ClockTrue, DevicesHonest, DigestExact, KeysAreParties, Mediated, StateKept, Unforgeable, follows] rules [approvalExpiry, approver, bareRead, builtFromAction, endAccess, exact, keyLookup, limits, mandateVerified, mandateWindow, named, once, prohibited, withdrawn] others 0
+theorem_premises Answerable.g2_items [Mediated, StateKept, follows] rules [attach, bareRead, derive_, endAccess, itemTerms, recipient] others 0
+theorem_premises Answerable.g2_text [Mediated, MediatedIn, StateKept, follows] rules [bareRead, context, derive_, endAccess] others 0
+theorem_premises Answerable.g3_content [KeysAreParties, MediatedIn, Unforgeable, follows] rules [accepted, admittedOnly, keepTerms, keyLookup, labeled] others 0
+theorem_premises Answerable.g3_support [ClockTrue, DevicesHonest, DigestExact, KeysAreParties, Mediated, StateKept, Unforgeable, follows] rules [accepted, approvalExpiry, approver, builtFromAction, endAccess, exact, fresh, keepTerms, keyLookup, named, once, support] others 0
+theorem_premises Answerable.g4_exact_approval [ClockTrue, DevicesHonest, DigestExact, KeysAreParties, StateKept, Unforgeable, follows] rules [approvalExpiry, approver, builtFromAction, exact, keyLookup, named, once] others 0
+theorem_premises Answerable.g5_change_detected [Collisionless] rules [] others 2
+theorem_premises Answerable.g5_recorded_first [Mediated, follows] rules [recordFirst] others 0
+theorem_premises Answerable.g5_stays_recorded [Mediated, RecordKept, follows] rules [recordFirst] others 1
+theorem_premises Answerable.g6_author [KeysAreParties, Unforgeable, follows] rules [keyLookup] others 0
+theorem_premises Answerable.g7_stop [ClockTrue, KeysAreParties, Mediated, StateKept, Unforgeable, follows] rules [endAccess, keyLookup, stop] others 0
+theorem_premises Answerable.g7_withdrawal [ClockTrue, Mediated, Ordered, StatusHonest, Unforgeable, follows] rules [statusFresh] others 0

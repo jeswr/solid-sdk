@@ -267,7 +267,7 @@ structure Env (D : Type) where
 structure Rules where
   /-- CORE-E-1, CORE-IN-1: the key is found through the identity profile. -/
   keyLookup : Bool := true
-  /-- CORE-E-4, CORE-IN-7: a verified mandate of the principal, for this agent. -/
+  /-- CORE-E-4: a verified mandate of the principal, for this agent. This is the agent's own mandate. -/
   mandateVerified : Bool := true
   /-- CORE-E-4: the mandate has started and has not ended. -/
   mandateWindow : Bool := true
@@ -289,7 +289,8 @@ structure Rules where
   approvalExpiry : Bool := true
   /-- CORE-E-7: the approval has not been used for this action before. -/
   once : Bool := true
-  /-- CORE-OUT-7, UNS-19: the gate builds the request from the action. -/
+  /-- CORE-OUT-7, UNS-19, in part: the digests that an approval will cover are those of the actions in
+  the request. That the gate wrote the request, with the rule that asks for it, isn't modelled. -/
   builtFromAction : Bool := true
   /-- CORE-E-4, CORE-OUT-9: the decision is in the record first. -/
   recordFirst : Bool := true
@@ -305,11 +306,12 @@ structure Rules where
   statusFresh : Bool := true
   /-- CORE-IN-4, CORE-IN-5: a claim is admitted only from an accepted source that signed it. -/
   accepted : Bool := true
-  /-- CORE-IN-11, CORE-IN-13, CORE-S-2: a claim is fresh when admitted and when used. -/
+  /-- CORE-IN-13, CORE-S-2: a claim is fresh when admitted and when used. -/
   fresh : Bool := true
-  /-- CORE-IN-11: the terms of a claim can be kept. -/
+  /-- CORE-IN-10: the terms of a claim can be kept. -/
   keepTerms : Bool := true
-  /-- CORE-E-2, CORE-OUT-15: every claim an action rests on is admitted, or covered by RL-8. -/
+  /-- CORE-E-2, CORE-OUT-15: every claim that the action lists is admitted, or covered by RL-8. Which
+  claims an action needs is given. -/
   support : Bool := true
   /-- CORE-IN-16, CORE-IN-17: only admitted claims are given to the core and memory as claims. -/
   admittedOnly : Bool := true
@@ -321,7 +323,7 @@ structure Rules where
   attach : Bool := true
   /-- UC-3, DER-22: a derived item carries the terms of its inputs. -/
   derive_ : Bool := true
-  /-- UNS-8, UNS-9, UNS-9a: the context rule for free text. -/
+  /-- UNS-8, UNS-9a: the context rule for free text, for labeled items and unaccepted content. -/
   context : Bool := true
 deriving DecidableEq, Repr
 

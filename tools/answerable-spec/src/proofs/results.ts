@@ -2,6 +2,7 @@
 import {
   DatasetWrapper,
   LiteralAs,
+  LiteralFrom,
   OptionalFrom,
   RequiredFrom,
   SetFrom,
@@ -38,10 +39,26 @@ export class ProofResult extends TermWrapper {
   get satisfiedBy() {
     return this.text("satisfiedBy");
   }
-  /** The numbers of the assumptions, in order. */
-  get assumptions() {
-    const terms = SetFrom.subjectPredicate(this, `${ANS}underAssumption`, node, TermFrom.instance);
-    return [...terms].map((term) => Number(term.value.split("ASM-")[1])).sort((a, b) => a - b);
+  /** The premises, by their names in Lean, in order. */
+  get premises() {
+    const terms = SetFrom.subjectPredicate(this, `${ANS}underPremise`, node, TermFrom.instance);
+    return [...terms].map((term) => term.value.slice(`${NS}premise/`.length)).sort();
+  }
+  /** The switches of `Rules` in Lean that the theorem needs, in order. */
+  get rules() {
+    return this.texts("usesRule");
+  }
+  get furtherConditions() {
+    return this.texts("furtherCondition");
+  }
+  private texts(property: string) {
+    const all = SetFrom.subjectPredicate(
+      this,
+      ANS + property,
+      LiteralAs.string,
+      LiteralFrom.string,
+    );
+    return [...all].sort();
   }
   private text(property: string) {
     return OptionalFrom.subjectPredicate(this, ANS + property, LiteralAs.string);

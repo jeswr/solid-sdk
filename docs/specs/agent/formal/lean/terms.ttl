@@ -11,44 +11,60 @@
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
 ans:ProofResult a owl:Class ; vs:term_status "unstable" ; rdfs:label "Proof result" ;
-    rdfs:comment "What was proved about one sentence of a guarantee, or about one threat, in the Lean model of a run. It is about the model. It says nothing about the cryptography or about running code." .
+    rdfs:comment "What a Lean theorem shows that bears on one guarantee or one threat. It is about a simplified model of a run. It is not a proof of the guarantee as the text states it, and says nothing about the cryptography or about running code." .
 ans:ProofStatus a owl:Class ; vs:term_status "unstable" ; rdfs:label "Proof status" ;
-    rdfs:comment "Whether a statement was proved, refuted or left out of the model." .
+    rdfs:comment "Whether a statement about the model was proved or refuted, or why there is none." .
+ans:Premise a owl:Class ; vs:term_status "unstable" ; rdfs:label "Premise" ;
+    rdfs:comment "A hypothesis of a Lean theorem about the world outside the agent's checks. Its address ends in the name that it has in Lean." .
 
 status:proved a ans:ProofStatus ; rdfs:label "Proved" ;
-    skos:definition "The statement holds for every run of the model that meets the assumptions and the further condition. For a threat: it does not succeed in such a run." .
+    skos:definition "What ans:shows says holds for every run of the model that meets the premises, the rules and the further conditions." .
 status:refuted a ans:ProofStatus ; rdfs:label "Refuted" ;
-    skos:definition "There is a run of the model in which the agent follows its clauses and the statement is false. For a threat: a run in which it succeeds." .
+    skos:definition "There is a run of the model in which the agent follows its rules and what the guarantee says is false, or the threat succeeds. ans:shows says in which way." .
 status:not-modelled a ans:ProofStatus ; rdfs:label "Not modelled" ;
     skos:definition "The model leaves out something that the statement is about, so there is no result." .
+status:not-applicable a ans:ProofStatus ; rdfs:label "Not applicable" ;
+    skos:definition "What the statement is about cannot arise under the configuration, so there is nothing to show." .
 
 ans:resultFor a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Result for" ;
-    rdfs:comment "The guarantee, the part of a guarantee, or the threat." ;
+    rdfs:comment "The guarantee, the part of a guarantee, or the threat that the result bears on." ;
     rdfs:domain ans:ProofResult .
 ans:ofStatement a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Of statement" ;
-    rdfs:comment "Which sentence the result is about, where it is not about all of it." ;
+    rdfs:comment "Which sentence the result bears on, where it is not about all of it." ;
+    rdfs:domain ans:ProofResult ; rdfs:range xsd:string .
+ans:shows a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Shows" ;
+    rdfs:comment "What the theorem says, in words that can be taken literally. This, and not the statement of the guarantee, is what was proved or refuted." ;
     rdfs:domain ans:ProofResult ; rdfs:range xsd:string .
 ans:underConfiguration a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Under configuration" ;
-    rdfs:comment "The configuration that the result is about. A result that names none is about every configuration that meets the assumptions and the further condition." ;
+    rdfs:comment "The configuration that the result is about. A result that names none is about any agent that keeps the rules." ;
     rdfs:domain ans:ProofResult .
 ans:proofStatus a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Proof status" ;
-    rdfs:comment "Whether the statement was proved, refuted or not modelled." ;
+    rdfs:comment "Whether what the result shows was proved or refuted, or why there is none." ;
     rdfs:domain ans:ProofResult ; rdfs:range ans:ProofStatus .
 ans:theorem a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Theorem" ;
-    rdfs:comment "The full name of the Lean theorem that shows the result." ;
+    rdfs:comment "The full name of the Lean theorem." ;
     rdfs:domain ans:ProofResult ; rdfs:range xsd:string .
 ans:satisfiedBy a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Satisfied by" ;
-    rdfs:comment "The full name of a Lean theorem that gives a run which meets the hypotheses and in which something happens, so that the result is not empty." ;
+    rdfs:comment "The full name of a Lean theorem that gives a case which meets the hypotheses, so that the result is not empty." ;
     rdfs:domain ans:ProofResult ; rdfs:range xsd:string .
-ans:underAssumption a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Under assumption" ;
-    rdfs:comment "An assumption of the threat model that the theorem has as a hypothesis." ;
-    rdfs:domain ans:ProofResult ; rdfs:range ans:Assumption .
+ans:underPremise a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Under premise" ;
+    rdfs:comment "A premise that the theorem has as a hypothesis." ;
+    rdfs:domain ans:ProofResult ; rdfs:range ans:Premise .
+ans:usesRule a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Uses rule" ;
+    rdfs:comment "A rule that the theorem needs the agent to keep, by its name in Rules in Model.lean, which gives its clauses." ;
+    rdfs:domain ans:ProofResult ; rdfs:range xsd:string .
 ans:furtherCondition a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Further condition" ;
-    rdfs:comment "A hypothesis that the threat model has no assumption for, or how a configuration meets one." ;
+    rdfs:comment "One hypothesis of the theorem that is neither a premise nor a rule." ;
+    rdfs:domain ans:ProofResult ; rdfs:range xsd:string .
+ans:premiseMetWhen a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Premise met when" ;
+    rdfs:comment "When a premise of the general result holds under the configuration." ;
     rdfs:domain ans:ProofResult ; rdfs:range xsd:string .
 ans:appliesResult a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Applies result" ;
-    rdfs:comment "The general result that this one applies to a configuration. Its assumptions hold here too." ;
+    rdfs:comment "The general result that this one applies to a configuration. What it shows, its premises and what it leaves out are the same. The configuration keeps every rule that it uses." ;
     rdfs:domain ans:ProofResult ; rdfs:range ans:ProofResult .
 ans:leavesOut a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Leaves out" ;
-    rdfs:comment "What the statement or its clauses say that the model does not have." ;
+    rdfs:comment "What the guarantee or its clauses say that the theorem does not show." ;
     rdfs:domain ans:ProofResult ; rdfs:range xsd:string .
+ans:standsFor a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Stands for" ;
+    rdfs:comment "An assumption of the threat model that the premise stands for. The two do not say exactly the same: the comment of the premise has the difference." ;
+    rdfs:domain ans:Premise ; rdfs:range ans:Assumption .

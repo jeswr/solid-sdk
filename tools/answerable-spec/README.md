@@ -64,7 +64,7 @@ bash docs/specs/agent/formal/lean/check.sh
 The part `proofs` holds [`results.ttl`](../../docs/specs/agent/formal/lean/results.ttl) to those
 proofs. Every theorem that a result names has to exist, and each guarantee needs a result for the
 architecture and for each published configuration. It writes `Answerable/Results.lean`, with which
-the build of the proofs compares the assumptions.
+the build of the proofs compares the premises and the rules. The words of a result need a reader.
 
 [`lean-toolchain.lock`](lean-toolchain.lock) installs that version from conda-forge on Linux. A
 proof is about the model of the specification under the assumptions that it names. It does not

@@ -37,29 +37,48 @@ describe("the proof results", () => {
     ]);
     const part =
       "proof:G-5-second a ans:ProofResult ;\n    ans:resultFor <https://answerableagents.org/ns/guarantee/G-5/";
-    expect(await faults(changed(`${part}2>`, `${part}1>`))).toEqual([
+    expect(await faults(changed(`${part}2>`, `${part}1>`))).toContain(
       "G-5/2 has no proof result for the architecture",
-    ]);
+    );
   });
 
-  it("give Lean the assumptions to compare with the hypotheses", async () => {
-    const first = "proof:G-5-first a ans:ProofResult ;";
-    const context = openContext();
-    const [before = "", after = ""] = context.read(RESULTS).split(first);
-    const fewer = openContext(undefined, {
-      [RESULTS]: before + first + after.replace("assumption:ASM-12, ", ""),
-    });
-    const text = async (from: typeof context) => (await proofs.run(from)).files?.[0]?.text;
-    const line = "theorem_assumes Answerable.g5_recorded_first ";
-    expect(await text(context)).toContain(`${line}[1, 2, 3, 12, 13]\n`);
-    expect(await text(fewer)).toContain(`${line}[1, 2, 3, 13]\n`);
+  it("give Lean the premises, rules and other conditions to compare", async () => {
+    const line = "theorem_premises Answerable.g5_recorded_first ";
+    const text = async (from: ReturnType<typeof openContext>) =>
+      (await proofs.run(from)).files?.[0]?.text;
+    expect(await text(openContext())).toContain(
+      `${line}[Mediated, follows] rules [recordFirst] others 0\n`,
+    );
+    const more = changed(
+      'ans:satisfiedBy "Answerable.G5Needs.not_vacuous" ;\n    ans:underPremise premise:follows, premise:Mediated ;',
+      'ans:underPremise premise:follows ;\n    ans:furtherCondition "Every action was a good one" ;',
+    );
+    expect(await text(more)).toContain(`${line}[follows] rules [recordFirst] others 1\n`);
+  });
+
+  it("have Lean check that a configuration keeps the rules of what is applied to it", async () => {
+    const text = (await proofs.run(openContext())).files?.[0]?.text;
+    expect(text).toContain(
+      "example : (Configurations.rulesOf Generated.publicRead_0_1).stop = true := rfl\n",
+    );
+    expect(text).not.toContain("statusFresh = true");
+  });
+
+  it("refuse to apply a result about something else", async () => {
+    const context = changed(
+      'ans:appliesResult proof:G-6 ;\n    ans:premiseMetWhen "premise:KeysAreParties holds when each entry',
+      'ans:appliesResult proof:G-4 ;\n    ans:premiseMetWhen "premise:KeysAreParties holds when each entry',
+    );
+    expect(await faults(context)).toEqual([
+      "https://answerableagents.org/ns/proof/baseline-G-6 is proved for G-6, and https://answerableagents.org/ns/proof/G-4 is proved for G-4",
+    ]);
   });
 
   it("refuse a proved result without a theorem", async () => {
     const context = changed('    ans:theorem "Answerable.g4_exact_approval" ;\n', "");
     const { findings = [] } = await terms.run(context);
     expect(findings).toHaveLength(1);
-    expect(findings[0]?.what).toContain("A proved result names its theorem");
+    expect(findings[0]?.what).toContain("A result shows something by a theorem");
   });
 });
 

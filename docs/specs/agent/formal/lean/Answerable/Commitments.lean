@@ -7,7 +7,8 @@ and the network may lose anything, so nothing here says that a message arrives o
 given. What the offeror can't do is break a rule and hide it: an admission and a withdrawal are signed,
 so a run in which both stand is evidence against it. The runs below break no such rule.
 
-Not modelled: the time until which the offer stands, replacements, and more than one acceptance.
+Not modelled: signatures and the links between the messages, the time until which the offer stands,
+replacements, more than one acceptance, a final refusal, and the end of an agreement.
 -/
 
 namespace Answerable.Commitments
@@ -64,8 +65,9 @@ theorem acceptor_cannot_tell : ¬ ∃ judge : Run → Bool,
   rw [same] at yes
   exact absurd (no.1 (yes.2 (by simp [InEffect]))) (by simp [InEffect])
 
-/-- **The offeror can choose.** While it has neither admitted nor withdrawn, both are open to it, for as
-long as it waits, and the acceptor sees no difference. -/
+/-- **The offeror can choose, while it hasn't decided.** The acceptance arrived, and the offeror has neither
+admitted nor withdrawn. Both are then open to it, and the acceptor sees no difference. Once it has
+admitted, it has no choice any more, also when the receipt is lost. The acceptor still can't tell. -/
 theorem offeror_can_choose (r : Run) (ok : allowed r = true) (arrived : .acceptArrives ∈ r)
     (undecided : .admit ∉ r ∧ .withdraw ∉ r) :
     allowed (.admit :: r) = true ∧ InEffect (.admit :: r)
@@ -81,8 +83,9 @@ theorem choice_not_vacuous : allowed [.acceptArrives, .accept] = true
     ∧ Event.admit ∉ [Event.acceptArrives, .accept] ∧ Event.withdraw ∉ [Event.acceptArrives, .accept] :=
   by decide
 
-/-- **A receipt settles it.** Once the acceptor holds one, the agreement is in effect, whatever happened
-or will happen, and no withdrawal fits the rules any more. -/
+/-- **A receipt from an offeror that follows the rules shows that it admitted.** From then on no withdrawal
+of the offer fits the rules. A dishonest offeror can sign a receipt for something it didn't admit, and
+an agreement can end later in ways that aren't modelled (`allowed` excludes both). -/
 theorem receipt_settles (r later : Run) (ok : allowed (later ++ r) = true)
     (held : .receiptArrives ∈ r) :
     InEffect (later ++ r) ∧ allowed (.withdraw :: (later ++ r)) = false := by
