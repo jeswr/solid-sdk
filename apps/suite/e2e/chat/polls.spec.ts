@@ -2,6 +2,8 @@
 // AUTHORED-BY GPT-6.3 Astra
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { DEMO_WEBID } from "../../src/lib/demo-pod/constants";
+import { decodeRef } from "../../src/lib/refs";
 import { keyboardOverlay } from "../touch";
 import { aboveKeyboard, backToList, createRoom, onPhone, resetChatDemo } from "./helpers";
 
@@ -125,6 +127,129 @@ test("a poll that is not complete says what is missing, and keeps what was writt
   await expect(dialog.getByRole("textbox", { name: "Answer 1", exact: true })).toHaveValue("");
 });
 
+async function holdPoll(page: Page, lock: string) {
+  await page.evaluate(
+    (name) =>
+      new Promise<void>((entered) => {
+        void navigator.locks.request(
+          name,
+          () =>
+            new Promise<void>((release) => {
+              window.addEventListener("release-poll", () => release(), { once: true });
+              entered();
+            }),
+        );
+      }),
+    lock,
+  );
+}
+
+async function expectWaiting(page: Page, lock: string) {
+  await expect
+    .poll(() =>
+      page.evaluate(
+        async (name) =>
+          (await navigator.locks.query()).pending?.some((entry) => entry.name === name),
+        lock,
+      ),
+    )
+    .toBe(true);
+}
+
+async function releasePoll(page: Page, lock: string) {
+  await page.evaluate(async (name) => {
+    window.dispatchEvent(new Event("release-poll"));
+    // Take the lock once ourselves, after all the pending edits have had their turn.
+    await navigator.locks.request(name, () => {});
+  }, lock);
+}
+
+async function signOutWithOneMessage(page: Page) {
+  if (onPhone(page)) await backToList(page);
+  await page
+    .getByRole("button", { name: "Account: Alice Wilder", exact: true })
+    .filter({ visible: true })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Account menu", exact: true })
+    .getByRole("button", { name: "Sign out", exact: true })
+    .click();
+  await expect(page.getByText(/1 unsent Chat message is still waiting/)).toBeVisible();
+}
+
+async function waitingPoll(page: Page, writer: Page) {
+  const room = decodeRef(new URL(page.url()).pathname.split("/").at(-1) as string);
+  const lock = `solid-suite:chat:v1:draft:${JSON.stringify([DEMO_WEBID, `${room}#poll`])}`;
+  const markers = () =>
+    page.evaluate(
+      (name) => Object.keys(localStorage).filter((key) => key.startsWith(`${name.slice(0, -1)},`)),
+      lock,
+    );
+  const draft = () => page.evaluate((name) => localStorage.getItem(name), lock);
+  await holdPoll(page, lock);
+  await writer.goto(page.url());
+  await writer.getByRole("button", { name: "Create poll", exact: true }).click();
+  await writer.getByRole("textbox", { name: "Question", exact: true }).fill("Anyone coming?");
+  await expectWaiting(page, lock);
+  await expect.poll(markers).toHaveLength(1);
+  expect(await draft()).toBeNull();
+  return { lock, markers, draft };
+}
+
+async function signBackIn(page: Page, address: string) {
+  await page.goto("/signin");
+  await page.getByRole("button", { name: "Try it with a demo pod" }).click();
+  await expect(page).toHaveURL(/\/home$/);
+  await page.goto(address);
+}
+
+test("closing a tab waiting to save a poll leaves only the real message at sign-out", async ({
+  page,
+  context,
+}) => {
+  const address = page.url();
+  await page.getByRole("textbox", { name: "Message", exact: true }).fill("Keep this message");
+  const writer = await context.newPage();
+  const { lock, markers, draft } = await waitingPoll(page, writer);
+  await writer.close();
+  await page.bringToFront();
+  await releasePoll(page, lock);
+  await signOutWithOneMessage(page);
+  await expect.poll(markers).toHaveLength(0);
+  expect(await draft()).toBeNull();
+  await signBackIn(page, address);
+  await expect(page.getByRole("textbox", { name: "Message", exact: true })).toHaveValue(
+    "Keep this message",
+  );
+});
+
+test("Discard in another tab cancels the first poll edit and keeps a new draft after sign-in", async ({
+  page,
+  context,
+}) => {
+  const address = page.url();
+  const writer = await context.newPage();
+  const { lock, markers, draft } = await waitingPoll(page, writer);
+  await page.bringToFront();
+  await signOutWithOneMessage(page);
+  await expect.poll(markers).toHaveLength(1);
+  await page.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect.poll(markers).toHaveLength(0);
+  await releasePoll(page, lock);
+  expect(await draft()).toBeNull();
+  await writer.close();
+  await signBackIn(page, address);
+  const open = page.getByRole("button", { name: "Create poll", exact: true });
+  const question = page.getByRole("textbox", { name: "Question", exact: true });
+  await open.click();
+  await expect(question).toHaveValue("");
+  await question.fill("A new question");
+  await expect.poll(draft).toContain("A new question");
+  await page.reload();
+  await open.click();
+  await expect(question).toHaveValue("A new question");
+});
+
 test("Discard at sign-out also removes a poll edit still waiting for its lock", async ({
   page,
 }) => {
@@ -143,53 +268,16 @@ test("Discard at sign-out also removes a poll edit still waiting for its lock", 
   await expect.poll(draft).toBeTruthy();
   const lock = await draft();
   if (!lock) throw new Error("Missing poll draft");
-  await page.evaluate(
-    (name) =>
-      new Promise<void>((entered) => {
-        void navigator.locks.request(
-          name,
-          () =>
-            new Promise<void>((release) => {
-              window.addEventListener("release-poll", () => release(), { once: true });
-              entered();
-            }),
-        );
-      }),
-    lock,
-  );
+  await holdPoll(page, lock);
   await question.fill("Private question");
-  await expect
-    .poll(() =>
-      page.evaluate(
-        async (name) =>
-          (await navigator.locks.query()).pending?.some((entry) => entry.name === name),
-        lock,
-      ),
-    )
-    .toBe(true);
+  await expectWaiting(page, lock);
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  if (onPhone(page)) await backToList(page);
-  await page
-    .getByRole("button", { name: "Account: Alice Wilder", exact: true })
-    .filter({ visible: true })
-    .click();
-  await page
-    .getByRole("dialog", { name: "Account menu", exact: true })
-    .getByRole("button", { name: "Sign out", exact: true })
-    .click();
-  await expect(page.getByText(/1 unsent Chat message is still waiting/)).toBeVisible();
+  await signOutWithOneMessage(page);
   await page.getByRole("button", { name: "Discard", exact: true }).click();
   await expect.poll(draft).toBeUndefined();
-  await page.evaluate(async (name) => {
-    window.dispatchEvent(new Event("release-poll"));
-    // Take the lock once ourselves, after all the pending edits have had their turn.
-    await navigator.locks.request(name, () => {});
-  }, lock);
+  await releasePoll(page, lock);
   expect(await draft()).toBeUndefined();
-  await page.goto("/signin");
-  await page.getByRole("button", { name: "Try it with a demo pod" }).click();
-  await expect(page).toHaveURL(/\/home$/);
-  await page.goto(room);
+  await signBackIn(page, room);
   await open.click();
   await expect(question).toHaveValue("");
 });

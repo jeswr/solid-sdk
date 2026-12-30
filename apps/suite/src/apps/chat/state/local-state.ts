@@ -106,19 +106,24 @@ export class ChatLocalState {
   read(kind: Kind, room: string): unknown {
     return this.envelope(kind, room)?.data;
   }
-  private envelope(
+  private envelope(kind: Kind, room: string) {
+    try {
+      return this.storedEnvelope(kind, room);
+    } catch {
+      /* Disabled storage and corrupt entries are cache misses. */
+      return undefined;
+    }
+  }
+  /** Marker clean-up needs to distinguish a missing draft from a failed read. */
+  private storedEnvelope(
     kind: Kind,
     room: string,
   ): { data: unknown; at?: unknown; revision?: unknown } | undefined {
-    try {
-      const raw = localStorage.getItem(keyFor(kind, this.webId, room));
-      if (!raw) return undefined;
-      const envelope = JSON.parse(raw);
-      if (envelope.v === 1 && envelope.webId === this.webId && envelope.room === room)
-        return envelope;
-    } catch {
-      /* Disabled storage and corrupt entries are cache misses. */
-    }
+    const raw = localStorage.getItem(keyFor(kind, this.webId, room));
+    if (!raw) return undefined;
+    const envelope = JSON.parse(raw);
+    if (envelope.v === 1 && envelope.webId === this.webId && envelope.room === room)
+      return envelope;
     return undefined;
   }
   write(kind: Kind, room: string, data: unknown, at?: number, revision?: string): boolean {
@@ -153,16 +158,74 @@ export class ChatLocalState {
    * Remove this account's unsent text: legacy queue copies and drafts. Other accounts' keys and
    * the access-check reminders stay. Never throws.
    */
-  discardUnsent(): void {
+  discardUnsent(kinds: ("outbox" | "draft")[] = ["outbox", "draft"]): void {
     try {
       const keys: string[] = [];
       for (let index = 0; index < localStorage.length; index++) {
         const key = localStorage.key(index);
-        if (key && (this.ownKey(key, "outbox") || this.ownKey(key, "draft"))) keys.push(key);
+        if (key && kinds.some((kind) => this.ownKeyParts(key, kind))) keys.push(key);
       }
-      for (const key of keys) localStorage.removeItem(key);
+      for (const key of keys) {
+        localStorage.removeItem(key);
+        // The writer may have replaced this marker with its draft since we listed the keys.
+        const marker = this.pollMarker(key);
+        if (marker) this.discardPollRevision(marker.room, marker.revision);
+      }
     } catch {
       /* Unavailable storage holds nothing to remove. */
+    }
+  }
+  private discardPollRevision(room: string, revision: string): void {
+    if (this.envelope("draft", room)?.revision === revision)
+      localStorage.removeItem(keyFor("draft", this.webId, room));
+  }
+  private pollMarker(key: string) {
+    const parts = this.ownKeyParts(key, "draft");
+    if (parts?.length !== 3) return undefined;
+    const [, room, revision] = parts;
+    return typeof room === "string" && isPollDraft(room) && typeof revision === "string"
+      ? { room, revision }
+      : undefined;
+  }
+  /**
+   * A writer queues for its poll lock before publishing its marker. Once we get that lock,
+   * every writer in this snapshot has finished or gone away. Never sweep markers added later.
+   * Sign-out must still count live edits immediately, even if another tab holds the lock.
+   */
+  async clearAbandonedPollMarkers(): Promise<void> {
+    try {
+      const locks = globalThis.navigator?.locks;
+      if (!locks) return;
+      const groups = new Map<string, Map<string, string>>();
+      for (let index = 0; index < localStorage.length; index++) {
+        const key = localStorage.key(index);
+        if (!key) continue;
+        const marker = this.pollMarker(key);
+        if (!marker) continue;
+        const { room, revision } = marker;
+        const markers = groups.get(room) ?? new Map<string, string>();
+        markers.set(key, revision);
+        groups.set(room, markers);
+      }
+      await Promise.allSettled(
+        Array.from(groups, ([room, markers]) => {
+          const name = keyFor("draft", this.webId, room);
+          const clean = () => {
+            const saved = this.storedEnvelope("draft", room);
+            for (const [key, revision] of markers) {
+              if (saved?.revision === revision) continue;
+              const value = localStorage.getItem(key);
+              if (value === "1" || value === "0") localStorage.removeItem(key);
+            }
+          };
+          return locks.request(name, { ifAvailable: true }, (lock) => {
+            if (lock) clean();
+            else void locks.request(name, clean).catch(() => {});
+          });
+        }),
+      );
+    } catch {
+      // Without access to the lock or storage, leave any existing markers alone.
     }
   }
   /**
@@ -179,8 +242,8 @@ export class ChatLocalState {
         if (room !== undefined) {
           const queued = this.read("outbox", room);
           if (Array.isArray(queued)) count += queued.length;
-        } else if (this.ownKey(key, "draft")) {
-          const [, room, revision] = JSON.parse(key.slice(`${PREFIX}draft:`.length)) as unknown[];
+        } else {
+          const [, room, revision] = this.ownKeyParts(key, "draft") ?? [];
           if (typeof room !== "string") continue;
           const words =
             revision === undefined
@@ -194,14 +257,15 @@ export class ChatLocalState {
     }
     return count + drafts.size;
   }
-  private ownKey(key: string, kind: Kind): boolean {
-    if (!key.startsWith(`${PREFIX}${kind}:`)) return false;
+  private ownKeyParts(key: string, kind: Kind): unknown[] | undefined {
+    if (!key.startsWith(`${PREFIX}${kind}:`)) return undefined;
     try {
-      const pair: unknown = JSON.parse(key.slice(`${PREFIX}${kind}:`.length));
-      return Array.isArray(pair) && pair[0] === this.webId;
+      const parts: unknown = JSON.parse(key.slice(`${PREFIX}${kind}:`.length));
+      if (Array.isArray(parts) && parts[0] === this.webId) return parts;
     } catch {
-      return false;
+      /* Ignore damaged keys. */
     }
+    return undefined;
   }
   pendingRooms(): string[] {
     const rooms: string[] = [];
@@ -248,7 +312,7 @@ export class ChatLocalState {
   /** Only the storage operation takes the lock. Typing and sending never hold it over a request. */
   private async withPollLock(key: string, update: () => void): Promise<void> {
     try {
-      const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+      const locks = globalThis.navigator?.locks;
       if (locks) {
         await locks.request(keyFor("draft", this.webId, key), update);
         return;
@@ -265,28 +329,39 @@ export class ChatLocalState {
     const at = Date.now();
     this.drafts.set(key, { text, revision });
     this.draftTimes.set(key, at);
-    // Discard can run in another tab while this edit waits for its lock. Register it
-    // first, under the same draft prefix, without keeping a second copy of the words.
-    const pending = `${PREFIX}draft:${JSON.stringify([this.webId, key, revision])}`;
-    try {
-      localStorage.setItem(pending, hasDraftText(key, text) ? "1" : "0");
-    } catch {
-      // The live draft is still editable when the browser denies storage.
-    }
-    const saved = this.withPollLock(key, () => {
-      try {
-        if (localStorage.getItem(pending) === null) return;
-        localStorage.removeItem(pending);
-      } catch {
-        return;
-      }
+    const write = () => {
       if (sending) {
         const current = this.envelope("draft", key);
         if (current && (current.revision !== previous?.revision || current.data !== previous?.text))
           return;
       }
       this.write("draft", key, text, at, revision);
+    };
+    let started = false;
+    let pending: string | undefined;
+    const saved = this.withPollLock(key, () => {
+      started = true;
+      if (!pending) return write();
+      try {
+        if (localStorage.getItem(pending) === null) return;
+        write();
+        // Discard in another tab can run between two synchronous storage calls.
+        if (localStorage.getItem(pending) !== null) localStorage.removeItem(pending);
+        else this.discardPollRevision(key, revision);
+      } catch {
+        // Keep the live draft if storage becomes unavailable.
+      }
     });
+    // Publish only after joining the lock queue, so a clean-up that sees the marker
+    // always runs after this edit. Synchronous writes need no marker.
+    if (!started) {
+      pending = `${PREFIX}draft:${JSON.stringify([this.webId, key, revision])}`;
+      try {
+        localStorage.setItem(pending, hasDraftText(key, text) ? "1" : "0");
+      } catch {
+        // The live draft is still editable when the browser denies storage.
+      }
+    }
     for (const listener of this.listeners) listener();
     await saved;
     return revision;

@@ -9,7 +9,11 @@ import {
   liveQueueFactory,
 } from "../src/apps/chat/state/discard-unsent";
 import { ChatLocalState, pollDraftKey } from "../src/apps/chat/state/local-state";
-import { chatOutboxNamespace, formerChatOutboxNamespace } from "../src/apps/chat/state/outbox";
+import {
+  chatMigrateLock,
+  chatOutboxNamespace,
+  formerChatOutboxNamespace,
+} from "../src/apps/chat/state/outbox";
 import { box, idb, room, storageUrl, stubLocalStorage, webId } from "./chat-outbox-helpers";
 
 const other = "https://bob.example/profile#me";
@@ -24,6 +28,199 @@ async function pending(identity: string, root: string) {
 }
 
 describe("discardUnsentChat (PR 601 F6, F14)", () => {
+  const poll = pollDraftKey(room);
+  const draftKey = (...parts: string[]) => `solid-suite:chat:v1:draft:${JSON.stringify(parts)}`;
+  const lock = draftKey(webId, poll);
+  const account = { webId, storageUrl };
+
+  it("removes abandoned poll markers before counting, keeping real drafts and other accounts", async () => {
+    const data = stubLocalStorage();
+    const orphan = draftKey(webId, poll, "closed");
+    const empty = draftKey(webId, poll, "empty");
+    const theirs = draftKey(other, poll, "other");
+    const saved = pollDraftKey(`${room}second/`);
+    const local = new ChatLocalState(webId);
+    const revision = await local.savePollDraft(saved, "Still here?");
+    const existing = draftKey(webId, saved, revision);
+    local.setDraft(room, "Message");
+    for (const marker of [orphan, theirs, existing]) data.set(marker, "1");
+    data.set(empty, "0");
+
+    expect(await countUnsentChat(account, idb)).toBe(2);
+    expect(data.has(orphan)).toBe(false);
+    expect(data.has(empty)).toBe(false);
+    expect(data.get(theirs)).toBe("1");
+    expect(data.get(existing)).toBe("1");
+    expect(new ChatLocalState(webId).draft(saved)).toBe("Still here?");
+    expect(new ChatLocalState(webId).draft(room)).toBe("Message");
+  });
+
+  it("cleans up before sign-out counts local drafts separately, even after a previous send", async () => {
+    const data = stubLocalStorage();
+    const local = new ChatLocalState(webId);
+    await local.clearSentPoll(poll, await local.savePollDraft(poll, "Already sent?"));
+    const orphan = draftKey(webId, poll, "crashed");
+    data.set(orphan, "1");
+    expect(await countUnsentChat(account, idb, false)).toBe(0);
+    expect(countLocalUnsentChat(webId)).toBe(0);
+    expect(data.has(orphan)).toBe(false);
+  });
+
+  it("counts without waiting for a busy lock and leaves a live edit alone when it is released", async () => {
+    const data = stubLocalStorage();
+    const gate = Promise.withResolvers<void>();
+    const held = navigator.locks.request(lock, () => gate.promise);
+    const orphan = draftKey(webId, poll, "closed");
+    data.set(orphan, "1");
+    const edit = new ChatLocalState(webId).savePollDraft(poll, "Live question");
+    try {
+      expect(await countUnsentChat(account, idb)).toBe(1);
+      expect(data.size).toBe(2);
+    } finally {
+      gate.resolve();
+      await Promise.all([held, edit]);
+    }
+    await navigator.locks.request(lock, () => {});
+    expect(data.has(orphan)).toBe(false);
+    expect(new ChatLocalState(webId).draft(poll)).toBe("Live question");
+  });
+
+  it("does not let a delayed Discard remove a new sign-in's message or poll", async () => {
+    stubLocalStorage();
+    const gate = Promise.withResolvers<void>();
+    const held = navigator.locks.request(chatMigrateLock(webId), () => gate.promise);
+    const discard = discardUnsentChat(account, idb);
+    try {
+      const signedIn = new ChatLocalState(webId);
+      signedIn.setDraft(room, "New message");
+      await signedIn.savePollDraft(poll, "After signing in again");
+    } finally {
+      gate.resolve();
+      await Promise.all([held, discard]);
+    }
+    expect(new ChatLocalState(webId).draft(room)).toBe("New message");
+    expect(new ChatLocalState(webId).draft(poll)).toBe("After signing in again");
+  });
+
+  it.each([
+    "missing",
+    "immediate",
+  ])("a synchronous save never publishes a marker (lock %s)", async (mode) => {
+    const data = stubLocalStorage();
+    // A free lock can call back immediately, as in Node 24's lock manager.
+    const locks = { request: async (_name: string, work: () => void) => work() };
+    vi.stubGlobal("navigator", mode === "missing" ? undefined : { locks });
+    const writes = vi.spyOn(localStorage, "setItem");
+    await new ChatLocalState(webId).savePollDraft(poll, "Offline?");
+    expect(writes.mock.calls.map(([key]) => key)).toEqual([lock]);
+    expect(await countUnsentChat(account, idb)).toBe(1);
+    await discardUnsentChat(account, idb);
+    expect(data.size).toBe(0);
+  });
+
+  it("keeps a live marker from the first count until the draft is written", async () => {
+    const data = stubLocalStorage();
+    let counted: Promise<number> | undefined;
+    let published = false;
+    let markedAtWrite = false;
+    vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
+      if (key === lock) markedAtWrite = [...data.values()].includes("1");
+      data.set(key, value);
+      if (value === "1") {
+        published = true;
+        counted = countUnsentChat(account, idb);
+      }
+    });
+    await new ChatLocalState(webId).savePollDraft(poll, "A new question");
+    expect(published).toBe(true);
+    expect(await counted).toBe(1);
+    expect(markedAtWrite).toBe(true);
+    expect([...data.keys()]).toEqual([lock]);
+    expect(new ChatLocalState(webId).draft(poll)).toBe("A new question");
+  });
+
+  it("limits a delayed clean-up to the markers it saw before a new edit", async () => {
+    const data = stubLocalStorage();
+    const gate = Promise.withResolvers<void>();
+    const held = navigator.locks.request(lock, () => gate.promise);
+    data.set(draftKey(webId, poll, "abandoned"), "1");
+    await countUnsentChat(account, idb);
+    await discardUnsentChat(account, idb);
+    const edit = new ChatLocalState(webId).savePollDraft(poll, "New session");
+    gate.resolve();
+    await Promise.all([held, edit]);
+    expect(new ChatLocalState(webId).draft(poll)).toBe("New session");
+    expect([...data.keys()]).toEqual([lock]);
+  });
+
+  it("honours a Discard between checking the marker and writing the poll", async () => {
+    const data = stubLocalStorage();
+    vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
+      if (key === lock) new ChatLocalState(webId).discardUnsent();
+      data.set(key, value);
+    });
+    await new ChatLocalState(webId).savePollDraft(poll, "Private question");
+    expect(data.size).toBe(0);
+    expect(new ChatLocalState(webId).draft(poll)).toBe("");
+  });
+
+  it("discards an edit that finished while Discard was listing the markers", () => {
+    const data = stubLocalStorage();
+    const marker = draftKey(webId, poll, "finishing");
+    data.set(marker, "1");
+    vi.spyOn(localStorage, "removeItem").mockImplementation((key) => {
+      // Another tab has turned the marker into a real draft since the scan.
+      if (key === marker)
+        new ChatLocalState(webId).write("draft", poll, "Private question", 0, "finishing");
+      data.delete(key);
+    });
+    new ChatLocalState(webId).discardUnsent();
+    expect(data.size).toBe(0);
+  });
+
+  it("a local count alone starts clean-up without waiting for the queue count", async () => {
+    const data = stubLocalStorage();
+    data.set(draftKey(webId, poll, "closed"), "1");
+    countLocalUnsentChat(webId);
+    await navigator.locks.request(lock, () => {});
+    expect(data.size).toBe(0);
+    expect(countLocalUnsentChat(webId)).toBe(0);
+  });
+
+  it("leaves a saved poll's marker alone if its draft cannot be read", async () => {
+    const data = stubLocalStorage();
+    const revision = await new ChatLocalState(webId).savePollDraft(poll, "Saved question");
+    const marker = draftKey(webId, poll, revision);
+    data.set(marker, "1");
+    vi.spyOn(localStorage, "getItem").mockImplementation((key) => {
+      if (key === lock) throw new DOMException("Unavailable", "SecurityError");
+      return data.get(key) ?? null;
+    });
+    expect(await countUnsentChat(account, idb)).toBe(1);
+    expect(data.get(marker)).toBe("1");
+  });
+
+  it.each([
+    "missing",
+    "denied",
+    "inaccessible",
+  ])("keeps uncertain markers when locks are %s", async (mode) => {
+    const data = stubLocalStorage();
+    const marker = draftKey(webId, poll, "unknown");
+    data.set(marker, "1");
+    vi.stubGlobal("navigator", {
+      get locks() {
+        if (mode === "inaccessible") throw new DOMException("Blocked", "SecurityError");
+        if (mode === "missing") return undefined;
+        return { request: () => Promise.reject(new DOMException("Denied", "SecurityError")) };
+      },
+    });
+    expect(await countUnsentChat(account, idb)).toBe(1);
+    expect(data.get(marker)).toBe("1");
+    await discardUnsentChat(account, idb);
+    expect(data.size).toBe(0);
+  });
+
   it.each(["edit", "send"])("a queued poll %s cannot restore a discarded draft", async (kind) => {
     const data = stubLocalStorage();
     const key = pollDraftKey(room);
