@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Opus 5.6 -->
+<!-- AUTHORED-BY GPT-6.3 Astra (OpenAI Codex) -->
 # @jeswr/concord-models
 
 Lets a package take its data model from a release published in
@@ -45,6 +46,69 @@ without rules for it. The release's ontology has to declare the class.
 
 `olderTypes`, beside `fields`, does the same for classes: `{ "https://schema.org/Place": ["http://schema.org/Place"] }`.
 
+## Build the SDK model
+
+Concord can build the six files in `src/generated` with the package's installed
+`@jeswr/federation-codegen`. Use Node 24, install both workspaces and build the
+generator first. Run this from a trusted Concord checkout.
+
+```sh
+pkg=/path/to/solid-sdk/packages/solid-journal
+pnpm --filter @concord/core run solid-model --package "$pkg" --out /tmp/journal-model
+pnpm --filter @concord/core run solid-model --package "$pkg" --check
+```
+
+Concord derives the SHACL again. Add `--ontology /path/to/release.ttl` to use an
+external ontology. The SDK checks both files against the pin and applies the
+package's bindings. It uses the one `codegen.config.json` at the package root
+or in `codegen/`. The same build works offline in the SDK with just the pin
+and copied release. Use `pnpm run codegen` in the package. In place, the
+generator still checks the previous manifest and lock.
+
+For CI, run `pnpm run codegen --check --release /path/to/latest` in the package.
+Give the path or HTTPS address of the **latest trusted release** without the
+ending. The tool reads `.ttl` and `.shacl.ttl`. A different ontology or version
+reports both identities. A change under the same version reports the file.
+The check also verifies the pinned hashes and derived Turtle, regenerates in a
+temporary folder and compares every file name and byte, including the lock.
+It never imports the generated JavaScript or changes the pin. Without `--release`
+it can detect local edits but cannot know a newer version exists.
+
+### Move another pinned package
+
+From the SDK checkout, give the two checkouts and package paths explicitly.
+
+```sh
+node tools/concord-models/src/adopt.ts /path/to/concord packages/solid-media-log
+```
+
+The script accepts one or more packages. It asks Concord to check the model
+first. For a byte-for-byte match it changes only the standard `codegen` command
+in `package.json`. It runs lint, types and the full package tests in turn and
+undoes its change if any fail. Custom scripts are left alone.
+
+### Why a separate build
+
+Concord's public JavaScript gives live RDF classes and a dataset iterator.
+The TypeScript source, declarations and npm archive describe those classes.
+The JSON Schema and Rust types describe JSON. None supplies the SDK's
+`entities` and `nodes` exports or its per-package choices about pod data.
+
+We ran `toWrapperClasses` on each pinned ontology and put its bare JavaScript
+and declarations in a temporary copy of each package. The counts include the
+drift test and files that could not load. The original suites ran unchanged.
+
+| Package and release | Useful in the public classes | What the SDK build keeps | Files failing with the public classes | Tests passing with the SDK model |
+| --- | --- | --- | ---: | ---: |
+| Journal 0.1.0 | Entry, dates and live sets | `text` for `articleBody`, the mood union and `#it` | 7 of 9 | 116 |
+| Scheduling 1.0.0 | Calendar classes and recurrence links | Older event and property addresses, a task and its recurrence as one record | 12 of 16 | 138 |
+| Media Log 0.2.0 | Linked reviews and list items | Numbers, older work codes, separate files and conditions as data | 5 of 9 | 299 |
+
+The class iterator missed the old `http://schema.org/Event` fixture. The
+task's recurrence link gave a `Thing` without a frequency. Media Log progress
+came back as text. A module built for the package retains all these choices
+without adding SDK-specific rules to the public classes.
+
 ## Profiles and advice
 
 A release can mark a rule as advice (*should* or *may*). Its shapes then have `sh:severity
@@ -54,9 +118,8 @@ sh:Warning` or `sh:Info`, which goes to the generator as it is and needs no `sev
 Concord keeps advice, and a profile's rules about borrowed classes, on
 [rule classes](https://github.com/standards-concord/standards-concord/blob/main/docs/profiles.md)
 such as `Place-rules`. The generator would take these for kinds of record without a shape, so the tool
-writes `codegen/ontology.ttl` without them. The package's `codegen` script then has to name that file:
-`--ontology codegen/ontology.ttl` in place of `codegen/concord/ontology.ttl`.
-`packages/solid-photos` is an example.
+writes `codegen/ontology.ttl` without them. The `federation-codegen` command in this tool
+makes that choice automatically. `packages/solid-photos` is an example.
 
 Concord writes a shape for each strength and each message, so one property can have several. The tool
 puts those of one strength together. Where a property has musts and advice, only the musts go to the
