@@ -93,9 +93,9 @@ new identifier, which cannot continue the old conversations. A false alarm costs
 | **The receiver blocks the key** | The receiver's own principal | At once, also for messages that arrived earlier and are not decided |
 
 Somebody who is not told stays exposed: a principal or issuer that does not hear of the theft, and a
-receiver that still holds a usable answer from just before the withdrawal. If the thief can change the
-keys of the old identifier, another accepted key can still use its mandates that are in force, until
-they are withdrawn. No way undoes what was done
+receiver that still holds a usable answer from just before the withdrawal. If the thief can
+establish another accepted key for the old identifier, a receiver can still accept it under an otherwise
+valid mandate whose withdrawal it has yet to verify. No way undoes what was done
 before.
 
 ## Who may change the keys
@@ -115,8 +115,8 @@ present ones lets an earlier key through (`status_key_witness`). A receiver can 
 it knows of, so the comparison finds a known reuse and no more. The agent's
 software, and anyone who is only allowed to run the agent, must therefore not be able to use a key that
 answers for status. That includes the mandate's own signing key, which can answer too. The principal in
-person may hold both. Their mandate is what the status is about, so they gain nothing by hiding its
-withdrawal.
+person may hold both. The principal already controls issuance and withdrawal. A receiver that has yet to
+verify a withdrawal can still be misled.
 
 ## Where it changes
 

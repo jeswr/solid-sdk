@@ -163,8 +163,9 @@ theorem late_old_key_refused
   · exact absurd hstop (Nat.not_lt.mpr hm)
   · exact hne (hkey.symm.trans hk.symm)
 
-/-- First received before the change and decided after it, for example because a person was asked. The
-modelled check uses the original receipt for the identity, with no block, and with the mandate within its
+/-- A message that was held, for example because a person was asked. In the constructed view, the message
+is first received from the mandate start up to but excluding the change, and is decided at or after the
+change. The modelled check uses the original receipt for the identity, with no block, and with the mandate within its
 dates and not withdrawn at the decision. Every other check runs again too and is not modelled. -/
 theorem held_across_change
     (M : Mandate) (old new : Key) (change now : Time) (m : Msg)
