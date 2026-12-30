@@ -124,6 +124,13 @@ export type TraceLinkedKind = (typeof LINKED_KINDS)[number];
 
 export type TraceLinkedView = import("../wire/store-document.js").LinkedStoreView<TraceLinkedKind>;
 
+type TraceRootPath = {
+  readonly authority: import("../trust/roots/question.js").AuthorityAnswer;
+  readonly identity?: Omit<import("../trust/roots/question.js").IdentityAnswer, "method"> & {
+    readonly method?: Omit<import("../trust/roots/question.js").ResolvedMethod, "publicJwk">;
+  };
+};
+
 export interface TraceEvent {
   /** Logical clock: position in the trace. No wall-clock time. */
   readonly seq: number;
@@ -169,7 +176,17 @@ export interface TraceEvent {
   readonly refs?: readonly TraceRef[];
   readonly chat?: { readonly who: "principal" | "agent"; readonly text: string };
   /** How a trust question was answered: the sources consulted, in order. */
-  readonly resolution?: {
+  readonly resolution?: Partial<
+    Omit<import("../trust/roots/question.js").RootResolution, "identity" | "attempted"> &
+      TraceRootPath
+  > & {
+    readonly attempted?: TraceRootPath &
+      Pick<
+        import("../trust/roots/question.js").RootResolution,
+        "expires" | "reuseUntil" | "reused"
+      > & { readonly checkedAt?: string };
+    /** Other signers needed by this check, in verification order. */
+    readonly support?: readonly TraceEvent["resolution"][];
     readonly question: string;
     readonly path: readonly {
       readonly at: string;
@@ -188,6 +205,8 @@ export interface TraceEvent {
 export type TraceEventInput = Omit<TraceEvent, "seq" | "step" | "agent" | "linked"> & {
   /** The subject and configuration used by the audit sink before presentation. */
   readonly recordSubject?: import("./gate-subject.js").GateSubject;
+  /** Exact question put to the receiving principal by an inbound hold. */
+  readonly question?: string;
   /** An inbound failure that decides the message, so it cannot be left out of it (section 5.2). */
   readonly decidesMessage?: true;
   /** Recorder-only inputs; resolved through the wire writer before publishing a trace. */

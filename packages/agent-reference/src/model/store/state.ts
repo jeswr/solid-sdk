@@ -109,6 +109,7 @@ const typedSections = {
   refusedApprovals: "RefusedApproval",
   organisationApprovals: "OrganisationApprovals",
   ledgerAuditHead: "RecordHead",
+  rootEvidence: "RootEvidence",
   authoredProofs: "AuthoredProof",
   auditApprovalProofs: "AuditApprovalProof",
   recordMessages: "RecordedMessage",
@@ -124,7 +125,11 @@ const arraySections: ReadonlySet<Section> = new Set([
   "trustPins",
   "revokedMandates",
 ]);
-const singleSections: ReadonlySet<Section> = new Set(["ledgerAuditHead", "principalControl"]);
+const singleSections: ReadonlySet<Section> = new Set([
+  "ledgerAuditHead",
+  "principalControl",
+  "rootEvidence",
+]);
 // Omit these sections entirely until used, so older canonical snapshots still round-trip.
 const omittedWhenAbsent: ReadonlySet<Section> = new Set([
   "namedApprovalInbox",
@@ -138,9 +143,9 @@ const omittedWhenAbsent: ReadonlySet<Section> = new Set([
   "configurationHolds",
   "configurationRefusals",
   "mandateVersions",
+  "rootEvidence",
 ]);
 /** The header names these only when they are there. Earlier writers did not know them. */
-const declaredWhenPresent: readonly Section[] = ["mandateVersions", "refusedApprovals"];
 const optionalSections: ReadonlySet<Section> = new Set(["descriptionAddresses", "ledgerAuditHead"]);
 const typed = (section: Section): string | undefined =>
   typedSections[section as keyof typeof typedSections];
@@ -152,6 +157,13 @@ const entryId = (section: string, key: string) =>
 const text = (term: string, optional = false) => field("text", term, optional);
 const iri = (term: string, optional = false) => field("iri", term, optional);
 const value = (term: string, optional = false) => field("value", term, optional);
+
+storeModel("RootEvidence", {
+  pendingContinuity: value("pendingContinuity", true),
+  credentials: value("rootCredentials", true),
+  mandates: value("rootMandates", true),
+  senders: value("rootSenders", true),
+});
 
 const trustActorKey = link("node", "trustActorKey", "PinnedKey", true);
 storeModel("TrustPin", { verifiedKey: trustActorKey });
@@ -165,6 +177,8 @@ storeModel("TrustHold", {
   purpose: iri("admittedPurpose"),
   expiresAt: instant("effectiveUntil"),
   verifiedKey: trustActorKey,
+  question: text("trustQuestion", true),
+  resolution: field("open", "trustResolution", true),
 });
 storeModel("TrustRefusal", { value: field("boolean", "trustRefused") });
 storeModel("RememberedConfiguration", {
@@ -268,6 +282,7 @@ storeModel("RecordedMessage", {
   recordedAt: instant("recordedAt", true),
   envelopeDigest: text("wireEnvelopeDigest", true),
   credentialsAdmitted: field("boolean", "credentialsAdmitted", true),
+  admittedCredentials: field("strings", "admittedCredentials", true),
   representationIndex: field("integer", "representationIndex", true),
   requestPurpose: iri("recordedRequestPurpose", true),
   performancePending: field("boolean", "performancePending", true),
@@ -486,13 +501,19 @@ function ordered(parent: StoreNode, predicate: string) {
   return children;
 }
 
-function header(present: readonly Section[]): IndexedStore {
+// These sections were added after the first v2 snapshots. Declare them only when used.
+const conditionalSections: ReadonlySet<Section> = new Set([
+  "mandateVersions",
+  "refusedApprovals",
+  "rootEvidence",
+]);
+function header(state: RuntimeState): IndexedStore {
   const local = new IndexedStore();
   const root = new StoreNode(ROOT, local, "RuntimeSnapshot");
   root.types.add(AWP + "RuntimeSnapshot");
   root.put(VERSION, literal("2", namedNode(XSD + "integer")));
   for (const section of sections) {
-    if (!declaredWhenPresent.includes(section) || present.includes(section))
+    if (!conditionalSections.has(section) || state[section] !== undefined)
       root.add(SECTION, sectionIri(section));
   }
   return local;
@@ -678,10 +699,14 @@ export class SnapshotMemo {
   }
 
   private snapshotRoot(state: RuntimeState): LayoutBlock {
-    const present = declaredWhenPresent.filter((section) => state[section] !== undefined);
-    const key = present.join();
-    const root = this.roots.get(key) ?? layoutBlock(header(present));
-    this.roots.set(key, root);
+    const key = [...conditionalSections]
+      .filter((section) => state[section] !== undefined)
+      .join(",");
+    let root = this.roots.get(key);
+    if (!root) {
+      root = layoutBlock(header(state));
+      this.roots.set(key, root);
+    }
     return root;
   }
 
@@ -875,10 +900,12 @@ function readSnapshotHeader(dataset: Store): ReturnType<typeof literal> {
   if (version.value !== "2")
     throw new UnsupportedSnapshotVersion(`unsupported state version ${version.value}`);
   const declared = new Set(root.terms(SECTION).map(named));
-  const absent = sections.filter((section) => !declared.has(sectionIri(section)));
+  const expected = sections.filter(
+    (section) => !conditionalSections.has(section) || declared.has(sectionIri(section)),
+  );
   if (
-    declared.size !== sections.length - absent.length ||
-    absent.some((section) => !declaredWhenPresent.includes(section))
+    declared.size !== expected.length ||
+    expected.some((section) => !declared.has(sectionIri(section)))
   )
     throw new TypeError("Missing or unknown snapshot section header");
   const digest = root.term(CONTENTS_DIGEST);
