@@ -18411,6 +18411,29 @@ export class AgentRuntime {
       intent?.target === WITHDRAW_ACCESS
     )
       return;
+    let opening = conveyance?.opening;
+    if (!conveyance && !intent) {
+      const conv = this.state.conversations[entry.conversation];
+      const firstAction = conv?.history.find(
+        ({ direction, kind }) => direction === "out" && (kind === "invoke" || kind === "propose"),
+      );
+      if (
+        message.kind === "describe" ||
+        firstAction?.id === entry.id ||
+        (!firstAction && (message.kind === "invoke" || (message.kind === "propose" && message.body.round === 1)))
+      ) {
+        const plan = this.getDomain(`_start:${entry.conversation}`) as unknown as StartPlan | undefined;
+        opening = firstAction && this.state.outbox[firstAction.id]?.intent;
+        if (!opening && conv && plan) {
+          try {
+            opening = this.openingAction(conv, plan);
+          } catch {
+            // The old opening can no longer be recovered.
+          }
+        }
+        if (!opening) return;
+      }
+    }
     const { purpose, retentionDays, operation } = this.queuedConveyance(entry, message);
     const at = this.now();
     const samePurpose =
@@ -18439,8 +18462,8 @@ export class AgentRuntime {
       message,
       {
         intent,
-        operation,
-        opening: conveyance?.opening,
+        operation: operation ?? opening?.operation,
+        opening,
         approved: approvedMessage,
         intentApproved:
           !!actionApproval &&
@@ -18454,6 +18477,7 @@ export class AgentRuntime {
                   allowUsed: approvedBy,
                   actors,
                   only: named,
+                  deferPersonKeys: actors === null,
                 }).state === "pass"
             : undefined,
       },
@@ -20577,6 +20601,7 @@ export class AgentRuntime {
       actors = this.currentApprovalActors,
       recorded,
       only,
+      deferPersonKeys = false,
     }: {
       allowUsed?: boolean | ReadonlySet<Iri>;
       submitted?: OrganisationApproval;
@@ -20585,6 +20610,8 @@ export class AgentRuntime {
       recorded?: readonly OrganisationApproval[];
       /** Look at these answers alone. */
       only?: readonly Iri[];
+      /** Leave the lookup for counted answers to the send check. */
+      deferPersonKeys?: boolean;
     } = {},
   ) {
     const { conversation } = scope;
@@ -20601,6 +20628,7 @@ export class AgentRuntime {
       : undefined;
     const keyFor = (approval: OrganisationApproval) =>
       this.namedApprovalKey(approval.kid, conversation, at, actors);
+    const deferKey = deferPersonKeys && this.approvalUsesCurrentIdentity(this.approvalConfiguration(conversation));
     return assessApprovalsForDigest(digest, {
       rule,
       approvals,
@@ -20611,6 +20639,7 @@ export class AgentRuntime {
       requester,
       at,
       personKeyBound: (approval) => {
+        if (deferKey && !issuer(approval.kid)) return true;
         const key = keyFor(approval);
         return !!key && (key.party ?? key.subject) === approval.signer;
       },
@@ -24121,10 +24150,13 @@ export class AgentRuntime {
         refusal && {
           failure: { reason: "not-authorised", ...refusal },
           statusRule: "statusRule" in refusal ? refusal.statusRule : undefined,
-          // The run is past its recipient phase, and phases never go back (CORE-C-1c). So the
-          // accountability check says that what an earlier check relied on has ended.
           record: () =>
-            this.outbound.refuseQueuedRelease(message, { ...refusal, recipient: false }),
+            this.outbound.refuseQueuedRelease(message, {
+              ...refusal,
+              recipient: false,
+              // A carried item that fails here ends the publication check.
+              ...("carriedItem" in refusal && refusal.carriedItem && { check: undefined }),
+            }),
         }
       );
     };

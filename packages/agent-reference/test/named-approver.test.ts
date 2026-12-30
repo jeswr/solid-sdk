@@ -14,7 +14,7 @@ import {
   DirectHttpTransportError,
   directHttpRequest,
 } from "../src/bindings/direct-http.js";
-import { digestOf } from "../src/core/canonical.js";
+import { digestBytes, digestOf } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import { validateMessage } from "../src/core/schema.js";
 import type { JsonObject } from "../src/core/types.js";
@@ -118,6 +118,7 @@ async function fixture({
   webId = false,
   invoke = false,
   reply = false,
+  carriedReply = false,
   usage,
   trackHandOff = false,
   organization = false,
@@ -146,6 +147,7 @@ async function fixture({
   webId?: boolean;
   invoke?: boolean;
   reply?: boolean;
+  carriedReply?: boolean;
   usage?: { current: boolean; timed?: boolean };
   trackHandOff?: boolean;
   organization?: boolean;
@@ -288,7 +290,7 @@ async function fixture({
     { conversation, peer },
     input,
   ) => ({
-    action: usage ? "distribute" : "use",
+    action: usage || carriedReply ? "distribute" : "use",
     operation,
     target: operation,
     conversation: conversation.id,
@@ -297,6 +299,19 @@ async function fixture({
     ...(usage && { purpose }),
   });
   const handlesInvocation = invoke || reply;
+  const carried = carriedReply
+    ? [
+        {
+          role: "membership" as const,
+          format: "jws-compact",
+          value: await signStatement(publisher.ownerKey, "awp-statement+jws", {
+            id: operation,
+            issuer: org,
+            subject: org,
+          }),
+        },
+      ]
+    : undefined;
   const handlers: OperationHandler[] = handlesInvocation
     ? [
         {
@@ -317,6 +332,7 @@ async function fixture({
               type: "deliver" as const,
               output: {},
               intent: noteIntent(ctx, {}),
+              evidence: carried,
             }),
           }),
           intentForInvoke: noteIntent,
@@ -2330,6 +2346,49 @@ it.each([
     expect(repeat.status).toBe(200);
     expect(repeat.body).toEqual(first.body);
     expect(f.runtime.transmissions()).toMatchObject([{ status: "sent", attempts: 1 }]);
+  } finally {
+    f.runtime.close();
+  }
+});
+
+it("keeps a carried item's counted WebID approval between turns", async () => {
+  const validUntil = "2026-11-13T09:30:00.000Z";
+  const f = await fixture({
+    webId: true,
+    reply: true,
+    carriedReply: true,
+    trackHandOff: true,
+    rules: [{ ...permission, action: "distribute", approvals: namedRule }],
+  });
+  try {
+    const out = required((await f.submit({ validUntil })).outbound[0]);
+    expect(out.message.evidence).toMatchObject([{ role: "membership" }]);
+    expect(f.store.load().outbox[out.id]?.conveyance?.namedApprovals).toEqual([
+      "urn:approval:note",
+    ]);
+    const send = {
+      messageId: out.id,
+      binding: "test",
+      externalId: out.id,
+      wireDigest: wireDigest(out.wire),
+    };
+    expect(await f.runtime.checkTransmission(send)).toEqual({ ok: true });
+    await f.profiles!.swapProfile(
+      f.reviewer.identity.actor,
+      await testKey("changed-before-carried-send"),
+    );
+    expect(await f.runtime.checkTransmission(send)).toMatchObject({ status: "refused" });
+    await f.profiles!.swapProfile(f.reviewer.identity.actor, f.reviewer.actorKey);
+    const request = directHttpRequest(carriageBytes(required(f.incoming)));
+    const binding = new DirectHttpBinding(f.runtime);
+    const first = await binding.handle(request);
+    expect(first.status).toBe(200);
+    await vi.waitFor(() => expect(f.runtime.transmissions()).toMatchObject([{ status: "sent" }]));
+    expect.soft(f.runtime.disclosureHold(out.id).holds).toBe(true);
+    expect.soft(f.runtime.mayRepeatReply(out.id)).toBe(true);
+    expect.soft(digestBytes((await binding.handle(request)).body)).toEqual(digestBytes(first.body));
+    f.advance(validUntil);
+    expect(f.runtime.disclosureHold(out.id).holds).toBe(false);
   } finally {
     f.runtime.close();
   }

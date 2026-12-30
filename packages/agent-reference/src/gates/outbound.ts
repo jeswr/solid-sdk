@@ -75,6 +75,7 @@ import { approvalPart } from "../wire/approval-release.js";
 import { inspectEvidenceEnvelope, inspectEvidenceJws } from "../wire/evidence-jws.js";
 import { decodeJws } from "../wire/inspect.js";
 import { documentConfiguration, isMessagePacket, packetProofInfo } from "../wire/message-packet.js";
+import { originLocator } from "../wire/origin-hosted.js";
 import { paymentDocumentIn, paymentTrace } from "../wire/payment.js";
 import {
   type ApprovalState,
@@ -4231,12 +4232,7 @@ export class OutboundGate {
   }
 
   /** Data terms: do the terms on each item allow this use and this recipient? */
-  private modelTerms(
-    rules: TermsVerdict,
-    intent: ActionIntent,
-    item: string,
-    record: boolean,
-  ): TermsVerdict {
+  private modelTerms(rules: TermsVerdict, intent: ActionIntent, item: string): TermsVerdict {
     if (this.deps.gate.configuration?.layers["usage-control"] !== "odrl-model-tighten")
       return rules;
     if (rules.verdict !== "pass") return rules;
@@ -4261,7 +4257,7 @@ export class OutboundGate {
       at: this.deps.now(),
     });
     const reviewed = tightenUsage(rules, input, model);
-    if (record && reviewed.opinion)
+    if (reviewed.opinion)
       this.emit({
         part: "record",
         kind: "record",
@@ -4432,6 +4428,7 @@ export class OutboundGate {
       opening,
     }: MessageAction,
     purpose: Iri | undefined,
+    saved: boolean,
   ) {
     // An action that passes data on was decided for its operation in the action stage.
     const decided = intent?.action === "distribute";
@@ -4445,7 +4442,7 @@ export class OutboundGate {
       ? []
       : [(intent ?? opening)?.target ?? operation, operation, opening?.operation ?? operation];
     const conveyed: CarriedStatement[] = [];
-    for (const item of this.carriedStatements(message.evidence ?? [], scope, targets)) {
+    for (const item of this.carriedStatements(message.evidence ?? [], scope, targets, saved)) {
       const { id, answer, rule } = item;
       // Only a yes to the exact action that names this statement also covers the statement.
       const approved =
@@ -4470,7 +4467,7 @@ export class OutboundGate {
     purpose: Iri | undefined,
     saved?: { readonly retentionDays?: number; readonly relayed?: boolean },
   ) {
-    const conveyed = this.conveyedItems(message, opts, purpose);
+    const conveyed = this.conveyedItems(message, opts, purpose, saved !== undefined);
     const ruled = conveyed.filter(({ answer }) => answer === "approval");
     let kept: CarriedStatement | undefined;
     for (const item of conveyed) {
@@ -4517,6 +4514,7 @@ export class OutboundGate {
       if (!isClaimEvidence(evidence) && evidence.format !== "origin-hosted") continue;
       try {
         const claim = this.carriedClaim(evidence);
+        if (!claim) continue;
         if (relayed && message.content?.some(({ digest }) => digest === claim.contentDigest))
           continue;
         const id = String(claim.id ?? digestOf(claim));
@@ -4552,13 +4550,16 @@ export class OutboundGate {
   }
 
   private carriedClaim(evidence: EvidenceItem) {
-    const hosted =
-      evidence.format === "origin-hosted"
-        ? this.deps.gate.originHosted?.claim(evidence.value)
-        : undefined;
-    return hosted
-      ? (hosted.live as ReturnType<typeof unverifiedEvidenceClaim>)
-      : unverifiedEvidenceClaim(evidence);
+    if (evidence.format !== "origin-hosted") return unverifiedEvidenceClaim(evidence);
+    const hosted = this.deps.gate.originHosted?.claim(evidence.value);
+    if (hosted) return hosted.live as ReturnType<typeof unverifiedEvidenceClaim>;
+    const locator = originLocator(evidence.value);
+    const statement = this.deps.memory.facts.get(locator.string("recordId")!)?.statement;
+    if (
+      statement?.issuer === locator.string("source") &&
+      statement?.method === "published-by-lender"
+    )
+      return statement;
   }
 
   private issuerFact(claim: ReturnType<typeof unverifiedEvidenceClaim>): AdmittedFact {
@@ -4664,10 +4665,12 @@ export class OutboundGate {
     evidence: readonly EvidenceItem[],
     scope: ConveyanceScope,
     targets: readonly Iri[],
+    saved = false,
   ): IterableIterator<CarriedStatement> {
     for (const item of evidence) {
       const supporting = item.role !== "credential";
       const ids = this.statementIds(item);
+      if (saved && item.format === "origin-hosted" && ids.length === 0) continue;
       for (const id of ids.length > 0 ? ids : [undefined]) {
         const result = supporting
           ? this.paperConveyance(id, scope)
@@ -4728,7 +4731,7 @@ export class OutboundGate {
       const { format, value } = item;
       const ids =
         format === "origin-hosted"
-          ? [this.deps.gate.originHosted?.claim(value)?.string("id")]
+          ? [this.carriedClaim(item)?.id]
           : isClaimEvidence({ ...item, role: "credential" })
             ? [unverifiedEvidenceClaim(item).id]
             : value.startsWith("{") || value.startsWith("[")
@@ -5021,7 +5024,7 @@ export class OutboundGate {
           ? this.principalUse(fact, scope, release.approved)
           : undefined;
       const t: PrincipalUseVerdict =
-        own ?? (allRulesPermit ? this.modelTerms(rules, intent, id, !!verdicts) : rules);
+        own ?? (verdicts && allRulesPermit ? this.modelTerms(rules, intent, id) : rules);
       let verdict = t.verdict;
       let text = t.text;
       let reason = t.reason;
@@ -6099,6 +6102,7 @@ export class OutboundGate {
       if (!isClaimEvidence(evidence) && evidence.format !== "origin-hosted") continue;
       try {
         const claim = this.carriedClaim(evidence);
+        if (!claim) throw new TypeError("No hosted statement is available.");
         const current =
           profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2";
         const own = current && this.isIssuer(claim);

@@ -4,6 +4,7 @@ import { expect, it, vi } from "vitest";
 import type { ActionIntent, AnyMessage, EvidenceItem, MessageKind } from "../src/core/types.js";
 import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { ORGANISATION_APPROVAL_TYP } from "../src/gates/approvals.js";
+import type { GateContext } from "../src/gates/common.js";
 import type { OutboundMessage } from "../src/index.js";
 import { type OwnerMandate, signMandate } from "../src/mechanisms/mandate.js";
 import { unverifiedEvidenceClaim } from "../src/mechanisms/selective.js";
@@ -11,12 +12,17 @@ import { signStatement } from "../src/mechanisms/statements.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import type { ContentProfile } from "../src/profile/content.js";
 import { testKey } from "../src/reference/keys.js";
-import type { AgentRuntime, StepResult } from "../src/runtime/agent.js";
+import { AgentRuntime, type StepResult } from "../src/runtime/agent.js";
 import type { HandlerContext, HandlerReply, OperationHandler } from "../src/runtime/operations.js";
 import { wireDigest } from "../src/runtime/transmission.js";
 import { Cast, permit } from "../src/scenarios/common.js";
+import { FictionalOriginDirectory } from "../src/standins/origin-hosted.js";
+import { FixedUsageModel } from "../src/standins/usage-model.js";
 import type { OutboxEntry } from "../src/store/state.js";
+import { OriginHostedVerifier } from "../src/suites/authenticity-origin.js";
+import { BASELINE } from "../src/suites/baseline.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
+import * as authenticity from "../src/wire/authenticity.js";
 import { required } from "./helpers/runtime-controls.js";
 
 /**
@@ -35,6 +41,8 @@ const record = "urn:statement:record";
 const card = "urn:statement:public-card";
 const kinds = { [record]: "health.record", [card]: "contact.card" };
 const method = "recorded-by-authority";
+const lender = "https://lender.example/";
+const product = "urn:statement:product";
 
 const rule = (action: "use" | "distribute", target: string) =>
   permit(action, target, [purpose], [clinic.party]) as OdrlRule;
@@ -64,9 +72,11 @@ async function fixture(
     reply = undefined as ((ctx: HandlerContext) => HandlerReply) | undefined,
     paper = false,
     needsRecordToDescribe = false,
+    usageModel = undefined as GateContext["usageModel"],
+    origin = undefined as FictionalOriginDirectory | undefined,
   } = {},
 ) {
-  const time = Date.parse("2026-11-13T09:00:00.000Z");
+  let time = Date.parse("2026-11-13T09:00:00.000Z");
   const now = () => new Date(time);
   const cast = new Cast(now);
   const mandate =
@@ -112,6 +122,23 @@ async function fixture(
     [],
   );
   cast.pin(alice.name, "reviewer");
+  if (origin) {
+    cast.pinIssuer(alice.name, origin.register.identity, origin.register.key);
+    cast.rule(alice.name, {
+      id: "urn:rule:address-register",
+      version: "1",
+      source: origin.register.identity,
+      claimTypes: ["source.address"],
+      subjects: [lender],
+    });
+    cast.rule(alice.name, {
+      id: "urn:rule:lender",
+      version: "1",
+      source: lender,
+      claimTypes: ["mortgage.product"],
+      subjects: "any",
+    });
+  }
   const practiceKey = await testKey("describe-evidence/practice");
   for (const { name } of [alice, clinic]) {
     cast.pinIssuer(name, practice, practiceKey);
@@ -186,7 +213,32 @@ async function fixture(
   const trace = new TraceRecorder();
   const gates = (name: string) => ({
     sink: trace.sink(name),
-    purposes: { [purpose]: Object.values(kinds) },
+    purposes: { [purpose]: [...Object.values(kinds), ...(origin ? ["mortgage.product"] : [])] },
+    ...(usageModel && {
+      usageModel,
+      configuration: {
+        ...BASELINE,
+        layers: { ...BASELINE.layers, "usage-control": "odrl-model-tighten" },
+      },
+    }),
+    ...(origin && {
+      originHosted: new OriginHostedVerifier(origin.register.identity, origin.fetch),
+    }),
+    ...(origin && {
+      reliance: {
+        id: "urn:reliance:hosted-product",
+        rules: [
+          ...required(contentProfile.reliance).rules,
+          {
+            id: "urn:rule:hosted-product",
+            claimType: "mortgage.product",
+            methods: ["published-by-lender"],
+            maxAgeDays: 30,
+            text: "Current.",
+          },
+        ],
+      },
+    }),
   });
   const make = async (name: string) =>
     (
@@ -292,6 +344,9 @@ async function fixture(
     receptionist,
     evidence,
     trace,
+    advance: (at: string) => {
+      time = Date.parse(at);
+    },
     left,
     messages,
     wires,
@@ -767,6 +822,212 @@ const gateRows = (f: Awaited<ReturnType<typeof fixture>>, reason: string) =>
     .entries()
     .map(({ record: row }) => row)
     .filter((row) => row.gate === "outbound-gate" && row.reason === reason);
+
+const sendSaved = (runtime: AgentRuntime, entry: Pick<OutboxEntry, "id" | "wire">) =>
+  runtime.transmit(
+    {
+      messageId: entry.id,
+      binding: "test",
+      externalId: entry.id,
+      wireDigest: wireDigest(entry.wire),
+    },
+    {
+      async send(_, lastCheck) {
+        lastCheck();
+        return { outcome: "accepted", providerRef: "sent" };
+      },
+    },
+  );
+
+it.each([
+  true,
+  false,
+])("sends an older describe with an opening target distinct from its operation (plan retained: %s)", async (keepPlan) => {
+  const target = "urn:appointment:opening";
+  const f = await fixture(
+    { autonomous: [rule("use", target), rule("distribute", target)] },
+    { target },
+  );
+  const { patient } = f;
+  const out = required(
+    (
+      await patient.startInvocation({
+        peer: clinic,
+        operation: op,
+        models: [model],
+        configuration: CONFIG_ED25519,
+        evidence: recordOnly(f),
+        input: {},
+        basis: { kind: "represented" },
+        purpose,
+      })
+    ).outbound[0],
+  );
+  expect(out).toMatchObject({ kind: "describe", message: { evidence: recordOnly(f) } });
+  const { conveyance, ...legacy } = required(patient["state"].outbox[out.id]);
+  expect(conveyance?.opening?.target).toBe(target);
+  patient["state"].outbox[out.id] = legacy;
+  if (!keepPlan) delete patient["state"].domain[`_start:${out.conversation}`];
+  expect(await sendSaved(patient, legacy)).toMatchObject({ status: "sent" });
+  if (keepPlan) {
+    const { mandate } = required(patient["mandate"]);
+    expect(
+      await patient.reloadMandate(
+        await signMandate(f.cast.get(alice.name).ownerKey, {
+          ...mandate,
+          version: mandate.version + 1,
+          autonomous: { ...mandate.autonomous, prohibitions: [{ ...never, target }] },
+        }),
+      ),
+    ).toMatchObject({ ok: true });
+    expect(patient.disclosureHold(out.id)).toMatchObject({ holds: false });
+  }
+});
+
+it.each([
+  "admitted",
+  "unavailable",
+  "prohibited",
+] as const)("checks a saved hosted locator after restart with its fact %s", async (state) => {
+  const at = "2026-11-13T09:00:00.000Z";
+  const address = `${lender}products/fixed`;
+  const register = { identity: "https://register.example/", key: await testKey("release-origin") };
+  const origin = new FictionalOriginDirectory(register, at);
+  await origin.publish(address, {
+    id: product,
+    issuer: lender,
+    claimType: "mortgage.product",
+    method: "published-by-lender",
+    issuedAt: at,
+    asOf: at,
+    terms: {
+      policy: {
+        id: `${product}#terms`,
+        permissions: [
+          { type: "permission", action: "distribute", target: product },
+          { type: "permission", action: "use", target: product },
+        ],
+      },
+    },
+  });
+  const evidence = {
+    role: "credential" as const,
+    format: "origin-hosted",
+    value: origin.locator(product),
+  };
+  const f = await fixture(
+    { autonomous: [useOperation, rule("distribute", product)] },
+    {
+      origin,
+      reply: () => ({ type: "deliver", output: {}, evidence: [evidence] }),
+    },
+  );
+  const { patient } = f;
+  const admitted = await patient.admitStatements(
+    [{ jws: evidence.value, format: evidence.format }],
+    {
+      task: "product",
+      purpose,
+    },
+  );
+  expect(
+    admitted,
+    JSON.stringify(
+      f.trace
+        .events()
+        .slice(-8)
+        .map(({ caption, reason }) => [caption, reason]),
+    ),
+  ).toMatchObject({ admitted: 1 });
+  const request = required((await clinicInvocation(f)).outbound[0]);
+  const out = required((await patient.receive(request.wire)).outbound[0]);
+  expect(out).toMatchObject({ kind: "deliver", message: { evidence: [evidence] } });
+  expect(patient["store"].load().outbox[out.id]?.intent).toBeUndefined();
+
+  const verifier = new OriginHostedVerifier(register.identity, origin.fetch);
+  const options = patient["options"];
+  patient.close();
+  const reopened = await AgentRuntime.create({
+    ...options,
+    gates: { ...options.gates, originHosted: verifier },
+  });
+  try {
+    expect(verifier.claim(evidence.value)).toBeUndefined();
+    expect(reopened["gateMemory"].facts.get(product)?.statement?.id).toBe(product);
+    if (state === "unavailable") reopened["gateMemory"].facts.delete(product);
+    if (state === "prohibited") {
+      const { mandate } = required(reopened["mandate"]);
+      expect(
+        await reopened.reloadMandate(
+          await signMandate(f.cast.get(alice.name).ownerKey, {
+            ...mandate,
+            version: mandate.version + 1,
+            autonomous: { ...mandate.autonomous, prohibitions: [{ ...never, target: product }] },
+          }),
+        ),
+      ).toMatchObject({ ok: true });
+    }
+    const requests = origin.requests.length;
+    expect(await sendSaved(reopened, out)).toMatchObject(
+      state === "prohibited"
+        ? { status: "refused", detail: "A carried item can no longer be shared: prohibited." }
+        : { status: "sent" },
+    );
+    expect(origin.requests).toHaveLength(requests);
+  } finally {
+    reopened.close();
+  }
+});
+
+it("keeps the gate phases in order when a carried item is refused after signing", async () => {
+  const changeAt = "2026-11-13T09:00:01.000Z";
+  const f = await fixture(
+    {
+      autonomous: [useOperation, passOnRecord],
+      prohibitions: [
+        {
+          ...never,
+          constraints: [{ leftOperand: "dateTime", operator: "gteq", rightOperand: changeAt }],
+        },
+      ],
+    },
+    { reply: () => ({ type: "deliver", output: {}, evidence: recordOnly(f) }) },
+  );
+  const request = required((await clinicInvocation(f)).outbound[0]);
+  const sign = authenticity.sign;
+  const signing = vi.spyOn(authenticity, "sign").mockImplementation(async (...args) => {
+    const signed = await sign(...args);
+    f.advance(changeAt);
+    return signed;
+  });
+  try {
+    const result = await f.patient.receive(request.wire);
+    expect(result.outbound.every(({ kind }) => kind === "refuse")).toBe(true);
+    expect(gateRows(f, "prohibited")).toContainEqual(expect.objectContaining({ outcome: "stop" }));
+    expect(f.problems()).toEqual([]);
+  } finally {
+    signing.mockRestore();
+  }
+});
+
+it("keeps the usage model opinion from the first release check", async () => {
+  const usageModel = new FixedUsageModel();
+  const f = await fixture(
+    { autonomous: [useOperation, passOnRecord] },
+    {
+      usageModel,
+      reply: () => ({ type: "deliver", output: {}, evidence: recordOnly(f) }),
+    },
+  );
+  const request = required((await clinicInvocation(f)).outbound[0]);
+  const out = required((await f.patient.receive(request.wire)).outbound[0]);
+  const opinions = f.trace.events().filter(({ fact }) => fact?.claimType === "usage-model.opinion");
+  expect(opinions.length).toBeGreaterThan(0);
+  const callsAtRelease = usageModel.calls.length;
+  expect(f.patient.disclosureHold(out.id).holds).toBe(true);
+  expect.soft(usageModel.calls).toHaveLength(callsAtRelease);
+  expect.soft(callsAtRelease).toBe(opinions.length);
+});
 
 it.each([
   ["prohibited", true, false],
