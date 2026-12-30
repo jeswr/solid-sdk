@@ -157,9 +157,9 @@ the gate to the screen is trusted to show it unchanged.
 
 Some limits remain when a device is lost to an adversary.
 
-- An approval covers one exact action, expires and works once (CORE-E-7). An approver's stolen key
-  gives the adversary the actions that approver could approve, one at a time, and no change to the
-  mandate.
+- An approval covers one exact action, or an acceptance and its delivery where the request showed
+  both, expires and works once for each (CORE-E-7). An approver's stolen key gives the adversary the
+  actions that approver could approve, one approval at a time, and no change to the mandate.
 - A receiver can ask for an approval at the level `attested`, where an identity provider vouches
   that this person approved this mandate by a stated method (AU-4, AU-5). A stolen key alone does
   not meet that. A device that shows the person something false while they pass the check does.
