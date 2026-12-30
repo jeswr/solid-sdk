@@ -15,7 +15,8 @@ import { sharedItemsFromInbox } from "@jeswr/suite-sdk/shared";
 import { sharedItemPage } from "../../lib/app-item";
 import { invitationRoomTarget as invitationRoom } from "../../lib/chat-invitation-room";
 import { chatPage } from "../../lib/chat-link";
-import { eventInvitationHref } from "../../lib/event-invitation";
+// AUTHORED-BY GPT-6.3 Astra
+import { coHostHref, eventInvitationHref } from "../../lib/event-invitation";
 import { watchLive } from "../../lib/live-watch";
 import { encodeRef } from "../../lib/refs";
 import { ANNOUNCED_QUERY } from "../../lib/shared/announced";
@@ -53,6 +54,8 @@ function invitationOf(
   storageUrl?: string,
 ): { title: string; href: string } | undefined {
   if (!object) return undefined;
+  const cohost = coHostHref(object);
+  if (cohost) return { title: "You were invited to co-host an event", href: cohost };
   const event = eventInvitationHref(object);
   if (event) return { title: "You were invited to an event", href: event };
   try {

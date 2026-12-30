@@ -17,6 +17,7 @@ import {
   entities,
   eventDates,
   eventDocumentUrl,
+  hostedTarget,
   type Invitation,
   lastDate,
   laterReply,
@@ -26,10 +27,12 @@ import {
   RSVP_RESPONSE,
   type RsvpData,
   repeatOf,
+  validHostingWebId,
 } from "@jeswr/solid-events";
 
 import type { CalendarEntry } from "@/apps/calendar/state/add-to-calendar";
 import { dateLocale } from "@/lib/dates";
+import { coHostHref, eventInvitationHref } from "@/lib/event-invitation";
 import { nameList, period } from "./format";
 import { repeatText } from "./repeat-text";
 import { replyKeys, savedReply, saveReply } from "./reply-session";
@@ -53,6 +56,7 @@ export function offeredEvent(object: string | undefined, storage: string): strin
   if (!object || object.length > MAX_ADDRESS) return undefined;
   try {
     const url = eventDocumentUrl(object);
+    if (url.includes("/hosted/events/") && !eventInvitationHref(object)) return undefined;
     if (!EVENT_PATH.test(new URL(url).pathname) || isWithinPodScope(storage, url)) return undefined;
     return url;
   } catch {
@@ -84,13 +88,22 @@ export interface Claim {
   received: Date | undefined;
   /** What it says has happened to the event since. */
   news?: News | undefined;
+  /** A co-host claim points at a briefing. This is its separate invitation. */
+  hosting?: string;
 }
 /** For `projectInbox`: the same sender offering an event again is one claim, another sender's is not. */
 export function claimOf(
   notification: InboxNotification,
   storage: string,
 ): { key: string; value: Claim } | null {
-  const url = offeredEvent(notification.object, storage);
+  const { object, actor } = notification;
+  const briefing = object && coHostHref(object) ? hostedTarget(object) : undefined;
+  if (
+    briefing &&
+    (!actor || !validHostingWebId(actor) || isWithinPodScope(storage, briefing.eventUrl))
+  )
+    return null;
+  const url = briefing ? object : offeredEvent(object, storage);
   if (!url) return null;
   const received = new Date(notification.published ?? "");
   const news = (Object.keys(NOTICES) as News[]).find(
@@ -101,6 +114,7 @@ export function claimOf(
     value: {
       url,
       sender: notification.actor,
+      ...(briefing && { hosting: briefing.eventUrl }),
       received: Number.isFinite(+received) ? received : undefined,
       ...(news && { news }),
     },
@@ -739,6 +753,8 @@ export interface InvitedRow {
   over: boolean;
   /** What a notice says has happened since the person last opened it. */
   news?: News | undefined;
+  /** A co-host claim points at a briefing. This is its separate invitation. */
+  hosting?: string;
 }
 /** A remembered event that repeats, as it is on one of its dates. */
 function onDay(known: KnownInvitation, day: string): KnownInvitation {

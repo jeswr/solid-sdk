@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { createInboxDiscovery, createInboxReader, projectInbox } from "@jeswr/pod-access/notify";
 import type { Invitation } from "@jeswr/solid-events";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -74,7 +75,7 @@ export function useInvited(session: PodSession, ready: boolean, now: Date) {
   const rows = useMemo(
     () =>
       invitedRows(
-        claims,
+        claims.filter((row) => !row.hosting),
         known,
         (url, day) => answerOn(readAnswers(session.webId, url), day)?.response,
         now,
@@ -83,6 +84,7 @@ export function useInvited(session: PodSession, ready: boolean, now: Date) {
   );
   return {
     rows,
+    offers: claims.filter((row) => row.hosting),
     status,
     refresh,
     opened: useCallback((event: Invitation) => setKnown(remember(session.webId, event)), [session]),

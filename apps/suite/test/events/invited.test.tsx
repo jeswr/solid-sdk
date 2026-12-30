@@ -386,3 +386,20 @@ it("puts an answered invitation first when a later notice says that it changed",
       undefined,
     ]);
 });
+
+it("keeps a co-host inbox offer out of guest rows and never reads the briefing on arrival", async () => {
+  const { createNotify, roomInvitation } = await import("@jeswr/pod-access/notify");
+  const { session } = pod();
+  const url = `${HOST}hosted/events/${"a".repeat(32)}/hosting/${"b".repeat(32)}/brief.ttl`;
+  const actor = `${HOST}profile/card#me`;
+  const notify = createNotify({ fetch: session.fetch, webId: actor, ownStorageRoots: [HOST] });
+  expect(
+    (await notify(ME, { ...roomInvitation(url), actor, summary: "Co-host an event" })).delivered,
+  ).toBe(true);
+  const fetch = vi.fn(session.fetch);
+  await mount(h(Probe, { session: { ...session, fetch } as PodSession, ready: true }));
+  await vi.waitFor(() => expect(invited.status).toBe("ready"));
+  expect(invited.rows.map((v) => v.url)).toEqual([event("a").url]);
+  expect(invited.offers).toEqual([expect.objectContaining({ url, sender: actor })]);
+  expect(fetch.mock.calls.every(([url]) => String(url).startsWith(STORAGE))).toBe(true);
+});
