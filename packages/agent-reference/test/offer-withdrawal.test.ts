@@ -1217,6 +1217,29 @@ it.each([
   f.b.close();
 });
 
+it("sends a receipt again however often its sends failed, and other messages up to the limit", async () => {
+  const f = await pair();
+  const change = await f.change();
+  const receipt = required((await f.a.receive(change.wire)).outbound[0]);
+  const send = vi.fn(async () => ({ outcome: "rejected" as const, detail: "no route" }));
+  for (let attempt = 0; attempt < 5; attempt++)
+    expect(await f.a.transmit(transmitRequest(receipt), { send })).toMatchObject({
+      status: "not-sent",
+    });
+  expect(send).toHaveBeenCalledTimes(5);
+  expect((await f.b.receive(receipt.wire)).disposition).toBe("accepted");
+  const step = required((await f.step(change.conversation)).outbound[0]);
+  send.mockClear();
+  for (let attempt = 0; attempt < 3; attempt++) await f.b.transmit(transmitRequest(step), { send });
+  expect(await f.b.transmit(transmitRequest(step), { send })).toMatchObject({
+    status: "refused",
+    reason: "attempt-limit",
+  });
+  expect(send).toHaveBeenCalledTimes(3);
+  f.a.close();
+  f.b.close();
+});
+
 it("lists a sealed step that a later change overtakes, and an expired one as ready to refuse", async () => {
   const f = await pair();
   const queued = required((await f.step(f.conversation)).outbound[0]);
@@ -4342,6 +4365,43 @@ it.each([
   expect((await f.b.recover()).outbound).toEqual([]);
 });
 
+it("makes a waiting answer once its recipient is no longer blocked, and only once", async () => {
+  const f = await fixture(quote, undefined, false, true);
+  const accept = await f.approveAccept();
+  const seal = vi.spyOn(f.a["outbound"], "seal").mockImplementationOnce(() => {
+    throw new Error("signing store down");
+  });
+  expect((await f.a.receive(accept.wire)).outbound).toEqual([]);
+  seal.mockRestore();
+  f.offerorList.push({ party: offeree.party, tasks: [], block: true });
+  expect((await f.a.releaseAnswers()).outbound).toEqual([]);
+  expect(f.a.waitingAnswers()).toEqual([accept.id]);
+  f.offerorList.pop();
+  expect((await f.a.releaseAnswers(() => false)).outbound).toEqual([]);
+  const { outbound } = await f.a.releaseAnswers();
+  expect(outbound.map(({ kind }) => kind)).toEqual(["receipt"]);
+  expect(f.a.waitingAnswers()).toEqual([]);
+  expect((await f.a.releaseAnswers()).outbound).toEqual([]);
+  expect((await f.b.receive(required(outbound[0]).wire)).disposition).toBe("accepted");
+  f.a.close();
+  f.b.close();
+});
+
+it("refuses an acceptance whose question expired, without new input", async () => {
+  const f = await fixture(quote, undefined, true, true);
+  const accept = await f.approveAccept();
+  Object.assign(f.a["options"].gates!, {
+    trust: { levels: ["own-list"], onUnknown: "ask-principal" },
+  });
+  expect((await f.a.receive(accept.wire)).disposition).toBe("pending-approval");
+  expect((await f.a.releaseAnswers()).outbound).toEqual([]);
+  f.advance(8 * 3600000);
+  expect((await f.a.releaseAnswers()).outbound.map(({ kind }) => kind)).toEqual(["refuse"]);
+  expect((await f.a.releaseAnswers()).outbound).toEqual([]);
+  f.a.close();
+  f.b.close();
+});
+
 it("resends a lost first acceptance after expiry until its final answer", async () => {
   const f = await fixture(quote, undefined, false, true);
   const accept = await f.approveAccept();
@@ -4857,6 +4917,31 @@ const planWithApproval =
       ],
     };
   };
+
+it("saves the end of an expired performance question, although no answer waits", async () => {
+  const f = await fixture(quote, undefined, false, true, false, {
+    askStep: true,
+    onAgreement: planWithApproval(),
+  });
+  const accept = await f.approveAccept();
+  const answered = await f.a.receive(accept.wire);
+  expect(answered.outbound.map(({ kind }) => kind)).toEqual(["receipt"]);
+  expect(f.a.pendingApprovals()).toHaveLength(1);
+  expect(f.a.waitingAnswers()).toEqual([]);
+  const save = vi.spyOn(f.a["store"], "save");
+  await f.a.releaseAnswers();
+  expect(save).not.toHaveBeenCalled();
+  f.advance(8 * 3600000);
+  await f.a.releaseAnswers();
+  expect(f.a.pendingApprovals()).toEqual([]);
+  // A host settles no other approval while the record is ahead of the saved state.
+  expect(save).toHaveBeenCalledOnce();
+  expect(save.mock.lastCall?.[0].ledgerAuditHead).toEqual(f.a["ledger"].head());
+  await f.a.releaseAnswers();
+  expect(save).toHaveBeenCalledOnce();
+  f.a.close();
+  f.b.close();
+});
 
 const holdRoutes = ["trust", "configuration", "named", "context"] as const;
 const endings = [

@@ -9911,6 +9911,7 @@ export class AgentRuntime {
       "holdsForAgreementUnder",
       "messageProgress",
       "owedCommitments",
+      "waitingAnswers",
     ] satisfies (keyof AgentRuntime)[]);
     // These entry points already report refusals as step results.
     const steps = new Set<PropertyKey>([
@@ -9932,6 +9933,7 @@ export class AgentRuntime {
       "reconcile",
       "recover",
       "releaseAgreementMessages",
+      "releaseAnswers",
     ] satisfies (keyof AgentRuntime)[]);
     const refuse = () => {
       throw new RejectError(
@@ -18630,6 +18632,52 @@ export class AgentRuntime {
     });
   }
 
+  /** Peers' acceptances that this side has decided on, and whose signed answer is not made yet. */
+  waitingAnswers(): Iri[] {
+    return Object.values(this.state.recordMessages).flatMap(({ settledAccept, answer }) =>
+      settledAccept && !answer ? [settledAccept] : [],
+    );
+  }
+
+  /**
+   * End the questions about acceptances that have expired, and make the answers of
+   * {@link waitingAnswers} that `ready` allows. An answer can wait because its recipient was
+   * blocked, or because sealing it failed. While the principal has stopped the agent, only the
+   * questions are ended. This does not repeat a failed handler.
+   */
+  releaseAnswers(ready: (acceptance: Iri) => boolean = () => true): Promise<StepResult> {
+    return this.exclusive(async () => {
+      const run: PlanRun = { outbound: [] };
+      if (this.hasCommitments02()) {
+        const open = () =>
+          [
+            this.ledger.head().seq,
+            this.waitingAnswers().length,
+            ...[this.state.pending, this.state.trustHolds, this.state.configurationHolds].map(
+              (held) => Object.keys(held ?? {}).length,
+            ),
+          ].join();
+        const before = open();
+        this.expireAcceptQuestions();
+        // Save an ended question also when no answer is tried: a host settles no approval while
+        // the record is ahead of the saved state.
+        if (open() !== before) this.persist();
+        for (const offer of Object.values(this.state.recordMessages)) {
+          if (this.stopped) break;
+          if (!offer.settledAccept || offer.answer || !ready(offer.settledAccept)) continue;
+          const answer = await this.releaseAnswer(offer);
+          run.outbound.push(...answer.outbound);
+          run.pending ??= answer.pending;
+          this.persist();
+        }
+      }
+      return this.result("local", {
+        outbound: run.outbound,
+        ...(run.pending && { pendingApproval: run.pending }),
+      });
+    });
+  }
+
   /** Where this outbound message stands. The answer survives a restart. */
   messageProgress(id: Iri): MessageProgress {
     const { domain, pending, transmissions, outbox } = this.state;
@@ -19237,14 +19285,7 @@ export class AgentRuntime {
     if (io.sendRefusal !== undefined)
       return { result: this.refuseTransmission(req, "wire-mismatch", io.sendRefusal) };
     const entry = provisional ?? this.state.outbox[req.messageId];
-    // The peer needs a commitment however often it was tried before.
-    const unlimited =
-      resend && entry && this.repeatedCommitment(this.outboundFromEntry(entry).message);
-    const refusal = await this.transmissionRefusal(
-      req,
-      unlimited ? Number.POSITIVE_INFINITY : io.maxAttempts,
-      entry,
-    );
+    const refusal = await this.transmissionRefusal(req, io.maxAttempts, entry);
     if (refusal) return { result: this.refuseTransmission(req, refusal[0], refusal[1]) };
     const checked = provisional ?? this.state.outbox[req.messageId];
     const approvalCurrent = checked && this.approvalAtSend(checked);
@@ -19705,7 +19746,8 @@ export class AgentRuntime {
       ];
     }
     const attempts = this.state.transmissions[req.messageId]?.attempts ?? 0;
-    if (attempts >= maxAttempts)
+    // The peer needs a commitment however often it was tried before.
+    if (attempts >= maxAttempts && !this.repeatedCommitment(message))
       return ["attempt-limit", `${attempts} provider attempts already made`];
     return undefined;
   }
