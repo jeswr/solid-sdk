@@ -283,6 +283,20 @@ function otherAccounts(proof: PolicyEvidence, owner: string, modes: string) {
   return others.sort();
 }
 
+type GuestList = GuestRights["guests"];
+function sameGuests(expected: GuestList, actual: GuestList) {
+  const left = new Map(actual.map(({ webId, role }) => [webId, role]));
+  requireAccess(expected.length === left.size);
+  for (const { webId, role } of expected)
+    requireAccess(left.get(webId) === role && left.delete(webId), "The guest list changed");
+}
+
+function sameAudience(expected: GuestRights, actual: GuestRights) {
+  sameFile(expected.invitation, actual.invitation);
+  sameFile(expected.replies, actual.replies);
+  sameGuests(expected.guests, actual.guests);
+}
+
 function outstanding(pending: readonly HostingWrite[], target: string, control: string) {
   const versions = new Set<string>();
   for (const write of pending) {
@@ -705,10 +719,132 @@ export function createHostingAccess(
     requireAccess(privateName(paths, url));
     return ownFile(await reserve(url, guard));
   }
+
+  async function guestView(view: Observation): Promise<GuestRights> {
+    await view.parents(eventUrl);
+    await view.privateResource(paths.hosting);
+    await view.privateResource(paths.log);
+    await view.privateResource(paths.invitees);
+    const invitation = await view.evidence(eventUrl);
+    const replies = await view.evidence(paths.replies);
+    const readers = otherAccounts(invitation, owner, "read");
+    const writers = new Set(otherAccounts(replies, owner, "append"));
+    const guests = readers.map((webId) => ({
+      webId,
+      role: writers.delete(webId) ? ("commenter" as const) : ("viewer" as const),
+    }));
+    requireAccess(!writers.size, "Unexpected reply access");
+    return { invitation: ownFile(invitation), replies: ownFile(replies), guests };
+  }
+  async function guestRights() {
+    return guestView(await inspect());
+  }
+
+  async function setGuestRights(
+    webId: string,
+    role: GuestRole | null,
+    expected: GuestRights,
+    guard: HostingGuard,
+    pending: readonly HostingWrite[] = [],
+  ) {
+    requireAccess(
+      account(webId) !== owner && (role === null || role === "viewer" || role === "commenter"),
+    );
+    const given: GuestRights = {
+      invitation: { ...expected.invitation },
+      replies: { ...expected.replies },
+      guests: expected.guests.map((guest) => ({ ...guest })),
+    };
+    const saved = pending.map((write) => ({ ...write }));
+    let view = await inspect();
+    let current = await guestView(view);
+    sameAudience(given, current);
+    const selection = new Map(current.guests.map((g) => [g.webId, g.role]));
+    const old = selection.get(webId);
+    const widening = role !== null && (!old || (old === "viewer" && role === "commenter"));
+    requireAccess(!widening || !saved.length, "Finish withdrawal before granting access");
+    const blocked = {
+      invitation: outstanding(saved, eventUrl, current.invitation.control),
+      replies: outstanding(saved, paths.replies, current.replies.control),
+    };
+
+    // Each transition changes at most one document. The role engine reads the
+    // same two policies as the raw proof, then compares its entire version token.
+    async function transition(which: "invitation" | "replies", next: GuestRole | null) {
+      const file = current[which];
+      const changed = (selection.get(webId) ?? null) !== next;
+      if (!changed && !blocked[which].has(file.policyEtag)) return;
+      const effect: HostingWrite = {
+        method: "PUT",
+        target: file.url,
+        url: file.control,
+        ifMatch: file.policyEtag,
+        ...(widening && next && { grant: next }),
+      };
+      if (changed) {
+        if (next === null) selection.delete(webId);
+        else selection.set(webId, next);
+        const options = {
+          ...roleOptions(view.model),
+          kind: "document" as const,
+          commentsContainer: paths.replies,
+        };
+        const before = await readGrants(eventUrl, { ...options, fetch: view.fetch });
+        const grants = [
+          named(owner, "manager"),
+          ...Array.from(selection, ([id, role]) => named(id, role)),
+        ];
+        const result = await setGrants([eventUrl], grants, {
+          ...options,
+          expected: before,
+          fetch: conditional(io, effect, guard),
+        });
+        if (result.failed.length) throw result.failed[0]?.error;
+      } else {
+        // An old conditional grant is still possible even though absent now.
+        // Replace only this policy, preserving the verified graph verbatim.
+        // A server retaining its ETag cannot confirm withdrawal.
+        const response = await view.fetch(file.control);
+        requireAccess(response.headers.get("etag") === file.policyEtag);
+        await changeFile(io, guard, effect, await turtleBody(response, 1_048_576));
+      }
+
+      view = await inspect();
+      const actual = await guestView(view);
+      sameGuests(
+        Array.from(selection, ([webId, role]) => ({ webId, role })),
+        actual.guests,
+      );
+      const other = which === "invitation" ? "replies" : "invitation";
+      sameFile(current[other], actual[other]);
+      requireAccess(
+        current.invitation.etag === actual.invitation.etag &&
+          file.policyEtag !== actual[which].policyEtag &&
+          !blocked[which].has(actual[which].policyEtag),
+        "Check guest access again",
+      );
+      current = actual;
+    }
+    if (widening) {
+      if (!old) await transition("invitation", "viewer");
+      if (role === "commenter") await transition("replies", "commenter");
+    } else {
+      // An in-flight Append must be invalidated before dropping Read.
+      await transition(
+        "replies",
+        old === "commenter" && role !== "commenter" ? "viewer" : (old ?? null),
+      );
+      await transition("invitation", role);
+    }
+    return current;
+  }
+
   async function checkPrivate(url: string) {
     requireAccess(inLayout(paths, url));
     const view = await inspect();
-    await view.parents(url);
+    // A guest can append directly to the collection, never to a stored answer.
+    if (replyName(paths, url)) await guestView(view);
+    else await view.parents(url);
     const proof = await view.privateResource(url);
     if (url.startsWith(paths.invitees) && url !== paths.invitees && view.model === "acp")
       ownFile(proof);
@@ -731,10 +867,8 @@ export function createHostingAccess(
     const assignment = paths.assignment(id);
     const view = await inspect();
     await view.parents(assignment.brief);
-    await view.privateResource(paths.log);
-    await view.privateResource(paths.invitees);
     requireAccess(
-      !otherAccounts(await view.evidence(eventUrl), owner, "read").includes(webId),
+      !(await guestView(view)).guests.some((guest) => guest.webId === webId),
       "An invited guest can't also be a co-host",
     );
     const brief = await view.evidence(assignment.brief);
@@ -956,8 +1090,8 @@ export function createHostingAccess(
     preparePrivate,
     checkPrivate,
     register: unavailable,
-    guestRights: unavailable,
-    setGuestRights: unavailable,
+    guestRights,
+    setGuestRights,
     prepareAssignment,
     grantAssignment,
     assignmentRights,
