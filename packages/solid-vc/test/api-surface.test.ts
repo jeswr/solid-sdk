@@ -116,7 +116,6 @@ const RUNTIME_SURFACE: ReadonlyArray<readonly [string, string]> = [
   ["readValidCredential", "function"],
   ["relatedResourcesFromNode", "function"],
   ["resolveBitstringStatus", "function"],
-  ["readWebIdKey", "function"],
   ["resolveWebIdKey", "function"],
   ["serialize", "function"],
   ["setStatusBit", "function"],
