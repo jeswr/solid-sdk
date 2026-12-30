@@ -850,6 +850,7 @@ describe("a mandate's limits on the terms of an offer", () => {
     const last = await signed(run, ben, digest, "urn:test:approval:ben");
     const ended = await runtime.submitOrganisationApproval(last);
     expect(ended).toMatchObject({
+      disposition: "rejected",
       reason: "limit-exceeded",
       peerReason: "not-authorised",
       detail: expect.stringContaining("rate"),
@@ -902,11 +903,12 @@ describe("a mandate's limits on the terms of an offer", () => {
   });
 
   it.each([
-    ["mandate", 60_000, "2026-11-13T09:00:30.000Z"],
-    ["message", 86_400_000, undefined],
-  ])("does not name a limit once the %s itself has expired", async (_name, wait, validUntil) => {
+    ["mandate", "not-authorised", 60_000, "2026-11-13T09:00:30.000Z"],
+    ["message", "expired", 86_400_000, undefined],
+  ])("does not name a limit once the %s itself has expired", async (_name, reason, wait, validUntil) => {
     const run = await offer(TERMS, { paper: true });
     const { runtime } = run.sam;
+    expect(run.pending()).toHaveLength(1);
     const digest = run.pending()[0]?.actionDigest as string;
     const narrow = await run.tighter(undefined, undefined, { validUntil });
     expect(await runtime.reloadMandate(narrow)).toMatchObject({ ok: true });
@@ -915,7 +917,7 @@ describe("a mandate's limits on the terms of an offer", () => {
       await run.cast.approval(SAM.name, digest, run.conversation),
     );
     expect(released.outbound).toEqual([]);
-    expect(released.reason).not.toBe("limit-exceeded");
+    expect(released.reason).toBe(reason);
     expect(run.limitStops()).toEqual([]);
   });
 

@@ -280,8 +280,8 @@ limits are checked again when a waiting or queued `accept` is released. A queued
 limit stays in `undeliveredOutbound()`, where hand-off is tracked: each attempt to `transmit` it is
 refused and recorded. Under commitments 0.2, `recover()` leaves it out of what it returns and
 records the stop each time, unless an earlier check, such as a missing status answer, already holds
-it back. It skips an `accept` that the peer has already acknowledged, and a stop that it records
-sends the peer nothing. Under 0.1, `recover()` never returns a queued `accept`, so only the attempt
+it back. It records a stop only for an `accept` that it would otherwise send again, so not for one
+that the peer has already acknowledged, and it sends the peer nothing about the stop. Under 0.1, `recover()` never returns a queued `accept`, so only the attempt
 to send it records the stop. If a later mandate allows the terms and the offer is still valid, the
 `accept` can leave. If the mandate that was in force is not loaded, no queued `accept` leaves.
 
@@ -296,6 +296,15 @@ beside the owner's own `reason`, and a host must give a peer no other. There is 
 commitments 0.2, or for an offer that can be compensated, a successful `accept` carries the signed
 mandate as evidence of authority, so that peer can read the limits in it. Don't set a limit there
 that the peer may not learn.
+
+Known limits, in which no `accept` over a limit leaves:
+
+- If the step also needs the owner's yes for another reason, the last named answer makes the engine
+  ask the owner, although the limit already rules the step out.
+- The owner's yes closes a question that still waits for named answers. A wider mandate can't use
+  that question later.
+- With a mandate credential, a withdrawal that only the credential's status shows is reported later,
+  or as `limit-exceeded`.
 
 If the exact `accept` was already sealed and held for approval, for instance of the papers it
 carries, a stop sends nothing: the peer gets no notice, and its offer lapses at its own deadline.

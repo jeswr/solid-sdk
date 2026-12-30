@@ -18023,7 +18023,10 @@ export class AgentRuntime {
           for (const approval of this.state.organisationApprovals[a.actionDigest] ?? [])
             this.state.usedApprovals[approval.id] = true;
         this.persist();
-        return result;
+        // The answers were in order, but the step that they were for did not go ahead.
+        return overTerm && result.reason === overTerm.reason
+          ? { ...result, disposition: "rejected" }
+          : result;
       } finally {
         this.resuming = false;
       }
