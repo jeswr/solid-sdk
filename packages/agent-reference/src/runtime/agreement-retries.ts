@@ -20,6 +20,7 @@ type Runtime = Pick<
   | "releaseAgreementMessages"
   | "owedCommitments"
   | "waitingAnswers"
+  | "conversation"
   | "releaseAnswers"
   | "recover"
 >;
@@ -154,13 +155,22 @@ export class AgreementRetries {
     );
   }
 
-  /** The conversations with a receipt that the peer may not have yet. */
+  /**
+   * The conversations whose agreement in effect has a receipt that the peer may not have yet, and
+   * that can still go. An earlier agreement's receipt holds no work of the present one back.
+   */
   private owedReceipts(which: (id: string) => boolean = () => true): ReadonlySet<string> {
+    const { runtime } = this;
     return new Set(
-      this.runtime
+      runtime
         .owedCommitments()
-        .flatMap(({ id, kind, conversation }) =>
-          kind === "receipt" && which(id) ? [conversation] : [],
+        .flatMap(({ id, message }) =>
+          message.kind === "receipt" &&
+          message.body.activity === runtime.conversation(message.conversation)?.agreement &&
+          this.now().getTime() < Date.parse(message.expiresAt) &&
+          which(id)
+            ? [message.conversation]
+            : [],
         ),
     );
   }
