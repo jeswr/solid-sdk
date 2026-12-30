@@ -745,7 +745,7 @@ export interface GateContext {
   };
   /** Host-installed independent record store. Only the evidence gate decides release. */
   readonly recordMirror?: {
-    readonly flush: () => Promise<boolean>;
+    readonly flush: (check?: () => void) => Promise<boolean>;
     /** Bring the store back, or wait for it. One more write is then tried. */
     readonly recover?: () => Promise<void>;
     /** How long an action may wait for that (CORE-OUT-9a). Without a bound there is no wait. */
