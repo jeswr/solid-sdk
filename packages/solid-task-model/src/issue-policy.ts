@@ -1,5 +1,5 @@
 // AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
-import { sanitizeText } from "@jeswr/model-runtime";
+import { readLiteral, sanitizeText, tryRead } from "@jeswr/model-runtime";
 import type { Literal } from "@rdfjs/types";
 import { NamedNodeAs, NamedNodeFrom, SetFrom, TermAs, TermFrom, TermWrapper } from "@rdfjs/wrapper";
 import { isHttpIri } from "./iri.js";
@@ -63,6 +63,22 @@ export function issueDueDay(doc: TermWrapper): string | undefined {
   return Number.isFinite(midnight.getTime()) && midnight.toISOString().startsWith(day)
     ? day
     : undefined;
+}
+
+/** Read a timestamp written as simple text with the same calendar checks as the model. */
+export function issueDueDate(doc: TermWrapper): Date | undefined {
+  const day = issueDueDay(doc);
+  if (day) return new Date(`${day}T00:00:00Z`);
+  const [term, extra] = storedObjects(doc, scalarDates.dueDate);
+  if (
+    extra ||
+    term?.termType !== "Literal" ||
+    ![xsd("string"), xsd("dateTimeStamp")].includes(term.datatype.value)
+  )
+    return undefined;
+  const value = doc.factory.literal(term.value, doc.factory.namedNode(xsd("dateTime")));
+  const read = tryRead(() => readLiteral(value));
+  return read instanceof Date ? read : undefined;
 }
 
 export function dependentParent(doc: TermWrapper): string | undefined {

@@ -2,6 +2,8 @@
 import { NamedNodeAs, NamedNodeFrom, SetFrom, TermAs, TermFrom, TermWrapper } from "@rdfjs/wrapper";
 import { isHttpIri } from "./iri.js";
 import { issueText } from "./issue-policy.js";
+import { normalizePriority } from "./task-policy.js";
+import type { TaskPriority } from "./task-types.js";
 import type { Tracker, WorkflowDef, WorkflowStatus } from "./tracker.js";
 import { rdf, rdfs, WF_ALLOWED_TRANS, WF_CLOSED, WF_OPEN, wf } from "./vocab.js";
 
@@ -37,6 +39,29 @@ export function choices(doc: TermWrapper, klass: string): string[] {
     .flatMap(members)
     .filter((term) => term.termType === "NamedNode" && isHttpIri(term.value))
     .map((term) => term.value);
+}
+
+/** Only a declared priority category can give a type a priority meaning. */
+export function priorityChoices(doc: Tracker): Map<string, TaskPriority> {
+  const levels = new Map<string, TaskPriority>();
+  for (const category of doc.categories) {
+    if (
+      !/[/#]priority$/i.test(category) &&
+      issueText(at(doc, category), rdfs("label"))?.toLowerCase() !== "priority"
+    )
+      continue;
+    for (const choice of choices(doc, category)) {
+      const priority = normalizePriority(
+        issueText(at(doc, choice), rdfs("label")) ??
+          choice
+            .split(/[/#]/)
+            .pop()
+            ?.replace(/^priority-/i, ""),
+      );
+      if (priority) levels.set(choice, priority);
+    }
+  }
+  return levels;
 }
 
 /** New tracker only. issuePane.js:157-197 checks both the list and the direct subclass edges. */

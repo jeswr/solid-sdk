@@ -5,17 +5,26 @@
 import { isSafeAbsoluteIri, tryRead } from "@jeswr/model-runtime";
 import { serialize } from "@jeswr/rdf-serialize";
 import type { DatasetCore } from "@rdfjs/types";
-import type { TermWrapper } from "@rdfjs/wrapper";
-import { DataFactory, type Store } from "n3";
+import {
+  LiteralFrom,
+  OptionalAs,
+  SetFrom,
+  TermAs,
+  TermFrom,
+  type TermWrapper,
+} from "@rdfjs/wrapper";
+import { DataFactory, Store } from "n3";
 import { entities, type TaskWrapper } from "./generated/model.js";
 import { httpIriOrUndefined, isHttpIri } from "./iri.js";
 import {
   dependentParent,
   dependents,
   editIssueText,
+  issueDueDate,
   issueDueDay,
   issueText,
 } from "./issue-policy.js";
+import { priorityChoices } from "./issue-workflow.js";
 import {
   hasStoredValue,
   httpObjects,
@@ -29,7 +38,7 @@ import {
 } from "./task-policy.js";
 import type { TaskData, TaskPriority, TaskState } from "./task-types.js";
 import type { Tracker, WorkflowDef } from "./tracker.js";
-import { dc, dct, PREFIXES, rdf, WF_CLOSED, WF_OPEN, wf } from "./vocab.js";
+import { dc, dct, PREFIXES, rdf, WF_CLOSED, WF_OPEN, wf, xsd } from "./vocab.js";
 
 export { isHttpIri } from "./iri.js";
 export { isAssignedTo, PRIORITIES, sortTasks } from "./task-policy.js";
@@ -58,11 +67,19 @@ const descriptions = [wf("description"), dct("description")];
 /** Generated typed accessors plus the public lifecycle and dual-description policies. */
 export class Task extends RestoredTask {
   private workflow?: WorkflowDef;
+  private config?: Tracker;
+  private levels?: Map<string, TaskPriority>;
+
+  get issueTracker(): Tracker | undefined {
+    return this.config;
+  }
 
   /** Use the linked tracker's state classes without copying its graph into the issue. */
   useTracker(tracker: Tracker): this {
     if (this.project !== tracker.id) throw new TypeError("This task belongs to another tracker.");
+    this.config = tracker;
     this.workflow = tracker.workflow;
+    this.levels = priorityChoices(tracker);
     return this;
   }
 
@@ -97,6 +114,35 @@ export class Task extends RestoredTask {
     return [...ids];
   }
 
+  /** Fresh statements for one issue. Merge them into the state document under its own ETag. */
+  static buildIssue(id: string, tracker: Tracker, data: TaskData): Store {
+    const url = tracker.stateDocument;
+    if (!url || !id.startsWith(`${url}#`) || !new URL(id).hash || !tracker.isTracker)
+      throw new TypeError("Invalid issue address.");
+    const dataset = new Store();
+    const issue = new Task(id, dataset, DataFactory);
+    // Reuse the generated guards, changing only the subject, title predicate and state class.
+    const built = buildTask(url, {
+      ...data,
+      project: tracker.id,
+      created: data.created ?? new Date(),
+    });
+    for (const { predicate, object } of built) {
+      if (predicate.value === rdf("type")) continue;
+      const property = predicate.value === dct("title") ? dc("title") : predicate.value;
+      SetFrom.subjectPredicate(issue, property, TermAs.term, TermFrom.itself).add(object);
+    }
+    if (!issue.title?.trim() || !issue.created)
+      throw new TypeError("A title and date are required.");
+    issue.types.add(tracker.initialState ?? WF_OPEN);
+    issue.useTracker(tracker);
+    if (issue.state !== data.state) issue.state = data.state;
+    const parent = issue.parent;
+    if (parent) issue.parent = parent;
+    if (data.priority) issue.priority = data.priority;
+    return dataset;
+  }
+
   get isIssue(): boolean {
     return (
       httpObjects(this, scalarIris.project).length > 0 &&
@@ -127,9 +173,25 @@ export class Task extends RestoredTask {
   get dueDay(): string | undefined {
     return this.isIssue ? issueDueDay(this) : undefined;
   }
+  set dueDay(value: string | undefined) {
+    if (value !== undefined) {
+      const day = new Date(`${value}T00:00:00Z`);
+      if (
+        !/^\d{4}-\d\d-\d\d$/.test(value) ||
+        !Number.isFinite(day.getTime()) ||
+        !day.toISOString().startsWith(value)
+      )
+        throw new TypeError("Invalid due date.");
+    }
+    OptionalAs.object(
+      this,
+      scalarDates.dueDate,
+      value === undefined ? undefined : ([xsd("date"), value] as [string, string]),
+      LiteralFrom.datatypeTuple,
+    );
+  }
   override get dueDate(): Date | undefined {
-    const day = this.dueDay;
-    return day ? new Date(`${day}T00:00:00Z`) : super.dueDate;
+    return super.dueDate ?? (this.isIssue ? issueDueDate(this) : undefined);
   }
   override set dueDate(value: Date | undefined) {
     super.dueDate = value;
@@ -162,10 +224,16 @@ export class Task extends RestoredTask {
   }
 
   override get priority(): TaskPriority | undefined {
+    if (this.levels) for (const [iri, level] of this.levels) if (this.types.has(iri)) return level;
     return normalizePriority(super.priority);
   }
   override set priority(value: TaskPriority | undefined) {
     super.priority = value;
+    if (this.levels)
+      for (const [iri, level] of this.levels) {
+        if (level === value) this.types.add(iri);
+        else this.types.delete(iri);
+      }
   }
 
   // SHACL cannot express type-set exclusivity or the close/reopen timestamp side effect.
@@ -243,12 +311,17 @@ export function taskSubject(resourceUrl: string): string {
 }
 
 /** Pass an issue's full IRI for a shared state document. A bare URL still selects #it. */
-export function parseTask(resourceUrl: string, dataset: DatasetCore): TaskData | undefined {
+export function parseTask(
+  resourceUrl: string,
+  dataset: DatasetCore,
+  tracker?: Tracker,
+): TaskData | undefined {
   const explicit = resourceUrl.includes("#");
   const doc = tryRead(
     () => new Task(explicit ? resourceUrl : taskSubject(resourceUrl), dataset, DataFactory),
   );
   if (!doc) return undefined;
+  if (tracker && !tryRead(() => doc.useTracker(tracker))) return undefined;
   const issue = doc.isIssue;
   const core = explicit ? undefined : tryRead(() => task.parse(resourceUrl, dataset));
   const title = issue ? tryRead(() => doc.title) : core?.title;
@@ -265,8 +338,8 @@ export function parseTask(resourceUrl: string, dataset: DatasetCore): TaskData |
       (issue ? httpObjects(doc, dc("creator"))[0] : undefined),
     assignee: httpObjects(doc, scalarIris.assignee)[0],
     project: httpObjects(doc, scalarIris.project)[0],
-    dueDate: fieldsView.dueDate ?? (doc.dueDay ? doc.dueDate : undefined),
-    priority: normalizePriority(fieldsView.priority),
+    dueDate: fieldsView.dueDate ?? (issue ? issueDueDate(doc) : undefined),
+    priority: tracker ? doc.priority : normalizePriority(fieldsView.priority),
     rank: Number.isFinite(fieldsView.rank) ? fieldsView.rank : undefined,
     parent:
       httpObjects(doc, scalarIris.parent)[0] ??

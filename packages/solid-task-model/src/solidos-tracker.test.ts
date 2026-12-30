@@ -2,7 +2,7 @@
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { DataFactory, Store } from "n3";
 import { expect, it } from "vitest";
-import { storeToTurtle, Task } from "./task.js";
+import { parseTask, storeToTurtle, Task } from "./task.js";
 import { buildTracker, canTransition, parseTracker, Tracker, trackerSubject } from "./tracker.js";
 import { dc, dct, rdfs, WF_CLOSED, WF_OPEN, wf } from "./vocab.js";
 
@@ -209,4 +209,72 @@ it("reads both group membership terms without altering the tracker", async () =>
   expect(tracker.groupMembers.sort()).toEqual(
     ["../bob#me", "../profile/card#me"].map((x) => new URL(x, url).href),
   );
+});
+
+it("builds a new issue with exactly the pane's core fields and one custom state", async () => {
+  const tracker = await read(custom);
+  const id = `${state}#Iss42`;
+  const creator = new URL("../profile/card#me", url).href;
+  const created = new Date("2026-12-30T23:38:46Z");
+  const parent = `${state}#Iss41`;
+  const issue = Task.buildIssue(id, tracker, {
+    title: "Find parcel code",
+    state: "open",
+    created,
+    creator,
+    parent,
+    priority: "high",
+    description: "Bring a bag",
+    assignee: creator,
+    relatesTo: [parent],
+  });
+  const expected =
+    await read(`<state.ttl#Iss42> dc:title "Find parcel code"; dct:creator <../profile/card#me>;
+    dct:created "2026-12-30T23:38:46.000Z"^^xsd:dateTime; wf:tracker <#this>; a <#Queued>, <#High>;
+    wf:description "Bring a bag"; wf:assignee <../profile/card#me>; dct:relation <state.ttl#Iss41>.
+    <state.ttl#Iss41> wf:dependent <state.ttl#Iss42>.`);
+  for (const q of expected.dataset) expect(issue.has(q), q.predicate.value).toBe(true);
+  expect(issue.match(null, DataFactory.namedNode(dct("title"))).size).toBe(0);
+  const task = new Task(id, issue, DataFactory).useTracker(tracker);
+  expect([...task.types].sort()).toEqual([`${url}#High`, `${url}#Queued`]);
+  task.priority = "low";
+  expect(task.types.has(`${url}#High`)).toBe(false);
+  expect(task.types.has(`${url}#Low`)).toBe(true);
+  task.dueDay = "2027-01-05";
+  expect(task.dueDay).toBe("2027-01-05");
+  expect(task.dueDate).toEqual(new Date("2027-01-05T00:00:00Z"));
+  expect(() => {
+    task.dueDay = "2026-02-31";
+  }).toThrow();
+  expect(task.dueDay).toBe("2027-01-05");
+  task.status = "Active";
+  task.state = "closed";
+  expect(parseTask(id, issue, tracker)).toMatchObject({
+    title: "Find parcel code",
+    state: "closed",
+    created,
+    creator,
+    parent,
+    priority: "low",
+  });
+  expect(() =>
+    Task.buildIssue(`${url}#Iss99`, tracker, { title: "Wrong", state: "open" }),
+  ).toThrow();
+  expect(() => Task.buildIssue(id, tracker, { title: "", state: "open" })).toThrow();
+});
+
+it("reads category priority and the original date even if an explicit time has no datatype", async () => {
+  const tracker = await read(custom);
+  const dataset = (
+    await read(`<state.ttl#Iss42> a <#High>, <#Done>; dc:title "Test"; wf:tracker <#this>;
+    wf:dateDue "2026-12-30T18:30:00+01:00".`)
+  ).dataset;
+  const parsed = parseTask(`${state}#Iss42`, dataset, tracker);
+  expect(parsed).toMatchObject({
+    priority: "high",
+    state: "closed",
+    dueDate: new Date("2026-12-30T17:30:00Z"),
+  });
+  const other = new Tracker(`${url}#other`, tracker.dataset, DataFactory);
+  expect(parseTask(`${state}#Iss42`, dataset, other)).toBeUndefined();
 });
