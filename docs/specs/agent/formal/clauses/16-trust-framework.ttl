@@ -24,7 +24,7 @@ c:TF-1 a ans:Clause;
     dcterms:references c:DER-15, c:DER-18;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy awp:SourceAuthorityAssessmentShape;
-    ans:proseOnlyBecause "The shape covers one assessment: a source, a kind of claim, the subject if there is one, and the result. The full set of questions a framework answers is fixed by its profile and is not a published scheme.".
+    ans:proseOnlyBecause "The shape covers one assessment: a source, a kind of claim, the subject if there is one, and the result. The full set of questions a framework answers is fixed by its profile and is not a published scheme. Which issuer each input of a derivation is assessed for is prose.".
 
 c:TF-2 a ans:Clause;
     ans:clauseId "TF-2";
@@ -64,8 +64,8 @@ c:TF-5 a ans:Clause;
     ans:text "Answers. What a register's answer contains: the party, its key or keys, what it\n  is accepted for, its status, when the answer was made and when it expires. Answers are\n  signed and are verified like any other message (CORE-K-2). An answer MUST state the status\n  in terms the profile defines, and one status of the profile means accepted. An agent MUST\n  NOT read an answer without a status, or with a status the profile does not define, as\n  accepted: it does not establish the party, and the check gives `fail` with\n  `source-not-authoritative`.";
     dcterms:references c:CORE-K-2, reason:source-not-authoritative;
     ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy rule:answer-without-accepted-status, awp:RegisterEntryShape;
-    ans:proseOnlyBecause "The rule gives the verdict. The shape is for an entry in a register's own store: the party, what it is accepted for, its status and an optional end. The signature on an answer, when it was made, how long it is valid and what each status means in the profile are not in it.".
+    ans:formalisedBy rule:answer-not-authorized, rule:answer-without-accepted-status, awp:RegisterEntryShape;
+    ans:proseOnlyBecause "The rules give the verdicts. The shape is for an entry in a register's own store: the party, what it is accepted for, its status and an optional end. The keys that an answer names, its signature, when it was made and how long it is valid are not in it.".
 
 c:TF-6 a ans:Clause;
     ans:clauseId "TF-6";
@@ -85,8 +85,8 @@ c:TF-7 a ans:Clause;
     ans:text "Order and conflict. The order in which sources are consulted, and what happens\n  when they disagree or one cannot be reached. An unreachable register gives\n  `indeterminate` (`lookup-failed`), never acceptance.";
     dcterms:references reason:lookup-failed;
     ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy rule:register-unreachable;
-    ans:proseOnlyBecause "The rule covers a register that cannot be reached. The order of the sources, and what a disagreement gives, are left to the profile.".
+    ans:formalisedBy rule:register-chain-cap, rule:register-unreachable;
+    ans:proseOnlyBecause "The rules cover a register that cannot be reached and a lookup over the cap of register-chain 0.2. The order of the sources, and what a disagreement gives, are left to the profile.".
 
 c:TF-8 a ans:Clause;
     ans:clauseId "TF-8";

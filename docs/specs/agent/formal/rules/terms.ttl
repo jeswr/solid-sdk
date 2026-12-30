@@ -4,6 +4,8 @@
 @prefix ans: <https://answerableagents.org/ns#>.
 @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+@prefix skos: <http://www.w3.org/2004/02/skos/core#>.
+@prefix prof: <http://www.w3.org/ns/dx/prof/>.
 @prefix owl: <http://www.w3.org/2002/07/owl#>.
 @prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#>.
 
@@ -12,3 +14,13 @@ ans:Applicability a owl:Class; vs:term_status "unstable"; rdfs:label "Applicabil
 ans:appliesUnder a rdf:Property; vs:term_status "unstable"; rdfs:label "Applies under";
     rdfs:comment "Where this rule holds. Every rule in formal/rules/ has exactly one. Outside it the rule says nothing: a table, a figure or a proof that uses the rule has to show it.";
     rdfs:range ans:Applicability.
+ans:orderedCases skos:scopeNote "A case that states no ans:atCheck takes the one of the rule that orders it.".
+ans:coversVersion a rdf:Property; vs:term_status "unstable"; rdfs:label "Covers version";
+    rdfs:comment "A published version for which the rules of this applicability hold. They hold for a run whose configuration is this one or selects this profile version. A run that no covered and no excluded version decides is unknown: the comment has to be read, and a tool must report unknown and never treat it as yes.";
+    rdfs:domain ans:Applicability; rdfs:range prof:Profile.
+ans:excludesVersion a rdf:Property; vs:term_status "unstable"; rdfs:label "Excludes version";
+    rdfs:comment "A published version for which the rules of this applicability do not hold. They say nothing about a run whose configuration is this one or selects this profile version.";
+    rdfs:domain ans:Applicability; rdfs:range prof:Profile.
+ans:givesWayTo a rdf:Property; vs:term_status "unstable"; rdfs:label "Gives way to";
+    rdfs:comment "This rule is used only where none of the named rules holds for the case. A named rule whose applicability does not hold for the run does not count. Where it is unknown whether a named rule holds, it is unknown whether this one is used. No rule gives way to itself, directly or through others.";
+    rdfs:domain ans:CheckRule; rdfs:range ans:CheckRule.

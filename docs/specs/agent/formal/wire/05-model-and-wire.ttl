@@ -12,7 +12,7 @@
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
 
 table:limits a ans:SpecTable; rdfs:label "Limits where a configuration states none (MW-13a)"; ans:appliesUnder under:wire-limits;
-    rdfs:comment "A configuration that states a limit replaces the entry. A receiver may set a lower limit on messages from one key without that. Limits for the messages of a joint computation are an open question.";
+    rdfs:comment "A configuration that states a limit replaces the entry. A receiver may set a lower limit on messages from one key without that, and should not lower another. Limits for the messages of a joint computation are an open question.";
     ans:rows ( limit:octets limit:depth limit:values limit:string-length limit:array-length limit:evidence-items
         limit:unnamed-nodes limit:lifetime limit:clock-allowance limit:messages-per-key ).
 limit:octets a ans:Limit; ans:atMost 65536; ans:refusedWith ( r:bounds-exceeded );
@@ -36,8 +36,8 @@ limit:clock-allowance a ans:Limit; ans:atMost "PT5M"^^xsd:duration; ans:refusedW
 limit:messages-per-key a ans:Limit; ans:atMost 64; ans:refusedWith ( r:bounds-exceeded );
     ans:limitsWhat "Messages from one key in any 60 seconds (CORE-E-12)".
 
-table:signature-types a ans:SpecTable; rdfs:label "Signature types (MW-25)"; ans:appliesUnder under:jws-0.2;
-    rdfs:comment "A profile that adds a signed statement of its own names its typ.";
+table:signature-types a ans:SpecTable; rdfs:label "Signature types under version 0.2 of jws (MW-25)"; ans:appliesUnder under:jws-0.2;
+    rdfs:comment "A profile that adds a signed statement of its own names its typ. A statement in a format defined elsewhere keeps the header of that format.";
     ans:rows ( typ:message typ:statement typ:mandate typ:approval typ:representation typ:principal-instruction ).
 typ:message a ans:SignatureType; rdfs:label "A message"; skos:notation "awp-jsonld+jws".
 typ:statement a ans:SignatureType; rdfs:label "A statement by a third party"; skos:notation "awp-statement+jws".

@@ -18,6 +18,8 @@ ans:limitsWhat a rdf:Property; vs:term_status "unstable"; rdfs:label "Limits wha
 ans:atMost a rdf:Property; vs:term_status "unstable"; rdfs:label "At most";
     rdfs:comment "The highest value allowed: a whole number, or a duration."; rdfs:domain ans:Limit.
 ans:SignatureType a owl:Class; vs:term_status "unstable"; rdfs:label "Signature type";
-    rdfs:comment "What a signature was made for, as the typ of its header says. Its skos:notation is the value of typ.".
+    rdfs:comment "What a signature was made for, as the typ of its header says under version 0.2 of jws. Its skos:notation is the value of typ.".
 ans:refusedWith a rdf:Property; vs:term_status "unstable"; rdfs:label "Refused with";
     rdfs:comment "The reason codes of a refusal for this limit, as a list in the order the table prints them. The order has no other meaning."; rdfs:domain ans:Limit.
+ans:limitedBy a rdf:Property; vs:term_status "unstable"; rdfs:label "Limited by";
+    rdfs:comment "The limit that this rule applies. The value is that of the configuration, or that of the limit where the configuration states none."; rdfs:range ans:Limit.

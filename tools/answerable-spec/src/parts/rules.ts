@@ -2,6 +2,7 @@
 import { parseRdfSync } from "@jeswr/fetch-rdf";
 import type { Part } from "../model.ts";
 import { ANS, FORMAL, RDF } from "../names.ts";
+import { circles, disputedVersions } from "../rules/order.ts";
 import { compareReasons } from "../rules/reasons.ts";
 
 /** The check rules in formal/rules/ against the clauses that state them. */
@@ -26,6 +27,8 @@ const part: Part = {
           where,
           what: "does not say once, with ans:appliesUnder, which versions it holds for",
         })),
+        ...circles(context.data),
+        ...disputedVersions(context.data),
       ],
       notes: [
         `${rules.length} rules; ${printed - open.length} of ${printed} reason codes in the clauses they carry are in a rule`,
