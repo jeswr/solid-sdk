@@ -219,12 +219,20 @@ def steady : Web where
   controls _ n := n
 def emailWorld : Env Action := { world with gives := resolved steady }
 
+theorem steady_serves_own_keys : OwnKeysServed steady oldAnswer := by
+  intro t n k hk t' q s m
+  have : oldAnswer.all (fun e => match e.ev with | .sign q k _ => decide (q = k) | _ => true) = true := by
+    decide
+  have own : q = k := by simpa using List.all_eq_true.1 this _ m
+  simp only [steady, List.mem_singleton] at hk
+  simp [steady, own, hk]
+
 /-- The second half of G-7 fails as under the baseline, for the same reason. -/
 theorem entryEmail_withdrawal_refuted :
-    emailWorld.gives = resolved steady ∧ NamesHeld steady
+    emailWorld.gives = resolved steady ∧ OwnKeysServed steady oldAnswer ∧ NamesHeld steady
       ∧ follows emailWorld (rulesOf entryEmail_0_1) oldAnswer = true ∧ AllBut [] emailWorld oldAnswer
       ∧ ¬ G7Withdrawn emailWorld oldAnswer :=
-  ⟨rfl, fun _ _ => rfl, by decide,
+  ⟨rfl, steady_serves_own_keys, fun _ _ => rfl, by decide,
     allBut_of_check (fun _ _ => rfl) (fun _ _ _ h => h) (by decide) (by decide),
     old_answer_breaks _ rfl rfl⟩
 
