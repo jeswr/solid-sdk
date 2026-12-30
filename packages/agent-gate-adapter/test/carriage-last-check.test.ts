@@ -66,7 +66,7 @@ it.each([
         },
     exchange,
   );
-  await expect(carry(rt, out, async () => {})).rejects.toThrow(TransmissionLastCheckError);
+  await expect(carry(rt, out)).rejects.toThrow(TransmissionLastCheckError);
   expect(lastCheck).toHaveBeenCalledOnce();
   expect(exchange).toHaveBeenCalledTimes(kind === "mcp" ? 2 : 0);
 });
@@ -92,7 +92,7 @@ it("fences the default HTTP exchange after DNS and before transport dispatch", a
     },
   } as unknown as AgentRuntime;
   const carry = peerCarriage({ kind: "a2a", actor: out.toActor as string, endpoint });
-  await expect(carry(rt, out, async () => {})).rejects.toThrow(TransmissionLastCheckError);
+  await expect(carry(rt, out)).rejects.toThrow(TransmissionLastCheckError);
   expect(lastCheck).toHaveBeenCalledOnce();
   expect(transport.fetch).not.toHaveBeenCalled();
 });

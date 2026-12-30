@@ -53,23 +53,17 @@ export interface Delivery {
   readonly binding: string;
 }
 /**
- * Take in one reply, with its admission receipt. It fails when the reply could not be saved here,
- * or when the send that it belongs to is over. The peer then has to keep it.
- */
-export type Take = (delivery: Delivery) => Promise<void>;
-/**
- * Carry one message and return the replies, `waiting` when its agreement is not in effect,
- * `duplicate` when it was sent before and did not go out again, so that this shows no reply, or
- * `uncertain` when a reply is missing or the peer answered this one message with an error in place
- * of a result. A carriage whose peer has to know that its reply arrived gives it to `take` first,
- * and does not return it. One that does not use `transmit` has handed the message over when it
- * returns.
+ * Carry one message and return the replies. A carriage that does not use `transmit` says with a
+ * list, also an empty one, that the peer took the message, so it does not go again. It can also
+ * return `waiting` when the agreement of the message is not in effect, `duplicate` when it was
+ * sent before and did not go out again, so that this shows no reply, `not-sent` when it surely
+ * did not go and has to be tried again, or `uncertain` when it may have arrived, or when the peer
+ * answered this one message with an error in place of a result.
  */
 export type Carriage = (
   runtime: AgentRuntime,
   out: OutboundMessage,
-  take: Take,
-) => Promise<readonly Delivery[] | "waiting" | "duplicate" | "uncertain">;
+) => Promise<readonly Delivery[] | "waiting" | "duplicate" | "not-sent" | "uncertain">;
 export type Operation = (
   input: Record<string, unknown>,
   id: string,
@@ -123,6 +117,8 @@ type Member = {
   reason?: string;
 };
 type Following = Pick<Status, "members" | "exchanging">;
+/** The binding on record for a message that the host's own carriage could not account for. */
+const HOST_CARRIAGE = "host-carriage";
 /** In `exchanging`: the engine has not saved these messages yet. */
 const UNSAVED = "unsaved";
 type Link = { digest: string; from?: number; heldFrom?: number };
@@ -844,23 +840,9 @@ export class Adapter {
       admissionReceipt: receipt,
     });
     const view = step.messageId ? this.options.receipts?.get(step.messageId) : undefined;
-    // Another message can be taken in at the same time.
-    if (step.messageId) this.options.receipts?.delete(step.messageId);
+    this.options.receipts?.clear();
     if (step.admitted === true)
       writeLocal(join(this.admissions, receipt), view ? JSON.stringify(view) : "");
-    return step;
-  }
-
-  /**
-   * Take in one message with its admission receipt, and return what the engine made of it. An
-   * agent in this process carries its messages here. This does not wait for the adapter's own
-   * turn, so two adapters that carry to each other never wait for each other. An exchange that
-   * was open ends with the answer to its own message, whichever way that came.
-   */
-  async take(delivery: Delivery): Promise<StepResult> {
-    const step = await this.accept(delivery);
-    const parent = this.answers(step);
-    if (parent) this.closeAnswered(parent);
     return step;
   }
 
@@ -876,20 +858,9 @@ export class Adapter {
       messages.push(message.id);
       this.retries.attempted(message.id);
       const opened = this.openExchange(message.id);
-      let arrived = false;
-      let refused = false;
-      let over = false;
-      const take: Take = async (reply) => {
-        if (over) throw new Error("The send is over");
-        const step = await this.take(reply);
-        queue.push(...step.outbound);
-        if (hasArrived(step)) arrived = true;
-        // A peer that has nothing to say can answer with a result that holds no message.
-        else if (step.reason !== "no-structured-content") refused = true;
-      };
       try {
         const { runtime, carry } = this.options;
-        const replies = await carry(runtime, message, take);
+        const replies = await carry(runtime, message);
         if (replies === "waiting") {
           // It goes as soon as its agreement is in effect, whatever pause came before.
           this.retries.forget(message.id);
@@ -898,24 +869,45 @@ export class Adapter {
         }
         // An earlier send can still have lost its reply, so its exchange stays as it was.
         if (replies === "duplicate") continue;
-        // This carriage did not tell the engine that the message went.
-        if (this.kept(message.id)) await runtime.markHandedOff([message.id]);
-        // The peer can be reached, so the other messages still go.
-        if (replies === "uncertain") {
+        // One message that did not get through does not hold back the others.
+        if (replies === "not-sent") {
+          this.closeExchange(message.id, opened);
           delivery = "unresolved";
           continue;
         }
-        for (const reply of replies) await take(reply);
+        if (replies === "uncertain") {
+          delivery = "unresolved";
+          if (this.kept(message.id))
+            await runtime.markHandedOff([message.id], { binding: HOST_CARRIAGE });
+          continue;
+        }
+        // This carriage did not tell the engine that the message went. Its replies count also when
+        // that cannot be saved now.
+        if (this.kept(message.id))
+          await runtime.markHandedOff([message.id]).catch(() => {
+            delivery = "unresolved";
+          });
+        const answered = new Set<string>();
+        let arrived = false;
+        let refused = false;
+        for (const reply of replies) {
+          const step = await this.accept(reply);
+          queue.push(...step.outbound);
+          if (hasArrived(step)) arrived = true;
+          // A peer that has nothing to say can answer with a result that holds no message.
+          else if (step.reason !== "no-structured-content") refused = true;
+          const parent = this.answers(step);
+          if (parent) answered.add(parent);
+        }
         if (refused && !arrived) delivery = "unresolved";
         else if (!this.owed(message.id)) this.closeExchange(message.id, opened);
+        // An exchange that was open before ends with the answer to its own message, whichever
+        // message that answer came back for.
+        for (const parent of answered) this.closeAnswered(parent);
       } catch {
         // While the engine keeps the message, nothing of its exchange has been lost.
         if (this.kept(message.id)) this.closeExchange(message.id, opened);
-        delivery = "unresolved";
-        // A reply shows that the peer can be reached, and what it led to still goes.
-        if (!arrived && !refused) return { messages, delivery };
-      } finally {
-        over = true;
+        return { messages, delivery: "unresolved" };
       }
     }
     return { messages, delivery };
@@ -1511,7 +1503,9 @@ export class Adapter {
 
   receive(delivery: Delivery): Promise<void> {
     return this.serial(async () => {
-      const step = await this.take(delivery);
+      const step = await this.accept(delivery);
+      const parent = this.answers(step);
+      if (parent) this.closeAnswered(parent);
       await this.publishApprovals();
       await this.dispatch(step.outbound);
       await this.publishApprovals();

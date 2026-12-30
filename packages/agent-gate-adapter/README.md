@@ -104,13 +104,16 @@ endpoint. Provision and rotate the channel credential with the peer. Both bindin
 guarded HTTPS POST and accept synchronous signed replies. There is no listener for
 independent peer submissions. In-process tests use the engine's direct byte carriage.
 
-A host can install its own `Carriage`. It returns the peer's replies, and one that does not call
-`transmit` has handed the message over when it returns, so that the adapter does not send it again.
-If the peer has to know that a reply arrived, the carriage gives the reply to its third argument,
-`take`, and does not return it. `take` fails when the reply could not be saved here, and once the
-send is over; the peer then keeps the reply. `directCarriage(peer)` works in this way. Its second
-argument says how the peer takes in a message. For a peer that has an adapter, pass
-`(delivery) => peerAdapter.take(delivery)`, so that its evidence is noted there.
+A host can install its own `Carriage`. It returns the peer's replies. If it does not call `transmit`,
+its result says what became of the message. A list of replies, also an empty one, means that the
+peer took it, so the adapter does not send it again. `"not-sent"` means that it surely did not go,
+and the adapter tries again later. `"uncertain"` means that it may have arrived: it is not sent
+again, and the delivery stays `unresolved`. When the carriage throws, the adapter sends the same
+message again later, so throw only if the peer drops a second copy.
+
+`directCarriage` and the engine's `DirectBus` are helpers for tests and examples in one process.
+They do not give a peer's adapter its admission receipt, and a reply that is lost on the way is not
+kept for a later try.
 
 The installed operations are `mortgage.apply` with numeric `propertyPrice` and
 `loanAmount`, and `mortgage.decision` with the earlier application `proposalId`.
@@ -317,11 +320,18 @@ The adapter's own answer to an acceptance can wait as well, because its recipien
 because sealing it failed. The same check makes and sends it when that has passed, and refuses an
 acceptance whose question to the principal has expired.
 
-An offer that was saved and never left, for example because the process stopped or the peer's
-tools could not be read, is sent later in the same way as long as the engine lists it, that is,
-until it is answered, withdrawn or has ended. Two offers are not. One that an earlier version of the engine saved, and that surely never
-left, can be made again. One whose first try failed in a way that leaves open whether it arrived,
-such as a lost connection, may have arrived, so ask the peer before you make another.
+An offer that an operation of this agent made, and that was saved and never left, is sent later in
+the same way, for example after the process stopped or when the peer's tools could not be read. The
+engine lists it until it is answered, withdrawn or has ended. These offers are not listed:
+
+- A counteroffer that goes back at once as the reply to the peer's message. There is no independent
+  retry of it, also when the principal had to allow it. A peer that repeats its message gets it
+  again while it is open. Only a finished message that waited for the principal's yes is listed.
+- An offer that the engine makes while it receives the peer's description. It goes at once with
+  the result of that step.
+- An offer that an earlier version of the engine saved. If it surely never left, make it again.
+- An offer whose first try leaves open whether it arrived, such as a lost connection. Ask the peer
+  before you make another.
 
 In a few rare cases the status is less exact than it could be. A proposal with several messages
 can stay `unresolved` after a restart, or when an approval leads to a second question that

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 import { A2A_BINDING, a2aRequest } from "@jeswr/agent-reference/bindings/a2a";
 import { envelopeJson, type HttpExchange } from "@jeswr/agent-reference/bindings/bytes";
+import { DirectBus } from "@jeswr/agent-reference/bindings/direct";
 import {
   type ChannelToken,
   MCP_BINDING,
@@ -9,110 +10,53 @@ import {
   readMcpToolList,
 } from "@jeswr/agent-reference/bindings/mcp";
 import { digestBytes } from "@jeswr/agent-reference/core/canonical";
-import type {
-  AgentRuntime,
-  OutboundMessage,
-  StepResult,
-} from "@jeswr/agent-reference/runtime/agent";
+import type { AgentRuntime } from "@jeswr/agent-reference/runtime/agent";
 import type { CarriageDelivery } from "@jeswr/agent-reference/runtime/carriage-gate";
 import { type TransmitResult, wireDigest } from "@jeswr/agent-reference/runtime/transmission";
 import { carriageBytes } from "@jeswr/agent-reference/wire/carriage";
 import { createNodeGuardedFetch } from "@jeswr/guarded-fetch/node";
-import type { Carriage, Delivery, Take } from "./adapter.js";
+import type { Carriage, Delivery } from "./adapter.js";
 import { object } from "./files.js";
 
 export const DIRECT_BINDING = "direct-local/0.1";
 
-/**
- * Carry messages to an agent in this process. `receive` is that agent's way in: `take` of its
- * adapter where it has one, so that its host has the admission receipt too.
- */
-export function directCarriage(
-  peer: AgentRuntime,
-  receive: (delivery: Delivery) => Promise<StepResult> = ({ input, binding }) =>
-    peer.receive(input, { binding }),
-): Carriage {
-  return async (runtime, out, take) => {
+export function directCarriage(peer: AgentRuntime): Carriage {
+  return async (runtime, out) => {
     if (out.toActor !== peer.identity.actor) throw new Error("No local route for recipient");
-    const holds = runtime.holdsForAgreementUnder(out.message.configuration);
     const replies: Delivery[] = [];
-    /** Whether the peer still has a reply, or gave one that cannot be read again. */
-    let missing = false;
-    const deliver = async () => {
-      const step = await receive(deliveryOf(out));
-      const askedAgain = step.disposition === "duplicate";
-      for (const reply of step.outbound) {
-        if (reply.toActor && reply.toActor !== runtime.identity.actor) continue;
-        if (holds || peer.holdsForAgreementUnder(reply.message.configuration)) {
-          // The peer keeps a reply that is not taken in here, and those after it.
-          missing = !(await handOver(peer, reply, runtime, take, askedAgain));
-          if (missing) return;
-        } else replies.push(deliveryOf(reply));
-      }
-    };
-    if (!holds) {
+    const deliver = () =>
+      new DirectBus()
+        .register(runtime, peer)
+        .send(runtime, [out])
+        .run(({ from, out: reply }) => {
+          if (from !== peer) return;
+          // The host must supply its admission receipt when it receives a peer reply.
+          replies.push({ input: carriageBytes(reply.wire), binding: DIRECT_BINDING });
+          return "drop";
+        });
+    if (!runtime.holdsForAgreementUnder(out.message.configuration)) {
       await deliver();
-      return missing ? "uncertain" : replies;
+      return replies;
     }
     // The engine checks the agreement right before the send, and records it before and after.
-    const result = await transmitDirect(runtime, out, peer, async () => {
-      await deliver();
-      return true;
-    });
-    return missing && result.status === "sent" ? "uncertain" : carried(result, replies);
-  };
-}
-
-const deliveryOf = ({ wire }: OutboundMessage): Delivery => ({
-  input: carriageBytes(wire),
-  binding: DIRECT_BINDING,
-});
-
-/** Let the receiver take in this reply. The peer counts it as sent only once that is done. */
-async function handOver(
-  peer: AgentRuntime,
-  reply: OutboundMessage,
-  to: AgentRuntime,
-  take: Take,
-  askedAgain: boolean,
-): Promise<boolean> {
-  const taken = () =>
-    take(deliveryOf(reply)).then(
-      () => true,
-      () => false,
-    );
-  if (!peer.holdsForAgreementUnder(reply.message.configuration)) return taken();
-  const result = await transmitDirect(peer, reply, to, taken).catch(() => undefined);
-  if (result?.status !== "duplicate") return result?.status === "sent";
-  // The peer's own program has sent this reply already. Only one that is asked for again goes
-  // twice.
-  return !askedAgain || (peer.mayRepeatReply(reply.id) && taken());
-}
-
-/** `deliver` says whether the message was handed over. Otherwise it stays with its sender. */
-function transmitDirect(
-  from: AgentRuntime,
-  out: OutboundMessage,
-  to: AgentRuntime,
-  deliver: () => Promise<boolean>,
-): Promise<TransmitResult> {
-  return from.transmit(
-    {
-      messageId: out.id,
-      binding: DIRECT_BINDING,
-      externalId: to.identity.actor,
-      wireDigest: wireDigest(out.wire),
-    },
-    {
-      idempotentResend: true,
-      async send(_outbound, lastCheck) {
-        lastCheck();
-        return (await deliver())
-          ? { outcome: "accepted", providerRef: digestBytes(out.id) }
-          : { outcome: "rejected", detail: "The receiver did not take it in.", again: true };
+    const result = await runtime.transmit(
+      {
+        messageId: out.id,
+        binding: DIRECT_BINDING,
+        externalId: peer.identity.actor,
+        wireDigest: wireDigest(out.wire),
       },
-    },
-  );
+      {
+        idempotentResend: true,
+        async send(_outbound, lastCheck) {
+          lastCheck();
+          await deliver();
+          return { outcome: "accepted", providerRef: digestBytes(out.id) };
+        },
+      },
+    );
+    return carried(result, replies);
+  };
 }
 
 function carried(result: TransmitResult, replies: readonly Delivery[]) {

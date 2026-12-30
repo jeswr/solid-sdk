@@ -938,6 +938,8 @@ type TransmitStep =
   | { readonly repeat: OutboxEntry }
   | {
       readonly send: number;
+      /** What the record of this attempt states, once it is saved. */
+      readonly note: Partial<TransmissionRecord>;
       readonly resend: boolean;
       readonly check?: ReturnType<OutboundRoots["snapshot"]>;
       readonly approvalCurrent?: SendApprovalCheck;
@@ -1228,6 +1230,8 @@ export class AgentRuntime {
   };
   /** Provider sends from this process that timed out but have not settled (not cancelled). */
   private readonly inFlight = new Set<Iri>();
+  /** Under agreement rules 0.2: the messages that the last saved state shows as sent. */
+  private savedSent?: ReadonlySet<Iri>;
   private closed = false;
   private readonly inbound: InboundGate;
   private readonly outbound: OutboundGate;
@@ -1480,6 +1484,7 @@ export class AgentRuntime {
     )
       this.ledger.takeBack(savedHead);
     this.committedHead = this.ledger.head();
+    this.noteSavedSent(this.state);
     for (const [id, seen] of Object.entries(this.state.seen))
       if (seen.wireDigest) this.seenByWireDigest.set(seen.wireDigest, id);
     if (!options.gates?.trustRoots) {
@@ -10330,6 +10335,7 @@ export class AgentRuntime {
             ...(plan.conditions ? { conditions: plan.conditions } : {}),
             intent,
             opens: true,
+            ownOffer: true,
           }),
         ],
       };
@@ -18869,10 +18875,10 @@ export class AgentRuntime {
   }
 
   /**
-   * Messages that waited for their agreement, and offers, that no binding has taken yet. The
-   * engine keeps them, so a host needs no queue of its own: after each step it transmits the `due` ones, and
-   * calls {@link recover} when one is `retry`. A message leaves the list when it is transmitted,
-   * handed off, refused, or held for an approval.
+   * Messages that waited for their agreement, and first offers of this agent's own operations,
+   * that no binding has taken yet. The engine keeps them, so a host needs no queue of its own:
+   * after each step it transmits the `due` ones, and calls {@link recover} when one is `retry`.
+   * A message leaves the list when it is transmitted, handed off, refused, or held for an approval.
    */
   agreementMessages(): readonly AgreementMessage[] {
     if (this.snapshotNotSynced) return [];
@@ -19004,22 +19010,58 @@ export class AgentRuntime {
       if (type === "release-message" && message?.id === id)
         return { state: "asked", actionDigest: digest };
     }
-    const status = transmissions[id]?.status;
-    if (status === "sent" || (!status && outbox[id]?.handedOff)) return { state: "sent" };
-    return { state: status || outbox[id] ? "unconfirmed" : "absent" };
+    // Until a save has taken it along, a restart would forget that the message went.
+    if (this.wentOut(id) && this.savedSent?.has(id) !== false) return { state: "sent" };
+    return { state: transmissions[id] || outbox[id] ? "unconfirmed" : "absent" };
   }
 
-  /** A binding confirms it durably took these outbound messages. */
-  markHandedOff(ids: readonly Iri[]): Promise<void> {
+  /** Whether this message was sent, also by another binding after an attempt that did not send it. */
+  private wentOut(id: Iri, { transmissions, outbox } = this.state): boolean {
+    const status = transmissions?.[id]?.status;
+    return status === "sent" || ((!status || status === "not-sent") && !!outbox[id]?.handedOff);
+  }
+
+  private noteSavedSent(state: RuntimeState): void {
+    if (!this.hasCommitments02()) return;
+    const ids = [...Object.keys(state.outbox), ...Object.keys(state.transmissions ?? {})];
+    this.savedSent = new Set(ids.filter((id) => this.wentOut(id, state)));
+  }
+
+  /**
+   * A binding confirms it durably took these outbound messages. With `uncertain`, it cannot tell
+   * whether this one message arrived: it is not sent again, and does not count as sent.
+   */
+  markHandedOff(ids: readonly Iri[], uncertain?: { readonly binding: string }): Promise<void> {
     return this.exclusive(async () => {
       const at = this.now();
       for (const id of ids) {
+        if (uncertain) {
+          this.noteUncertainHandOff(id, uncertain.binding);
+          continue;
+        }
         const e = this.state.outbox[id];
         if (e && !e.handedOff) this.state.outbox[id] = { ...e, handedOff: at };
         delete this.state.domain[`_agreementDue:${id}`];
       }
       this.persist();
     });
+  }
+
+  private noteUncertainHandOff(id: Iri, binding: string): void {
+    const entry = this.state.outbox[id];
+    if (!entry || entry.handedOff) return;
+    const { message, toActor, wire } = this.outboundFromEntry(entry);
+    const attempts = (this.state.transmissions[id]?.attempts ?? 0) + 1;
+    this.noteTransmission(
+      { messageId: id, binding, externalId: toActor ?? "unknown", wireDigest: wireDigest(wire) },
+      "uncertain",
+      {
+        attempts,
+        conversation: message.conversation,
+        expiresAt: messageDeadline(message),
+        detail: "The binding could not tell whether the message arrived.",
+      },
+    );
   }
 
   // ---------------------------------------------------------------- provider transmission
@@ -19092,26 +19134,41 @@ export class AgentRuntime {
   }
 
   /**
-   * Decide on an attempt and save that. Only a saved attempt counts as being sent: when the save
-   * fails, nothing left, so the message is again where it was before.
+   * Decide on an attempt and save it before the provider sees anything. Only a saved attempt
+   * counts as being sent: when the save fails, nothing left, so the message and its record are
+   * again where they were before. After a save that may have reached the disk they stay.
    */
   private async beginAttempt(
-    { messageId }: TransmitRequest,
+    req: TransmitRequest,
     decide: () => Promise<TransmitStep>,
   ): Promise<TransmitStep> {
-    const before = this.state.transmissions[messageId];
     const step = await decide();
+    if (!("send" in step)) {
+      this.persist();
+      return step;
+    }
+    const { transmissions, ledgerAuditHead } = this.state;
+    const before = transmissions[req.messageId];
+    // This count has a row of its own, which stays.
+    this.recordRateRefusals();
+    const head = this.ledger.head();
     try {
+      this.noteTransmission(req, "attempting", step.note);
       this.persist();
     } catch (error) {
-      if ("send" in step) {
-        step.status?.close();
-        if (before) this.state.transmissions[messageId] = before;
-        else delete this.state.transmissions[messageId];
+      step.status?.close();
+      if (this.snapshotNotSynced) throw error;
+      if (before) this.state.transmissions[req.messageId] = before;
+      else delete this.state.transmissions[req.messageId];
+      this.state.ledgerAuditHead = ledgerAuditHead;
+      try {
+        this.takeBack(head);
+      } catch {
+        // The file cannot be changed now. The ledger takes the row back before the next one.
       }
       throw error;
     }
-    if ("send" in step) this.inFlight.add(messageId);
+    this.inFlight.add(req.messageId);
     return step;
   }
 
@@ -19373,7 +19430,7 @@ export class AgentRuntime {
     outcome: ProviderSendResult | undefined,
     why: string,
     attempt: { readonly number: number; readonly resend: boolean },
-    unsent?: (outcome?: ProviderSendResult) => TransmitResult | undefined,
+    unsent?: () => TransmitResult | undefined,
   ) {
     this.inside.exit(() => {
       void this.exclusive(async () => {
@@ -19384,8 +19441,8 @@ export class AgentRuntime {
         // Only the latest attempt may move the record; and a late REFUSAL of a resend says
         // nothing about an EARLIER request, which stays unresolved (positive evidence only).
         const current = rec?.attempts === attempt.number;
-        if ((!rec || (open && current)) && outcome?.outcome !== "accepted" && unsent?.(outcome)) {
-          // The dispatch fence or the binding established that this timed-out attempt never left.
+        if ((!rec || (open && current)) && outcome?.outcome !== "accepted" && unsent?.()) {
+          // The dispatch fence established that this timed-out attempt never left.
           this.persist();
           return;
         }
@@ -19673,17 +19730,17 @@ export class AgentRuntime {
     const approvalCurrent = checked && this.approvalAtSend(checked);
     const attempts = this.state.transmissions[req.messageId]?.attempts ?? 0;
     const message = checked && this.outboundFromEntry(checked).message;
-    // Write-ahead: the attempt is durable before the provider sees anything.
-    this.noteTransmission(req, "attempting", {
+    const note = {
       attempts: attempts + 1,
       ...(message && { conversation: message.conversation, expiresAt: messageDeadline(message) }),
       ...(resend
         ? { detail: "identical resend after an unresolved attempt (receiver deduplicates)" }
         : {}),
-    });
+    };
     const path = this.outboundRoots?.snapshot();
     return {
       send: attempts + 1,
+      note,
       resend,
       approvalCurrent,
       status: checked && this.statusAnswers?.beginSending(checked),
@@ -19858,14 +19915,7 @@ export class AgentRuntime {
       }
       passed = true;
     };
-    const unsent = (outcome?: ProviderSendResult): TransmitResult | undefined => {
-      if (!passed && refused) return finishRefusal(refused);
-      if (outcome?.outcome !== "rejected" || !outcome.again) return undefined;
-      if (interrupted) this.interruptedSends.add(req.messageId);
-      const detail = outcome.detail.slice(0, 200);
-      this.finishUnsentTransmission(req, { number: attempt, resend }, detail, due());
-      return { status: "not-sent", detail };
-    };
+    const unsent = () => (!passed && refused ? finishRefusal(refused) : undefined);
     // A timeout does not cancel the request: keep observing it and record its settlement.
     let settled = false;
     sending.pending = true;
@@ -19925,8 +19975,6 @@ export class AgentRuntime {
         const detail = failure ?? "malformed provider send result";
         this.noteTransmission(req, "uncertain", { detail });
         result = { status: "uncertain", detail };
-      } else if (sent.outcome === "rejected" && sent.again) {
-        result = unsent(sent) ?? { status: "not-sent", detail: sent.detail };
       } else if (sent.outcome === "accepted") {
         if (rec) this.noteTransmission(req, "sent", { providerRef: sent.providerRef });
         else this.noteSupersededResponse(req, attempt, sent);
@@ -22991,6 +23039,8 @@ export class AgentRuntime {
       after?: AgreementContinuation;
       /** Performance for the first agreement starts when we publish its acceptance. */
       acceptorPlan?: true;
+      /** The first offer of an operation that this agent started itself. */
+      ownOffer?: true;
       approved?: boolean;
       /** The approval that lets a held message go, and the checks to repeat after a wait. */
       held?: HeldRelease & {
@@ -24509,8 +24559,10 @@ export class AgentRuntime {
         // A change can overtake this step before a binding takes it, so a host must find it.
         const follow =
           !opts.provisional &&
-          // An offer needs no agreement, but nothing else would bring back one that never left.
-          (message.kind === "propose" ||
+          // Nothing else would bring back an own offer that never left. One that is made while a
+          // message is received goes back as its reply, and so does a counteroffer. A message that
+          // was held for a question is followed from its saved step.
+          ((message.kind === "propose" && opts.ownOffer && !this.current) ||
             (!!conv.agreement &&
               ["invoke", "deliver", "receipt", "challenge"].includes(message.kind))) &&
           this.commitments02(entry.conversation) &&
@@ -26881,6 +26933,7 @@ export class AgentRuntime {
       throw error;
     }
     this.noteKept(state);
+    this.noteSavedSent(state);
   }
 
   /** Save the state, with `changes` that become visible in it only after the save. */
