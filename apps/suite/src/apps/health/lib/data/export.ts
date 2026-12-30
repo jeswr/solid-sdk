@@ -1,3 +1,5 @@
+import { type AllergyDraft, loadAllergies } from "./allergies";
+import { allergyFile } from "./allergy-file";
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
@@ -46,6 +48,7 @@ export interface ExportCounts {
   observations: number;
   medications: number;
   conditions: number;
+  allergies?: number;
   immunisations: number;
   doses: number;
 }
@@ -141,6 +144,7 @@ export function toFhirRecords(
   doses: readonly DoseRecord[] = [],
   immunisations: readonly ClinicalRecord[] = [],
   workouts: readonly WorkoutSummary[] = [],
+  allergies: readonly AllergyDraft[] = [],
 ): { records: HealthRecords; skipped: ExportSkips; counts: ExportCounts } {
   const skipped: ExportSkips = {
     unpairedBloodPressure: 0,
@@ -294,6 +298,7 @@ export function toFhirRecords(
     records: {
       observations,
       medications: meds,
+      ...(allergies.length ? { allergies: allergies.map(allergyFile) } : {}),
       conditions: conds,
       administrations,
       immunizations: vaccines,
@@ -302,6 +307,7 @@ export function toFhirRecords(
     counts: {
       observations: observations.length,
       medications: meds.length,
+      ...(allergies.length ? { allergies: allergies.length } : {}),
       conditions: conds.length,
       immunisations: vaccines.length,
       doses: administrations.length,
@@ -351,14 +357,16 @@ export async function exportHealth(
   options: { clock: () => Date; uuid: () => string; unsaved: readonly Measurement[] },
 ) {
   const otherUnit = new Set<string>();
-  const [loaded, medications, conditions, doses, immunisations, workouts] = await Promise.all([
-    loadMeasurements(store, range, (iri) => otherUnit.add(iri)),
-    loadRecords(store, "medications"),
-    loadRecords(store, "conditions"),
-    loadDoses(store, range),
-    loadRecords(store, "immunisations"),
-    store.loadWorkouts(),
-  ]);
+  const [loaded, medications, conditions, doses, immunisations, workouts, allergies] =
+    await Promise.all([
+      loadMeasurements(store, range, (iri) => otherUnit.add(iri)),
+      loadRecords(store, "medications"),
+      loadRecords(store, "conditions"),
+      loadDoses(store, range),
+      loadRecords(store, "immunisations"),
+      store.loadWorkouts(),
+      loadAllergies(store),
+    ]);
   const entries = new Map(loaded.map((entry) => [entry.iri, entry]));
   for (const entry of options.unsaved)
     if (entry.at >= range.start && entry.at < range.end) entries.set(entry.iri, entry);
@@ -370,6 +378,7 @@ export async function exportHealth(
     immunisations,
     // One without a time belongs to no range, so it is left out and counted, not lost silently.
     workouts.filter(({ start }) => !start || (start >= range.start && start < range.end)),
+    allergies,
   );
   const leftOut: ExportLeftOut = { ...skipped, otherUnit: otherUnit.size };
   return {

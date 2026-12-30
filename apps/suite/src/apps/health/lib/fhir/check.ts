@@ -1,3 +1,4 @@
+import { allergyKeys, allergyResource } from "./allergy";
 // AUTHORED-BY GPT-6.3 Astra
 
 // AUTHORED-BY Codex GPT-6.1-Sol
@@ -174,6 +175,7 @@ export function assertFhirBundle(input: unknown): FhirBundle {
         "vaccineCode",
         "patient",
         "occurrenceDateTime",
+        ...allergyKeys,
       ],
     );
     valid(id(resource.id));
@@ -181,6 +183,7 @@ export function assertFhirBundle(input: unknown): FhirBundle {
       resource.resourceType === "Observation" ||
         resource.resourceType === "MedicationStatement" ||
         resource.resourceType === "MedicationAdministration" ||
+        resource.resourceType === "AllergyIntolerance" ||
         resource.resourceType === "Condition" ||
         resource.resourceType === "Immunization",
     );
@@ -250,6 +253,8 @@ export function assertFhirBundle(input: unknown): FhirBundle {
         subject: subject(administration.subject),
         effectiveDateTime,
       };
+    } else if (resource.resourceType === "AllergyIntolerance") {
+      materialized = allergyResource(resource, subject(resource.patient));
     } else if (resource.resourceType === "Immunization") {
       const immunization = fields(resource, [
         "resourceType",

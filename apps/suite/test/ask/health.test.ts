@@ -400,3 +400,14 @@ describe("the units chosen in Health", () => {
     expect(await said("How tall am I?")).toContain("5 ft 8 in");
   });
 });
+
+it("reads the person's own allergy records and dated statements", async () => {
+  const { saveAllergy, blankAllergy } = await import("../../src/apps/health/lib/data/allergies");
+  const session = await sessionOver();
+  const store = createHealthDataStore(session.fetch, session.storageUrl, session.webId);
+  await saveAllergy(store, "one", { ...blankAllergy, name: "Milk", reaction: "Itching" });
+  await saveAllergy(store, "two", { ...blankAllergy, kind: "none", date: "2024-02-29" });
+  const list = await itemsOf(session);
+  expect(list.map((item) => item.title).sort()).toEqual(["Milk", "No known allergies"]);
+  expect(list.find((item) => item.title === "Milk")?.text).toContain("Itching");
+});

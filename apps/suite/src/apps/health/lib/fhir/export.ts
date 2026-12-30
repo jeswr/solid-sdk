@@ -1,3 +1,4 @@
+import { allergyResource } from "./allergy";
 // AUTHORED-BY GPT-6.3 Astra
 
 // AUTHORED-BY Codex GPT-6.1-Sol
@@ -97,6 +98,8 @@ function effective(resource: FhirResource): string {
     return resource.effectiveDateTime;
   if (resource.resourceType === "MedicationStatement") return resource.effectivePeriod.start;
   if (resource.resourceType === "Immunization") return resource.occurrenceDateTime;
+  if (resource.resourceType === "AllergyIntolerance")
+    return resource.onsetDateTime ?? resource.recordedDate ?? "0001-01-01";
   return resource.onsetDateTime;
 }
 
@@ -105,8 +108,9 @@ export function buildFhirBundle(input: HealthRecords, options: FhirExportOptions
   const data = record(
     input,
     ["observations", "medications", "conditions"],
-    ["administrations", "immunizations"],
+    ["administrations", "immunizations", "allergies"],
   );
+  const allergies = array(data.allergies ?? [], "INVALID_INPUT");
   const given = Object.hasOwn(data, "administrations") ? data.administrations : [];
   const vaccines = Object.hasOwn(data, "immunizations") ? data.immunizations : [];
   const observationCount = arrayLength(data.observations, "INVALID_INPUT");
@@ -115,7 +119,12 @@ export function buildFhirBundle(input: HealthRecords, options: FhirExportOptions
   const administrationCount = arrayLength(given, "INVALID_INPUT");
   const immunizationCount = arrayLength(vaccines, "INVALID_INPUT");
   checkCount(
-    observationCount + medicationCount + conditionCount + administrationCount + immunizationCount,
+    observationCount +
+      medicationCount +
+      conditionCount +
+      administrationCount +
+      immunizationCount +
+      allergies.length,
   );
   const injected = record(options, ["uuid", "clock"], ["patientReference"], "INVALID_OPTIONS");
   const { uuid: generateUuid, clock } = injected;
@@ -218,6 +227,7 @@ export function buildFhirBundle(input: HealthRecords, options: FhirExportOptions
       occurrenceDateTime: value.occurrence,
     });
   }
+  for (const entry of allergies) resources.push(allergyResource(entry, subject(patientUrl)));
   const ids = new Set<string>();
   for (const resource of resources) {
     const key = `${resource.resourceType}/${resource.id}`;

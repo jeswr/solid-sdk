@@ -168,6 +168,12 @@ export function ExportView() {
                   <dt>Immunisations</dt>
                   <dd>{result.counts.immunisations}</dd>
                 </div>
+                {result.counts.allergies && (
+                  <div>
+                    <dt>Allergy records</dt>
+                    <dd>{result.counts.allergies}</dd>
+                  </div>
+                )}
               </dl>
               {skips.length > 0 && (
                 <>

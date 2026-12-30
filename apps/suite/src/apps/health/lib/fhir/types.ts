@@ -1,3 +1,4 @@
+import type { AllergyInput, AllergyResource } from "./allergy";
 // AUTHORED-BY GPT-6.3 Astra
 import type { Timing } from "./timing";
 // AUTHORED-BY Codex GPT-6.1-Sol
@@ -89,6 +90,7 @@ export interface AdministrationInput {
 }
 
 export interface HealthRecords {
+  readonly allergies?: readonly AllergyInput[];
   readonly observations: readonly ObservationInput[];
   readonly medications: readonly MedicationInput[];
   readonly conditions: readonly ConditionInput[];
@@ -178,6 +180,7 @@ export type FhirResource =
   | ObservationResource
   | MedicationStatementResource
   | MedicationAdministrationResource
+  | AllergyResource
   | ConditionResource
   | ImmunizationResource;
 

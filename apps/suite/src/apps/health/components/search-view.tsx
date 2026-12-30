@@ -6,6 +6,7 @@ import { Button, EmptyState, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui
 import Link from "next/link";
 import { useCallback } from "react";
 import { encodeRef } from "@/lib/refs";
+import { allergyText, loadAllergies } from "../lib/data/allergies";
 import { diaryLabel } from "../lib/data/diary";
 import { loadRecords } from "../lib/data/records";
 import { workoutKind, workoutName } from "../lib/data/workout-stats";
@@ -40,8 +41,9 @@ export function SearchView({ query }: { query: string }) {
       loadRecords(store, "conditions"),
       loadRecords(store, "immunisations"),
       store.loadWorkouts(),
+      loadAllergies(store),
     ]);
-    const [medications, conditions, immunisations, workouts] = results;
+    const [medications, conditions, immunisations, workouts, allergies] = results;
     const records = [medications, conditions, immunisations].flatMap((result) =>
       result.status === "fulfilled" ? result.value : [],
     );
@@ -60,6 +62,14 @@ export function SearchView({ query }: { query: string }) {
           key: record.iri,
           href: `/health/${record.kind}?open=${encodeRef(record.iri)}`,
         })),
+        ...(allergies.status === "fulfilled"
+          ? allergies.value.map((item) => ({
+              name: item.name,
+              key: item.id,
+              text: `allergy allergies ${allergyText(item, true)}`,
+              href: "/health/medications#allergies",
+            }))
+          : []),
         ...runs.map((workout) => ({
           name: [workoutName(workout), workout.start && shortDay(workout.start, new Date())]
             .filter(Boolean)

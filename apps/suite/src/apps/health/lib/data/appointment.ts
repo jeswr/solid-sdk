@@ -3,6 +3,7 @@
 
 import { diaryDay, shift } from "../diary-time";
 import type { Measurement, MetricKind, Range } from "../model";
+import { type Allergy, loadAllergies } from "./allergies";
 import type { DiaryEntry } from "./diary";
 import { type DoseRecord, isCurrent, loadDoses, scheduledDoses } from "./doses";
 import { type PressurePair, pairBloodPressure } from "./export";
@@ -37,6 +38,7 @@ export function presetStart(preset: Preset, today: string): string {
 
 export interface AppointmentRecords {
   medications: ClinicalRecord[];
+  allergies?: Allergy[];
   conditions: ClinicalRecord[];
   immunisations: ClinicalRecord[];
   doses: DoseRecord[];
@@ -51,7 +53,7 @@ export async function loadAppointment(
   range: Range,
 ): Promise<AppointmentRecords> {
   const foreign: Date[] = [];
-  const [medications, conditions, immunisations, doses, entries] = await Promise.all([
+  const [medications, conditions, immunisations, doses, entries, allergies] = await Promise.all([
     loadRecords(store, "medications"),
     loadRecords(store, "conditions"),
     loadRecords(store, "immunisations"),
@@ -61,8 +63,17 @@ export async function loadAppointment(
     loadMeasurements(store, { start: shift(range.start, -1), end: shift(range.end, 1) }, (_, at) =>
       foreign.push(at),
     ),
+    loadAllergies(store),
   ]);
-  return { medications, conditions, immunisations, doses, entries, foreign };
+  return {
+    ...(allergies.length ? { allergies } : {}),
+    medications,
+    conditions,
+    immunisations,
+    doses,
+    entries,
+    foreign,
+  };
 }
 
 export interface DoseCount {
@@ -305,6 +316,7 @@ export interface Appointment {
   medicines: MedicineRow[];
   /** Those that ended on the first day or later, and before today. */
   stopped: MedicineRow[];
+  allergies?: Allergy[];
   conditions: ClinicalRecord[];
   immunisations: ClinicalRecord[];
   pressure: PressureSummary | null;
@@ -334,6 +346,7 @@ export function appointment(records: AppointmentRecords, range: Range, now: Date
         (record) => !isCurrent(record, now) && (record.endDate as string) >= firstDay,
       ),
     ),
+    ...(records.allergies ? { allergies: records.allergies } : {}),
     conditions: [...records.conditions].sort(newest),
     immunisations: [...records.immunisations].sort(newest),
     pressure: pressureSummary(entries),

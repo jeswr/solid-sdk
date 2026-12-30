@@ -59,3 +59,33 @@ describe("private allergy records", () => {
     expect(await loadAllergies(store)).toMatchObject([sample]);
   });
 });
+
+it("puts allergy details in the appointment and restores a FHIR file once, excluding refutations", async () => {
+  const { loadAppointment } = await import("../src/apps/health/lib/data/appointment");
+  const { exportHealth } = await import("../src/apps/health/lib/data/export");
+  const { previewHealthFile, saveHealthFile } = await import(
+    "../src/apps/health/lib/data/fhir-import"
+  );
+  const store = setup(),
+    other = setup(),
+    range = { start: new Date("2026-11-01"), end: new Date("2026-11-11") };
+  await saveAllergy(store, "test", sample);
+  expect((await loadAppointment(store, range)).allergies).toMatchObject([sample]);
+  const { json } = await exportHealth(store, range, {
+    clock: () => range.end,
+    uuid: () => crypto.randomUUID(),
+    unsaved: [],
+  });
+  const file = JSON.parse(json);
+  const resource = file.entry[0].resource;
+  expect(resource.resourceType).toBe("AllergyIntolerance");
+  const save = () =>
+    saveHealthFile(other, root, previewHealthFile(json), () => {}, new AbortController().signal);
+  expect((await save()).added).toBe(1);
+  expect((await save()).kept).toBe(1);
+  expect(await loadAllergies(other)).toMatchObject([sample]);
+  for (const status of ["refuted", "entered-in-error"]) {
+    resource.verificationStatus.coding[0].code = status;
+    expect(previewHealthFile(JSON.stringify(file)).allergies ?? []).toEqual([]);
+  }
+});

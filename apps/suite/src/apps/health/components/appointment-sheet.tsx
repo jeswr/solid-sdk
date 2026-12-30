@@ -3,6 +3,7 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import type { ReactNode, Ref } from "react";
 import { formatDateTime, formatDay, formatDays, formatTime } from "@/lib/dates";
+import { allergyText } from "../lib/data/allergies";
 import {
   type Appointment,
   type DailySummary,
@@ -24,6 +25,7 @@ import { capital, chartValueText, gapText, readingText } from "../lib/format";
 import { scheduleText } from "./medication-detail";
 
 export const PARTS = [
+  ["allergies", "Allergies and intolerances"],
   ["medicines", "Medicines"],
   ["conditions", "Conditions"],
   ["immunisations", "Immunisations"],
@@ -263,6 +265,7 @@ export function emptyParts(
   symptoms: readonly SymptomSummary[],
 ): string[] {
   const filled: Record<Part, boolean> = {
+    allergies: true,
     medicines: data.medicines.length > 0 || data.stopped.length > 0,
     conditions: data.conditions.length > 0,
     immunisations: data.immunisations.length > 0,
@@ -351,6 +354,13 @@ export function AppointmentSheet({
           Made on {formatDay(now)} from records I keep myself in Health.
         </p>
       </header>
+      {include.has("allergies") && data.allergies?.length && (
+        <Block title="Allergies and intolerances">
+          {data.allergies.map((item) => (
+            <p key={item.id}>{allergyText(item, notes)}</p>
+          ))}
+        </Block>
+      )}
       {include.has("medicines") &&
         data.medicines.length > 0 &&
         medicines("Current medicines", data.medicines)}

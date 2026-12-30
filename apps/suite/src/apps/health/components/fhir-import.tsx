@@ -4,6 +4,7 @@
 import { Button } from "@jeswr/suite-ui";
 import { FileJson } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { allergyText } from "../lib/data/allergies";
 import { schedule } from "../lib/data/export";
 import {
   type HealthFile,
@@ -84,6 +85,14 @@ const Preview = memo(function Preview({ file }: { file: HealthFile }) {
           <dd>{records.filter((item) => item.kind === "immunisations").length}</dd>
         </div>
       </dl>
+      {file.allergies && (
+        <details open>
+          <summary>Allergies and intolerances ({file.allergies.length})</summary>
+          {file.allergies.map((item) => (
+            <p key={allergyText(item, true)}>{allergyText(item, true)}</p>
+          ))}
+        </details>
+      )}
       {leftOut && <p>Left out — {leftOut}.</p>}
       {conflictingMedicines.length > 0 && (
         <section aria-labelledby="hlt-prescription-review">
@@ -123,7 +132,7 @@ export function FhirImport() {
     () => file?.records.filter((item) => item.kind !== "medications" || includeMedicines) ?? [],
     [file, includeMedicines],
   );
-  const count = (file?.readings.length ?? 0) + selected.length;
+  const count = (file?.readings.length ?? 0) + selected.length + (file?.allergies?.length ?? 0);
   const review = file?.conflictingMedicines.length
     ? ` ${numberOf(file.conflictingMedicines.length, "prescription")} left out for review.`
     : "";
@@ -209,7 +218,7 @@ export function FhirImport() {
         {phase === "reading"
           ? "Checking your file…"
           : phase === "preview" && file
-            ? file.readings.length + file.records.length === 0
+            ? file.readings.length + file.records.length + (file.allergies?.length ?? 0) === 0
               ? review || "Nothing in this file can be restored."
               : `${numberOf(count, "item")} selected.${review}`
             : ""}

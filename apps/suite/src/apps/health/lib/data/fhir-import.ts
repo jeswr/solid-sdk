@@ -22,6 +22,8 @@ import {
   mentions,
 } from "../model";
 import { pause } from "../pause";
+import { type AllergyDraft, loadAllergies, saveAllergy } from "./allergies";
+import { allergyDraft } from "./allergy-file";
 import { SIMPLE, schedule, toFhirRecords } from "./export";
 import { byKnownMonth, MOST_IN_A_MONTH } from "./import";
 import { changeShard, type HealthStore } from "./metrics";
@@ -47,6 +49,7 @@ interface Item {
   draft: RecordDraft;
 }
 export interface HealthFile {
+  allergies?: AllergyDraft[];
   readings: Reading[];
   records: (Item & { id: string })[];
   conflictingMedicines: (Item & { id: string })[];
@@ -203,7 +206,10 @@ function medicine(resource: MedicationStatementResource, draft: RecordDraft): bo
   }
 }
 
-type Clinical = Exclude<FhirResource, { resourceType: "Observation" | "MedicationAdministration" }>;
+type Clinical = Exclude<
+  FhirResource,
+  { resourceType: "Observation" | "MedicationAdministration" | "AllergyIntolerance" }
+>;
 function record(
   resource: Clinical,
   timeZone: string,
@@ -240,7 +246,7 @@ function record(
   return undefined;
 }
 
-const recordKey = ({ date, name }: RecordDraft) =>
+const recordKey = ({ date, name }: Pick<RecordDraft, "date" | "name">) =>
   JSON.stringify([date, name.trim().toLowerCase()]);
 
 /** The restore key can hold only one prescription. Resolve the entire file before
@@ -304,9 +310,18 @@ export function previewHealthFile(json: string): HealthFile {
   const counts = new Map<string, number>();
   const zone = localZone();
   for (const { resource } of bundle.entry ?? []) {
-    const patient = resource.resourceType === "Immunization" ? resource.patient : resource.subject;
+    const patient =
+      resource.resourceType === "Immunization" || resource.resourceType === "AllergyIntolerance"
+        ? resource.patient
+        : resource.subject;
     if (patient && "reference" in patient) throw new TypeError("This file names a patient");
-    if (resource.resourceType === "MedicationAdministration") plan.doses++;
+    if (resource.resourceType === "AllergyIntolerance") {
+      const entry = allergyDraft(resource);
+      if (entry) {
+        plan.allergies ??= [];
+        plan.allergies.push(entry);
+      } else plan.unsupported++;
+    } else if (resource.resourceType === "MedicationAdministration") plan.doses++;
     else if (resource.resourceType === "Observation") {
       if (resource.code.coding[0].code === METRIC_CODES.exerciseDuration.code) {
         plan.workouts++;
@@ -432,6 +447,20 @@ export async function saveHealthFile(
       if (ids.has(id) || names.has(key)) total.kept++;
       else {
         await saveRecord(store, owner, kind, id, draft, { create: true }, new Date());
+        names.add(key);
+        total.added++;
+      }
+      progress({ ...total });
+    }
+  }
+  if (plan.allergies) {
+    const names = new Set((await loadAllergies(store)).map(recordKey));
+    for (const item of plan.allergies) {
+      signal.throwIfAborted();
+      const key = recordKey(item);
+      if (names.has(key)) total.kept++;
+      else {
+        await saveAllergy(store, `fhir-${await fingerprint(key)}`, item);
         names.add(key);
         total.added++;
       }

@@ -3,9 +3,11 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Health's records, readings, workouts and doses, as Health itself reads them. */
 import type { PodDue, PodFact, PodItem } from "@jeswr/pod-ask";
+import { HealthAllergy, NoKnownAllergies } from "@jeswr/solid-health";
 import { parseMeal, parseSymptom } from "@jeswr/solid-health-diary";
 import { NS } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
+import { allergyIn, allergyText } from "@/apps/health/lib/data/allergies";
 import { packageDataset } from "@/apps/health/lib/data/diary";
 import { scheduledDoses } from "@/apps/health/lib/data/doses";
 import { CATALOGUE, type MetricId, oneSourceADay, valueIn } from "@/apps/health/lib/data/metrics";
@@ -257,7 +259,26 @@ export function health(source: PodSource): PodItem[] {
       }),
     ];
   });
-  return [...clinical, ...effort, ...measured, ...diary(source)];
+  const allergies = read((doc, url, modified) => {
+    const entry = allergyIn(url, doc);
+    if (!entry) return [];
+    return [
+      item({
+        url,
+        kind: "health",
+        app: "health",
+        href: "/health/medications#allergies",
+        title: entry.name,
+        text: allergyText(entry, true),
+        facts: [
+          ...fact("type", entry.kind === "none" ? "allergy statement" : "allergy"),
+          ...fact("status", entry.status),
+        ],
+        modified,
+      }),
+    ];
+  });
+  return [...allergies, ...clinical, ...effort, ...measured, ...diary(source)];
 }
 
 /** Health keeps when a meal was, not which one: its hour says that. */
@@ -313,6 +334,8 @@ function diary(source: PodSource): PodItem[] {
   });
 }
 const isHealth = (type: string) =>
+  type === HealthAllergy.typeIri ||
+  type === NoKnownAllergies.typeIri ||
   type.startsWith(NS.HEALTH) ||
   type.startsWith(NS.POD_HEALTH) ||
   type === `${NS.SCHEMA}ExerciseAction` ||
