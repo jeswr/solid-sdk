@@ -12387,12 +12387,12 @@ export class AgentRuntime {
    * Whether the message names the principal of the peer. What we knew of the peer when we opened
    * can differ from the side it took in the agreement, or in the open offer that it withdraws.
    */
-  private namesPeersPrincipal(conv: ConversationState, message: AnyMessage): boolean {
+  private namesPeersPrincipal(
+    conv: ConversationState,
+    message: AnyMessage,
+    offer?: { readonly party?: Iri },
+  ): boolean {
     const agreement = conv.agreement && this.state.agreements[conv.agreement];
-    const offer =
-      message.kind === "refuse" && message.body.termsDigest !== undefined
-        ? this.admittedOffer(conv.id, message.body.ref)
-        : undefined;
     const principals = [
       conv.peer.party,
       ...(agreement ? [this.agreementPeerParty(agreement)] : []),
@@ -12490,9 +12490,20 @@ export class AgentRuntime {
     const prior = this.state.conversations[msg.conversation];
     const opening = opensConversation(msg);
     const fail = (reason: ReasonCode, detail: string) => ({ reason, detail });
+    const withdrawn =
+      msg.kind === "refuse" && msg.body.termsDigest !== undefined ? msg.body.ref : undefined;
+    // Under an agreement the authority check judges the principal of these, and it answers them.
+    const principalLater =
+      prior?.agreement !== undefined &&
+      (withdrawn !== undefined ||
+        msg.kind === "receipt" ||
+        msg.kind === "deliver" ||
+        msg.kind === "challenge");
+    const offer = prior && withdrawn && this.admittedOffer(prior.id, withdrawn);
     if (
       prior
-        ? prior.peer.actor !== msg.from.actor || !this.namesPeersPrincipal(prior, msg)
+        ? prior.peer.actor !== msg.from.actor ||
+          !(principalLater || this.namesPeersPrincipal(prior, msg, offer || undefined))
         : !opening
     )
       return fail("protocol-violation", "The message does not name a conversation of its sender.");

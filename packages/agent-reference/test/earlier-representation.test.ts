@@ -180,13 +180,23 @@ it.each(
     "challenge",
     "withdrawal",
     "acceptance receipt",
-  ].flatMap((kind) => [false, true].map((restart) => ({ kind, restart }))),
-)("checks the agreement principal for $kind (restart: $restart)", async ({ kind, restart }) => {
+  ].flatMap((kind) => [
+    { kind, restart: false, early: false },
+    { kind, restart: true, early: false },
+    { kind, restart: false, early: true },
+  ]),
+)("checks the agreement principal for $kind (restart: $restart, conversation check: $early)", async ({
+  kind,
+  restart,
+  early,
+}) => {
   const acceptance = kind.startsWith("acceptance receipt");
   const wrongPrincipal = kind === "acceptance receipt from another principal";
-  const gates = acceptance
-    ? { configuration: { ...BASELINE, versions: { commitments: "0.2" } } }
-    : {};
+  const gates = {
+    ...(acceptance && { configuration: { ...BASELINE, versions: { commitments: "0.2" } } }),
+    // Decision Semantics 5.2: with this check the replies stay the same.
+    ...(early && { conversationCheck: true }),
+  };
   const {
     f,
     runtime: initial,
@@ -381,12 +391,14 @@ it.each([
   { first: "us", made: undefined, by: sender.party, reason: undefined, sameId: true },
   { first: "us", made: undefined, by: undefined, reason: "representation-missing" },
   { first: "the peer", made: sender.party, by: undefined, reason: undefined },
-])("checks a withdrawal against the new offer it names (first offer by $first, reason: $reason, same ID: $sameId)", async ({
+  { first: "the peer", made: sender.party, by: undefined, reason: undefined, toOld: true },
+])("checks a withdrawal against the new offer it names (first offer by $first, reason: $reason, same ID: $sameId, in reply to the old acceptance: $toOld)", async ({
   first,
   made,
   by,
   reason,
   sameId,
+  toOld,
 }) => {
   const offeredBy = reason ? sender.party : by;
   let accepts = true;
@@ -444,10 +456,12 @@ it.each([
       conversation,
       kind: "refuse",
       from: { actor: sender.actor, ...(by && { onBehalfOf: by }) },
-      inReplyTo: proposal.id,
+      inReplyTo: toOld ? required(f.store.load().agreements[agreement]).acceptance : proposal.id,
       body: { ref: proposal.id, termsDigest: digestOf(terms), reason: "not-authorised" },
     };
     const result = await runtime.receive(await craftSigned(f.peer, withdrawal));
+    // The side that made the new offer says nothing about the acceptance of the old one.
+    expect(runtime.conversation(conversation)?.peerAcknowledgedAgreement).toBeUndefined();
     if (reason) expect(result.reason).toBe(reason);
     else expect(result, result.reason ?? result.detail).toMatchObject({ admitted: true });
     expect(f.store.load().agreements[agreement]).toBeDefined();
