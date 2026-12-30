@@ -2,17 +2,27 @@
 # Messages and flows in RDF
 
 Draft, not published. These files describe what the specifications already say. They change no
-requirement.
+requirement, and the text counts where they differ from it.
 
 | File | What it holds |
 |---|---|
 | `terms.ttl` | The classes and properties of this folder |
 | `messages.ttl` | The parts of a message, and for each kind the parts and fields it needs, the kinds it answers and who signs the documents in it |
-| `conversation.ttl` | The states of a conversation, and which message can be sent or received in each, under which rules |
+| `conversation.ttl` | The phase that one side keeps for a conversation, and which message can change it (not the complete rule, see below) |
 | the other files | One flow each: who takes part, which documents travel, and each step in order |
 
 A conversation is described from one side. Both agents keep their own state, so each message is
 one transition for the sender and one for the recipient.
+
+## Under repair: do not rely on the conversation yet
+
+`conversation.ttl` is not the complete rule for accepting a message. It is only the phase that one
+side keeps for one conversation, after the checks of Decision Semantics section 5.2 have passed. It
+leaves out, among others, replay, holds, notices and the least configuration that a side accepts. A
+message that it allows can still be refused.
+
+A review on 30 December 2026 also found places where the description does not match the text yet.
+The text counts. Nothing should rely on `conversation.ttl` as the specification until it is repaired.
 
 ## The flows
 

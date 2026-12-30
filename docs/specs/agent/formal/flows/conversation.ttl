@@ -2,9 +2,14 @@
 # The conversation as one side sees it: its states, what may be sent or received in each, and
 # under which conditions. DRAFT, NOT PUBLISHED. The terms are declared in terms.ttl.
 #
-# A message is allowed when one transition for its kind and direction starts in the current state
-# and all its guards hold. The guards of ns/guard/every-message hold for every message as well.
-# A message that no transition allows is refused, and the state stays as it was.
+# NOT THE COMPLETE RULE. This is only the phase that one side keeps for one conversation, after the
+# checks of Decision Semantics 5.2 have passed. It leaves out, among others, replay, holds, notices
+# and the least configuration that a side accepts. A message that this file allows can still be
+# refused. It is under repair (README.md): the text of the specifications counts.
+#
+# This phase allows a message when one transition for its kind and direction starts in the current
+# state and all its guards hold. The guards of ns/guard/every-message hold for every message too.
+# If no transition allows a message, the state stays as it was.
 #
 # ans:statedBy names a clause and ans:statedIn a section with no numbered clause. ans:engineOnly
 # marks a rule that only the reference engine states. Each is a question for the specification.
