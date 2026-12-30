@@ -477,9 +477,9 @@ export class Recorder {
         (text) => !seen.has(text),
       );
       if (!read.length) return false;
+      if (seen.size + read.length > 512) return true;
       if (read.some((text) => text.includes(password))) return true;
       for (const text of read) seen.add(text);
-      if (seen.size > 64) return true;
       texts = read.flatMap((text) =>
         (["utf8", "latin1"] as const).map((encoding) =>
           text.replace(/(?:%[0-9a-f]{2})+/gi, (bytes) =>

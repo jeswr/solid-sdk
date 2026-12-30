@@ -171,6 +171,8 @@ Cookie sources take precedence. Query tokens are decorated at replay time; path 
 executor's documented whole-segment convention. Before any trace or sample returns, register every learned hidden/meta credential value from
 both crawl and demonstration pages (including standalone inputs outside forms), alongside
 cookies and passwords, and redact all occurrences in returned samples and warnings.
+A token outside its form is learned only if the form's id has no digit and names one such input. A page
+with controls outside their form, or with one id twice, may not be learned.
 Route-specific tokens computed only by script are not inferred by this rule.
 
 Analysis tries classic script syntax before module syntax. Scripts above 512 KiB, recorder-truncated

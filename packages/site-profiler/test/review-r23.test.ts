@@ -612,6 +612,12 @@ describe("the sign-in submission", () => {
     recorder.signingIn = { password: "one two+three", action: `${origin}/dispatch` };
     expect(recorder.refuses({ method: "GET", url: origin + path })).toBe(true);
     expect(recorder.refuses({ method: "GET", url: `${origin}/a?p=one+two` })).toBe(false);
+    // Four addresses in one another, each with a query of its own.
+    const nested = [1, 2, 3].reduce(
+      (url) => `/a?q=caf%C3%A9+tea%2Bcake&next=${encodeURIComponent(url)}`,
+      "/a?q=caf%C3%A9+tea%2Bcake",
+    );
+    expect(recorder.refuses({ method: "GET", url: origin + nested })).toBe(false);
     // Encoded too often to read.
     const deep = `${origin}/a?p=x%${"25".repeat(9)}20`;
     expect(recorder.refuses({ method: "GET", url: deep })).toBe(true);
@@ -1399,6 +1405,8 @@ describe("credentials in addresses", () => {
       `// see ?api%5Fkey=${key}-1`,
       `<p>Items</p><!-- endpoint=?api%5Fkey=${key}-1 -->`,
       `/* (#api%5Fkey=${key}-1). */`,
+      `<!-- #!api%5Fkey=${key}-1 -->`,
+      `<p>Items</p><!-- #/api%5Fkey=${key}-1 or #!/api%5Fkey=${key}-1 -->`,
     ])
       expect(linkedCredentials(body, `${origin}/`)).toEqual([`${key}-1`]);
   });

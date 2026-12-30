@@ -180,3 +180,29 @@ it("reads the controls that name a form from outside it", () => {
   const [rule] = a ? formCsrfRules(a, "https://shop.test/") : [];
   expect(rule?.source).toMatchObject({ selector: 'input[form="a"][name="csrf_token"]' });
 });
+
+it("does not count what a template holds as a control or as the form", () => {
+  const [form] = parseForms(
+    `<template><p id="a"></p><input form="a" name="old"></template>
+     <input type="hidden" form="a" name="step" value="one">
+     <form id="a" action="/a"><input name="x"><template><input name="y"></template></form>`,
+    "https://shop.test/",
+  );
+  expect(form?.fields.map((f) => f.name)).toEqual(["step", "x"]);
+});
+
+it.each([
+  ["an id that may name the item shown", "edit-42", ""],
+  [
+    "two inputs of that name",
+    "edit",
+    '<input type="hidden" disabled form="edit" name="csrf_token" value="old">',
+  ],
+])("learns no source for a token outside its form: %s", (_name, id, more) => {
+  const [form] = parseForms(
+    `${more}<input type="hidden" form="${id}" name="csrf_token" value="one"><form id="${id}" action="/a"></form>`,
+    "https://shop.test/",
+  );
+  expect(form?.fields.map((f) => f.name)).toEqual(["csrf_token"]);
+  expect(form && formCsrfRules(form, "https://shop.test/")).toEqual([]);
+});
