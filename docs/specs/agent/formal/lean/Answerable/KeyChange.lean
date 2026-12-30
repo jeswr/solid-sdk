@@ -163,9 +163,10 @@ theorem late_old_key_refused
   · exact absurd hstop (Nat.not_lt.mpr hm)
   · exact hne (hkey.symm.trans hk.symm)
 
-/-- First received before the change and decided after it, for example because a person was asked. The
-key is judged at first receipt, so with no block and a status in force the binding stands. When it is
-taken up again every other check runs again too, and only the status is in this model. -/
+/-- A message that was held, for example because a person was asked. In the constructed view, the message
+is first received from the mandate start up to but excluding the change, and is decided at or after the
+change. The modelled check uses the original receipt for the identity, with no block, and with the mandate within its
+dates and not withdrawn at the decision. Every other check runs again too and is not modelled. -/
 theorem held_across_change
     (M : Mandate) (old new : Key) (change now : Time) (m : Msg)
     (hs : m.sender = M.agent) (hk : m.key = old)
@@ -328,7 +329,12 @@ abbrev Source := Time → View
 
 /-- An answer that a receiver got at `f` may be used at `now` while it has not expired, and only as long
 as it has got no later one. `updates` are the times at which this receiver got and verified an answer
-on one route. Asking without an answer is no update. -/
+on one route. Asking without an answer is no update.
+
+This model has one route. It assumes that each update is issued, received and verified at the same
+instant, and that each later one replaces the earlier one. `reuse` gives a deadline from that instant,
+which is not included. The lemmas about the end of a key concern messages first received at or after
+that end. -/
 def Usable (reuse : Time) (updates : List Time) (f now : Time) : Prop :=
   f ∈ updates ∧ f ≤ now ∧ now < f + reuse ∧ ∀ g ∈ updates, g ≤ now → g ≤ f
 
@@ -377,9 +383,9 @@ theorem exSource_ended : EndedAt exSource 10 1 30 := by
   · exact absurd hstop (Nat.not_lt.mpr hu)
   · exact absurd hk (by decide)
 
-/-- **An example of the times.** With a reuse of 20, a receiver that asked at 29 and not since accepts
-the thief at 48. If it got another answer at 35, the old one is not usable at 36 and the thief is
-refused, while the agent goes on with its new key under the same mandate. -/
+/-- **An example of the times.** With a reuse of 20, a receiver that got and verified an answer at
+29, and none since, accepts the thief at 48. If it got another answer at 35, the old one is not usable
+at 36 and the thief is refused, while the agent goes on with its new key under the same mandate. -/
 theorem how_soon_example :
     Msg.genuine theftCustody ⟨1, 10, 3, 48, 48⟩ ∧
     Usable 20 [29] 29 48 ∧ acceptsByName (exSource 29) exMandate clear ⟨1, 10, 3, 48, 48⟩ 48 ∧
@@ -423,7 +429,8 @@ identifier. -/
 def renamedView : View := ⟨[⟨10, 1, 0, 100⟩, ⟨12, 4, 35, 100⟩], []⟩
 
 /-- The hypothesis can be met. That receiver still finds the stolen key valid for the old identifier. It
-refuses the thief under either name, and accepts the agent under the new one. -/
+refuses the message with the stolen key under either claimed name when it is shown with the new mandate,
+and accepts the agent under the new name. -/
 theorem new_name_witness :
     (∀ t, ¬ renamedView.gives 10 renamedMandate.agent t) ∧
     integrity renamedView ⟨1, 10, 3, 40, 40⟩ ∧
