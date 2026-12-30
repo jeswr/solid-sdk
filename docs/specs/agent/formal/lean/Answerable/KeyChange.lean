@@ -22,8 +22,8 @@ later withdrawal, end or block than the one shown. Issuer, scope, delegation, th
 dates, replay and approvals are not modelled. All of those checks remain necessary. That a mandate counts from its start until just
 before its end is this model's reading.
 
-Nothing here is published wording. The proposed rule changes what a specification requires, so it
-waits for the maintainer.
+The published rule is the one of version 0.1 of `mandate-signed`. The proposed rule is the one of
+version 0.2, which the maintainer accepted on 30 December 2026 and the registry does not describe yet.
 -/
 
 namespace Answerable.KeyChange
