@@ -364,6 +364,7 @@ import {
   messageStatesTerms,
   peerConfigurationNotice,
   readingValueAllowed,
+  releaseClaims,
 } from "../profile/content.js";
 import {
   buildDescription,
@@ -2175,6 +2176,7 @@ export class AgentRuntime {
         memory.facts,
       );
     this.outbound = new OutboundGate({
+      withConfiguration: (id, run) => this.withConfiguration(id, run),
       ...(this.outboundRoots && { roots: this.outboundRoots }),
       listedTool: (kind, tool) => this.#implementation.statement.tools[kind].includes(tool),
       stopped: () => this.stopped,
@@ -4986,6 +4988,14 @@ export class AgentRuntime {
         message,
         wire,
         authorities: "authorities" in checked ? checked.authorities : [],
+        ...(checked.bodyClaims && {
+          conveyance: {
+            bodyClaims: [...checked.bodyClaims],
+            contentOperation: { ...NAMED_APPROVAL_OPERATION },
+            purpose: checked.intent.purpose,
+            operation: NAMED_APPROVAL_OPERATION.id,
+          },
+        }),
         namedApproval: {
           actionDigest: pending.actionDigest,
           ...(previousAnswer ? { previousAnswer } : {}),
@@ -10034,6 +10044,7 @@ export class AgentRuntime {
         if (steps.has(name)) return async () => target.unsupportedRoots();
         // A repeat needs a current check of the recipient, which this answer can't wait for.
         if (name === "mayRepeatReply") return () => false;
+        if (name === "replyWithheld") return async () => {};
         if (name === "receiveEmail")
           return async () => ({ ok: false, reason: "unsupported-configuration" });
         if (name === "admitStatements")
@@ -18538,25 +18549,24 @@ export class AgentRuntime {
     };
   }
 
-  /** Decide the typed claims in the body of a saved message again (CORE-OUT-12). */
+  /** Decide again whether the claims in the body of a saved message may go (CORE-OUT-12). */
   private queuedBodyRefusal(entry: OutboxEntry, message: AnyMessage): ReleaseRefusal | undefined {
-    const { conveyance, intent } = entry;
     const { purpose, retentionDays } = this.queuedConveyance(entry, message);
     const { content, vocabulary, known } = this.releaseContent(
       this.state.conversations[entry.conversation] ?? { id: entry.conversation },
       message.body,
       message.kind,
-      conveyance?.contentOperation,
+      entry.conveyance?.contentOperation,
     );
-    return this.outbound.savedBodyRefusal(message, {
-      claims: conveyance?.bodyClaims,
-      content: { ...content, vocabulary },
-      // An older entry does not name its claims. What is known now is all there is.
-      known: conveyance?.bodyClaims ? undefined : known,
-      built: message.kind === "invoke" && intent?.action === "pay",
-      purpose,
-      retentionDays,
-    });
+    // An older entry does not name its claims. The gate itself built the input of a request for
+    // approval and of a payment, and typed it without claims.
+    const built = !!entry.namedApproval || entry.intent?.action === "pay";
+    const claims =
+      entry.conveyance?.bodyClaims ??
+      (built
+        ? []
+        : (releaseClaims([], message.kind, message.body, vocabulary, known).payload?.claims ?? []));
+    return this.outbound.savedBodyRefusal(message, { claims, content, purpose, retentionDays });
   }
 
   private queuedCarriedItemRefusal(
@@ -18724,6 +18734,8 @@ export class AgentRuntime {
       return { reason: "expired", detail: `message expired at ${message.expiresAt}` };
     const refusal = this.handOffRefusal(entry, message);
     if (refusal?.statusRule) return refusal;
+    if (refusal?.bodyClaim)
+      return { ...refusal, reason: "not-authorised", gateReason: refusal.reason };
     if (
       refusal?.reason === "no-agreement" ||
       refusal?.reason === "protocol-violation" ||
@@ -19365,8 +19377,9 @@ export class AgentRuntime {
     }
     if (refusal) {
       const reason =
-        (refusal.carriedItem && refusal.reason === "approval-required") ||
-        refusal.reason === "unsupported-configuration"
+        !refusal.bodyClaim &&
+        ((refusal.carriedItem && refusal.reason === "approval-required") ||
+          refusal.reason === "unsupported-configuration")
           ? refusal.reason
           : "not-authorised";
       return { sendRefusal: [unshown?.reason ?? reason, refusal.detail], refusal };
@@ -20205,7 +20218,8 @@ export class AgentRuntime {
           );
       }
       return [
-        (this.outboundRoots?.current()?.reason ?? refusal.reason) as TransmissionRefusal,
+        ((!refusal.bodyClaim && this.outboundRoots?.current()?.reason) ||
+          refusal.reason) as TransmissionRefusal,
         refusal.statusRule ? `${refusal.reason}: ${refusal.detail}` : refusal.detail,
       ];
     }
@@ -20277,28 +20291,70 @@ export class AgentRuntime {
 
   /** Read-only response fence for a reply whose signed bytes were already sent. */
   mayRepeatReply(messageId: Iri): boolean {
-    if (this.closed || this.stopped || this.snapshotNotSynced) return false;
+    return !this.repeatedReplyFence(messageId);
+  }
+
+  /**
+   * The last check of a reply that is given again, right before its response is written. Nothing
+   * comes back when the reply may go. Otherwise it stays out of the response (CORE-IN-2a), and the
+   * promise ends when the gate has recorded its stop. The row waits for its turn, like the one of
+   * a first send, because another step can be in the middle of an evaluation now.
+   */
+  replyWithheld(messageId: Iri): Promise<void> | undefined {
+    const refused = this.repeatedReplyFence(messageId);
+    if (!refused) return undefined;
+    const { message, refusal } = refused;
+    if (!message || !refusal) return Promise.resolve();
+    return this.exclusive(async () => {
+      if (refusal === "stopped") this.outbound.stopForPrincipal(message.id, message.conversation);
+      else this.outbound.refuseQueuedRelease(message, refusal);
+      this.persist();
+    }).catch((error: unknown) => {
+      // A closed runtime no longer owns its record.
+      if (!this.closed) throw error;
+    });
+  }
+
+  /** Why a reply is not given again, or undefined if it may go. Not every reason is a stop. */
+  private repeatedReplyFence(messageId: Iri):
+    | {
+        readonly message?: AnyMessage;
+        readonly refusal?: "stopped" | Parameters<OutboundGate["refuseQueuedRelease"]>[1];
+      }
+    | undefined {
+    if (this.closed || this.snapshotNotSynced) return {};
     const entry = this.state.outbox[messageId];
-    if (!entry) return false;
+    if (!entry) return {};
     const { message } = this.outboundFromEntry(entry);
+    if (this.stopped) return { message, refusal: "stopped" };
+    // The final answer came in, so nothing is refused.
+    if (this.answeredAcceptance(message)) return {};
     const commitment = this.repeatedCommitment(message);
-    if (
-      this.answeredAcceptance(message) ||
-      (!commitment && !instantBefore(this.now(), messageDeadline(message))) ||
-      this.messageAgreementRefusal(message) ||
-      (!commitment && this.endedBasis(entry))
-    )
-      return false;
+    const deadline = messageDeadline(message);
+    if (!commitment && !instantBefore(this.now(), deadline))
+      return {
+        message,
+        refusal: { reason: "expired", detail: `message expired at ${deadline}` },
+      };
+    const agreement = this.messageAgreementRefusal(message);
+    // One that waits for its agreement goes later.
+    if (agreement?.reason === "pending-agreement") return {};
+    const ended = agreement ?? (commitment ? undefined : this.endedBasis(entry));
+    if (ended) return { message, refusal: ended };
     const { countedApprovals } = this;
     this.countedApprovals = new Map(countedApprovals);
     try {
       // The receive turn checked the signed status and named approvers with fresh lookups.
-      return this.withConversation(
-        entry.conversation,
-        () =>
-          (commitment || !this.queuedReleaseRefusal(entry, message, "repeat")) &&
-          this.disclosureHold(messageId).holds,
-      );
+      return this.withConversation(entry.conversation, () => {
+        const refusal = commitment
+          ? undefined
+          : this.queuedReleaseRefusal(entry, message, "repeat");
+        if (refusal) return { message, refusal };
+        const { holds, reason } = this.disclosureHold(messageId);
+        return holds
+          ? undefined
+          : { message, refusal: { detail: reason ?? "The reply can no longer be shared." } };
+      });
     } finally {
       this.countedApprovals = countedApprovals;
     }
@@ -26541,6 +26597,16 @@ export class AgentRuntime {
     try {
       this.selectConversation(id);
       return check();
+    } finally {
+      this.carriage = previous;
+    }
+  }
+
+  private withConfiguration<T>(id: string, run: () => T): T {
+    const previous = this.carriage;
+    this.carriage = id;
+    try {
+      return run();
     } finally {
       this.carriage = previous;
     }

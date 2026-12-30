@@ -283,8 +283,12 @@ type RefusalDetails = {
   readonly block?: Resolution;
   readonly recipient?: boolean;
   readonly check?: "mandate" | "limits-approval" | "disclosure" | "data-terms";
-  /** What the message carries decided it, as evidence or in its body. */
+  /** Where the check did not fail but could not be decided. */
+  readonly verdict?: "indeterminate";
+  /** A statement that the message carries decided it. */
   readonly carriedItem?: true;
+  /** What the body says decided it. Outside, the reason is `not-authorised`. */
+  readonly bodyClaim?: true;
   /** The path that decided it under trust roots. */
   readonly path?: FactRefusal["path"];
 };
@@ -315,6 +319,8 @@ export interface OutboundDeps {
   readonly roots?: OutboundRoots;
   readonly listedTool?: (kind: ToolKind, tool: string) => boolean;
   readonly stopped?: () => boolean;
+  /** Set by the runtime: do this under another configuration that it has installed. */
+  readonly withConfiguration?: <T>(id: string, run: () => T) => T;
   readonly recordStopped?: (subject: string, conversation?: Iri) => void;
   readonly settlement?: SettlementSuite;
   readonly referencePeer?: (conversation: string) => { actor: string; party: string } | undefined;
@@ -824,9 +830,22 @@ export class OutboundGate {
     } as const;
   }
 
+  /** A message can name another configuration than the one of the step in progress. */
+  private underConfiguration<T>({ configuration }: AnyMessage, run: () => T): T {
+    return this.deps.withConfiguration ? this.deps.withConfiguration(configuration, run) : run();
+  }
+
+  /** Record a stop, under the configuration that the message names. */
   refuseQueuedRelease(
     message: AnyMessage,
     refusal: RefusalDetails & { reason?: string; statusRule?: true },
+  ): void {
+    this.underConfiguration(message, () => this.recordQueuedRefusal(message, refusal));
+  }
+
+  private recordQueuedRefusal(
+    message: AnyMessage,
+    refusal: Parameters<OutboundGate["refuseQueuedRelease"]>[1],
   ): void {
     const gate = this.deps.gate;
     const reason = refusal.reason ?? "not-authorised";
@@ -839,9 +858,10 @@ export class OutboundGate {
       kind: "check",
       check,
       verdict:
-        reason === "lookup-failed" || (path && path.verdict === "indeterminate")
+        refusal.verdict ??
+        (reason === "lookup-failed" || (path && path.verdict === "indeterminate")
           ? "indeterminate"
-          : "fail",
+          : "fail"),
       ...(path && rootTrace(path)),
       messageId: message.id,
       recordSubject: this.recordSubject,
@@ -5374,7 +5394,7 @@ export class OutboundGate {
     const untyped =
       !need && payload.unknown && freeStrings(message.body, vocabulary, at.known).length === 0;
     const items: { item: ContextItem; terms: TermsVerdict; recipientBlock?: Resolution }[] = [];
-    let blocked: TermsVerdict | undefined;
+    let blocked: { terms: TermsVerdict; recipientBlock?: Resolution } | undefined;
     if (!need && !untyped)
       for (const item of memory.context(gate.taskId ?? message.conversation)) {
         if (!claims.includes(item.claimType)) continue;
@@ -5388,9 +5408,9 @@ export class OutboundGate {
         const { terms } = checked;
         if (
           terms.verdict !== "pass" &&
-          (!blocked || termsVerdictPriority(terms) > termsVerdictPriority(blocked))
+          (!blocked || termsVerdictPriority(terms) > termsVerdictPriority(blocked.terms))
         )
-          blocked = terms;
+          blocked = checked;
         if (terms.reason === "prohibited" || terms.prohibited) break;
       }
     return { need, untyped, items, blocked };
@@ -5398,44 +5418,41 @@ export class OutboundGate {
 
   /**
    * Why the body of a saved message must not leave now. `claims` names the claim types that were
-   * found in it when it was made. Only what is typed is decided: a string that was known then and
-   * is not known any more says nothing here.
+   * found in it when it was made. A version of a configuration keeps its vocabulary (CORE-L-17), so
+   * the body is not read again: only what is allowed for these types is decided again.
    */
   savedBodyRefusal(
     message: AnyMessage,
     saved: {
-      readonly claims?: readonly string[];
+      readonly claims: readonly string[];
       readonly content?: ContentProfile;
-      readonly known?: KnownContent;
-      /** The gate built the body itself, so its data needs no type. */
-      readonly built?: boolean;
       readonly purpose?: Iri;
       readonly retentionDays?: number;
     },
   ): ReleaseRefusal | undefined {
-    const vocabulary = { ...this.deps.gate.vocabulary, ...saved.content?.vocabulary };
-    const { payload } = releaseClaims([], message.kind, message.body, vocabulary, saved.known);
-    const claims = [...new Set([...(payload?.claims ?? []), ...(saved.claims ?? [])])];
-    if (!payload && claims.length === 0) return;
-    const { need, untyped, blocked } = this.bodyClaimDecision(
-      message,
-      { claims, unknown: !saved.built && payload?.unknown === true },
-      { ...saved, recipient: message.to?.party ?? message.to?.actor },
+    if (saved.claims.length === 0) return;
+    const { need, blocked } = this.underConfiguration(message, () =>
+      this.bodyClaimDecision(
+        message,
+        { claims: saved.claims, unknown: false },
+        { ...saved, recipient: message.to?.party ?? message.to?.actor },
+      ),
     );
-    if (need || untyped)
+    if (need)
       return {
-        reason: need ?? "missing-context",
-        carriedItem: true,
+        reason: need,
+        bodyClaim: true,
         check: "disclosure",
-        detail: need
-          ? "The purpose no longer needs what the message says."
-          : "The message holds data that no vocabulary types.",
+        verdict: "indeterminate",
+        detail: "The purpose no longer needs what the message says.",
       };
     if (blocked)
       return {
-        reason: blocked.reason,
-        carriedItem: true,
+        reason: blocked.terms.reason,
+        bodyClaim: true,
         check: "data-terms",
+        ...(blocked.terms.verdict === "indeterminate" && { verdict: "indeterminate" }),
+        ...(blocked.recipientBlock && { block: blocked.recipientBlock }),
         detail: "The terms of what the message says no longer allow this release.",
       };
   }
@@ -6480,7 +6497,7 @@ export class OutboundGate {
             },
           );
       }
-      const { blocked } = body;
+      const blocked = body.blocked?.terms;
       if (blocked && (!itemStop || termsVerdictPriority(blocked) === prohibitionPriority))
         holdItem(
           blocked.reason,

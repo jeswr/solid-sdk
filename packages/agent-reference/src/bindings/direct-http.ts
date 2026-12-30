@@ -135,7 +135,7 @@ function requestFrame(head: RequestHead, maxBytes: number) {
 
 type DirectHttpRuntime = Pick<
   AgentRuntime,
-  "receive" | "endpointsFor" | "mayRepeatReply" | "transmit"
+  "receive" | "endpointsFor" | "replyWithheld" | "transmit"
 >;
 
 export interface DirectHttpOptions {
