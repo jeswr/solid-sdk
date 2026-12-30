@@ -563,7 +563,7 @@
     skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
     skos:notation "fits-conversation" ;
     skos:prefLabel "Fits conversation"@en ;
-    skos:definition "The message opens a conversation, or it belongs to an open one that its sender is a party to, and it can come next there."@en ;
+    skos:definition "The message opens a conversation, or it belongs to an open one that its sender is a party to, and it can come next there. The answer that settles an acceptance fits also after the conversation has ended."@en ;
     skos:broader <https://answerableagents.org/ns/reason-codes/pass> .
 
 <https://w3id.org/jeswr/awp#result/authority-valid> a skos:Concept ;
@@ -1087,7 +1087,7 @@
     skos:topConceptOf <https://answerableagents.org/ns/checks> ;
     skos:notation "inbound" ;
     skos:prefLabel "Inbound checks"@en ;
-    skos:definition "The checks run on every message that arrives."@en .
+    skos:definition "The checks run on a message that arrives. Integrity comes first. A message that fails it, and a repeat of one that was evaluated before, get no further check."@en .
 
 <https://answerableagents.org/ns/checks/outbound> a skos:Concept ;
     skos:inScheme <https://answerableagents.org/ns/checks> ;
@@ -1114,7 +1114,7 @@
     skos:inScheme <https://answerableagents.org/ns/checks> ;
     skos:notation "conversation" ;
     skos:prefLabel "Conversation"@en ;
-    skos:definition "Inbound. Does the message fit the conversation? It runs after the integrity check and before the source check."@en ;
+    skos:definition "Inbound. Does the message fit the conversation: its kind, the messages it refers to, the operation it names and the digest of terms it gives? It runs after integrity has passed and before the source check."@en ;
     skos:broader <https://answerableagents.org/ns/checks/inbound> .
 
 <https://w3id.org/jeswr/awp#check/source> a skos:Concept ;

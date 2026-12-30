@@ -7,8 +7,8 @@ implementation that claims it. The revisions are listed at the end.
 
 [Answerable Core](01-core.md) says what an agent must establish before it admits content or
 acts, and what its record must show. It does not say how. This document defines one standard
-way: a decision engine with eleven checks, a fixed order, a fixed set of verdicts, and rules
-for turning verdicts into outcomes. It stands to Answerable Core as the ODRL Formal
+way: a decision engine with ten checks, and an eleventh from version 0.2 of the list of checks,
+a fixed order, a fixed set of verdicts, and rules for turning verdicts into outcomes. It stands to Answerable Core as the ODRL Formal
 Semantics stands to the ODRL Information Model. One says what a policy means. The other
 defines an evaluator.
 
@@ -111,7 +111,7 @@ The verdicts map to the three results Answerable Core distinguishes (its section
 
 ## 5. The checks
 
-An engine runs **inbound checks** on every message that arrives and **outbound checks** on
+An engine runs **inbound checks** on a message that arrives and **outbound checks** on
 every action that is proposed.
 
 ### 5.1 Verdicts and outcomes
@@ -304,35 +304,45 @@ In the words of the W3C Verifiable Credentials Data Model, integrity is *verific
 this authentic and current. The other four are *validation*: does it meet this receiver's
 rules. Deciding to accept an issuer is validation, not verification.
 
-**Conversation.** One more named check runs after integrity and before the trust framework
-check. It asks: *does this message fit the conversation?* It looks at the exchange and not at
-the content, so it stands beside the five questions of the table and is recorded under the
-check id `conversation`.
+**Conversation.** Under version 0.2 of the list of checks, one more named check runs after
+integrity has passed and before the trust framework check. It asks: *does this message fit the
+conversation?* It compares the message with the exchange: its kind, the messages it refers to,
+the operation it names and the digest of terms it gives. It does not judge what the message
+says about the world. It stands beside the five questions of the table and is recorded under
+the check id `conversation`.
 
 - *Pass.* The message opens a conversation, or it belongs to one that its sender is a party to
   and that is still open. It is of a kind that can come next, and the message it refers to
-  exists. The operation it names is one the receiver offers, and a digest of terms it gives is
-  the digest of those terms. A public request opens a conversation.
-- *Fail.* Anything else gives `fail`, and the outcome is refuse. The code is the first of these
-  that applies: `protocol-violation` when the sender is not a party to the conversation or it
+  exists (when it names one). The operation it names is one the receiver offers, and a digest of terms it gives is
+  the digest of those terms. A public request opens a conversation. The answer
+  that settles an acceptance fits also after the conversation has ended.
+- *Fail.* Anything else gives `fail`, and the outcome is refuse. When the receiver has no room
+  for the conversation that the message, or the refusal of it, would open, the code is
+  `capacity`, whatever else is wrong. Otherwise it is the first of these that applies: `protocol-violation` when the sender is not a party to the conversation or it
   does not exist, `conversation-closed` when it has ended, `unsupported-operation` when the
   receiver does not offer the operation, `terms-digest-mismatch` when the digest is not that of
   the terms, `no-agreement` when it is a request under an agreement that this conversation does
   not have, and `protocol-violation` for any other misfit. The commitments profile in force
   can name another code for a case of its own, such as `expired` for an acceptance that comes
-  after the offer's time, and it says when a withdrawal still fits. A stranger gets the
-  same code for a conversation of others as for one that does not exist. Only a message that
-  opens a conversation under an identifier already in use shows that it is in use, so an
-  identifier should be one that nobody can guess.
+  after the offer's time, and it says when a withdrawal still fits. The record gives
+  the same code for a conversation of others as for one that does not exist. The sender can
+  still learn something: a signed opening under a free identifier gets a reply, and one under an
+  identifier in use gets none. An identifier should therefore be one that nobody can guess.
 - *Not part of it.* A kind or a configuration that the receiver does not support, a step down
-  (BL-9) and the limit on rounds keep the codes and the checks they had.
-- *Replies.* They do not change, except when a message has more than one fault. The reply then
-  gives the code of the finding. The check gives the refusal a finding to rest on (CORE-E-9):
-  before, the record gave one of these reasons and no named check supported it.
+  (BL-9) and the limit on rounds keep the codes and the checks they had. A request for the
+  approval of a named person goes to that person's inbox, so it passes whatever has become of
+  the conversation that it names. The limit on the number of messages in a conversation is part
+  of the check and gives `protocol-violation`.
+- *Replies.* The check decides the code of a refusal and not whether there is one. A message
+  that got no reply without the check gets none with it. Two replies differ from version 0.1 of
+  the list. A message with more than one fault gets the code of the finding. An `accept` that
+  does not fit while another one waits for a decision gets a `refuse` and not an
+  `indeterminate`. The check gives the refusal a finding to rest on (CORE-E-9).
 - *From when.* Version 0.2 of the list of checks (`https://answerableagents.org/ns/checks`) adds
   `conversation`, and version 0.2 of the reason codes adds its pass code, `fits-conversation`. A
-  configuration that fixes version 0.2 of the list of checks therefore also fixes version 0.2 of
-  the reason codes. Under a configuration that fixes version 0.1 of the list of checks, or none,
+  configuration that fixes version 0.2 of the list of checks therefore also fixes exactly one
+  version of the core reason codes, which is 0.2. It fixes the list of codes that profiles add
+  too, because `capacity` is in that list. Under a configuration that fixes version 0.1 of the list of checks, or none,
   a gate run has no verdict of this check. That is not a skipped check (CORE-C-4), and such a
   configuration has ten checks.
 
@@ -351,7 +361,8 @@ check id `conversation`.
   identifier it has already seen with different content, and a message addressed to someone
   else.
 - **CORE-IN-2a. A message identifier seen before.** A receiver keeps, for each message
-  it has evaluated, its replay key, the digest of the message and the reply it gave, at
+  it has evaluated, its replay key, the digest of the message and the reply it gave
+  ([Commitments](18-commitments.md), section 4, names one refusal that need not be kept), at
   least until the time window of that message has closed. The **replay key** is the pair
   of the sender the proof establishes and the message identifier (CORE-M-2). A public
   request has no sender, and its replay key is the identifier alone, in a space kept apart
@@ -917,7 +928,13 @@ configuration published after them (CORE-L-15).
 
 - Section 5.2 says from which versions the check `conversation` applies: version 0.2 of the list
   of checks and version 0.2 of the reason codes, which are published with this revision. The
-  published configurations fix version 0.1 of both, so nothing changes for them. The reference
-  engine runs the check under a configuration that fixes version 0.2 of the list of checks.
-- Section 5.2 also gives `no-agreement` as a code of this check, and says that a message with
-  more than one fault gets the code of the finding in the reply.
+  published configurations fix version 0.1 of both, so their verdicts and codes stay the same.
+  Two corrections in the reference engine reach them too: what happens to a late message while
+  an agreement is pending, and to a counteroffer that does not fit.
+- The reference engine runs the check under a configuration that fixes version 0.2 of the list
+  of checks. It does not start such a configuration together with trust roots, and it takes no
+  message under one on its settlement path.
+- Section 5.2 also gives `no-agreement` and `capacity` as codes of this check, and says which two
+  replies differ: that for a message with more than one fault, and that for an `accept` that does
+  not fit while another one waits.
+- CORE-IN-2a points to the one refusal that need not be kept.

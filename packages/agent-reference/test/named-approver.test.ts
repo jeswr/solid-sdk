@@ -829,6 +829,7 @@ it("checks that a request for a named approval fits its conversation (CORE-C-4)"
   expect(reviewer.pendingIncomingNamedApprovals()).toHaveLength(1);
 });
 
+// The test sets this state itself. We could not show that it can be reached in normal use.
 it("takes a request for a named approval while an agreement with its sender is pending", async () => {
   const f = await fixture();
   const { runtime: reviewer } = await f.cast.runtime("reviewer", [], []);

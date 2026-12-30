@@ -240,8 +240,8 @@ states results. It does not say how an agent reaches them, in what order it asks
 questions, or which part of the agent asks them. The clauses below are not steps.
 
 An agent can meet this section with any engine. [Answerable Decision
-Semantics](06-decision-semantics.md) defines a standard one: eleven checks in a fixed order,
-with fixed verdicts. It is optional, and it is the way the reference implementation meets
+Semantics](06-decision-semantics.md) defines a standard one: ten checks, and an eleventh
+from version 0.2 of the list of checks, in a fixed order, with fixed verdicts. It is optional, and it is the way the reference implementation meets
 this section. The [reference architecture](02-reference-architecture.md) is a guide to
 building an agent around such an engine. It is not normative.
 
