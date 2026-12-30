@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { freshRdf } from "../pod/rdf-read.js";
@@ -160,6 +161,7 @@ export function createFetchPodWriter(
         profileDocumentUrl: options.profileDocumentUrl,
         podRoot,
         registrations: [...registrations],
+        verifyPrivateDestination: options.verifyPrivateDestination,
         fetchImpl: transport.rechecking(() => guard?.()),
         guard,
       }),

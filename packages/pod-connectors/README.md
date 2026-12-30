@@ -3,6 +3,7 @@
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 <!-- AUTHORED-BY Codex GPT-6.2 -->
 <!-- AUTHORED-BY Claude Fable 5.2 (date policy notes, Garmin GPX reader) -->
+<!-- AUTHORED-BY GPT-6.3 Astra (OpenAI Codex) -->
 # @jeswr/pod-connectors
 
 > Experimental — AI-agent-generated. Security-critical; private until conformance is gate-green.
@@ -144,7 +145,9 @@ confirming a document and the 10 for removing one go on during it.
 `createStoragePodWriter` takes a finished storage client and sends each request once, and so does
 the command line, whose `--watch` runs again by itself.
 
-Type Index registration retains the existing public-index fallback, which is tracked separately.
+Imports use the private type index in the preferences file or on older profile cards.
+If there is no private link, the writer adds one in preferences when the profile names
+that file, otherwise on the profile. It refuses conflicting links and public indexes.
 Another app may set up the same profile while an import registers its documents: a 412 there is read
 again and retried, never overwritten.
 

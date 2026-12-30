@@ -11,6 +11,7 @@
  */
 
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import {
   DatasetWrapper,
@@ -130,6 +131,30 @@ export function typeIndexLinks(
  * link; the app never takes blanket write access to profile documents.
  */
 export class ProfileTypeIndexAnchor extends TermWrapper {
+  get preferencesFiles(): Set<string> {
+    return SetFrom.subjectPredicate(
+      this,
+      "http://www.w3.org/ns/pim/space#preferencesFile",
+      NamedNodeAs.string,
+      NamedNodeFrom.string,
+    );
+  }
+  get publicIndexes(): Set<string> {
+    return SetFrom.subjectPredicate(
+      this,
+      `${SOLID}publicTypeIndex`,
+      NamedNodeAs.string,
+      NamedNodeFrom.string,
+    );
+  }
+  get privateIndexes(): Set<string> {
+    return SetFrom.subjectPredicate(
+      this,
+      `${SOLID}privateTypeIndex`,
+      NamedNodeAs.string,
+      NamedNodeFrom.string,
+    );
+  }
   get publicIndex(): string | undefined {
     return OptionalFrom.subjectPredicate(this, `${SOLID}publicTypeIndex`, NamedNodeAs.string);
   }

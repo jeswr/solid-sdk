@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { type StorageClient, StorageError, type WriteResult } from "@jeswr/storage-client";
 import { createSolidBackend, type SolidBackendOptions } from "@jeswr/storage-client/solid";
@@ -219,6 +220,7 @@ export function createStoragePodWriter(options: StoragePodWriterOptions): PodWri
           profileDocumentUrl: typeIndex.profileDocumentUrl,
           podRoot: typeIndex.podRoot ?? storage.root,
           registrations: [...registrations],
+          verifyPrivateDestination: options.verifyPrivateDestination,
           storageFor: typeIndex.storageFor ?? (() => storage),
           signal,
           finishMutations: privateWrites,
