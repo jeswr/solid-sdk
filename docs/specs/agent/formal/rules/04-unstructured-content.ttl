@@ -3,6 +3,7 @@
 # those of ../answerable-decision-semantics.ttl. Conditions that need facts a trace does
 # not carry are stated in rdfs:comment only.
 @prefix ans: <https://answerableagents.org/ns#>.
+@prefix under: <https://answerableagents.org/ns/applicability/>.
 @prefix rule: <https://answerableagents.org/ns/rule/>.
 @prefix check: <https://w3id.org/jeswr/awp#check/>.
 @prefix v: <https://w3id.org/jeswr/awp#verdict/>.
@@ -10,11 +11,14 @@
 @prefix r: <https://w3id.org/jeswr/awp#reason/>.
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
 
-rule:reading-method-unlisted a ans:CheckRule; ans:verdictReason r:method-not-accepted;
+under:unstructured-content a ans:Applicability; rdfs:label "Content that does not fit, draft 0.5";
+    rdfs:comment "The text of 13 November 2026 as revised on 14 and 28 December 2026. The draft number is unchanged.".
+under:closed-methods a ans:Applicability; rdfs:label "A configuration whose reliance profile has a closed list of methods";
+    rdfs:comment "For example baseline/0.1, which selects precedence-rules and version 0.1 of the scheme of methods. The requirement to use self-reported binds only where version 0.2 of the scheme is selected, and no published configuration does that (UNS-3).".
+
+rule:reading-method-unlisted a ans:CheckRule; ans:appliesUnder under:closed-methods; ans:verdictReason r:method-not-accepted;
     rdfs:comment "A reading by a person whose method the profile in force does not accept, or that has no method it accepts, is recorded with its author and is not relied on (UNS-3). The clause names no check.".
-rule:free-text-context a ans:CheckRule; ans:orderedCases ( rule:free-text-asked rule:free-text-stopped );
-    rdfs:comment "Free text whose context held an item that could not itself be sent to this recipient for this purpose, or content from a source that was not accepted (UNS-9, UNS-9a).".
-rule:free-text-asked a ans:CheckRule; ans:atCheck check:disclosure; ans:givesVerdict v:ask-principal; ans:verdictReason r:context-not-clear;
-    rdfs:comment "The mandate allows step-up authorization: the approver it authorizes is shown the text.".
-rule:free-text-stopped a ans:CheckRule; ans:atCheck check:disclosure; ans:givesVerdict v:fail; ans:outcome o:stop;
-    rdfs:comment "The mandate allows no one to decide: the action stops. The clause gives no reason code of its own for this case.".
+rule:free-text-asked a ans:CheckRule; ans:appliesUnder under:unstructured-content; ans:atCheck check:disclosure; ans:givesVerdict v:ask-principal; ans:verdictReason r:context-not-clear;
+    rdfs:comment "Free text whose context held an item that could not itself be sent to this recipient for this purpose, or content from a source that was not accepted, and the mandate allows step-up authorization. There is no approval of this exact text yet: an approved text is not asked about again. The approver the mandate authorizes is shown the text (UNS-9, UNS-9a). The message that a prose answer replies to is an exception with conditions of its own (UNS-9).".
+rule:free-text-stopped a ans:CheckRule; ans:appliesUnder under:unstructured-content; ans:atCheck check:disclosure; ans:givesVerdict v:fail; ans:outcome o:stop;
+    rdfs:comment "The same text where the mandate allows no one to decide: the action stops. The clause gives no reason code of its own for this case. It excludes rule:free-text-asked.".
