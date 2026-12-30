@@ -3,13 +3,16 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-42)
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { canonicalNQuads } from "@jeswr/solid-vc";
+import { type CompactJWSHeaderParameters, CompactSign } from "jose";
 import { describe, expect, it, vi } from "vitest";
-import { digestBytes } from "../src/core/canonical.js";
+import { canonicalJson, digestBytes } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
-import { generateSigningKey } from "../src/mechanisms/jws.js";
+import { generateSigningKey, signCompact, verifyCompact } from "../src/mechanisms/jws.js";
+import { TYP } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { MessageNode } from "../src/model/message-nodes.js";
 import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
+import { BASELINE } from "../src/suites/baseline.js";
 import { VC_CONTEXT } from "../src/wire/contexts.js";
 import {
   ANSWERABLE_CONTEXT,
@@ -522,4 +525,212 @@ it("checks JWS integrity before RDF shape conversion", async () => {
     reason: "malformed",
     detail: expect.stringContaining("Shape;path="),
   });
+});
+
+describe.each(["0.1", "0.2"])("jws %s message forms", (jwsVersion) => {
+  it("verifies both forms and compares their protected document", async () => {
+    const { key } = await generateSigningKey();
+    const options = {
+      suite: "jws" as const,
+      jwsVersion,
+      key,
+      verificationMethod: `urn:awp:key:${key.kid}`,
+      created: String(message().createdAt),
+      resolve: (kid: string) => (kid === key.kid ? key : undefined),
+    };
+    const long = await sign(message(), options);
+    const proof = long.proof as { type: string; jws: string };
+    const [header, payload, signature] = proof.jws.split(".");
+    expect(payload).not.toBe("");
+    const short = { ...long, proof: { ...proof, jws: `${header}..${signature}` } };
+    for (const form of [long, short]) {
+      expect(await verify(JSON.stringify(form), "application/ld+json", options)).toMatchObject({
+        ok: true,
+      });
+      expect(await digest(form, "jws")).toBe(await digest(message(), "jws"));
+      expect(
+        await verify(
+          JSON.stringify({ ...form, conversation: "urn:awp:test:changed" }),
+          "application/ld+json",
+          options,
+        ),
+      ).toMatchObject({ ok: false, reason: "bad-signature" });
+    }
+    const preferred = await sign(message(), { ...options, omitJwsPayload: true });
+    expect(preferred).toEqual(jwsVersion === "0.2" ? short : long);
+  });
+});
+
+it.each([
+  "maxStringLength",
+  "maxEnvelopeBytes",
+] as const)("uses the received %s boundary for both forms under 0.2", async (limit) => {
+  const { key } = await generateSigningKey();
+  const options = {
+    suite: "jws" as const,
+    jwsVersion: "0.2",
+    key,
+    verificationMethod: `urn:awp:key:${key.kid}`,
+    created: String(message().createdAt),
+    resolve: () => key,
+  };
+  const input = message();
+  const long = await sign(input, options);
+  const proof = long.proof as { type: string; jws: string };
+  const [head, , signature] = proof.jws.split(".");
+  const short = { ...long, proof: { ...proof, jws: `${head}..${signature}` } };
+  const length = (form: typeof long) =>
+    limit === "maxStringLength"
+      ? (form.proof as typeof proof).jws.length
+      : Buffer.byteLength(JSON.stringify(form));
+  for (const form of [long, short]) {
+    const bytes = JSON.stringify(form);
+    expect(
+      await verify(bytes, "application/ld+json", {
+        ...options,
+        limits: { ...DEFAULT_LIMITS, [limit]: length(form) },
+      }),
+    ).toMatchObject({ ok: true });
+    expect(
+      await verify(bytes, "application/ld+json", {
+        ...options,
+        limits: { ...DEFAULT_LIMITS, [limit]: length(form) - 1 },
+      }),
+    ).toMatchObject({ ok: false, reason: "bounds-exceeded" });
+  }
+  expect(
+    await sign(input, { ...options, limits: { ...DEFAULT_LIMITS, [limit]: length(long) - 1 } }),
+  ).toEqual(short);
+});
+
+it("checks the raw canonical payload, the exact header and the key thumbprint under 0.2", async () => {
+  const { key } = await generateSigningKey();
+  const document = message();
+  const header = { alg: key.alg, kid: key.kid, typ: "awp-jsonld+jws" };
+  const signed = (payload: string, protectedHeader: CompactJWSHeaderParameters = header) =>
+    new CompactSign(new TextEncoder().encode(payload))
+      .setProtectedHeader(protectedHeader)
+      .sign(key.privateKey);
+  const check = (jws: string, jwsVersion = "0.2") =>
+    verify(
+      JSON.stringify({ ...document, proof: { type: "JwsProof", jws } }),
+      "application/ld+json",
+      {
+        suite: "jws",
+        jwsVersion,
+        resolve: () => key,
+      },
+    );
+  const canonical = canonicalJson(document);
+  for (const [payload, protectedHeader] of [
+    [`${canonical}\n`, header],
+    [canonical, { ...header, typ: TYP.statement }],
+    [canonical, { ...header, issuer: "urn:test:unexpected" }],
+  ] as const) {
+    const jws = await signed(payload, protectedHeader);
+    for (const version of ["0.1", "0.2"])
+      expect(await check(jws, version)).toMatchObject({ ok: false, reason: "bad-signature" });
+  }
+  const alias = await signed(canonical, { ...header, kid: "urn:test:not-a-thumbprint" });
+  expect(await check(alias, "0.1")).toMatchObject({ ok: true });
+  expect(await check(alias)).toMatchObject({ ok: false, reason: "bad-signature" });
+});
+
+it.each([
+  TYP.statement,
+  TYP.mandate,
+  TYP.approval,
+  TYP.representation,
+  TYP.principalInstruction,
+  "awp-agreement-credential+jws",
+])("refuses another statement's typ and an absent payload where %s is expected", async (typ) => {
+  const { key } = await generateSigningKey();
+  const options = {
+    typ,
+    allowedAlgs: [key.alg],
+    limits: DEFAULT_LIMITS,
+    resolve: () => key,
+  };
+  const jws = await signCompact(key, typ, { issuer: "urn:test:issuer" });
+  const [head, , signature] = jws.split(".");
+  expect(await verifyCompact(jws, options)).toMatchObject({ outcome: "valid" });
+  expect(await verifyCompact(`${head}..${signature}`, options)).toMatchObject({
+    outcome: "invalid",
+  });
+  expect(await verifyCompact(await signCompact(key, "awp-jsonld+jws", {}), options)).toMatchObject({
+    outcome: "invalid",
+  });
+});
+
+it.each([
+  "string",
+  "node reference",
+])("refuses a nested statement without a payload for a 0.2 configuration named by %s", async (reference) => {
+  const { key } = await generateSigningKey();
+  const source = await signCompact(key, TYP.statement, {
+    issuer: "urn:test:issuer",
+    claimType: "number",
+    value: 1,
+  });
+  const node = MessageNode.toNode({
+    id: "urn:awp:test:message",
+    profile: PILOT_PROFILE,
+    configuration: "urn:awp:test:configuration",
+    conversation: "urn:awp:test:conversation",
+    createdAt: "2026-11-13T10:00:00.000Z",
+    expiresAt: "2026-11-13T11:00:00.000Z",
+    from: { actor: "urn:awp:test:sender-actor" },
+    to: { actor: "urn:awp:test:recipient-actor" },
+    kind: "describe",
+    body: { want: ["configurations"] },
+    evidence: [{ role: "credential", format: "jws", value: source }],
+  });
+  const document = await writeDocument(node);
+  const configurationId = String(document.configuration);
+  if (reference === "node reference") document.configuration = { id: configurationId };
+  const [head, , signature] = source.split(".");
+  const changed = JSON.parse(JSON.stringify(document).replace(source, `${head}..${signature}`));
+  const signed = await sign(changed, {
+    suite: "jws",
+    key,
+    verificationMethod: `urn:awp:key:${key.kid}`,
+    created: String(document.createdAt),
+  });
+  expect(
+    await verify(JSON.stringify(signed), "application/ld+json", {
+      suite: "jws",
+      jwsVersion: "0.2",
+      resolve: () => key,
+    }),
+  ).toMatchObject({ ok: false, detail: "nested-jws-payload-required" });
+
+  const packet = {
+    format: "awp-jsonld/0.1" as const,
+    jsonld: JSON.stringify(signed),
+    attachments: [],
+  };
+  const trust = await TrustStore.load({
+    version: 1,
+    owner: "urn:test:receiver",
+    sourceAuthority: [],
+    keys: [
+      {
+        kid: key.kid,
+        alg: key.alg,
+        publicJwk: key.publicJwk,
+        role: "actor",
+        subject: "urn:awp:test:sender-actor",
+      },
+    ],
+  });
+  const restore = new RecordedMessageRestore();
+  const proof = encodeMessageProof(packet);
+  const at = String(document.createdAt);
+  const selected = {
+    ...BASELINE,
+    pilotConfiguration: configurationId,
+    versions: { authenticity: "0.2" },
+  };
+  expect(await restore.read(proof, trust, at)).toBeDefined();
+  expect(await restore.read(proof, trust, at, { configuration: selected })).toBeUndefined();
 });

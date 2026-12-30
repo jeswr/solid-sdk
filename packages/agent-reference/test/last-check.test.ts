@@ -1,0 +1,353 @@
+// AUTHORED-BY Codex GPT-6.1 Sol
+import { expect, it, vi } from "vitest";
+import { CONFIG_ED25519 } from "../src/profile/configurations.js";
+import { TransmissionLastCheckError, wireDigest } from "../src/runtime/transmission.js";
+import type { RuntimeState } from "../src/store/state.js";
+import { controlsFixture, operation, required, sender } from "./helpers/runtime-controls.js";
+
+it.each([
+  "throw",
+  "wrap",
+  "reject",
+] as const)("records a last-check refusal even when send handles it by %s", async (mode) => {
+  const f = await controlsFixture();
+  const rt = await f.make();
+  try {
+    const out = required((await f.start(rt)).outbound[0]);
+    const dispatched = vi.fn();
+    const result = await rt.transmit(
+      { messageId: out.id, binding: "test", externalId: "test", wireDigest: wireDigest(out.wire) },
+      {
+        send: async (_, lastCheck) => {
+          await rt.stop(await f.instruction("stop", 1));
+          try {
+            lastCheck();
+          } catch (error) {
+            expect(error).toBeInstanceOf(TransmissionLastCheckError);
+            if (mode === "throw") throw error;
+            if (mode === "wrap") throw new Error("wrapped", { cause: error });
+            return { outcome: "rejected", detail: "binding hid the reason" };
+          }
+          dispatched();
+          return { outcome: "accepted", providerRef: "test" };
+        },
+      },
+    );
+    expect(result).toMatchObject({ status: "refused", reason: "stopped-by-principal" });
+    expect(dispatched).not.toHaveBeenCalled();
+    expect(rt.transmissions()).toMatchObject([{ status: "not-sent" }]);
+    expect(f.ledger.entries().some(({ record }) => record.type === "transmission-refused")).toBe(
+      true,
+    );
+  } finally {
+    rt.close();
+  }
+});
+
+it("keeps refusing an unsent attempt after its disclosure condition recovers", async () => {
+  const f = await controlsFixture();
+  let holds = true;
+  const rt = await f.make({
+    disclosureChecks: {
+      available: () => (holds ? { ok: true } : { ok: false, reason: "unavailable" }),
+    },
+  });
+  try {
+    const out = required(
+      (
+        await rt.startInvocation({
+          peer: sender,
+          operation,
+          input: {},
+          basis: { kind: "public" },
+          models: [],
+          configuration: CONFIG_ED25519,
+          discover: false,
+          conditions: [{ kind: "available", ref: {} }],
+        })
+      ).outbound[0],
+    );
+    const provider = vi.fn(() => ({ outcome: "accepted" as const, providerRef: "test" }));
+    const refusals: unknown[] = [];
+    const result = await rt.transmit(
+      { messageId: out.id, binding: "test", externalId: "test", wireDigest: wireDigest(out.wire) },
+      {
+        send: async (_, lastCheck) => {
+          holds = false;
+          try {
+            lastCheck();
+          } catch (error) {
+            refusals.push(error);
+          }
+          holds = true;
+          try {
+            lastCheck();
+          } catch (error) {
+            refusals.push(error);
+            throw error;
+          }
+          return provider();
+        },
+      },
+    );
+    expect(refusals).toHaveLength(2);
+    expect(refusals[0]).toBeInstanceOf(TransmissionLastCheckError);
+    expect(refusals[1]).toBe(refusals[0]);
+    expect(provider).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ status: "refused", reason: "condition-failed" });
+    expect(rt.transmissions()).toMatchObject([{ status: "not-sent", unsent: 1, unsentAttempt: 1 }]);
+  } finally {
+    rt.close();
+  }
+});
+
+it.each([
+  "accepted",
+  "rejected",
+  "throw",
+] as const)("keeps the provider outcome after a successful check (%s)", async (outcome) => {
+  const f = await controlsFixture();
+  const rt = await f.make();
+  try {
+    const out = required((await f.start(rt)).outbound[0]);
+    const reached: string[] = [];
+    let returned: unknown;
+    const result = await rt.transmit(
+      { messageId: out.id, binding: "test", externalId: "test", wireDigest: wireDigest(out.wire) },
+      {
+        send: async (_, lastCheck) => {
+          lastCheck();
+          reached.push("first check");
+          await rt.stop(await f.instruction("stop", 1));
+          expect(lastCheck).toThrow(TransmissionLastCheckError);
+          reached.push("second check");
+          if (outcome === "throw") throw new Error("lost reply");
+          const answer =
+            outcome === "accepted"
+              ? { outcome, providerRef: "test" }
+              : { outcome, detail: "rejected" };
+          returned = answer;
+          return answer;
+        },
+      },
+    );
+    expect(reached).toEqual(["first check", "second check"]);
+    expect(returned).toEqual(
+      outcome === "throw"
+        ? undefined
+        : outcome === "accepted"
+          ? { outcome, providerRef: "test" }
+          : { outcome, detail: "rejected" },
+    );
+    expect(result.status).toBe(
+      outcome === "accepted" ? "sent" : outcome === "rejected" ? "not-sent" : "uncertain",
+    );
+  } finally {
+    rt.close();
+  }
+});
+
+it("keeps an accepted outcome even if the only last check refused", async () => {
+  const f = await controlsFixture();
+  const rt = await f.make();
+  try {
+    const out = required((await f.start(rt)).outbound[0]);
+    expect(
+      await rt.transmit(
+        {
+          messageId: out.id,
+          binding: "test",
+          externalId: "test",
+          wireDigest: wireDigest(out.wire),
+        },
+        {
+          send: async (_, lastCheck) => {
+            f.advance(Date.parse(out.message.expiresAt) - f.now().getTime());
+            expect(lastCheck).toThrow(TransmissionLastCheckError);
+            return { outcome: "accepted", providerRef: "test" };
+          },
+        },
+      ),
+    ).toMatchObject({ status: "sent" });
+  } finally {
+    rt.close();
+  }
+});
+
+it("a resend refused at the fence leaves the earlier attempt unresolved", async () => {
+  const f = await controlsFixture();
+  const rt = await f.make({ retention: { closedRetentionMs: 0 } });
+  try {
+    const out = required((await f.start(rt)).outbound[0]);
+    const req = {
+      messageId: out.id,
+      binding: "test",
+      externalId: "test",
+      wireDigest: wireDigest(out.wire),
+    };
+    expect(
+      (
+        await rt.transmit(req, {
+          send: async () => {
+            throw new Error("lost");
+          },
+        })
+      ).status,
+    ).toBe("uncertain");
+    expect(
+      await rt.transmit(req, {
+        idempotentResend: true,
+        send: async (_, lastCheck) => {
+          f.advance(Date.parse(out.message.expiresAt) - f.now().getTime());
+          lastCheck();
+          return { outcome: "accepted", providerRef: "test" };
+        },
+      }),
+    ).toMatchObject({ status: "refused", reason: "expired" });
+    f.advance(1);
+    await rt.compact();
+    expect(rt.transmissions()).toMatchObject([{ status: "uncertain", attempts: 2 }]);
+  } finally {
+    rt.close();
+  }
+});
+
+it.each([
+  ["first send, refused late", false, false],
+  ["resend, refused late", true, false],
+  ["resend, refused before the time-out", true, true],
+] as const)("settles a timed-out preparation as definitely unsent (%s)", async (_, resend, early) => {
+  const f = await controlsFixture();
+  const rt = await f.make({ effectTimeoutMs: 20 });
+  const wait = deferred();
+  try {
+    const out = required((await f.start(rt)).outbound[0]);
+    const req = {
+      messageId: out.id,
+      binding: "test",
+      externalId: "test",
+      wireDigest: wireDigest(out.wire),
+    };
+    if (resend)
+      await rt.transmit(req, {
+        send: async () => {
+          throw new Error("lost");
+        },
+      });
+    const expire = () => f.advance(Date.parse(out.message.expiresAt) - f.now().getTime());
+    const result = await rt.transmit(req, {
+      idempotentResend: true,
+      send: async (_, lastCheck) => {
+        if (early) expire();
+        else await wait.promise;
+        try {
+          lastCheck();
+        } finally {
+          // The time-out then sees the refusal before the send promise settles.
+          if (early) await wait.promise;
+        }
+        return { outcome: "accepted", providerRef: "test" };
+      },
+    });
+    expect(result.status).toBe(early ? "refused" : "uncertain");
+    if (!early) expire();
+    wait.resolve();
+    // Let the send promise queue its late settlement before the checkpoint.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await rt.checkpoint();
+    expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+      expect.objectContaining({ type: "transmission-refused", reason: "expired" }),
+    );
+    expect(rt.transmissions()).toMatchObject([
+      { status: resend ? "uncertain" : "not-sent", attempts: resend ? 2 : 1, unsent: 1 },
+    ]);
+  } finally {
+    wait.resolve();
+    rt.close();
+  }
+});
+
+function deferred() {
+  let resolve = () => {};
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+it.each([
+  false,
+  true,
+])("a closed runtime keeps an unrecorded acceptance uncertain (%s)", async (accepted) => {
+  const f = await controlsFixture();
+  const rt = await f.make();
+  try {
+    const out = required((await f.start(rt)).outbound[0]);
+    const save = vi.spyOn(f.store, "save");
+    let checked = false;
+    let returned: unknown;
+    const result = await rt.transmit(
+      { messageId: out.id, binding: "test", externalId: "test", wireDigest: wireDigest(out.wire) },
+      {
+        send: async (_, lastCheck) => {
+          rt.close();
+          save.mockClear();
+          try {
+            lastCheck();
+          } catch (error) {
+            expect(error).toBeInstanceOf(TransmissionLastCheckError);
+            checked = true;
+            if (!accepted) throw error;
+          }
+          checked = true;
+          const answer = { outcome: "accepted" as const, providerRef: "test" };
+          returned = answer;
+          return answer;
+        },
+      },
+    );
+    expect(checked).toBe(true);
+    expect(returned).toEqual(accepted ? { outcome: "accepted", providerRef: "test" } : undefined);
+    expect(result).toMatchObject(
+      accepted
+        ? { status: "uncertain", detail: "the runtime closed before the outcome was recorded" }
+        : { status: "refused", reason: "unknown-message" },
+    );
+    expect(save).not.toHaveBeenCalled();
+    expect(f.store.load().transmissions[out.id]?.status).toBe("attempting");
+  } finally {
+    rt.close();
+  }
+});
+
+it("rejects an outbox entry replaced during transport preparation", async () => {
+  const f = await controlsFixture();
+  const rt = await f.make();
+  try {
+    const out = required((await f.start(rt)).outbound[0]);
+    const dispatch = vi.fn();
+    expect(
+      await rt.transmit(
+        {
+          messageId: out.id,
+          binding: "test",
+          externalId: "test",
+          wireDigest: wireDigest(out.wire),
+        },
+        {
+          send: async (_, lastCheck) => {
+            const state = (rt as unknown as { state: RuntimeState }).state;
+            state.outbox[out.id] = { ...required(state.outbox[out.id]) };
+            lastCheck();
+            dispatch();
+            return { outcome: "accepted", providerRef: "test" };
+          },
+        },
+      ),
+    ).toMatchObject({ status: "refused", reason: "unknown-message" });
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(rt.transmissions()).toMatchObject([{ status: "not-sent" }]);
+  } finally {
+    rt.close();
+  }
+});

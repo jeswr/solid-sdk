@@ -603,7 +603,7 @@ describe("a mandate shown earlier", () => {
     expect(f.trace.events().at(-1)).toMatchObject({ outcome: "stop", reason: "lookup-failed" });
   });
 
-  it("counts only for the party who gave it", async () => {
+  it("uses the recorded mandate even when the saved copy names another party", async () => {
     const f = await statusFixture();
     const { bank, conversation } = await agreed(f);
     const sam = await f.make("sam", { representationJws: undefined });
@@ -616,8 +616,10 @@ describe("a mandate shown earlier", () => {
       actor,
       kids: [f.cast.get("bank").actorKey.kid],
     };
-    expect((await bank.receive(f.first(asked).wire)).reason).toBe("lookup-failed");
-    expect(f.seen).toEqual(["proposal"]);
+    const before = f.asked.bank.length;
+    expect(kinds(await bank.receive(f.first(asked).wire))).toEqual(["deliver"]);
+    expect(f.asked.bank[before]).toBe("https://sam.example/status");
+    expect(f.seen).toEqual(["proposal", "question"]);
   });
 
   it("and a withdrawal survive the erasure of an item they mention", async () => {
@@ -753,6 +755,43 @@ describe("a message held because no rule decides what it uses", () => {
 const other01 = { gates: { mandateStatusAnswers: undefined } };
 
 describe("a message handed over again", () => {
+  it("checks the end of the status answer at the write of a repeated reply", async () => {
+    const f = await statusFixture();
+    const sam = await f.make("sam");
+    const bank = await f.make("bank");
+    const wire = f.first(await f.propose(sam)).wire;
+    expect(kinds(await bank.receive(wire))).toEqual(["accept"]);
+    const ledger = f.agents.bank.ledger;
+    const append = ledger.append.bind(ledger);
+    ledger.append = (record, ...rest) => {
+      if (
+        record.type === "gate-check" &&
+        "gate" in record &&
+        record.gate === "outbound-gate" &&
+        "check" in record &&
+        record.check === "evidence"
+      )
+        f.advance(60_000);
+      return append(record, ...rest);
+    };
+    expect(kinds(await bank.receive(wire))).toEqual([]);
+  });
+
+  it("checks status again after saving an autonomous attempt", async () => {
+    const f = await statusFixture({ performs: () => {} });
+    const sam = await f.make("sam");
+    const bank = await f.make("bank");
+    const store = f.agents.bank.store;
+    const save = store.save.bind(store);
+    store.save = (state) => {
+      save(state);
+      if (Object.values(state.effects).some((effect) => effect.status === "attempting"))
+        f.advance(60_000);
+    };
+    await bank.receive(f.first(await f.propose(sam)).wire);
+    expect(f.executed).toHaveLength(0);
+  });
+
   it("is not sent again in reply to a redelivery once the mandate is withdrawn", async () => {
     for (const who of ["bank", "sam"] as const) {
       const f = await statusFixture();
@@ -1048,7 +1087,7 @@ describe("an approval signed for another agent", () => {
 it.each([
   "record-unavailable",
   "lookup-failed",
-])("accounts for a countersignature when a resumed release ends in %s", async (failure) => {
+])("does not spend a countersignature when a resumed release ends in %s", async (failure) => {
   const f = await statusFixture({ held: true, countersigned: true });
   const sam = await f.make("sam");
   let armed = false;
@@ -1086,9 +1125,8 @@ it.each([
     reason: failure,
     outbound: [],
   });
-  expect(f.agents.bank.store.load().usedApprovals[approval.id]).toBe(
-    failure === "lookup-failed" ? undefined : true,
-  );
+  // Nothing left the agent, so the approval is not recorded as used. Its question is closed.
+  expect(f.agents.bank.store.load().usedApprovals[approval.id]).toBeUndefined();
   expect(f.agents.bank.store.load().pending[approval.actionDigest]).toBeUndefined();
   armed = false;
   expect(await bank.submitOrganisationApproval(signed)).toMatchObject({

@@ -6,17 +6,36 @@
  * (CORE-C-1d), and it never goes ahead over a verdict that should have stopped it or asked
  * (CORE-C-2, CORE-C-3a). The scenario runner applies this before it writes a trace.
  */
-import { endingProblem, endsRun, type GuardedVerdict, guardedCheck } from "../gates/ruled-out.js";
+import {
+  closesWaitingQuestion,
+  endingProblem,
+  endsRun,
+  type GuardedVerdict,
+  guardedCheck,
+} from "../gates/ruled-out.js";
 import { recordWait, type TraceEvent, type TraceEventInput } from "../trace/types.js";
 
 type GateEvent = Pick<
   TraceEvent,
-  "agent" | "part" | "kind" | "check" | "verdict" | "outcome" | "reason" | "rule" | "gateRun"
+  | "approvalDecision"
+  | "actionDigest"
+  | "messageId"
+  | "messageDigest"
+  | "agent"
+  | "part"
+  | "kind"
+  | "check"
+  | "verdict"
+  | "outcome"
+  | "reason"
+  | "rule"
+  | "gateRun"
 > &
   Pick<TraceEventInput, "decidesMessage">;
 
 const INBOUND: Readonly<Record<string, number>> = {
   integrity: 1,
+  conversation: 1.5,
   source: 2,
   authority: 3,
   terms: 4,
@@ -33,23 +52,15 @@ const OUTBOUND: Readonly<Record<string, number>> = {
   evidence: 6,
 };
 
-/**
- * The only decisions a trace may show without a verdict: the end of a hold after a no
- * (CORE-C-7), and a holder's refusal of a query, which must not show the checks behind it
- * (DA-13). None of them lets anything go ahead.
- */
-const DECIDES_ALONE: ReadonlySet<string> = new Set([
-  "refuse approval-denied",
-  "stop approval-denied",
-  "refuse rule-not-accepted",
-]);
+/** DA-13 masks the check that refused a query. */
+const DECIDES_ALONE = "refuse rule-not-accepted";
 
 interface Run {
   readonly name: string;
   readonly verdicts: GuardedVerdict[];
   phase: number;
   limits: boolean;
-  refused: boolean;
+  failed?: string;
   decided: boolean;
 }
 
@@ -78,7 +89,6 @@ export function gateRunProblems(events: readonly GateEvent[]): string[] {
         verdicts: [],
         phase: 0,
         limits: false,
-        refused: false,
         decided: false,
       };
       runs.set(name, run);
@@ -92,12 +102,22 @@ export function gateRunProblems(events: readonly GateEvent[]): string[] {
           if (waited.startsWith(`${event.agent} `)) suspended.set(waited, true);
       const problem = endingProblem(part, run.verdicts, event.outcome, event.reason);
       if (problem) problems.push(`${at}: ${name} ${problem}`);
-      if (run.verdicts.length === 0 && !DECIDES_ALONE.has(`${event.outcome} ${event.reason}`))
+      if (
+        run.verdicts.length === 0 &&
+        `${event.outcome} ${event.reason}` !== DECIDES_ALONE &&
+        !closesWaitingQuestion(events.slice(0, index), event)
+      )
         problems.push(`${at}: ${name} decides without a verdict`);
       return;
     }
     const check = event.check ?? "";
-    if (run.refused) problems.push(`${at}: ${name} checks ${check} after integrity failed`);
+    if (run.failed) problems.push(`${at}: ${name} checks ${check} after ${run.failed} failed`);
+    if (
+      part === "inbound-gate" &&
+      check === "conversation" &&
+      !run.verdicts.some((v) => v.check === "integrity" && v.verdict === "pass")
+    )
+      problems.push(`${at}: ${name} checks conversation before integrity passes`);
     if (run.verdicts.some(({ verdict }) => endsRun(part, verdict)))
       problems.push(`${at}: ${name} checks ${check} after a hold`);
     run.verdicts.push({
@@ -105,8 +125,12 @@ export function gateRunProblems(events: readonly GateEvent[]): string[] {
       verdict: event.verdict,
       reason: event.reason,
     });
-    if (part === "inbound-gate" && check === "integrity" && event.verdict !== "pass")
-      run.refused = true;
+    if (
+      part === "inbound-gate" &&
+      (check === "integrity" || check === "conversation") &&
+      event.verdict !== "pass"
+    )
+      run.failed = check;
     let phase = (part === "inbound-gate" ? INBOUND : OUTBOUND)[check];
     // Settlement checks and other checks a profile adds have no phase here.
     if (phase === undefined) return;

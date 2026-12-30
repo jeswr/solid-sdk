@@ -76,8 +76,11 @@ export async function checkPinnedRecord(record: PublicKeyRecord): Promise<boolea
 
 /** Sign a UTF-8 JSON payload as compact JWS with a fixed `typ`. */
 export async function signCompact(key: SigningKey, typ: string, payload: unknown): Promise<string> {
-  const bytes = new TextEncoder().encode(JSON.stringify(payload));
-  return new CompactSign(bytes)
+  return signCompactBytes(key, typ, JSON.stringify(payload));
+}
+
+export function signCompactBytes(key: SigningKey, typ: string, payload: string): Promise<string> {
+  return new CompactSign(new TextEncoder().encode(payload))
     .setProtectedHeader({ alg: key.alg, kid: key.kid, typ })
     .sign(key.privateKey);
 }
@@ -111,6 +114,8 @@ export interface VerifyOptions<R extends PublicKeyRecord> {
   readonly typ: string;
   readonly allowedAlgs: readonly KeyAlg[];
   readonly limits: PilotLimits;
+  /** Canonical bytes of an already bounded message. Only this caller can supply an omitted payload. */
+  readonly canonicalMessage?: string;
 }
 
 function b64urlDecode(part: string): string | undefined {
@@ -137,11 +142,14 @@ export async function verifyCompact<R extends PublicKeyRecord>(
   if (typeof jws !== "string" || Buffer.byteLength(jws, "utf8") > options.limits.maxEnvelopeBytes) {
     return { outcome: "invalid", reason: "bounds-exceeded", detail: "JWS too large", digest };
   }
-  const parts = jws.split(".");
-  if (parts.length !== 3 || parts.some((p) => p.length === 0)) {
+  const [head, payloadPart, signature, extraPart] = jws.split(".", 4);
+  const canonical =
+    options.canonicalMessage === undefined ? undefined : Buffer.from(options.canonicalMessage);
+  const encodedPayload = payloadPart || canonical?.toString("base64url");
+  if (!head || !encodedPayload || !signature || extraPart !== undefined) {
     return { outcome: "invalid", reason: "malformed", detail: "not a compact JWS", digest };
   }
-  const headerText = b64urlDecode(parts[0] ?? "");
+  const headerText = b64urlDecode(head);
   if (headerText === undefined) {
     return { outcome: "invalid", reason: "malformed", detail: "bad header encoding", digest };
   }
@@ -204,8 +212,11 @@ export async function verifyCompact<R extends PublicKeyRecord>(
   }
   let payloadBytes: Uint8Array;
   try {
+    if (canonical && (pinned.kid !== kid || !(await checkPinnedRecord(pinned))))
+      throw new Error("key thumbprint mismatch");
     const key = await importPinned(pinned);
-    const result = await compactVerify(jws, key, { algorithms: [alg] });
+    const compact = payloadPart ? jws : `${head}.${encodedPayload}.${signature}`;
+    const result = await compactVerify(compact, key, { algorithms: [alg] });
     payloadBytes = result.payload;
   } catch {
     return {
@@ -216,12 +227,23 @@ export async function verifyCompact<R extends PublicKeyRecord>(
       kid,
     };
   }
+  if (canonical && !canonical.equals(payloadBytes))
+    return {
+      outcome: "invalid",
+      reason: "bad-signature",
+      detail: "document-differs-from-signed-payload",
+      digest,
+      kid,
+    };
   let payload: unknown;
   try {
-    payload = parseBoundedJson(
-      new TextDecoder("utf-8", { fatal: true }).decode(payloadBytes),
-      options.limits,
-    );
+    payload =
+      options.canonicalMessage === undefined
+        ? parseBoundedJson(
+            new TextDecoder("utf-8", { fatal: true }).decode(payloadBytes),
+            options.limits,
+          )
+        : JSON.parse(options.canonicalMessage);
   } catch (error) {
     return {
       outcome: "invalid",

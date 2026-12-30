@@ -273,6 +273,12 @@ export class RecordedAgreements {
     return match && this.#state(match);
   }
 
+  /** Whether its own terms have ended it, also while its settlement is pending. */
+  pastEnd(name: string, conversation: string): boolean {
+    const formed = this.#names.get(name)?.findLast((a) => a.conversation === conversation);
+    return !!formed?.expiresAt && !!this.#at && !instantBefore(this.#at, formed.expiresAt);
+  }
+
   #keep(formed: FormedAgreement): Keep {
     const state = this.#state(formed);
     return "at" in state ? { start: time(instantClockTick(state.at)), held: false } : IN_EFFECT;

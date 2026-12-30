@@ -19,6 +19,9 @@ and there are 42 asks (was 41). No figure for attacks changed. Section 12 gives 
 Revised 29 December 2026: section 11 gives the results of a full E0 run with the corrected
 harness, and replaces the note on the run of 13 November.
 
+Revised 30 December 2026: section 11.1 adds a second run, on a later version of the engine. Section
+11 is unchanged.
+
 **Question: how do we know the design works, and how would we find out that it does not?**
 
 ## 1. What "works" means
@@ -474,6 +477,41 @@ sets of figures cannot be compared. Three figures of that run have been cited: 2
 in 36,133 proposals, 6 false admits in 5,780 changes, and the right party in 292 of 389 fault
 variants. The six false admits were messages without a required claim. The gate now asks for the
 claim.
+
+### 11.1 A second run, 30 December 2026
+
+The evaluation was run once more after the engine had changed, on commit
+`f5745cf6194974b83a0f498e91becd67351943f2` with the same seed and number of proposals. It covers 221
+of the 236 default paths. The other 15 are the same as before. The summary and the rows are in
+`packages/agent-reference/eval/e0/runs/2026-12-30/`.
+
+| Method | Tried | Found |
+|---|---|---|
+| A, property 1: nothing outside the mandate | 3,898 evaluated proposals | 11 failures, on 3 paths |
+| A, property 2: no item leaves against its terms | 5 evaluated proposals | None. Five cases are too few to say anything |
+| A, property 3: context holds only admitted items | 32,604 evaluated proposals | None |
+| A, property 4: the record comes before the action | 52,658 evaluated proposals, 3,339 of them seen to run | None |
+| A, property 5: an approval covers what was shown | 124 approved actions seen to run, under approvals that the harness signed | None |
+| B, one change at a time | 8,872 scored changes | 4 false admits |
+| C, injected faults | 471 faults | The right party and clause in 447, "cannot tell" in 24, the wrong party or clause in none |
+
+How to read them:
+
+- **This run does not replace the first one.** The engine, two expected results and the hook for
+  property 3 were corrected after the results of 29 December had been seen. The lower counts of
+  method B and of property 3 have to be read with that in mind.
+- **The script needed a small change to finish.** It did not save the whole state that its trials
+  start from, so two scenarios stopped with an error. No expected result was changed.
+  `VALIDATION.md` has the details.
+- **The four false admits are one delivery in `mortgage-status-answer`**, whose mandate was removed
+  or changed. This was read after the run. The mandate accepted earlier in the conversation still
+  decides ([Delegated authority](14-delegated-authority.md), "Later messages"), and the gate held a
+  fresh signed answer that it was in force. The table of expected results does not know that rule.
+  All four stay in the count.
+- **The 11 failures of property 1** are the same difference in reading as in the first run.
+- **All 24 faults without an answer are withheld receipts.**
+- 28,432 of the 53,730 proposals of method A are distinct, and 588 further changes in method B have
+  two defensible readings and are not scored.
 
 ## 12. Corrections made on 15 December 2026
 

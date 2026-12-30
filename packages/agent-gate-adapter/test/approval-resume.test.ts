@@ -19,8 +19,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "os";
 import { join } from "path";
 import { expect, test, vi } from "vitest";
+import { meetingQuestion } from "../../agent-reference/test/helpers/meeting.js";
 import { paymentFixture } from "../../agent-reference/test/helpers/payment.js";
-import { Adapter, trackCheckpoint } from "../src/adapter.js";
+import { Adapter, approvalPrompts, trackCheckpoint } from "../src/adapter.js";
 import * as requests from "../src/approvals.js";
 import { answerRequest, approvalCli } from "../src/approve.js";
 import { ledgerFile, ledgerStatus, stateFile } from "../src/setup.js";
@@ -846,4 +847,14 @@ test("keeps an identical renewed request answerable when an answer expires durin
     gate.runtime.close();
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test("shows the owner the terms and the slot of a meeting", async () => {
+  const { prompts, sink } = approvalPrompts();
+  const { runtime, slot } = await meetingQuestion(sink as Parameters<typeof meetingQuestion>[0]);
+  const [pending] = runtime.pendingApprovals();
+  const question = prompts.get(pending!.actionDigest);
+  expect(question).toContain("title = meeting");
+  expect(question?.split("The choice:")[1]).toContain(slot);
+  expect(question).toBe(runtime.approvalPrompt(pending!.actionDigest));
 });

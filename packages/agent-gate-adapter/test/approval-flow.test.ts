@@ -9,13 +9,11 @@ import type {
   OutboundMessage,
   StepResult,
 } from "@jeswr/agent-reference/runtime/agent";
-import { Cast, mandateOf } from "@jeswr/agent-reference/scenarios/common";
 import {
   type LedgerEntry,
   type LedgerHead,
   MemoryLedger,
 } from "@jeswr/agent-reference/store/ledger";
-import { BASELINE } from "@jeswr/agent-reference/suites/baseline";
 import type { TraceSink } from "@jeswr/agent-reference/trace/recorder";
 import { randomUUID } from "crypto";
 import {
@@ -79,40 +77,6 @@ const message = (id: string, conversation: string) =>
 
 const gateKey = testKey("flow gate request key");
 
-test("refuses a runtime implementing agreement rules 0.2 before opening adapter storage", async () => {
-  const cast = new Cast(() => new Date("2026-11-13T09:00:00Z"));
-  const identity = { name: "gate", actor: "urn:test:gate", party: "urn:test:owner" };
-  const agent = await cast.add(identity, mandateOf("deny-all", []), []);
-  const { runtime, ledger } = await cast.runtime(identity.name, [], [], undefined, {
-    gates: {
-      configuration: BASELINE,
-      configurations: {
-        "urn:test:alternate": { ...BASELINE, versions: { commitments: "0.2" } },
-      },
-    },
-  });
-  const root = mkdtempSync(join(tmpdir(), "gate-adapter-flow-"));
-  roots.push(root);
-  try {
-    expect(
-      () =>
-        new Adapter({
-          runtime,
-          ledger,
-          stateDir: root,
-          approvals: join(root, "approvals"),
-          operations: new Map(),
-          carry: async () => [],
-          requestKey: agent.actorKey,
-          checkpoint: () => ledger.head(),
-        }),
-    ).toThrow("This host does not support version 0.2 of the agreement rules yet.");
-    expect(readdirSync(root)).toEqual([]);
-  } finally {
-    runtime.close();
-  }
-});
-
 interface Engine {
   /** Pending approvals in the fake engine: digest to conversation. */
   pending: Map<string, string>;
@@ -161,10 +125,13 @@ async function harness(existing?: { root: string; engine: Engine }) {
     failSave?: boolean;
     /** Override fields of the next release row's approval binding. */
     binding?: { approval?: string; intentDigest?: string };
+    /** Put that binding in a row of its own before the release row, as for an invocation. */
+    ownRow?: boolean;
+    /** A last check stops the next release after its row was written, for this reason. */
+    abort?: string;
   } = {};
   const { prompts, sink } = approvalPrompts(undefined, stateDir);
   const runtime = {
-    assertHostAgreementSupport() {},
     hasRecordMirror: false,
     identity: { actor: "https://gate.example/#actor", party: "https://gate.example/#principal" },
     recoverRecord() {},
@@ -208,17 +175,19 @@ async function harness(existing?: { root: string; engine: Engine }) {
         record({ type: "authorisation-decision", actionDigest: held, outcome: "permit" });
       if (decision === "approve") {
         const approval = hooks.binding?.approval ?? payload.id;
-        record({
-          type: "message-out",
-          id: released,
-          approvalBinding: {
-            type: "approval-message-binding",
-            approval,
-            approvals: [approval],
-            intentDigest: hooks.binding?.intentDigest ?? held,
-          },
-        });
+        const approvalBinding = {
+          type: "approval-message-binding",
+          approval,
+          approvals: [approval],
+          intentDigest: hooks.binding?.intentDigest ?? held,
+        };
+        if (hooks.ownRow) {
+          record({ type: "approval-message-binding", id: released, approvalBinding });
+          record({ type: "message-out", id: released });
+        } else record({ type: "message-out", id: released, approvalBinding });
       }
+      const { abort } = hooks;
+      if (abort) record({ type: "message-release-aborted", id: released, reason: abort });
       // The rows are appended but the state save fails: nothing past the checkpoint is saved.
       if (hooks.failSave) {
         hooks.failSave = false;
@@ -234,6 +203,8 @@ async function harness(existing?: { root: string; engine: Engine }) {
       if (decision === "reheld") park(held, conversation);
       commit();
       if (hooks.hangAfter) return new Promise(() => undefined);
+      if (abort)
+        return { disposition: "rejected", reason: "stale-data", decisions: [], outbound: [] };
       if (decision === "permit-unreleased")
         // A final release check refused the exact message after the permit was recorded.
         return {
@@ -1353,12 +1324,26 @@ test("a later hold of the same digest is never followed from the record alone", 
   });
 });
 
-test("a release row with another approval id or another digest is never a release", async () => {
+test("a release row whose approval is in the row before it is a release", async () => {
+  const h = await harness();
+  const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
+  h.hooks.ownRow = true;
+  h.approve(D1);
+  expect(await h.adapter.status(asked.id)).toMatchObject({ outcome: "go" });
+  const again = await harness({ root: h.root, engine: h.engine });
+  expect(await again.adapter.status(asked.id)).toMatchObject({ outcome: "go" });
+});
+
+test.each([
+  false,
+  true,
+])("a release row with another approval id or another digest is never a release (own row: %s)", async (ownRow) => {
   for (const binding of [
     { approval: "urn:uuid:00000000-0000-4000-8000-00000000abcd" },
     { intentDigest: D2 },
   ]) {
     const h = await harness();
+    h.hooks.ownRow = ownRow;
     const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
     h.hooks.binding = binding;
     h.approve(D1);
@@ -1368,6 +1353,26 @@ test("a release row with another approval id or another digest is never a releas
     // The same holds when the record settles the status after a restart.
     const again = await harness({ root: h.root, engine: h.engine });
     expect(await again.adapter.status(asked.id)).toEqual(status);
+  }
+});
+
+test.each([
+  ["stale-data", "stale-data"],
+  ["a reason the adapter does not know", "not-authorised"],
+])("a release that was stopped after its row is never a release (%s)", async (abort, reason) => {
+  // Both when the engine answers and when the adapter stopped before it saved the outcome.
+  for (const hangAfter of [false, true]) {
+    const h = await harness();
+    const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
+    Object.assign(h.hooks, { abort, hangAfter });
+    h.approve(D1);
+    const stopped = { id: asked.id, outcome: "stop", reason };
+    if (hangAfter) {
+      void h.adapter.status(asked.id);
+      await vi.waitFor(() => expect(h.submitted).toEqual([D1]));
+    } else expect(await h.adapter.status(asked.id)).toEqual(stopped);
+    const again = await harness({ root: h.root, engine: h.engine });
+    expect(await again.adapter.status(asked.id)).toEqual(stopped);
   }
 });
 

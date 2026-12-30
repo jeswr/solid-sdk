@@ -69,9 +69,9 @@
     }
   ],
   "generated": {
-    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:5ebd87f41f2ca7c833b82bb38e3a908e1e7e4addbfafdfb50d0eb3b0a99e3bf1"
+    "statement": "sha-256:c7c8345ba00e3a70a116eec5a35433654c604dd4084f8825c26ee1cefb70ed0c"
   },
   "standIns": [
     {
@@ -317,7 +317,7 @@
       "caption": "The describe message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:bcd0a1624cfaace89fe71d335828dea55f8fb0f6b57b68c587590d150f05dcb2"
+        "sha-256:0d28c81a2682c9cdff9b9a9c57072e521cfb2b2acce5f0c1b3539e2e0c3c7570"
       ]
     },
     {
@@ -624,7 +624,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:aaf2a2e57d39af8fef8cb100e5dc438082f7bf185f7ca773b34df301bee7c19f"
+        "sha-256:5942112eb1e55cfcde150f80cc9667e20b952f6cdf5fde0ecfc936041bd61657"
       ]
     },
     {
@@ -829,7 +829,7 @@
       "caption": "The description message goes to Sam, the fictional applicant.",
       "gateRun": 1,
       "linked": [
-        "sha-256:269887c3c992c729d542b6d23f128a31a2763f0203be56b9bfb87227c7c2d936"
+        "sha-256:357c0c7df5c45ce0814b6034b7208e7a83e93527b19345fff11f3ea1022d50ff"
       ]
     },
     {
@@ -1903,7 +1903,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -1911,8 +1911,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 1
     },
     {
@@ -1971,7 +1971,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ba8787469b7ae80b536b552707b64c2fc1c7d85f6e388d0faba56866f649e14e"
+        "sha-256:2233b43e27db3a2e0caf2234e858457e55f7587f1344c538b26bd0b5c66a0a6e"
       ]
     },
     {
@@ -1984,7 +1984,7 @@
       "messageId": "urn:awp:engine-mortgage-discovery-mismatch-main:north-agent:0001",
       "caption": "The strongest configuration both agents accept is not the one used for discovery, so the agent refuses to go on.",
       "linked": [
-        "sha-256:63663594a4535c1803ef028815f1e5be10b3233f145481b905da69b1e58a1854"
+        "sha-256:e9a04eef8177b8a416151f7c2cfac65037961da656b6d934e074416266a84119"
       ]
     }
   ],

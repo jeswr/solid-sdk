@@ -90,6 +90,7 @@ async function newEnv(prefix: string): Promise<Env> {
 async function initAgent(env: Env, name: string, args: string[]) {
   env.init[name] = await cli([
     "init",
+    "--default-lifetime-days=365",
     "--name",
     name,
     "--owner-dir",
@@ -127,6 +128,7 @@ async function pinBoth(env: Env, a: string, b: string) {
       join(env.root, `${peer}.card.json`),
       `--party-kid=${String(env.init[peer]?.partyKid)}`,
       `--actor-kid=${String(env.init[peer]?.actorKid)}`,
+      "--default-lifetime-days=365",
       ...env.common,
     ]);
     await cli([

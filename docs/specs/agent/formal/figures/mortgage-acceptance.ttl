@@ -1,0 +1,48 @@
+# AUTHORED-BY Claude Opus 5.6
+# The figure of the acceptance, for the supplement of the article.
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix c: <https://answerableagents.org/ns/clause/> .
+@prefix part: <https://answerableagents.org/ns/message-part/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix m: <https://answerableagents.org/ns/flow/mortgage/> .
+
+<https://answerableagents.org/ns/figure/mortgage-acceptance> a ans:Figure ;
+    rdfs:label "How Sam's yes becomes a binding acceptance" ;
+    ans:caption "Sam accepts one offer, named by the digest of its terms, with a one-time mandate. The acceptance carries that mandate and names the same offer, so offer and acceptance make one agreement once the lender admits the acceptance. The published text calls the one-time mandate an approval and the standing mandate a mandate. The new names wait for a decision there." ;
+    ans:drawsFlow <https://answerableagents.org/ns/flow/mortgage> ; ans:drawsMessage m:accept ;
+    ans:demonstrates c:CORE-E-7, c:CORE-M-7, c:CM-2, c:CM-4, c:CM-6, c:CM-9 ;
+    ans:height 640 ;
+    ans:depicts (
+        [ a ans:Depiction ; ans:depictionOf m:sam ; ans:atX 80 ; ans:atY 54 ; ans:icon "user-round" ; ans:color "blue" ; ans:identifierText "did:web:sam.example" ]
+        [ a ans:Depiction ; ans:depictionOf m:sams-key ; ans:atX 290 ; ans:atY 54 ]
+        [ a ans:Depiction ; ans:depictionOf m:approval ; ans:atX 272 ; ans:atY 142 ; ans:boxWidth 188 ; rdfs:label "One-time mandate" ; ans:words "Accept offer\n7c41…e9, once" ]
+        [ a ans:Depiction ; ans:depictionOf m:mandate ; ans:atX 228 ; ans:atY 284 ; ans:boxWidth 190 ; rdfs:label "Standing mandate" ; ans:words "Accept up to $400,000,\nat no more than 5.5%,\nfees up to $1,500. Needs\na one-time mandate." ]
+        [ a ans:Depiction ; ans:depictionOf m:identity-provider ; ans:atX 56 ; ans:atY 304 ; ans:icon "shield-user" ; ans:color "magenta" ; ans:note "identity check" ]
+        [ a ans:Depiction ; ans:depictionOf m:sams-agent ; ans:atX 92 ; ans:atY 436 ; ans:color "purple" ; ans:identifierText "did:web:agent.example" ]
+        [ a ans:Depiction ; ans:depictionOf m:agents-key ; ans:atX 226 ; ans:atY 436 ; rdfs:label "Its key" ]
+        [ a ans:Depiction ; ans:depictionOf m:accept ; ans:atX 486 ; ans:atY 290 ; ans:boxWidth 206 ;
+            ans:partText [ ans:messagePart part:header ; ans:words "From Sam's agent, for Sam" ],
+                [ ans:messagePart part:authority ; ans:words "Sam's two mandates" ],
+                [ ans:messagePart part:content ; ans:words "Accept offer 7c41…e9" ],
+                [ ans:messagePart part:evidence ; ans:words "None: no new claim of fact" ],
+                [ ans:messagePart part:terms ; ans:words "Those of offer 7c41…e9" ],
+                [ ans:messagePart part:provenance ; ans:words "Replies to the offer" ] ]
+        [ a ans:Depiction ; ans:depictionOf m:offered ; ans:atX 696 ; ans:atY 172 ; ans:boxWidth 190 ; ans:words "$380,000 at 4.6%, fixed\nfor five years. $995 fee.\nOpen for 14 days.\nDigest 7c41…e9" ]
+        [ a ans:Depiction ; ans:depictionOf m:lenders-key ; ans:atX 708 ; ans:atY 302 ]
+        [ a ans:Depiction ; ans:depictionOf m:lender ; ans:atX 708 ; ans:atY 404 ; ans:icon "building-2" ; ans:color "teal" ; ans:identifierText "NMLS ID 3030" ]
+        [ a ans:Depiction ; ans:depictionOf m:agreement ; ans:atX 486 ; ans:atY 552 ; ans:note "binds Sam and the lender" ]
+        [ a ans:Depiction ; ans:depictionOf m:co-borrower ; ans:atX 290 ; ans:atY 552 ; ans:note "co-borrower" ; ans:color "grey" ]
+        [ a ans:Depiction ; ans:depictionOf m:lender-register ; ans:atX 708 ; ans:atY 552 ; ans:icon "clipboard-list" ; ans:note "US mortgage register" ]
+    ) ;
+    ans:wording [ a ans:Wording ; ans:ofFact ans:register ; ans:arrowFrom m:sams-agent ; ans:arrowTo m:lender-register ; ans:words "looks up\nthe lender" ],
+        [ a ans:Wording ; ans:ofFact ans:key ; ans:arrowFrom m:sam ; ans:arrowTo m:sams-key ; ans:words "PIN or fingerprint\nunlocks" ],
+        [ a ans:Wording ; ans:ofFact ans:answerLists ; ans:arrowFrom m:lender-register ; ans:arrowTo m:lender ; ans:words "lists as\na lender" ],
+        [ a ans:Wording ; ans:ofFact ans:presents ; ans:arrowFrom m:offered ; ans:arrowTo m:sam ; ans:words "is shown to Sam before Sam signs" ] ;
+    ans:leavesOut [ a ans:Omission ; ans:ofFact ans:namesAction ; ans:arrowFrom m:approval ; ans:arrowTo m:accept ],
+        [ a ans:Omission ; ans:ofFact ans:drawnFrom ; ans:arrowFrom m:offered ; ans:arrowTo m:accept ; ans:inPart part:content ],
+        [ a ans:Omission ; ans:ofFact ans:drawnFrom ; ans:arrowFrom m:offered ; ans:arrowTo m:accept ; ans:inPart part:provenance ],
+        [ a ans:Omission ; ans:ofFact ans:limitedBy ; ans:arrowFrom m:approval ; ans:arrowTo m:mandate ],
+        [ a ans:Omission ; ans:ofFact ans:binds ; ans:arrowFrom m:agreement ; ans:arrowTo m:sam ],
+        [ a ans:Omission ; ans:ofFact ans:binds ; ans:arrowFrom m:agreement ; ans:arrowTo m:lender ] ;
+    ans:unsettled [ a ans:Unsettled ; ans:arrowFrom m:co-borrower ; ans:arrowTo m:agreement ; ans:words "must accept too?" ;
+        rdfs:comment "The commitments profile has one offeror and one acceptor. No clause says how a second borrower joins the acceptance." ] .

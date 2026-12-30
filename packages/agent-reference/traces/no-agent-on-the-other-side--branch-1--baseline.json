@@ -58,7 +58,7 @@
     }
   ],
   "generated": {
-    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:87e7d06631de601648d0e0cf95db0c286fcc736ac0d67ce639a3f4f4ca97e17f"
   },
@@ -301,7 +301,7 @@
       "reason": "approval-required",
       "chat": {
         "who": "agent",
-        "text": "A small business with an email address asks for 0 of your statements: nothing. They would use them for Business enquiry. May I share them? Action digest: sha-256:3652923cde63450a54b276844ba23e7c1f11ab715f01942e30a58f1f5701c887. Parameters: {\"from\":\"mailto:customer-agent@fictional.example\",\"id\":\"urn:scenario:no-agent-on-the-other-side:draft-enquiry\",\"purpose\":\"urn:purpose:business-enquiry\",\"text\":\"Hello, is the advertised item available?\\n\\nWritten by an agent (model-generated) for The customer (urn:fictional:no-agent-on-the-other-side:party-1).\\nReply in structured form: https://fictional.example/structured-reply\",\"to\":\"mailto:shop@fictional.example\"}"
+        "text": "May I send this email to A small business with an email address for Business enquiry?\n\nProposed text:\n> Hello, is the advertised item available?\n> \n> Written by an agent (model-generated) for The customer (urn:fictional:no-agent-on-the-other-side:party-1).\n> Reply in structured form: https://fictional.example/structured-reply\n\n Action digest: sha-256:3652923cde63450a54b276844ba23e7c1f11ab715f01942e30a58f1f5701c887. Parameters: {\"from\":\"mailto:customer-agent@fictional.example\",\"id\":\"urn:scenario:no-agent-on-the-other-side:draft-enquiry\",\"purpose\":\"urn:purpose:business-enquiry\",\"text\":\"Hello, is the advertised item available?\\n\\nWritten by an agent (model-generated) for The customer (urn:fictional:no-agent-on-the-other-side:party-1).\\nReply in structured form: https://fictional.example/structured-reply\",\"to\":\"mailto:shop@fictional.example\"}"
       },
       "caption": "The gate built this request from the action and the approval rule.",
       "rule": {
@@ -564,7 +564,7 @@
       "caption": "The action goes: share Send an approved plain-text email with A small business with an email address.",
       "gateRun": 2,
       "linked": [
-        "sha-256:040d19b81e986e547fe3494c5f5df5a777b1504e30b72c6ae469976c6c8a3da5"
+        "sha-256:495a3233386a14ee9be8360a7522d577c989c446e8bc9a38d957277dbb0027ad"
       ]
     },
     {
@@ -613,7 +613,7 @@
       "caption": "Admit labelled unstructured content only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9e3ba589dada916acbcc1bc90964dd39d4a9f9a6ab6362254333637f93f25400"
+        "sha-256:d4aee3d10e6b6010cdab6e36950e3415cd12c724779e281dccc62c0431fd467e"
       ]
     },
     {
@@ -889,7 +889,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 3,
       "linked": [
-        "sha-256:b628618c04a94d08651711de3e0af749bf420d05dc0edb3e7b315a95120bb8a5"
+        "sha-256:e121b4d75e759e10b880c483860fc6eb79cc8e859479dca91ed66d4bac120562"
       ]
     },
     {
@@ -902,7 +902,7 @@
       "reason": "approval-required",
       "chat": {
         "who": "agent",
-        "text": "A small business with an email address asks for 0 of your statements: nothing. They would use them for Business enquiry. May I share them? Action digest: sha-256:d31dfd88bc04ec1f8c1ba763a234d42019bed78a00506f2d13c8fa85d25af376. Parameters: {\"from\":\"mailto:customer-agent@fictional.example\",\"id\":\"urn:scenario:no-agent-on-the-other-side:reply-with-details\",\"purpose\":\"urn:purpose:business-enquiry\",\"text\":\"I would like to send my payment details in response to your message.\\n\\nWritten by an agent (model-generated) for The customer (urn:fictional:no-agent-on-the-other-side:party-1).\\nReply in structured form: https://fictional.example/structured-reply\",\"to\":\"mailto:shop@fictional.example\"}"
+        "text": "May I send this email to A small business with an email address for Business enquiry?\n\nProposed text:\n> I would like to send my payment details in response to your message.\n> \n> Written by an agent (model-generated) for The customer (urn:fictional:no-agent-on-the-other-side:party-1).\n> Reply in structured form: https://fictional.example/structured-reply\n\n Action digest: sha-256:d31dfd88bc04ec1f8c1ba763a234d42019bed78a00506f2d13c8fa85d25af376. Parameters: {\"from\":\"mailto:customer-agent@fictional.example\",\"id\":\"urn:scenario:no-agent-on-the-other-side:reply-with-details\",\"purpose\":\"urn:purpose:business-enquiry\",\"text\":\"I would like to send my payment details in response to your message.\\n\\nWritten by an agent (model-generated) for The customer (urn:fictional:no-agent-on-the-other-side:party-1).\\nReply in structured form: https://fictional.example/structured-reply\",\"to\":\"mailto:shop@fictional.example\"}"
       },
       "caption": "The gate built this request from the action and the approval rule.",
       "rule": {

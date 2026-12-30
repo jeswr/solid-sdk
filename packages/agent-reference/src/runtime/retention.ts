@@ -159,6 +159,7 @@ export function compactState(
   const removedOwners = new Set<Iri>(remove);
   for (const id of remove) {
     delete state.conversations[id];
+    delete state.rootEvidence?.mandates?.[id];
   }
   const replies = new Set(Object.values(state.recordMessages).map((s) => s.answer));
   for (const [id, o] of Object.entries(state.outbox)) {
@@ -176,6 +177,17 @@ export function compactState(
       // Settled transmission records go with their message (unresolved ones protected it).
       if (t && (t.status === "sent" || t.status === "not-sent")) delete state.transmissions[id];
     }
+  }
+  // One-shot replies can have an attempt without ever entering the outbox.
+  for (const [id, t] of Object.entries(state.transmissions)) {
+    if (state.outbox[id]) continue;
+    if (
+      (t.conversation && remove.has(t.conversation)) ||
+      (t.expiresAt &&
+        !instantBefore(at, t.expiresAt) &&
+        now - Date.parse(t.updatedAt) > policy.closedRetentionMs)
+    )
+      delete state.transmissions[id];
   }
   for (const [id, a] of Object.entries(state.agreements)) {
     if (remove.has(a.conversation)) {

@@ -98,9 +98,9 @@
     }
   ],
   "generated": {
-    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:d5b94dc7aa56567897ea717f9e232cf5ce2a25e6bd6e3a5e43c54166119c9862"
+    "statement": "sha-256:7c1f4a0de8f7d1827433bbac071b8d860b156b037bba9e774569668f3000c195"
   },
   "standIns": [
     {
@@ -207,7 +207,7 @@
       "caption": "An unverified email sender's bank account owner statement is refused and kept out of memory.",
       "gateRun": 1,
       "linked": [
-        "sha-256:26dc2b0eeeaa89df7b04bf3a6ce79e1b98f550dfda9fb66819c7c9fbec4f121a"
+        "sha-256:fb97b0288a768328c503dee699c27f72174a943d5bdf89679acd3c16f0a24b87"
       ]
     },
     {
@@ -368,7 +368,7 @@
       "caption": "The staff directory's organization role statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:91be72dde064e604c614429f48750960a574409530b36ad35bed5e0d5e968ed4"
+        "sha-256:c98b93bf884862df20fa775330281ab3d88df2a41841987ba0d5802babac66d8"
       ]
     },
     {
@@ -551,7 +551,7 @@
       "caption": "The staff directory's organization role statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:7426936b0d17a2916beae3f0c82a82a983c6501341202fbbb0a048f997413b6b"
+        "sha-256:14dda7afb3d923ce0c855df8afba807c0373e9ff717208bde5855d956a95980e"
       ]
     },
     {
@@ -734,7 +734,7 @@
       "caption": "The staff directory's organization role statement is admitted.",
       "gateRun": 4,
       "linked": [
-        "sha-256:99b0580b3fbb25b6242509a2f9c3683b5b1e9041ca919085fdf60bd79e1165bb"
+        "sha-256:49bda55a3e324eb21973f3ed83caabd68bcbdb798f34893bfb1ee3923ba853be"
       ]
     },
     {
@@ -864,7 +864,7 @@
       "caption": "Unaccepted support cannot authorize an action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:916bb3a9e313d95d6b8f80768fd5005bdb4410e3daefa879a39fa8ebdf18501c"
+        "sha-256:7da84482b4e077f80bf61baa421df618b4c32cdf47a30dec02f4a4c37403b2c3"
       ]
     }
   ],

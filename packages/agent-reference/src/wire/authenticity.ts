@@ -8,17 +8,21 @@ import {
   digestQuads,
 } from "@jeswr/solid-vc";
 import { importJWK } from "jose";
-import { DataFactory } from "n3";
+import { DataFactory, type Store } from "n3";
 import { canonicalJson, digestBytes, isIri } from "../core/canonical.js";
-import { DEFAULT_LIMITS, type PilotLimits } from "../core/limits.js";
+import { DEFAULT_LIMITS, type PilotLimits, parseBoundedJson } from "../core/limits.js";
 import { isIsoInstant } from "../core/schema.js";
 import {
+  checkPinnedRecord,
   type PublicKeyRecord,
+  peekHeader,
   type SigningKey,
   signCompact,
+  signCompactBytes,
   verifyCompact,
 } from "../mechanisms/jws.js";
 import { Buffer } from "../platform/index.js";
+import { AWP } from "../profile/vocabulary.js";
 import { checkDocumentTerms, DocumentError } from "./contexts.js";
 import { outerProof, withoutOuterProof } from "./data-integrity-proof.js";
 import {
@@ -36,6 +40,8 @@ import {
 export type Authenticity = "jws" | "data-integrity";
 export interface SignOptions {
   readonly suite: Authenticity;
+  readonly jwsVersion?: string;
+  readonly omitJwsPayload?: boolean;
   readonly key: SigningKey;
   readonly verificationMethod: string;
   readonly created: string;
@@ -43,14 +49,60 @@ export interface SignOptions {
 }
 export interface VerifyOptions {
   readonly suite: Authenticity;
+  readonly jwsVersion?: string;
   readonly resolve: (id: string) => PublicKeyRecord | undefined;
   readonly limits?: PilotLimits;
 }
 const TYP = "awp-jsonld+jws";
 const rdfc = new DataIntegritySuite("eddsa-rdfc-2022");
+const { namedNode } = DataFactory;
+const rdfType = namedNode("http://www.w3.org/1999/02/22-rdf-syntax-ns#type");
 
-function assertSuite(suite: Authenticity): void {
-  if (suite !== "jws" && suite !== "data-integrity")
+function isMessage(dataset: Store, root: string): boolean {
+  return !!dataset.countQuads(namedNode(root), rdfType, namedNode(`${AWP}Message`), null);
+}
+
+export function assertEmbeddedJwsPayloads(dataset: Store, root: string): void {
+  const detached = /^[A-Za-z0-9_-]+\.\.[A-Za-z0-9_-]+$/;
+  const outer = dataset.getObjects(
+    namedNode(root),
+    namedNode("https://w3id.org/security#proof"),
+    null,
+  );
+  for (const { subject, object, graph } of dataset.getQuads(
+    null,
+    namedNode(`${AWP}jws`),
+    null,
+    null,
+  )) {
+    if (object.termType !== "Literal" || !detached.test(object.value)) continue;
+    if (
+      outer.some((term) => term.equals(graph)) &&
+      dataset.countQuads(subject, rdfType, namedNode(`${AWP}JwsProof`), graph)
+    )
+      continue;
+    throw new DocumentError("nested-jws-payload-required", "evidence-invalid");
+  }
+
+  const inEnvelope = (value: unknown): boolean => {
+    if (typeof value === "string") return detached.test(value) && !!peekHeader(value).alg;
+    return !!value && typeof value === "object" && Object.values(value).some(inEnvelope);
+  };
+  for (const object of dataset.getObjects(null, namedNode(`${AWP}envelopeBytes`), null)) {
+    if (object.termType !== "Literal") continue;
+    let envelope: unknown;
+    try {
+      envelope = parseBoundedJson(object.value);
+    } catch {
+      continue; // Format-specific parsers check the envelope itself.
+    }
+    if (inEnvelope(envelope))
+      throw new DocumentError("nested-jws-payload-required", "evidence-invalid");
+  }
+}
+
+function assertSuite(suite: Authenticity, jwsVersion = "0.1"): void {
+  if (suite !== "data-integrity" && (suite !== "jws" || !["0.1", "0.2"].includes(jwsVersion)))
     throw new DocumentError("configuration-mismatch");
 }
 
@@ -108,7 +160,7 @@ export async function sign(
   input: JsonLdDocument | DocumentNode,
   options: SignOptions,
 ): Promise<JsonLdDocument> {
-  assertSuite(options.suite);
+  assertSuite(options.suite, options.jwsVersion);
   if (options.suite === "data-integrity" && options.key.alg !== "EdDSA")
     throw new DocumentError("configuration-mismatch");
   if (
@@ -129,21 +181,35 @@ export async function sign(
     );
   if (options.suite === "jws") {
     const canonical = canonicalJson(document);
+    const current = options.jwsVersion === "0.2";
+    if (current) {
+      if (!(await checkPinnedRecord(options.key)))
+        throw new DocumentError("malformed-proof-options");
+      assertEmbeddedJwsPayloads(admitted.dataset, admitted.root);
+    }
     const signed = {
       ...document,
-      proof: { type: "JwsProof", jws: await signCompact(options.key, TYP, JSON.parse(canonical)) },
+      proof: {
+        type: "JwsProof",
+        jws: await (current
+          ? signCompactBytes(options.key, TYP, canonical)
+          : signCompact(options.key, TYP, JSON.parse(canonical))),
+      },
     };
     const limits = options.limits ?? DEFAULT_LIMITS;
     // Detach the redundant JCS payload when its encoded copy would exceed the
     // document's existing string/envelope bounds. The exact document is carried once.
     if (
-      signed.proof.jws.length > limits.maxStringLength ||
-      Buffer.byteLength(JSON.stringify(signed)) > limits.maxEnvelopeBytes
+      (!current || isMessage(admitted.dataset, admitted.root)) &&
+      ((current && options.omitJwsPayload) ||
+        signed.proof.jws.length > limits.maxStringLength ||
+        Buffer.byteLength(JSON.stringify(signed)) > limits.maxEnvelopeBytes)
     ) {
       const [header, , signature] = signed.proof.jws.split(".");
       signed.proof.jws = `${header}..${signature}`;
     }
-    readJson(JSON.stringify(signed), options.limits);
+    if (current) assertBlankNodeLimit(await documentDataset(signed, options.limits));
+    else readJson(JSON.stringify(signed), options.limits);
     return signed;
   }
   assertBlankNodeLimit(admitted.dataset);
@@ -176,10 +242,13 @@ export async function verify(
   options: VerifyOptions,
 ): Promise<ReadResult> {
   try {
-    assertSuite(options.suite);
+    assertSuite(options.suite, options.jwsVersion);
     if (mediaType.split(";")[0]?.trim().toLowerCase() !== "application/ld+json")
       throw new DocumentError("unsupported-media-type");
     const limits = options.limits ?? DEFAULT_LIMITS;
+    const current = options.suite === "jws" && options.jwsVersion === "0.2";
+    if (current && Buffer.byteLength(bytes) > limits.maxEnvelopeBytes)
+      throw new DocumentError("too-large", "bounds-exceeded");
     const document = readJson(bytes, limits);
     const unsigned = withoutProof(document);
     if (options.suite === "jws") {
@@ -191,17 +260,20 @@ export async function verify(
       const parts = proof.jws.split(".");
       const detached = parts.length === 3 && parts[1] === "";
       const canonical = canonicalJson(unsigned);
-      const compact = detached
-        ? `${parts[0]}.${Buffer.from(canonical, "utf8").toString("base64url")}.${parts[2]}`
-        : proof.jws;
+      const compact =
+        detached && !current
+          ? `${parts[0]}.${Buffer.from(canonical, "utf8").toString("base64url")}.${parts[2]}`
+          : proof.jws;
       const checked = await verifyCompact(compact, {
         resolve: options.resolve,
         typ: TYP,
         allowedAlgs: ["EdDSA", "ES256"],
         // Only base64 expansion of the already default-bounded document is allowed.
-        limits: detached
-          ? { ...limits, maxEnvelopeBytes: Math.ceil((limits.maxEnvelopeBytes * 4) / 3) + 2048 }
-          : limits,
+        ...(current ? { canonicalMessage: canonical } : {}),
+        limits:
+          detached && !current
+            ? { ...limits, maxEnvelopeBytes: Math.ceil((limits.maxEnvelopeBytes * 4) / 3) + 2048 }
+            : limits,
       });
       if (checked.outcome !== "valid")
         return {
@@ -214,6 +286,19 @@ export async function verify(
                 : "bad-signature",
           detail: checked.reason,
         };
+      if (current) {
+        const admitted = await readDocument(bytes, "application/ld+json", {
+          limits,
+          suite: "jws",
+          receivedBounds: true,
+        });
+        if (!admitted.ok) return admitted;
+        assertBlankNodeLimit(admitted.dataset);
+        if (detached && !isMessage(admitted.dataset, admitted.root))
+          throw new DocumentError("nested-jws-payload-required", "evidence-invalid");
+        assertEmbeddedJwsPayloads(admitted.dataset, admitted.root);
+        return admitted;
+      }
       const payload = Buffer.from(compact.split(".")[1] ?? "", "base64url").toString("utf8");
       if (payload !== canonical || canonicalJson(checked.payload) !== canonical)
         return {

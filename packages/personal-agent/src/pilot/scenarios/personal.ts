@@ -118,9 +118,10 @@ export async function provisionPair(
     representationOperations: opts.bobRepresentationOps ?? [SCHEDULE_OP.id],
     ...(opts.validityDays ? { validityDays: opts.validityDays } : {}),
   });
+  const pins = { now: opts.now, defaultLifetimeDays: 365 };
   return {
-    alice: { ...alice, trust: introduce(alice.trust, bob.card) },
-    bob: { ...bob, trust: introduce(bob.trust, alice.card) },
+    alice: { ...alice, trust: introduce(alice.trust, bob.card, undefined, pins) },
+    bob: { ...bob, trust: introduce(bob.trust, alice.card, undefined, pins) },
   };
 }
 

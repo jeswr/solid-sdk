@@ -68,6 +68,7 @@
     "source-authority",
     "statement-superseded",
     "structured-form-request",
+    "transmission",
     "trust-pinned",
     "trust-requested",
     "unstructured-content",

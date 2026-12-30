@@ -108,7 +108,7 @@
     }
   ],
   "generated": {
-    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:666e8eb8ca524138b3f1617a17f61a9bbb71a2823c88c60e5d26a50059ec2e9e"
   },
@@ -588,7 +588,7 @@
       "caption": "The invoke message goes to The traveller’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1122ee5e9503cbc7f761d912e4789091effe86b9c6372b47e5d7c423b1381981"
+        "sha-256:3723f20f0a2cf2e26bc82f29bde1fdd3d98fefe9180afde9cafe4d33159c7cae"
       ]
     },
     {
@@ -1243,7 +1243,7 @@
       "caption": "The credential is not necessary for this purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:740c36d64357472e7e8e8b6d36c886c1642f59da582c8316d2b1140c07e7e9bc"
+        "sha-256:a7736bd6d6bd8602527fa7cca353512746dc940c694dfc86776951eb3e824f0c"
       ]
     }
   ],

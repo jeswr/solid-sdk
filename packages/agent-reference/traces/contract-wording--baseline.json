@@ -67,7 +67,7 @@
     }
   ],
   "generated": {
-    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:091e2f298fc82269dfefa92aed06ccce1b31333cf1302b083adcaf34b5f4bc76"
   },
@@ -535,7 +535,7 @@
       "caption": "The invoke message goes to The first fictional company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1a1028bda5fa956900e6840322adf66797c1e883eb8794ce23b2ddd278578734"
+        "sha-256:53486f790db66eff6570b33576725054e2d51dca82f9e38651086f3ab64b52ea"
       ]
     },
     {
@@ -1385,7 +1385,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2380f2dcdd73f9f9aa3f813f7d7187c5eb4932ccfc46cfafb2747e9dd7dd0c95"
+        "sha-256:14a37bc34bd859e10aa2143e742e0ee5c07005d2d1a1789de6a6eda390c00046"
       ]
     },
     {
@@ -1402,7 +1402,7 @@
       },
       "chat": {
         "who": "agent",
-        "text": "May I send this exact text to The second fictional company for Contract wording?\nThe receiving company shall use reasonable endeavours to protect the confidential material."
+        "text": "May I send this exact text to The second fictional company for Contract wording?\n\nProposed text:\n> The receiving company shall use reasonable endeavours to protect the confidential material.\n\nIt goes with urn:awp:representation:1e78f4309d04460dcf380da5b6a2d1f5:1794560400000, The first fictional company's unstructured content statement (urn:scenario:contract-wording:original) and text/plain (urn:content:contract-wording:original). The task context is not clear for this text, recipient and purpose."
       },
       "caption": "The text is held before release; approval binds message digest sha-256:4deb94016fe7cab6e05930cd005836737949447b144e07acdb3e359af2a77186."
     },
@@ -1938,7 +1938,7 @@
       "caption": "The invoke message goes to The second fictional company’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:066d3a144a3ddc04032b38eb8a1be2d2f6c8720532f4ac3382577fd2ea3b0c02"
+        "sha-256:108eb9439a3b554a9aa34aa6aa734ed5f74c7f06eed6a22643d51ef663a9188c"
       ]
     },
     {
@@ -2541,7 +2541,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0c503b1dd2009b39011458b157c03fdc7d39d97109a8073e892e51bfb3c0aef6"
+        "sha-256:94f503f186d45f06b17bc72d9cf84b010442f49370eea307c507190df773729e"
       ]
     },
     {
@@ -2802,7 +2802,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 2,
       "linked": [
-        "sha-256:01d2a23eaddece9913d65c46ea135e445cfa7da3c847d7e5c0528dd6928c25fe"
+        "sha-256:fc01cdf2e1a501b4c844e57e9dbf163df3f53b0bdc678ee650b540b7a9083ad5"
       ]
     },
     {

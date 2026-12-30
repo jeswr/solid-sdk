@@ -86,6 +86,7 @@
     "@jeswr/rdf-engine",
     "@jeswr/storage-conformance",
     "@jeswr/concord-models",
+    "@jeswr/answerable-spec",
     "@jeswr/pkg-memory",
     "@jeswr/pkg-health",
     "@jeswr/mcp-oauth",
