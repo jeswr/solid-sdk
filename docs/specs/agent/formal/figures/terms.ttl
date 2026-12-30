@@ -44,8 +44,12 @@ ans:qualifies a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Qualifies
     rdfs:comment "Says that another organization answers for a kind of statement (TF-4)." ;
     rdfs:domain ans:Entity ;
     rdfs:range ans:Entity .
-ans:attestedBy a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Attested by" ;
-    rdfs:comment "An identity provider that can attest that the principal approved the document: the level attested of mandate-signed." ;
+ans:citesNumberIn a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Cites number in" ;
+    rdfs:comment "Another register whose number for the same organization is in the records of this one." ;
+    rdfs:domain ans:Entity ;
+    rdfs:range ans:Entity .
+ans:canBeIssuedBy a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Can be issued by" ;
+    rdfs:comment "An identity provider that can issue the mandate instead, with its own key and on the principal's instruction: the profile mandate-credential of document 14." ;
     rdfs:domain ans:Document ;
     rdfs:range ans:Entity .
 ans:accepts a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Accepts" ;
@@ -148,6 +152,10 @@ ans:leavesOut a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Leaves ou
     rdfs:comment "A statement of the flow that the figure does not draw." ;
     rdfs:domain ans:Figure ;
     rdfs:range ans:Omission .
+ans:inPart a rdf:Property ; vs:term_status "unstable" ; rdfs:label "In part" ;
+    rdfs:comment "The one part of the message that an omission is about. Without it, the omission is about every part." ;
+    rdfs:domain ans:Omission ;
+    rdfs:range ans:MessagePart .
 ans:unsettled a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Unsettled" ;
     rdfs:comment "An arrow that no specification supports, with the reason for showing it." ;
     rdfs:domain ans:Figure ;

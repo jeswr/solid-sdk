@@ -46,7 +46,7 @@ export interface Look {
 function looks(figure: Figure, flow: Flow, faults: Fault[]): Map<string, Look> {
   const chosen = new Map(figure.depictions.map((one) => [one.of, one]));
   const signers = new Set([
-    ...flow.documents.flatMap((one) => [one.issuer, ...one.attestedBy]),
+    ...flow.documents.flatMap((one) => [one.issuer, ...one.canBeIssuedBy]),
     ...flow.steps.filter((step) => step.type === "Message").map((step) => step.from),
   ]);
   const taken = new Set(figure.depictions.flatMap((one) => (one.color ? [one.color] : [])));
@@ -274,7 +274,14 @@ function messageScene(
       one.property === fact.property && one.from === fact.from && one.to === fact.to;
     // One omission can name a whole message. It then covers each part that the document goes into.
     const left = figure.leavesOut.filter((one) =>
-      same({ ...one, to: fact.to.startsWith(`${one.to} `) ? fact.to : one.to }),
+      same({
+        ...one,
+        to: one.part
+          ? rowId(one.to, one.part)
+          : fact.to.startsWith(`${one.to} `)
+            ? fact.to
+            : one.to,
+      }),
     );
     for (const one of left) usedOmissions.add(one);
     // A key that is not shown signs as the party that holds it.
@@ -391,7 +398,8 @@ function captionOf(figure: Figure, flow: Flow, picture: Picture): string {
   return [
     figure.caption,
     "The color of an arrow or a document shows whose key signs.",
-    picture.optional && "A dashed arrow is a step that only some receivers ask for.",
+    picture.optional &&
+      "The dashed arrows show another way to issue a mandate: an identity provider checks the person and issues the mandate with its own key, on their instruction (profile mandate-credential).",
     figure.unsettled.length && "A dotted arrow shows what the specifications do not settle yet.",
     flow.proposals.includes(MANDATE_NAMES_AGENT) &&
       "That the mandate names the agent by its identifier is proposed. The published rule names its key.",

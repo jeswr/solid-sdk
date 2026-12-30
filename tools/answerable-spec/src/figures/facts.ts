@@ -24,7 +24,7 @@ export const signatureId = (step: string) => `${step} signature`;
 const REFERENCE_WORDS: Record<string, [label: string, verb: string]> = {
   namesAgent: ["names", "names"],
   namesKey: ["names", "names"],
-  namesAction: ["names", "names"],
+  namesAction: ["approves", "describes the action of"],
   limitedBy: ["within", "is limited by"],
   accepts: ["names", "names"],
   identifies: ["identifies", "identifies"],
@@ -53,6 +53,15 @@ export function flowFacts(flow: Flow): Fact[] {
         verb: "qualifies",
         by: entity.id,
       });
+    for (const other of entity.citesNumberIn)
+      facts.push({
+        property: "citesNumberIn",
+        from: entity.id,
+        to: other,
+        label: "record\ncites number",
+        verb: "cites in its records the number given by",
+        by: entity.id,
+      });
   }
   for (const document of flow.documents) {
     const by = document.issuer;
@@ -69,23 +78,23 @@ export function flowFacts(flow: Flow): Fact[] {
       const [label, verb] = REFERENCE_WORDS[property] ?? ["", property];
       facts.push({ property, from: document.id, to: target, label, verb, ...(by && { by }) });
     }
-    for (const provider of document.attestedBy) {
+    for (const provider of document.canBeIssuedBy) {
       if (by)
         facts.push({
-          property: "attestedBy",
+          property: "canBeIssuedBy",
           from: by,
           to: provider,
-          label: "if asked, passes\na face check",
-          verb: "can pass a check by",
+          label: "or passes\na face check",
+          verb: "can instead pass a check by",
           by: provider,
           optional: true,
         });
       facts.push({
-        property: "attestedBy",
+        property: "canBeIssuedBy",
         from: provider,
         to: document.id,
-        label: "attests",
-        verb: "can attest that its signer approved",
+        label: "issues",
+        verb: "can then issue, with its own key,",
         by: provider,
         optional: true,
       });

@@ -78,6 +78,7 @@ export interface Entity extends Named {
   readonly keys: readonly string[];
   readonly actsFor?: string;
   readonly qualifies: readonly string[];
+  readonly citesNumberIn: readonly string[];
 }
 
 export interface Reference {
@@ -91,7 +92,7 @@ export interface Document extends Named {
   readonly issuer?: string;
   readonly signingKey?: string;
   readonly references: readonly Reference[];
-  readonly attestedBy: readonly string[];
+  readonly canBeIssuedBy: readonly string[];
 }
 
 export interface Part {
@@ -196,7 +197,9 @@ export interface Figure extends Named {
   readonly wordings: readonly Wording[];
   readonly unsettled: readonly { from: string; to: string; text: string; why: string }[];
   /** Facts that the figure leaves out although it shows both ends. */
-  readonly leavesOut: readonly Pick<Wording, "property" | "from" | "to">[];
+  readonly leavesOut: readonly (Pick<Wording, "property" | "from" | "to"> & {
+    readonly part?: string;
+  })[];
 }
 
 const REFERENCES = [
@@ -278,7 +281,7 @@ function readDocuments(steps: readonly Thing[]): Document[] {
           name !== "refersTo" ||
           !exact.some((one) => one.property !== name && one.target === target),
       ),
-      attestedBy: thing.ids("attestedBy"),
+      canBeIssuedBy: thing.ids("canBeIssuedBy"),
     });
     for (const name of REFERENCES) for (const next of thing.things(name)) visit(next);
   };
@@ -311,6 +314,7 @@ export function readFlows(data: Store): Map<string, Flow> {
         keys: entity.ids("key"),
         ...optional("actsFor", entity.id("actsFor")),
         qualifies: entity.ids("qualifies"),
+        citesNumberIn: entity.ids("citesNumberIn"),
       })),
       keys: new Map(
         entities.flatMap((entity) => entity.things("key").map((key) => [key.value, key.label])),
@@ -405,6 +409,7 @@ export function readFigures(data: Store): Figure[] {
       text: one.text("words") ?? "",
     })),
     leavesOut: figure.things("leavesOut").map((one) => ({
+      ...optional("part", one.id("inPart")),
       property: localName(one.id("ofFact") ?? ""),
       from: one.id("arrowFrom") ?? "",
       to: one.id("arrowTo") ?? "",

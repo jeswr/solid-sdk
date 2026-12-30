@@ -218,6 +218,27 @@ describe("a flow is refused", () => {
       "is sent to its own sender",
       "CORE-M-2",
     ],
+    [
+      "when an identity provider without a key could issue the mandate",
+      "ans:canBeIssuedBy :identity-provider",
+      "ans:canBeIssuedBy :bank-register",
+      "can be issued by FDIC, who has no key",
+      "AU-1",
+    ],
+    [
+      "when an identity provider could issue a statement of someone else",
+      "ans:issuer :bank ; ans:signingKey :banks-key",
+      "ans:issuer :bank ; ans:signingKey :banks-key ; ans:canBeIssuedBy :identity-provider",
+      "is no mandate, so an identity provider cannot issue it for Chase",
+      "",
+    ],
+    [
+      "when a register cites a number of something that is no register",
+      "ans:citesNumberIn :bank-register",
+      "ans:citesNumberIn :bank",
+      "GLEIF cites a number in something that is no register",
+      "TF-4",
+    ],
   ])("%s", async (_, before, now, what, clause) => {
     const findings = await faultsWith(FLOW, before, now);
     const found = findings.filter((finding) => finding.what.includes(what));
@@ -336,7 +357,7 @@ describe("a figure is refused", () => {
     [
       "when two things touch",
       APPLICATION,
-      "m:lender ; ans:atX 452",
+      "m:lender ; ans:atX 438",
       "m:lender ; ans:atX 300",
       '"NMLS" touch',
     ],
@@ -350,9 +371,30 @@ describe("a figure is refused", () => {
     [
       "when something stands outside the canvas",
       APPLICATION,
-      "m:bank ; ans:atX 694",
+      "m:bank ; ans:atX 674",
       "m:bank ; ans:atX 780",
       "partly outside the canvas",
+    ],
+    [
+      "when a name is almost cut off at the edge",
+      APPLICATION,
+      `ans:note "keeps the LEI list"`,
+      `ans:note "keeps the whole list of LEIs"`,
+      "almost cut off at the edge",
+    ],
+    [
+      "when a label has no place without touching something",
+      APPLICATION,
+      "or passes\\na face\\ncheck",
+      "or passes a long face check\\nwith a phone or a laptop\\nor a tablet at home",
+      "no free place for the label",
+    ],
+    [
+      "when it leaves out an arrow to one part that has no such arrow",
+      ACCEPTANCE,
+      "ans:inPart part:content",
+      "ans:inPart part:header",
+      "and the flow states no such thing",
     ],
   ])("%s", async (_, path, before, now, what) => {
     const findings = await faultsWith(path, before, now);
