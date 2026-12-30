@@ -257,6 +257,8 @@ describe("filter selection approvals", () => {
   it.each([
     ["{?offset}", "needs-approval"],
     ["?offset={offset}0", "refused"],
+    ["?page={offset}", "refused"],
+    ["{?offset}&offset=0", "refused"],
   ])("sends the calculated offset as it is: %s", async (query, status) => {
     const source = model();
     const read = required(source.operations[0]);
@@ -278,7 +280,12 @@ describe("filter selection approvals", () => {
       sessions: new InMemorySessions(),
       fetch: async (input) =>
         Response.json({
-          items: rows.slice(Number(new URL(String(input)).searchParams.get("offset"))),
+          items: rows.slice(
+            Number(
+              new URL(String(input)).searchParams.get("offset") ??
+                new URL(String(input)).searchParams.get("page"),
+            ),
+          ),
         }),
     }).execute(request());
     expect(result.status, result.error).toBe(status);
@@ -538,6 +545,60 @@ describe("filter selection approvals", () => {
     );
     expect(result.approval?.summary).toBe('"Delete product" ("id"="42") on shop.test');
     expect(r.calls).toEqual([]);
+  });
+  it("reads every selection of a write again when one of them starts a session", async () => {
+    const source = model();
+    const [read, write] = [required(source.operations[0]), required(source.operations[1])];
+    const second = structuredClone(read);
+    second.id = "urn:read-two";
+    second.request.urlTemplate = "https://shop.test/stock{?search}&excluded=false";
+    delete second.extraction?.totalPath;
+    second.inputs.push({
+      name: "page",
+      description: selectionPaginationDescription("page", 1),
+      path: [`${sab}page`],
+      location: "query",
+      range: "http://www.w3.org/2001/XMLSchema#integer",
+      required: false,
+      default: "1",
+    });
+    source.operations.push(second);
+    write.inputs.push({ ...required(write.inputs[1]), name: "witness_two" });
+    const flow = required(source.flows[0]);
+    flow.steps.splice(1, 0, { operation: second.id, bind: { search: "$input.search" } });
+    required(flow.steps[2]).bind.witness_two = `$step1.${s}identifier`;
+    const calls: string[] = [];
+    const result = await createExecutor({
+      model: source,
+      gate: createApprovalGate(),
+      sessions: new InMemorySessions(),
+      fetch: async (input) => {
+        const url = new URL(String(input));
+        calls.push(url.pathname);
+        const stock = url.pathname === "/stock";
+        return Response.json(
+          { items: url.searchParams.get("page") === "2" ? [] : [row("42")], total: 1 },
+          { headers: stock ? { "set-cookie": "sid=x; Path=/" } : {} },
+        );
+      },
+    }).execute(request());
+    expect(result.status, result.error).toBe("needs-approval");
+    expect(calls.filter((path) => path === "/products")).toHaveLength(2);
+  });
+  it("asks nobody a second time when the approved selection's session changed", async () => {
+    const r = rig();
+    const session = (value: string) =>
+      r.sessions.set("https://shop.test", undefined, {
+        cookies: [{ name: "acct", value, domain: "shop.test", path: "/" }],
+      });
+    session("first");
+    const a = await approval(r);
+    r.gate.approve(a.id);
+    session("second");
+    const result = await r.executor.execute(request(), { approvalId: a.id });
+    expect(result.status).toBe("refused");
+    expect(result.error).toContain("session changed");
+    expect(r.calls).not.toContain("POST");
   });
   it("permits executor-owned resolver reads to renew cookie metadata without consuming another approval", async () => {
     const r = rig();

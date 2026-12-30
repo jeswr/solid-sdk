@@ -847,7 +847,8 @@ review; round 21 is in the same executor file and in `site-profiler/test/review-
 These cases are refused or stay Uncertain on purpose:
 
 - A cookie for the checkout's path alone, or for the price's path alone, stops the payment.
-- A site that replaces a cookie on every answer can't be written to behind a form page. After a write
+- A site that gives a cookie a new value with every answer can't take a payment or a write to a
+  selection, and can't be written to behind a form page. Load balancer cookies don't count. After a write
   that changes a cookie of the page that is checked, the write stays Uncertain.
 - A login route without `sessionCookies` can't open signed-in writes, unless the vault or the host
   declares the cookie.

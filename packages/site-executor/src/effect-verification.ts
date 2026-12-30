@@ -173,16 +173,16 @@ const PLAIN_NUMBER = /^[+-]?(?:0|[1-9]\d*)(?:\.\d+)?(?:e[+-]?\d+)?$/i;
  * as numbers when none is declared and the fixed value is written as one.
  */
 function sameConstant(a: string, b: string, datatype: string | undefined, fixed = b): boolean {
-  if (a === b) return true;
   const range = datatype && expandIri(datatype);
   const float = /#(double|float)$/.exec(range ?? "")?.[1];
   if (float) {
     const number = (text: string) => (float === "float" ? Math.fround(+text) : +text);
-    // Two values that are too large would both be infinite.
+    // Two values that are too large would both be infinite, also when they are written alike.
     return (
       NUMBER.test(a) && NUMBER.test(b) && Number.isFinite(number(a)) && number(a) === number(b)
     );
   }
+  if (a === b) return true;
   if (range ? !NUMERIC.test(range) : !PLAIN_NUMBER.test(fixed))
     return !!range && effectValueEquals(b, a, range);
   if (!NUMBER.test(a) || !NUMBER.test(b)) return false;

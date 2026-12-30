@@ -212,8 +212,16 @@ it("asks again when two spellings of a header change places", async () => {
 it.each([
   "the sign-in's own answer",
   "the page after it",
+  "the page after one by GET",
 ])("redacts in a later run what a sign-in set: %s", async (where) => {
-  const enter: Operation = { ...post, id: "urn:login", actionType: ENTER, inputs: [] };
+  const get = where.endsWith("GET");
+  const enter: Operation = {
+    ...post,
+    id: "urn:login",
+    actionType: ENTER,
+    inputs: [],
+    request: get ? { method: "GET", urlTemplate: `${O}/enter` } : post.request,
+  };
   const view: Operation = {
     ...post,
     id: "urn:view",
@@ -237,8 +245,9 @@ it.each([
     fetch: async (url, init) => {
       const headers = { "set-cookie": "who=k7m2q; Path=/; Secure" };
       if (String(url).endsWith("/welcome")) return new Response("Welcome", { headers });
-      if (init?.method !== "POST") return Response.json({ name: "Example k7m2q" });
-      return where === "the page after it"
+      if (init?.method !== "POST" && !String(url).endsWith("/enter"))
+        return Response.json({ name: "Example k7m2q" });
+      return where !== "the sign-in's own answer"
         ? new Response(null, { status: 303, headers: { location: "/welcome" } })
         : new Response(null, { status: 204, headers });
     },
@@ -412,6 +421,25 @@ describe("a checked update", () => {
         }),
       "uncertain",
     ],
+    ...(
+      [
+        ["Redirecting to /authors/42", "completed"],
+        ["Blog in brief", "completed"],
+        ["Authors", "completed"],
+        ["Access denied", "uncertain"],
+        ["Invalid token", "uncertain"],
+        ["NotAuthorized", "uncertain"],
+        ["Please log in", "uncertain"],
+      ] as const
+    ).map(([title, status]): [string, () => Response, string] => [
+      `has the title "${title}"`,
+      () =>
+        new Response(`<title>${title}</title><p>Go on</p>`, {
+          status: 302,
+          headers: { location: "/welcome", "content-type": "text/html" },
+        }),
+      status,
+    ]),
     ["names a learned page", redirect("/welcome", { redirect: "/portal?view=entry" }), "uncertain"],
     [
       "goes to a learned sign-in page with this address",
@@ -486,6 +514,7 @@ it.each<[string, string, string, string | undefined, boolean]>([
   ["1.00000001", "1", "1", `${X}double`, true],
   ["0", "2e309", "1e309", `${X}double`, false],
   ["0", "2e39", "1e39", `${X}float`, false],
+  ["2e309", "1e309", "1e309", `${X}double`, false],
 ])("compares a fixed value by its type: %s, %s, %s (%s)", (before, after, value, type, shown) => {
   const snapshot = (text: string) => ({ values: new Map([[`${S}position`, [text]]]) });
   expect(
