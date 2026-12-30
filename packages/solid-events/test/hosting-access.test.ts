@@ -187,3 +187,262 @@ describe("two owner roots", () => {
     expect(io.fetch).not.toHaveBeenCalled();
   });
 });
+
+import { readPolicyEvidence } from "@jeswr/pod-access/requests-solid";
+import { createMemoryStorage } from "@jeswr/storage-client/memory";
+import {
+  guest,
+  guestId,
+  type HostingPod,
+  helperOne,
+  helperTwo,
+  host,
+  hostingPod,
+  idA,
+  idB,
+  rights,
+  storageRoot,
+  stranger,
+} from "./hosting-pod.js";
+
+const models = ["wac", "acp"] as const;
+const privateFolders = (pod: HostingPod) => [
+  `${storageRoot}hosted/`,
+  pod.paths.base,
+  pod.paths.folder,
+  pod.paths.hosting,
+  pod.paths.invitees,
+  pod.paths.replies,
+];
+const privateUrls = (pod: HostingPod) => ({
+  invitee: `${pod.paths.invitees}guest-${guestId}.ttl`,
+  history: `${pod.paths.hosting}history-${idA}.ttl`,
+  reply: `${pod.paths.replies}one.ttl`,
+});
+const manager = {
+  agent: { type: "webid", id: host },
+  modes: ["append", "control", "read", "write"],
+};
+const observed = (pod: HostingPod, url: string) =>
+  readPolicyEvidence(url, {
+    ...pod.config,
+    model: pod.suffix === ".acl" ? "wac" : "acp",
+    acpDialect: "css",
+  });
+const assertSteps = (pod: HostingPod) => {
+  expect(
+    pod.writes.map(({ url, method, headers }) => ({
+      url,
+      method,
+      ifMatch: headers.get("if-match"),
+    })),
+  ).toEqual(pod.steps.map(({ url, method, ifMatch }) => ({ url, method, ifMatch })));
+  for (const write of pod.writes) {
+    if (write.headers.has("if-match")) expect(write.headers.get("if-match")).toMatch(/^"v\d+"$/);
+    else expect(write.headers.get("if-none-match")).toBe("*");
+  }
+  expect(
+    [...pod.reads, ...pod.writes].every(
+      ({ init }) => init.cache === "no-store" && init.redirect !== "follow",
+    ),
+  ).toBe(true);
+};
+
+describe.each(models)("%s private reservations", (model) => {
+  it("gives the organiser alone manager rights on folders, the draft, log, guest record, history and both empty assignment files", async () => {
+    const pod = await hostingPod(model);
+    const { access, paths, guard, suffix } = pod;
+    const initial = await access.prepareEvent(guard);
+    const { invitee, history } = privateUrls(pod);
+    const record = await access.preparePrivate(invitee, guard);
+    const archive = await access.preparePrivate(history, guard);
+    const assignment = await access.prepareAssignment(idA, guard);
+    const locations = paths.assignment(idA);
+    const files = [
+      initial.invitation,
+      initial.log,
+      record,
+      archive,
+      assignment.request,
+      assignment.brief,
+    ];
+    expect(files.map(({ url }) => url)).toEqual([
+      paths.eventUrl,
+      paths.log,
+      invitee,
+      history,
+      locations.request,
+      locations.brief,
+    ]);
+    for (const file of files) {
+      expect(file).toEqual({
+        url: file.url,
+        control: file.url + suffix,
+        etag: pod.get(file.url).etag,
+        policyEtag: pod.get(file.url + suffix).etag,
+        model,
+      });
+      expect(pod.get(file.url).body).toBe("");
+      expect(await access.checkPrivate(file.url)).toBe(file.etag);
+    }
+    const targets = [...privateFolders(pod), locations.folder, ...files.map(({ url }) => url)];
+    for (const url of targets) {
+      const evidence = await observed(pod, url);
+      expect(evidence.resource).toEqual([manager]);
+      expect(evidence.members).toEqual(url.endsWith("/") ? [manager] : []);
+      expect(evidence.policyEtag).not.toBeNull();
+    }
+    expect(pod.writes).toHaveLength(2 * targets.length);
+    expect(
+      pod.steps.every(
+        (step) =>
+          step.method === "PUT" &&
+          step.ifMatch === null &&
+          !step.grant &&
+          [step.target, step.target + suffix].includes(step.url),
+      ),
+    ).toBe(true);
+    assertSteps(pod);
+  }, 30000);
+  it("reuses private common parents but never overwrites an event, record, assignment or answer", async () => {
+    const pod = await hostingPod(model);
+    const { access, paths, guard } = pod;
+    await access.prepareEvent(guard);
+    const { invitee, history, reply } = privateUrls(pod);
+    await access.preparePrivate(invitee, guard);
+    await access.prepareAssignment(idA, guard);
+    pod.put(invitee, "kept");
+    pod.put(reply);
+    pod.reset();
+    await expect(access.prepareEvent(guard)).rejects.toThrow();
+    await expect(access.preparePrivate(invitee, guard)).rejects.toThrow();
+    await expect(access.prepareAssignment(idA, guard)).rejects.toThrow();
+    for (const url of [
+      reply,
+      paths.eventUrl,
+      paths.log,
+      paths.assignment(idA).brief,
+      `${history}?q`,
+      `${history}.acl`,
+      `${paths.invitees}guest-short.ttl`,
+      `${paths.invitees}../hosting/history-${idA}.ttl`,
+      `${storageRoot}events/demo/index.ttl`,
+    ])
+      await expect(access.preparePrivate(url, guard)).rejects.toThrow();
+    for (const url of [
+      `${reply}.acl`,
+      root,
+      `${history}?`,
+      `${paths.hosting}other`,
+      `${paths.invitees}extra.ttl`,
+      `${paths.replies}nested/no.ttl`,
+    ])
+      await expect(access.checkPrivate(url)).rejects.toThrow();
+    expect(pod.writes).toEqual([]);
+    expect(pod.get(invitee).body).toBe("kept");
+    expect(await access.checkPrivate(reply)).toBe(pod.get(reply).etag);
+    const other = createHostingAccess(pod.config, hostingPaths(storageRoot, idB).eventUrl);
+    await other.prepareEvent(guard);
+    expect(pod.writes.every(({ url }) => url.startsWith(other.paths.folder))).toBe(true);
+  }, 30000);
+  it("refuses inherited defaults, a shared host folder, copied child rules and unexpected Control", async () => {
+    for (const who of [helperOne, helperTwo, guest, stranger, "public", "authenticated"]) {
+      const pod = await hostingPod(model);
+      await pod.policy(storageRoot, rights(who, ["read"], "members"));
+      await expect(pod.access.prepareEvent(pod.guard)).rejects.toThrow();
+      expect(pod.writes).toEqual([]);
+    }
+    const pod = await hostingPod(model);
+    const { paths, access, guard, policy } = pod;
+    await access.prepareEvent(guard);
+    pod.reset();
+    await policy(paths.hosting, rights(helperOne, ["read"]));
+    await expect(access.prepareAssignment(idA, guard)).rejects.toThrow();
+    await expect(access.checkPrivate(paths.log)).rejects.toThrow();
+    await policy(paths.hosting);
+    await policy(paths.log, rights(stranger, ["read"]));
+    await expect(access.checkPrivate(paths.log)).rejects.toThrow();
+    await policy(paths.folder, rights(helperTwo, ["control"]));
+    await expect(access.preparePrivate(privateUrls(pod).invitee, guard)).rejects.toThrow();
+    expect(pod.writes).toEqual([]);
+  });
+  it("never changes an existing policy at a fresh name or accepts an unverified parent", async () => {
+    const pod = await hostingPod(model);
+    const hosted = `${storageRoot}hosted/`;
+    const { access, guard } = pod;
+    await pod.policy(hosted, rights(guest, ["read"]));
+    await expect(access.prepareEvent(guard)).rejects.toThrow();
+    expect(pod.writes).toEqual([]);
+    pod.put(hosted);
+    await expect(access.prepareEvent(guard)).rejects.toThrow();
+    expect(pod.writes).toEqual([]);
+    await pod.policy(hosted);
+    pod.hooks.before = ({ url, method }) =>
+      url === pod.paths.base && method === "HEAD" ? new Response(null, { status: 403 }) : undefined;
+    await expect(access.prepareEvent(guard)).rejects.toThrow();
+    expect(pod.writes).toEqual([]);
+  });
+  it("refuses a changed account, redirect, uncertain status, response URL or creation Location", async () => {
+    for (const reason of [
+      "guard",
+      "redirect",
+      "forbidden",
+      "wrong-url",
+      "wrong-location",
+      "unreadable",
+      "bad-etag",
+      "lost-policy",
+    ]) {
+      const pod = await hostingPod(model);
+      const { access, hooks } = pod;
+      const hosted = `${storageRoot}hosted/`;
+      hooks.after = ({ url, method }, response) => {
+        if (reason === "lost-policy" && method === "PUT" && url.endsWith(pod.suffix))
+          throw new Error("Lost policy response");
+        if (url !== hosted || method !== "PUT") return;
+        if (reason === "redirect") return new Response(null, { status: 302 });
+        if (reason === "forbidden") return new Response(null, { status: 403 });
+        if (reason === "wrong-url")
+          return Object.defineProperty(new Response(null, { status: 201 }), "url", { value: root });
+        if (reason === "wrong-location") response?.headers.set("location", root);
+        if (reason === "unreadable") pod.remove(hosted);
+        if (reason === "bad-etag") pod.get(hosted).etag = 'W/"weak"';
+      };
+      await expect(
+        access.prepareEvent(() => {
+          if (reason === "guard") throw new Error("Signed out");
+        }),
+        reason,
+      ).rejects.toThrow();
+      expect(pod.writes.length).toBeLessThanOrEqual(
+        reason === "guard" ? 0 : reason === "lost-policy" ? 2 : 1,
+      );
+      expect(pod.files.has(pod.paths.eventUrl)).toBe(false);
+    }
+  });
+  it("pins the root, server protocol and model and never treats real storage as the browser demo", async () => {
+    const pod = await hostingPod(model);
+    const wrong = createMemoryStorage({ root, protocol: "solid" });
+    const lws = createMemoryStorage({ root: storageRoot, protocol: "lws" });
+    const mixed = createMemoryStorage({ root: storageRoot, protocol: "solid" });
+    mixed.features.accessControl = {
+      state: "available",
+      evidence: "fixture",
+      detail: { model: model === "wac" ? "acp" : "wac" },
+    };
+    for (const config of [
+      { storage: wrong },
+      { storage: lws },
+      { storage: mixed },
+      { demo: true },
+      ...(model === "acp" ? [{ acpDialect: undefined }, { acpDialect: "ess" as const }] : []),
+    ]) {
+      await expect(async () =>
+        createHostingAccess({ ...pod.config, ...config }, pod.paths.eventUrl).prepareEvent(
+          pod.guard,
+        ),
+      ).rejects.toThrow();
+    }
+    expect(pod.writes).toEqual([]);
+  });
+});
