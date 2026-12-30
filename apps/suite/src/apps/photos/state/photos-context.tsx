@@ -77,6 +77,7 @@ import { takenAt } from "../lib/library/dates";
 import { type Edit, editedName } from "../lib/library/edit";
 import { quarterTurn } from "../lib/library/turn";
 import { PhotoIoError, PrivateDestinationError, thumbnailPlan } from "../lib/model";
+import { abandonUpload } from "./abandon-upload";
 import { accessRunner } from "./access-runner";
 import { useOfferUndo } from "./offer-undo";
 import { UploadQueue, type UploadState } from "./upload-queue";
@@ -946,11 +947,11 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
     (items: readonly TakeoutItem[]) => {
       for (const item of items) {
         const id = takeoutIds.current.get(item);
-        if (id) io.uploads.delete(id);
+        if (id && io.uploads.has(id)) void abandonUpload(session, io, id, item.name);
         takeoutIds.current.delete(item);
       }
     },
-    [io],
+    [io, session],
   );
   /**
    * Imports a Takeout plan in batches (each one queued write) and files the saved

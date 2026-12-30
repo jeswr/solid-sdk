@@ -2,6 +2,8 @@
 import { DOCS_SLUG, isDirectChild } from "@jeswr/solid-docs/layout";
 import { editNamespace } from "@/lib/session/edit-scope";
 
+export class InvalidDraftAddress extends Error {}
+
 function destination(url: unknown) {
   if (typeof url === "string") {
     const root = new URL("../", url);
@@ -27,13 +29,7 @@ export function draftOwner(database: IDBDatabase, claim?: string): Promise<strin
     tx.oncomplete = () => resolve(owner);
     assigned.onsuccess = () => {
       try {
-        const choices = new Set<string>();
-        if (promoted.result != null) choices.add(destination(promoted.result));
-        if (creating.result != null) choices.add(destination(JSON.parse(creating.result).url));
-        if (assigned.result != null) choices.add(assigned.result);
-        [owner] = choices;
-        if (choices.size && (choices.size > 1 || typeof owner !== "string" || !owner))
-          throw new Error("Couldn't confirm the pod for this draft.");
+        owner = recordedOwner(promoted.result, creating.result, assigned.result);
         if (!owner && claim) {
           store.add(claim, "draftStorage");
           owner = claim;
@@ -44,4 +40,21 @@ export function draftOwner(database: IDBDatabase, claim?: string): Promise<strin
       }
     };
   });
+}
+
+export function recordedOwner(promoted: unknown, creating: unknown, assigned: unknown) {
+  try {
+    const choices = new Set<string>();
+    if (promoted != null) choices.add(destination(promoted));
+    if (creating != null) choices.add(destination(JSON.parse(String(creating)).url));
+    if (assigned != null) {
+      if (typeof assigned !== "string" || !/^edits-[a-f0-9]{56}$/.test(assigned))
+        throw new Error("Unknown draft storage");
+      choices.add(assigned);
+    }
+    if (choices.size > 1) throw new Error("Conflicting addresses");
+    return [...choices][0];
+  } catch (cause) {
+    throw new InvalidDraftAddress("Couldn't confirm the pod for this draft.", { cause });
+  }
 }

@@ -1067,3 +1067,90 @@ it.each([
   expect(inTrash(pod)).toEqual([]);
   await whole(pod);
 });
+
+it.each([
+  "removed",
+  "replacement",
+  "absent",
+  "weak",
+  "denied",
+  "receipt",
+  "library",
+  "race",
+  "delete",
+  "unapplied",
+  "used",
+])("recovers a pending deletion only with its original version and a complete library (%s)", async (condition) => {
+  const pod = await library();
+  const { item, versions } = await take(pod.fetch);
+  if (condition === "replacement") await write(pod, audio, "replacement", "audio/mpeg");
+  if (condition === "absent") await pod.fetch(audio, { method: "DELETE" });
+  if (condition === "used") {
+    const data = new Store();
+    const song = new Track(id, data).stampType();
+    song.title = "Another";
+    song.contentUrl = audio;
+    await createDocument(pod.fetch, root, trackUrl, data);
+  }
+  const deleted: string[] = [];
+  const libraryReads: (RequestCache | undefined)[] = [];
+  const send: Http = async (input, init) => {
+    const url = urlOf(input);
+    if (url === music) libraryReads.push(init?.cache);
+    if (condition === "receipt" && url === copyName(item)) return status(503);
+    if (condition === "library" && url === music) return status(403);
+    if (url === audio && init?.method === "DELETE") {
+      expect(new Headers(init.headers).get("if-match")).toBe(versions[audio]);
+      deleted.push(url);
+      if (condition === "race") await write(pod, url, "new", "audio/mpeg");
+      if (condition === "delete") return status(503);
+      if (condition === "unapplied") return status(204);
+    }
+    if (url === audio && condition === "denied") return status(403);
+    const reply = await pod.fetch(input, init);
+    if (url === audio && condition === "weak") reply.headers.set("etag", 'W/"weak"');
+    return reply;
+  };
+  const warn = vi.fn();
+  const left = await trash(send).finishPending(item.id, [audio], {}, warn);
+  if (condition !== "absent") expect(libraryReads).toContain("no-store");
+  const done = ["removed", "absent"].includes(condition);
+  expect(pod.has(audio)).toBe(!done);
+  expect(deleted.length).toBe(
+    ["removed", "race", "delete", "unapplied"].includes(condition) ? 1 : 0,
+  );
+  if (done) expect(warn).not.toHaveBeenCalled();
+  else expect(warn).toHaveBeenCalledWith([audio]);
+  expect(left).toEqual(done || ["used", "race"].includes(condition) ? [] : [audio]);
+});
+
+it("verifies a legacy imported recording by its own digest and leaves changed audio and sidecars pending", async () => {
+  const pod = await library();
+  const stem = `${music}files/ba7816bf8f01cfea414140de5dae2223`;
+  const urls = [`${stem}.mp3`, `${stem}.wav`, `${stem}.lrc`];
+  for (const url of urls)
+    await write(pod, url, url.endsWith(".wav") ? "changed" : "abc", "audio/mpeg");
+  const warn = vi.fn();
+  expect(await trash(pod.fetch).finishPending("old", urls, {}, warn)).toEqual(urls.slice(1));
+  expect(warn).toHaveBeenCalledWith(urls.slice(1));
+  expect(urls.map((url) => pod.has(url))).toEqual([false, true, true]);
+});
+
+it.each([
+  404, 410,
+])("finishes when another device already removed the pending file (HTTP %i)", async (code) => {
+  const pod = await library();
+  const { item, versions } = await take(pod.fetch);
+  const send: Http = async (input, init) => {
+    if (urlOf(input) === audio && init?.method === "DELETE") {
+      expect(new Headers(init.headers).get("if-match")).toBe(versions[audio]);
+      await pod.fetch(input, init);
+      return status(code);
+    }
+    return pod.fetch(input, init);
+  };
+  const warn = vi.fn();
+  expect(await trash(send).finishPending(item.id, [audio], {}, warn)).toEqual([]);
+  expect(warn).not.toHaveBeenCalled();
+  expect(pod.has(audio)).toBe(false);
+});

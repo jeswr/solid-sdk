@@ -133,7 +133,9 @@ export async function uploadFiles(
           if (!existing && statusOf(error) !== 412) {
             for (const url of [prepared.photo.contentUrl, prepared.photo.thumbnailUrl as string]) {
               const etag = io.createdBinaries.get(url);
-              if (etag) {
+              // A retry can reuse an identical pre-existing file. Only a confirmed
+              // create, never a match after a collision, authorizes cleanup.
+              if (etag && io.confirmedCreates.has(url)) {
                 await io.remove(url, etag);
                 io.forgetBinary(url);
               }

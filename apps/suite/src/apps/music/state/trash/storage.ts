@@ -2,14 +2,16 @@
 /** Music's private Trash. Each deletion owns independent, create-only files. */
 import { checkOwnerOnlyAuto, checkPresetAccess } from "@jeswr/pod-access";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import { isomorphic } from "rdf-isomorphic";
 import { PrivateContainerError, privateContainerCheck } from "@/lib/private-container";
 import { openPodClient } from "@/lib/session/pod-client";
 import type { PodSession } from "@/lib/session/pod-session";
 import { isStrongEtag } from "@/lib/strong-etag";
-import { restoreTracks } from "../../lib/data/catalog";
+import { deleteUnused, restoreTracks } from "../../lib/data/catalog";
 import { documentUrl, musicRoot } from "../../lib/data/library";
-import { createMusicBinary, matchesMusicBinary } from "../../lib/data/owned";
+import { audioType, createMusicBinary, matchesMusicBinary } from "../../lib/data/owned";
 import { restorePlaylist } from "../../lib/data/playlists";
 import { ShownError } from "../../lib/errors";
 import { MusicWriteError, parseMusic, putConfirmed } from "../../lib/model";
@@ -386,5 +388,66 @@ export function musicTrash(
     }
     return { items: items.sort((a, b) => b.at - a.at), incomplete };
   }
-  return { save, restore, list };
+  /** A legacy queue entry may have lost the validators from its Trash record.
+   * Older imports predate Trash. Only audio names identify their own bytes,
+   * never the artwork or lyrics that happen to share their stem. */
+  async function finishPending(
+    id: string,
+    urls: readonly string[],
+    versions: Readonly<Record<string, string>>,
+    warn: (urls: string[]) => void,
+  ) {
+    const pinned = { ...versions };
+    const missing = urls.filter((url) => !pinned[url]);
+    const targets = new Set(urls);
+    const kept = new Set<string>();
+    if (missing.length) {
+      try {
+        const storage = await client();
+        const receipt = ID.test(id) ? (await read(storage, id)).data : undefined;
+        for (const url of missing) {
+          try {
+            const name = fileName(storageUrl, url);
+            if (!receipt) check(/^[a-f0-9]{32}\.\w+$/.test(name) && audioType(name, ""));
+            const current = await storage.read(url, { revalidate: true, maxBytes: MAX_FILE });
+            if (receipt || !isStrongEtag(current.etag)) await current.body?.cancel();
+            const version = tag(current.etag);
+            if (receipt) {
+              check(
+                !receipt.restored &&
+                  receipt.copies.some((copy) => copy.name === name && copy.original === version),
+              );
+            } else {
+              const hash = sha256.create();
+              const reader = current.body?.getReader();
+              check(reader);
+              try {
+                for (;;) {
+                  const part = await reader.read();
+                  if (part.done) break;
+                  hash.update(part.value);
+                }
+              } finally {
+                reader.releaseLock();
+              }
+              check(bytesToHex(hash.digest()).slice(0, 32) === name.slice(0, 32));
+            }
+            pinned[url] = version;
+          } catch (error) {
+            if (absent(error)) targets.delete(url);
+          }
+        }
+      } catch {
+        // No usable receipt. Missing versions remain pending.
+      }
+    }
+    active();
+    const left = await deleteUnused(fetch, storageUrl, [...targets], pinned, (url) =>
+      kept.add(url),
+    );
+    for (const url of left) kept.add(url);
+    if (kept.size) warn([...kept]);
+    return left;
+  }
+  return { save, restore, list, finishPending };
 }

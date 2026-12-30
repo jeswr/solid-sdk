@@ -10,6 +10,7 @@ import {
   podScopedUrl,
 } from "@jeswr/guarded-fetch";
 import { listContainer } from "@/apps/drive/lib/model/drive";
+import { matchesBinary } from "@/lib/matches-binary";
 import { isStrongEtag } from "@/lib/strong-etag";
 import {
   type SongDetails,
@@ -110,35 +111,7 @@ export async function listDriveAudio(
   return files.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** Compare the streamed copy without buffering an unbounded response or
- * making a second full in-memory copy of a large file from Trash. */
-export async function matchesMusicBinary(
-  body: ReadableStream<Uint8Array> | null,
-  bytes: ArrayBuffer | Blob,
-): Promise<boolean> {
-  if (!body) return false;
-  const size = bytes instanceof Blob ? bytes.size : bytes.byteLength;
-  const reader = body.getReader();
-  let offset = 0;
-  try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) return offset === size;
-      const end = offset + value.length;
-      if (end > size) return false;
-      const part = bytes.slice(offset, end);
-      const [actual, expected] = await Promise.all([
-        crypto.subtle.digest("SHA-256", new Uint8Array(value)),
-        crypto.subtle.digest("SHA-256", part instanceof Blob ? await part.arrayBuffer() : part),
-      ]);
-      const digest = new Uint8Array(expected);
-      if (new Uint8Array(actual).some((byte, i) => byte !== digest[i])) return false;
-      offset = end;
-    }
-  } finally {
-    void reader.cancel().catch(() => {});
-  }
-}
+export { matchesBinary as matchesMusicBinary } from "@/lib/matches-binary";
 
 /** Create-only binary writes; an identical completed upload is safe to retry. */
 export async function createMusicBinary(
@@ -160,14 +133,25 @@ export async function createMusicBinary(
   });
   if (putConfirmed(response.status)) {
     const version = response.headers.get("etag");
-    // A later HEAD could name someone else's upload. Keep an unversioned
-    // file for a retry rather than scheduling an unconditional cleanup.
+    // A later HEAD could name someone else's upload. Bind a missing
+    // validator only to a fresh, complete read of these exact bytes.
     if (isStrongEtag(version)) created?.(version);
+    else if (created) {
+      try {
+        const copy = await scoped(url, { cache: "no-store" });
+        const tag = copy.headers.get("etag");
+        if (copy.status === 200 && isStrongEtag(tag) && (await matchesBinary(copy.body, bytes)))
+          created(tag);
+        else await copy.body?.cancel();
+      } catch {
+        // The caller still records the upload, without permission to delete it.
+      }
+    }
     return true;
   }
   if (response.status === 412) {
     const existing = await scoped(url);
-    if (existing.status === 200 && (await matchesMusicBinary(existing.body, bytes))) return false;
+    if (existing.status === 200 && (await matchesBinary(existing.body, bytes))) return false;
   }
   throw new MusicWriteError(response.status, response.headers.get("etag"));
 }

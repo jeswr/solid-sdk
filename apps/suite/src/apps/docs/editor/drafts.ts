@@ -4,12 +4,12 @@ import { isDirectChild } from "@jeswr/solid-docs/layout";
 import type { IndexeddbPersistence } from "y-indexeddb";
 import { withBrowserLock as withDraftLock } from "@/lib/browser-lock";
 import { encodeRef } from "@/lib/refs";
-import { mirrorFields } from "@/lib/session/device-databases";
+import { mirrorFields, unreadableDraft } from "@/lib/session/device-databases";
 import { editNamespace } from "@/lib/session/edit-scope";
 import type { PodSession } from "@/lib/session/pod-session";
 import type { DocsStore, StoredDocument } from "../lib/model";
 import { sameIncarnation } from "../lib/model/incarnation";
-import { draftOwner } from "./draft-owner";
+import { draftOwner, InvalidDraftAddress, recordedOwner } from "./draft-owner";
 import { updateMirrorMetadata } from "./mirror-metadata";
 
 const PREFIX = "suite.docs.draft:";
@@ -104,6 +104,7 @@ export function currentDraftId(): string {
   return id;
 }
 
+export type BrokenDraft = NonNullable<Awaited<ReturnType<typeof unreadableDraft>>>;
 export interface LocalDraft {
   id: string;
   title: string;
@@ -216,31 +217,27 @@ export async function listLocalDrafts(
   webId: string,
   storageUrl: string,
   /** One draft that can't be read must not hide the others. */
-  unreadable?: () => void,
+  unreadable?: (draft?: BrokenDraft) => void,
   destination?: { session: PodSession; store: DocsStore },
 ): Promise<LocalDraft[]> {
   const drafts: LocalDraft[] = [];
   const namespace = editNamespace(storageUrl);
   for (const { name, id, scoped } of await draftNames(webId, storageUrl)) {
     try {
-      const [promoted, folder, pending, title, storage] = await mirrorFields(name, [
-        "promoted",
-        "startFolder",
-        "pending",
-        "title",
-        "startStorage",
-      ]);
+      const [promoted, folder, pending, title, storage, creating, assigned] = await mirrorFields(
+        name,
+        ["promoted", "startFolder", "pending", "title", "startStorage", "creating", "draftStorage"],
+      );
       if (storage !== undefined && storage !== storageUrl) continue;
+      const owner = scoped ? namespace : recordedOwner(promoted, creating, assigned);
+      if (owner && owner !== namespace) continue;
       if (promoted) {
         if (destination?.session.webId === webId && typeof promoted === "string" && folder)
           await finishPlacement(destination.session, destination.store, { name, id }, promoted);
         continue;
       }
       if (!pending && !(await hasWords(name))) continue;
-      const owner = scoped
-        ? namespace
-        : await withDraftMirror(name, async (mirror) => draftOwner(await mirror._db));
-      if (owner && owner !== namespace) continue;
+
       drafts.push({
         id,
         title: !owner
@@ -251,7 +248,16 @@ export async function listLocalDrafts(
       });
     } catch (error) {
       if (!unreadable) throw error;
-      unreadable();
+      const broken =
+        error instanceof InvalidDraftAddress && name === draftLock(webId, id)
+          ? await unreadableDraft(webId, id, storageUrl).catch(() => undefined)
+          : undefined;
+      unreadable(
+        broken && {
+          id,
+          discard: (active) => withDraftLock(name, () => broken.discard(active)).catch(() => false),
+        },
+      );
     }
   }
   return drafts;

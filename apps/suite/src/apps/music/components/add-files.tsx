@@ -115,7 +115,14 @@ export function AddMusicFiles() {
 
 const songs = (count: number) => counted(count, "song");
 /** One line that says how it went. */
-export function addedSummary({ added, existing, failed, left, unsupported }: Added): string {
+export function addedSummary({
+  added,
+  existing,
+  failed,
+  left,
+  unsupported,
+  retained,
+}: Added): string {
   const missed = failed.length + unsupported.length;
   return [
     added.length || !(existing.length || missed || left.length)
@@ -124,6 +131,8 @@ export function addedSummary({ added, existing, failed, left, unsupported }: Add
     existing.length && `Already in your library: ${existing.length}.`,
     missed && `Couldn’t add ${counted(missed, "file")}.`,
     left.length && `Stopped before ${songs(left.length)}.`,
+    retained?.length &&
+      `Music couldn’t safely remove ${counted(retained.length, "file")} from your pod.`,
   ]
     .filter(Boolean)
     .join(" ");
@@ -176,7 +185,8 @@ export function AddMusicProvider({ children }: { children: ReactNode }) {
       router.push("/music");
     };
     const show = { action: { label: "Details", onClick: details } };
-    if (result.failed.length || result.unsupported.length) toast.error(addedSummary(result), show);
+    if (result.failed.length || result.unsupported.length || result.retained?.length)
+      toast.error(addedSummary(result), show);
     else toast.success(addedSummary(result));
   }
   /** Files from elsewhere than the dialog, or why not now. */
@@ -333,6 +343,18 @@ function Course({ add, again }: AddChosen & { again: ReactNode }) {
   return (
     <div className="mus-form">
       <p role="status">{addedSummary(added)}</p>
+      {added.retained && (
+        <div role="alert">
+          Check these files in music/files before removing them. Another song may use them.
+          <ul>
+            {added.retained.map((url) => (
+              <li className="break-all" key={url}>
+                {url.split("/").at(-1)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <Problems added={added} />
       <DialogFooter>
         {retry.length > 0 && (

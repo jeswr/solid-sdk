@@ -70,6 +70,8 @@ export interface ImportOutcome {
   /** The identities of songs that were there already. */
   readonly existing: readonly string[];
   readonly failed: readonly ImportFailure[];
+  /** Files left behind when an upload stopped or the library refused it. */
+  readonly retained?: readonly string[];
   /** Files that were not reached because the person stopped. */
   readonly left: readonly MusicFile[];
 }
@@ -172,6 +174,16 @@ export async function importMusic(
   const existing: string[] = [];
   const failed: ImportFailure[] = [];
   const left: MusicFile[] = [];
+  const retained = new Set<string>();
+  const cancelled = new Error("Import stopped");
+  const removeUnused = async (written: readonly [string, string][]) => {
+    if (!written.length) return;
+    const versions = Object.fromEntries(written);
+    const remaining = await deleteUnused(fetch, storage, Object.keys(versions), versions, (url) =>
+      retained.add(url),
+    );
+    for (const url of remaining) retained.add(url);
+  };
   /** Songs of this import by identity, and their doubles, which end the way the song does. */
   const claims = new Map<string, PromiseWithResolvers<string>>();
   const doubles: Promise<unknown>[] = [];
@@ -210,6 +222,10 @@ export async function importMusic(
   let tooLarge = 0;
   const fail = (file: MusicFile, error: unknown) => {
     file.release?.();
+    if (error === cancelled) {
+      left.push(file);
+      return;
+    }
     const problem = importProblem(error);
     failed.push({ file, problem, error });
     if (error instanceof MusicWriteError && error.status === 413 && ++tooLarge < 2) return;
@@ -224,11 +240,7 @@ export async function importMusic(
     return false;
   };
   const discard = (songs: readonly Uploaded[]) =>
-    removeUnused(
-      fetch,
-      storage,
-      songs.flatMap(({ written }) => written),
-    );
+    removeUnused(songs.flatMap(({ written }) => written));
   const flush = () => {
     const songs = waiting;
     waiting = [];
@@ -359,10 +371,13 @@ export async function importMusic(
         type: string,
         read: FoundFile["read"] = async () => body,
       ) => {
+        let version = "";
         const created = await createMusicBinary(fetch, storage, url, body, type, needed, (etag) => {
-          written.push([url, etag]);
+          version = etag;
         });
-        if (!created) found.push({ url, type, read });
+        if (created) written.push([url, version]);
+        else found.push({ url, type, read });
+        if (signal?.aborted) throw cancelled;
       };
       const album = known?.albumId ?? `${details.albumArtist}\u0000${details.album}`;
       const wanted =
@@ -385,7 +400,7 @@ export async function importMusic(
         }
       } catch (error) {
         if (wanted) covered.delete(album);
-        await removeUnused(fetch, storage, written);
+        await removeUnused(written);
         throw error;
       }
       return {
@@ -441,21 +456,10 @@ export async function importMusic(
   await Promise.all(doubles);
   // Concurrent reads and repairs can finish in either order. Retry in the order chosen.
   failed.sort(asChosen);
-  return { added, existing, failed, left };
+  return { added, existing, failed, left, ...(retained.size && { retained: [...retained] }) };
 }
 
 /** The folder of an album, whose discs can have folders of their own. */
 function albumFolder(path: string): string {
   return folderOf(path).replace(/(^|\/)(?:disc|disk|cd)\s*\d+[^/]*\/$/iu, "$1");
-}
-
-/** Delete files that nothing in the library uses. Any doubt keeps them: they only take space. */
-async function removeUnused(
-  fetch: typeof globalThis.fetch,
-  storage: string,
-  written: readonly [string, string][],
-): Promise<void> {
-  if (!written.length) return;
-  const versions = Object.fromEntries(written);
-  await deleteUnused(fetch, storage, Object.keys(versions), versions);
 }

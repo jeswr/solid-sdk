@@ -418,6 +418,36 @@ describe("in Music", () => {
   type Said = [string, { action: { label: string; onClick(): void } }];
   const offered = () => mocks.toast.mock.calls.at(-1) as Said;
 
+  it("finishes a versionless deletion on opening Music and names a changed file that it kept", async () => {
+    const { pod } = await pods();
+    const base = `${musicRoot(root)}files/`;
+    const key = `music:deleted-files:1:${JSON.stringify([webId, root])}`;
+    const audio = `${base}ba7816bf8f01cfea414140de5dae2223.mp3`;
+    const other = `${base}ba7816bf8f01cfea414140de5dae2223.wav`;
+    await pod.fetch(audio, {
+      method: "PUT",
+      headers: { "Content-Type": "audio/mpeg" },
+      body: "abc",
+    });
+    await pod.fetch(other, {
+      method: "PUT",
+      headers: { "Content-Type": "audio/wav" },
+      body: "changed",
+    });
+    localStorage.setItem(key, JSON.stringify([{ id: "old", at: 0, files: [audio, other] }]));
+    await open(null, pod.fetch);
+    await until(() =>
+      expect(mocks.toast.error).toHaveBeenCalledWith(
+        expect.stringContaining("ba7816bf8f01cfea414140de5dae2223.wav"),
+      ),
+    );
+    expect(pod.has(audio)).toBe(false);
+    expect(await (await pod.fetch(other)).text()).toBe("changed");
+    expect(JSON.parse(localStorage.getItem(key) ?? "[]")).toEqual([
+      { id: "old", at: 0, files: [other] },
+    ]);
+  });
+
   it("deletes a song without a question, keeps the keyboard's place, and undoes it", async () => {
     const { pod, load } = await pods();
     const before = await said(load);

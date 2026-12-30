@@ -517,7 +517,7 @@ it("binds a short-lived folder choice to one account, storage and draft, includi
   const folder = new URL("drive/Plans/", DEMO_ROOT).href;
   const id = crypto.randomUUID();
   startInFolder(account, id, folder);
-  expect(takeStartFolder({ ...account, storageUrl: DEMO_ROOT + "elsewhere/" }, id)).toBeUndefined();
+  expect(takeStartFolder({ ...account, storageUrl: `${DEMO_ROOT}elsewhere/` }, id)).toBeUndefined();
   expect(takeStartFolder({ ...account, webId: "https://example.org/#me" }, id)).toBeUndefined();
   expect(takeStartFolder(account, "other")).toBeUndefined();
   expect(takeStartFolder({ ...account }, id)).toBe(encodeRef(folder));
@@ -542,4 +542,134 @@ it("takes the folder into the same tab when browser storage fills up", async () 
   // Drive and Docs each open their own session object.
   expect(takeStartFolder({ ...account }, id)).toBe(encodeRef(folder));
   expect(takeStartFolder(account, id)).toBeUndefined();
+});
+
+it("asks before discarding one older draft, including a broken promotion, and leaves all other copies alone", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const account = await session();
+  const mirror = async (id: string, webId = account.webId) => {
+    const draft = new IndexeddbPersistence(
+      `suite.docs.draft:${JSON.stringify([webId, id])}`,
+      new Doc(),
+    );
+    await draft.whenSynced;
+    await draft.set("pending", 1);
+    await draft.set("promoted", "strange");
+    await draft.set("title", "Private title");
+    await draft.destroy();
+    return draft.name;
+  };
+  const old = await mirror("old");
+  const { editNamespace } = await import("../src/lib/session/edit-scope");
+  const scoped = `suite.docs.draft:${JSON.stringify([account.webId, "old", editNamespace(account.storageUrl)])}`;
+  const working = new IndexeddbPersistence(scoped, new Doc());
+  await working.whenSynced;
+  await working.set("pending", 1);
+  await working.set("title", "Still here");
+  await working.destroy();
+  const keep = await mirror("other");
+  const foreign = await mirror("old", "https://elsewhere.test/#me");
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const button = () =>
+    host.querySelector<HTMLButtonElement>('[aria-label="Discard draft old from this device"]');
+  const { mirrorFields } = await import("../src/lib/session/device-databases");
+  try {
+    await act(async () =>
+      root.render(
+        createElement(TooltipProvider, null, createElement(DocumentList, { session: account })),
+      ),
+    );
+    await vi.waitFor(() => expect(button()).toBeTruthy());
+    expect(host.textContent).not.toContain("Private title");
+    await act(async () => button()?.click());
+    expect(await mirrorFields(old, ["pending"])).toEqual([1]);
+    await act(async () => button()?.click());
+    await vi.waitFor(() => expect(button()).toBeNull());
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(await mirrorFields(old, ["pending", "promoted"])).toEqual([undefined, undefined]);
+    expect(await mirrorFields(scoped, ["pending", "title"])).toEqual([1, "Still here"]);
+    expect(host.textContent).toContain("Resume Still here");
+    for (const name of [keep, foreign])
+      expect(await mirrorFields(name, ["pending", "promoted"])).toEqual([1, "strange"]);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it.each([
+  "repaired",
+  "edited",
+  "new Yjs update",
+  "signed out",
+  "failed probe",
+])("keeps an older draft after a change or failure (%s)", async (reason) => {
+  const account = await session();
+  const name = `suite.docs.draft:${JSON.stringify([account.webId, "unsafe"])}`;
+  const doc = new Doc();
+  const mirror = new IndexeddbPersistence(name, doc);
+  await mirror.whenSynced;
+  await mirror.set("creating", "{");
+  await mirror.set("pending", 1);
+  const { unreadableDraft, mirrorFields } = await import("../src/lib/session/device-databases");
+  const choice = await unreadableDraft(account.webId, "unsafe", account.storageUrl);
+  if (reason === "repaired") await mirror.del("creating");
+  if (reason === "edited") await mirror.set("title", "New text");
+  if (reason === "new Yjs update") {
+    doc.getText().insert(0, "New text");
+    await mirror.get("pending");
+  }
+  await mirror.destroy();
+  if (reason === "failed probe")
+    vi.spyOn(indexedDB, "open").mockImplementationOnce(() => {
+      throw new Error("blocked");
+    });
+  expect(await choice?.discard(() => reason !== "signed out")).toBe(false);
+  expect(await mirrorFields(name, ["pending"])).toEqual([1]);
+});
+
+it("rolls back the metadata clear if clearing the draft text fails", async () => {
+  const account = await session();
+  const doc = new Doc();
+  const name = `suite.docs.draft:${JSON.stringify([account.webId, "rollback"])}`;
+  const mirror = new IndexeddbPersistence(name, doc);
+  await mirror.whenSynced;
+  doc.getText().insert(0, "Keep this");
+  await mirror.set("draftStorage", "odd");
+  await mirror.set("pending", 1);
+  const db = await mirror._db;
+  const prototype = Object.getPrototypeOf(
+    db.transaction("updates").objectStore("updates"),
+  ) as IDBObjectStore;
+  await mirror.destroy();
+  const { mirrorFields } = await import("../src/lib/session/device-databases");
+  const broken: import("../src/apps/docs/editor/drafts").BrokenDraft[] = [];
+  await listLocalDrafts(account.webId, account.storageUrl, (draft) => {
+    if (draft) broken.push(draft);
+  });
+  const clear = prototype.clear;
+  const clearStores = vi.spyOn(prototype, "clear").mockImplementation(function (
+    this: IDBObjectStore,
+  ) {
+    if (this.name === "updates") throw new Error("Disk error");
+    return clear.call(this);
+  });
+  expect(await broken[0]?.discard(() => true)).toBe(false);
+  expect(clearStores).toHaveBeenCalledTimes(2);
+  clearStores.mockRestore();
+  expect(await mirrorFields(name, ["draftStorage", "pending"])).toEqual(["odd", 1]);
+  const saved = new Doc();
+  const again = new IndexeddbPersistence(name, saved);
+  await again.whenSynced;
+  expect(saved.getText().toString()).toBe("Keep this");
+  await again.destroy();
 });

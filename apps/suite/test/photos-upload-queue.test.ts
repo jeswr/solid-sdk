@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // Uploading many files: order, pausing, a lost connection, a closed page and duplicates. The queue
 // runs against a pretend pod, and keeps its files in a real (in-memory) IndexedDB.
@@ -503,4 +504,19 @@ it("doesn't say that a file is kept once this device's copies were deleted", asy
   await new Promise((resolve) => setTimeout(resolve, 300));
   expect(s.queue.snapshot().kept).toBe(false);
   expect(await indexedDB.databases()).toEqual([]);
+});
+
+it.each(["stop", "dismiss"])("cleans only an unfinished attempt on %s", async (choice) => {
+  const abandon = vi.fn(async () => {});
+  const s = setup({ abandon });
+  s.queue.add([file("one"), file("two")], false);
+  s.queue.start();
+  await s.answer("one", status(choice === "stop" ? 503 : 507));
+  await vi.waitFor(() =>
+    expect(s.queue.snapshot().waiting || s.queue.snapshot().paused).toBe(true),
+  );
+  const first = s.queue.snapshot().items[0];
+  if (choice === "stop") s.queue.stop();
+  else s.queue.dismiss();
+  await vi.waitFor(() => expect(abandon).toHaveBeenCalledExactlyOnceWith(first?.id, "one"));
 });

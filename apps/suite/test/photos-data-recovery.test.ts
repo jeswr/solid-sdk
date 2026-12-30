@@ -610,6 +610,19 @@ describe("Photos recovery regressions", () => {
       false,
     );
   });
+  it("never cleans up an identical pre-existing original reused after a collision", async () => {
+    const s = setup();
+    const url = `${s.io.root}originals/photo.png`;
+    await s.pod.fetch(url, { method: "PUT", body: png, headers: { "content-type": "image/png" } });
+    const original = await s.pod.fetch(url);
+    expect((await s.upload())[0]).toMatchObject({ ok: false, error: { status: 412 } });
+    s.fail.set(`PUT ${s.io.root}thumbs/photo.webp`, 503);
+    expect((await s.upload())[0]).toMatchObject({ ok: false, error: { status: 503 } });
+    const current = await s.pod.fetch(url);
+    expect(current.status).toBe(200);
+    expect(current.headers.get("etag")).toBe(original.headers.get("etag"));
+    expect(await current.arrayBuffer()).toEqual(await original.arrayBuffer());
+  });
   it("resumes retained upload binaries using ownership validators and keeps the original timestamp", async () => {
     const s = setup();
     s.fail.set(`PUT ${s.io.root}thumbs/photo.webp`, 500);

@@ -135,6 +135,38 @@ it("stops at a lost connection, keeps what arrived and offers the rest again", a
   expect((await loadLibrary(pod.fetch, root)).tracks).toHaveLength(3);
 });
 
+it("names a stopped file with an unconfirmed cleanup and lets the person finish it", async () => {
+  const sending = Promise.withResolvers<string>();
+  const finish = Promise.withResolvers<void>();
+  const { pod, ui } = await open((fetch) => async (input, init) => {
+    const url = String(input);
+    if (url.endsWith(".wav") && init?.method === "DELETE")
+      return new Response(null, { status: 403 });
+    const response = await fetch(input, init);
+    if (url.endsWith(".wav") && init?.method === "PUT") {
+      response.headers.delete("etag");
+      sending.resolve(url);
+      await finish.promise;
+    }
+    return response;
+  });
+  await click(ui.host.querySelector("button") as HTMLButtonElement);
+  await choose([new File([wav(3)], "Tune.wav", { type: "audio/wav" })]);
+  const audio = await sending.promise;
+  const control = (label: string) =>
+    [...dialog().querySelectorAll("button")].find(
+      (button) => button.textContent === label,
+    ) as HTMLButtonElement;
+  await click(control("Stop"));
+  finish.resolve();
+  await said("Stopped before 1 song. Music couldn’t safely remove 1 file from your pod.");
+  expect(dialog().querySelector('[role="alert"]')?.textContent).toContain(audio.split("/").at(-1));
+  expect(pod.has(audio)).toBe(true);
+  expect((await loadLibrary(pod.fetch, root)).tracks).toHaveLength(0);
+  await click(control("Add the rest"));
+  await said("Added 1 song.");
+  expect((await loadLibrary(pod.fetch, root)).tracks[0]?.contentUrl).toBe(audio);
+});
 it("goes on with its window closed, and then says how it went", async () => {
   let arrive = () => {};
   const closed = new Promise<void>((resolve) => {

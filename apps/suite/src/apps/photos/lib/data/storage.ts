@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6
+
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
+import { isStrongEtag } from "@/lib/strong-etag";
 import {
   PhotoIoError,
   type PhotoStorageOptions,
@@ -20,6 +22,9 @@ export function photoDataStorage(
 ) {
   const root = new URL("photos/", storage).href;
   const createdBinaries = new Map<string, string>();
+  // Only a confirmed create can authorize removal when a retry is abandoned.
+  // A lost reply or a collision may allow a resume, never a deletion.
+  const confirmedCreates = new Set<string>();
   const ambiguousBinaries = new Map<string, Blob>();
   const uploads = new Map<string, { input: UploadInput; prepared: PreparedPhoto; now: string }>();
   const scoped = createPodScopedFetch(root, { fetch });
@@ -61,6 +66,7 @@ export function photoDataStorage(
         return new Response(null, { status: 201, headers: { etag: owned } });
       }
     }
+    if (binaryCreate) confirmedCreates.delete(url);
     let response: Response;
     try {
       response = await fetch(input, init);
@@ -71,7 +77,8 @@ export function photoDataStorage(
       throw error;
     }
     const etag = response.headers.get("etag");
-    if (binaryCreate && response.ok && etag && !etag.startsWith("W/"))
+    if (binaryCreate && [200, 201, 204, 205].includes(response.status)) confirmedCreates.add(url);
+    if (binaryCreate && confirmedCreates.has(url) && isStrongEtag(etag))
       createdBinaries.set(url, etag);
     else if (binaryCreate) ambiguousBinaries.set(url, init?.body as Blob);
     return response;
@@ -80,8 +87,10 @@ export function photoDataStorage(
     ...photoStorage(observed, storage, options),
     googlePhotos: googlePhotosStorage(fetch, storage),
     createdBinaries,
+    confirmedCreates,
     uploads,
     forgetBinary(url: string) {
+      confirmedCreates.delete(url);
       createdBinaries.delete(url);
       ambiguousBinaries.delete(url);
     },

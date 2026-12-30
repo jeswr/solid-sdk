@@ -549,27 +549,35 @@ export async function deleteUnused(
   urls: readonly string[],
   /** Only the versions copied to Trash, uploaded or replaced may be removed. */
   versions?: Readonly<Record<string, string>>,
+  /** A pending deletion or an import must account for every retained file. */
+  kept?: (url: string) => void,
 ): Promise<string[]> {
   const unused = new Set(ownFiles(storage, urls));
   if (!unused.size) return [];
   const pinned = versions ?? (await fileVersions(fetch, storage, [...unused]));
   // Asked again after the save. A file left behind is only wasted space, so any doubt keeps it.
   const now = await readWhole(
-    fetch,
+    (input, init) => fetch(input, { ...init, cache: "no-store" }),
     storage,
     undefined,
     "deleted",
     "may still need these files",
   ).catch(() => undefined);
   if (!now) return [...unused];
+  const used = (url: string | undefined) => {
+    if (url && unused.delete(url)) kept?.(url);
+  };
   for (const track of now.models.tracks)
-    for (const url of [track.contentUrl, track.lyricsUrl, track.imageUrl]) unused.delete(url ?? "");
-  for (const album of now.models.albums) unused.delete(album.imageUrl ?? "");
+    for (const url of [track.contentUrl, track.lyricsUrl, track.imageUrl]) used(url);
+  for (const album of now.models.albums) used(album.imageUrl);
   const { scoped } = workspace(fetch, storage);
   const left: string[] = [];
   await mapConcurrent([...unused], async (url) => {
     const etag = pinned[url] ?? null;
-    if (!isStrongEtag(etag)) return;
+    if (!isStrongEtag(etag)) {
+      if (kept) left.push(url);
+      return;
+    }
     const status = await scoped(url, {
       method: "DELETE",
       headers: { "If-Match": etag },
@@ -577,8 +585,20 @@ export async function deleteUnused(
       (response) => response.status,
       () => 0,
     );
-    const done = deletionConfirmed(status) || status === 404 || status === 410 || status === 412;
-    if (!done) left.push(url);
+    if (status === 412) {
+      kept?.(url);
+      return;
+    }
+    if (status === 404 || status === 410) return;
+    if (!deletionConfirmed(status)) {
+      left.push(url);
+      return;
+    }
+    // A server may acknowledge a delete before it takes effect.
+    if (kept) {
+      const after = await scoped(url, { method: "HEAD", cache: "no-store" }).catch(() => undefined);
+      if (after?.status !== 404 && after?.status !== 410) left.push(url);
+    }
   });
   return left;
 }

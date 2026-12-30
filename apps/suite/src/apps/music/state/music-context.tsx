@@ -21,7 +21,6 @@ import { reportUnsaved, type Unsaved } from "@/shell/lib/unsaved";
 import { ensureSample } from "../demo/sample";
 import {
   type AlbumDetails,
-  deleteUnused,
   editAlbum,
   editTrack,
   removeTracks,
@@ -269,18 +268,19 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
   const work = useContext(PlaybackContext)?.adding ?? ownWork;
   const { adding, added } = useSyncExternalStore(work.subscribe, work.getState, work.getState);
   const lastingFetch = useMemo(() => work.lastingFetch(session), [work, session]);
-  const files = useMemo(
-    () =>
-      deletedFiles(session, (urls, versions) =>
-        // Older records have no versions. They cannot authorize deleting today's files.
-        deleteUnused(lastingFetch, session.storageUrl, urls, versions ?? {}),
-      ),
-    [session, lastingFetch],
-  );
-  const trash = useMemo(
-    () => musicTrash({ ...session, fetch: lastingFetch }, files.needed),
-    [files, session, lastingFetch],
-  );
+  const { files, trash } = useMemo(() => {
+    const files = deletedFiles(session, {
+      finishPending: (id, urls, versions) =>
+        archive.finishPending(id, urls, versions, (kept) => {
+          if (session.active?.() !== false)
+            toast.error(
+              `Music couldn’t safely remove these files. Check music/files in your pod. ${kept.map((url) => url.split("/").at(-1)).join(", ")}`,
+            );
+        }),
+    });
+    const archive = musicTrash({ ...session, fetch: lastingFetch }, files.needed);
+    return { files, trash: archive };
+  }, [session, lastingFetch]);
   const checkedTrash = useRef(false);
   useEffect(() => {
     if (!checkedTrash.current && state.snapshot && !state.snapshot.offline) {

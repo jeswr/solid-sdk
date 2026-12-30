@@ -1338,3 +1338,100 @@ it("confirms a complete retry across chunk boundaries and rejects short or missi
     else await expect(attempt).rejects.toMatchObject({ status: 412 });
   }
 });
+
+it.each([
+  "clean",
+  "existing",
+  "changed",
+  "weak",
+  "partial",
+  "offline",
+  "missing",
+  "delete",
+  "unapplied",
+  "verify",
+  "race",
+  "linked",
+])("stops during an unversioned upload and accounts for its files (%s)", async (condition) => {
+  const pod = createDemoPod({ root });
+  const stop = new AbortController();
+  const bytes = sampleWav();
+  let audio = "";
+  let version: string | null = null;
+  const deleted: string[] = [];
+  const send: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (url.endsWith(".wav")) {
+      if (init?.method === "PUT") {
+        audio = url;
+        if (condition === "existing") await pod.fetch(url, init);
+        const response = await pod.fetch(url, init);
+        response.headers.delete("etag");
+        stop.abort();
+        if (condition === "changed")
+          await pod.fetch(url, {
+            method: "PUT",
+            body: "new",
+            headers: { "Content-Type": "audio/wav" },
+          });
+        if (condition === "linked") {
+          const data = new Store();
+          const track = new Track(`${base}tracks/other.ttl#it`, data).stampType();
+          track.title = "Other";
+          track.contentUrl = url;
+          await createDocument(pod.fetch, root, `${base}tracks/other.ttl`, data);
+        }
+        return response;
+      }
+      if (init?.method === "DELETE") {
+        deleted.push(url);
+        expect(new Headers(init.headers).get("if-match")).toBe(version);
+        if (condition === "delete") return new Response(null, { status: 503 });
+        if (condition === "unapplied") return new Response(null, { status: 204 });
+        if (condition === "race") await pod.fetch(url, { method: "PUT", body: "replacement" });
+      } else {
+        if (condition === "verify" && init?.method === "HEAD") throw new TypeError("No reply");
+        if (condition === "offline") throw new TypeError("offline");
+        if (condition === "missing") return new Response(null, { status: 404 });
+        if (condition === "partial")
+          return new Response(bytes, { status: 206, headers: { etag: '"other"' } });
+        const response = await pod.fetch(input, init);
+        if (condition === "weak") response.headers.set("etag", 'W/"weak"');
+        version = response.headers.get("etag");
+        return response;
+      }
+    }
+    return pod.fetch(input, init);
+  };
+  const chosen = { path: "Stopped.wav", type: "audio/wav", read: async () => bytes };
+  const result = await importMusic([chosen], {
+    fetch: send,
+    storage: root,
+    owner,
+    signal: stop.signal,
+  });
+  expect(audio).toBeTruthy();
+  expect(result.left).toEqual([chosen]);
+  expect(result.added).toEqual([]);
+  expect(result.failed).toEqual([]);
+  expect(pod.has(audio)).toBe(!["clean", "verify"].includes(condition));
+  expect(deleted).toEqual(
+    ["clean", "delete", "unapplied", "verify", "race"].includes(condition) ? [audio] : [],
+  );
+  expect(result.retained).toEqual(["clean", "existing"].includes(condition) ? undefined : [audio]);
+});
+
+it("ignores repeated folders and out-of-scope entries returned by a Drive adapter", async () => {
+  const drive = await import("../src/apps/drive/lib/model/drive");
+  const list = vi.spyOn(drive, "listContainer").mockResolvedValue({
+    container: {
+      entries: [{ url: `${root}drive/again/` }, { url: "https://elsewhere.test/a.mp3" }],
+    },
+  } as unknown as Awaited<ReturnType<typeof drive.listContainer>>);
+  try {
+    expect(await listDriveAudio(vi.fn(), root)).toEqual([]);
+    expect(list).toHaveBeenCalledTimes(2);
+  } finally {
+    list.mockRestore();
+  }
+});

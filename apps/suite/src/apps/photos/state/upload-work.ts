@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import type { PodSession } from "@/lib/session/pod-session";
 import { browserEncoder, LocationStripError } from "../lib/browser/encoder";
@@ -18,6 +19,7 @@ import {
   type VerifyDestination,
 } from "../lib/model";
 import { VideoLocationError } from "../lib/model/mp4";
+import { abandonUpload } from "./abandon-upload";
 import { isTransient, type UploadWork } from "./upload-queue";
 
 /** A request that isn't answered can't hold up the queue, and a large file gets its time. */
@@ -83,7 +85,7 @@ export function uploadWork({
   verifyDestination: VerifyDestination;
   confirmWrite: ConfirmPrivateWrite;
   photos: () => Promise<readonly LibraryPhoto[]>;
-}): Pick<UploadWork, "upload" | "duplicate" | "recover" | "explain"> {
+}): Pick<UploadWork, "upload" | "duplicate" | "recover" | "explain" | "abandon"> {
   const { fetch, storageUrl } = session;
   const root = new URL("photos/", storageUrl).href;
   const io = photoDataStorage(uploadFetch(fetch, root), storageUrl, options);
@@ -136,6 +138,7 @@ export function uploadWork({
       io.uploads.delete(id);
       return false;
     },
+    abandon: (id, name) => abandonUpload(session, io, id, name),
     explain: explainUpload,
   };
 }

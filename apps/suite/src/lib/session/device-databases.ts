@@ -8,7 +8,7 @@
  * deleted; one with edits that did not, or that cannot be read to tell, is kept and counted.
  */
 import { outboxStoreLock } from "@jeswr/solid-offline/outbox";
-import { draftOwner } from "@/apps/docs/editor/draft-owner";
+import { draftOwner, InvalidDraftAddress, recordedOwner } from "@/apps/docs/editor/draft-owner";
 import {
   NOTES_COPIES_PREFIX,
   NOTES_PICTURES_PREFIX,
@@ -373,6 +373,58 @@ const oldDraft = ({ entry, of }: NonNullable<ReturnType<typeof named>>) =>
 async function identifyDraft(factory: Factory, name: string, of: Named) {
   const namespace = await opened(factory, name, draftOwner);
   if (namespace) of.namespace = namespace;
+}
+
+/** Only offer to discard one exact, older mirror with invalid destination
+ * metadata. An IndexedDB read failure is never evidence of a bad address.
+ * Keep this separate from account cleanup, which cannot assign it to a pod. */
+export async function unreadableDraft(webId: string, id: string, storage: string) {
+  const name = `suite.docs.draft:${JSON.stringify([webId, id])}`;
+  const snapshot = (db: IDBDatabase, previous?: string, active?: () => boolean) =>
+    new Promise<string>((resolve, reject) => {
+      const tx = db.transaction(["custom", "updates"], previous ? "readwrite" : "readonly");
+      const fields = tx.objectStore("custom");
+      const edits = tx.objectStore("updates");
+      const keys = fields.getAllKeys();
+      const values = fields.getAll();
+      // Yjs appends a new key for every edit, including compaction.
+      const last = edits.openKeyCursor(null, "prev");
+      let state = "";
+      tx.onabort = () => reject(tx.error);
+      tx.oncomplete = () => resolve(state);
+      last.onsuccess = () => {
+        const field = (key: string) => values.result[keys.result.indexOf(key)];
+        try {
+          recordedOwner(field("promoted"), field("creating"), field("draftStorage"));
+          return;
+        } catch (error) {
+          if (!(error instanceof InvalidDraftAddress)) return;
+        }
+        const start = field("startStorage");
+        if (start !== undefined && start !== storage) return;
+        try {
+          state = JSON.stringify([keys.result, values.result, last.result?.key]);
+          if (previous === state && active?.()) {
+            // Compare and clear together. A blocked deleteDatabase could
+            // otherwise run later and take a newer draft with it.
+            fields.clear();
+            edits.clear();
+          } else if (previous) state = "";
+        } catch {
+          tx.abort();
+        }
+      };
+    });
+  const version = (await indexedDB.databases()).find((entry) => entry.name === name)?.version;
+  const state = await opened(indexedDB, name, (db) => snapshot(db));
+  if (!state) return;
+  return {
+    id,
+    discard: async (active: () => boolean) => {
+      if (!active() || !(await closeWriters(indexedDB, name, version))) return false;
+      return !!(await opened(indexedDB, name, (db) => snapshot(db, state, active)));
+    },
+  };
 }
 
 /**

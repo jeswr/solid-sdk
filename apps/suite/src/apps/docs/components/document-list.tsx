@@ -38,7 +38,7 @@ import { useOnline } from "@/shell/lib/use-online";
 import { useAppSearchItems } from "@/shell/search/search-context";
 import { OFFLINE_PAGE } from "@/shell/sync/offline-words";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
-import { type LocalDraft, listLocalDrafts } from "../editor/drafts";
+import { type BrokenDraft, type LocalDraft, listLocalDrafts } from "../editor/drafts";
 import { resumeListedPictures } from "../editor/pending-pictures";
 import { useDialogFocus } from "../hooks/use-dialog-focus";
 import { useDocsStore } from "../hooks/use-docs-store";
@@ -136,6 +136,7 @@ function AccountDocuments({ session }: { session: PodSession }) {
   const [localDrafts, setLocalDrafts] = useState<{
     session: PodSession;
     entries: LocalDraft[];
+    broken: BrokenDraft[];
     incomplete: boolean;
   } | null>(null);
   const [draftAttempt, setDraftAttempt] = useState(0);
@@ -175,17 +176,19 @@ function AccountDocuments({ session }: { session: PodSession }) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: retry checks this device again
   useEffect(() => {
     let active = true;
+    const broken: BrokenDraft[] = [];
     let incomplete = false;
     void listLocalDrafts(
       session.webId,
       session.storageUrl,
-      () => {
+      (draft) => {
+        if (draft) broken.push(draft);
         incomplete = true;
       },
       { session, store },
     ).then(
       (local) => {
-        if (active) setLocalDrafts({ session, entries: local, incomplete });
+        if (active) setLocalDrafts({ session, entries: local, broken, incomplete });
       },
       () => {
         if (active)
@@ -193,6 +196,7 @@ function AccountDocuments({ session }: { session: PodSession }) {
             session,
             entries: before?.session === session ? before.entries : [],
             incomplete: true,
+            broken: [],
           }));
       },
     );
@@ -415,6 +419,17 @@ function AccountDocuments({ session }: { session: PodSession }) {
         {localDrafts?.session === session && localDrafts.incomplete && (
           <div role="alert">
             <p>Couldn't check all drafts on this device.</p>
+            {localDrafts.broken.map((draft) => (
+              <DiscardDraft
+                key={draft.id}
+                draft={draft}
+                session={session}
+                refresh={() => {
+                  refreshRef.current?.focus();
+                  setDraftAttempt((attempt) => attempt + 1);
+                }}
+              />
+            ))}
             <Button variant="outline" onClick={() => setDraftAttempt((attempt) => attempt + 1)}>
               Check drafts again
             </Button>
@@ -656,5 +671,58 @@ function AccountDocuments({ session }: { session: PodSession }) {
         )}
       </div>
     </AppFrame>
+  );
+}
+
+function DiscardDraft({
+  draft,
+  session,
+  refresh,
+}: {
+  draft: BrokenDraft;
+  session: PodSession;
+  refresh(): void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const current = useRef(false);
+  useEffect(() => {
+    current.current = true;
+    return () => {
+      current.current = false;
+    };
+  }, []);
+  async function discard() {
+    if (
+      !window.confirm(
+        `Discard draft “${draft.id}” from this device? Any unsaved changes will be lost. Documents in your pod will stay as they are.`,
+      )
+    )
+      return;
+    setBusy(true);
+    const removed = await draft.discard(() => current.current && session.active?.() !== false);
+    setBusy(false);
+    if (removed) refresh();
+    else setFailed(true);
+  }
+  return (
+    <div>
+      <p>
+        Docs can’t tell which pod draft <bdi className="break-all">{draft.id}</bdi> belongs to.
+      </p>
+      <Button
+        variant="outline"
+        disabled={busy}
+        onClick={discard}
+        aria-label={`Discard draft ${draft.id} from this device`}
+      >
+        Discard draft
+      </Button>
+      {failed && (
+        <p role="alert">
+          Couldn’t discard this draft. Close other Docs tabs and check drafts again.
+        </p>
+      )}
+    </div>
   );
 }

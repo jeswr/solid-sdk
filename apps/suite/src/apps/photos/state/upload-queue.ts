@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { statusOf } from "../lib/data/shared";
@@ -46,6 +47,7 @@ export interface UploadWork {
    * rest if it did not. `renew`: removes it in any case, because it has to be sent differently.
    */
   recover(id: string, renew: boolean): Promise<boolean>;
+  abandon?(id: string, name: string): Promise<void>;
   /** A photo is in the pod: show it. */
   uploaded(url: string): Promise<void>;
   /** Nothing is left to do for now. */
@@ -121,7 +123,7 @@ export class UploadQueue {
   private readonly listeners = new Set<() => void>();
   private readonly batch = crypto.randomUUID();
   /** This page's own files, and those of closed pages that it has taken up. */
-  private readonly batches = new Set([this.batch]);
+  private readonly batches = new Set<string>([this.batch]);
   private readonly releases: (() => void)[] = [];
   private retry: ReturnType<typeof setTimeout> | undefined;
   private showing: ReturnType<typeof setTimeout> | undefined;
@@ -310,6 +312,13 @@ export class UploadQueue {
   private drop(statuses: readonly UploadStatus[]) {
     const gone = this.entries.filter(({ status }) => statuses.includes(status));
     this.entries = this.entries.filter((entry) => !gone.includes(entry));
+    const abandon = this.work.abandon;
+    if (abandon) {
+      for (const entry of gone) {
+        if ((entry.attempted || entry.begun) && entry.status !== "done")
+          this.keeping = this.keeping.then(() => abandon(entry.id, entry.name));
+      }
+    }
     this.forget(gone);
     this.show(true);
   }

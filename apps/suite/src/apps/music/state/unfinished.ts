@@ -86,10 +86,18 @@ const isDeletedFiles = (value: unknown): value is DeletedFiles => {
  */
 export function deletedFiles(
   account: Account,
-  remove: (
-    files: readonly string[],
-    versions?: Readonly<Record<string, string>>,
-  ) => Promise<readonly string[]>,
+  remove:
+    | ((
+        files: readonly string[],
+        versions?: Readonly<Record<string, string>>,
+      ) => Promise<readonly string[]>)
+    | {
+        finishPending: (
+          id: string,
+          files: readonly string[],
+          versions: Readonly<Record<string, string>>,
+        ) => Promise<readonly string[]>;
+      },
 ) {
   const store = kept(FILES_PREFIX, account, isDeletedFiles);
   const find = (id: string) => store.load().find((entry) => entry.id === id && entry.at > 0);
@@ -109,9 +117,11 @@ export function deletedFiles(
           store.load().flatMap((one) => (one.id !== entry.id && one.at > 0 ? one.files : [])),
         );
         const unneeded = entry.files.filter((file) => !offered.has(file));
-        const files = await (entry.versions
-          ? remove(unneeded, entry.versions)
-          : remove(unneeded)
+        const files = await (typeof remove !== "function"
+          ? remove.finishPending(entry.id, unneeded, entry.versions ?? {})
+          : entry.versions
+            ? remove(unneeded, entry.versions)
+            : remove(unneeded)
         ).catch(() => unneeded);
         store.change((now) => [
           ...now.filter(others(entry.id)),
