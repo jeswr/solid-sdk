@@ -187,9 +187,9 @@
     }
   ],
   "generated": {
-    "commit": "2615ecaffd015701a77e6d1e63fe945d98eeb438",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:af64ca339234ac341cc31fd42d8472e6c96bceb826d2b1d2c94ce921ceb0cb7a"
+    "statement": "sha-256:bc31a8a5f658042a428741253a9f1d9377e78d713fc5d4e70a4fddcbe146abb3"
   },
   "standIns": [
     {
@@ -228,7 +228,7 @@
       ],
       "caption": "Sam, the fictional applicant signed this mandate with their own key; the agent verified it, wrote it to its record, and every check reads it: 9 rules, valid until 2027-01-12.",
       "linked": [
-        "sha-256:c79f0660c135b6c997887be4fb119d4fcc1840570cdb3a40b5f90207937c0441"
+        "sha-256:b2179b98c5e2c814b1614d3ed7c088a3f951fcdb5c793b111b5b4069c39ac98b"
       ]
     },
     {
@@ -418,7 +418,7 @@
       "caption": "The fictional lender's signed product terms is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4ba28d206d1a2b4932ea5a92272c68a15fa67ac5d758cc25cee33c7b8459b588"
+        "sha-256:536e7692140ee58173bd3e4ad5c44c68c31202eaf4e63fec28ef44d4a2a8bc4f"
       ]
     },
     {
@@ -628,7 +628,7 @@
       "caption": "Sam’s fictional bank's signed product terms is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:aa1f655efccf647d6596262e4ce4bd24d3914b872937c84c057c8cc67f68b814"
+        "sha-256:74204a20d2350919dbf23874f5387963b967973f0eac3c568575780296989ed9"
       ]
     },
     {
@@ -930,7 +930,7 @@
       "caption": "The invoke message goes to The mortgage product index’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0ab0180893c892c538ab4d09e685103407c38c00e8b9bc00c4560adcdf3a46d5"
+        "sha-256:3f45e7fe0961ff7cdbb98dd6b9265a19cf3666a598352db0ae54618bdfbfe39a"
       ]
     },
     {
@@ -1282,7 +1282,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:6062c373f981c01da1ac58fe3f6d4421c8d1c1ea9865cfdba5dfbdc2252087a2"
+        "sha-256:7cb84512fb5cb952442c461671eb25398cd88cfed3db8d0d3e088709e87933d6"
       ]
     },
     {
@@ -1695,7 +1695,7 @@
       "caption": "The deliver message goes to Sam, the fictional applicant.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7d8ebfa4823036c0e5e84cdc92a9e0d4ba518466f97d049ddfc52831d5911ebc"
+        "sha-256:75353f14cea6e7b6f2df9c3f94b0f70d79c9132a9266b7f94f4a7b77c34300df"
       ]
     },
     {
@@ -2396,7 +2396,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -2404,8 +2404,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 1
     },
     {
@@ -2549,7 +2549,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1bbf8c9b9573c2820c0e6cc8fbc0d077e94aabce1ac49b9dc9a5237829f25a03"
+        "sha-256:e64667370251fd62288d049c9706cd8b99bfeddda4a517374edf3f39b15dca6e"
       ]
     },
     {
@@ -2853,7 +2853,7 @@
       "caption": "The describe message goes to The fictional lender’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:18c30de91a9e8e05da8a12055913966952ddd11fd42270b4b1cc2467f80bec1d"
+        "sha-256:a6053f52ffe5be2199c09c70bd391439b1d548132e42789e59accd6b43a114d1"
       ]
     },
     {
@@ -3110,7 +3110,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -3118,8 +3118,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 1
     },
     {
@@ -3178,7 +3178,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3ca5986576e323da18f1a769c5db58f4217ae6876524b5fbbc7408f4c080d624"
+        "sha-256:a6b898ef5d3d8e01867b412d50981fa6adcd41f9c288fd8a155a0eed022abb04"
       ]
     },
     {
@@ -3390,7 +3390,7 @@
       "caption": "The description message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:deff376443e951c29c3ba6a1b641dff937ab24e657a731291f3ef18ad8f3943b"
+        "sha-256:3f02443c5d3bb8f3ed3b27aadde8f387ab537491eb39190929251c7f03b589d8"
       ]
     },
     {
@@ -4805,7 +4805,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -4813,8 +4813,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 2
     },
     {
@@ -4873,7 +4873,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f2cdf46a434844e806fe6aecc316705f1d99b8cafda9dfbc190367954d387e30"
+        "sha-256:98b5764672c9382d734673ae82aa14b8f6a88395da52a2c20eba1f8a7196a54f"
       ]
     },
     {
@@ -5164,7 +5164,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:d94feb08b3e1da705182f771425238594765f5edb93904b0b39ca630420029aa"
+        "sha-256:9d57f1246fb67b0dcee8e4b954c2cfcdac621b9321e2c062b202628ca7e276ac"
       ]
     },
     {
@@ -5609,18 +5609,18 @@
       "caption": "The message is refused (representation-out-of-scope: representation not accepted); the core never sees it.",
       "gateRun": 2,
       "linked": [
-        "sha-256:20cce3096c22fd18931e25fc624e6dce731da95f9a1488f7072839adfa4b2653"
+        "sha-256:ea7a48227aeb7c7064c9abcb786db33475686a8d92e2fb99f53c14f735088c7a"
       ]
     },
     {
       "seq": 106,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:0567c3fcdf11604f32f527b61bf29189398e2f34ef4c3cea4b008f7f1c5623ba",
+      "actionDigest": "sha-256:827bdd4e76542ba76330bdb27c54d0bcfc0c496f0d8210634f0cbf5e04d9ca6b",
       "actionScope": {
         "action": "distribute",
-        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
-        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-main-registered-for-something-else:sam-agent:0003",
         "recipient": "https://sam.example/#me",
         "evidence": []
@@ -5649,11 +5649,11 @@
       "seq": 107,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:0567c3fcdf11604f32f527b61bf29189398e2f34ef4c3cea4b008f7f1c5623ba",
+      "actionDigest": "sha-256:827bdd4e76542ba76330bdb27c54d0bcfc0c496f0d8210634f0cbf5e04d9ca6b",
       "actionScope": {
         "action": "distribute",
-        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
-        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-main-registered-for-something-else:sam-agent:0003",
         "recipient": "https://sam.example/#me",
         "evidence": []
@@ -5674,39 +5674,19 @@
           "clause": "CORE-OUT-3"
         }
       ],
-      "resolution": {
-        "question": "Is Sam, the fictional applicant a party I can send Mortgage decision in principle to?",
-        "path": [
-          {
-            "at": "The fictional lender's own list",
-            "kind": "own-list",
-            "says": "No entry for Sam, the fictional applicant."
-          },
-          {
-            "at": "National trust root",
-            "kind": "root",
-            "says": "No register it delegates to lists Sam, the fictional applicant."
-          }
-        ],
-        "answer": "No register answers for this party."
-      },
-      "rule": {
-        "id": "urn:awp:engine-mortgage-main-registered-for-something-else:sam-agent:0003",
-        "text": "Replies go to the verified sender of the request."
-      },
       "reason": "recipient-established",
-      "caption": "A reply to Sam, the fictional applicant's verified agent, which opened this conversation; no register lists private persons.",
+      "caption": "Sam, the fictional applicant's agent is reached through the key pinned when the two were introduced.",
       "gateRun": 2
     },
     {
       "seq": 108,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:0567c3fcdf11604f32f527b61bf29189398e2f34ef4c3cea4b008f7f1c5623ba",
+      "actionDigest": "sha-256:827bdd4e76542ba76330bdb27c54d0bcfc0c496f0d8210634f0cbf5e04d9ca6b",
       "actionScope": {
         "action": "distribute",
-        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
-        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-main-registered-for-something-else:sam-agent:0003",
         "recipient": "https://sam.example/#me",
         "evidence": []
@@ -5730,11 +5710,11 @@
       "seq": 109,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:0567c3fcdf11604f32f527b61bf29189398e2f34ef4c3cea4b008f7f1c5623ba",
+      "actionDigest": "sha-256:827bdd4e76542ba76330bdb27c54d0bcfc0c496f0d8210634f0cbf5e04d9ca6b",
       "actionScope": {
         "action": "distribute",
-        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
-        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-main-registered-for-something-else:sam-agent:0003",
         "recipient": "https://sam.example/#me",
         "evidence": []
@@ -5758,11 +5738,11 @@
       "seq": 110,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:0567c3fcdf11604f32f527b61bf29189398e2f34ef4c3cea4b008f7f1c5623ba",
+      "actionDigest": "sha-256:827bdd4e76542ba76330bdb27c54d0bcfc0c496f0d8210634f0cbf5e04d9ca6b",
       "actionScope": {
         "action": "distribute",
-        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
-        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-main-registered-for-something-else:sam-agent:0003",
         "recipient": "https://sam.example/#me",
         "evidence": []
@@ -5786,11 +5766,11 @@
       "seq": 111,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:0567c3fcdf11604f32f527b61bf29189398e2f34ef4c3cea4b008f7f1c5623ba",
+      "actionDigest": "sha-256:827bdd4e76542ba76330bdb27c54d0bcfc0c496f0d8210634f0cbf5e04d9ca6b",
       "actionScope": {
         "action": "distribute",
-        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
-        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-main-registered-for-something-else:sam-agent:0003",
         "recipient": "https://sam.example/#me",
         "evidence": []
@@ -5823,11 +5803,11 @@
       "seq": 112,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:0567c3fcdf11604f32f527b61bf29189398e2f34ef4c3cea4b008f7f1c5623ba",
+      "actionDigest": "sha-256:827bdd4e76542ba76330bdb27c54d0bcfc0c496f0d8210634f0cbf5e04d9ca6b",
       "actionScope": {
         "action": "distribute",
-        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
-        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-main-registered-for-something-else:sam-agent:0003",
         "recipient": "https://sam.example/#me",
         "evidence": []
@@ -5841,18 +5821,18 @@
       "caption": "The refuse message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:188c666a1c461774386ed893d301dd7881611ddea469a7b59f44a8e3e64fabbf"
+        "sha-256:1f942fe5fa45e60aeb8d57ca5cf34d1e2bdbdade327af347520d017373a0fef6"
       ]
     },
     {
       "seq": 113,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:0567c3fcdf11604f32f527b61bf29189398e2f34ef4c3cea4b008f7f1c5623ba",
+      "actionDigest": "sha-256:827bdd4e76542ba76330bdb27c54d0bcfc0c496f0d8210634f0cbf5e04d9ca6b",
       "actionScope": {
         "action": "distribute",
-        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
-        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-main-registered-for-something-else:sam-agent:0003",
         "recipient": "https://sam.example/#me",
         "evidence": []

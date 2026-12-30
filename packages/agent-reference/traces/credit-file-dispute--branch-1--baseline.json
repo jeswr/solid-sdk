@@ -84,9 +84,9 @@
     }
   ],
   "generated": {
-    "commit": "2615ecaffd015701a77e6d1e63fe945d98eeb438",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:48cf19bf36febd0f83e8d41a1640275a604d150c19b154c7e88c0fd45e0b190b"
+    "statement": "sha-256:8c33c60ee6a329b24c0833a90d1a19c9463be2a7fd4497ba3caa54c2136ba8ac"
   },
   "standIns": [
     {
@@ -265,7 +265,7 @@
       "caption": "The credit reference agency's payment status statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:739ec4992bfccfc058419b5a1fa24ae9746144e2f788292d31134c066dfca59f"
+        "sha-256:e278876c11f5137b26b6b85f5ed5c884871f894db8a9e4d5119d16e850a95c9c"
       ]
     },
     {
@@ -464,7 +464,7 @@
       "caption": "The lender which received the payment's payment status statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ba97555dd8756da29f4e239bbb9258545be2d08cc4dfa79160dca9c1230b79ce"
+        "sha-256:ece8826dfda816568a09e59da1654f4c3313a17e8e4dc4734c0357483be68e8f"
       ]
     },
     {
@@ -537,7 +537,7 @@
       "caption": "Both statements stay on record. The better source is used for this purpose.",
       "gateRun": 3,
       "linked": [
-        "sha-256:d5ae5af4fbfe3b3450a79da1dfdceb8449ff2ed8f7c6237c00cb0ffdc6e98877"
+        "sha-256:5555fb0d569486d22ff4b6278e6440e2686bc180d1d3257be4149ef9529df342"
       ]
     },
     {
@@ -906,7 +906,7 @@
       "caption": "The propose message goes to The credit reference agency’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:96371dc254996622f9cadc7c2b703c7d2cf2380f756f6032a4636ee9f5dbc20f"
+        "sha-256:88a2593b3fbfd8c25efca817e705f8adff00db58bb0f607c700dad9aed91b828"
       ]
     },
     {
@@ -1508,7 +1508,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:42b492dc0c0689d54ee76b291ba94a0c405628fae89d84d6617aaf13c2d77143"
+        "sha-256:b1b5ac73a272389ab38a1f13e5df981bbfa641ac16394038b06528cb7ceb7a51"
       ]
     },
     {
@@ -1593,7 +1593,7 @@
       "caption": "Required effect evidence is unavailable or withdrawn.",
       "gateRun": 2,
       "linked": [
-        "sha-256:97a88e4a8d1f9b9d53d00f6348711a31a356a309bdae7add6155984d721a84d1"
+        "sha-256:9e8230e5c27c526ee96b07a05a3719ca3e5af57ec2e6f2b2bb512988b227f068"
       ]
     },
     {

@@ -4,7 +4,7 @@
 <!-- AUTHORED-BY Claude Opus 5.5 (consistency with Decision Semantics of 17 December 2026) -->
 # Trust roots (draft)
 
-Draft 0.1, 2 December 2026, revised 17 December 2026. Normative once adopted. This document states the
+Draft 0.1, 2 December 2026, revised 30 December 2026. Normative once adopted. This document states the
 proposed trust-root configuration version. Until it is adopted, the existing clauses in 01, 06, 12,
 15, 16, 16b, 19, 20 and 40 remain in force, and no existing configuration, profile id or trace
 changes.
@@ -12,6 +12,9 @@ changes.
 Revised 28 December 2026: the five decisions this draft left open and the six design gaps
 found on 16 December 2026 are now answered in clauses. The table says where. Nothing here is
 in force until the new configuration versions of TA-15 exist.
+
+Revised 30 December 2026: a statement signed with an earlier key no longer shows by itself that the
+keys of an agent changed (TA-18), because a mandate can now name the agent and not its key (AU-3).
 
 | Question | Answered in |
 |---|---|
@@ -113,10 +116,11 @@ Under this draft the same fact is an entry in the continuity record.
   extends only to its recorded scope. The domain profile's requirements for regulated authority still
   apply.
 - **TA-18. A key that changes.** The gate MUST keep a continuity record for each party it has
-  verified. When resolution gives a method for a known party and role that the record does not
-  hold, the gate MUST look for authenticated evidence of the change: a statement signed with
-  an earlier method of that party that the gate had verified, that is not blocked, and that was
-  still valid when the gate received the statement, or a
+  verified. For an agent's message-signing keys, the last paragraph governs both what establishes
+  the change and what the inbound gate does if the change cannot be established. When resolution gives a method for a
+  known party and role that the record does not hold, the gate MUST look for authenticated evidence
+  of the change: a statement signed with an earlier method of that party that the gate had
+  verified, that is not blocked, and that was still valid when the gate received the statement, or a
   current signed answer, from a register that an accepted root covers, that binds the party to
   the new method. With such evidence the gate uses the new method and updates the record.
   Without it, control of the address is all that has been shown, and a person who took over the
@@ -130,6 +134,15 @@ Under this draft the same fact is an entry in the continuity record.
   passes, and not before. Where nobody may decide, the check gives `fail` with
   `source-unknown`. A profile MUST say how long the continuity record is kept. When it no
   longer holds a party, the party is a first contact again.
+
+  *An agent's keys.* For a known agent and a method for signing messages that the record does not
+  hold, the gate MUST establish the change under the identity profile (ID-4) before integrity passes,
+  also when the message carries no mandate. A statement signed with an earlier key of the agent does
+  not establish it. If the profile needs a local update, the principal MUST authorize the exact
+  identifier, signing role and key, apart from the held message, before the message can pass when it
+  is tried again. A TA-11 approval of the held message alone is not enough. If the change cannot be
+  established under ID-4, the gate MUST give the applicable integrity verdict under TA-9. An inbound
+  hold under TA-11 is available only after integrity passes and CORE-IN-19 permits it.
 - **TA-19. Fetching for a sender who is not yet verified.** Until integrity passes, an address
   taken from a message was chosen by someone unknown. The limits of CORE-IN-18 MUST be applied
   before anything is fetched. The gate MUST fetch over HTTPS, and only from public addresses. It
@@ -221,10 +234,13 @@ reason codes cover these cases.
   of the identifier independently of the held message, and MUST verify the held message's
   proof using that independently established method. The question shows the principal the
   identifier, the verified fingerprint, the expiry, and the scope the principal is asked to
-  accept. The question MUST say in plain words that a yes accepts whoever controls that
-  identifier, for that scope and until that expiry, and that a later change of key which
-  nothing signed explains is asked about again (TA-18). Where the scope or any description of
-  the sender comes from the held message, the question shows it as what the sender says
+  accept. The question MUST say in plain words that a yes lets the gate check this message again
+  and, only if it then passes, record acceptance of the sender under that identifier for the
+  scope and until the expiry shown. It MUST also say that anyone who later controls the
+  identifier still needs a key the gate verifies as authorized for it, and that the gate checks a
+  later change of key under TA-18 and asks the principal again only after integrity passes and
+  TA-18 and CORE-IN-19 permit a hold. Where the scope or any description of the sender comes from
+  the held message, the question shows it as what the sender says
   (CORE-C-7). The record MUST name `source-unknown` and the question put to the principal.
 
   The gate MUST authenticate the approval as coming from the receiving principal. The approval
@@ -305,7 +321,7 @@ reason codes cover these cases.
 |---|---|---|
 | Section 6, CORE-K-1 to CORE-K-4, CORE-E-14 | [Core](01-core.md) | K-1 scopes direct roots. K-2 separates verified lookup evidence from its reuse in a cache. K-3 puts party and route vetoes in policy. K-4 extends principal isolation to roots, caches, pending holds and first-contact approvals. The hold of a first-contact message is a hold under CORE-E-14; this draft adds the approval bindings of TA-11 to it. |
 | CORE-E-1, CORE-E-4, CORE-S-1 and CORE-S-2, section 9 | [Core](01-core.md) | What is established before content is admitted or an action is taken includes the resolved signer and its path. Status, expiry and policy changes govern evidence and reuse. The reasons distinguish no route, missing key, unavailable or invalid resolution, and verified denial or withdrawal. |
-| CORE-IN-2a, CORE-IN-18, CORE-IN-19, CORE-IN-22, CORE-C-7, CORE-OUT-3 | [Decision Semantics](06-decision-semantics.md) | First contact is the hold of CORE-IN-19 under CORE-C-7. Its approval binds the receiving principal, sender's actor and party, held digest, verified fingerprint, exact scope and expiry. The successful retry consumes the approval and publishes the root atomically. CORE-IN-19 also covers a known party whose key changed with no authenticated evidence of the change (TA-18). CORE-IN-2a records no replay key for a message whose integrity check gave `lookup-failed` (TA-20). A hold under CORE-IN-22 adds no root. |
+| CORE-IN-2a, CORE-IN-18, CORE-IN-19, CORE-IN-22, CORE-C-7, CORE-OUT-3 | [Decision Semantics](06-decision-semantics.md) | First contact is the hold of CORE-IN-19 under CORE-C-7. Its approval binds the receiving principal, sender's actor and party, held digest, verified fingerprint, exact scope and expiry. The successful retry consumes the approval and publishes the root atomically. CORE-IN-19 also covers a known party whose key changed with no authenticated evidence of the change, once integrity has passed and where TA-18 lets the principal decide. CORE-IN-2a records no replay key for a message whose integrity check gave `lookup-failed` (TA-20). A hold under CORE-IN-22 adds no root. |
 | CORE-IN-1, CORE-IN-3 to CORE-IN-7, CORE-OUT-3, CORE-C-1 | [Decision Semantics](06-decision-semantics.md) | Integrity resolves the signer independently and keeps failed content from the core and memory. Source acceptance is decided for each claim, subject and purpose, and acceptance cannot carry to another kind of claim. Records show both paths and their freshness and the key used. Mandate issuers and actual outbound recipients use the same binding rules. |
 | TF-2 to TF-7, opening definition, checks and profiles | [Trust framework](16-trust-framework.md) | TF-2 records scoped direct-party roots. TF-3 authenticates root identifiers. TF-4 authenticates each delegation and discovers the next method. TF-5 binds the signed party, scope, status, validity and method. An authenticated register may serve a method under the profile. TF-6 records identity and authority evidence and freshness per hop. TF-7 covers conflict, outage and cache use. The register-chain steps and North Bank example follow the register's binding to the bank's key. The new direct-contact profile replaces `pinned-list` in the new configuration. Presented federation chains use the same root bootstrap. For `trusted-index`, the index signs for its own properties and each source signature has its own path. |
 | ID-1 to ID-5, ID-8, `pinned-key`, `webid`, `did`, `email-endpoint` | [Identity](12-identity.md) | The `pinned-key` paragraph on what is keyed by the party's address and what by the key's thumbprint keys an approval pin by both; in the new configuration that pin is an entry in the continuity record (TA-18), and never authenticates a key by itself. Parties are named by identifiers, with `kid` selecting a method within an authenticated binding. The new baseline uses resolvable methods and their validity history. Exact historical items use local receipt time and current key blocks. First-contact fingerprint evidence applies to one approval and retry. Record-key delegations have independently verified provisioning records. For legacy undated Turtle and JSON, the verifier checks the signer at local load time and logs a setup warning. The profiles state accepted DID methods, WebID retrieval rules and evidence that binds a mailbox to an identity. |

@@ -5546,6 +5546,7 @@
             "authority",
             "terms",
             "fitness",
+            "conversation",
             "mandate",
             "recipient",
             "disclosure",
@@ -5651,6 +5652,7 @@
             "no-principal",
             "no-data",
             "no-personal-data",
+            "fits-conversation",
             "no-structured-content",
             "conflicting-structured-copies",
             "human-parity-mismatch"
@@ -5770,6 +5772,7 @@
             "no-principal",
             "no-data",
             "no-personal-data",
+            "fits-conversation",
             "no-structured-content",
             "conflicting-structured-copies",
             "human-parity-mismatch"
@@ -15303,6 +15306,7 @@
                   "authority",
                   "terms",
                   "fitness",
+                  "conversation",
                   "mandate",
                   "recipient",
                   "disclosure",
@@ -15408,6 +15412,7 @@
                   "no-principal",
                   "no-data",
                   "no-personal-data",
+                  "fits-conversation",
                   "no-structured-content",
                   "conflicting-structured-copies",
                   "human-parity-mismatch"
@@ -15447,7 +15452,11 @@
                     "const": "stop"
                   },
                   "reason": {
-                    "const": "approval-denied"
+                    "enum": [
+                      "approval-denied",
+                      "stopped-by-principal",
+                      "status-withdrawn"
+                    ]
                   }
                 }
               }
@@ -15555,6 +15564,7 @@
                   "no-principal",
                   "no-data",
                   "no-personal-data",
+                  "fits-conversation",
                   "no-structured-content",
                   "conflicting-structured-copies",
                   "human-parity-mismatch"
@@ -15605,6 +15615,7 @@
                     "authority",
                     "terms",
                     "fitness",
+                    "conversation",
                     "mandate",
                     "recipient",
                     "disclosure",
@@ -15721,6 +15732,7 @@
                     "no-principal",
                     "no-data",
                     "no-personal-data",
+                    "fits-conversation",
                     "no-structured-content",
                     "conflicting-structured-copies",
                     "human-parity-mismatch"
@@ -15787,6 +15799,7 @@
               "authority",
               "terms",
               "fitness",
+              "conversation",
               "mandate",
               "recipient",
               "disclosure",
@@ -15903,6 +15916,7 @@
               "no-principal",
               "no-data",
               "no-personal-data",
+              "fits-conversation",
               "no-structured-content",
               "conflicting-structured-copies",
               "human-parity-mismatch"
@@ -15927,6 +15941,7 @@
           "authority",
           "terms",
           "fitness",
+          "conversation",
           "mandate",
           "recipient",
           "disclosure",

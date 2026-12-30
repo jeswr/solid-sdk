@@ -12,7 +12,7 @@ import {
 import { digestBytes } from "@jeswr/agent-reference/core/canonical";
 import type { AgentRuntime } from "@jeswr/agent-reference/runtime/agent";
 import type { CarriageDelivery } from "@jeswr/agent-reference/runtime/carriage-gate";
-import { wireDigest } from "@jeswr/agent-reference/runtime/transmission";
+import { type TransmitResult, wireDigest } from "@jeswr/agent-reference/runtime/transmission";
 import { carriageBytes } from "@jeswr/agent-reference/wire/carriage";
 import { createNodeGuardedFetch } from "@jeswr/guarded-fetch/node";
 import type { Carriage, Delivery } from "./adapter.js";
@@ -24,15 +24,46 @@ export function directCarriage(peer: AgentRuntime): Carriage {
   return async (runtime, out) => {
     if (out.toActor !== peer.identity.actor) throw new Error("No local route for recipient");
     const replies: Delivery[] = [];
-    const bus = new DirectBus().register(runtime, peer).send(runtime, [out]);
-    await bus.run(({ from, out: reply }) => {
-      if (from !== peer) return;
-      // The host must supply its admission receipt when it receives a peer reply.
-      replies.push({ input: carriageBytes(reply.wire), binding: DIRECT_BINDING });
-      return "drop";
-    });
-    return replies;
+    const deliver = () =>
+      new DirectBus()
+        .register(runtime, peer)
+        .send(runtime, [out])
+        .run(({ from, out: reply }) => {
+          if (from !== peer) return;
+          // The host must supply its admission receipt when it receives a peer reply.
+          replies.push({ input: carriageBytes(reply.wire), binding: DIRECT_BINDING });
+          return "drop";
+        });
+    if (!runtime.holdsForAgreementUnder(out.message.configuration)) {
+      await deliver();
+      return replies;
+    }
+    // The engine checks the agreement right before the send, and records it before and after.
+    const result = await runtime.transmit(
+      {
+        messageId: out.id,
+        binding: DIRECT_BINDING,
+        externalId: peer.identity.actor,
+        wireDigest: wireDigest(out.wire),
+      },
+      {
+        idempotentResend: true,
+        async send(_outbound, lastCheck) {
+          lastCheck();
+          await deliver();
+          return { outcome: "accepted", providerRef: digestBytes(out.id) };
+        },
+      },
+    );
+    return carried(result, replies);
   };
+}
+
+function carried(result: TransmitResult, replies: readonly Delivery[]) {
+  if (result.status === "waiting" && result.reason === "pending-agreement") return "waiting";
+  if (result.status === "duplicate") return result.status;
+  if (result.status !== "sent") throw new Error("Peer transmission did not complete");
+  return replies;
 }
 
 export function endpointOf(value: string): URL {
@@ -45,13 +76,13 @@ export function endpointOf(value: string): URL {
 const maxReply = 8 * 1024 * 1024;
 type Exchange = (endpoint: URL, request: HttpExchange) => Promise<HttpExchange>;
 
-const guardedFetch = createNodeGuardedFetch({
-  maxBytes: maxReply,
-  timeoutMs: 8_000,
-  allowedContentTypes: ["application/json"],
-});
-
-const exchangeHttp: Exchange = async (endpoint, request) => {
+async function exchangeHttp(endpoint: URL, request: HttpExchange, lastCheck?: () => void) {
+  const guardedFetch = createNodeGuardedFetch({
+    maxBytes: maxReply,
+    timeoutMs: 8_000,
+    allowedContentTypes: ["application/json"],
+    beforeDispatch: lastCheck,
+  });
   const response = await guardedFetch(endpoint.href, {
     method: request.method,
     headers: request.headers,
@@ -73,14 +104,14 @@ const exchangeHttp: Exchange = async (endpoint, request) => {
     headers,
     body: new Uint8Array(await response.arrayBuffer()),
   };
-};
+}
 
 export function peerCarriage(
   route: { actor: string; endpoint: string } & (
     | { kind: "mcp"; token: ChannelToken }
     | { kind: "a2a" }
   ),
-  exchange: Exchange = exchangeHttp,
+  exchange?: Exchange,
 ): Carriage {
   const { actor } = route;
   const endpoint = endpointOf(route.endpoint);
@@ -97,13 +128,32 @@ export function peerCarriage(
   const binding = route.kind === "mcp" ? MCP_BINDING : A2A_BINDING;
   let discovered = false;
 
-  async function request(frame: HttpExchange, id: string): Promise<HttpExchange> {
-    const reply = await exchange(endpoint, frame);
+  async function request(
+    frame: HttpExchange,
+    id: string,
+    lastCheck?: () => void,
+  ): Promise<HttpExchange> {
+    let reply: HttpExchange;
+    if (exchange) {
+      lastCheck?.();
+      reply = await exchange(endpoint, frame);
+    } else reply = await exchangeHttp(endpoint, frame, lastCheck);
     if (reply.body.length > maxReply) throw new Error("Peer response exceeds limit");
     const result = envelopeJson(reply.body);
     if (!object(result) || result.jsonrpc !== "2.0" || result.id !== id)
       throw new Error("Peer response does not correlate to the request");
     return reply;
+  }
+
+  async function discover(token: ChannelToken, runtime: AgentRuntime) {
+    for (const method of ["server/discover", "tools/list"] as const) {
+      if (runtime.principalControl().stopped) throw new Error("The principal stopped the agent");
+      const frame = mcpRequest(method, method, path, token, endpoint.href);
+      const body = envelopeJson((await request(frame, method)).body);
+      if (method === "server/discover") readMcpDiscovery(body);
+      else readMcpToolList(body);
+    }
+    discovered = true;
   }
 
   return async (runtime, out) => {
@@ -112,6 +162,27 @@ export function peerCarriage(
     const id = out.id;
     const bytes = carriageBytes(out.wire);
     const replies: Delivery[] = [];
+    const holds = runtime.holdsForAgreementUnder(out.message.configuration);
+    let notReady: string | undefined;
+    let failed = false;
+    if (route.kind === "mcp" && !discovered) {
+      // Learn the peer's tools first, so that nothing comes between the engine's last check and
+      // the send. A message that waits for its agreement does not contact the peer.
+      if (
+        holds &&
+        runtime.agreementMessages().some((kept) => kept.id === id && kept.state === "waiting")
+      )
+        return "waiting";
+      // During a stop the peer is not contacted at all, also when a resume comes right after.
+      if (runtime.principalControl().stopped) notReady = "The peer's tools are not known yet.";
+      else
+        try {
+          await discover(route.token, runtime);
+        } catch (error) {
+          if (!holds) throw error;
+          notReady = "The peer's tools could not be read.";
+        }
+    }
     const result = await runtime.transmit(
       {
         messageId: id,
@@ -120,21 +191,26 @@ export function peerCarriage(
         wireDigest: wireDigest(out.wire),
       },
       {
-        async send() {
-          if (route.kind === "mcp" && !discovered) {
-            for (const method of ["server/discover", "tools/list"] as const) {
-              const frame = mcpRequest(method, method, path, route.token, endpoint.href);
-              const body = envelopeJson((await request(frame, method)).body);
-              if (method === "server/discover") readMcpDiscovery(body);
-              else readMcpToolList(body);
-            }
-            discovered = true;
-          }
+        ...(notReady !== undefined ? { notReady } : {}),
+        // The receiving agent drops a second copy of a signed message. The engine decides when
+        // the same bytes go again.
+        ...(holds ? { idempotentResend: true as const } : {}),
+        async send(_outbound, lastCheck) {
           const frame =
             route.kind === "mcp"
               ? mcpRequest("tools/call", id, path, route.token, endpoint.href, bytes)
               : a2aRequest(bytes, id, path);
-          const reply = await request(frame, id);
+          const reply = await request(frame, id, lastCheck);
+          // An error at this level does not show that the peer's agent got the message.
+          const answer = envelopeJson(reply.body);
+          if (
+            object(answer) &&
+            (answer.result === undefined || (answer.error ?? undefined) !== undefined)
+          ) {
+            failed = true;
+            // Under version 0.1 the engine's record of the send stays as it always was.
+            if (holds) throw new Error("Peer returned an error");
+          }
           // Capture only an in-time transport reply. Runtime.receive owns the binding
           // decoder and gate checks. Peer text and credentials never cross the stdio API.
           replies.push({
@@ -149,8 +225,6 @@ export function peerCarriage(
         },
       },
     );
-    if (result.status !== "sent" && result.status !== "duplicate")
-      throw new Error("Peer transmission did not complete");
-    return replies;
+    return failed ? "uncertain" : carried(result, replies);
   };
 }

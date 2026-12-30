@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 import { parseRdf } from "@jeswr/fetch-rdf";
+import { policyToRdf } from "@jeswr/solid-odrl";
 import { DataFactory, Store, Writer } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -243,8 +244,86 @@ describe("protocol and RDF boundaries", () => {
     expect(project(ID, await graph(constraints), null).entry).toMatchObject({
       expiresAt: "2027-01-01T00:00:00Z",
     });
+    for (const value of ["2027-01-01", "2027-01-01T00:00:00"]) {
+      const local = constraints.replace("2027-01-01T00:00:00Z", value);
+      expect(project(ID, await graph(local), null).entry.status).toBe("unreadable");
+    }
   });
 
+  it.each([
+    "2027-01-01T00:00:00",
+    "2027-02-30T00:00:00Z",
+  ])("omits permissions with an unreadable start %s before projecting modes or targets", (rightOperand) => {
+    const read = { type: "permission", action: "read", target: ALICE } as const;
+    const write = {
+      ...read,
+      action: "write",
+      target: CONTACTS_CLASS,
+      constraints: [{ leftOperand: "dateTime", operator: "gteq", rightOperand }],
+    } as const;
+    const offer = { id: ID, type: "Offer", assignee: REQUESTER } as const;
+    const single = new Store(policyToRdf({ ...offer, permissions: [write] }));
+    expect(project(ID, single, null).entry.status).toBe("unreadable");
+    const mixed = new Store(policyToRdf({ ...offer, permissions: [read, write] }));
+    expect(project(ID, mixed, null).entry).toMatchObject({
+      status: "pending",
+      dataTypes: [ALICE],
+      modes: ["read"],
+    });
+  });
+
+  it.each([
+    ["2027-01-01T00:00:00", "unreadable"],
+    ["2027-02-30T00:00:00Z", "unreadable"],
+    ["2027-01-01T00:00:00Z", "pending"],
+  ] as const)("checks the permission's delete duty at %s", (rightOperand, status) => {
+    const offer = {
+      id: ID,
+      type: "Offer",
+      assignee: REQUESTER,
+      permissions: [
+        {
+          type: "permission",
+          action: "read",
+          target: ALICE,
+          duties: [
+            {
+              type: "duty",
+              action: "delete",
+              constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand }],
+            },
+          ],
+        },
+      ],
+    } as const;
+    expect(project(ID, new Store(policyToRdf(offer)), null).entry.status).toBe(status);
+  });
+
+  it("checks every instant in a typed constraint before projecting a permission", () => {
+    const offer = { id: ID, type: "Offer", assignee: REQUESTER } as const;
+    const valid = "2027-02-28Z";
+    const projectDates = (rightOperand: string[], operator: "isAnyOf" | "lt" = "isAnyOf") => {
+      const permission = {
+        type: "permission",
+        action: "read",
+        target: ALICE,
+        constraints: [
+          {
+            leftOperand: "dateTime",
+            operator,
+            datatype: "http://www.w3.org/2001/XMLSchema#date",
+            rightOperand,
+          },
+        ],
+      } as const;
+      return project(ID, new Store(policyToRdf({ ...offer, permissions: [permission] })), null)
+        .entry.status;
+    };
+    expect(projectDates([valid])).toBe("pending");
+    expect(projectDates([valid, "2027-02-30Z"])).toBe("unreadable");
+    // One deadline has to be one value.
+    expect(projectDates([valid, "2027-03-01Z"], "lt")).toBe("unreadable");
+  });
   it("cancels a member read without silently turning the abort into an unreadable entry", async () => {
     const pod = buildPod();
     const controller = new AbortController();

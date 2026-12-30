@@ -70,7 +70,7 @@
     }
   ],
   "generated": {
-    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "profile": {
       "id": "agent-handoff",
@@ -614,7 +614,7 @@
       "caption": "The invoke message goes to The retailer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e9a92837f9bb8fcb1195bd494a933b6b9aef7197324965d693d0733ab1ee5324"
+        "sha-256:42f09a7eb13947b6a9924f4416b1aae8a033957ef966e716679f6423180bc968"
       ]
     },
     {
@@ -1297,7 +1297,7 @@
       "caption": "The actual credential's terms prohibit release.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b539fd060c542954d5c1d7d417172077a5b9b12f4c6f771916ba2ccca2094074"
+        "sha-256:47cf0e7fd752f6e063a8de72aa0d836104532c992f6465c561cda3533d57f6b4"
       ]
     }
   ],

@@ -126,7 +126,13 @@ describe("integrity, authentication and audience", () => {
       representationOperations: [SCHEDULE_OP.id],
     });
     const carol = await startAgent(
-      { ...carolP, trust: introduce(carolP.trust, alice.provisioned.card) },
+      {
+        ...carolP,
+        trust: introduce(carolP.trust, alice.provisioned.card, undefined, {
+          now: clock.now,
+          defaultLifetimeDays: 365,
+        }),
+      },
       newYorkCalendar(),
       { now: clock.now, accepted: bob.runtime.description().configurations.accepted },
     );

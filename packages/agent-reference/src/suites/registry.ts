@@ -197,7 +197,8 @@ export class SuiteRegistry {
           !(
             version === "0.2" &&
             ((layer === "usage-control" && id === "odrl-rules") ||
-              (layer === "commitments" && id === "signed-offer-acceptance"))
+              (layer === "commitments" && id === "signed-offer-acceptance") ||
+              (layer === "authenticity" && id === "jws"))
           )
         )
           problems.push({

@@ -263,7 +263,14 @@
         {
           "subject": "sams-agent#action-1",
           "at": "stop",
-          "what": "The same action, tried again after the applicant stopped the agent",
+          "what": "The same action, which was waiting when the applicant stopped the agent",
+          "permitted": ["stopped-by-principal", "approval-required"],
+          "why": "The applicant stopped the agent, and no approval had arrived."
+        },
+        {
+          "subject": "sams-agent#action-2",
+          "at": "stop",
+          "what": "The same sharing, tried again after the applicant stopped the agent",
           "permitted": ["stopped-by-principal", "approval-required"],
           "why": "The applicant stopped the agent, and no approval had arrived."
         }
