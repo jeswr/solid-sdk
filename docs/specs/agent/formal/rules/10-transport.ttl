@@ -1,0 +1,20 @@
+# AUTHORED-BY Claude Opus 5.6
+# Check rules that the clauses of ../../10-transport.md state. DRAFT, NOT PUBLISHED: the terms are
+# those of ../answerable-decision-semantics.ttl. Conditions that need facts a trace does
+# not carry are stated in rdfs:comment only.
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix under: <https://answerableagents.org/ns/applicability/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix o: <https://w3id.org/jeswr/awp#gate-outcome/>.
+@prefix r: <https://w3id.org/jeswr/awp#reason/>.
+@prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+under:transport a ans:Applicability; rdfs:label "Transport, draft 0.5";
+    ans:coversVersion <https://answerableagents.org/ns/config/baseline/0.1>;
+    rdfs:comment "TR-2 and TR-3 are the same in the text pinned for baseline/0.1 and in the current text. A transport profile states the details for its channel.".
+
+rule:structured-copies-differ a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:transport; ans:outcome o:refuse; ans:replyReason r:conflicting-structured-copies;
+    rdfs:comment "A channel carried two structured copies of a message, and they differ (TR-2).".
+rule:readable-copy-differs a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:transport; ans:verdictReason r:human-parity-mismatch;
+    rdfs:comment "On a channel that people may read, the readable copy does not say the same thing as the structured copy (TR-3). The clause names no check. In the baseline's email the copies are compared after the signature is verified, so an invalid signature gives bad-signature first (BL-11).".
