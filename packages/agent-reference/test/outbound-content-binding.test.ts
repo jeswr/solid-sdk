@@ -2903,11 +2903,13 @@ it("reads the declared release purpose from the body, never from proposed terms"
 async function heldOverCapPayment(
   timedException = false,
   exceptionKind: "limited" | "unlimited" | "owner" = "limited",
+  { autonomousReplacement = false } = {},
 ) {
   const ownerOnly = exceptionKind === "owner";
   const reviewerParty = "urn:party:payment-reviewer";
   const f = await fixture({
     payment: true,
+    nextRule: autonomousReplacement,
     gates: async (controls) => {
       if (ownerOnly) return {};
       await controls.cast.add(
@@ -2954,11 +2956,11 @@ async function heldOverCapPayment(
         autonomous: {
           ...original.autonomous,
           permissions: original.autonomous.permissions?.map((rule) =>
-            rule.id === base.id
+            rule.id === base.id || (autonomousReplacement && rule.id === `${paymentRule}-next`)
               ? {
                   ...rule,
                   limit: {
-                    perAction: 4,
+                    perAction: rule.id === base.id ? 4 : 5,
                     perPeriod: 100,
                     period: "calendar-month",
                     currency: "GBP",
@@ -2996,7 +2998,9 @@ async function heldOverCapPayment(
       actionDigest: pending.actionDigest,
       decision: "approve",
       issuedAt: f.now().toISOString(),
-      validUntil: f.nextTick,
+      validUntil: autonomousReplacement
+        ? new Date(Date.parse(f.nextTick) + 1000).toISOString()
+        : f.nextTick,
       payment: required(f.runtime.paymentApprovalBinding(pending.actionDigest)),
     });
     return { f, approval, exception, exceptionId };
@@ -3051,13 +3055,24 @@ it.each([
   f.runtime.close();
 });
 
-it("stops a payment when the principal's exact approval ends during the transmission save", async () => {
-  const { f, approval } = await heldOverCapPayment(false, "owner");
+it.each([
+  ["stops a payment when the principal's exact approval ends during the transmission save", false],
+  [
+    "sends an autonomously permitted payment when the principal's exact approval ends during the transmission save",
+    true,
+  ],
+] as const)("%s", async (_, autonomousReplacement) => {
+  const { f, approval } = await heldOverCapPayment(false, "owner", { autonomousReplacement });
   const rt = f.runtime;
   try {
+    if (autonomousReplacement) f.advance(1000);
     const approved = await rt.submitApproval(approval);
     expect(approved.outbound, JSON.stringify(approved)).toHaveLength(1);
     const out = required(approved.outbound[0]);
+    if (autonomousReplacement)
+      expect(records(f)).toContainEqual(
+        expect.objectContaining({ type: "payment-reserved", rule: `${paymentRule}-next` }),
+      );
     const save = f.store.save.bind(f.store);
     let crossed = false;
     using _saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
@@ -3078,10 +3093,14 @@ it("stops a payment when the principal's exact approval ends during the transmis
         },
         { send },
       ),
-    ).toMatchObject({ status: "refused", reason: "not-authorised" });
+    ).toMatchObject(
+      autonomousReplacement ? { status: "sent" } : { status: "refused", reason: "not-authorised" },
+    );
     expect(crossed).toBe(true);
-    expect(send).not.toHaveBeenCalled();
-    expect(f.store.load().transmissions[out.id]?.status).toBe("not-sent");
+    expect(send).toHaveBeenCalledTimes(autonomousReplacement ? 1 : 0);
+    expect(f.store.load().transmissions[out.id]?.status).toBe(
+      autonomousReplacement ? "sent" : "not-sent",
+    );
   } finally {
     rt.close();
   }

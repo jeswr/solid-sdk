@@ -7,6 +7,7 @@ import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import type { GateContext } from "../src/gates/common.js";
+import { signMandate } from "../src/mechanisms/mandate.js";
 import { signPrincipalInstruction } from "../src/mechanisms/statements.js";
 import { testKey } from "../src/reference/keys.js";
 import type { AgentRuntime } from "../src/runtime/agent.js";
@@ -228,36 +229,96 @@ it("ends access the principal asks to end, and nothing the core or a task propos
   expect(gateRunProblems(trace.events)).toEqual([]);
 }, 300_000);
 
-it("ends access on the principal's request when the mandate expires during the effect save", async () => {
-  await run("balance-read", async (w) => {
-    expect(await w.reads()).toBe(200);
-    const store = w.sender["store"];
-    const save = store.save.bind(store);
-    const expiresAt = Date.parse(w.sender["mandate"]!.mandate.validUntil);
-    const puts = w.puts();
-    let crossed = false;
-    using _saving = vi.spyOn(store, "save").mockImplementation((state) => {
-      save(state);
-      if (
-        !crossed &&
-        Object.values(state.effects).some(
-          (effect) => effect.activityType === WITHDRAW_ACCESS && effect.status === "attempting",
-        )
-      ) {
-        crossed = true;
-        w.advance(expiresAt - w.sender["clock"]().getTime());
+it.each([
+  ["the mandate expires", false],
+  ["a rule requiring a named approver takes over", true],
+] as const)(
+  "ends access on the principal's request when %s during the effect save",
+  async (_, replaced) => {
+    await run("balance-read", async (w) => {
+      expect(await w.reads()).toBe(200);
+      const store = w.sender["store"];
+      const save = store.save.bind(store);
+      const { mandate } = w.sender["mandate"]!;
+      const now = w.sender["clock"]().getTime();
+      const changeAt = replaced ? now + 1000 : Date.parse(mandate.validUntil);
+      if (replaced) {
+        const rightOperand = new Date(changeAt).toISOString();
+        const permissions = mandate.autonomous.permissions!;
+        const withdrawal = permissions.find((rule) => rule.target === WITHDRAW_ACCESS)!;
+        const jws = await signMandate(await testKey("engine/sam-agent/owner"), {
+          ...mandate,
+          version: mandate.version + 1,
+          autonomous: {
+            ...mandate.autonomous,
+            permissions: permissions.map((rule) =>
+              rule.id === withdrawal.id
+                ? {
+                    ...rule,
+                    constraints: [
+                      ...(rule.constraints ?? []),
+                      { leftOperand: "dateTime", operator: "lt", rightOperand },
+                    ],
+                  }
+                : rule,
+            ),
+          },
+          withApproval: {
+            ...mandate.withApproval,
+            permissions: [
+              ...(mandate.withApproval.permissions ?? []),
+              {
+                ...withdrawal,
+                id: "urn:rule:withdrawal-with-approver",
+                constraints: [
+                  ...(withdrawal.constraints ?? []),
+                  { leftOperand: "dateTime", operator: "gteq", rightOperand },
+                ],
+                approvals: {
+                  count: 1,
+                  people: ["https://northbank.example/#org"],
+                  distinctFromRequester: false,
+                },
+              },
+            ],
+          },
+        });
+        expect(await w.sender.reloadMandate(jws)).toMatchObject({ ok: true });
+        const duty = w.state().duties.work[grantOf(w).id]!;
+        const { intent } = w.sender["withdrawalPlan"](duty, "principal");
+        expect(
+          w.sender["mandateDecision"](intent, rightOperand, new Map(), undefined, true),
+        ).toMatchObject({
+          outcome: "approval-required",
+          matchedRule: "urn:rule:withdrawal-with-approver",
+        });
       }
+      const puts = w.puts();
+      let crossed = false;
+      using _saving = vi.spyOn(store, "save").mockImplementation((state) => {
+        save(state);
+        if (
+          !crossed &&
+          Object.values(state.effects).some(
+            (effect) => effect.activityType === WITHDRAW_ACCESS && effect.status === "attempting",
+          )
+        ) {
+          crossed = true;
+          w.advance(changeAt - w.sender["clock"]().getTime());
+        }
+      });
+      await w.sender.withdrawAccess(item);
+      expect(crossed).toBe(true);
+      expect(w.puts()).toBe(puts + 1);
+      expect(await w.reads()).toBe(403);
+      expect(grantOf(w).status).toBe("discharged");
+      expect(w.records()).toContainEqual(
+        expect.objectContaining({ type: "access-withdrawn", reason: "principal" }),
+      );
     });
-    await w.sender.withdrawAccess(item);
-    expect(crossed).toBe(true);
-    expect(w.puts()).toBe(puts + 1);
-    expect(await w.reads()).toBe(403);
-    expect(grantOf(w).status).toBe("discharged");
-    expect(w.records()).toContainEqual(
-      expect.objectContaining({ type: "access-withdrawn", reason: "principal" }),
-    );
-  });
-}, 300_000);
+  },
+  300_000,
+);
 
 it("leaves a grant that is not its own alone, and ends its own beside it", async () => {
   await run("balance-read", async (w) => {

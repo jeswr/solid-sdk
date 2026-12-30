@@ -16996,7 +16996,9 @@ export class AgentRuntime {
           exception ?? null,
           paymentExceeded,
           outcome,
-          this.usableOwnerApproval(intent, at, true)?.id ?? null,
+          exception || matched?.withApproval
+            ? (this.usableOwnerApproval(intent, at, true)?.id ?? null)
+            : null,
         ]);
       return { rule: approvalRule, outcome, payment };
     };
@@ -17008,7 +17010,7 @@ export class AgentRuntime {
       const now = this.now();
       const { rule, outcome, payment } = read(now, decide(now));
       if (payment !== first.payment) return false;
-      // The end of an access that was given is never held up by a mandate that ends meanwhile.
+      // The end of an access that was given is never held up by a mandate or a rule that changes meanwhile.
       const judged = effect && !effect.withdrawal;
       if (judged && outcome !== "permit" && !(outcome === "approval-required" && rule))
         return false;
@@ -17018,8 +17020,9 @@ export class AgentRuntime {
       )
         return false;
       if (!rule) return true;
-      // Another rule can need fewer people, so the answers that this step used only have to satisfy it.
       const replaced = digestOf(rule) !== digestOf(first.rule ?? null);
+      if (effect?.withdrawal && replaced) return true;
+      // Another rule can need fewer people, so the answers that this step used only have to satisfy it.
       const { state, valid } = this.designatedApprovals(intent, rule, now, {
         allowUsed: true,
         actors,
@@ -19784,8 +19787,8 @@ export class AgentRuntime {
     try {
       // The receive turn checked the signed status and named approvers with fresh lookups.
       return (
-        !this.queuedReleaseRefusal(entry, message, commitment ? "render" : "repeat") &&
-        !this.conditionFailure(entry, false)
+        (commitment || !this.queuedReleaseRefusal(entry, message, "repeat")) &&
+        this.disclosureHold(messageId).holds
       );
     } finally {
       this.countedApprovals = countedApprovals;
