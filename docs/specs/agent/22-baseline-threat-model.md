@@ -16,11 +16,13 @@ profiles the baseline selects. The other 20 are answered there, and are the same
 
 `baseline/0.1` selects version 0.1 of each profile, and that text does not change. Later versions
 of some profiles close gaps, but the registry does not yet describe them, so no configuration can
-select them. Five of those gaps matter here.
+select them. Six of those gaps matter here.
 
 - Version 0.1 of `mandate-signed` does not say what a status answer looks like, or what follows when
   a mandate names no place to check. Two implementations may not understand each other's answers.
   Nothing in the text makes an answer say when it was made, so an old one can pass for a new one.
+- Version 0.1 of `mandate-signed` names the agent by its key thumbprint. A change of the agent's key
+  therefore ends every mandate for it, and each principal has to sign a new one.
 - Version 0.1 of `local-ledger` has no record policy, so it does not say who may read the record
   or for how long it is kept (CORE-R-6).
 - Version 0.1 of `signed-offer-acceptance` does not say in which ways an agreement ends, or that its
