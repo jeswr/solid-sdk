@@ -45,7 +45,7 @@ rule:hold-approved a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder 
 rule:held-message-expired a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-C-7;
     ans:outcome o:refuse;
     ans:recordReason r:expired;
-    rdfs:comment "The answer to the hold of a message is yes, and the time window of the message has closed when the new gate run starts.".
+    rdfs:comment "A yes resumes a held message whose window has closed. This case excludes a matching final answer whose expiry is disregarded under rule:delivery-order.".
 rule:held-message-denied a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-C-7;
     ans:outcome o:refuse;
     ans:recordReason r:approval-denied;
