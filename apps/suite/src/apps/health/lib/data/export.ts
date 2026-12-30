@@ -17,6 +17,7 @@ import {
   type ObservationInput,
   serialiseFhirBundle,
 } from "../fhir";
+import { FHIR_DAYS } from "../fhir/timing";
 import type { Measurement, Range, WorkoutSummary } from "../model";
 import { type DoseRecord, loadDoses } from "./doses";
 import type { HealthStore } from "./metrics";
@@ -214,14 +215,43 @@ export function toFhirRecords(
       skipped.undatedRecords += 1;
       continue;
     }
+    const { frequency, interval, weekdays } = record;
+    const timed =
+      frequency !== "none" &&
+      frequency !== "other" &&
+      record.times.every((t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t));
+    const end =
+      record.endDate && isRecordDate(record.endDate) && record.endDate >= record.date
+        ? { end: record.endDate }
+        : {};
     meds.push({
+      ...(timed
+        ? {
+            timing: {
+              repeat: {
+                boundsPeriod: { start: record.date, ...end },
+                timeOfDay: record.times.map((t) => `${t}:00`),
+                ...(frequency === "weekdays"
+                  ? { dayOfWeek: (weekdays as number[]).map((day) => FHIR_DAYS[day - 1] as string) }
+                  : {
+                      period:
+                        frequency === "days" || frequency === "weeks" ? (interval as number) : 1,
+                      periodUnit:
+                        frequency === "weekly" || frequency === "weeks"
+                          ? "wk"
+                          : frequency === "monthly"
+                            ? "mo"
+                            : "d",
+                    }),
+              },
+            },
+          }
+        : {}),
       id: `med-${meds.length + 1}`,
       name: record.name,
       dosageText: [record.dose.trim(), schedule(record)].filter(Boolean).join(", "),
       start: record.date,
-      ...(record.endDate && isRecordDate(record.endDate) && record.endDate >= record.date
-        ? { end: record.endDate }
-        : {}),
+      ...end,
     });
   }
   const conds: ConditionInput[] = [];

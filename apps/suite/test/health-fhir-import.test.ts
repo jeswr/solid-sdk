@@ -544,3 +544,45 @@ describe("restoring Health’s own FHIR file", () => {
     expect(await importFile(store, json)).toEqual({ added: 1, kept: 2, full: 0 });
   });
 });
+
+describe("FHIR dose dates", () => {
+  it.each([
+    { frequency: "weekdays", weekdays: [1, 3, 5] },
+    { frequency: "days", interval: 2 },
+    { frequency: "weeks", interval: 3 },
+    { frequency: "weekly" },
+    { frequency: "monthly" },
+    { frequency: "daily" },
+  ] as const)("round trips %o", async (rule) => {
+    const store = storeFor();
+    const draft = {
+      ...rule,
+      name: "Calendar",
+      date: day,
+      endDate: "2026-06-12",
+      dose: "one",
+      timeZone: "Europe/London",
+      times: ["08:00", "19:00"],
+      note: "",
+    } as import("../src/apps/health/lib/data/records").RecordDraft;
+    await saveRecord(store, OWNER, "medications", "pill", draft, { create: true }, now);
+    const json = file(toFhirRecords([], await loadRecords(store, "medications"), []).records);
+    const timing = JSON.parse(json).entry[0].resource.dosage[0].timing;
+    expect(timing.repeat).toMatchObject({
+      timeOfDay: ["08:00:00", "19:00:00"],
+      boundsPeriod: { start: day, end: "2026-06-12" },
+    });
+    if (rule.frequency === "weekdays")
+      expect(timing.repeat.dayOfWeek).toEqual(["mon", "wed", "fri"]);
+    expect(previewHealthFile(json).records[0]?.draft).toMatchObject(draft);
+  });
+  it("never turns unsupported structured timing into a daily medicine from the text", async () => {
+    const data = JSON.parse(file({ medications: [medicine] }));
+    data.entry[0].resource.dosage[0].timing = { repeat: { period: 6, periodUnit: "h" } };
+    const store = storeFor();
+    await importFile(store, JSON.stringify(data));
+    expect(await loadRecords(store, "medications")).toMatchObject([
+      { frequency: "other", dose: medicine.dosageText, reminders: [] },
+    ]);
+  });
+});

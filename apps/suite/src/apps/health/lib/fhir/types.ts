@@ -1,3 +1,5 @@
+// AUTHORED-BY GPT-6.3 Astra
+import type { Timing } from "./timing";
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
@@ -60,6 +62,7 @@ export interface MedicationInput {
   readonly id: string;
   readonly name: string;
   readonly dosageText: string;
+  readonly timing?: Timing;
   readonly start: string;
   readonly end?: string;
 }
@@ -143,7 +146,7 @@ export interface MedicationStatementResource extends ResourceBase {
   medicationCodeableConcept: { text: string };
   subject: Subject;
   effectivePeriod: { start: string; end?: string };
-  dosage: [{ text: string }];
+  dosage: [{ text: string; timing?: Timing }];
 }
 
 export interface MedicationAdministrationResource extends ResourceBase {

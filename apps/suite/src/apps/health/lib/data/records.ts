@@ -125,6 +125,8 @@ export function schedule(
   if (ruleText(record)) return `${ruleLabel(record)} at ${at}`;
   if (record.frequency === "daily") return `Daily at ${at}`;
   if (record.frequency === "weekly") return `Weekly at ${at}`;
+  if (record.frequency === "other" && record.repeat === "Text only")
+    return "Schedule in words only";
   if (record.frequency === "other") return `Repeats as recorded elsewhere (${record.repeat})`;
   return "As needed";
 }
@@ -536,7 +538,7 @@ export async function saveRecord(
   for (const [key, value] of Object.entries({
     text: input.dose,
     startDate: input.date,
-    repeatFrequency: kept ? previous.repeat : repeatText(input),
+    repeatFrequency: kept ? previous.repeat || "Text only" : repeatText(input),
     ...(kept ? {} : { startTime: input.times[0] as string }),
     scheduleTimezone: input.timeZone,
   }))

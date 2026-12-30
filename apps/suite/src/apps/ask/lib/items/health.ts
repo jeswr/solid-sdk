@@ -1,3 +1,5 @@
+// AUTHORED-BY GPT-6.3 Astra
+
 // AUTHORED-BY Claude Opus 5.6
 /** Health's records, readings, workouts and doses, as Health itself reads them. */
 import type { PodDue, PodFact, PodItem } from "@jeswr/pod-ask";
@@ -11,11 +13,13 @@ import {
   type ClinicalKind,
   type ClinicalRecord,
   clinicalRecord,
+  nextDose,
 } from "@/apps/health/lib/data/records";
 import { unitsIn } from "@/apps/health/lib/data/unit-settings";
 import { countedWorkouts, metresOf, secondsOf } from "@/apps/health/lib/data/workout-stats";
 import { shift } from "@/apps/health/lib/diary-time";
 import { localeUnits, splitOf, unitOf } from "@/apps/health/lib/display-units";
+import { ruleLabel, ruleText } from "@/apps/health/lib/medication/calendar-rule";
 import { type DoseRecord, doses } from "@/apps/health/lib/model/doses";
 import { METRICS, type MetricKind, measurements } from "@/apps/health/lib/model/metrics";
 import { HealthDocument } from "@/apps/health/lib/model/model";
@@ -62,7 +66,11 @@ function repeats(record: ClinicalRecord, timeZone: string): PodFact[] {
           timeZone: "UTC",
         })
       : undefined;
-  const often = frequency === "daily" ? "every day" : `every ${weekday ?? "week"}`;
+  const often = ruleText(record)
+    ? ruleLabel(record)
+    : frequency === "daily"
+      ? "every day"
+      : `every ${weekday ?? "week"}`;
   return record.timeZone === timeZone
     ? [...fact("repeats", often), ...fact("times", times.join(", "))]
     : fact("repeats", `${often} at ${times.join(" and ")} (${record.timeZone} time)`);
@@ -83,13 +91,28 @@ function dueTimes(record: ClinicalRecord, logged: readonly DoseRecord[], now: Da
   );
   const start = Math.max(
     shift(new Date(first), 0).getTime(),
-    record.scheduleChanged ? shift(record.scheduleChanged, 0).getTime() : 0,
+    !record.past && record.scheduleChanged ? shift(record.scheduleChanged, 0).getTime() : 0,
     shift(now, -BACK).getTime(),
   );
   const from = new Date(Math.min(start, today.getTime()));
-  return scheduledDoses(record, logged, from, shift(now, AHEAD), now).map(
-    ({ scheduledAt, state }) => ({ at: scheduledAt.toISOString(), state }),
-  );
+  const result: PodDue[] = [];
+  const end = shift(now, AHEAD);
+  for (let at = from; at < end; at = shift(at, 28)) {
+    const until = shift(at, 28);
+    for (const { scheduledAt, state } of scheduledDoses(
+      record,
+      logged,
+      at,
+      until < end ? until : end,
+      now,
+    ))
+      result.push({ at: scheduledAt.toISOString(), state });
+  }
+  if (ruleText(record) && !result.some((d) => d.state === "later")) {
+    const next = nextDose(record, end);
+    if (next) result.push({ at: next.toISOString(), state: "later" });
+  }
+  return result;
 }
 
 /** One item for each record and workout, and one for each thing that is measured. */

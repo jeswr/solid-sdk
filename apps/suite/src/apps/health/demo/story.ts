@@ -306,7 +306,8 @@ export function sampleRecords(now: Date): { id: string; kind: ClinicalKind; draf
         dose: "1 tablet",
         // Every seventh day from here, which was a Sunday.
         date: day(56 + now.getDay()),
-        frequency: "weekly",
+        frequency: "weekdays",
+        weekdays: [7],
         times: ["09:30"],
       }),
     },

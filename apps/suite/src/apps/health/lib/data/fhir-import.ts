@@ -10,6 +10,7 @@ import {
   type ObservationResource,
 } from "../fhir";
 import { METRIC_CODES } from "../fhir/codes";
+import { FHIR_DAYS, readTiming } from "../fhir/timing";
 import { validateSchedule } from "../medication";
 import {
   addMeasurement,
@@ -148,6 +149,41 @@ function reading(resource: ObservationResource, counts: Map<string, number>): Re
 function medicine(resource: MedicationStatementResource, draft: RecordDraft): boolean {
   const text = resource.dosage[0].text;
   if (text.length > 4096) return false;
+  const repeatData = resource.dosage[0].timing?.repeat;
+  if (repeatData) {
+    const { boundsPeriod, period, periodUnit, dayOfWeek, timeOfDay } = repeatData;
+    draft.date = boundsPeriod?.start ?? draft.date;
+    draft.endDate = boundsPeriod?.end ?? resource.effectivePeriod.end;
+    draft.times = timeOfDay.map((t) => t.slice(0, 5)).sort();
+    if (dayOfWeek) {
+      draft.frequency = "weekdays";
+      draft.weekdays = dayOfWeek.map((d) => FHIR_DAYS.indexOf(d) + 1);
+    } else if (periodUnit === "mo") draft.frequency = "monthly";
+    else if (period === 1) draft.frequency = periodUnit === "wk" ? "weekly" : "daily";
+    else {
+      draft.frequency = periodUnit === "wk" ? "weeks" : "days";
+      draft.interval = period;
+    }
+    const zone = /\(([^()]+)\)$/.exec(text)?.[1];
+    if (zone) {
+      const label = schedule({ ...draft, timeZone: zone });
+      if (text === label || text.endsWith(`, ${label}`)) {
+        draft.timeZone = zone;
+        draft.dose = text.slice(0, Math.max(0, text.length - label.length - 2));
+      } else draft.dose = text;
+    } else draft.dose = text;
+    try {
+      validateSchedule(scheduleFor(resource.id, draft));
+      new Intl.DateTimeFormat("en", { timeZone: draft.timeZone });
+      return (
+        draft.date >= resource.effectivePeriod.start &&
+        (!resource.effectivePeriod.end ||
+          (!!draft.endDate && draft.endDate <= resource.effectivePeriod.end))
+      );
+    } catch {
+      return false;
+    }
+  }
   const match = /(?:^|, )(?:As needed|(Daily|Weekly) at ([\d:, and]+) \(([^()]+)\))$/.exec(text);
   if (!match) return false;
   const [, repeat, times, zone] = match;
@@ -168,7 +204,11 @@ function medicine(resource: MedicationStatementResource, draft: RecordDraft): bo
 }
 
 type Clinical = Exclude<FhirResource, { resourceType: "Observation" | "MedicationAdministration" }>;
-function record(resource: Clinical, timeZone: string): Item | undefined {
+function record(
+  resource: Clinical,
+  timeZone: string,
+  unsupportedTiming: boolean,
+): Item | undefined {
   const draftFor = (name: string, date: string): RecordDraft => ({
     name: name.trim(),
     date,
@@ -186,7 +226,18 @@ function record(resource: Clinical, timeZone: string): Item | undefined {
       draft: draftFor(resource.vaccineCode.text, resource.occurrenceDateTime),
     };
   const draft = draftFor(resource.medicationCodeableConcept.text, resource.effectivePeriod.start);
-  return medicine(resource, draft) ? { kind: "medications", draft } : undefined;
+  if (!unsupportedTiming && medicine(resource, draft)) return { kind: "medications", draft };
+  if (unsupportedTiming || resource.dosage[0].timing)
+    return {
+      kind: "medications",
+      draft: {
+        ...draftFor(resource.medicationCodeableConcept.text, resource.effectivePeriod.start),
+        endDate: resource.effectivePeriod.end,
+        frequency: "other",
+        dose: resource.dosage[0].text,
+      },
+    };
+  return undefined;
 }
 
 const recordKey = ({ date, name }: RecordDraft) =>
@@ -203,6 +254,8 @@ function separatePrescriptions(plan: HealthFile) {
     const signature = JSON.stringify([
       draft.dose,
       draft.frequency,
+      draft.weekdays,
+      draft.interval,
       [...draft.times].sort(),
       draft.timeZone,
       draft.endDate,
@@ -222,7 +275,24 @@ function separatePrescriptions(plan: HealthFile) {
 
 /** Local preview only. No patient links, requests or writes. */
 export function previewHealthFile(json: string): HealthFile {
-  const bundle = assertFhirBundle(JSON.parse(json));
+  const raw = JSON.parse(json);
+  const unsupported = new Set<string>();
+  // Inspect only JSON data. Preserve words but never derive a repeat from the
+  // dosage text if the accompanying structured timing was not understood.
+  if (Array.isArray(raw?.entry))
+    for (const item of raw.entry) {
+      const r = item?.resource;
+      const dose = r?.dosage?.[0];
+      if (r?.resourceType === "MedicationStatement" && dose?.timing !== undefined) {
+        try {
+          readTiming(dose.timing);
+        } catch {
+          unsupported.add(r.id);
+          delete dose.timing;
+        }
+      }
+    }
+  const bundle = assertFhirBundle(raw);
   const plan: HealthFile = {
     readings: [],
     records: [],
@@ -246,7 +316,7 @@ export function previewHealthFile(json: string): HealthFile {
       if (item) plan.readings.push(item);
       else plan.unsupported++;
     } else {
-      const item = record(resource, zone);
+      const item = record(resource, zone, unsupported.has(resource.id));
       if (item && isRecordDate(item.draft.date)) plan.records.push({ ...item, id: resource.id });
       else plan.unsupported++;
     }

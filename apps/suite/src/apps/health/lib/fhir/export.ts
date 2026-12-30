@@ -1,7 +1,10 @@
+// AUTHORED-BY GPT-6.3 Astra
+
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { CATEGORY_SYSTEM, concept, METRIC_CODES, quantity } from "./codes";
+import { readTiming } from "./timing";
 import {
   type FhirBundle,
   FhirExportError,
@@ -135,7 +138,7 @@ export function buildFhirBundle(input: HealthRecords, options: FhirExportOptions
   const resources: FhirResource[] = [];
   for (const value of observations) resources.push(observation(value, patientUrl));
   for (const item of medications) {
-    const value = record(item, ["id", "name", "dosageText", "start"], ["end"]);
+    const value = record(item, ["id", "name", "dosageText", "start"], ["end", "timing"]);
     requireValid(
       id(value.id) && text(value.name) && text(value.dosageText) && date(value.start),
       "INVALID_INPUT",
@@ -157,7 +160,12 @@ export function buildFhirBundle(input: HealthRecords, options: FhirExportOptions
       medicationCodeableConcept: { text: value.name },
       subject: subject(patientUrl),
       effectivePeriod,
-      dosage: [{ text: value.dosageText }],
+      dosage: [
+        {
+          text: value.dosageText,
+          ...(value.timing !== undefined ? { timing: readTiming(value.timing) } : {}),
+        },
+      ],
     });
   }
   for (const item of conditions) {

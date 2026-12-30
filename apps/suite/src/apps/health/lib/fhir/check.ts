@@ -1,7 +1,10 @@
+// AUTHORED-BY GPT-6.3 Astra
+
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { CATEGORY_SYSTEM, LOINC_SYSTEM, METRIC_CODES, UCUM_SYSTEM } from "./codes";
+import { readTiming } from "./timing";
 import type {
   CodedConcept,
   FhirBundle,
@@ -201,6 +204,10 @@ export function assertFhirBundle(input: unknown): FhirBundle {
       const concept = fields(medication.medicationCodeableConcept, ["text"]);
       valid(text(concept.text));
       const patient = subject(medication.subject);
+      const dosages = array(medication.dosage, "INVALID_BUNDLE");
+      valid(dosages.length === 1);
+      const dosage = fields(dosages[0], ["text"], ["timing"]);
+      valid(text(dosage.text));
       const period = fields(medication.effectivePeriod, ["start"], ["end"]);
       valid(date(period.start));
       const effectivePeriod: { start: string; end?: string } = { start: period.start };
@@ -215,7 +222,12 @@ export function assertFhirBundle(input: unknown): FhirBundle {
         medicationCodeableConcept: { text: concept.text },
         subject: patient,
         effectivePeriod,
-        dosage: annotation(medication.dosage),
+        dosage: [
+          {
+            text: dosage.text,
+            ...(dosage.timing !== undefined ? { timing: readTiming(dosage.timing) } : {}),
+          },
+        ],
       };
     } else if (resource.resourceType === "MedicationAdministration") {
       const administration = fields(resource, [

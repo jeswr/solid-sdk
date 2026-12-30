@@ -152,6 +152,13 @@ describe("records that the demo has none of", () => {
     expect(abroad).toMatchObject({ repeats: "every day at 08:00 (Asia/Tokyo time)" });
     expect(abroad).not.toHaveProperty("times");
   });
+  it("uses exact dates for medicine calendars", async () => {
+    const item = await saved("medications", { frequency: "weekdays", weekdays: [1, 5] });
+    expect(facts(item).repeats).toBe("Mon and Fri");
+    expect(item.schedule?.[0]?.at).toBe("2026-12-25T08:00:00.000Z");
+    const sparse = await saved("medications", { frequency: "weeks", interval: 6 });
+    expect(sparse.schedule?.[0]?.at).toBe("2027-01-12T08:00:00.000Z");
+  });
   it("names the day of a weekly medicine, and says as needed", async () => {
     // 1 December 2026 is a Tuesday.
     expect(facts(await saved("medications", { frequency: "weekly" }))).toMatchObject({
