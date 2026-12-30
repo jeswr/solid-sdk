@@ -241,14 +241,17 @@ it("looks for released messages by itself, until it is told to stop", async () =
   const { accepted } = await f.replace();
   await f.host.call(() => f.host.ack([accepted.id]));
   f.told.mockClear();
+  const before = vi.spyOn(f.host, "advance");
   const stop = f.host.pollAgreements(() => undefined, 5);
   f.advance(30_000);
   await vi.waitFor(() => expect(f.told).toHaveBeenCalled());
+  await vi.waitFor(() => expect(before.mock.calls.length).toBeGreaterThan(1));
+  before.mockRestore();
   stop();
   await f.host.drain();
-  f.told.mockClear();
+  const polls = vi.spyOn(f.host, "advance");
   await new Promise((resolve) => setTimeout(resolve, 30));
-  expect(f.told).not.toHaveBeenCalled();
+  expect(polls).not.toHaveBeenCalled();
 });
 
 it("ends a waiting step when the change before it is refused", async () => {
@@ -330,4 +333,49 @@ it("keeps work back while the receipt that it follows is in its pause", async ()
   await f.host.call(() => f.host.ack([receipt.id]));
   expect(retries.nextDue()?.kind).toBe("invoke");
   expect(sendable()).toEqual(["invoke"]);
+});
+
+it("gives work to a carrier only when the receipt that it follows has gone", async () => {
+  const f = await fixture();
+  const { offer, accepted } = await f.propose();
+  await f.deliver(accepted.wire);
+  const receipt = required(f.host.undelivered()[0]);
+  const work = await f.step(offer.conversation);
+  const listed = async () =>
+    ((await f.host.call(() => f.host.listOutbound({}))).outbound as { kind: string }[]).map(
+      ({ kind }) => kind,
+    );
+  // The step's own output, the list and the files leave the work out.
+  expect(await f.host.prepare(work.outbound)).toEqual([]);
+  expect(await listed()).toEqual(["receipt"]);
+  f.agent.retries.attempted(receipt.id);
+  const early = join(f.root, "early");
+  await writeReleased(f.agent, early, f.now);
+  expect(existsSync(early)).toBe(false);
+  f.advance(30_000);
+  await writeReleased(f.agent, early, f.now);
+  expect(readdirSync(early).filter((name) => name.endsWith(".envelope.json"))).toEqual([
+    expect.stringContaining("-receipt-"),
+  ]);
+  expect(await listed()).toEqual(["invoke"]);
+  expect((await f.host.prepare(work.outbound)).map(({ kind }) => kind)).toEqual(["invoke"]);
+});
+
+it("announces an answer again after a failed send, although the engine no longer lists it", async () => {
+  const f = await fixture();
+  const { accepted } = await f.propose();
+  await f.deliver(accepted.wire);
+  const { id } = required(f.host.undelivered()[0]);
+  await f.host.call(() => f.host.ack([id]));
+  await f.deliver(accepted.wire);
+  f.host.sendFailed(id);
+  const poll = async (ms: number) => {
+    f.told.mockClear();
+    f.advance(ms);
+    await f.host.call(() => f.host.advance());
+    return f.told.mock.calls.length;
+  };
+  expect(await poll(29_000)).toBe(0);
+  expect(await poll(1_000)).toBe(1);
+  expect(await poll(5_000)).toBe(0);
 });

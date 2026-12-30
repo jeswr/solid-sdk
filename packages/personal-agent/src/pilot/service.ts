@@ -10,6 +10,7 @@
  * marked `validated-not-sent`, or `blocked` with the failing check.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { afterReceipts } from "@jeswr/agent-reference/runtime/agreement-retries";
 import {
   buildEmail,
   checkEmailParity,
@@ -179,7 +180,8 @@ export async function prepareOutbound(
 ): Promise<ProcessedOutbound[]> {
   const items: ProcessedOutbound[] = [];
   const agentDescription = rt.emailDescriptionAddress();
-  for (const out of outbound) {
+  // Whoever takes these may deliver only some of them, so work waits here for its receipt.
+  for (const out of afterReceipts(rt, outbound)) {
     const checks: OutboundCheck[] = [];
     const sig = await rt.selfCheck(out.wire);
     checks.push({ check: "own-signature-verifies", ok: sig.ok, detail: sig.detail });

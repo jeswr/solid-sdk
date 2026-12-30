@@ -14,6 +14,7 @@
  * new call is accepted (atomically), at most MAX_QUEUED_CALLS may wait, and `drain()` waits for
  * the accepted ones.
  */
+import { afterReceipts } from "@jeswr/agent-reference/runtime/agreement-retries";
 import { MAX_DOCUMENT_CARRIAGE_BYTES } from "./bindings/message-packet.js";
 import type { OpenAgent } from "./cli.js";
 import { PILOT_PROFILE_VERSION } from "./profile/vocabulary.js";
@@ -164,7 +165,12 @@ export class AgentHost {
     const { rt, retries } = this.agent;
     if (!rt.holdsForAgreement) return;
     await retries.release();
-    retries.prune();
+    this.#prune();
+    // Nothing goes during a stop. Afterwards everything is announced again.
+    if (rt.principalControl().stopped) {
+      this.#offered = new Set();
+      return;
+    }
     const before = this.#offered;
     this.#offered = new Set(retries.sendable(this.undelivered()).map(({ id }) => id));
     // Each message is announced once per try, so a poll does not repeat the carriers' other work.
@@ -184,6 +190,21 @@ export class AgentHost {
     // A lost one is asked for again, so an old one can go.
     while (this.#repeats.size > MAX_LIST)
       this.#repeats.delete(this.#repeats.keys().next().value as string);
+  }
+
+  #prune(): void {
+    this.agent.retries.prune(this.#repeats.keys());
+  }
+
+  /** A carrier could not send this message. It is announced again after its pause. */
+  sendFailed(id: string): void {
+    const { rt, retries } = this.agent;
+    if (!rt.holdsForAgreement) return;
+    // Overtaken by a change: it goes as soon as its agreement is in effect.
+    if (rt.agreementMessages().some((message) => message.id === id && message.state === "waiting"))
+      retries.forget(id);
+    else retries.attempted(id);
+    this.#offered.delete(id);
   }
 
   /** {@link advance} after a step whose result is already saved: the next round tries again. */
@@ -418,7 +439,7 @@ export class AgentHost {
 
   /** Byte-aware page of undelivered outbound items (see `list_outbound`). */
   async listOutbound(args: { cursor?: string; limit?: number }): Promise<Json> {
-    const all = this.undelivered();
+    const all = afterReceipts(this.agent.rt, this.undelivered());
     let start = 0;
     if (args.cursor) {
       const at = all.findIndex((m) => m.id === args.cursor);
@@ -488,7 +509,7 @@ export class AgentHost {
       // An acceptance stays listed until its final answer comes, and goes again after a pause.
       this.agent.retries.attempted(id);
     }
-    this.agent.retries.prune();
+    this.#prune();
     return { acknowledged: known, unknown: ids.filter((id) => !pending.has(id)) };
   }
 }

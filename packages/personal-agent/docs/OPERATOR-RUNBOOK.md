@@ -261,7 +261,9 @@ agreement before it has its final answer. `serve` then writes the message to `ou
 and `process` and `approve` write it to `released/` in their output folder. An acceptance is
 written again after a growing pause (30 seconds at first, one hour at most) until its final answer
 comes. Carry it again: the receiver drops a second copy. `get_status` lists the messages that
-still wait under `waitingForAgreement`, and `list_outbound` keeps an acceptance until its final
+still wait under `waitingForAgreement`. Work is left out of every output until the receipt that
+it follows has gone, because a peer without that receipt refuses it. The Gmail sender (§8) refuses
+an agent with this version, because it never sends a message twice. And `list_outbound` keeps an acceptance until its final
 answer, also after `ack_outbound`.
 
 ## 7a. Durable SYNTHETIC mortgage actors (consumer, lender intake, underwriter)
