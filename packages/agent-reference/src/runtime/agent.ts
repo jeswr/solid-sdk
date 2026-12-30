@@ -14346,7 +14346,7 @@ export class AgentRuntime {
       if (decision.outcome === "indeterminate") {
         const unknown = this.statusAnswers && decision.reason === "lookup-failed";
         // The principal has said yes already. The question takes the same answer again later.
-        if (unknown && this.resuming)
+        if (unknown && this.resuming && this.statusAnswers?.canAskLater(conv.id))
           throw new ReplyUndecided(
             this.result("rejected", {
               reason: "lookup-failed",

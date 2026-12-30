@@ -252,6 +252,11 @@ export class MandateStatusGate {
     ];
   }
 
+  /** Whether a later try can read the status: not when the peer's mandate was not kept. */
+  canAskLater(conversation: Iri): boolean {
+    return this.neededIn(conversation).every(({ shown, own }) => shown || own);
+  }
+
   // ------------------------------------------------------------- messages handed over again
 
   /**
