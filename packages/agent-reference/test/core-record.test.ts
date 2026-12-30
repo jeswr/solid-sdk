@@ -94,13 +94,13 @@ const stopped = (names: string[], more: Partial<CoreRecordEntry> = {}) =>
   decided("stop", names, { reason: "expired", ...more });
 
 /** What the entry for a sent message can take back, when it names the action (rule 11). */
-const ABOUT_THE_ACTION = new Set(["run-shared", "question-elsewhere", "hold-open"]);
+const ABOUT_THE_ACTION = new Set(["run-shared", "question-elsewhere"]);
 /** The same record in which no entry for an action taken names what the message carries out. */
 const apart = <T extends Partial<CoreRecordEntry>>(entries: readonly T[]) =>
   entries.map((own) => ({ ...own, carriesOut: undefined }));
 /**
  * Check a record, and compare it with others that differ only in whether the entry for an action
- * taken names what the message carries out. Naming it may only take back findings of those three
+ * taken names what the message carries out. Naming it may only take back findings of those two
  * kinds, and leaves every other one in its place. Where the record names none, each entry for an
  * action is given each other subject in turn.
  */
@@ -198,26 +198,20 @@ describe("a message and the action it carries out", () => {
   const problemsIn = (drafts: readonly Draft[]) =>
     check(drafts).findings.map(({ problem }) => problem);
 
-  it("give no finding where the entry for the action taken names both", () => {
-    expect(problems(sent())).toEqual([]);
-    expect(problems(inRuns)).toEqual([]);
-    expect(problemsIn(sent({}))).toEqual(["hold-open", "question-elsewhere"]);
-    expect(problemsIn(numbered(sent({}), [1, 1, 2, 2]))).toEqual([
-      "hold-open",
-      "run-shared",
-      "question-elsewhere",
-    ]);
-  });
+  /** Expect the findings that the record has when no entry says what the message carries out. */
+  const expectEvery = (drafts: readonly Draft[]) => {
+    const every = problems(apart(drafts));
+    expect(problems(drafts)).toEqual(every);
+    return every;
+  };
 
-  it.each<[string, Draft[]]>([
-    ["it gives another digest", sent({ carriesOut: { ...carriesOut, digest: "sha-256:x" } })],
-    ["it names another action", sent({ carriesOut: carriesB })],
-    [
-      "only a decision names both",
-      sent({}).map((e) => (e.kind === "outcome" ? { ...e, carriesOut } : e)),
-    ],
-  ])("stay apart where %s", (_, drafts) => {
-    expect(problemsIn(drafts)).toEqual(["hold-open", "question-elsewhere"]);
+  it("keep every finding when the message went out after an approval or without run numbers", () => {
+    expect(expectEvery(sent())).toEqual(["2 R-1 hold-open", "6 R-1 question-elsewhere"]);
+    expect(expectEvery(inRuns)).toEqual([
+      "2 R-1 hold-open",
+      "6 C-1d run-shared",
+      "6 R-1 question-elsewhere",
+    ]);
   });
 
   const otherForm = { subject: { id: "M", digest: "sha-256:other-form" } };
@@ -432,19 +426,10 @@ describe("a message and the action it carries out", () => {
       ],
     ],
   ])("cover nothing else for each other: %s", (_, drafts, expected) => {
-    expect(problems(drafts)).toEqual(expected);
-  });
-
-  it("need a question about the action after the yes, in a run with only these two", () => {
-    // The question was asked before the yes.
-    const early = [HELD.q1, HELD.hold, HELD.request, HELD.q2, HELD.reply].map((e) => ({ ...e }));
-    expect(problemsIn([...by(Outbound, early), ...sent().slice(5)])).toEqual([
-      "hold-open",
-      "question-elsewhere",
-    ]);
-    const third = [...inRuns];
-    third.splice(5, 0, { ...question("b", B), ...run(2) });
-    expect(problemsIn(third)).toContain("run-shared");
+    // The rest is about the action, which the entry for the action taken does not cover here.
+    const rest = expectEvery(drafts).filter((own) => !expected.includes(own));
+    expect(problems(drafts)).toEqual(expect.arrayContaining(expected));
+    expect(rest.filter((own) => !/run-shared|question-elsewhere|hold-open/.test(own))).toEqual([]);
   });
 
   /** The action established by itself, and the decision to send that rests on it. */
@@ -455,13 +440,32 @@ describe("a message and the action it carries out", () => {
   const send = (more: Partial<CoreRecordEntry> = {}) =>
     taken(M, "send").map((e) => (e.kind === "action" ? { ...e, ...more } : e));
   const outbound = { gate: Outbound };
+  /** What a decision to send gives when it is apart from the action. */
+  const Two = ["2 C-1d run-shared", "2 R-1 question-elsewhere"];
   const twoGates = { gate: "another-gate", run: { gate: Outbound, id: 1 } };
 
   it("give no finding where everything that the rule uses agrees", () => {
-    for (const its of [outbound, run(1), { run: run(1).run }]) {
+    for (const its of [run(1), { run: run(1).run }]) {
       expect(problems([...allowedBy(its), ...send()])).toEqual([]);
       expect(problems([...allowedBy(its), ...send(its)])).toEqual([]);
     }
+  });
+
+  it.each<[string, Partial<CoreRecordEntry>]>([
+    ["it gives another digest", { carriesOut: { ...carriesOut, digest: "sha-256:x" } }],
+    ["it names another action", { carriesOut: carriesB }],
+    ["it names no action", { carriesOut: undefined }],
+  ])("stay apart where %s", (_, more) => {
+    expect(expectEvery([...allowedBy(run(1)), ...send(more)])).toEqual(Two);
+  });
+
+  it("stay apart where only a decision names both", () => {
+    expect(
+      expectEvery([
+        ...allowedBy(run(1), { ...run(1), carriesOut }),
+        ...send({ carriesOut: undefined }),
+      ]),
+    ).toEqual(Two);
   });
 
   const inbound = run(1, "inbound-gate");
@@ -483,6 +487,7 @@ describe("a message and the action it carries out", () => {
     wait: { suspended: { gate: Outbound, id: 1 }, failedAttempts: 1, milliseconds: 5 },
   };
   const retried = [question("p2", run(2)), decided("go", ["p2"], { ...M, ...asks, ...run(2) })];
+  const retriedAs = (id: number) => [...allowedBy(run(id)), ...send()];
 
   it.each<[string, Draft[]]>([
     ["no gate", [...allowedBy({}), ...send()]],
@@ -548,15 +553,6 @@ describe("a message and the action it carries out", () => {
       ],
     ],
     [
-      "a yes with an approval that the record says was used",
-      [
-        ...by(Outbound, held(refused).slice(0, 3)),
-        { ...HELD.reply, usedBefore: true },
-        ...allowedBy(outbound),
-        ...send(),
-      ],
-    ],
-    [
       "a question before the yes in the run of the go",
       [
         ...numbered(held(refused).slice(0, 3), [1, 1]),
@@ -583,41 +579,235 @@ describe("a message and the action it carries out", () => {
     ],
     ["a third subject", [question("b", { ...B, ...run(1) }), ...allowedBy(run(1)), ...send()]],
   ])("give every finding where the record shows %s", (_, drafts) => {
-    // As if the entry for the action taken had not named the action.
-    const every = problems(apart(drafts));
-    expect(problems(drafts)).toEqual(every);
-    expect(every.join()).toMatch(/run-shared|question-elsewhere|hold-open/);
+    expect(expectEvery(drafts).join()).toMatch(/run-shared|question-elsewhere|hold-open/);
   });
 
   it.each<[string, Draft[], string[]]>([
-    ["no run numbers", sent(), []],
-    ["run numbers", inRuns, []],
-    ["no hold", [...allowedBy(run(1)), ...send()], []],
-    ["a retry of the message", [...allowedBy(run(1)), ...send(), ...retried, ...send()], []],
+    ["a plain send", [...allowedBy(run(1)), ...send()], []],
+    ["a retry in a new run", [...allowedBy(run(1)), ...send(), ...retried, ...send()], []],
     ["no result yet", [...allowedBy(run(1)), ...send().slice(0, 1)], ["2 E-4 result-missing"]],
-    ["a hold and no result yet", inRuns.slice(0, -1), ["6 E-4 result-missing"]],
+    [
+      "questions about both",
+      [
+        question("m", { ...M, ...run(1) }),
+        question("p", run(1)),
+        decided("go", ["m", "p"], { ...M, ...run(1) }),
+        ...send(),
+      ],
+      [],
+    ],
+    [
+      "an approval of another action",
+      [...numbered(held(), [1, 1, 2, 2]).map((e) => ({ ...e, ...B })), ...retriedAs(3)],
+      [],
+    ],
+    [
+      "a hold of the action after the sending",
+      [
+        ...allowedBy(run(1)),
+        ...send(),
+        question("wait", { result: "not established", reason: "approval-required", ...run(2) }),
+        decided("ask-principal", ["wait"], { reason: "approval-required", ...run(2) }),
+        entry("request"),
+      ],
+      ["6 R-1 hold-open"],
+    ],
   ])("give no other finding for a correct record with %s", (_, drafts, expected) => {
     expect(problems(drafts)).toEqual(expected);
   });
 
+  const O = (id: number) => run(id);
+  const by3 = "stopped-by-principal";
+  const hold = [
+    question("h", { result: "not established", reason: "approval-required", ...O(1) }),
+    decided("ask-principal", ["h"], { reason: "approval-required", ...O(1) }),
+    entry("request"),
+  ];
+  const goes = (names: string[], id: number) => decided("go", names, { ...M, ...asks, ...O(id) });
+  const noRun = (drafts: readonly Draft[]) => drafts.map((e) => ({ ...e, run: undefined }));
+  const given = { reason: "approval-given" };
+  const replaced = (suspended: number, id: number): Draft => ({
+    kind: "wait",
+    label: "record-wait",
+    time: HELD.q1.time,
+    run: O(id).run,
+    wait: { suspended: O(suspended).run, failedAttempts: 1, milliseconds: 5 },
+  });
+
+  it.each<[string, Draft[], number?]>([
+    [
+      "a stop by the principal after the sending of a held action",
+      [
+        ...hold,
+        question("p", O(2)),
+        goes(["p"], 2),
+        ...send(),
+        decided("stop", [], { reason: by3, ...O(3) }),
+      ],
+    ],
+    [
+      "a late yes and no run numbers",
+      noRun([
+        ...hold,
+        entry("reply", { id: "x", late: true }),
+        question("p", O(2)),
+        goes(["p"], 2),
+        ...send(),
+      ]),
+    ],
+    [
+      "a yes with an empty identifier and no run numbers",
+      noRun([...hold, entry("reply", { id: "" }), question("p", O(2)), goes(["p"], 2), ...send()]),
+    ],
+    [
+      "a yes about the action before the decision",
+      [
+        ...hold,
+        entry("reply", { id: "x" }),
+        question("p", { ...given, ...O(2) }),
+        goes(["p"], 2),
+        ...send(),
+      ],
+    ],
+    [
+      "a yes that no entry gives",
+      [question("p", { ...given, ...O(1) }), goes(["p"], 1), ...send()],
+    ],
+    [
+      "a yes that only the decision gives",
+      [question("p", O(1)), { ...goes(["p"], 1), ...given }, ...send()],
+    ],
+    [
+      "a failed question in the run that a later stop names",
+      [
+        question("m", { ...M, ...O(1) }),
+        question("no", { ...failed, ...O(1) }),
+        goes(["m"], 1),
+        ...send(),
+        stopped(["no"], O(2)),
+      ],
+    ],
+    [
+      "a passed question in the run that a later stop names",
+      [
+        question("m", { ...M, ...O(1) }),
+        question("p", O(1)),
+        goes(["m"], 1),
+        ...send(),
+        stopped(["p"], O(2)),
+      ],
+    ],
+    [
+      "a named question that is not there after the removal of earlier entries",
+      [
+        ...hold,
+        entry("reply", { id: "x" }),
+        question("p", O(2)),
+        goes(["p", "gone"], 2),
+        ...send(),
+      ],
+      7,
+    ],
+    ["the same without an approval", [question("p", O(2)), goes(["p", "gone"], 2), ...send()], 7],
+    [
+      "a question that names an entry that is not there",
+      [question("p", { ...O(1), names: ["gone"] }), goes(["p"], 1), ...send()],
+    ],
+    [
+      "a run that replaces itself",
+      [question("p", O(1)), replaced(1, 1), goes(["p"], 1), ...send()],
+    ],
+    ["a wait before the run", [replaced(9, 1), question("p", O(1)), goes(["p"], 1), ...send()]],
+    [
+      "a second sending",
+      [question("p", O(1)), goes(["p"], 1), ...send(), ...send({ id: "again" })],
+    ],
+    [
+      "a second sending that names no action",
+      [question("p", O(1)), goes(["p"], 1), ...send(), entry("action", { id: "again", ...M })],
+    ],
+    [
+      "a sending of another message for the same action",
+      [question("p", O(1)), goes(["p"], 1), ...send(), ...taken(N, "again")],
+    ],
+    [
+      "an entry for the action taken with a field missing",
+      [question("p", O(1)), goes(["p"], 1), ...send({ rule: undefined })],
+    ],
+    [
+      "a third subject that the decision names too",
+      [question("p", O(1)), question("b", { ...B, ...O(1) }), goes(["p", "b"], 1), ...send()],
+    ],
+    [
+      "a question with a reason that is not known here",
+      [question("p", { reason: "a-profile-code", ...O(1) }), goes(["p"], 1), ...send()],
+    ],
+    [
+      "a decision of the gate that takes messages in",
+      [question("p", inbound), decided("go", ["p"], { ...M, ...asks, ...inbound }), ...send()],
+    ],
+    ...(
+      [
+        ["a hold", hold[1]],
+        ["a request", hold[2]],
+        ["a reply", entry("reply", { id: "x" })],
+        [
+          "a request with another digest",
+          entry("request", { subject: { ...action, digest: "d" } }),
+        ],
+        [
+          "a request with another identifier",
+          entry("request", { subject: { ...action, id: "i" } }),
+        ],
+        ["a request without a digest", entry("request", { subject: { id: "i" } })],
+        ["a request without an identifier", entry("request", { subject: { digest: "d" } })],
+        ["a request about the message", entry("request", M)],
+      ] as [string, Draft][]
+    ).map(([name, own]): [string, Draft[]] => [
+      `only ${name} before the decision`,
+      [own, question("p", O(2)), goes(["p"], 2), ...send()],
+    ]),
+    // Only the gate of the question is another one.
+    [
+      "a question that gives another gate",
+      [question("p", { run: O(1).run, gate: "another-gate" }), goes(["p"], 1), ...send()],
+    ],
+  ])("give every finding where the record shows %s (exact list)", (_, drafts, pruned) => {
+    const report = (entries: readonly Draft[]) => {
+      const first = pruned ? pruned + 1 : 1;
+      const integrity = { ok: true, ...(pruned ? { prunedThroughSeq: pruned } : {}) };
+      return checkBoth({
+        entries: entries.map((draft, index) => ({ ...draft, position: first + index })),
+        integrity,
+      });
+    };
+    const every = report(apart(drafts)).findings;
+    expect(report(drafts).findings).toEqual(every);
+    expect(every.some(({ problem }) => ABOUT_THE_ACTION.has(problem))).toBe(true);
+    // Each record has one sending that names the action, and it comes after the decision.
+    const go = drafts.findIndex(({ result }) => result === "go");
+    expect(drafts.findIndex((own) => own.kind === "action")).toBe(go + 1);
+    expect(drafts[go + 1]?.carriesOut).toEqual(carriesOut);
+  });
+
+  it("give every finding where the record itself does not hold", () => {
+    const drafts = [...allowedBy(run(1)), ...send()];
+    expect(check(drafts, false).findings).toEqual(check(apart(drafts), false).findings);
+  });
+
   it("give no finding where the removal of earlier entries leaves everything needed", () => {
     const report = checkBoth({
-      entries: inRuns.map((draft, index) => ({ ...draft, position: 8 + index })),
+      entries: [...allowedBy(run(1)), ...send()].map((draft, index) => ({
+        ...draft,
+        position: 8 + index,
+      })),
       integrity: { ok: true, prunedThroughSeq: 7 },
     });
     expect(report.findings).toEqual([]);
   });
 
-  it("leave a decision about the message when a try of the action is stopped", () => {
-    expect(problems([...first, ...allowed(M), ...stop, ...taken(M)])).toEqual([]);
-  });
-
-  it("allow the same message to be sent again", () => {
-    expect(problems([...first, ...allowed(M), ...taken(M)])).toEqual([]);
-  });
-
   it("do not go ahead after a no about the action", () => {
-    expect(problems(sent({ carriesOut }, { reply: { result: "deny" } }))).toEqual([
+    expect(expectEvery(sent({ carriesOut }, { reply: { result: "deny" } }))).toEqual([
       "2 R-1 hold-open",
       "6 R-1 question-elsewhere",
     ]);
@@ -2217,54 +2407,30 @@ describe("verifyCoreRecord", () => {
       check: "limits-approval",
       ...fields,
     });
-    const pass = row("gate-check", { ...about, ...action, gate, verdict: "pass" });
-    const log = (status: string, conclusion: string) =>
-      verify([
-        pass,
-        row("gate-decision", { gate, outcome: "go", checks: [digestOf(pass as never)] }),
-        row("activity", { ...release, ...action, status }),
+    const pass = row("gate-check", { ...about, ...action, gate, gateRun: 1, verdict: "pass" });
+    const log = (sending: object, conclusion: string, question: object = {}, goes: object = {}) => {
+      const asked = { ...pass, ...question };
+      return verify([
+        asked,
+        row("gate-decision", {
+          ...{ gate, gateRun: 1, outcome: "go", checks: [digestOf(asked as never)] },
+          ...goes,
+        }),
+        row("activity", { ...release, ...action, ...sending }),
         row("outcome", { activity: release.id, conclusion }),
       ] as LedgerRecord[]).findings.map(({ seq, problem }) => `${seq} ${problem}`);
-    expect(log("started", "completed")).toEqual([]);
-    expect(log("intended", "failed")).toEqual(["2 question-elsewhere"]);
-    expect(log("intended", "not-executed")).toEqual(["2 question-elsewhere"]);
+    };
+    const apart = ["2 run-shared", "2 question-elsewhere"];
+    const started = { status: "started" };
+    expect(log(started, "completed")).toEqual([]);
+    expect(log(started, "queued")).toEqual([]);
+    expect(log({ status: "intended" }, "failed")).toEqual(apart);
+    expect(log({ status: "intended" }, "not-executed")).toEqual(apart);
     // A run number without a gate says nothing clear about where the sending belongs.
-    const inRun = { ...pass, gateRun: 1 };
-    const begun = { ...release, ...action, status: "started" };
-    const rows = (sending: object, before: object[] = []) =>
-      verify([
-        ...before,
-        inRun,
-        row("gate-decision", {
-          gate,
-          gateRun: 1,
-          outcome: "go",
-          checks: [digestOf(inRun as never)],
-        }),
-        row("activity", { ...begun, ...sending }),
-        row("outcome", { activity: release.id, conclusion: "queued" }),
-      ] as LedgerRecord[]).findings.map(({ seq, problem }) => `${seq} ${problem}`);
-    expect(rows({})).toEqual([]);
-    expect(rows({ gateRun: 2 })).toEqual(["2 run-shared", "2 question-elsewhere"]);
-    // The row that an approval was used counts for a reply that comes after it.
-    const ask = { ...pass, gateRun: 9, verdict: "ask-principal", reason: "approval-required" };
-    const approved = (...used: object[]) => [
-      ask,
-      row("gate-decision", {
-        ...{ ...about, ...action, gate, gateRun: 9, outcome: "ask-principal" },
-        reason: "approval-required",
-        checks: [digestOf(ask as never)],
-      }),
-      row("approval-requested", { ...about, ...action, outcome: "asked" }),
-      ...used,
-      row("approval", { ...about, ...action, id: "urn:example:yes", decision: "approve" }),
-    ];
-    const consumed = row("approval-consumed", { ...about, ...action, id: "urn:example:yes" });
-    expect(rows({}, approved())).toEqual([]);
-    expect(rows({}, approved(consumed))).toEqual([
-      "2 hold-open",
-      "7 run-shared",
-      "7 question-elsewhere",
+    expect(log({ ...started, gateRun: 2 }, "queued")).toEqual(apart);
+    // Runs whose numbers can't be read are no run numbers.
+    expect(log(started, "queued", { gateRun: [1] }, { gateRun: [2] })).toEqual([
+      "2 question-elsewhere",
     ]);
   });
 

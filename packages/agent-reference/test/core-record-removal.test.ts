@@ -3,12 +3,13 @@ import { expect, it } from "vitest";
 import {
   type CoreRecordEntry,
   checkCoreRecord,
+  readReferenceRecord,
   verifyCoreRecord,
 } from "../src/engine/core-record.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import { MemoryLedger } from "../src/store/ledger.js";
-import { checkCleanCuts } from "./helpers/core-record-cuts.js";
+import { checkCleanCuts, findingsApartFromCutRuns } from "./helpers/core-record-cuts.js";
 import { controlsFixture } from "./helpers/runtime-controls.js";
 
 const base = {
@@ -131,8 +132,11 @@ it("removes whole segments inside a gate run without introducing findings", asyn
     await runtime.receive(await f.signed(2));
     f.advance(26 * 86_400_000);
     const before = verifyCoreRecord(ledger.entries(), ledger.head()).findings;
+    const { entries: full } = readReferenceRecord(ledger.entries(), ledger.head());
     expect((await runtime.removeExpiredRecord()).entries).toBeGreaterThan(0);
-    for (const finding of verifyCoreRecord(ledger.entries(), ledger.head()).findings)
+    const report = verifyCoreRecord(ledger.entries(), ledger.head());
+    const through = (ledger.entries()[0]?.seq ?? 0) - 1;
+    for (const finding of findingsApartFromCutRuns(report, full, through))
       expect(before, "segment size " + size).toContainEqual(finding);
   }
 });

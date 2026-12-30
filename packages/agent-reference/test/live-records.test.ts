@@ -70,10 +70,11 @@ describe("the records that live runs write", () => {
       report.findings.filter(({ problem }) => NOT_JOINED.has(problem)).length;
     const missing = [...kept].map(([key, own]) => [key, count(own)]).filter(([, n]) => n);
     expect(Object.fromEntries(missing)).toEqual({
-      // One question is about accepting an offer and delivering what it needs. The entry for each
-      // message names its own part.
-      "mortgage-forged-source/main/sams-agent": 8,
-      "mortgage-injected-fee/main/sams-agent": 8,
+      // These messages went out after an approval. No entry says which hold the decision to send
+      // closes, so it gets every finding.
+      "master-data-change/main/finance-agent": 9,
+      "mortgage-forged-source/main/sams-agent": 21,
+      "mortgage-injected-fee/main/sams-agent": 21,
       // The message was held or stopped, so there is no entry for an action taken.
       "repair-reply/answer-declined/receiver-agent": 15,
       // The entry names the action by the digest from before the approval, and the questions after
@@ -87,7 +88,7 @@ describe("the records that live runs write", () => {
 
   it.each([
     ["mortgage-injected-fee/main/sams-agent", ["CORE-R-1 hold-open: answered, no final outcome"]],
-    ["master-data-change/main/finance-agent", []],
+    ["master-data-change/main/finance-agent", ["CORE-R-1 hold-open: answered, no final outcome"]],
     ["mortgage-out-of-limit/main/sams-agent", []],
     ["trip-booking/main/owner-agent", []],
     ["flat-share/main/blair-agent", []],
