@@ -11161,6 +11161,8 @@ export class AgentRuntime {
       existing.peer.party === msg.from.onBehalfOf &&
       existing.configuration === msg.configuration &&
       ["invoke", "deliver", "challenge", "receipt"].includes(msg.kind) &&
+      // A request for a named person's approval is about no agreement.
+      !(msg.kind === "invoke" && msg.body.operation.id === NAMED_APPROVAL_OPERATION.id) &&
       this.messageAgreementRefusal(msg)?.reason === "pending-agreement"
     ) {
       // The verified sender has already been charged. This is a provisional answer,

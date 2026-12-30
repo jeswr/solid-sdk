@@ -10,6 +10,7 @@
  * in `ref` and its terms digest. The offeree admits the withdrawal only from the offeror, for
  * a live offer, with the right digest. The withdrawal wins when the two messages cross.
  */
+
 import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -47,6 +48,7 @@ import { domainValue, MemoryStateStore } from "../src/store/state.js";
 import { BASELINE, baselineRegistry } from "../src/suites/baseline.js";
 import { profileVersion } from "../src/suites/registry.js";
 import { type OwnListEntry, TrustResolver } from "../src/trust/resolver.js";
+import { NAMED_APPROVAL_OPERATION } from "../src/wire/approval-release.js";
 import { writeAttachmentDocument } from "../src/wire/attachments.js";
 import { sign as signDocument } from "../src/wire/authenticity.js";
 import { carriageBytes } from "../src/wire/carriage.js";
@@ -7066,4 +7068,35 @@ it.each([
   expect(records(ledger, "message-out").map(({ record }) => record.kind)).not.toContain("accept");
   reopened.close();
   f.a.close();
+});
+
+it("takes a request for a named person's approval while an agreement change is pending", async () => {
+  const f = await pair();
+  const change = await f.change();
+  expect(f.state(offeree, f.offerDigest)).toMatchObject({ status: "pending" });
+  const { evidence, ...message } = f.offer.message;
+  const request = (id: string, named: boolean) =>
+    craftSigned(f.cast.get(offeror.name), {
+      ...message,
+      id,
+      conversation: change.conversation,
+      kind: "invoke",
+      ...(!named && { evidence }),
+      body: {
+        operation: named ? NAMED_APPROVAL_OPERATION : operation,
+        basis: { kind: "public" },
+        input: named ? { action: "use", actionDigest: f.offerDigest, count: 1 } : {},
+      },
+    } as never);
+  // Any other request waits for the answer about the agreement.
+  expect(await f.b.receive(await request("urn:test:step", false))).toMatchObject({
+    reason: "missing-context",
+  });
+  expect(await f.b.receive(await request("urn:test:named", true))).toMatchObject({
+    disposition: "accepted",
+    outbound: [],
+  });
+  expect(f.b.pendingIncomingNamedApprovals()).toMatchObject([{ requestId: "urn:test:named" }]);
+  f.a.close();
+  f.b.close();
 });
