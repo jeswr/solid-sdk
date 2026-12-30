@@ -19,6 +19,8 @@ export function useWorkbook(container: string) {
   const [error, setError] = useState<unknown>();
   const [status, setStatus] = useState<ReturnType<typeof pendingSaves.acquire>["status"]>("saved");
   const [attempt, setAttempt] = useState(0);
+  const [accessRevision, setAccessRevision] = useState(0);
+  const [needsAccount, setNeedsAccount] = useState(false);
   // Set while the workbook shown is this device's last stored copy, not the pod's.
   const [offlineCopy, setOfflineCopy] = useState<Date>();
   const [versions, setVersions] = useState<PrivateVersion[]>([]);
@@ -45,6 +47,7 @@ export function useWorkbook(container: string) {
     setError(undefined);
     setOfflineCopy(undefined);
     setVersions([]);
+    setNeedsAccount(false);
     pendingSaves.connect(window, () => navigator.onLine);
     setBehind(false);
     setStranded(false);
@@ -110,6 +113,7 @@ export function useWorkbook(container: string) {
           kept.setReadOnly(true);
           editable.current = true;
           setStranded(true);
+          setNeedsAccount(!!service.grantShared);
           attach(kept);
           return;
         }
@@ -186,6 +190,35 @@ export function useWorkbook(container: string) {
     }
   };
   const { grantShared } = service;
+  // Keep panels and private changes mounted while a reader checks for Write.
+  // A failed account read revokes its grant. Only a fresh consent click can
+  // reopen it, even if a later anonymous request could read the file.
+  const checkAccess = async () => {
+    const entry = writer.current;
+    if (!entry?.workbook.readOnly) return false;
+    let latest: OpenedWorkbook;
+    try {
+      latest = await open();
+    } catch (failure) {
+      if (!entry.workbook.account || !grantShared) throw failure;
+      if (entry === writer.current) setNeedsAccount(true);
+      return false;
+    }
+    if (entry !== writer.current || !entry.workbook.readOnly) return false;
+    if (entry.workbook.account && !latest.account) {
+      setNeedsAccount(true);
+      return false;
+    }
+    if (entry.dirty) entry.setReadOnly(true, latest);
+    else {
+      entry.reset(latest);
+      entry.setOnline(navigator.onLine);
+    }
+    setStranded(false);
+    setNeedsAccount(false);
+    setAccessRevision((value) => value + 1);
+    return true;
+  };
   const version = writer.current?.keptVersion;
   const sharedView = !own && !stranded ? writer.current?.sharedView : undefined;
   return {
@@ -236,24 +269,9 @@ export function useWorkbook(container: string) {
       };
     },
     retryOpen: () => setAttempt((value) => value + 1),
-    /** Keep the panels mounted while a reader asks about a new grant. */
-    async checkAccess() {
-      const entry = writer.current;
-      if (!entry?.workbook.readOnly) return false;
-      const latest = await open();
-      if (
-        entry !== writer.current ||
-        !entry.workbook.readOnly ||
-        (entry.workbook.account && !latest.account)
-      )
-        return false;
-      if (entry.dirty) entry.setReadOnly(true, latest);
-      else {
-        entry.reset(latest);
-        entry.setOnline(navigator.onLine);
-      }
-      return true;
-    },
+    checkAccess,
+    accessRevision,
+    needsAccount,
     /** Whether the workbook belongs to someone else. */
     shared: !own,
     /** Editing was possible on this visit and no longer is; unsaved edits are kept on screen. */
@@ -279,10 +297,12 @@ export function useWorkbook(container: string) {
     refresh,
     /** Present until a shared workbook is opened with the account; call from the consent click. */
     openWithAccount:
-      !own && !workbook?.account && grantShared
+      !own && (!workbook?.account || needsAccount) && grantShared
         ? async () => {
             await grantShared(container);
-            setAttempt((value) => value + 1);
+            if (needsAccount) {
+              if (!(await checkAccess())) throw new Error("Couldn't reopen the spreadsheet");
+            } else setAttempt((value) => value + 1);
           }
         : undefined,
   };

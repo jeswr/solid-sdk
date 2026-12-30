@@ -943,10 +943,7 @@ export function SheetEditor({ container }: { container: string }) {
         </SheetsLoadError>
       </AppFrame>
     );
-  const checkAccess = async () => {
-    if (await state.checkAccess())
-      setGrid((current) => ({ container, revision: (current?.revision ?? 0) + 1 }));
-  };
+  const { checkAccess } = state;
   const outdated = state.readOnly && !state.offlineCopy && (state.outdated || !currentReads);
   const saveCopy = (name: string, leaving = false, resume = false, version?: PrivateVersion) =>
     action(async () => {
@@ -1143,6 +1140,7 @@ export function SheetEditor({ container }: { container: string }) {
   const keeping = viewOnly === "lost" || viewOnly === "unsent";
   const resumeAfterCopy =
     keeping &&
+    !state.needsAccount &&
     (collaboration?.canEditAfterCopy || (state.sharedView && !state.sharedView.readOnly));
   const shareDisabled =
     !state.workbook || state.readOnly || state.shared || sharingConnection.disabled;
@@ -1401,18 +1399,22 @@ export function SheetEditor({ container }: { container: string }) {
             state.shared && state.workbook ? { host: new URL(container).host, owner } : undefined
           }
         >
-          {outdated && (
-            <div className="sht-access-actions">
-              <p>This view may be out of date. Some changes couldn’t be loaded.</p>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={busy || offline || refreshing}
-                onClick={() => void action(checkAccess)}
-              >
-                Reload
-              </Button>
-            </div>
+          {state.needsAccount ? (
+            <p>This view may be out of date. Open with your account to reload.</p>
+          ) : (
+            outdated && (
+              <div className="sht-access-actions">
+                <p>This view may be out of date. Some changes couldn’t be loaded.</p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy || offline || refreshing}
+                  onClick={() => void action(checkAccess)}
+                >
+                  Reload
+                </Button>
+              </div>
+            )
           )}
           {unsent && state.shared && (
             <p>
@@ -1454,19 +1456,22 @@ export function SheetEditor({ container }: { container: string }) {
               >
                 Download
               </Button>
-              {state.shared && state.workbook?.account && (!outdated || resumeAfterCopy) && (
-                <Button
-                  size="sm"
-                  variant={resumeAfterCopy ? "default" : "outline"}
-                  disabled={offline || busy || !chartEngine}
-                  onClick={() => {
-                    if (resumeAfterCopy) void saveCopy(`${title} (my copy)`, true, true);
-                    else void action(checkAccess);
-                  }}
-                >
-                  {resumeAfterCopy ? "Keep a copy and edit here" : "Check access"}
-                </Button>
-              )}
+              {state.shared &&
+                state.workbook?.account &&
+                !state.needsAccount &&
+                (!outdated || resumeAfterCopy) && (
+                  <Button
+                    size="sm"
+                    variant={resumeAfterCopy ? "default" : "outline"}
+                    disabled={offline || busy || !chartEngine}
+                    onClick={() => {
+                      if (resumeAfterCopy) void saveCopy(`${title} (my copy)`, true, true);
+                      else void action(checkAccess);
+                    }}
+                  >
+                    {resumeAfterCopy ? "Keep a copy and edit here" : "Check access"}
+                  </Button>
+                )}
               {versionsDialog}
             </div>
           )}
@@ -1553,7 +1558,7 @@ export function SheetEditor({ container }: { container: string }) {
             <>
               <Grid
                 container={container}
-                key={`${grid?.revision ?? 0}:${!!state.sharedView}`}
+                key={`${grid?.revision ?? 0}:${!!state.sharedView}:${state.accessRevision}`}
                 snapshot={(state.sharedView ?? state.workbook).snapshot}
                 revision={(state.sharedView ?? state.workbook).version.snapshotEtag}
                 onChange={state.scheduleSave}
@@ -1651,7 +1656,14 @@ export function SheetEditor({ container }: { container: string }) {
             </DialogDescription>
           </DialogHeader>
           {state.openWithAccount && (
-            <OpenWithAccount url={container} kind="spreadsheet" open={state.openWithAccount} />
+            <OpenWithAccount
+              url={container}
+              kind="spreadsheet"
+              open={async () => {
+                await state.openWithAccount?.();
+                setDialog(undefined);
+              }}
+            />
           )}
         </DialogContent>
       </Dialog>

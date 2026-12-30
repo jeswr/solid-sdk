@@ -1846,57 +1846,57 @@ it("releases the matching held file after saving it from the versions dialog", a
   }
 });
 
-it.each(["a new revision", "a refused file save"])(
-  "keeps a cell still being typed when %s ends write access",
-  async (how) => {
-    const here = await shared();
-    const editor = await openEditor(here);
-    const folder = here.book.container;
-    const writer = pendingSaves.get(folder, BOB.webId);
-    if (!writer) throw new Error("Expected a writer");
-    try {
-      const active = await grid(0);
-      const log = mocks.mount.mock.calls[0]?.[1].collaboration as WorkbookCollaboration;
-      await log.flush();
-      here.writes.length = 0;
-      const text = "The last few words";
-      let sleeping = true;
-      active.isEditing = () => sleeping;
-      active.commitEdit = vi.fn(() => {
-        if (!sleeping) return false;
-        sleeping = false;
-        // The account can write again just as the editor commits. This value
-        // already belongs to the private copy.
-        here.access.writes = true;
-        write(log, text);
-        return true;
-      });
-      here.access.writes = false;
-      await act(async () => {
-        if (how === "a new revision") await writer.refresh('"someone-else"');
-        else {
-          writer.schedule(() => active.snapshot());
-          await writer.flush();
-        }
-      });
-      expect(sleeping).toBe(false);
-      expect(writer.dirty).toBe(true);
-      expect(JSON.stringify(writer.keptVersion?.snapshot)).toContain(text);
-      await vi.waitFor(async () => {
-        await act(async () => {});
-        expect(mocks.mount).toHaveBeenCalledTimes(2);
-      });
-      const viewer = mocks.mount.mock.calls[1]?.[1].collaboration as WorkbookCollaboration;
-      expect(viewer.readOnly).toBe(true);
-      expect(shown(viewer)).not.toContain(text);
-      expect(JSON.stringify(viewer.snapshotForCopy((await grid(1)).snapshot()))).toContain(text);
-      expect(here.writes).toEqual([]);
-    } finally {
-      await editor.unmount();
-      pendingSaves.drop(folder, BOB.webId);
-    }
-  },
-);
+it.each([
+  "a new revision",
+  "a refused file save",
+])("keeps a cell still being typed when %s ends write access", async (how) => {
+  const here = await shared();
+  const editor = await openEditor(here);
+  const folder = here.book.container;
+  const writer = pendingSaves.get(folder, BOB.webId);
+  if (!writer) throw new Error("Expected a writer");
+  try {
+    const active = await grid(0);
+    const log = mocks.mount.mock.calls[0]?.[1].collaboration as WorkbookCollaboration;
+    await log.flush();
+    here.writes.length = 0;
+    const text = "The last few words";
+    let sleeping = true;
+    active.isEditing = () => sleeping;
+    active.commitEdit = vi.fn(() => {
+      if (!sleeping) return false;
+      sleeping = false;
+      // The account can write again just as the editor commits. This value
+      // already belongs to the private copy.
+      here.access.writes = true;
+      write(log, text);
+      return true;
+    });
+    here.access.writes = false;
+    await act(async () => {
+      if (how === "a new revision") await writer.refresh('"someone-else"');
+      else {
+        writer.schedule(() => active.snapshot());
+        await writer.flush();
+      }
+    });
+    expect(sleeping).toBe(false);
+    expect(writer.dirty).toBe(true);
+    expect(JSON.stringify(writer.keptVersion?.snapshot)).toContain(text);
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(mocks.mount).toHaveBeenCalledTimes(2);
+    });
+    const viewer = mocks.mount.mock.calls[1]?.[1].collaboration as WorkbookCollaboration;
+    expect(viewer.readOnly).toBe(true);
+    expect(shown(viewer)).not.toContain(text);
+    expect(JSON.stringify(viewer.snapshotForCopy((await grid(1)).snapshot()))).toContain(text);
+    expect(here.writes).toEqual([]);
+  } finally {
+    await editor.unmount();
+    pendingSaves.drop(folder, BOB.webId);
+  }
+});
 
 it("pauses an editor before catching up with the cell log of a view-only file", async () => {
   const here = await shared();
@@ -1919,5 +1919,42 @@ it("pauses an editor before catching up with the cell log of a view-only file", 
     expect(here.writes).toEqual([]);
   } finally {
     await runtime.destroy().catch(() => {});
+  }
+});
+
+it("keeps private cells available while asking to open with the account again", async () => {
+  const here = await shared();
+  await strand(here);
+  const editor = await openEditor(here);
+  const service = mocks.service as WorkbookService;
+  const rejoin = vi.spyOn(service, "grantShared");
+  try {
+    vi.spyOn(service, "openShared").mockRejectedValueOnce(new TypeError("Offline"));
+    await click(labelled("Check access") as HTMLButtonElement);
+    await vi.waitFor(() =>
+      expect(editor.host.textContent).toContain("Open with your account to reload"),
+    );
+    expect(labelled("Check access")).toBeUndefined();
+    expect(labelled("Keep my changes as a copy")?.disabled).toBe(false);
+    expect(rejoin).not.toHaveBeenCalled();
+    expect(mocks.mount).toHaveBeenCalledOnce();
+    await click(labelled("Open with your account") as HTMLButtonElement);
+    expect(rejoin).not.toHaveBeenCalled();
+    here.access.writes = true;
+    here.writes.length = 0;
+    await click(
+      document.querySelector('[role="dialog"] .open-with-account button') as HTMLButtonElement,
+    );
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(labelled("Keep a copy and edit here")).toBeDefined();
+    });
+    expect(rejoin).toHaveBeenCalledExactlyOnceWith(here.book.container);
+    expect(mocks.mount).toHaveBeenCalledTimes(2);
+    expect(editor.host.textContent).toContain("On this device");
+    expect(editor.host.textContent).not.toContain("Open with your account to reload");
+    expect(here.writes).toEqual([]);
+  } finally {
+    await editor.unmount();
   }
 });

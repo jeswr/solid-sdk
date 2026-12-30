@@ -898,3 +898,101 @@ it("keeps a separately saved layout within reach after copying just the cell val
     pendingSaves.drop(book.container, reader.webId);
   }
 });
+
+it("offers a fresh consent click after an interrupted access check, retaining the same private edit", async () => {
+  let offline = false;
+  const { book, grants, grantResource, sessionFetch } = await guest((allowed) => (input, init) => {
+    if (offline) throw new TypeError("Offline");
+    return allowed(input, init);
+  });
+  const editor = await mount(h(Editor, { container: book.container }));
+  try {
+    await act(() => state.openWithAccount?.());
+    await vi.waitFor(() => expect(state.workbook?.account).toBe(true));
+    await act(() => {
+      state.scheduleSave(() => snapshot("Unsent"));
+      state.refuse();
+    });
+    const local = state.privateVersions[0];
+    offline = true;
+    await act(async () => expect(await state.checkAccess()).toBe(false));
+    expect(grants[0]?.revoke).toHaveBeenCalledOnce();
+    expect(state.openWithAccount).toBeDefined();
+    expect(state.privateVersions[0]).toBe(local);
+    expect(state.readOnly).toBe(true);
+    expect(grants).toHaveLength(1);
+    await act(async () => {
+      await expect(state.openWithAccount?.()).rejects.toThrow();
+    });
+    expect(grants[1]?.revoke).toHaveBeenCalledOnce();
+    expect(state.openWithAccount).toBeDefined();
+    sessionFetch.mockClear();
+    offline = false;
+    await act(async () => {
+      const opening = state.openWithAccount?.();
+      expect(grantResource).toHaveBeenLastCalledWith(book.container);
+      expect(grantResource).toHaveBeenCalledTimes(3);
+      await opening;
+    });
+    expect(state.openWithAccount).toBeUndefined();
+    expect(state.sharedView?.account).toBe(true);
+    expect(state.sharedView?.readOnly).not.toBe(true);
+    expect(state.workbook?.snapshot).toEqual(snapshot("Unsent"));
+    expect(state.privateVersions[0]).toBe(local);
+    expect(state.readOnly).toBe(true);
+    expect(sessionFetch.mock.calls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(
+      true,
+    );
+  } finally {
+    await act(() => state.discard());
+    await editor.unmount();
+  }
+});
+
+it("keeps the account's reader isolated when an access check returns a public file", async () => {
+  const { book } = await guest((allowed) => allowed);
+  const editor = await mount(h(Editor, { container: book.container }));
+  try {
+    await act(() => state.openWithAccount?.());
+    await act(() => state.refuse());
+    const published = { ...book, readOnly: true, snapshot: snapshot("Public") };
+    vi.spyOn(context.service as WorkbookService, "openShared").mockResolvedValueOnce(published);
+    await act(async () => expect(await state.checkAccess()).toBe(false));
+    expect(state.openWithAccount).toBeDefined();
+    expect(state.workbook?.snapshot).toEqual(book.snapshot);
+  } finally {
+    await editor.unmount();
+  }
+});
+
+it("reports an interrupted anonymous reload without asking for account access", async () => {
+  const { book, options } = await setup();
+  const reader = createWorkbookService({
+    ...options,
+    publicFetch: options.fetch,
+    podRoot: "https://pod.example/reader/",
+  });
+  context.service = reader;
+  const editor = await mount(h(Editor, { container: book.container }));
+  try {
+    vi.spyOn(reader, "openShared").mockRejectedValueOnce(new TypeError("Offline"));
+    await expect(state.checkAccess()).rejects.toThrow("Offline");
+    expect(state.needsAccount).toBe(false);
+    expect(state.workbook?.snapshot).toEqual(book.snapshot);
+  } finally {
+    await editor.unmount();
+  }
+});
+
+it("leaves an interrupted account check behind when its reader has closed", async () => {
+  const { book } = await guest((allowed) => allowed);
+  const editor = await mount(h(Editor, { container: book.container }));
+  await act(() => state.openWithAccount?.());
+  await act(() => state.refuse());
+  const delayed = Promise.withResolvers<OpenedWorkbook>();
+  vi.spyOn(context.service as WorkbookService, "openShared").mockReturnValueOnce(delayed.promise);
+  const check = state.checkAccess();
+  await editor.unmount();
+  delayed.reject(new Error("Connection lost"));
+  await expect(check).resolves.toBe(false);
+});
