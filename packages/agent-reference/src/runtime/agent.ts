@@ -19976,8 +19976,6 @@ export class AgentRuntime {
     const terms = this.getDomain(`_offer:${offer}`);
     if (!terms || typeof terms !== "object" || Array.isArray(terms)) return undefined;
     const handler = conv.operation && this.handlers.get(operationKey(conv.operation));
-    // The RDF payment document mirrors the service and compensation fields.
-    const { payment: _payment, ...details } = terms;
     const lines = (values: object) =>
       Object.entries(values)
         .map(
@@ -19985,9 +19983,7 @@ export class AgentRuntime {
             `${name} = ${typeof value === "string" ? value : canonicalJson(value)}`,
         )
         .join("\n");
-    const words =
-      handler?.renderTerms?.(NamedValuesNode.from(terms, offer)) ??
-      lines(terms.compensation ? details : terms);
+    const words = handler?.renderTerms?.(NamedValuesNode.from(terms, offer)) ?? lines(terms);
     const choice = selection ? `\nThe choice:\n${lines(selection)}` : "";
     return `Accept these terms from ${intent.recipient}? Their words (untrusted):\n${words}${choice}`;
   }

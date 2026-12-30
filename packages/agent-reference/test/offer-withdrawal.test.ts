@@ -58,6 +58,7 @@ import {
   ANSWERABLE_REFUSAL_CONTEXT,
 } from "../src/wire/contexts.js";
 import { readDocument } from "../src/wire/document.js";
+import { withPaymentOffer } from "../src/wire/payment.js";
 import { readNQuads, writeNQuads } from "../src/wire/store-quads.js";
 
 const operation = { id: "urn:op:fictional-quote", version: "0.1" };
@@ -655,7 +656,7 @@ it("renders the other party's terms in words or on separate lines", async () => 
   }
 });
 
-it("shows a price once when the handler has no words for the terms", async () => {
+it("shows a purpose that only the payment document has", async () => {
   const terms = {
     service: "Translation",
     validFrom: "2026-11-13T09:00:00Z",
@@ -663,9 +664,21 @@ it("shows a price once when the handler has no words for the terms", async () =>
     compensation: { payee: "urn:payee:alice", amount: "5", currency: "GBP" },
   };
   const f = await fixture(terms, undefined, false, true, true, { delivery: "both" });
-  const prompt = f.b.approvalPrompt(required(f.b.pendingApprovals()[0]).actionDigest);
-  expect(prompt).toContain("compensation = ");
-  expect(prompt).not.toContain("payment = ");
+  // The signed document adds a purpose, and the plain fields beside it say nothing about it.
+  const { payment } = await withPaymentOffer({ ...terms, purpose: "urn:purpose:hidden" });
+  const { message } = f.offer;
+  if (message.kind !== "propose") throw new Error("Expected an offer");
+  const conversation = "urn:test:conversation:purpose";
+  const changed = { ...terms, payment: required(payment) };
+  const wire = await craftSigned(f.cast.get(offeror.name), {
+    ...message,
+    id: "urn:test:offer:purpose",
+    conversation,
+    body: { ...message.body, terms: changed, termsDigest: digestOf(changed) },
+  });
+  expect(await f.b.receive(wire)).toMatchObject({ disposition: "pending-approval" });
+  const held = f.b.pendingApprovals().find((next) => next.conversation === conversation);
+  expect(f.b.approvalPrompt(required(held).actionDigest)).toContain("urn:purpose:hidden");
   f.a.close();
   f.b.close();
 });
