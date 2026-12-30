@@ -866,6 +866,8 @@ interface ReleaseStep {
   conditions?: readonly DisclosureCondition[];
   replyDigest?: string;
   compactJws?: boolean;
+  /** The task whose items the gate read for the claims in the body. */
+  bodyTask?: string;
 }
 
 type Continuation =
@@ -4990,6 +4992,7 @@ export class AgentRuntime {
         ...(checked.bodyClaims && {
           conveyance: {
             bodyClaims: [...checked.bodyClaims],
+            task: checked.bodyTask,
             contentOperation: { ...NAMED_APPROVAL_OPERATION },
             purpose: checked.intent.purpose,
             operation: NAMED_APPROVAL_OPERATION.id,
@@ -18552,14 +18555,26 @@ export class AgentRuntime {
    * that names none has nothing to decide, or is of an earlier version of this agent.
    */
   private queuedBodyRefusal(entry: OutboxEntry, message: AnyMessage): ReleaseRefusal | undefined {
-    const { bodyClaims: claims, contentOperation, purpose, retentionDays } = entry.conveyance ?? {};
+    const {
+      bodyClaims: claims,
+      task,
+      contentOperation,
+      purpose,
+      retentionDays,
+    } = entry.conveyance ?? {};
     if (!claims?.length) return;
     const operation =
       (message.body as { operation?: OperationRef }).operation ??
       contentOperation ??
       this.state.conversations[entry.conversation]?.operation;
     const content = operation && this.contentProfiles.get(operationKey(operation));
-    return this.outbound.savedBodyRefusal(message, { claims, content, purpose, retentionDays });
+    return this.outbound.savedBodyRefusal(message, {
+      claims,
+      task,
+      content,
+      purpose,
+      retentionDays,
+    });
   }
 
   private queuedCarriedItemRefusal(
@@ -22359,6 +22374,7 @@ export class AgentRuntime {
           ...(cont.conditions ? { conditions: cont.conditions } : {}),
           ...(cont.replyDigest ? { authoredText: true, replyDigest: cont.replyDigest } : {}),
           ...(cont.compactJws ? { compactJws: true } : {}),
+          ...(cont.bodyTask ? { bodyTask: cont.bodyTask } : {}),
         };
         if (durable) {
           this.waitForAgreement(message, opts);
@@ -23160,6 +23176,8 @@ export class AgentRuntime {
       };
       /** The saved reply that `resume` gives again. It is checked, and nothing else changes. */
       again?: OutboxEntry;
+      /** The task whose items the gate read for the body before the message was held. */
+      bodyTask?: string;
       /** This message opens an exchange. If the gate stops it, the conversation ends. */
       opens?: boolean;
       compactJws?: boolean;
@@ -24244,6 +24262,7 @@ export class AgentRuntime {
         ? { approved: true, ...(opts.held && { approvedRelease: opts.held.intent }) }
         : {}),
       ...(opts.again ? { again: true } : {}),
+      bodyTask: opts.again?.conveyance?.task ?? opts.bodyTask,
       budgetExceeded:
         !opts.again &&
         !opts.intent &&
@@ -24258,6 +24277,7 @@ export class AgentRuntime {
               release.intent,
               {
                 type: "release-message",
+                bodyTask: release.bodyTask,
                 ...(release.undecidedUse ? { undecidedUse: true } : {}),
                 ...(release.heldByRule ? { heldByRule: true } : {}),
                 ...(opts.yesNeeded ? { yesNeeded: opts.yesNeeded } : {}),
@@ -24981,6 +25001,7 @@ export class AgentRuntime {
           conveyance: {
             ...(release.bodyClaims && {
               bodyClaims: [...release.bodyClaims],
+              task: release.bodyTask,
               ...(operation && { contentOperation: copyData(operation) }),
             }),
             purpose: release.intent.purpose,
@@ -26070,6 +26091,7 @@ export class AgentRuntime {
         conditions: opts.conditions,
         approved: opts.approved,
         compactJws: opts.compactJws,
+        bodyTask: opts.bodyTask,
         replyDigest: opts.replyDigest,
         document: opts.resumePacket,
         after: opts.after,

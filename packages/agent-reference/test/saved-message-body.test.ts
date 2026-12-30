@@ -2,16 +2,23 @@
 import { expect, it, vi } from "vitest";
 import { DirectHttpBinding, directHttpRequest } from "../src/bindings/direct-http.js";
 import type { GateContext, ItemTerms } from "../src/gates/common.js";
+import { signMandate } from "../src/mechanisms/mandate.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import type { ContentProfile } from "../src/profile/content.js";
 import type { AgentRuntime, OutboundMessage } from "../src/runtime/agent.js";
 import { wireDigest } from "../src/runtime/transmission.js";
-import { craftSigned } from "../src/scenarios/common.js";
+import { craftSigned, mandateOf } from "../src/scenarios/common.js";
 import { BASELINE } from "../src/suites/baseline.js";
 import type { Configuration } from "../src/suites/registry.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
 import { carriageBytes } from "../src/wire/carriage.js";
-import { controlsFixture, operation, required, sender } from "./helpers/runtime-controls.js";
+import {
+  controlsFixture,
+  operation,
+  principal,
+  required,
+  sender,
+} from "./helpers/runtime-controls.js";
 
 const purpose = "urn:purpose:fictional-quote";
 const score = "score";
@@ -34,6 +41,19 @@ const vocabulary = {
 async function fixture({ profile = false, gates = {} as Partial<GateContext> } = {}) {
   const f = await controlsFixture();
   const trace = new TraceRecorder();
+  const rule = { type: "permission", action: "use", target: operation.id } as const;
+  // Free text goes only with a yes of the principal.
+  const mandate = mandateOf(
+    "body",
+    [rule],
+    [{ ...rule, action: "distribute" }],
+  )({
+    owner: principal.party,
+    actor: principal.actor,
+    validFrom: f.now().toISOString(),
+    validUntil: new Date(f.now().getTime() + 86_400_000).toISOString(),
+  });
+  const mandateJws = await signMandate(f.receiver.ownerKey, mandate);
   const purposes: Record<string, readonly string[]> = { [purpose]: [score] };
   const content: ContentProfile = { vocabulary, purposes };
   const handler = {
@@ -43,8 +63,9 @@ async function fixture({ profile = false, gates = {} as Partial<GateContext> } =
       output: { score: 7 },
     }),
   };
-  const open = (words: ContentProfile["vocabulary"] = vocabulary) =>
+  const open = (words: ContentProfile["vocabulary"] = vocabulary, now = gates) =>
     f.make({
+      mandateJws,
       handlers: [
         { ...handler, ...(profile && { contentProfile: { ...content, vocabulary: words } }) },
         {
@@ -56,21 +77,32 @@ async function fixture({ profile = false, gates = {} as Partial<GateContext> } =
       gates: {
         sink: trace.sink("receiver"),
         ...(!profile && { vocabulary: words, purposes }),
-        ...gates,
+        ...now,
       },
     });
   let runtime = await open();
-  const enter = (terms: ItemTerms, conversation: string) =>
+  const enter = (terms: ItemTerms, conversation: string, claimType = score) =>
     runtime["gateMemory"].enter(conversation, {
-      id: "urn:test:score",
+      id: `urn:test:${claimType}`,
       digest: "sha-256:test",
       kind: "memory",
       accepted: true,
       label: "Fictional score",
-      claimType: score,
+      claimType,
       source: "urn:party:receiver",
       subject: "urn:party:receiver",
       terms,
+    });
+  const start = (input: Record<string, unknown> = { score: 7 }) =>
+    runtime.startInvocation({
+      peer: sender,
+      operation,
+      input: input as never,
+      basis: { kind: "public" },
+      purpose,
+      models: [],
+      configuration: CONFIG_ED25519,
+      discover: false,
     });
   return {
     ...f,
@@ -80,24 +112,13 @@ async function fixture({ profile = false, gates = {} as Partial<GateContext> } =
     get runtime() {
       return runtime;
     },
-    async restart(words?: ContentProfile["vocabulary"]) {
+    async restart(words?: ContentProfile["vocabulary"], now?: Partial<GateContext>) {
       await runtime.checkpoint();
       runtime.close();
-      runtime = await open(words);
+      runtime = await open(words, now);
     },
-    ask: async (input: Record<string, unknown> = { score: 7 }) => {
-      const step = await runtime.startInvocation({
-        peer: sender,
-        operation,
-        input: input as never,
-        basis: { kind: "public" },
-        purpose,
-        models: [],
-        configuration: CONFIG_ED25519,
-        discover: false,
-      });
-      return required(step.outbound[0]);
-    },
+    ask: async (input?: Record<string, unknown>) => required((await start(input)).outbound[0]),
+    start,
     /** The rows of the outbound gate that did not pass. */
     stops: () => {
       const rows = trace
@@ -239,6 +260,83 @@ const invocation = (f: Fixture) => {
   const message = f.message(1);
   return craftSigned(f.peer, { ...message, body: { ...message.body, purpose } } as never);
 };
+
+const heldForYes = async (f: Fixture) => {
+  // Nobody has said that the purpose needs the note, so the free text waits for a yes.
+  f.enter(allowed, "*", "note");
+  const held = await f.start({ score: 7, note: "Fictional words" });
+  const conversation = required(held.conversation);
+  const { actionDigest } = required(held.pendingApproval);
+  const approval = await f.cast.approval(principal.name, actionDigest, conversation);
+  return { conversation, approve: () => f.runtime.submitApproval(approval) };
+};
+
+/** Make a message, open the agent again, and see whether the message leaves. */
+const ways = {
+  "a queued message": async (f: Fixture, change: (conversation: string) => Promise<void>) => {
+    const out = await f.ask();
+    await change(out.conversation);
+    return (await transmit(f.runtime, out)).result.status === "sent";
+  },
+  "a repeated reply": async (f: Fixture, change: (conversation: string) => Promise<void>) => {
+    const request = await invocation(f);
+    const reply = required((await f.runtime.receive(request)).outbound[0]);
+    expect(reply.message.kind).toBe("deliver");
+    await change(reply.conversation);
+    const { outbound } = await f.runtime.receive(request);
+    return outbound.some(({ id }) => id === reply.id);
+  },
+  "a message held for approval": async (
+    f: Fixture,
+    change: (conversation: string) => Promise<void>,
+  ) => {
+    const { conversation, approve } = await heldForYes(f);
+    await change(conversation);
+    const out = (await approve()).outbound[0];
+    return !!out && (await transmit(f.runtime, out)).result.status === "sent";
+  },
+  "an approved message that has to wait": async (
+    f: Fixture,
+    change: (conversation: string) => Promise<void>,
+  ) => {
+    const { conversation, approve } = await heldForYes(f);
+    vi.spyOn(
+      f.runtime as unknown as { heldReleaseRefusal: () => Promise<unknown> },
+      "heldReleaseRefusal",
+    ).mockResolvedValueOnce({ reason: "pending-agreement" });
+    expect(await approve()).toMatchObject({ disposition: "pending-agreement", outbound: [] });
+    await change(conversation);
+    const out = (await f.runtime.recover()).outbound[0];
+    return !!out && (await transmit(f.runtime, out)).result.status === "sent";
+  },
+};
+const tasks = ["urn:task:first", "urn:task:second", undefined] as const;
+
+it.each(
+  (Object.keys(ways) as (keyof typeof ways)[]).flatMap((way) =>
+    tasks.flatMap((made) => tasks.filter((now) => now !== made).map((now) => ({ way, made, now }))),
+  ),
+)("reads the items of the task that $way was made for ($made, then $now)", async ({
+  way,
+  made,
+  now,
+}) => {
+  for (const leaves of [true, false]) {
+    // An approved message only waits for an agreement under this version.
+    const configuration = { ...BASELINE, versions: { commitments: "0.2" } };
+    const gates = way === "an approved message that has to wait" ? { configuration } : {};
+    const f = await fixture({ gates: { ...gates, taskId: made } });
+    const left = await ways[way](f, async (conversation) => {
+      f.enter(leaves ? allowed : prohibited, made ?? conversation);
+      f.enter(leaves ? prohibited : allowed, now ?? conversation);
+      await f.restart(undefined, { ...gates, taskId: now });
+    });
+    expect(left).toBe(leaves);
+    expect(f.stops()).toEqual(
+      leaves ? [] : [{ check: "data-terms", verdict: "fail", reason: "prohibited" }],
+    );
+  }
+});
 
 it.each(changes)("checks the body of a reply that is given again (%s)", async (change) => {
   const f = await fixture();

@@ -758,8 +758,9 @@ most 8,192 inherited references across the whole RDF snapshot.
 
 A saved message keeps the claim types that the gate found in its body when it was made. Before
 the message leaves, and before it is given again as a reply, the gate decides again whether its
-purpose and the terms of those claims allow it (CORE-OUT-12). This covers messages that were saved
-with their claim types. Those of an earlier version of this package do not name them.
+purpose and the terms of those claims allow it (CORE-OUT-12). It reads the terms of the items of the
+task that the message was made for, also after a restart with another `taskId`. This covers messages
+that were saved with their claim types. Those of an earlier version of this package do not name them.
 
 Local files must contain valid UTF-8. Local snapshot files are capped at 256 MiB
 and one million quads. Trust files

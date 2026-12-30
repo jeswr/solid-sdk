@@ -5363,14 +5363,16 @@ export class OutboundGate {
 
   /**
    * Why the body of a saved message must not leave now (CORE-OUT-12). `claims` names the claim
-   * types that were found in it when it was made. A version of a configuration keeps its
-   * vocabulary (CORE-L-17), so the body is not read again: only what the purpose and the terms
-   * allow for these types is decided again, under the configuration that the message names.
+   * types that were found in it when it was made, and `task` the task whose items were read then.
+   * A version of a configuration keeps its vocabulary (CORE-L-17), so the body is not read again:
+   * only what the purpose and the terms allow for these types is decided again, under the
+   * configuration that the message names.
    */
   savedBodyRefusal(
     message: AnyMessage,
     saved: {
       readonly claims: readonly string[];
+      readonly task?: string;
       readonly content?: ContentProfile;
       readonly purpose?: Iri;
       readonly retentionDays?: number;
@@ -5389,7 +5391,7 @@ export class OutboundGate {
           detail: "The purpose no longer needs what the message says.",
         };
       let blocked: { terms: TermsVerdict; recipientBlock?: Resolution } | undefined;
-      for (const item of memory.context(gate.taskId ?? message.conversation)) {
+      for (const item of memory.context(saved.task ?? gate.taskId ?? message.conversation)) {
         if (!claims.includes(item.claimType)) continue;
         const checked = this.distributionTermsWithRecipient(item.terms, {
           target: item.id,
@@ -5446,6 +5448,8 @@ export class OutboundGate {
       intentApprovedBy?: (rule: ApprovalsRule) => boolean;
       /** For a `describe`: the action it opens the way for. */
       opening?: ActionIntent;
+      /** The task whose items decide about the claims in the body, when it was saved before. */
+      bodyTask?: string;
     },
   ): {
     outcome: OutboundOutcome;
@@ -5454,6 +5458,8 @@ export class OutboundGate {
     digest: string;
     intent: ActionIntent;
     bodyClaims?: readonly string[];
+    /** The task whose items decide about these claims. */
+    bodyTask: string;
     /** Brief 31 §2.1: held because no mandate rule decides a use of the principal's own data. */
     undecidedUse?: true;
     /** Held because a mandate rule lets a statement that the message carries go only on a yes. */
@@ -5535,11 +5541,13 @@ export class OutboundGate {
     this.bindMessage(message, digest, digestBasis);
     /** The claim types that the vocabulary finds in the body. */
     let bodyClaims: readonly string[] | undefined;
+    const bodyTask = opts.bodyTask ?? this.deps.gate.taskId ?? envelope.conversationId;
     const finish = (outcome: OutboundOutcome, reason?: string) => ({
       outcome,
       reason,
       digest,
       intent,
+      bodyTask,
       ...(bodyClaims && { bodyClaims }),
     });
     if (!released.ok) {
@@ -5547,6 +5555,7 @@ export class OutboundGate {
       return finish("stop", "purpose-not-permitted");
     }
     const context = this.deps.memory.context(this.deps.gate.taskId ?? envelope.conversationId);
+    const bodyContext = this.deps.memory.context(bodyTask);
     const engine = this.deps.policyEngine ?? solidOdrlEngine;
     const request = {
       agent: this.deps.identity.actor,
@@ -6446,7 +6455,7 @@ export class OutboundGate {
         return finish("stop", "missing-context");
       }
       let blocked: TermsVerdict | undefined;
-      for (const item of context) {
+      for (const item of bodyContext) {
         if (!payload.claims.includes(item.claimType)) continue;
         const { terms, recipientBlock } = this.distributionTermsWithRecipient(item.terms, {
           target: item.id,
