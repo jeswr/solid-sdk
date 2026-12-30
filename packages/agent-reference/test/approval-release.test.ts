@@ -582,14 +582,12 @@ it.each([
     runtime.close();
 
     const state = store.load();
+    const updated = [{ ...f.credential, value: f.changed }, f.supporting];
     if (changeSupplied) {
       // The restart uses the saved handler reply.
       const continuation = state.pending[pending.actionDigest]!.continuation as JsonObject;
       expect(continuation.type).toBe("reply");
-      (continuation.reply as JsonObject).evidence = [
-        { ...f.credential, value: f.changed },
-        { ...f.supporting },
-      ];
+      (continuation.reply as JsonObject).evidence = updated as unknown as JsonObject[];
     }
     const renewed = await f.supplementary("2026-11-15T00:00:00Z");
     runtime = await AgentRuntime.create({
@@ -607,6 +605,29 @@ it.each([
         outbound: [],
       });
       expect(f.ledger.entries().some(({ record }) => record.type === "message-out")).toBe(false);
+
+      const request = f.started.outbound[0]!;
+      const retry = await runtime.sendMessage(pending.conversation, {
+        kind: "deliver",
+        body: {
+          ref: request.id,
+          basis: { kind: "invocation", invocation: request.id },
+          operation: op,
+          output: { amount: 450 },
+        },
+        intent: pending.intent,
+        evidence: updated,
+      });
+      expect(retry).toMatchObject({
+        disposition: "pending-approval",
+        pendingApproval: { actionDigest: pending.actionDigest },
+        outbound: [],
+      });
+      const released = await runtime.submitApproval(
+        await f.cast.approval(f.sender.name, pending.actionDigest, pending.conversation),
+      );
+      expect(released).toMatchObject({ disposition: "accepted", outbound: [{ kind: "deliver" }] });
+      expect(released.outbound[0]?.message.evidence).toEqual([...updated, renewed]);
     } else {
       expect(result).toMatchObject({ disposition: "accepted", outbound: [{ kind: "deliver" }] });
       expect(result.outbound[0]?.message.evidence).toEqual([f.credential, f.supporting, renewed]);

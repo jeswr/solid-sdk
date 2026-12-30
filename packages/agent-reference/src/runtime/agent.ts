@@ -19761,6 +19761,7 @@ export class AgentRuntime {
         { number: attempt, resend },
         reason === "stopped-by-principal" ? "Stopped before calling the provider." : detail,
         due,
+        reason,
       );
       if (checked.answered) {
         delete this.state.domain[`_agreementDue:${req.messageId}`];
@@ -19950,6 +19951,8 @@ export class AgentRuntime {
     detail: string,
     /** The due mark when the attempt began. A timeout has removed it since. */
     began?: RuntimeState["domain"][string],
+    /** An attempt that ended because an adapter is away does not count. */
+    reason?: TransmissionRefusal,
   ): void {
     const prior = this.state.transmissions[req.messageId];
     if (
@@ -19962,7 +19965,10 @@ export class AgentRuntime {
     const due = this.state.domain[`_agreementDue:${req.messageId}`] ?? began;
     // A send that an earlier process left open is as open as before. The next start looks for it.
     const open = due && this.interruptedSends.has(req.messageId) ? "attempting" : "uncertain";
-    this.noteTransmission(req, attempt.resend ? open : "not-sent", { detail });
+    this.noteTransmission(req, attempt.resend ? open : "not-sent", {
+      detail,
+      ...(reason === "unsupported-configuration" && { attempts: attempt.number - 1 }),
+    });
     // This attempt sent nothing. The reason for the refusal decides whether the message stays due.
     if (due && this.state.outbox[req.messageId])
       this.state.domain[`_agreementDue:${req.messageId}`] = due;
@@ -23892,16 +23898,19 @@ export class AgentRuntime {
       const checked = new Set<(typeof approvals)[number]>();
       approvalsMatch = () => {
         const ids = counted();
-        return approvals.every((answer) => {
+        let same = true;
+        for (const answer of approvals) {
           const { id, releaseBinding } = answer;
           // No rule counts a named answer without a count, so its evidence decides nothing.
           const relied = answer === ownerApproval || ids?.has(id);
-          if ((ids && !relied) || checked.has(answer)) return true;
+          if ((ids && !relied) || checked.has(answer)) continue;
           if (
             !releaseBinding ||
             !checkApprovalRelease({
               ...release,
               ...(!relied && { evidence: false as const }),
+              // The gate stops the document once, also when several answers differ.
+              ...(!same && { sink: undefined }),
               binding: releaseBinding,
               ...(opts.approvalIntent &&
                 answer === ownerApproval && {
@@ -23918,11 +23927,19 @@ export class AgentRuntime {
                 }),
             }) ||
             (message.kind === "accept" && !terms)
-          )
-            return false;
+          ) {
+            // An answer for another document counts no more, so that the next request asks again.
+            if (relied && !opts.again)
+              this.state.refusedApprovals = {
+                ...this.state.refusedApprovals,
+                [id]: answer.validUntil,
+              };
+            same = false;
+            continue;
+          }
           if (relied) checked.add(answer);
-          return true;
-        });
+        }
+        return same;
       };
       if (!approvalsMatch())
         throw new MessageReleaseError(

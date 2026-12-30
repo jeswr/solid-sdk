@@ -1363,9 +1363,10 @@ it("lists a step that waits until a binding has taken it, also across a restart"
 });
 
 it.each([
-  "before transmit",
-  "after preflight",
-])("retries an agreement delivery when its adapter goes missing %s", async (when) => {
+  ["before transmit", 3],
+  ["after preflight", 3],
+  ["after preflight", 1],
+] as const)("retries an agreement delivery when its adapter goes missing %s (maxAttempts: %i)", async (when, maxAttempts) => {
   const f = await fixture(quote, undefined, false, true, true, {
     allowRelease: true,
     onAgreement: () => ({ requiredOutcomes: ["peer"] }),
@@ -1418,10 +1419,12 @@ it.each([
     });
     if (when === "before transmit") adapter.missing = CONFIG_ED25519;
     retries.attempted(delivery.id);
-    expect.soft(await f.b.transmit(transmitRequest(delivery), { send })).toMatchObject({
-      status: "refused",
-      reason: "unsupported-configuration",
-    });
+    expect
+      .soft(await f.b.transmit(transmitRequest(delivery), { send, maxAttempts }))
+      .toMatchObject({
+        status: "refused",
+        reason: "unsupported-configuration",
+      });
     expect.soft(send).not.toHaveBeenCalled();
     expect.soft(listed(f.b)).toContainEqual({ id: delivery.id, state: "due" });
 
@@ -1431,9 +1434,11 @@ it.each([
     f.advance(AGREEMENT_RETRY_DELAY.first);
     const due = retries.nextDue();
     expect(due?.id).toBe(delivery.id);
-    expect(await f.b.transmit(transmitRequest(required(due)), { send })).toMatchObject({
-      status: "sent",
-    });
+    expect(await f.b.transmit(transmitRequest(required(due)), { send, maxAttempts })).toMatchObject(
+      {
+        status: "sent",
+      },
+    );
     expect(send).toHaveBeenCalledOnce();
     expect(listed(f.b)).toEqual([]);
   } finally {
