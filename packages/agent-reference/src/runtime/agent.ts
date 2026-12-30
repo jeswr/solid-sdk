@@ -1120,6 +1120,8 @@ export class AgentRuntime {
   private readonly paymentOffers = new Map<string, PaymentOfferNode>();
   /** The admission of the inbound message being processed now (serial executor). */
   private admission: Admission | undefined;
+  /** The mandate index noted at admission, with the one the record held before. */
+  private keptPresentation: { id: Iri; before: number | undefined } | undefined;
   private trustRetry?: {
     requestId: string;
     approvalId: Iri;
@@ -9944,6 +9946,7 @@ export class AgentRuntime {
           // A redelivery of a message rejected mid-dispatch stays rejected (no reprocessing).
           this.state.seen[current.id] = { ...seen, disposition: "rejected" };
         }
+        this.dropKeptPresentation();
         this.persist();
         return this.result("rejected", {
           reason: error.reason,
@@ -9955,6 +9958,7 @@ export class AgentRuntime {
     } finally {
       this.gateMemory.receivingReceipt = undefined;
       this.admission = undefined;
+      this.keptPresentation = undefined;
       this.inbound.leave();
     }
   }
@@ -10589,6 +10593,7 @@ export class AgentRuntime {
       ) {
         if (!(error instanceof MessageReleaseError))
           this.recordAcceptanceFailure(msg.id, msg.conversation, this.failureReason(error));
+        this.dropKeptPresentation();
         if (seen) this.state.seen[msg.id] = seen;
         else this.forgetReplay(msg.id);
         this.persist();
@@ -10622,6 +10627,7 @@ export class AgentRuntime {
           pending: error.result.pendingApproval,
         };
     }
+    this.dropKeptPresentation();
     const record = this.state.recordMessages[msg.id];
     const admitted =
       admission.admitted &&
@@ -10637,11 +10643,9 @@ export class AgentRuntime {
       record &&
       ((admitted && rememberCredentials) ||
         (admission.admitted && representationIndex !== undefined))
-    ) {
-      // `keepPresentation` saved the index for a stop part-way. Keep it only where it is needed.
-      const { representationIndex: _, ...finished } = record;
+    )
       this.state.recordMessages[msg.id] = {
-        ...finished,
+        ...record,
         ...(admitted && rememberCredentials ? { credentialsAdmitted: true } : {}),
         ...(representationIndex !== undefined &&
         (this.statusAnswers ||
@@ -10651,7 +10655,6 @@ export class AgentRuntime {
           ? { representationIndex }
           : {}),
       };
-    }
     const conv = this.state.conversations[msg.conversation];
     if (admitted && conv && ["invoke", "accept", "challenge"].includes(msg.kind)) {
       const operation = msg.kind === "invoke" ? msg.body.operation : conv.operation;
@@ -12380,14 +12383,28 @@ export class AgentRuntime {
   }
 
   /**
-   * Save which mandate the gate accepted before anything the message starts is saved, so that a
+   * Note which mandate the gate accepted before anything the message starts is saved, so that a
    * later message is judged against it also when the process stops before this one is finished.
    */
   private keepPresentation(id: Iri): void {
     const record = this.state.recordMessages[id];
     const representationIndex = this.admission?.representationIndex;
-    if (record && this.admission?.admitted && representationIndex !== undefined)
-      this.state.recordMessages[id] = { ...record, representationIndex };
+    if (!record || !this.admission?.admitted || representationIndex === undefined) return;
+    this.keptPresentation = { id, before: record.representationIndex };
+    this.state.recordMessages[id] = { ...record, representationIndex };
+  }
+
+  /** The message is finished or rejected, so its own result says what is kept. */
+  private dropKeptPresentation(): void {
+    const kept = this.keptPresentation;
+    this.keptPresentation = undefined;
+    const record = kept && this.state.recordMessages[kept.id];
+    if (!record) return;
+    const { representationIndex: _, ...rest } = record;
+    this.state.recordMessages[kept.id] = {
+      ...rest,
+      ...(kept.before !== undefined && { representationIndex: kept.before }),
+    };
   }
 
   /** The inbound gate's remaining checks and decision, right before the core sees `msg`. */

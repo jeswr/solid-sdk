@@ -105,10 +105,15 @@ export function probeSparqBinary(
   const undecided = askSparqPolicy({ binary }, gated, probeRequest);
   if (permit.effect !== "permit" || !permit.evaluator)
     return { ok: false, detail: `probe: expected permit, got ${permit.effect} (${permit.reason})` };
-  if (undecided.effect !== "indeterminate" || undecided.evaluator !== permit.evaluator)
+  // The answer must name the missing purpose: an unusable answer also reads as indeterminate.
+  if (
+    undecided.effect !== "indeterminate" ||
+    undecided.evaluator !== permit.evaluator ||
+    !/^unresolved \([^)]*missing-context: [^,)]*purpose\b/.test(undecided.reason)
+  )
     return {
       ok: false,
-      detail: `probe: a possibly applicable prohibition must be indeterminate, got ${undecided.effect}`,
+      detail: `probe: a possibly applicable prohibition must be indeterminate, got ${undecided.effect} (${undecided.reason})`,
     };
   return { ok: true, binary, sha256, evaluator: permit.evaluator };
 }

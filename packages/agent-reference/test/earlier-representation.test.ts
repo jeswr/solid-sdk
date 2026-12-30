@@ -249,6 +249,48 @@ it("judges a later message by the offer's mandate after a stop before the offer 
   }
 });
 
+it("keeps no mandate from an offer that is rejected after the gate admitted it", async () => {
+  const f = await controlsFixture();
+  const intent = (ctx: HandlerContext) => required(f.handler.intentForInvoke?.(ctx, {}));
+  const runtime = await f.make({
+    handlers: [
+      {
+        ...f.handler,
+        description: { ...f.handler.description, pattern: "negotiate" },
+        requiresRepresentation: true,
+        intentForProposal: intent,
+        onProposal: (ctx) => {
+          ctx.record({ type: "implementation-statement" });
+          return { type: "none" };
+        },
+      },
+    ],
+  });
+  try {
+    const terms = { purpose: "urn:purpose:quote" };
+    const offer: Message<"propose"> = {
+      ...f.message(1),
+      kind: "propose",
+      body: { operation, terms, termsDigest: digestOf(terms), round: 1 },
+      evidence: [
+        { role: "representation", format: "jws-compact", value: f.peer.representationJws },
+      ],
+    };
+    const result = await runtime.receive(await craftSigned(f.peer, offer));
+    expect(result).toMatchObject({ disposition: "rejected" });
+    const saved = f.store.load();
+    expect(
+      f.ledger
+        .entries()
+        .some(({ record }) => record.type === "gate-decision" && record.outcome === "admit"),
+    ).toBe(true);
+    expect(saved.recordMessages[offer.id]).toMatchObject({ credentialsAdmitted: false });
+    expect(saved.recordMessages[offer.id]).not.toHaveProperty("representationIndex");
+  } finally {
+    runtime.close();
+  }
+});
+
 it("leaves the agreement open when the last required receipt is refused", async () => {
   const { f, runtime, make, offer, agreement } = await offered();
   runtime.close();
