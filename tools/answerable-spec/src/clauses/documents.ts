@@ -36,7 +36,7 @@ export const clauseDocuments: readonly ClauseDocument[] = [
   layer("11-data-access", "data-access", "0.5"),
   layer("12-identity", "identity", "0.5"),
   layer("13-shared-meaning", "meaning", "0.5"),
-  { ...layer("14-delegated-authority", "authority", "0.5"), pending: true },
+  layer("14-delegated-authority", "authority", "0.5"),
   layer("15-authenticity", "authenticity", "0.5"),
   layer("16-trust-framework", "trust", "0.5"),
   layer("16b-reliance", "reliance", "0.5"),

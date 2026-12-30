@@ -1,0 +1,27 @@
+# AUTHORED-BY Claude Opus 5.6
+# Check rules that the clauses of ../../14-delegated-authority.md state. DRAFT, NOT PUBLISHED: the terms are
+# those of ../answerable-decision-semantics.ttl. Conditions that need facts a trace does
+# not carry are stated in rdfs:comment only.
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix check: <https://w3id.org/jeswr/awp#check/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix o: <https://w3id.org/jeswr/awp#gate-outcome/>.
+@prefix r: <https://w3id.org/jeswr/awp#reason/>.
+@prefix ok: <https://w3id.org/jeswr/awp#result/>.
+@prefix kind: <https://w3id.org/jeswr/awp#kind/>.
+@prefix under: <https://answerableagents.org/ns/applicability/>.
+@prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+under:mandate-status a ans:Applicability; rdfs:label "Fresh status of a mandate";
+    ans:excludesVersion <https://answerableagents.org/ns/profile/authority/mandate-signed/0.1>, <https://answerableagents.org/ns/profile/authority/mandate-credential/0.1>;
+    rdfs:comment "Version 0.2 of the mandate-signed profile and of the mandate-credential profile, unless a profile states a stricter rule. Version 0.1 of each keeps its pinned text, and baseline/0.1 selects version 0.1 of mandate-signed.".
+
+rule:mandate-status a ans:CheckRule; ans:appliesUnder under:mandate-status; vs:term_status "testing"; ans:atCheck check:authority, check:mandate;
+    rdfs:comment "Apply AU-7a at the authority or mandate check that needs the status. Verify each answer and require its time of making and expiry. For an action with lasting effect, use an answer made at or after message receipt for a receiver, or at or after proposal for the agent's own gate. Decide before the answer expires. On resumption after any hold, fetch again and use an answer made at or after resumption. Otherwise reuse a verified answer only before the earliest of its expiry, the mandate's end and the end of the conversation in which it was fetched. Apply stricter profile requirements. Under mandate-signed 0.2, reject an in-force answer made later than the checker's clock and apply the withdrawal exception in rule:mandate-status-withdrawn. Under the same version, a receipt or another message with no lasting effect needs no status answer: only a verified withdrawal that the receiver has kept counts against it.".
+rule:mandate-status-unusable a ans:CheckRule; ans:appliesUnder under:mandate-status; vs:term_status "testing"; ans:givesVerdict v:indeterminate; ans:verdictReason r:lookup-failed;
+    rdfs:comment "A required status cannot be fetched or verified, or no answer usable under rule:mandate-status establishes it. This includes an answer with no expiry or one whose expiry has passed. This case excludes a withdrawal that already counts under rule:mandate-status-withdrawn. Give this verdict on the check that needed the status.".
+rule:mandate-status-withdrawn a ans:CheckRule; ans:appliesUnder under:mandate-status; vs:term_status "testing"; ans:givesVerdict v:fail; ans:verdictReason r:mandate-withdrawn;
+    rdfs:comment "A usable verified status shows withdrawal or a suspension that is still in effect. Under mandate-signed 0.2, a withdrawal verified before its expiry counts permanently from verification, whatever time of making it states and however it arrived. Apply a withdrawal already established this way even if its answer has since expired or a later fetch fails. Give this verdict on the check that needed the status.".
