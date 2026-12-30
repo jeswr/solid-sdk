@@ -8267,8 +8267,8 @@ export class AgentRuntime {
     const cont = continuation as unknown as Continuation;
     if (!this.commitments02(conversation) || cont.type !== "reply" || cont.reply.type !== "accept")
       return undefined;
-    const offer = this.state.conversations[conversation]?.openProposal?.id;
-    return offer && this.offerEnds(offer);
+    const offer = this.state.conversations[conversation]?.openProposal;
+    return offer && this.offerEnds(this.offeredTerms(offer.id, offer.termsDigest));
   }
 
   /** Whether this question ends at a time of its own, also without a record policy. */
