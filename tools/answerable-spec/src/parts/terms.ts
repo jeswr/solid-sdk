@@ -5,10 +5,12 @@ import type { Finding, Part } from "../model.ts";
 import { ANS, NS, RDF } from "../names.ts";
 
 const CLAUSE = `${NS}clause/`;
+/** A member of a published list, such as a check, a verdict, an outcome or a reason code. */
+const CODE = /^https:\/\/w3id\.org\/jeswr\/awp#(?:check|verdict|gate-outcome|reason|result|kind)\//;
 
 /**
  * Every term and every address under answerableagents.org that the graphs use has to be described
- * in one of them, and the graphs have to meet the shapes. A clause counts as described when a
+ * in one of them, as has every member of a published list, and the graphs have to meet the shapes. A clause counts as described when a
  * document prints it, because not every document has its clauses in RDF yet.
  */
 const part: Part = {
@@ -25,7 +27,8 @@ const part: Part = {
       if (object.termType !== "NamedNode" || described.has(object.value)) continue;
       const clause = object.value.startsWith(CLAUSE) && object.value.slice(CLAUSE.length);
       if (clause && printed.has(clause)) continue;
-      if (object.value.startsWith(NS)) missing.set(object.value, subject.value);
+      if (object.value.startsWith(NS) || CODE.test(object.value))
+        missing.set(object.value, subject.value);
       if (object.value.startsWith(ANS) && predicate.value === `${RDF}type`)
         missing.set(object.value, subject.value);
     }
