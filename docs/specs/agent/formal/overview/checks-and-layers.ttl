@@ -3,6 +3,7 @@
 # order and their names come from ../answerable-decision-semantics.ttl, and the layers from
 # vocab/answerable-profiles.ttl. The term is a DRAFT, NOT PUBLISHED (see ../terms.ttl).
 @prefix ans: <https://answerableagents.org/ns#> .
+@prefix table: <https://answerableagents.org/ns/table/> .
 @prefix check: <https://w3id.org/jeswr/awp#check/> .
 @prefix layer: <https://answerableagents.org/ns/layer/> .
 @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
@@ -24,3 +25,8 @@ check:recipient ans:drawsOn ( layer:identity layer:trust ) .
 check:disclosure ans:drawsOn ( layer:authenticity layer:usage-control layer:data-access ) .
 check:data-terms ans:drawsOn ( layer:usage-control ) .
 check:evidence ans:drawsOn ( layer:authenticity layer:reliance layer:accountability ) .
+
+# The rows of the table in section 8.1 of ../../01-core.md, in their order.
+table:layers a ans:SpecTable ; rdfs:label "Layers" ;
+    ans:rows ( layer:identity layer:meaning layer:authority layer:authenticity layer:trust layer:reliance
+        layer:usage-control layer:commitments layer:accountability layer:transport layer:data-access ) .

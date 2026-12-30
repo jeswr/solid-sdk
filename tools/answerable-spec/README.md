@@ -84,8 +84,8 @@ code none of its clauses prints. It lists the codes that stand only in the text.
 says which layers each check draws on. The part [`foundation`](src/parts/foundation.ts) writes the
 table of checks in document 00 from it, and the tables of inbound and outbound checks in document 06
 from [`formal/answerable-decision-semantics.ttl`](../../docs/specs/agent/formal/answerable-decision-semantics.ttl).
-It compares the layers and kinds of message of document 01
-with the published vocabularies.
+The table of layers in document 01 has its words from the published vocabulary and its order from the
+first file. The kinds of message are only compared, because their definitions have no code in backticks.
 
 ## The profile tables
 

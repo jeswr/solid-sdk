@@ -79,9 +79,11 @@ export function foundationTables(data: Store): Table[] {
       name: "layers",
       file: `${SPECS}/01-core.md`,
       header: "| Layer | Identifier | Question |",
-      rows: members("layers").map((layer) =>
-        row([label(layer), code(layer), one(layer, `${SKOS}definition`)]),
+      // A published layer that the list leaves out comes last, so that it isn't lost.
+      rows: [...new Set([...list(`${NS}table/layers`, `${ANS}rows`), ...members("layers")])].map(
+        (layer) => row([label(layer), code(layer), one(layer, `${SKOS}definition`)]),
       ),
+      block: "layers",
     },
     {
       name: "kinds of message",

@@ -550,6 +550,7 @@ check that gives several verdicts in one evaluation has several entries.
 
 ### 8.1 The eleven layers
 
+<!-- generated:layers from docs/specs/agent/formal by tools/answerable-spec. Do not edit here. -->
 | Layer | Identifier | Question |
 |---|---|---|
 | Identity | `identity` | What names a party, and how is its key found? |
@@ -563,6 +564,7 @@ check that gives several verdicts in one evaluation has several entries.
 | Accountability and redress | `accountability` | What happens when something goes wrong? |
 | Transport | `transport` | How does a message get there? |
 | Data access | `data-access` | How does the content get there? |
+<!-- /generated:layers -->
 
 The identifier is the one a trace uses for the layer. Each layer has the IRI
 `https://answerableagents.org/ns/layer/<identifier>`.
