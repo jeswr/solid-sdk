@@ -11046,7 +11046,7 @@ export class AgentRuntime {
     const operation =
       msg.kind === "accept"
         ? conv?.operation
-        : msg.kind === "propose" || (msg.kind === "invoke" && msg.body.basis.kind !== "public")
+        : msg.kind === "propose" || msg.kind === "invoke"
           ? msg.body.operation
           : undefined;
     const handler = operation && this.handlers.get(operationKey(operation));
@@ -11342,11 +11342,17 @@ export class AgentRuntime {
     const agreement = conv.agreement && this.state.agreements[conv.agreement];
     if (this.commitments02(conv.id) && agreement)
       return message.kind === "receipt" && this.isAcceptanceReceipt(agreement, message);
+    // What we knew of the peer when we opened can differ from the side it took in the agreement.
+    const principals = [
+      conv.peer.party,
+      ...(agreement ? [this.agreementPeerParty(agreement)] : []),
+    ];
+    const named = message.from.onBehalfOf;
     return (
       conv.agreement !== undefined &&
       conv.peer.actor !== undefined &&
       message.from.actor === conv.peer.actor &&
-      (!conv.peer.party || message.from.onBehalfOf === conv.peer.party) &&
+      (principals.includes(named) || principals.every((party) => !party)) &&
       (message.inReplyTo === acceptance ||
         ("ref" in message.body &&
           (message.body.ref === acceptance || message.body.ref === conv.agreement)) ||
@@ -11412,7 +11418,12 @@ export class AgentRuntime {
           "message from a different actor than the conversation peer",
         );
       }
-      if (withdrawal && conv.peer.party && msg.from.onBehalfOf !== conv.peer.party)
+      if (
+        withdrawal &&
+        !conv.agreement &&
+        conv.peer.party &&
+        msg.from.onBehalfOf !== conv.peer.party
+      )
         this.reject("protocol-violation", "withdrawal from a different party than the offeror");
       if (!conv.peer.actor && msg.from.actor) {
         this.reject("protocol-violation", "conversation peer is anonymous");
@@ -11441,7 +11452,7 @@ export class AgentRuntime {
     }
 
     const agreement = conv.agreement ? this.state.agreements[conv.agreement] : undefined;
-    const answer = this.finalAnswer(msg);
+    const answer = this.finalAnswer(msg, false);
     if (answer && msg.kind === "receipt") return this.onReceipt(conv, msg);
     if (answer && msg.kind === "refuse")
       return this.onClosed(conv, msg, answer, conv.history.length);
@@ -11450,7 +11461,11 @@ export class AgentRuntime {
       agreement &&
       (msg.kind === "indeterminate" || msg.kind === "challenge") &&
       msg.body.ref === agreement.acceptance &&
-      msg.from.onBehalfOf === agreement.offeror.onBehalfOf
+      (msg.from.onBehalfOf === agreement.offeror.onBehalfOf ||
+        (msg.kind === "challenge" &&
+          msg.from.actor === agreement.offeror.actor &&
+          agreement.offeror.onBehalfOf !== undefined &&
+          !this.offeredByUs(agreement)))
     ) {
       const refusal = await this.admitToCore(conv, msg, false);
       return refusal ?? { disposition: "accepted", outbound: [] };
@@ -11495,8 +11510,11 @@ export class AgentRuntime {
       : -1;
     const sentAccept = conv.history[sentAcceptIndex];
     const conversation = conv;
+    // A withdrawal of a new open offer leaves the agreement as it is.
+    const fromAgreement =
+      withdrawal && (!agreement || this.isPeersAgreedOffer(agreement, msg.body.ref));
     const acknowledged =
-      withdrawal &&
+      fromAgreement &&
       conv.agreement &&
       (conv.peerAcknowledgedAgreement === conv.agreement ||
         (sentAccept &&
@@ -11511,7 +11529,7 @@ export class AgentRuntime {
         conversation: conv.id,
       });
     const crossing =
-      withdrawal &&
+      fromAgreement &&
       agreement?.offeror.actor === msg.from.actor &&
       agreement?.acceptor.actor === this.identity.actor
         ? agreement
@@ -11984,6 +12002,8 @@ export class AgentRuntime {
     if (refused) return refused;
     if (paymentOffer) this.paymentOffers.set(msg.body.termsDigest, paymentOffer);
     this.setDomain(`_offer:${msg.id}`, msg.body.terms as Json, conv.id);
+    const party = msg.from.onBehalfOf;
+    this.setDomain(`_offerParty:${conv.id}`, { offer: msg.id, ...(party && { party }) }, conv.id);
     const reply = await handler.onProposal(this.context(conv, msg, rep), msg.body);
     return this.applyReply(conv, msg, reply, handler);
   }
@@ -12284,7 +12304,7 @@ export class AgentRuntime {
       }
     }
     let rep: RepresentationAssessment | undefined;
-    if (!publicAccess) {
+    if (!publicAccess || (msg.from.onBehalfOf && handler.requiresRepresentation)) {
       rep = await this.checkRepresentation(conv, msg, handler);
       const waiting = this.admission?.askedFor;
       if (waiting?.outcome === "ask-principal") return this.heldForPrincipal(conv, waiting.detail);
@@ -12380,8 +12400,16 @@ export class AgentRuntime {
 
   private async onReceipt(conv: ConversationState, msg: Message<"receipt">) {
     const agreement = conv.agreement && this.state.agreements[conv.agreement];
-    if (this.commitments02(conv.id) && agreement && this.isAcceptanceReceipt(agreement, msg)) {
-      const refusal = await this.admitToCore(conv, msg, false);
+    if (
+      this.commitments02(conv.id) &&
+      agreement &&
+      this.isAcceptanceReceipt(agreement, msg, false)
+    ) {
+      // The acknowledgement may bypass the conversation history.
+      const refusal = await this.admitToCore(conv, msg, false, {
+        historyEnd: this.state.conversations[conv.id]?.history.length,
+        finalState: () => conv,
+      });
       if (refusal) return refusal;
       this.saveConversation({ ...conv, peerAcknowledgedAgreement: agreement.id });
       this.rememberAnswer(msg.id);
@@ -12468,6 +12496,34 @@ export class AgentRuntime {
     entersCore = true,
     closing?: { historyEnd?: number; finalState: () => ConversationState },
   ) {
+    // A candidate withdrawal may already have removed the agreement from its state.
+    const agreementId = this.state.conversations[conv.id]?.agreement;
+    const agreement = agreementId ? this.state.agreements[agreementId] : undefined;
+    // A withdrawal answers to the offer it names. That can be a new one, still open.
+    const offer =
+      msg.kind === "refuse" && msg.body.termsDigest !== undefined ? msg.body.ref : undefined;
+    const open = offer !== undefined && !(agreement && this.isPeersAgreedOffer(agreement, offer));
+    const side =
+      agreement && !open
+        ? { party: this.agreementPeerParty(agreement) }
+        : open && agreementId
+          ? this.admittedOffer(conv.id, offer)
+          : undefined;
+    const principal = side ? side.party : agreementId && conv.peer.party;
+    if (
+      msg.from.onBehalfOf !== principal &&
+      // Only the side that made an offer can withdraw it, also when it acts for nobody.
+      (offer !== undefined
+        ? side || principal
+        : principal &&
+          (msg.kind === "receipt" || msg.kind === "deliver" || msg.kind === "challenge"))
+    ) {
+      const reason =
+        msg.from.onBehalfOf === undefined ? "representation-missing" : "representation-invalid";
+      const detail = "The sender must name the peer's principal in the agreement.";
+      this.inbound.verdictEvent("authority", "fail", detail, { reason });
+      this.admission?.refuse(reason, detail);
+    }
     const r = await this.admission?.complete(conv, msg, closing?.historyEnd);
     if (r && !r.ok) {
       if (r.askPrincipal) return this.heldForPrincipal(conv, r.detail);
@@ -22787,6 +22843,9 @@ export class AgentRuntime {
     const { proposal, agreement: id, termsDigest, selection } = accept.body;
     const terms = this.acceptanceTerms(accept.body, accept.id);
     if (!conv.operation || !terms) throw new Error("Missing accepted offer");
+    // The admitted offer says for whom the peer made it, whatever we knew when we opened.
+    const offered = this.admittedOffer(conv.id, proposal);
+    const party = offered ? offered.party : conv.peer.party;
     const agreement: Agreement = {
       type: "agreement",
       id,
@@ -22799,7 +22858,7 @@ export class AgentRuntime {
       ...(selection ? { selection } : {}),
       offeror: {
         ...(conv.peer.actor ? { actor: conv.peer.actor } : {}),
-        ...(conv.peer.party ? { onBehalfOf: conv.peer.party } : {}),
+        ...(party ? { onBehalfOf: party } : {}),
       },
       acceptor: this.selfRef(),
       formedAt: this.now(),
@@ -22831,11 +22890,33 @@ export class AgentRuntime {
     this.installAgreementDuties(agreement);
   }
 
+  /** The peer's last admitted offer, when it is this one. */
+  private admittedOffer(conversation: Iri, offer: Iri) {
+    const saved = this.getDomain(`_offerParty:${conversation}`) as
+      | { offer: Iri; party?: Iri }
+      | undefined;
+    return saved?.offer === offer ? saved : undefined;
+  }
+
+  /** The parties tell the sides apart only when one actor is on both. */
+  private offeredByUs({ offeror, acceptor }: Agreement): boolean {
+    if (offeror.actor !== acceptor.actor) return offeror.actor === this.identity.actor;
+    // We can be reopened with no configured party, so the saved one counts.
+    const saved = this.getDomain(PRINCIPAL_KEY) as { party?: unknown } | undefined;
+    return offeror.onBehalfOf === (this.identity.party ?? saved?.party);
+  }
+
+  /** Each sender numbers its own messages, so the peer's new offer can have the ID of ours. */
+  private isPeersAgreedOffer(agreement: Agreement, offer: Iri): boolean {
+    return offer === agreement.offer && !this.offeredByUs(agreement);
+  }
+
+  private agreementPeerParty(agreement: Agreement) {
+    return (this.offeredByUs(agreement) ? agreement.acceptor : agreement.offeror).onBehalfOf;
+  }
+
   private recordChange(agreement: Agreement, acceptDigest: string, effectiveAt?: string) {
-    const party =
-      agreement.offeror.onBehalfOf === this.identity.party
-        ? agreement.acceptor.onBehalfOf
-        : agreement.offeror.onBehalfOf;
+    const party = this.agreementPeerParty(agreement);
     const settling = effectiveAt && agreement.acceptor.actor === this.identity.actor;
     const row = this.record({
       type: effectiveAt ? "agreement-settled" : "agreement-pending",
@@ -22860,11 +22941,18 @@ export class AgentRuntime {
       });
   }
 
-  private isAcceptanceReceipt(agreement: Agreement, message: Message<"receipt">) {
+  private isAcceptanceReceipt(
+    agreement: Agreement,
+    message: Message<"receipt">,
+    checkPrincipal = true,
+  ) {
     return (
       message.conversation === agreement.conversation &&
       message.from.actor === agreement.offeror.actor &&
-      message.from.onBehalfOf === agreement.offeror.onBehalfOf &&
+      (message.from.onBehalfOf === agreement.offeror.onBehalfOf ||
+        (!checkPrincipal &&
+          agreement.offeror.onBehalfOf !== undefined &&
+          !this.offeredByUs(agreement))) &&
       message.inReplyTo === agreement.acceptance &&
       message.body.ref === this.state.recordMessages[agreement.acceptance]?.digest &&
       message.body.activity === agreement.id &&
@@ -22931,7 +23019,7 @@ export class AgentRuntime {
   }
 
   /** The same binding governs the envelope exception, the exchange and settlement. */
-  private finalAnswer(message: AnyMessage): Agreement | undefined {
+  private finalAnswer(message: AnyMessage, checkReceiptPrincipal = true): Agreement | undefined {
     if (message.kind !== "receipt" && message.kind !== "refuse") return;
     const conv = this.state.conversations[message.conversation];
     if (
@@ -22945,14 +23033,14 @@ export class AgentRuntime {
     if (
       !agreement ||
       agreement.acceptor.actor !== this.identity.actor ||
-      agreement.offeror.actor !== message.from.actor ||
-      agreement.offeror.onBehalfOf !== message.from.onBehalfOf
+      agreement.offeror.actor !== message.from.actor
     )
       return;
     if (
       message.kind === "receipt"
-        ? this.isAcceptanceReceipt(agreement, message)
-        : message.body.termsDigest === undefined &&
+        ? this.isAcceptanceReceipt(agreement, message, checkReceiptPrincipal)
+        : message.from.onBehalfOf === agreement.offeror.onBehalfOf &&
+          message.body.termsDigest === undefined &&
           message.body.ref === agreement.acceptance &&
           (!message.inReplyTo || message.inReplyTo === agreement.acceptance)
     )
