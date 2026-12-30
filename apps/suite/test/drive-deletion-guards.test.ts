@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 
 import { parseRdf } from "@jeswr/fetch-rdf";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { accessControl, bindAccess, requireAccess } from "../src/apps/drive/lib/client/access";
 import { ancestorGuard } from "../src/apps/drive/lib/client/ancestors";
 import { createSolidDriveClient } from "../src/apps/drive/lib/client/client";
@@ -16,6 +17,7 @@ import {
 import {
   addTrashRecord,
   emptyTrashIndex,
+  removeTrashRecord,
   serializeTrashIndex,
   trashIndexFrom,
 } from "../src/apps/drive/lib/operations/trash-index";
@@ -118,6 +120,201 @@ it.each([
   if (change !== "gone") expect(await (await pod.pod.fetch(marker)).text()).toBe(body);
   expect(result.done).toEqual([]);
   expect(result.failed).toHaveLength(1);
+});
+
+// Lose only the final index write. The move itself has finished. With no slot
+// receipt a later listing can only promote the record to a partial recovery.
+async function interruptedMove(receipt: boolean) {
+  const pod = await wacPod();
+  const client = createSolidDriveClient({ storageUrl: ROOT, fetch: pod.fetch, webId: OWNER });
+  const source = `${PRIVATE}secret`;
+  const index = `${DRIVE}.trash/index.ttl`;
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  onTestFinished(() => {
+    warn.mockRestore();
+  });
+  // Older moves have no slot receipt.
+  const write = client.write;
+  client.write = async (...args) => {
+    if (!receipt && args[0].endsWith("/partial.ttl")) throw new TypeError("Stopped");
+    return write(...args);
+  };
+  pod.intercept(async (url, init) =>
+    init?.method === "PUT" && !pod.pod.has(source) && url === index
+      ? new Response(null, { status: 503 })
+      : undefined,
+  );
+  const moved = await trashItems(client, DRIVE, [await client.stat(source)], { webId: OWNER });
+  const [entry] = moved.done;
+  if (!entry) throw new Error("Expected a moved file");
+  expect(moved.warnings).toHaveLength(1);
+  const marker = new URL("partial.ttl", entry.url).href;
+  pod.intercept(undefined);
+  client.write = write;
+  expect(pod.pod.has(marker)).toBe(receipt);
+  pod.calls.length = 0;
+  const later = Date.now() + 10 * 60_000;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(later);
+  onTestFinished(() => {
+    clock.mockRestore();
+  });
+  return { client, pod, source, index, entry, marker };
+}
+
+async function anotherTab(fetch: typeof globalThis.fetch) {
+  // Each tab has its own index queue and set of live transfers.
+  vi.resetModules();
+  const [tab, { createSolidDriveClient: connect }] = await Promise.all([
+    import("../src/apps/drive/lib/operations/operations"),
+    import("../src/apps/drive/lib/client/client"),
+  ]);
+  return { tab, other: connect({ storageUrl: ROOT, fetch, webId: OWNER }) };
+}
+
+it.each([
+  "same transfer",
+  "complete transfer",
+  "changed owner",
+  "renewed lease",
+  "changed source",
+  "changed destination",
+  "other status",
+  "removed record",
+  "removed index",
+])("lists only the exact promotion after another tab writes first (%s)", async (change) => {
+  const complete = change === "complete transfer";
+  const { client, pod, index, entry, marker } = await interruptedMove(complete);
+  const { tab, other } = await anotherTab(pod.fetch);
+  const write = client.write;
+  let advanced = false;
+  client.write = async (...args) => {
+    if (args[0] === index) {
+      const promoted = await tab.listTrash(other, DRIVE);
+      if (!promoted.length || promoted[0]?.status !== (complete ? undefined : "partial"))
+        throw new Error("Expected the other tab to confirm the transfer");
+      if (change === "removed index") await other.remove(index);
+      else if (!complete && change !== "same transfer") {
+        const latest = await other.readRdf(index);
+        if (!latest?.etag) throw new Error("Missing Trash index");
+        const data = trashIndexFrom(latest.dataset);
+        const record = data.record(entry.url);
+        if (change === "changed owner") record.leaseOwner = "urn:uuid:another-tab";
+        if (change === "renewed lease") record.leaseUntil = new Date(Date.now() + 60_000);
+        if (change === "changed source") record.sourceVersions.clear();
+        if (change === "changed destination") record.restoredLocation = `${PRIVATE}another`;
+        if (change === "other status") record.status = "complete";
+        if (change === "removed record") removeTrashRecord(data, entry.url);
+        await other.write(
+          index,
+          await serializeTrashIndex(data),
+          { contentType: "text/turtle", ifMatch: latest.etag },
+          { kind: "owner-only" },
+        );
+      }
+      advanced = true;
+    }
+    return write(...args);
+  };
+  const rows = await listTrash(client, DRIVE);
+  expect(advanced).toBe(true);
+  if (change === "same transfer")
+    expect(rows).toMatchObject([{ url: entry.url, status: "partial", remaining: [entry.url] }]);
+  else if (complete) {
+    expect(rows).toMatchObject([{ url: entry.url }]);
+    expect(rows[0]?.status).toBeUndefined();
+  } else expect(rows).toEqual([]);
+  expect(pod.calls).not.toContainEqual({ url: marker, method: "PUT" });
+  expect(pod.pod.has(entry.url)).toBe(true);
+});
+
+it.each([
+  "restore",
+  "permanent deletion",
+])("rechecks ownership after a confirmed promotion before %s", async (operation) => {
+  const { client, pod, source, index, entry, marker } = await interruptedMove(false);
+  const { other } = await anotherTab(pod.fetch);
+  let lost = false;
+  let changed = false;
+  pod.after(async (url, method, response) => {
+    if (url !== index || !response.ok) return response;
+    if (!lost && method === "PUT") {
+      lost = true;
+      throw new TypeError("Connection closed");
+    }
+    if (lost && !changed && method === "GET") {
+      // The reply confirms this promotion, but a new transfer starts while it is in flight.
+      changed = true;
+      const latest = await other.readRdf(index);
+      if (!latest?.etag) throw new Error("Missing Trash index");
+      const data = trashIndexFrom(latest.dataset);
+      data.record(entry.url).leaseOwner = "urn:uuid:new-owner";
+      await other.write(
+        index,
+        await serializeTrashIndex(data),
+        {
+          contentType: "text/turtle",
+          ifMatch: latest.etag,
+        },
+        { kind: "owner-only" },
+      );
+    }
+    return response;
+  });
+  const result = await (operation === "restore" ? restoreItems : deleteForever)(client, DRIVE, [
+    entry,
+  ]);
+  expect(changed).toBe(true);
+  expect(result.done).toEqual([]);
+  expect(result.failed).toHaveLength(1);
+  const current = await other.readRdf(index);
+  if (!current) throw new Error("Missing Trash index");
+  expect(trashIndexFrom(current.dataset).record(entry.url).leaseOwner).toBe("urn:uuid:new-owner");
+  expect(pod.pod.has(source)).toBe(false);
+  expect(await (await pod.pod.fetch(entry.url)).text()).toBe("secret contents");
+  expect(pod.calls).not.toContainEqual({ url: marker, method: "PUT" });
+  expect(pod.calls).not.toContainEqual({ url: entry.url, method: "DELETE" });
+});
+
+it.each(["pending", "unreadable"])("keeps a receipt while the index is still %s", async (state) => {
+  const { client, pod, index, entry, marker } = await interruptedMove(false);
+  let refused = false;
+  let checked = false;
+  pod.intercept(async (url, init) => {
+    if (url !== index) return;
+    if (init?.method === "PUT") {
+      refused = true;
+      return new Response(null, { status: 503 });
+    }
+    if (refused && (init?.method ?? "GET") === "GET") {
+      checked = true;
+      if (state === "unreadable") return new Response(null, { status: 503 });
+    }
+  });
+  expect(await listTrash(client, DRIVE)).toMatchObject([{ url: entry.url, status: "partial" }]);
+  expect(checked).toBe(true);
+  expect(pod.pod.has(marker)).toBe(true);
+});
+
+it.each([
+  true,
+  false,
+])("restores after storage confirms a promotion whose reply was lost (receipt %s)", async (receipt) => {
+  const { client, pod, source, index, entry, marker } = await interruptedMove(receipt);
+  let lost = false;
+  pod.after(async (url, method, response) => {
+    if (!lost && url === index && method === "PUT" && response.ok) {
+      lost = true;
+      throw new TypeError("Connection closed");
+    }
+    return response;
+  });
+  const restored = await restoreItems(client, DRIVE, [entry]);
+  expect(lost).toBe(true);
+  expect(restored.failed).toEqual([]);
+  expect(restored.done).toHaveLength(1);
+  expect(await (await pod.pod.fetch(source)).text()).toBe("secret contents");
+  expect(await listTrash(client, DRIVE)).toEqual([]);
+  expect(pod.calls).not.toContainEqual({ url: marker, method: "PUT" });
 });
 
 it.each([

@@ -735,14 +735,21 @@ async function markRecovery(
   return recoveryIdentity(record);
 }
 
-/** Whether the index can be read, and no longer holds the record as it was captured. */
-async function takenOver(client: DriveClient, driveRoot: string, record: TrashRecord) {
-  const current = await client.readRdf(indexUrlOf(driveRoot)).catch(() => undefined);
-  return (
-    !!current &&
-    recoveryIdentity(trashIndexFrom(current.dataset).record(record.value)) !==
-      recoveryIdentity(record)
-  );
+/** A refused write can race the same promotion in another tab. A lost
+ * reply can also leave exactly the intended record in the index. */
+async function checkPromotion(
+  client: DriveClient,
+  driveRoot: string,
+  record: TrashRecord,
+  status: "partial" | "complete",
+) {
+  const current = await client.readRdf(indexUrlOf(driveRoot)).catch(() => null);
+  // A failed read still needs the slot receipt. A missing index retires the record.
+  if (current === null) return "unconfirmed";
+  if (!current) return "changed";
+  const found = recoveryIdentity(trashIndexFrom(current.dataset).record(record.value));
+  if (found === recoveryIdentity(record, status)) return "confirmed";
+  return found === recoveryIdentity(record) ? "unconfirmed" : "changed";
 }
 
 async function reconcilePending(
@@ -771,21 +778,24 @@ async function reconcilePending(
       );
       current.status = status;
     });
-    // Keep the caller's capture in sync only after a confirmed promotion.
-    record.status = status;
   } catch (error) {
     if (error instanceof DriveError && error.kind === "invalid-trash-record") return undefined;
-    console.warn(new TrashIndexWarning(indexUrlOf(driveRoot), error));
-    // Another tab may have taken the record over meanwhile. A receipt written now would name its
-    // earlier owner, and stop that tab's work from ever being finished.
-    if (await takenOver(client, driveRoot, record)) return undefined;
-    try {
-      await markRecovery(client, driveRoot, entry, status, undefined, record.leaseOwner);
-    } catch (error) {
-      if (durable) throw error;
-      console.warn(new TrashIndexWarning(recoveryMarker(driveRoot, entry), error));
+    const promotion = await checkPromotion(client, driveRoot, record, status);
+    if (promotion !== "confirmed") {
+      console.warn(new TrashIndexWarning(indexUrlOf(driveRoot), error));
+      // A receipt for an earlier owner would stop the new owner's transfer.
+      if (promotion === "changed") return undefined;
+      try {
+        await markRecovery(client, driveRoot, entry, status, undefined, record.leaseOwner);
+      } catch (error) {
+        if (durable) throw error;
+        console.warn(new TrashIndexWarning(recoveryMarker(driveRoot, entry), error));
+      }
+      return status;
     }
   }
+  // Restore and deletion recheck this capture against the shared index.
+  record.status = status;
   return status;
 }
 

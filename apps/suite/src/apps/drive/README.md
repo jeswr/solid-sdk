@@ -18,6 +18,10 @@ broken absolute RDF links or changes to the occupying workbook.
 
 Drive's Trash folder is private. Anything placed inside a trashed item's folder goes with it when the item is deleted for ever.
 Restore trusts older copies with no recorded copy version. If a recorded copy version differs, both parts of the document stay in Trash.
+If two tabs finish the same move to Trash, or the storage reply is lost,
+Drive checks the saved record again. You can see and restore the item straight
+away when only the expected status has changed. A different transfer or
+a removed entry stays out of that listing.
 
 Documents, notes, spreadsheets, presentations, albums and photos in other people's pods open in
 their own apps
