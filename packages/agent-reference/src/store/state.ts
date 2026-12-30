@@ -119,6 +119,8 @@ export interface OutboxEntry {
   readonly intent?: ActionIntent;
   /** The evidence supplied for this action, for an answer that counts when the reply goes again. */
   readonly approvalEvidence?: import("../gates/approval-release.js").ReleaseEvidence;
+  /** The evidence of the acceptance whose answer also covers this delivery. */
+  readonly acceptanceEvidence?: import("../wire/approval-release.js").ApprovalEvidence;
   /** The scope and action approvals used to decide what the message carries. */
   readonly conveyance?: {
     readonly purpose?: Iri;
@@ -227,6 +229,8 @@ export interface PendingAction {
   readonly prompt?: string;
   readonly namedApproval?: { readonly people: readonly Iri[] };
   readonly createdAt: string;
+  /** When this question was first asked, if it was asked again without a change. */
+  readonly answersFrom?: string;
 }
 
 /** A local task: an effect with no peer conversation (e.g. a conventional-service booking). */

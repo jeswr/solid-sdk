@@ -5265,6 +5265,13 @@ export class OutboundGate {
     this.decide("stop", "The round limit stops the message before release.", reason);
   }
 
+  /** The action that would go now is not the one that the principal approved. */
+  unapproved(intent: ActionIntent): void {
+    this.setAction(intent);
+    this.pendingGo.delete(actionDigest(intent));
+    this.decide("stop", `This is not the action that ${this.owner} approved.`, "approval-mismatch");
+  }
+
   /** The principal declined a held action: it stops. */
   declined(intent: ActionIntent): void {
     this.setAction(intent);

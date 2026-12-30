@@ -796,8 +796,9 @@ it.each([
   });
   expect((await f.submit({ id: "urn:a:1", validUntil })).disposition).toBe("pending-approval");
   if (how === "close") await f.runtime.closeConversation(f.pending.conversation, "withdrawn");
-  else {
-    f.advance("2026-12-14T09:00:00.000Z");
+  const issuedAt = how === "close" ? at : "2026-12-14T09:00:00.000Z";
+  if (how === "expire") {
+    f.advance(issuedAt);
     await f.runtime.removeExpiredRecord();
   }
   const late = await f.sign({ id: "urn:a:late", validUntil });
@@ -812,11 +813,15 @@ it.each([
   expect((await f.propose("urn:task:again")).pendingApproval).toBe(f.pending.actionDigest);
   const { conversation } = required(f.runtime.pendingApprovals()[0]);
   expect(
-    (await f.submit({ signer: roleHolder, id: "urn:a:2", conversation, validUntil }, f.roleKey))
-      .disposition,
+    (
+      await f.submit(
+        { signer: roleHolder, id: "urn:a:2", conversation, issuedAt, validUntil },
+        f.roleKey,
+      )
+    ).disposition,
   ).toBe("pending-approval");
   expect(f.released()).toBe(0);
-  expect((await f.submit({ id: "urn:a:3", conversation, validUntil })).disposition).toBe(
+  expect((await f.submit({ id: "urn:a:3", conversation, issuedAt, validUntil })).disposition).toBe(
     "accepted",
   );
   expect(f.released()).toBe(1);
@@ -1852,6 +1857,7 @@ it.each([
     expect((await f.submit({ actionDigest, validUntil: expiresAt })).disposition).toBe(
       "pending-approval",
     );
+    const issuedAt = status === "expired" ? expiresAt : at;
     if (status === "expired") f.advance(expiresAt);
     const evidence: EvidenceItem[] = [
       { role: "authorisation", format: "jws-compact", value: required(f.publisher.mandateJws) },
@@ -1864,7 +1870,7 @@ it.each([
     }
     const otherId = "urn:approval:other";
     const second = await runtime.submitOrganisationApproval(
-      await f.sign({ actionDigest, id: otherId, signer: other }, f.other.actorKey),
+      await f.sign({ actionDigest, id: otherId, signer: other, issuedAt }, f.other.actorKey),
     );
     expect(second.disposition).toBe("pending-approval");
     expect(second.outbound).toHaveLength(0);
@@ -1875,9 +1881,13 @@ it.each([
     expect(askedAgain.status).toBe("sent");
 
     const fresh = "urn:approval:fresh";
+    using ready = vi.spyOn(runtime["outbound"], "ensureRecord");
     const result = await runtime.submitOrganisationApproval(
-      await f.sign({ actionDigest, id: fresh }),
+      await f.sign({ actionDigest, id: fresh, issuedAt }),
     );
+    // The wait for the record ends with the answers that count, and with no other one.
+    expect(ready.mock.calls.flatMap(([, ends]) => ends)).toContain(end);
+    expect(ready.mock.calls.flatMap(([, ends]) => ends)).not.toContain(expiresAt);
     expect(result).toMatchObject({ disposition: "accepted", outbound: [{ kind: "deliver" }] });
     expect(result.outbound[0]?.message.evidence).toContainEqual(evidence[0]);
     expect(runtime["state"].usedApprovals).toEqual({ [otherId]: true, [fresh]: true });
@@ -3429,4 +3439,97 @@ it("keeps the issuer's elapsed duty in the signed statement and rejects an added
       }),
     ).toMatchObject({ outcome: "stop", reason: "terms-not-acceptable" });
   }
+});
+
+const paper = (f: Awaited<ReturnType<typeof fixture>>, which: "first" | "second"): EvidenceItem =>
+  which === "first"
+    ? { role: "representation", format: "jws-compact", value: f.publisher.representationJws }
+    : { role: "authorisation", format: "jws-compact", value: required(f.publisher.mandateJws) };
+
+it.each([
+  "owner",
+  "named person",
+] as const)("an answer of the %s counts for the question that was open when it was signed", async (who) => {
+  const f = await fixture({
+    reply: true,
+    manualReply: true,
+    ...(who === "owner" ? { rules: [permission] } : {}),
+  });
+  try {
+    expect(await sendNote(f, [paper(f, "first")])).toMatchObject({ outbound: [] });
+    const first = required(f.runtime.pendingApprovals()[0]);
+    f.advance("2026-11-13T09:01:00.000Z");
+    const early = await (who === "owner"
+      ? f.ownerApproval(first)
+      : f.sign({ actionDigest: first.actionDigest, issuedAt: "2026-11-13T09:01:00.000Z" }));
+    f.advance("2026-11-13T09:02:00.000Z");
+    expect(await sendNote(f, [paper(f, "second")])).toMatchObject({ outbound: [] });
+    const second = required(f.runtime.pendingApprovals()[0]);
+    expect(second.actionDigest).toBe(first.actionDigest);
+    f.advance("2026-11-13T09:03:00.000Z");
+    const result = await (who === "owner"
+      ? f.runtime.submitApproval(early)
+      : f.runtime.submitOrganisationApproval(early));
+    expect(result.outbound).toEqual([]);
+    expect(f.runtime.pendingApprovals()).toMatchObject([{ actionDigest: second.actionDigest }]);
+
+    // An answer to the question that is open now still releases what it showed.
+    const issuedAt = "2026-11-13T09:03:00.000Z";
+    const released = await (who === "owner"
+      ? f.runtime.submitApproval(await f.ownerApproval(second))
+      : f.submit({ actionDigest: second.actionDigest, id: "urn:approval:fresh", issuedAt }));
+    expect(released.outbound).toMatchObject([{ kind: "deliver" }]);
+    expect(released.outbound[0]?.message.evidence).toContainEqual(paper(f, "second"));
+  } finally {
+    f.runtime.close();
+  }
+});
+
+it("a named person who has not answered gets a question about the changed evidence", async () => {
+  const f = await fixture({ reply: true, manualReply: true });
+  try {
+    await sendNote(f, [paper(f, "first")]);
+    const [asked] = await f.runtime.pendingNamedApprovalRequests();
+    expect((await sendRequest(f.runtime, required(asked))).result.status).toBe("sent");
+    expect(await f.runtime.pendingNamedApprovalRequests()).toEqual([]);
+    f.advance("2026-11-13T09:01:00.000Z");
+    await sendNote(f, [paper(f, "second")]);
+    const again = await f.runtime.pendingNamedApprovalRequests();
+    expect(again.map(({ party }) => party)).toEqual([person]);
+    expect(again[0]?.messageId).not.toBe(asked?.messageId);
+  } finally {
+    f.runtime.close();
+  }
+});
+
+it("an approved opening is refused as approval-mismatch when its handler states no action", async () => {
+  const f = await fixture({ invoke: true, rules: [permission] });
+  const approval = await f.ownerApproval();
+  f.runtime.close();
+  for (const handler of f.runtime["handlers"].values())
+    delete (handler as { intentForInvoke?: unknown }).intentForInvoke;
+  const reopened = await f.open(MemoryStateStore.from(f.store.snapshot()));
+  try {
+    const result = await reopened.submitApproval(approval);
+    expect(result).toMatchObject({ reason: "approval-mismatch", outbound: [] });
+    expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+      expect.objectContaining({ reason: "approval-mismatch" }),
+    );
+    expect(Object.values(reopened["state"].outbox).map(({ kind }) => kind)).not.toContain("invoke");
+  } finally {
+    reopened.close();
+  }
+});
+
+it("a closed question leaves no unused answer without a record policy", async () => {
+  const f = await fixture({
+    peopleRule: { ...namedRule, roles: ["controller"], count: 2 },
+    role: true,
+  });
+  expect((await f.submit({ id: "urn:a:1" })).disposition).toBe("pending-approval");
+  const { organisationApprovals } = f.runtime["state"];
+  expect(organisationApprovals[f.pending.actionDigest]).toHaveLength(1);
+  f.runtime["cancelQuestion"](required(f.runtime["state"].pending[f.pending.actionDigest]), at);
+  expect(f.runtime["state"].organisationApprovals[f.pending.actionDigest]).toBeUndefined();
+  f.runtime.close();
 });

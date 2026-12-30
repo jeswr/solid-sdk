@@ -746,7 +746,7 @@ it.each([
           jsonld: packet?.jsonld,
           attachments: packet?.attachments,
         }));
-    if (mode === "unchanged" || mode === "omitted delivery evidence") {
+    if (mode === "unchanged") {
       const recorded = JSON.parse(
         readFileSync(new URL("../traces/mortgage-main--baseline.json", import.meta.url), "utf8"),
       );
@@ -1002,3 +1002,40 @@ it("pays the fee that an approved order prescribes, under that one approval", as
     samPhase: "completed",
   });
 });
+
+it("reads the answer to an acceptance again for the delivery that it covers", async () => {
+  const { profile, scenario } = loadCase(new URL("../", import.meta.url).pathname, "mortgage-main");
+  scenario.stopAfter = "consent";
+  scenario.branches = [];
+  scenario.result = undefined;
+  const { create } = AgentRuntime;
+  const runtimes: AgentRuntime[] = [];
+  using _create = vi.spyOn(AgentRuntime, "create").mockImplementation(async (options) => {
+    const runtime = await create.call(AgentRuntime, options);
+    runtimes.push(runtime);
+    return runtime;
+  });
+  await runScenario(profile, scenario, { compare: false });
+  const covered = runtimes.flatMap((runtime) =>
+    Object.values(runtime["state"].outbox)
+      .filter(({ kind, approval }) => kind === "deliver" && approval)
+      .map((entry) => ({ runtime, entry })),
+  );
+  expect(covered).toHaveLength(1);
+  const { runtime, entry } = required(covered[0]);
+  const digest = required(entry.approval);
+  const first = required(runtime["state"].approvals[digest]);
+  expect(entry.acceptanceEvidence).toEqual(first.releaseBinding?.evidence);
+  runtime["saveOwnerAnswer"](digest, {
+    ...first,
+    id: "urn:approval:later",
+    decision: "deny",
+    releaseBinding: {
+      ...required(first.releaseBinding),
+      evidence: [{ role: "representation", format: "jws-compact", valueDigest: digest }],
+    },
+  });
+  expect(runtime["entryAnswer"](entry)).toMatchObject({ id: first.id, decision: "approve" });
+  const message = runtime["outboundFromEntry"](entry).message;
+  expect(runtime["queuedReleaseRefusal"](entry, message, "send")).toBeUndefined();
+}, 90_000);
