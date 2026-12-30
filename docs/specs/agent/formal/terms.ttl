@@ -1,0 +1,31 @@
+# AUTHORED-BY Claude Opus 5.6
+# Terms that more than one part of the formal specification uses. DRAFT, NOT PUBLISHED: each
+# may be renamed or removed until a maintainer decides to publish it (MW-1). A term that one
+# part alone uses is declared in that part's own folder.
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ans:Guarantee a owl:Class ; vs:term_status "unstable" ; rdfs:label "Guarantee" ;
+    rdfs:comment "A security property that the threat model claims while its assumptions hold and the agent meets the clauses." .
+ans:Assumption a owl:Class ; vs:term_status "unstable" ; rdfs:label "Assumption" ;
+    rdfs:comment "Something that has to be true of a part that is trusted, for a guarantee to hold." .
+
+ans:id a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Identifier" ;
+    rdfs:comment "The identifier that a document prints for this entry, such as G-4. A clause has ans:clauseId instead." ;
+    rdfs:range xsd:string .
+ans:statement a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Statement" ;
+    rdfs:comment "What the entry says, verbatim from the Markdown, without its bold title." ;
+    rdfs:range xsd:string .
+ans:reliesOnClause a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Relies on clause" ;
+    rdfs:comment "A clause that carries a guarantee, or the answer to a threat." ;
+    rdfs:range ans:Clause .
+ans:restsOn a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Rests on" ;
+    rdfs:comment "An assumption that has to hold." ;
+    rdfs:range ans:Assumption .
+ans:testedBy a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Tested by" ;
+    rdfs:comment "The test or the recorded scenarios that show it, as the document names them." ;
+    rdfs:range xsd:string .

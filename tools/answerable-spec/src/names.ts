@@ -1,0 +1,11 @@
+// AUTHORED-BY Claude Opus 5.6
+export const NS = "https://answerableagents.org/ns/";
+export const ANS = "https://answerableagents.org/ns#";
+export const AWP = "https://w3id.org/jeswr/awp#";
+export const RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+export const RDFS = "http://www.w3.org/2000/01/rdf-schema#";
+export const SKOS = "http://www.w3.org/2004/02/skos/core#";
+export const DCTERMS = "http://purl.org/dc/terms/";
+export const SPECS = "docs/specs/agent";
+export const FORMAL = `${SPECS}/formal`;
+export const VOCAB = "packages/agent-reference/vocab";
