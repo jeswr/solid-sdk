@@ -19,6 +19,7 @@ import {
   referenceTerms,
   signAccessPointer,
 } from "../src/mechanisms/access-pointer.js";
+import * as jws from "../src/mechanisms/jws.js";
 import { issueSelectiveCredential, presentSelective } from "../src/mechanisms/selective.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { MessageNode } from "../src/model/message-nodes.js";
@@ -29,6 +30,7 @@ import { testKey } from "../src/reference/keys.js";
 import { craftSigned, mandateOf, signClaim } from "../src/scenarios/common.js";
 import { EvidencePod } from "../src/standins/pod-access.js";
 import { FictionalSolidStorage } from "../src/standins/storage.js";
+import { SnapshotNotSyncedError } from "../src/store/state.js";
 import { BASELINE, baselineRegistry } from "../src/suites/baseline.js";
 import { type Configuration, profileVersion } from "../src/suites/registry.js";
 import { TrustResolver } from "../src/trust/resolver.js";
@@ -38,7 +40,9 @@ import {
   ANSWERABLE_REFUSAL_CONTEXT,
 } from "../src/wire/contexts.js";
 import { readDocument, writeDocument } from "../src/wire/document.js";
+import { decodeCompactPayload } from "../src/wire/inspect.js";
 import { writeMessagePacket } from "../src/wire/message-packet.js";
+import { deferred } from "./helpers/deferred.js";
 import {
   controlsFixture,
   operation,
@@ -1203,6 +1207,30 @@ it("erases only the due digest and keeps the other signed statement across resta
   reopened.close();
 });
 
+it("rejects an audit after a state sync failure before erasing a retained proof", async () => {
+  const { f, rt, claim, send } = await erasureFixture();
+  try {
+    expect((await send(1, claim("RETAINED"))).disposition).toBe("accepted");
+    const { id, conversation } = f.message(1);
+    const proof = required(f.store.load().recordMessages[id]?.jws);
+    const failure = new SnapshotNotSyncedError(new Error("Directory sync failed"));
+    using save = vi.spyOn(f.store, "save").mockImplementationOnce(() => {
+      throw failure;
+    });
+    await expect(rt.checkpoint()).rejects.toBe(failure);
+
+    f.advance(86400000);
+    expect(() => rt.auditDuties()).toThrow(failure);
+    expect(() => rt.notificationDuties()).toThrow(failure);
+    const { jws } = await rt.exportRecord(conversation);
+    expect(decodeCompactPayload(jws).messages).toContainEqual(
+      expect.objectContaining({ direction: "in", jws: proof }),
+    );
+  } finally {
+    rt.close();
+  }
+});
+
 it("keeps independent deletion dates for two statements with one id", async () => {
   const { f, rt, claim, send } = await erasureFixture();
   const old = claim("FIRST");
@@ -1289,6 +1317,38 @@ it("finishes an effect on its full input before an audit erases it", async () =>
   expect(execute).toHaveBeenCalledOnce();
   expect(rt["gateMemory"].facts.has(input.id)).toBe(false);
   expect(JSON.stringify(f.store.load())).not.toContain("IN-FLIGHT");
+});
+
+it("defers a duty audit until the record export finishes signing", async () => {
+  const { f, rt, claim, send } = await erasureFixture();
+  try {
+    expect((await send(1, claim("IN-EXPORT"))).disposition).toBe("accepted");
+    const { id, conversation } = f.message(1);
+    const proof = required(f.store.load().recordMessages[id]?.jws);
+    const started = deferred();
+    const resume = deferred();
+    const sign = jws.signCompact;
+    using signing = vi.spyOn(jws, "signCompact").mockImplementation(async (key, typ, payload) => {
+      if (typ === "awp-record-segment+jws") {
+        started.resolve();
+        await resume.promise;
+      }
+      return sign(key, typ, payload);
+    });
+    const exporting = rt.exportRecord(conversation);
+    try {
+      await started.promise;
+      f.advance(86400000);
+      rt.auditDuties();
+      expect(f.store.load().recordMessages[id]?.jws).toBe(proof);
+    } finally {
+      resume.resolve();
+      await exporting;
+    }
+    expect(f.store.load().recordMessages[id]?.jws).toBeUndefined();
+  } finally {
+    rt.close();
+  }
 });
 
 it("counts one subject for ten inputs regardless of a declared group size", async () => {

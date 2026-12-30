@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
@@ -10,7 +11,8 @@
  * in `ref` and its terms digest. The offeree admits the withdrawal only from the offeror, for
  * a live offer, with the right digest. The withdrawal wins when the two messages cross.
  */
-import { mkdtempSync, rmSync } from "fs";
+import fs, { mkdtempSync, rmSync } from "fs";
+import { syncBuiltinESMExports } from "module";
 import { tmpdir } from "os";
 import { join } from "path";
 import { expect, it, vi } from "vitest";
@@ -43,7 +45,7 @@ import { wireDigest } from "../src/runtime/transmission.js";
 import { Cast, craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
 import { reissue } from "../src/setup.js";
 import { FileLedger, type LedgerEntry, MemoryLedger } from "../src/store/ledger.js";
-import { domainValue, MemoryStateStore } from "../src/store/state.js";
+import { domainValue, MemoryStateStore, SnapshotNotSyncedError } from "../src/store/state.js";
 import { BASELINE, baselineRegistry } from "../src/suites/baseline.js";
 import { profileVersion } from "../src/suites/registry.js";
 import { type OwnListEntry, TrustResolver } from "../src/trust/resolver.js";
@@ -1702,6 +1704,49 @@ it.each([
   }
   f.a.close();
   f.b.close();
+});
+
+it("refuses dispatch when a state checkpoint fails before the last check", async () => {
+  const f = await pair();
+  const step = required((await f.step(f.conversation)).outbound[0]);
+  const store = required(f.stores.get(offeree.name)).store;
+  let entered = () => {};
+  const ready = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  let resume = () => {};
+  const paused = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const dispatch = vi.fn();
+  const failure = new SnapshotNotSyncedError(new Error("Directory sync failed"));
+  const sending = f.b
+    .transmit(transmitRequest(step), {
+      send: async (_outbound, lastCheck) => {
+        entered();
+        await paused;
+        lastCheck();
+        dispatch();
+        return { outcome: "accepted", providerRef: "ref" };
+      },
+    })
+    .catch((error: unknown) => error);
+  try {
+    await ready;
+    expect(store.load().transmissions[step.id]?.status).toBe("attempting");
+    using save = vi.spyOn(store, "save").mockImplementationOnce(() => {
+      throw failure;
+    });
+    await expect(f.b.checkpoint()).rejects.toBe(failure);
+    resume();
+    expect(await sending).toBe(failure);
+    expect(dispatch).not.toHaveBeenCalled();
+  } finally {
+    resume();
+    await sending;
+    f.a.close();
+    f.b.close();
+  }
 });
 
 it("finds a cut-off step again after a second restart when the last check held it back", async () => {
@@ -3905,6 +3950,66 @@ it("keeps the 0.2 formation when a file ledger exceeds its segment bound", async
     );
     f.a.close();
     f.b.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("keeps the acceptance rows when the next save fails to prune", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "acceptance-pruning-"));
+  const path = join(dir, offeree.name);
+  const bounds = { segmentMaxEntries: 1, maxSegments: 1 };
+  const ledger = new FileLedger(path, bounds);
+  try {
+    const f = await fixture(quote, undefined, false, true, false, {
+      fileLedger: (name) => (name === offeree.name ? ledger : new FileLedger(join(dir, name))),
+    });
+    const saved = required(f.stores.get(offeree.name));
+    const approval = await f.approval();
+    let failed: { segment: string; joint: boolean } | undefined;
+    const remove = fs.rmSync;
+    const fault = vi.spyOn(fs, "rmSync").mockImplementation((file, options) => {
+      if (
+        !failed &&
+        String(file).startsWith(`${path}.seg-`) &&
+        Object.keys(saved.store.load().agreements).length
+      ) {
+        failed = { segment: String(file), joint: !!f.b["writtenTogether"] };
+        throw new Error("segment removal failed");
+      }
+      remove(file, options);
+    });
+    syncBuiltinESMExports();
+    try {
+      await expect(f.b.submitApproval(approval)).rejects.toThrow("segment removal failed");
+    } finally {
+      fault.mockRestore();
+      syncBuiltinESMExports();
+      f.a.close();
+      f.b.close();
+    }
+
+    const agreement = required(Object.values(saved.store.load().agreements)[0]);
+    expect(records(ledger, "agreement")).toMatchObject([{ record: { id: agreement.id } }]);
+    expect(records(ledger, "gate-decision")).toContainEqual(
+      expect.objectContaining({
+        record: expect.objectContaining({ messageId: agreement.acceptance, outcome: "go" }),
+      }),
+    );
+    expect(failed).toMatchObject({ joint: false });
+    const { segment } = required(failed);
+    expect(ledger.segments()).toContain(segment);
+
+    const ledgerOnRestart = new FileLedger(path, bounds);
+    saved.ledger = ledgerOnRestart;
+    const reopened = await f.open(offeree);
+    try {
+      reopened.recoverRecord();
+      expect(reopened.agreements()).toMatchObject([{ id: agreement.id }]);
+      expect(ledgerOnRestart.segments()).not.toContain(segment);
+    } finally {
+      reopened.close();
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

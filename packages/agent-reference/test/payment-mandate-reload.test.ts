@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43g)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43f)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
@@ -32,7 +33,7 @@ import { TrustStore } from "../src/mechanisms/trust.js";
 import { readStateSnapshot, SnapshotMemo } from "../src/model/store/state.js";
 import { testKey } from "../src/reference/keys.js";
 import { FileLedger, LEDGER_GENESIS, MemoryLedger } from "../src/store/ledger.js";
-import { MemoryStateStore } from "../src/store/state.js";
+import { MemoryStateStore, SnapshotNotSyncedError } from "../src/store/state.js";
 import { descriptionUrl, op, paymentFixture, purpose, task } from "./helpers/payment.js";
 import {
   controlsFixture,
@@ -1295,6 +1296,25 @@ it("installs a mandate whose version and rows are durable even if the closing sa
   const behind = await f.make();
   expect(behind.activeMandateDigest()).toBeUndefined();
   expect(await behind.reloadMandate(revised)).toMatchObject({ ok: true });
+});
+
+it("rejects mandate reload when its closing save cannot be synced", async () => {
+  const f = await paymentFixture();
+  const current = decodeMandate(f.payer.mandateJws);
+  const revised = await signMandate(f.payer.ownerKey, { ...current, version: 2 });
+  const digest = f.rt.activeMandateDigest();
+  const failure = new SnapshotNotSyncedError(new Error("Directory sync failed"));
+  const save = f.store.save.bind(f.store);
+  using saving = vi
+    .spyOn(f.store, "save")
+    .mockImplementationOnce(save)
+    .mockImplementationOnce((state) => {
+      save(state);
+      throw new Error("Closing save failed", { cause: failure });
+    });
+  await expect(f.rt.reloadMandate(revised)).rejects.toBe(failure);
+  expect(saving).toHaveBeenCalledTimes(2);
+  expect(f.rt.activeMandateDigest()).toBe(digest);
 });
 
 it("refuses an older mandate that comes back under another id", async () => {
