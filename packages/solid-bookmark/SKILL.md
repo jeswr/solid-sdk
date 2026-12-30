@@ -74,7 +74,9 @@ with safe validators. Child reads use a streaming 1 MiB limit and 10-second dead
 Pass durable `collectionStorage` settings to remember assigned LWS collection URLs.
 Verify owner-only access for the collection and actual resource before saving. Conditional
 edits mutate the original graph through generated accessors; missing validators require a
-refresh. The W3C `http://www.w3.org/2002/01/bookmark#` ontology is not a supported alias.
+refresh. On Solid the repository also reads and writes W3C bookmarks. Keep this adapter in
+`/pod`. A record URL with a fragment identifies a row. Refresh it with `readStoredBookmark`
+and remove it through the repository. Never bin or delete the document for a row.
 
 The browser-safe root now exports `httpIriOrUndefined` for canonicalising typed/imported
 HTTP(S) URLs; `isHttpIri` remains the strict already-canonical guard. The importer uses

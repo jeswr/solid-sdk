@@ -193,10 +193,15 @@ overwrite the original error. If no safe validator is available, the empty resou
 Import `BookmarkPatch`, `BookmarkRepository`, `BookmarkListing`,
 `BookmarkRegistrationStatus` and `StoredBookmark` types from this subpath.
 
-The existing aliases cover `https://w3id.org/jeswr/bookmark#`, not Pod Manager's
-`http://www.w3.org/2002/01/bookmark#` type, `recalls` or `hasTopic` predicates. Those
-W3C resources are skipped rather than rewritten. No ontology, profile, facade or generated
-model change was needed for the Bookmarks app.
+On Solid the repository also registers the folder privately for the W3C
+`http://www.w3.org/2002/01/bookmark#Bookmark` class. New items include that type,
+`recalls`, literal `hasTopic` values, the maker and the document's `dct:references` link.
+The repository looks for W3C files and folders listed in either Type Index on this pod
+and for `bookmarks.ttl` beside the profile (solid-ui 5.1.0, `src/chat/bookmarks.js`).
+A row in another app's file has its full subject IRI as `url`. Use
+`readStoredBookmark(storage, url)` to refresh one row. Edits and removals check owner-only
+access and the whole file's ETag. A removal unlinks just that row. The single-item
+`parseBookmark` and generated model retain their original vocabulary.
 
 ## Links
 

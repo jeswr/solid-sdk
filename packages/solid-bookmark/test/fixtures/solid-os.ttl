@@ -1,0 +1,16 @@
+# AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
+# Saved with the Source editor in mashlib 3.1.2 on CSS 7.
+# Shape from solid-ui 5.1.0 src/chat/bookmarks.js:107–114, plus an extra field.
+<https://pod.example/alice/profile/bookmarks.ttl> <http://purl.org/dc/terms/references> <https://pod.example/alice/profile/bookmarks.ttl#idA>, <https://pod.example/alice/profile/bookmarks.ttl#idB>.
+<https://pod.example/alice/profile/bookmarks.ttl#idA> a <http://www.w3.org/2002/01/bookmark#Bookmark>;
+    <http://www.w3.org/2002/01/bookmark#recalls> <https://pod.example/alice/Library/2026/12/30/chat.ttl#Msg1798672566643>;
+    <http://xmlns.com/foaf/0.1/maker> <https://pod.example/alice/profile/card#me>;
+    <http://purl.org/dc/terms/title> "Herons at the lake";
+    <http://purl.org/dc/terms/created> "2026-12-30T23:16:06Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>;
+    <https://example.org/extra> "Leave this unchanged".
+<https://pod.example/alice/profile/bookmarks.ttl#idB> a <http://www.w3.org/2002/01/bookmark#Bookmark>;
+    <http://www.w3.org/2002/01/bookmark#recalls> <https://example.org/boats#deck>;
+    <http://xmlns.com/foaf/0.1/maker> <https://pod.example/alice/profile/card#me>;
+    <http://purl.org/dc/terms/title> "Boats";
+    <http://purl.org/dc/terms/created> "2026-12-30T23:16:06Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>;
+    <https://example.org/extra> "Leave this unchanged".
