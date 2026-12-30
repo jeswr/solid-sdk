@@ -304,7 +304,7 @@ c:MW-26 a ans:Clause;
     ans:text "Attachments. A large value MAY travel beside the document. Where the value would\n  stand, the document has a node of the type `Attachment` with `attachmentDigest` (MW-18a),\n  `byteLength` and `mediaType`, and with `attachmentDatatype` when the value is a literal. A\n  `jws` in MW-24 can be such a node. The proof covers the node, and so the digest. The receiver\n  MUST check the length and the digest before it uses the octets, and refuses a mismatch with\n  `malformed`. One attachment is at most 2 MiB. The attachments of one message are at most 32,\n  and together with the document at most 8 MiB. An attached value that holds statements has at\n  most 32,768 quads, and values inside it nest at most 32 deep. A message over one of these\n  limits is refused with `bounds-exceeded`. The reference implementation puts a value over\n  8,192 octets in an attachment.";
     dcterms:references c:MW-18a, c:MW-24, reason:bounds-exceeded, reason:malformed;
     ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy rule:attachment-limits, rule:attachment-mismatch, awp:AttachmentShape;
+    ans:formalisedBy rule:attached-value-limits, rule:attachment-limits, rule:attachment-mismatch, awp:AttachmentShape;
     ans:proseOnlyBecause "The shape requires the digest, the length, the limit for one attachment and the media type, and the rules have the refusals. The shape has the limit of 2 MiB too, and there the reason is that of the rule, bounds-exceeded. The datatype of a literal value, that the proof covers the node, and the check of the length and the digest before use need the whole message.".
 
 c:MW-19 a ans:Clause;
