@@ -157,6 +157,30 @@ export class OwnerStore {
     this.session();
     const url = this.paths.log;
     const graph = logGraph(url, this.url, this.factory, card.log);
+    const plan = card.log.pending;
+    // Keep the remainder for withdrawal, receipts and conditional effect records.
+    if (
+      plan &&
+      !plan.writes.length &&
+      ["create", "edit", "guest", "notice", "offer", "publish", "accept", "skip"].includes(
+        plan.decision.operation,
+      )
+    ) {
+      const bytes = new TextEncoder().encode(
+        await entities.HostingAction.storeToTurtle(graph),
+      ).byteLength;
+      ensure(
+        graph.size <= 12000 && bytes <= 1280 * 1024,
+        "This event is too large to add more. You can still remove people or withdraw it.",
+      );
+      if (plan.next)
+        ensure(
+          new TextEncoder().encode(await entities.Event.serialize(this.url, plan.next))
+            .byteLength <=
+            256 * 1024,
+          "Shorten the event details before saving.",
+        );
+    }
     parseLog(url, this.url, this.owner, this.factory, graph);
     card.etag = await putHostingFile(this.fetch, url, "log", graph, card.etag, async () => {
       this.session();

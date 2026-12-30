@@ -102,9 +102,20 @@ async function reserve(store: OwnerStore, data: EventData): Promise<HostView> {
   const event = hostedDetails(data, store.owner, now);
   validateEvent(event);
   validateHostedEvent(event, store.owner);
-  const { invitation, log } = await store.access.prepareEvent(store.session);
+  const bytes = new TextEncoder().encode(
+    await entities.Event.serialize(store.url, event),
+  ).byteLength;
+  ensure(bytes <= 256 * 1024, "Shorten the event details before saving.");
+  const probe = await store.fetch(store.paths.log, {
+    method: "HEAD",
+    headers: { accept: "text/turtle" },
+  });
+  ensure(probe.status === 404 || probe.status === 200, "Can’t check the draft address.");
+  const prepared =
+    probe.status === 404 ? await store.access.prepareEvent(store.session) : undefined;
+  const tag = prepared?.log.etag ?? (await store.access.checkPrivate(store.paths.log));
   const actual = await getHostingFile(store.fetch, store.paths.log, "log");
-  check(actual.etag === log.etag);
+  check(actual.etag === tag);
   if (actual.dataset.size) {
     const card = await store.read();
     const stored = card.log.event;
@@ -120,11 +131,16 @@ async function reserve(store: OwnerStore, data: EventData): Promise<HostView> {
     ensure(card.log.pending.decision.operation === "create");
     return execute(store, card, true);
   }
+  const invitation = prepared?.invitation ?? (await store.access.guestRights()).invitation;
+  check(
+    invitation.url === store.url &&
+      invitation.etag === (await store.access.checkPrivate(store.url)),
+  );
   const empty = await getHostingFile(store.fetch, store.url, "event");
   check(empty.etag === invitation.etag && !empty.dataset.size);
   const card: HostView = {
     url: store.url,
-    etag: log.etag,
+    etag: tag,
     log: {
       revision: hostingId(),
       event,
@@ -152,7 +168,7 @@ async function reserve(store: OwnerStore, data: EventData): Promise<HostView> {
       },
     },
   };
-  store.pin(card.log, log, true);
+  if (prepared) store.pin(card.log, prepared.log, true);
   store.pin(card.log, invitation, true);
   store.verifyGuests(card.log, await store.rights(card.log, true));
   await store.verifyList([]);
