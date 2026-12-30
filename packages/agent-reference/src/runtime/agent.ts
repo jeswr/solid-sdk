@@ -17136,7 +17136,9 @@ export class AgentRuntime {
       });
       return (
         state === "pass" &&
-        (!effect || replaced || [...counted].every((id) => valid.some((answer) => answer.id === id)))
+        (!effect ||
+          replaced ||
+          [...counted].every((id) => valid.some((answer) => answer.id === id)))
       );
     };
   }
@@ -18422,9 +18424,12 @@ export class AgentRuntime {
       if (
         message.kind === "describe" ||
         firstAction?.id === entry.id ||
-        (!firstAction && (message.kind === "invoke" || (message.kind === "propose" && message.body.round === 1)))
+        (!firstAction &&
+          (message.kind === "invoke" || (message.kind === "propose" && message.body.round === 1)))
       ) {
-        const plan = this.getDomain(`_start:${entry.conversation}`) as unknown as StartPlan | undefined;
+        const plan = this.getDomain(`_start:${entry.conversation}`) as unknown as
+          | StartPlan
+          | undefined;
         opening = firstAction && this.state.outbox[firstAction.id]?.intent;
         if (!opening && conv && plan) {
           try {
@@ -18499,11 +18504,14 @@ export class AgentRuntime {
 
   /** Older entries recorded their approval binding only in the ledger. */
   private queuedApprovalIds(entry: OutboxEntry): readonly Iri[] {
-    const row = this.ledger.entries().findLast(({ record }) =>
-      record.id === entry.id &&
-      ((record.type === "message-out" && !!record.approvalBinding) ||
-        record.type === "approval-message-binding"),
-    )?.record;
+    const row = this.ledger
+      .entries()
+      .findLast(
+        ({ record }) =>
+          record.id === entry.id &&
+          ((record.type === "message-out" && !!record.approvalBinding) ||
+            record.type === "approval-message-binding"),
+      )?.record;
     const binding = row?.approvalBinding ?? row;
     const approvals =
       binding && typeof binding === "object" && "approvals" in binding
@@ -20104,8 +20112,10 @@ export class AgentRuntime {
     this.countedApprovals = new Map(countedApprovals);
     try {
       // The receive turn checked the signed status and named approvers with fresh lookups.
-      return this.withConversation(entry.conversation, () =>
-        (commitment || !this.queuedReleaseRefusal(entry, message, "repeat")) &&
+      return this.withConversation(
+        entry.conversation,
+        () =>
+          (commitment || !this.queuedReleaseRefusal(entry, message, "repeat")) &&
           this.disclosureHold(messageId).holds,
       );
     } finally {
@@ -20630,7 +20640,8 @@ export class AgentRuntime {
       : undefined;
     const keyFor = (approval: OrganisationApproval) =>
       this.namedApprovalKey(approval.kid, conversation, at, actors);
-    const deferKey = deferPersonKeys && this.approvalUsesCurrentIdentity(this.approvalConfiguration(conversation));
+    const deferKey =
+      deferPersonKeys && this.approvalUsesCurrentIdentity(this.approvalConfiguration(conversation));
     return assessApprovalsForDigest(digest, {
       rule,
       approvals,
@@ -23970,7 +23981,8 @@ export class AgentRuntime {
         this.result("rejected", { reason: recipientIdentityFailure, outbound: [] }),
       );
     const withdrawn = withdrawnOffer(message.kind, message.body);
-    const withdrawalTerms = () => withdrawn && this.offeredTerms(withdrawn.ref, withdrawn.termsDigest);
+    const withdrawalTerms = () =>
+      withdrawn && this.offeredTerms(withdrawn.ref, withdrawn.termsDigest);
     // The staged message may have moved the conversation on. Its own action is judged in the
     // conversation as it was before: an acceptance has no saved agreement yet.
     const heldAction = opts.authoredText ? opts.held : undefined;
@@ -25642,11 +25654,7 @@ export class AgentRuntime {
       }
       const terms = this.acceptanceTerms(message.body, message.id);
       if (!terms) return { reason: "no-agreement", detail: "The offer can no longer be accepted." };
-      const reason = this.acceptanceRefusal(
-        message.conversation,
-        terms,
-        conv?.peer.party,
-      );
+      const reason = this.acceptanceRefusal(message.conversation, terms, conv?.peer.party);
       return reason ? { reason, detail: "The offer can no longer be accepted." } : undefined;
     }
     if (message.kind === "receipt" && this.acceptanceAnswer(message)) return;
@@ -25896,7 +25904,12 @@ export class AgentRuntime {
   /** The terms of an offer, but only those that its digest names. */
   private offeredTerms(offer: Iri, termsDigest: string) {
     const terms = this.getDomain(`_offer:${offer}`);
-    if (terms && typeof terms === "object" && !Array.isArray(terms) && digestOf(terms) === termsDigest)
+    if (
+      terms &&
+      typeof terms === "object" &&
+      !Array.isArray(terms) &&
+      digestOf(terms) === termsDigest
+    )
       return terms;
   }
 
@@ -26582,9 +26595,7 @@ export class AgentRuntime {
   /** Why a release that failed ends. A row that cannot be written is no verdict (CORE-OUT-9a). */
   private failureReason(cause: unknown): string {
     if (cause instanceof MessageReleaseError && cause.result.reason) return cause.result.reason;
-    return this.isLostWrite(cause)
-      ? "record-unavailable"
-      : "execution-failed";
+    return this.isLostWrite(cause) ? "record-unavailable" : "execution-failed";
   }
 
   /**
