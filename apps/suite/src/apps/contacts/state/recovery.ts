@@ -85,6 +85,18 @@ export async function ensurePrivateIndex(model: ContactsModel, webId: string): P
       pointer(profile, webId, PRIVATE_INDEX) ??
       "settings/privateTypeIndex.ttl",
   );
+  const publicIndexes = SetFrom.subjectPredicate(
+    new TermWrapper(webId, profile.dataset, DataFactory),
+    "http://www.w3.org/ns/solid/terms#publicTypeIndex",
+    NamedNodeAs.string,
+    NamedNodeFrom.string,
+  );
+  if (
+    indexUrl === profile.url ||
+    indexUrl === prefsUrl ||
+    [...publicIndexes].some((url) => url.split("#")[0] === indexUrl)
+  )
+    throw new Error("Choose a private type index for contacts.");
   if (!(await optionalDocument(() => read(indexUrl)))) {
     const dataset = new Store();
     const types = SetFrom.subjectPredicate(

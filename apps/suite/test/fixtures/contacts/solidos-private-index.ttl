@@ -1,0 +1,7 @@
+# AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
+# Private link made by contacts-pane 4.1.0 in mashlib 3.1.2 on CSS 7.
+@prefix solid: <http://www.w3.org/ns/solid/terms#>.
+
+<> a solid:TypeIndex, solid:UnlistedDocument.
+<#id1798672595196> solid:instance <../Orchard/index.ttl#this>;
+    solid:forClass <http://www.w3.org/2006/vcard/ns#AddressBook>.

@@ -43,6 +43,22 @@ export class TypeRegistration extends TermWrapper {
       NamedNodeFrom.string,
     );
   }
+  get instances(): Set<string> {
+    return SetFrom.subjectPredicate(
+      this,
+      `${SOLID}instance`,
+      NamedNodeAs.string,
+      NamedNodeFrom.string,
+    );
+  }
+  get containers(): Set<string> {
+    return SetFrom.subjectPredicate(
+      this,
+      `${SOLID}instanceContainer`,
+      NamedNodeAs.string,
+      NamedNodeFrom.string,
+    );
+  }
   get instance(): string | undefined {
     return OptionalFrom.subjectPredicate(this, `${SOLID}instance`, NamedNodeAs.string);
   }
@@ -59,7 +75,8 @@ export class TypeRegistration extends TermWrapper {
 
 export class TypeIndexDataset extends DatasetWrapper {
   get registrations(): Iterable<TypeRegistration> {
-    return this.instancesOf(`${SOLID}TypeRegistration`, TypeRegistration);
+    // SolidOS writes forClass and instance without an rdf:type.
+    return this.subjectsOf(`${SOLID}forClass`, TypeRegistration);
   }
 }
 
@@ -68,22 +85,26 @@ export async function registerAddressBook(
   model: ContactsModel,
   indexUrl: string,
   confirmed?: (url: string) => void,
-  bookUrl = model.bookUrl,
+  book = model.bookUrl,
 ): Promise<void> {
+  const bookUrl = model.transport.url(book);
   const snapshot = await model.transport.read(indexUrl, (dataset) => dataset);
   const dataset = new Store([...snapshot.dataset]);
+  if (new TypeRegistration(snapshot.url, dataset, DataFactory).types.has(`${SOLID}ListedDocument`))
+    throw new Error("Choose a private type index for contacts.");
+  const solidOS = bookUrl.endsWith("/index.ttl");
   const registrations = [...new TypeIndexDataset(dataset, DataFactory).registrations];
   const locations = [
     { classIri: BOOK_CLASS, instance: `${bookUrl}#this`, container: undefined },
     {
       classIri: CONTACT_CLASS,
       instance: undefined,
-      container: new URL("people/", bookUrl).href,
+      container: new URL(solidOS ? "Person/" : "people/", bookUrl).href,
     },
     {
       classIri: GROUP_CLASS,
       instance: undefined,
-      container: new URL("groups/", bookUrl).href,
+      container: new URL(solidOS ? "Group/" : "groups/", bookUrl).href,
     },
   ];
   for (const [i, location] of locations.entries()) {
@@ -91,8 +112,9 @@ export async function registerAddressBook(
       registrations.some(
         (r) =>
           r.classes.has(location.classIri) &&
-          r.instance === location.instance &&
-          r.container === location.container,
+          (location.instance !== undefined
+            ? r.instances.has(location.instance)
+            : r.containers.has(location.container)),
       )
     )
       continue;
@@ -211,44 +233,51 @@ export async function discoverContacts(
   const registrations = [
     ...forBooks,
     ...listed.filter(({ classes }) => classes.has(CONTACT_CLASS) && !classes.has(BOOK_CLASS)),
-  ];
+  ].flatMap((entry) => [
+    ...[...entry.instances].map((url) => ({ url, folder: false, books: false })),
+    ...[...entry.containers].map((url) => ({
+      url,
+      folder: true,
+      books: entry.classes.has(BOOK_CLASS),
+    })),
+  ]);
   for (const [position, registration] of registrations.entries()) {
     if (position % READ_AHEAD === 0)
-      ahead(
-        registrations
-          .slice(position, position + READ_AHEAD)
-          .flatMap(({ instance, container }) => [instance, container])
-          .filter((url) => url !== undefined),
-      );
+      ahead(registrations.slice(position, position + READ_AHEAD).map(({ url }) => url));
     signal.throwIfAborted();
     if (full()) {
       incomplete = true;
       break;
     }
-    if (registration.instance) await collect(registration.instance);
-    if (registration.container) {
-      if (full()) {
-        incomplete = true;
-        break;
-      }
-      const folder = await read(registration.container);
+    if (!registration.folder) await collect(registration.url);
+    else {
+      const folder = await read(registration.url);
       if (!folder) continue;
       const container = new Container(folder.url, folder.dataset, DataFactory);
-      let children = [...container.contains].filter(({ value }) => !value.endsWith("/"));
+      const members = [...container.contains].map(({ value }) => value);
+      let children = members.filter((url) => !url.endsWith("/"));
+      // A registration may point at a book folder or at a collection of book folders.
+      // Probe only the two known names at one level. Never walk Person/ or Group/.
+      if (registration.books) {
+        const files = ["index.ttl", "book.ttl"];
+        if (!files.some((file) => children.includes(folder.url + file))) {
+          for (const url of members)
+            if (url.endsWith("/")) children.push(...files.map((file) => url + file));
+        }
+      }
       if (children.length > Math.min(remaining, SMALL_FOLDER)) {
         // A large book must not use up the limit, which would hide contacts kept elsewhere.
         const known = new Set((await listing)?.map((id) => id.replace(/#.*$/, "")));
-        children = children.filter(({ value }) => !known.has(value));
+        children = children.filter((url) => !known.has(url));
       }
       for (const [position, child] of children.entries()) {
-        if (position % READ_AHEAD === 0)
-          ahead(children.slice(position, position + READ_AHEAD).map(({ value }) => value));
+        if (position % READ_AHEAD === 0) ahead(children.slice(position, position + READ_AHEAD));
         signal.throwIfAborted();
         if (full() || remaining === 0) {
           incomplete = true;
           break;
         }
-        await collect(child.value);
+        await collect(child);
       }
     }
   }
