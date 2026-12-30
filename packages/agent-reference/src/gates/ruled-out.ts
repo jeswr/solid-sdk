@@ -56,6 +56,7 @@ export function guardedCheck(
 ): string | undefined {
   if (part !== "inbound-gate") return check;
   if (rule === "CORE-IN-21") return COVERAGE;
+  if (check === "conversation") return check;
   if (decidesMessage || (check === "terms" && !rule) || rule === "CORE-IN-20")
     return `message ${check}`;
   return check === "terms" && reason === "unsupported-term" ? UNREADABLE_TERMS : check;
@@ -95,6 +96,11 @@ export function endingProblem(
 ): string | undefined {
   const over = overruling(part, verdicts, outcome);
   if (over.length) return `ends in ${outcome} over ${over.join(", ")}`;
+  const misfit = verdicts.find(
+    ({ check, verdict }) => check === "conversation" && verdict === "fail",
+  );
+  if (misfit && (outcome !== "refuse" || reason !== misfit.reason))
+    return `ends in ${outcome} for ${reason} after conversation failed for ${misfit.reason}`;
   const hold = verdicts.find(({ verdict }) => endsRun(part, verdict));
   if (hold && (outcome !== "ask-principal" || reason !== hold.reason))
     return `ends in ${outcome} for ${reason} after a hold for ${hold.reason}`;
@@ -137,4 +143,76 @@ function rulesOut(
   // A message that the sender could still cure is an ask for more, not a refusal (CORE-C-3), and
   // its verdict says so. A failure of the message itself is never one, whatever its reason code.
   return !itemLeftOut && (RULED_OUT[`${part} ${outcome}`] ?? []).includes(verdict ?? "");
+}
+
+/** CORE-C-7 closes a waiting question without an answer or a new verdict. */
+export const HOLD_CLOSURES = ["stopped-by-principal", "status-withdrawn"] as const;
+export function closesHold(reason: string | undefined): boolean {
+  return HOLD_CLOSURES.some((code) => code === reason);
+}
+
+type HoldEvent = {
+  agent: string;
+  part: string;
+  kind: string;
+  outcome?: string;
+  verdict?: string;
+  reason?: string;
+  approvalDecision?: string;
+  actionDigest?: string;
+  messageId?: string;
+  messageDigest?: string;
+};
+
+function closingDecision(event: HoldEvent): boolean {
+  const inbound = event.part === "inbound-gate";
+  return (
+    (event.reason === "approval-denied" || closesHold(event.reason)) &&
+    (event.outcome ?? (event.verdict === "fail" ? (inbound ? "refuse" : "stop") : undefined)) ===
+      (inbound ? "refuse" : "stop")
+  );
+}
+
+export function closesWaitingQuestion(
+  events: readonly HoldEvent[],
+  decision: HoldEvent,
+  outline = false,
+): boolean {
+  if (!closingDecision(decision)) return false;
+  if (outline) {
+    // An outline has no subject digests, so it can only count questions asked and closed at each gate.
+    let waiting = 0;
+    for (const event of events) {
+      if (
+        event.agent !== decision.agent ||
+        event.part !== decision.part ||
+        event.kind !== "decision"
+      )
+        continue;
+      if ((event.outcome ?? event.verdict) === "ask-principal") waiting++;
+      else if (closingDecision(event) && waiting) waiting--;
+    }
+    return waiting > 0;
+  }
+  const inbound = decision.part === "inbound-gate";
+  const same = (event: HoldEvent) =>
+    inbound
+      ? !!decision.messageDigest &&
+        event.messageDigest === decision.messageDigest &&
+        event.messageId === decision.messageId
+      : !!decision.actionDigest && event.actionDigest === decision.actionDigest;
+  let requested = false;
+  for (const event of events.slice().reverse()) {
+    if (event.agent !== decision.agent || !same(event)) continue;
+    if (
+      event.kind === "principal-reply" &&
+      event.approvalDecision &&
+      !(decision.reason === "approval-denied" && event.approvalDecision === "deny")
+    )
+      return false;
+    if (event.kind === "ask-principal" && event.part === "principal") requested = true;
+    if (event.kind === "decision" && event.part === decision.part)
+      return requested && (event.outcome ?? event.verdict) === "ask-principal";
+  }
+  return false;
 }

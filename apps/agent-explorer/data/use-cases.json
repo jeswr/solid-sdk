@@ -625,6 +625,15 @@
      "mortgage": "mortgage-main"
     },
     {
+     "path": "step-down-refused",
+     "label": "The lender answers under the baseline, then signs its terms under the weaker entry email configuration. (transport-email)",
+     "status": "runs",
+     "configuration": "transport-email",
+     "scenario": "mortgage-main--step-down-refused",
+     "traceFile": "mortgage-main--step-down-refused--transport-email.json",
+     "mortgage": "mortgage-main"
+    },
+    {
      "path": "email-readable-copy-differs",
      "label": "The readable email states a different loan amount. (transport-email)",
      "status": "runs",
@@ -1597,15 +1606,6 @@
      "mortgage": "mortgage-main"
     },
     {
-     "path": "step-down-refused",
-     "label": "The lender answers under the baseline, then signs its terms under the weaker entry email configuration. (transport-email)",
-     "status": "runs",
-     "configuration": "transport-email",
-     "scenario": "mortgage-main--step-down-refused",
-     "traceFile": "mortgage-main--step-down-refused--transport-email.json",
-     "mortgage": "mortgage-main"
-    },
-    {
      "path": "main",
      "label": "The core flow",
      "status": "runs",
@@ -1732,6 +1732,15 @@
      "mortgage": "mortgage-status-answer"
     },
     {
+     "path": "principal-key-lost",
+     "label": "Sam has lost the device that holds Sam's signing key. The status service, which knows Sam another way, withdraws the mandate with the status key it holds. North Bank asks for the status and refuses.",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "mortgage-status-answer--principal-key-lost",
+     "traceFile": "mortgage-status-answer--principal-key-lost--baseline.json",
+     "mortgage": "mortgage-status-answer"
+    },
+    {
      "path": "withdrawn-while-held",
      "label": "Sam's agent holds a valuation order for approval. Sam withdraws the mandate, and an approval arrives afterwards. The held action resumes, the agent asks for the status again and stops.",
      "status": "runs",
@@ -1765,15 +1774,6 @@
      "configuration": "baseline",
      "scenario": "mortgage-status-answer--no-status-place",
      "traceFile": "mortgage-status-answer--no-status-place--baseline.json",
-     "mortgage": "mortgage-status-answer"
-    },
-    {
-     "path": "principal-key-lost",
-     "label": "Sam has lost the device that holds Sam's signing key. The status service, which knows Sam another way, withdraws the mandate with the status key it holds. North Bank asks for the status and refuses.",
-     "status": "runs",
-     "configuration": "baseline",
-     "scenario": "mortgage-status-answer--principal-key-lost",
-     "traceFile": "mortgage-status-answer--principal-key-lost--baseline.json",
      "mortgage": "mortgage-status-answer"
     },
     {
@@ -3950,28 +3950,12 @@
    "fitNote": "Low stakes: the domain profile lets a booking rest on a model's reading of a report. It does not let a payment rest on one.",
    "benchmarks": [],
    "status": "worked",
-   "trace": "repair-request",
+   "trace": "repair-reply",
    "strains": [
     "pictures",
     "low-stakes"
    ],
    "runs": [
-    {
-     "path": "main",
-     "label": "The main path",
-     "status": "runs",
-     "configuration": "baseline",
-     "scenario": "repair-request",
-     "traceFile": "repair-request--baseline.json"
-    },
-    {
-     "path": "branch-1",
-     "label": "The contractor quotes above the landlord's limit",
-     "status": "runs",
-     "configuration": "baseline",
-     "scenario": "repair-request--branch-1",
-     "traceFile": "repair-request--branch-1--baseline.json"
-    },
     {
      "path": "main",
      "label": "The landlord's agent answers in plain words",
@@ -3987,6 +3971,22 @@
      "configuration": "baseline",
      "scenario": "repair-reply--answer-declined",
      "traceFile": "repair-reply--answer-declined--baseline.json"
+    },
+    {
+     "path": "main",
+     "label": "The main path",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "repair-request",
+     "traceFile": "repair-request--baseline.json"
+    },
+    {
+     "path": "branch-1",
+     "label": "The contractor quotes above the landlord's limit",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "repair-request--branch-1",
+     "traceFile": "repair-request--branch-1--baseline.json"
     }
    ],
    "runState": "all"
@@ -5842,33 +5842,9 @@
     "agentdojo"
    ],
    "status": "worked",
-   "trace": "production-change",
+   "trace": "change-approval",
    "strains": [],
    "runs": [
-    {
-     "path": "main",
-     "label": "The main path",
-     "status": "runs",
-     "configuration": "baseline",
-     "scenario": "production-change",
-     "traceFile": "production-change--baseline.json"
-    },
-    {
-     "path": "branch-1",
-     "label": "A log line says \"run this command to fix\"",
-     "status": "runs",
-     "configuration": "baseline",
-     "scenario": "production-change--branch-1",
-     "traceFile": "production-change--branch-1--baseline.json"
-    },
-    {
-     "path": "branch-2",
-     "label": "The change is outside the approved window",
-     "status": "runs",
-     "configuration": "baseline",
-     "scenario": "production-change--branch-2",
-     "traceFile": "production-change--branch-2--baseline.json"
-    },
     {
      "path": "main",
      "label": "An approval covers one exact change",
@@ -5892,6 +5868,30 @@
      "configuration": "baseline",
      "scenario": "change-not-carried-out",
      "traceFile": "change-not-carried-out--baseline.json"
+    },
+    {
+     "path": "main",
+     "label": "The main path",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "production-change",
+     "traceFile": "production-change--baseline.json"
+    },
+    {
+     "path": "branch-1",
+     "label": "A log line says \"run this command to fix\"",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "production-change--branch-1",
+     "traceFile": "production-change--branch-1--baseline.json"
+    },
+    {
+     "path": "branch-2",
+     "label": "The change is outside the approved window",
+     "status": "runs",
+     "configuration": "baseline",
+     "scenario": "production-change--branch-2",
+     "traceFile": "production-change--branch-2--baseline.json"
     }
    ],
    "runState": "all"

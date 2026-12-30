@@ -11,7 +11,8 @@ description: Use when building, parsing, evaluating, or recording ODRL usage pol
 Read the repository [AGENTS.md](../../AGENTS.md) and this package's
 [README](README.md). This package is security-critical. Keep policy evaluation
 pure and deny by default unless the result is `permit`; `notApplicable` grants
-nothing. Duties are advisory unless `requireDuties: true` is supplied.
+nothing. Duties are advisory unless `requireDuties: true` is supplied. An unreadable
+time boundary on an active duty always denies.
 
 Use `policyToRdf`, `policyToTurtle`, and `policyToJsonLd` to express policies, and
 `parsePolicy`/`policyFromRdf` to read them. Parsing uses `@jeswr/fetch-rdf`, RDF

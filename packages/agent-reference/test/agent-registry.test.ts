@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import { confinementDifferences } from "../src/engine/confinement.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
+import { withoutExactTerms } from "./helpers/chat.js";
 
 it("confines registry-backed authority and refuses a registration for another operation", async () => {
   const { profile, scenario } = loadCase(new URL("..", import.meta.url).pathname, "mortgage-main");
@@ -24,7 +25,7 @@ it("confines registry-backed authority and refuses a registration for another op
   ).toBe(true);
   for (const t of [main.trace, failure.trace])
     for (const e of t.events)
-      expect(`${e.caption} ${e.rule?.text ?? ""} ${e.chat?.text ?? ""}`).not.toMatch(
+      expect(`${e.caption} ${e.rule?.text ?? ""} ${withoutExactTerms(e.chat?.text)}`).not.toMatch(
         /https?:\/\/|urn:|did:/,
       );
 }, 180000);

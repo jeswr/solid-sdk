@@ -82,7 +82,7 @@ it("declares only baseline over signed entry email and leaves other pairs unorde
   expect(configurationAtLeast(entry, "urn:unknown")).toBe(false);
 });
 
-async function fixture(allowDecision = true, askForAction = false) {
+async function fixture(allowDecision = true, askForAction = false, publicBasis = false) {
   const f = await controlsFixture();
   const { cast, peer } = f;
   const attacker = await cast.add(
@@ -137,7 +137,10 @@ async function fixture(allowDecision = true, askForAction = false) {
       handlers: [
         {
           ...f.handler,
-          description: { ...f.handler.description, access: "represented" },
+          description: {
+            ...f.handler.description,
+            access: publicBasis ? "public" : "represented",
+          },
           requiresRepresentation: true,
           onInvoke,
         },
@@ -157,7 +160,11 @@ async function fixture(allowDecision = true, askForAction = false) {
     ...f.message(i),
     kind: "invoke",
     configuration,
-    body: { operation, input: { note: "private fixture content" }, basis: { kind: "represented" } },
+    body: {
+      operation,
+      input: { note: "private fixture content" },
+      basis: { kind: publicBasis ? "public" : "represented" },
+    },
     evidence: [
       { role: "representation", format: "jws-compact", value: required(peer.representationJws) },
     ],
@@ -1176,13 +1183,16 @@ it("seeds recent eviction times when upgrading a snapshot that only has a list",
 
 it.each(
   [false, true].flatMap((unbound) =>
-    [undefined, { period: "P30D" }].map((recordPolicy) => ({ unbound, recordPolicy })),
+    [undefined, { period: "P30D" }].flatMap((recordPolicy) =>
+      [false, true].map((publicBasis) => ({ unbound, recordPolicy, publicBasis })),
+    ),
   ),
-)("handles a capacity-blocked approval (unbound signer: $unbound, policy: $recordPolicy)", async ({
+)("handles a capacity-blocked approval (unbound signer: $unbound, policy: $recordPolicy, public basis: $publicBasis)", async ({
   unbound,
   recordPolicy,
+  publicBasis,
 }) => {
-  const f = await fixture();
+  const f = await fixture(true, false, publicBasis);
   const now = f.now().getTime();
   const lastSeenAt = new Date(now - 2 * replayWindow - 1).toISOString();
   const evictionTime = now - replayWindow + 1;

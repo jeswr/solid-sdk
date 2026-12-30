@@ -112,17 +112,33 @@ export class Cast {
 
   /** The reviewed introduction, both directions. */
   introduce(a: string, b: string): void {
-    this.trust.set(a, introduce(this.trust.get(a) as TrustStoreData, this.get(b).card));
-    this.trust.set(b, introduce(this.trust.get(b) as TrustStoreData, this.get(a).card));
+    this.pin(a, b);
+    this.pin(b, a);
+  }
+
+  // The synthetic cast chooses a year for its introductions and issuer pins.
+  private pinOptions() {
+    return { now: this.now, defaultLifetimeDays: 365 };
   }
 
   /** One-directional: `who` pins `whom` (e.g. a public client pinning a published service key). */
   pin(who: string, whom: string): void {
-    this.trust.set(who, introduce(this.trust.get(who) as TrustStoreData, this.get(whom).card));
+    this.trust.set(
+      who,
+      introduce(
+        this.trust.get(who) as TrustStoreData,
+        this.get(whom).card,
+        undefined,
+        this.pinOptions(),
+      ),
+    );
   }
 
   pinIssuer(who: string, issuer: Iri, key: SigningKey, note?: string): void {
-    this.trust.set(who, pinIssuer(this.trust.get(who) as TrustStoreData, issuer, key, note));
+    this.trust.set(
+      who,
+      pinIssuer(this.trust.get(who) as TrustStoreData, issuer, key, note, this.pinOptions()),
+    );
   }
 
   rule(who: string, rule: SourceAuthorityRule): void {
@@ -163,6 +179,7 @@ export class Cast {
       | "settlementReceiptSource"
       | "emailChallengeNonce"
       | "recordPolicy"
+      | "retainApprovalPrompts"
     > &
       Partial<Pick<AgentRuntimeOptions, "store">> & { readonly segmentMaxEntries?: number } = {},
   ): Promise<{ runtime: AgentRuntime; ledger: MemoryLedger }> {

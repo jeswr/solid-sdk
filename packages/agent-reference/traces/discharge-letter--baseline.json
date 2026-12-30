@@ -84,9 +84,9 @@
     }
   ],
   "generated": {
-    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:9c2f6504b64bc0d012d3a2fcd851842e2baf2afd4eea3f5bc032bcbc2392aa2b"
+    "statement": "sha-256:c5125f4ed632cc3e6e2cc5694bdcec03498e91bf6997864553925ed5380dbbfa"
   },
   "standIns": [
     {
@@ -260,7 +260,7 @@
       "caption": "The hospital's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:47c47329acc476180f34104741801520c925a6a8e73fceb2a745d93da2460b3f"
+        "sha-256:0e602efca4b608e33ddc14822a9801a090882a65e6e23de14b6ec5f9e0df74f5"
       ]
     },
     {
@@ -450,7 +450,7 @@
       "caption": "The hospital's clinical diagnosis statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:41350f0050c3295ca169e1690a7c8e35c20f9cab447290f76dc9a1186165dda2"
+        "sha-256:12c8fef36b1125ac9d12bd910d3d077686b804a42666c7a7b7f9423c55d6586e"
       ]
     },
     {
@@ -879,7 +879,7 @@
       "caption": "The invoke message goes to The family practice’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:eeb07423daff1f45ecf11b2e8f48fdab805778a73d0dc12fec3846504bc36eb5"
+        "sha-256:a3b3215e393929373a19832797f3c2fcd5fb8e1f177e5b7777ac33ddf124e862"
       ]
     },
     {
@@ -1447,7 +1447,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:44ff80a54bdcd632231d22f459f0a907f63e9ba62c2c8f0b961ce6cb5f24d9e5"
+        "sha-256:a9f6375c6449a5e69353b0515f063ce30476d0251a213b768b33d172129a8cfd"
       ]
     },
     {
@@ -1502,7 +1502,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:8a6d3211ff32ce891e8cae6b1e2845474e6d4fbd75f93ec8c99140e8031518d3; claim clinical diagnosis.",
       "linked": [
-        "sha-256:6c480be2cfd5965c1819e9b47b73b66626169e614c2d93479d8c5a6665e1fed3"
+        "sha-256:75015c6bdbb37e7fee298563ef8ccf8082503b1292abcd59a5ebd4ab6f8cd784"
       ]
     },
     {
@@ -1610,7 +1610,7 @@
         }
       ],
       "linked": [
-        "sha-256:b3bd750734f83203f3f2d9eea779831b2116ca54447a5ced22fa62112a10c8b3"
+        "sha-256:17a3f00473209ce709d2a3bbadba401f6c8542b30a91a08c7c28ff33e9d8eed4"
       ]
     },
     {
@@ -1848,7 +1848,7 @@
       "caption": "The describe message goes to The hospital’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:d7d783f0dc38628955468a514e536573621226bd260e3e8d37435b3016f0c9b5"
+        "sha-256:843ab083ae6c482df4f38d6d91df9920576a84148c5f58ca404e4098a9ab1837"
       ]
     },
     {
@@ -2104,7 +2104,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -2112,8 +2112,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 2
     },
     {
@@ -2172,7 +2172,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:51a3ba18fbd88a85398ec082198cf1bc19a911b2bce7476af1817651560e8361"
+        "sha-256:d3cb31ea522bbc403042ba9932c3367d19747931eadaab8ddb954e32469f878b"
       ]
     },
     {
@@ -2384,7 +2384,7 @@
       "caption": "The description message goes to The family practice’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4f6028975535a6a9c1d6af7e1d2d9aca114f3656e77dd4a26f722475e9c95933"
+        "sha-256:753e07e5087ac74fcbe2d87924c3ac527a601802fae49f91e38b917652b5a1d9"
       ]
     },
     {
@@ -3369,7 +3369,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -3377,8 +3377,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 2
     },
     {
@@ -3437,7 +3437,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a2e2146e2da5a494efbe72f3323c0194bec78ffc693255e56572b56ed55b80fd"
+        "sha-256:bf7388eb96365b89e66831b789263d5e521de551fcf33e439cf659d14dd35fd4"
       ]
     },
     {
@@ -3675,7 +3675,7 @@
       "caption": "The unsupported message goes to The hospital’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:eaed7685f472ada293ede211020fd7b048dc12861415f97c538da76755507883"
+        "sha-256:5ea89b9b98d569a03e6ed83f5d3457994e507ffbb6d6447811ce458c869538d2"
       ]
     },
     {
@@ -3890,7 +3890,7 @@
         }
       ],
       "linked": [
-        "sha-256:6762c9861b8fbba950c3566fcc346b4c016d6a4a758ba4b1ab569d33595c2ae7"
+        "sha-256:a5016c49559a64d9bcbf578d2b27f5da36ac31bef1429ddeff23af8348f49462"
       ]
     },
     {
@@ -3901,7 +3901,7 @@
       "kind": "record",
       "caption": "54 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:c2bac9d7f915099154c7641d35ce0e604ab31f8cd7a8f2b6ce59d40f0af6c172"
+        "sha-256:807aedbc28386c9af50a2fc689cab1fe5737dca24bdf3f1ddf2002feb20c97c4"
       ]
     }
   ],

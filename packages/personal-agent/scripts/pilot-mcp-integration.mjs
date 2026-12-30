@@ -243,6 +243,7 @@ try {
         join(work, `${p}.card.json`),
         `--party-kid=${cards[p].partyKid}`,
         `--actor-kid=${cards[p].actorKid}`,
+        "--default-lifetime-days=365",
       ]);
 
   // ---- servers + discovery ----

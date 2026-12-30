@@ -321,6 +321,7 @@ export class ConsumerMortgageHandler implements OperationHandler {
         termsDigest,
         ...(access.length ? { access } : {}),
         evidence: matching.map((w) => w.statement.id).sort(),
+        output: { evidenceCount: matching.length, provenance: "relayed-source-statements" },
         onward: t.onward.map((o) => o.recipient).sort(),
         retentionDays: t.retentionDays,
       },
@@ -382,12 +383,26 @@ export class ConsumerMortgageHandler implements OperationHandler {
         reason: "invalid-terms",
         detail: `no evidence for ${missing.map((m) => m.claimType).join(", ")}`,
       };
-    return { type: "accept", intent: this.disclosureIntent(ctx, t, body.termsDigest) };
+    const intent = this.disclosureIntent(ctx, t, body.termsDigest);
+    return {
+      type: "accept",
+      intent,
+      delivery: intent,
+      deliveryEvidence: this.deliveryEvidence(t, ctx),
+    };
+  }
+
+  private deliveryEvidence(terms: EvidenceRequestTerms, ctx: HandlerContext): EvidenceItem[] {
+    return this.matching(terms, ctx).map((item) => ({
+      role: "credential",
+      format: item.format ?? "jws-compact",
+      value: item.jws,
+    }));
   }
 
   onAgreement(ctx: HandlerContext, agreement: Agreement): AgreementPlan {
     const t = evidenceRequestTerms.parse(agreement.terms);
-    const items = this.matching(t, ctx);
+    const intent = this.disclosureIntent(ctx, t, agreement.termsDigest);
     return {
       requiredOutcomes: ["peer"],
       messages: [
@@ -397,19 +412,10 @@ export class ConsumerMortgageHandler implements OperationHandler {
             ref: agreement.id,
             basis: { kind: "agreement", agreement: agreement.id },
             operation: PREQUAL_OP,
-            output: {
-              evidenceCount: items.length,
-              provenance: "relayed-source-statements",
-            },
+            output: intent.parameters.output!,
           },
-          intent: this.disclosureIntent(ctx, t, agreement.termsDigest),
-          evidence: items.map(
-            (w): EvidenceItem => ({
-              role: "credential",
-              format: w.format ?? "jws-compact",
-              value: w.jws,
-            }),
-          ),
+          intent,
+          evidence: this.deliveryEvidence(t, ctx),
         },
       ],
     };

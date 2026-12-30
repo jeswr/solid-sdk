@@ -13,7 +13,8 @@ const tools = [
   },
   {
     name: "propose",
-    description: "Propose one installed operation. The gate can release, hold or stop it.",
+    description:
+      "Propose one installed operation. The gate can release, hold or stop it, or keep it waiting for its agreement.",
     inputSchema: {
       ...empty,
       properties: { operation: { type: "string" }, input: { type: "object" } },

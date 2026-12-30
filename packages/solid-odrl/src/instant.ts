@@ -4,7 +4,7 @@
 // boundary such as 09:00:00.000000500Z would otherwise be read as 09:00:00.000Z and end a rule
 // early (sst-ans.344).
 
-/** Years as `Date.prototype.toISOString` writes them; seconds and the zone are optional. */
+/** Years as `Date.prototype.toISOString` writes them; seconds are optional. */
 const INSTANT =
   /^((?:\d{4}|[+-]\d{6})-\d{2}-\d{2})(?:T(\d{2}:\d{2})(?::(\d{2})(?:\.(\d+))?)?)?(Z|[+-](?:0\d|1[0-3]):[0-5]\d|[+-]14:00)?$/;
 
@@ -16,15 +16,12 @@ interface Instant {
 }
 
 /**
- * Read an instant, or `undefined` when the value is not one. A date is its midnight. A date
- * without a zone is in UTC and a dateTime without a zone is in the host's zone, as `Date.parse`
- * reads them.
+ * A date means midnight in its stated zone. Both dates and times need a zone.
  */
 function readInstant(value: unknown): Instant | undefined {
-  if (typeof value !== "string") return undefined;
-  const match = INSTANT.exec(value);
-  if (!match) return undefined;
-  const [, date = "", time, seconds = "00", fraction = "", zone = time ? "" : "Z"] = match;
+  const match = instantParts(value);
+  if (!match || match === "missing-zone") return undefined;
+  const [, date = "", time, seconds = "00", fraction = "", zone] = match;
   // `Date.parse` rolls 30 February over to March; only a real day survives the round trip.
   const midnight = Date.parse(`${date}T00:00:00Z`);
   if (Number.isNaN(midnight) || !new Date(midnight).toISOString().startsWith(date))
@@ -35,6 +32,23 @@ function readInstant(value: unknown): Instant | undefined {
     `${date}T${time ?? "00:00"}:${seconds}.${fraction.slice(0, 3).padEnd(3, "0")}${zone}`,
   );
   return Number.isNaN(milliseconds) ? undefined : { milliseconds, remainder: fraction.slice(3) };
+}
+
+function instantParts(value: unknown) {
+  if (typeof value !== "string") return undefined;
+  const match = INSTANT.exec(value);
+  if (!match) return undefined;
+  return match[5] ? match : "missing-zone";
+}
+
+/** A date or dateTime spelling that leaves its zone open. */
+export function missingZone(value: unknown): boolean {
+  return instantParts(value) === "missing-zone";
+}
+
+/** The whole millisecond containing a policy instant, or NaN for an unreadable value. */
+export function policyInstantMilliseconds(value: unknown): number {
+  return readInstant(value)?.milliseconds ?? NaN;
 }
 
 /**
