@@ -179,6 +179,7 @@ export class Cast {
       | "settlementReceiptSource"
       | "emailChallengeNonce"
       | "recordPolicy"
+      | "retainApprovalPrompts"
     > &
       Partial<Pick<AgentRuntimeOptions, "store">> & { readonly segmentMaxEntries?: number } = {},
   ): Promise<{ runtime: AgentRuntime; ledger: MemoryLedger }> {

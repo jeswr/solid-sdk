@@ -14822,14 +14822,16 @@ export class AgentRuntime {
       return { reason: "no-agreement", detail: "The agreement is not in effect." };
   }
 
-  /** Without hand-off tracking, the host sends what it is given, so a saved message has left. */
+  /**
+   * An attempt to send it decides. Without one, and without hand-off tracking, the host sends
+   * what it is given, so a saved message has left.
+   */
   private hasLeft(id: Iri): boolean {
     const entry = this.state.outbox[id];
+    const attempt = this.state.transmissions[id];
     return (
       !!entry &&
-      (!this.options.trackHandOff ||
-        !!entry.handedOff ||
-        this.state.transmissions[id]?.status === "sent")
+      (!!entry.handedOff || (attempt ? attempt.status === "sent" : !this.options.trackHandOff))
     );
   }
 
@@ -14861,8 +14863,13 @@ export class AgentRuntime {
     if (answer && this.releasedAcceptance(agreement, acceptance, answer.id)) return acceptance;
   }
 
-  private releasedAcceptance(agreement: Agreement, intent: ActionIntent, approval: string) {
-    if (!this.agreementInEffect(agreement)) return;
+  private releasedAcceptance(
+    agreement: Agreement,
+    intent: ActionIntent,
+    approval: string,
+    repeated?: Iri,
+  ) {
+    if (!this.agreementInEffect(agreement, repeated)) return;
     const acceptance = approvalPart(intent, "accept");
     if (!acceptance) return;
     const entries = this.ledger.entries();
@@ -19853,8 +19860,10 @@ export class AgentRuntime {
     );
     if (paymentBudget) releaseBinding.paymentBudget = paymentBudget;
     let prompt = this.approvalQuestions.get(digest);
+    // The question about an acceptance that the action names shows its terms and choice already.
+    const unnamed = !intent.parameters.acceptance;
     if (
-      this.commitments02(ownerId) &&
+      (unnamed || this.commitments02(ownerId)) &&
       releaseBinding.kind === "accept" &&
       releaseBinding.termsDigest
     ) {
@@ -19863,15 +19872,20 @@ export class AgentRuntime {
       if (offer && terms && typeof terms === "object" && !Array.isArray(terms)) {
         const operation = this.state.conversations[ownerId]?.operation;
         const handler = operation && this.handlers.get(operationKey(operation));
-        const words =
-          handler?.renderTerms?.(NamedValuesNode.from(terms, offer.id)) ??
-          Object.entries(terms)
+        const lines = (values: object) =>
+          Object.entries(values)
             .map(
               ([name, value]) =>
                 `${name} = ${typeof value === "string" ? value : canonicalJson(value)}`,
             )
             .join("\n");
-        const text = `Accept these terms from ${intent.recipient}? Their words (untrusted):\n${words}`;
+        const words = handler?.renderTerms?.(NamedValuesNode.from(terms, offer.id)) ?? lines(terms);
+        const { selection } = releaseBinding.fields;
+        const choice =
+          unnamed && selection && typeof selection === "object"
+            ? `\nThe choice:\n${lines(selection)}`
+            : "";
+        const text = `Accept these terms from ${intent.recipient}? Their words (untrusted):\n${words}${choice}`;
         prompt = prompt ? `${prompt} ${text}` : text;
       }
     }
@@ -23256,7 +23270,12 @@ export class AgentRuntime {
             id === ownerApproval?.id && { intent: ActionIntentNode.toNode(opts.approvalIntent) }),
           ...(release.agreement &&
             releaseBinding.kind === "accept" && {
-              acceptanceRelease: this.releasedAcceptance(release.agreement, approvedIntent!, id),
+              acceptanceRelease: this.releasedAcceptance(
+                release.agreement,
+                approvedIntent!,
+                id,
+                opts.resume?.id,
+              ),
             }),
         }),
       );

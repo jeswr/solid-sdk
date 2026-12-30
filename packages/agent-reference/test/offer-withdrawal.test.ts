@@ -103,6 +103,7 @@ async function fixture(
     configurationApproval?: boolean;
     trackHandOff?: boolean;
     onAgreement?: OperationHandler["onAgreement"];
+    requiredOutcomes?: ("self" | "peer")[];
     agreementDelivery?: OperationHandler["agreementDelivery"];
     reconcile?: import("../src/runtime/operations.js").EffectAdapter["reconcile"];
     coreVersion?: string;
@@ -335,7 +336,7 @@ async function fixture(
           ctx: HandlerContext,
           agreement: import("../src/core/types.js").Agreement,
         ) => ({
-          requiredOutcomes: [],
+          requiredOutcomes: options.requiredOutcomes ?? [],
           messages: [
             {
               kind: "deliver" as const,
@@ -6934,10 +6935,20 @@ it.each([
   f.b.close();
 });
 
-it("repeats a delivery that already went after the agreement is carried out, and sends nothing new", async () => {
+const finished = (delivery: OutboundMessage) => ({
+  ref: digestOf(delivery.message),
+  activity: "urn:test:delivery",
+  outcome: "completed",
+  final: true,
+});
+
+it.each([
+  true,
+  false,
+])("repeats a delivery that already went after the agreement is carried out, and sends nothing new (hand-off tracking: %s)", async (trackHandOff) => {
   const f = await fixture(quote, undefined, false, false, true, {
     allowRelease: true,
-    trackHandOff: true,
+    trackHandOff,
     onAgreement: () => ({ requiredOutcomes: ["peer"], messages: [] }),
     onInvoke: (ctx) => ({
       type: "deliver",
@@ -6965,15 +6976,14 @@ it("repeats a delivery that already went after the agreement is carried out, and
   const delivery = required((await f.b.receive(answered)).outbound[0]);
   const waiting = required((await f.b.receive(open)).outbound[0]);
   expect([delivery.kind, waiting.kind]).toEqual(["deliver", "deliver"]);
-  await f.b.markHandedOff([delivery.id]);
-  const done = await f.b.receive(
-    await from("urn:test:done", "receipt", {
-      ref: digestOf(delivery.message),
-      activity: "urn:test:delivery",
-      outcome: "completed",
-      final: true,
-    }),
-  );
+  if (trackHandOff) await f.b.markHandedOff([delivery.id]);
+  else {
+    // Without tracking, only an attempt shows that the second delivery did not leave.
+    const send = vi.fn(async () => ({ outcome: "rejected" as const, detail: "No" }));
+    await f.b.transmit(transmitRequest(waiting), { send });
+    expect(send).toHaveBeenCalledOnce();
+  }
+  const done = await f.b.receive(await from("urn:test:done", "receipt", finished(delivery)));
   expect(done.disposition).toBe("accepted");
   expect(f.b.conversation(f.conversation)?.phase).toBe("completed");
   const repeated = await f.b.receive(answered);
@@ -6981,10 +6991,34 @@ it("repeats a delivery that already went after the agreement is carried out, and
   expect(repeated.outbound.map(({ wire }) => wire)).toEqual([delivery.wire]);
   // The second delivery never left, so the finished agreement no longer lets it go.
   expect((await f.b.receive(open)).outbound).toEqual([]);
-  expect(f.b.undeliveredOutbound().map(({ id }) => id)).not.toContain(waiting.id);
+  if (trackHandOff) expect(f.b.undeliveredOutbound().map(({ id }) => id)).not.toContain(waiting.id);
   // Once the agreement has ended, not even the repeat goes.
   await f.b.recordAgreementEnded(agreement, "Ended");
   expect((await f.b.receive(answered)).outbound).toEqual([]);
+  f.a.close();
+  f.b.close();
+});
+
+it("repeats a delivery that was approved together with its acceptance", async () => {
+  const f = await fixture(quote, undefined, false, false, false, {
+    delivery: "both",
+    trackHandOff: true,
+    requiredOutcomes: ["peer"],
+  });
+  const { outbound } = await f.b.submitApproval(await f.approval());
+  expect(outbound.map(({ kind }) => kind)).toEqual(["accept", "deliver"]);
+  await f.b.markHandedOff(outbound.map(({ id }) => id));
+  const receipt = await craftSigned(f.cast.get(offeror.name), {
+    ...f.offer.message,
+    id: "urn:test:done",
+    kind: "receipt",
+    body: finished(required(outbound[1])),
+  } as never);
+  expect((await f.b.receive(receipt)).disposition).toBe("accepted");
+  expect(f.b.conversation(f.conversation)?.phase).toBe("completed");
+  const repeated = await f.b.receive(f.offer.wire);
+  expect(repeated.disposition).toBe("duplicate");
+  expect(repeated.outbound.map(({ wire }) => wire)).toEqual(outbound.map(({ wire }) => wire));
   f.a.close();
   f.b.close();
 });
