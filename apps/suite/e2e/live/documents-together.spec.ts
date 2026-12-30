@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // Two accounts in one document, spreadsheet, presentation or form at the same time, on the live
 // server: what one saves reaches the other's open page, nobody's words are lost when the connection
@@ -13,6 +14,7 @@ import {
   setConnected,
   settled,
   sheetCsv,
+  sheetMenu,
   signedIn,
 } from "./people";
 
@@ -225,6 +227,24 @@ test.describe("in one spreadsheet", () => {
   const editable = (page: Page) =>
     expect(grid(page)).toHaveAttribute("data-editable", "true", { timeout: 45_000 });
   const cells = async (page: Page) => (await sheetCsv(page)).split("\r\n");
+  const tab = (page: Page, name: string) => grid(page).getByRole("tab", { name, exact: true });
+  const review = async (page: Page, name: string) => {
+    const directory = process.env.SHEETS_REVIEW_DIR;
+    if (!directory) return;
+    const width = page.viewportSize()?.width;
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await page.waitForFunction(
+        (scheme) => document.documentElement.classList.contains(scheme),
+        colorScheme,
+      );
+      await page.screenshot({
+        path: `${directory}/${width}-${colorScheme}-${name}.png`,
+        animations: "disabled",
+      });
+    }
+    await page.emulateMedia({ colorScheme: "light" });
+  };
   /** Cells are drawn on a canvas, so a row is a distance from the top. */
   const type = async (page: Page, row: number, words: string) => {
     await page
@@ -273,6 +293,84 @@ test.describe("in one spreadsheet", () => {
       await expect(grid(theirs)).toHaveAttribute("data-editable", "false");
       await type(page, 7, "For readers");
       await expect.poll(() => cells(theirs), SOON).toContain("For readers");
+      expect(await cells(page)).not.toContain("Too late");
+      expect(await cells(theirs)).not.toContain("Too late");
+      await review(theirs, "reading");
+    });
+    await test.step("the reader follows a new sheet by its identity through a rename", async () => {
+      await type(page, 3, "Cord");
+      await type(page, 8, "Delivered");
+      await expect.poll(async () => (await cells(theirs))[7], SOON).toBe("Delivered");
+      await page.locator('[data-u-comp="sheet-bar-append-button"]').first().click();
+      await expect(tab(theirs, "Sheet2")).toBeVisible(SOON);
+      await tab(theirs, "Sheet2").click();
+      await type(page, 1, "12");
+      await type(page, 2, "18");
+      await expect.poll(() => cells(theirs), SOON).toEqual(["12", "18"]);
+      await tab(page, "Sheet2").dblclick();
+      await page.keyboard.press("ControlOrMeta+a");
+      await page.keyboard.type("Harvest");
+      await page.keyboard.press("Enter");
+      await expect(tab(theirs, "Harvest")).toBeVisible(SOON);
+      await expect(tab(theirs, "Sheet2")).toHaveCount(0);
+      expect(await cells(theirs)).toEqual(["12", "18"]);
+    });
+    await test.step("the reader sees the chart and its new title while the sheet stays open", async () => {
+      await page.locator('canvas[id^="univer-sheet-main-canvas"]').click({
+        position: { x: 80, y: 32 },
+      });
+      await sheetMenu(page, "Insert");
+      await page.getByRole("menuitem", { name: "Chart", exact: true }).click();
+      const panel = page.getByRole("region", { name: "Charts", exact: true });
+      const title = panel.getByLabel("Chart title", { exact: true });
+      await title.fill("Weekly totals");
+      await panel.getByRole("button", { name: "Insert", exact: true }).click();
+      const first = theirs.getByRole("img", { name: /^Weekly totals/ });
+      await expect(first).toBeVisible(SOON);
+      await panel.getByRole("button", { name: "Edit chart", exact: true }).click();
+      await title.fill("Latest harvest");
+      await panel.getByLabel("Chart type").selectOption("line");
+      await panel.getByRole("button", { name: "Apply", exact: true }).click();
+      await expect(theirs.getByRole("img", { name: /^Latest harvest/ })).toBeVisible(SOON);
+      await expect(first).toHaveCount(0);
+      await expect(grid(theirs)).toHaveAttribute("data-editable", "false");
+      await review(theirs, "chart");
+      await panel.getByRole("button", { name: "Close charts" }).click();
+    });
+    await test.step("deleting the active sheet takes the reader to a remaining sheet", async () => {
+      await tab(page, "Harvest").click({ button: "right" });
+      await page.getByText("Delete", { exact: true }).click();
+      await page.getByRole("button", { name: "OK", exact: true }).click();
+      await expect(tab(theirs, "Harvest")).toHaveCount(0, SOON);
+      await expect(theirs.getByRole("img", { name: /^Latest harvest/ })).toHaveCount(0);
+      await expect.poll(async () => (await cells(theirs))[2], SOON).toBe("Cord");
+      await theirs.keyboard.press("ControlOrMeta+z");
+      await theirs.keyboard.press("ControlOrMeta+Shift+z");
+      await expect(tab(theirs, "Harvest")).toHaveCount(0);
+      expect(await cells(theirs)).toEqual(await cells(page));
+    });
+    await test.step("restored access keeps the refused words private and allows a fresh edit", async () => {
+      const dialog = await openShare(page);
+      await bobsRow(dialog).getByRole("combobox").click();
+      await page.getByRole("option", { name: "Editor", exact: true }).click();
+      await expect(bobsRow(dialog).getByRole("combobox")).toContainText("Editor");
+      await dialog.getByRole("button", { name: "Done", exact: true }).click();
+      await theirs.getByRole("button", { name: "Check access" }).click();
+      await expect(theirs.getByRole("button", { name: "Keep a copy and edit here" })).toBeVisible();
+      await expect(grid(theirs)).toHaveAttribute("data-editable", "false");
+      await review(theirs, "editing-again");
+      const original = theirs.url();
+      await theirs.getByRole("button", { name: "Keep my changes as a copy" }).click();
+      await expect(theirs).not.toHaveURL(original);
+      await editable(theirs);
+      await expect(tab(theirs, "On this device")).toBeVisible();
+      expect(await cells(theirs)).toEqual(["Sheet,Cell,On this device", "Sheet1,A8,Too late"]);
+      await review(theirs, "copy");
+      await theirs.goto(original);
+      await editable(theirs);
+      expect(await cells(theirs)).toEqual(await cells(page));
+      await type(theirs, 1, "Fresh compost");
+      await expect.poll(async () => (await cells(page))[0], SOON).toBe("Fresh compost");
       expect(await cells(page)).not.toContain("Too late");
     });
   });
