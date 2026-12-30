@@ -384,12 +384,24 @@ export class ConsumerMortgageHandler implements OperationHandler {
         detail: `no evidence for ${missing.map((m) => m.claimType).join(", ")}`,
       };
     const intent = this.disclosureIntent(ctx, t, body.termsDigest);
-    return { type: "accept", intent, delivery: intent };
+    return {
+      type: "accept",
+      intent,
+      delivery: intent,
+      deliveryEvidence: this.deliveryEvidence(t, ctx),
+    };
+  }
+
+  private deliveryEvidence(terms: EvidenceRequestTerms, ctx: HandlerContext): EvidenceItem[] {
+    return this.matching(terms, ctx).map((item) => ({
+      role: "credential",
+      format: item.format ?? "jws-compact",
+      value: item.jws,
+    }));
   }
 
   onAgreement(ctx: HandlerContext, agreement: Agreement): AgreementPlan {
     const t = evidenceRequestTerms.parse(agreement.terms);
-    const items = this.matching(t, ctx);
     const intent = this.disclosureIntent(ctx, t, agreement.termsDigest);
     return {
       requiredOutcomes: ["peer"],
@@ -403,13 +415,7 @@ export class ConsumerMortgageHandler implements OperationHandler {
             output: intent.parameters.output!,
           },
           intent,
-          evidence: items.map(
-            (w): EvidenceItem => ({
-              role: "credential",
-              format: w.format ?? "jws-compact",
-              value: w.jws,
-            }),
-          ),
+          evidence: this.deliveryEvidence(t, ctx),
         },
       ],
     };
