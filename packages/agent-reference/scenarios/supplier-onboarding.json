@@ -276,6 +276,60 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:onboard-supplier"
+        },
+        {
+          "id": "urn:rule:share:company",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:supplier-onboarding:company",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:supplier-onboarding"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:buyer"
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:account",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:supplier-onboarding:account",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:supplier-onboarding"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:buyer"
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:certificate",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:supplier-onboarding:certificate",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:supplier-onboarding"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:buyer"
+            }
+          ]
         }
       ],
       "withApproval": []

@@ -266,6 +266,24 @@
           "type": "permission",
           "action": "read",
           "target": "urn:op:clinical-record"
+        },
+        {
+          "id": "urn:rule:share:letter",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:discharge-letter:letter",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:discharge-letter"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:practice"
+            }
+          ]
         }
       ],
       "withApproval": []

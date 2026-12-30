@@ -163,6 +163,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:recall-notice"
+        },
+        {
+          "id": "urn:rule:share:recall",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:recall-notice:recall",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:recall-notice"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:recall-notice:receiver"
+            }
+          ]
         }
       ],
       "withApproval": []

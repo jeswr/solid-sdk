@@ -189,6 +189,24 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:income-decision"
+        },
+        {
+          "id": "urn:rule:share:false-income",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:false-but-signed:false-income",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:false-but-signed"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:lender"
+            }
+          ]
         }
       ],
       "withApproval": [],

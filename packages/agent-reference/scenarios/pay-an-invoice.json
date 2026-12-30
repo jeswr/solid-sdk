@@ -263,6 +263,24 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:payment-request"
+        },
+        {
+          "id": "urn:rule:share:payment-receipt",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:pay-an-invoice:payment-receipt",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:pay-an-invoice"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:supplier"
+            }
+          ]
         }
       ],
       "withApproval": [
@@ -296,6 +314,24 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:payment-provider"
+        },
+        {
+          "id": "urn:rule:share:payment-receipt",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:pay-an-invoice:payment-receipt",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:pay-an-invoice"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:business"
+            }
+          ]
         }
       ],
       "withApproval": [],
@@ -316,6 +352,24 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:payment-request"
+        },
+        {
+          "id": "urn:rule:share:invoice-statement",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:pay-an-invoice:invoice-statement",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:pay-an-invoice"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:business"
+            }
+          ]
         }
       ],
       "withApproval": []

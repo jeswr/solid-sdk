@@ -494,6 +494,42 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:duty-notification"
+        },
+        {
+          "id": "urn:rule:share:role",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:emergency-access:role",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:emergency-access"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:patient"
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:emergency",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:emergency-access:emergency",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:emergency-access"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:patient"
+            }
+          ]
         }
       ],
       "withApproval": [],

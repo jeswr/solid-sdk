@@ -326,6 +326,42 @@
             ],
             "distinctFromRequester": false
           }
+        },
+        {
+          "id": "urn:rule:share:accounts",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:small-business-loan:accounts",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:small-business-loan"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:small-business-loan:receiver"
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:tax-filing",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:small-business-loan:tax-filing",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:small-business-loan"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:small-business-loan:receiver"
+            }
+          ]
         }
       ],
       "withApproval": []

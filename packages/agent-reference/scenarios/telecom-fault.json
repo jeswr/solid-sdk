@@ -149,6 +149,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:telecom-fault"
+        },
+        {
+          "id": "urn:rule:share:observation",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:telecom-fault:observation",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:telecom-fault"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:telecom-fault:receiver"
+            }
+          ]
         }
       ],
       "withApproval": [

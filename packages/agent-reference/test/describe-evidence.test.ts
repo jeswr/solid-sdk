@@ -721,39 +721,53 @@ it.each([
 });
 
 /**
- * NOT CONFORMING. This states what the engine does today, not what it should do.
- *
- * CORE-E-13 and CORE-OUT-2a say that an action that discloses data to another party must be
- * permitted by name. Here no rule in Alice's mandate names passing the record on. The record is
- * kept out of the `describe`, and no check asks the mandate about it in any other message, so it
- * goes with the action and with a reply. Only the purpose and the record's own terms are checked.
+ * CORE-E-13 and CORE-OUT-2a: an action that discloses data to another party must be permitted by
+ * name. No rule in Alice's mandate names passing the record on, so nothing carries it, and nobody
+ * is asked: what the mandate does not allow is stopped (CORE-OUT-2).
  */
-it("fails CORE-E-13 and CORE-OUT-2a: a record that no rule names still goes, except in a describe", async () => {
-  const f = await fixture({ autonomous: [useOperation] });
+it.each([
+  ["with an action that a rule allows", { autonomous: [useOperation] }],
+  ["with an action that passes on other data", { autonomous: [useOperation, passOnCard] }],
+])("keeps a record that no rule names, %s", async (_, rules) => {
+  const f = await fixture(rules);
   await f.start(recordOnly(f));
-  expect(f.carrying(record)).toEqual(["alice invoke"]);
+  expect(f.carrying(record)).toEqual([]);
+  expect(f.left.map(({ kind }) => kind)).not.toContain("invoke");
   expect(f.questions()).toEqual([]);
-  const run = f.trace
-    .events()
-    .filter(({ agent, part }) => agent === "alice" && part === "outbound-gate");
-  const last = run.at(-1)?.gateRun;
-  expect(
-    run
-      .filter(({ gateRun, kind }) => gateRun === last && kind === "check")
-      .map((e) => [e.check, e.verdict, e.reason]),
-  ).toEqual([
-    // About `use` of the operation. Nothing asks about passing the record on.
-    ["mandate", "pass", "within-mandate"],
-    ["recipient", "pass", "recipient-established"],
-    ["limits-approval", "pass", "within-limits"],
-    ["disclosure", "pass", "minimal-disclosure"],
-    ["data-terms", "pass", "terms-allow"],
-    ["disclosure", "not-applicable", "no-personal-data"],
-    ["evidence", "pass", "evidence-complete"],
-  ]);
+  expect(gateRows(f, "not-authorised")).toContainEqual(
+    expect.objectContaining({ check: "mandate", verdict: "fail" }),
+  );
+  expect(f.problems()).toEqual([]);
+});
 
-  const reply = await answering({ autonomous: [useOperation] });
-  expect(reply.carrying(record)).toEqual(["alice deliver"]);
+it("keeps a record that no rule names out of a reply", async () => {
+  const f = await answering({ autonomous: [useOperation] });
+  expect(f.carrying(record)).toEqual([]);
+  expect(f.questions()).toEqual([]);
+  expect(f.problems()).toEqual([]);
+});
+
+it.each([
+  ["names it as what it passes on", { evidence: [record] }, ["alice invoke"]],
+  ["does not name it", {}, []],
+  ["names another statement", { evidence: [card] }, []],
+])("lets a rule about an operation cover the record when the action %s", async (_, parameters, carried) => {
+  const f = await fixture(
+    { autonomous: [passOnInOperation] },
+    { action: "distribute", parameters },
+  );
+  await f.start(recordOnly(f), { discover: false });
+  expect(f.carrying(record)).toEqual(carried);
+  expect(f.questions()).toEqual([]);
+});
+
+it("does not let a rule about one statement cover another that the action names", async () => {
+  const f = await fixture(
+    { autonomous: [passOnCard] },
+    { action: "distribute", target: card, parameters: { evidence: [record] } },
+  );
+  await f.start(recordOnly(f), { discover: false });
+  expect(f.carrying(record)).toEqual([]);
 });
 
 /** The rows of Alice's record about her outbound gate with this reason. */

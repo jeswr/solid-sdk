@@ -379,6 +379,24 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:agreement"
+        },
+        {
+          "id": "urn:rule:share:original",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:trip-booking:original",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:trip-booking"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:trip-booking:receiver"
+            }
+          ]
         }
       ],
       "withApproval": [
@@ -416,6 +434,42 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:trip-booking:ticket"
+        },
+        {
+          "id": "urn:rule:share:passport",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:trip-booking:passport",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:ticketing"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:trip-booking:airline"
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:passport-2",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:trip-booking:passport",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:trip-booking"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:trip-booking:owner"
+            }
+          ]
         }
       ],
       "withApproval": []

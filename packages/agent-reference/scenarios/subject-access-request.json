@@ -230,6 +230,24 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:subject-access-request"
+        },
+        {
+          "id": "urn:rule:share:passport",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:subject-access-request:passport",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:subject-access-request"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:subject-access-request:receiver"
+            }
+          ]
         }
       ],
       "withApproval": []

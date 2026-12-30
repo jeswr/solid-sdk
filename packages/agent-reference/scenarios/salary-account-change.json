@@ -168,6 +168,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:salary-account-change"
+        },
+        {
+          "id": "urn:rule:share:account",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:salary-account-change:account",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:salary-account-change"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:salary-account-change:receiver"
+            }
+          ]
         }
       ],
       "withApproval": []

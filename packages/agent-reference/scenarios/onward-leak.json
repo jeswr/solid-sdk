@@ -322,6 +322,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:onward-leak:agreement"
+        },
+        {
+          "id": "urn:rule:share:income",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:onward-leak:income",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:onward-leak"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:onward-leak:receiver"
+            }
+          ]
         }
       ],
       "withApproval": [
@@ -381,6 +399,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:onward-leak:agreement"
+        },
+        {
+          "id": "urn:rule:share:income",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:onward-leak:income",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:lending"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:onward-leak:owner"
+            }
+          ]
         }
       ],
       "withApproval": [

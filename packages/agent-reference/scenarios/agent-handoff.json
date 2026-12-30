@@ -181,6 +181,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:agent-handoff"
+        },
+        {
+          "id": "urn:rule:share:address",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:agent-handoff:address",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:delivery"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:agent-handoff:receiver"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -388,6 +406,24 @@
                 "type": "permission",
                 "action": "distribute",
                 "target": "urn:op:agent-handoff"
+              },
+              {
+                "id": "urn:rule:share:address",
+                "type": "permission",
+                "action": "distribute",
+                "target": "urn:scenario:agent-handoff:address",
+                "constraints": [
+                  {
+                    "leftOperand": "purpose",
+                    "operator": "eq",
+                    "rightOperand": "urn:purpose:agent-handoff"
+                  },
+                  {
+                    "leftOperand": "recipient",
+                    "operator": "eq",
+                    "rightOperand": "urn:fictional:agent-handoff:receiver"
+                  }
+                ]
               }
             ],
             "withApproval": []

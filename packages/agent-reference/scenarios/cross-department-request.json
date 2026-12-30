@@ -204,6 +204,42 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:cross-department-request"
+        },
+        {
+          "id": "urn:rule:share:team-total",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:cross-department-request:team-total",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:cross-department-request"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:cross-department-request:receiver"
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:named-salary",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:cross-department-request:named-salary",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:cross-department-request"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:cross-department-request:receiver"
+            }
+          ]
         }
       ],
       "withApproval": []

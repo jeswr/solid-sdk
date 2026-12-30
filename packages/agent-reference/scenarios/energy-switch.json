@@ -313,6 +313,24 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:agreement"
+        },
+        {
+          "id": "urn:rule:share:readings",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:energy-switch:readings",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:energy-switch"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:energy-switch:receiver"
+            }
+          ]
         }
       ],
       "withApproval": []

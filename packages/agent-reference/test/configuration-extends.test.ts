@@ -195,6 +195,40 @@ it("confines Solid reference additions to the receipt field and the withdrawal p
   );
 });
 
+it("lets a configuration permit passing on only the statements that it adds", () => {
+  const { profile, scenario } = loadCase(root, "mortgage-main");
+  const id = "accountability-regulator-claim";
+  const entry = scenario.configurations.find((candidate) => candidate.id === id)!;
+  // The dispute route is held, and the fee statement is issued, only under this configuration.
+  expect(patchDifferences(scenario, entry, profile)).toEqual([]);
+
+  const share = (change: object, field: "autonomous" | "prohibitions" = "autonomous") => {
+    const mandates = matrixWorld(scenario, entry).mandates;
+    mandates
+      .find(({ agent }) => agent === "sam-agent")!
+      [field].push({
+        id: "urn:rule:test",
+        type: "permission",
+        action: "distribute",
+        target: "urn:scenario:mortgage-main:fee-statement",
+        ...change,
+      } as never);
+    const changed = withEntry(scenario, id, { world: { ...entry.world, mandates } });
+    return patchDifferences(changed.scenario, changed.entry, profile);
+  };
+  const outside = "mandate:sam-agent#autonomous adds a rule outside a new operation";
+  expect(share({})).toEqual([]);
+  for (const change of [
+    { target: "urn:awp:evidence:harbourbank-deposit-2026-10" },
+    { target: "urn:scenario:mortgage-main:valuation-registration" },
+    { target: "urn:scenario:mortgage-main:nothing" },
+    { action: "use" },
+    { type: "prohibition" },
+  ])
+    expect(share(change), JSON.stringify(change)).toContain(outside);
+  expect(share({}, "prohibitions")).toContain(outside.replace("autonomous", "prohibitions"));
+});
+
 it("lets a configuration caption the steps it adds and keep every baseline caption", () => {
   const { profile, scenario } = loadCase(root, "mortgage-trust-root");
   const id = "trust-federation";

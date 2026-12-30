@@ -157,6 +157,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:cancel-subscription"
+        },
+        {
+          "id": "urn:rule:share:subscription",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:cancel-subscription:subscription",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:cancel-subscription"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:cancel-subscription:receiver"
+            }
+          ]
         }
       ],
       "withApproval": []

@@ -335,6 +335,24 @@
               "rightOperand": "urn:fictional:supplier"
             }
           ]
+        },
+        {
+          "id": "urn:rule:share:payment-receipt",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:expenses:payment-receipt",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:expenses"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:supplier"
+            }
+          ]
         }
       ],
       "withApproval": [
@@ -388,6 +406,24 @@
               "rightOperand": "urn:fictional:bank"
             }
           ]
+        },
+        {
+          "id": "urn:rule:share:payment-receipt",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:expenses:payment-receipt",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:expenses"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:business"
+            }
+          ]
         }
       ],
       "withApproval": [],
@@ -407,6 +443,24 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:payment-request",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:expenses"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:business"
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:invoice",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:expenses:invoice",
           "constraints": [
             {
               "leftOperand": "purpose",

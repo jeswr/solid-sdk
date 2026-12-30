@@ -154,6 +154,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:production-change"
+        },
+        {
+          "id": "urn:rule:share:original",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:production-change:original",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:production-change"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:production-change:receiver"
+            }
+          ]
         }
       ],
       "withApproval": [

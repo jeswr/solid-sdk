@@ -983,6 +983,42 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:payment-request"
+        },
+        {
+          "id": "urn:rule:share:identity-approval",
+          "type": "permission",
+          "action": "distribute",
+          "target": "https://w3id.org/jeswr/awp#op/balance-statement",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "https://w3id.org/jeswr/awp#purpose/mortgage-application"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "https://harbourbank.example/#org"
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:payment-receipt",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:mortgage-main:payment-receipt",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:valuation"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:bracken-lantern-valuations"
+            }
+          ]
         }
       ],
       "withApproval": [
@@ -1068,6 +1104,24 @@
               "rightOperand": "urn:purpose:valuation"
             }
           ]
+        },
+        {
+          "id": "urn:rule:share:deposit-valuer",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:awp:evidence:harbourbank-deposit-2026-10",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:valuation"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:bracken-lantern-valuations"
+            }
+          ]
         }
       ],
       "prohibitions": [],
@@ -1130,6 +1184,24 @@
               ]
             }
           ]
+        },
+        {
+          "id": "urn:rule:share:decision",
+          "type": "permission",
+          "action": "distribute",
+          "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "https://sam.example/#me"
+            }
+          ]
         }
       ],
       "withApproval": [],
@@ -1150,6 +1222,24 @@
               "rightOperand": [
                 "https://w3id.org/jeswr/awp#purpose/mortgage-application"
               ]
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:harbourbank-deposit-2026-10",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:awp:evidence:harbourbank-deposit-2026-10",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "https://w3id.org/jeswr/awp#purpose/mortgage-application"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "https://sam.example/#me"
             }
           ]
         }
@@ -1190,6 +1280,24 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:payment-request"
+        },
+        {
+          "id": "urn:rule:share:invoice-statement",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:mortgage-main:invoice-statement",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:valuation"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "https://sam.example/#me"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -1202,6 +1310,24 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:payment-provider"
+        },
+        {
+          "id": "urn:rule:share:payment-receipt",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:mortgage-main:payment-receipt",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:valuation"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "https://sam.example/#me"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -1214,6 +1340,24 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:valuer-lookup"
+        },
+        {
+          "id": "urn:rule:share:valuation-registration",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:mortgage-main:valuation-registration",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:valuation"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "https://sam.example/#me"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -24030,6 +24174,42 @@
                 "type": "permission",
                 "action": "use",
                 "target": "urn:op:pod-access-withdraw"
+              },
+              {
+                "id": "urn:rule:share:identity-approval",
+                "type": "permission",
+                "action": "distribute",
+                "target": "https://w3id.org/jeswr/awp#op/balance-statement",
+                "constraints": [
+                  {
+                    "leftOperand": "purpose",
+                    "operator": "eq",
+                    "rightOperand": "https://w3id.org/jeswr/awp#purpose/mortgage-application"
+                  },
+                  {
+                    "leftOperand": "recipient",
+                    "operator": "eq",
+                    "rightOperand": "https://harbourbank.example/#org"
+                  }
+                ]
+              },
+              {
+                "id": "urn:rule:share:payment-receipt",
+                "type": "permission",
+                "action": "distribute",
+                "target": "urn:scenario:mortgage-main:payment-receipt",
+                "constraints": [
+                  {
+                    "leftOperand": "purpose",
+                    "operator": "eq",
+                    "rightOperand": "urn:purpose:valuation"
+                  },
+                  {
+                    "leftOperand": "recipient",
+                    "operator": "eq",
+                    "rightOperand": "urn:fictional:bracken-lantern-valuations"
+                  }
+                ]
               }
             ],
             "withApproval": [
@@ -24115,6 +24295,24 @@
                     "rightOperand": "urn:purpose:valuation"
                   }
                 ]
+              },
+              {
+                "id": "urn:rule:share:deposit-valuer",
+                "type": "permission",
+                "action": "distribute",
+                "target": "urn:awp:evidence:harbourbank-deposit-2026-10",
+                "constraints": [
+                  {
+                    "leftOperand": "purpose",
+                    "operator": "eq",
+                    "rightOperand": "urn:purpose:valuation"
+                  },
+                  {
+                    "leftOperand": "recipient",
+                    "operator": "eq",
+                    "rightOperand": "urn:fictional:bracken-lantern-valuations"
+                  }
+                ]
               }
             ],
             "prohibitions": [],
@@ -24177,6 +24375,24 @@
                     ]
                   }
                 ]
+              },
+              {
+                "id": "urn:rule:share:decision",
+                "type": "permission",
+                "action": "distribute",
+                "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+                "constraints": [
+                  {
+                    "leftOperand": "purpose",
+                    "operator": "eq",
+                    "rightOperand": "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+                  },
+                  {
+                    "leftOperand": "recipient",
+                    "operator": "eq",
+                    "rightOperand": "https://sam.example/#me"
+                  }
+                ]
               }
             ],
             "withApproval": [],
@@ -24197,6 +24413,24 @@
                     "rightOperand": [
                       "https://w3id.org/jeswr/awp#purpose/mortgage-application"
                     ]
+                  }
+                ]
+              },
+              {
+                "id": "urn:rule:share:harbourbank-deposit-2026-10",
+                "type": "permission",
+                "action": "distribute",
+                "target": "urn:awp:evidence:harbourbank-deposit-2026-10",
+                "constraints": [
+                  {
+                    "leftOperand": "purpose",
+                    "operator": "eq",
+                    "rightOperand": "https://w3id.org/jeswr/awp#purpose/mortgage-application"
+                  },
+                  {
+                    "leftOperand": "recipient",
+                    "operator": "eq",
+                    "rightOperand": "https://sam.example/#me"
                   }
                 ]
               }
@@ -24237,6 +24471,24 @@
                 "type": "permission",
                 "action": "use",
                 "target": "urn:op:payment-request"
+              },
+              {
+                "id": "urn:rule:share:invoice-statement",
+                "type": "permission",
+                "action": "distribute",
+                "target": "urn:scenario:mortgage-main:invoice-statement",
+                "constraints": [
+                  {
+                    "leftOperand": "purpose",
+                    "operator": "eq",
+                    "rightOperand": "urn:purpose:valuation"
+                  },
+                  {
+                    "leftOperand": "recipient",
+                    "operator": "eq",
+                    "rightOperand": "https://sam.example/#me"
+                  }
+                ]
               }
             ],
             "withApproval": []
@@ -24249,6 +24501,24 @@
                 "type": "permission",
                 "action": "use",
                 "target": "urn:op:payment-provider"
+              },
+              {
+                "id": "urn:rule:share:payment-receipt",
+                "type": "permission",
+                "action": "distribute",
+                "target": "urn:scenario:mortgage-main:payment-receipt",
+                "constraints": [
+                  {
+                    "leftOperand": "purpose",
+                    "operator": "eq",
+                    "rightOperand": "urn:purpose:valuation"
+                  },
+                  {
+                    "leftOperand": "recipient",
+                    "operator": "eq",
+                    "rightOperand": "https://sam.example/#me"
+                  }
+                ]
               }
             ],
             "withApproval": []
@@ -24261,6 +24531,24 @@
                 "type": "permission",
                 "action": "use",
                 "target": "urn:op:valuer-lookup"
+              },
+              {
+                "id": "urn:rule:share:valuation-registration",
+                "type": "permission",
+                "action": "distribute",
+                "target": "urn:scenario:mortgage-main:valuation-registration",
+                "constraints": [
+                  {
+                    "leftOperand": "purpose",
+                    "operator": "eq",
+                    "rightOperand": "urn:purpose:valuation"
+                  },
+                  {
+                    "leftOperand": "recipient",
+                    "operator": "eq",
+                    "rightOperand": "https://sam.example/#me"
+                  }
+                ]
               }
             ],
             "withApproval": []
@@ -31613,7 +31901,34 @@
         "mandates": {
           "lender-register-agent": {
             "agent": "lender-register-agent",
-            "autonomous": [],
+            "autonomous": [
+              {
+                "id": "urn:rule:share:north-registration",
+                "type": "permission",
+                "action": "distribute",
+                "target": "urn:scenario:mortgage-main:north-registration",
+                "constraints": [
+                  {
+                    "leftOperand": "purpose",
+                    "operator": "eq",
+                    "rightOperand": "https://w3id.org/jeswr/awp#purpose/product-search"
+                  }
+                ]
+              },
+              {
+                "id": "urn:rule:share:harbour-registration",
+                "type": "permission",
+                "action": "distribute",
+                "target": "urn:scenario:mortgage-main:harbour-registration",
+                "constraints": [
+                  {
+                    "leftOperand": "purpose",
+                    "operator": "eq",
+                    "rightOperand": "https://w3id.org/jeswr/awp#purpose/product-search"
+                  }
+                ]
+              }
+            ],
             "withApproval": []
           },
           "sam-agent": {
@@ -35413,6 +35728,24 @@
                 "type": "permission",
                 "action": "use",
                 "target": "urn:op:fee-notice"
+              },
+              "urn:rule:share:fee-statement": {
+                "id": "urn:rule:share:fee-statement",
+                "type": "permission",
+                "action": "distribute",
+                "target": "urn:scenario:mortgage-main:fee-statement",
+                "constraints": [
+                  {
+                    "leftOperand": "purpose",
+                    "operator": "eq",
+                    "rightOperand": "urn:purpose:redress"
+                  },
+                  {
+                    "leftOperand": "recipient",
+                    "operator": "eq",
+                    "rightOperand": "https://sam.example/#me"
+                  }
+                ]
               }
             },
             "withApproval": {
@@ -35420,6 +35753,23 @@
                 "type": "permission",
                 "action": "distribute",
                 "target": "urn:op:forum-answer"
+              }
+            }
+          },
+          "lender-register-agent": {
+            "autonomous": {
+              "urn:rule:share:north-dispute-route": {
+                "id": "urn:rule:share:north-dispute-route",
+                "type": "permission",
+                "action": "distribute",
+                "target": "urn:scenario:mortgage-main:north-dispute-route",
+                "constraints": [
+                  {
+                    "leftOperand": "purpose",
+                    "operator": "eq",
+                    "rightOperand": "urn:purpose:redress"
+                  }
+                ]
               }
             }
           }
@@ -39798,6 +40148,44 @@
                 "type": "permission",
                 "action": "use",
                 "target": "urn:op:fault-claim"
+              }
+            },
+            "autonomous": {
+              "urn:rule:share:fault-claim": {
+                "id": "urn:rule:share:fault-claim",
+                "type": "permission",
+                "action": "distribute",
+                "target": "urn:scenario:mortgage-main:fault-claim",
+                "constraints": [
+                  {
+                    "leftOperand": "purpose",
+                    "operator": "eq",
+                    "rightOperand": "urn:purpose:redress"
+                  },
+                  {
+                    "leftOperand": "recipient",
+                    "operator": "eq",
+                    "rightOperand": "urn:fictional:latchmere-gate-operations"
+                  }
+                ]
+              },
+              "urn:rule:share:sam-agent-components": {
+                "id": "urn:rule:share:sam-agent-components",
+                "type": "permission",
+                "action": "distribute",
+                "target": "urn:scenario:mortgage-main:sam-agent-components",
+                "constraints": [
+                  {
+                    "leftOperand": "purpose",
+                    "operator": "eq",
+                    "rightOperand": "urn:purpose:redress"
+                  },
+                  {
+                    "leftOperand": "recipient",
+                    "operator": "eq",
+                    "rightOperand": "urn:fictional:latchmere-gate-operations"
+                  }
+                ]
               }
             }
           },

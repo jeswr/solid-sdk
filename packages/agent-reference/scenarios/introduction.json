@@ -295,6 +295,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:introduction:proof-answer"
+        },
+        {
+          "id": "urn:rule:share:self-profile",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:introduction:self-profile",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:introduction"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:introduction:receiver"
+            }
+          ]
         }
       ],
       "withApproval": []

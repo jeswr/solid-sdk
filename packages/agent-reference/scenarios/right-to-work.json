@@ -352,6 +352,60 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:right-to-work:proof-answer"
+        },
+        {
+          "id": "urn:rule:share:entitlement",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:right-to-work:entitlement",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:right-to-work"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:employer"
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:degree",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:right-to-work:degree",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:right-to-work"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:employer"
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:passport",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:right-to-work:passport",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:right-to-work"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:employer"
+            }
+          ]
         }
       ],
       "withApproval": []

@@ -129,6 +129,25 @@ export function identityNameDifferences(
   return problems;
 }
 
+/** The ids of the statements that the world holds or issues and that the reference never names. */
+function addedStatements(reference: Scenario, world: Scenario): Set<string> {
+  const { configurations: _configurations, ...rest } = reference;
+  const known = canonicalJson(rest);
+  const issued = [world.script, ...world.branches.map(({ change }) => change.script)]
+    .flatMap((script) => Object.values(script ?? {}))
+    .map(object)
+    .filter(({ type }) => type === "issue")
+    .map(({ value }) => object(value).id);
+  const held = world.statements.map(
+    ({ id, identifier }) => identifier ?? `urn:scenario:${world.id}:${id}`,
+  );
+  return new Set(
+    [...held, ...issued].filter(
+      (id): id is string => typeof id === "string" && !known.includes(JSON.stringify(id)),
+    ),
+  );
+}
+
 export function configurationPolicyDifferences(
   reference: Scenario,
   world: Scenario,
@@ -278,6 +297,7 @@ export function configurationPolicyDifferences(
   )
     problems.push("profile contains duplicate claim or purpose IDs");
 
+  const newStatements = addedStatements(reference, world);
   for (const mandate of world.mandates) {
     const before = reference.mandates.find(({ agent }) => agent === mandate.agent);
     for (const field of [
@@ -303,6 +323,15 @@ export function configurationPolicyDifferences(
             action: "use",
             target: WITHDRAW_ACCESS,
           })
+        )
+          continue;
+        // Passing on a statement needs a rule that covers it (CORE-E-13). A rule about a
+        // statement that only this configuration has permits nothing in the reference.
+        if (
+          (field === "autonomous" || field === "withApproval") &&
+          object(rule).type === "permission" &&
+          object(rule).action === "distribute" &&
+          newStatements.has(String(object(rule).target))
         )
           continue;
         if (

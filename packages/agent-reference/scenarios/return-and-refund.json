@@ -221,6 +221,42 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:return-and-refund"
+        },
+        {
+          "id": "urn:rule:share:receipt",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:return-and-refund:receipt",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:return-and-refund"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:return-and-refund:receiver"
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:photo",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:return-and-refund:photo",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:return-and-refund"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:return-and-refund:receiver"
+            }
+          ]
         }
       ],
       "withApproval": [

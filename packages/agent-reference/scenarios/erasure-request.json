@@ -355,6 +355,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:general-notice"
+        },
+        {
+          "id": "urn:rule:share:data",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:erasure-request:data",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:erasure-request"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:erasure-request:company"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -391,6 +409,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:general-notice"
+        },
+        {
+          "id": "urn:rule:share:data",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:erasure-request:data",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:erasure-request"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:erasure-request:partner"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -427,6 +463,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:general-notice"
+        },
+        {
+          "id": "urn:rule:share:data",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:erasure-request:data",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:erasure-request"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:erasure-request:downstream"
+            }
+          ]
         }
       ],
       "withApproval": []

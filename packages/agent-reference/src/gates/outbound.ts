@@ -2749,6 +2749,7 @@ export class OutboundGate {
         ...(scope.recipient ? { recipient: scope.recipient } : {}),
       },
       passesOn ? [] : [scope.target, scope.operation, ...(about ? [about] : [])],
+      passesOn ? intent : undefined,
     )) {
       const { id, answer } = item;
       // The verdict above is about the action's own target.
@@ -2766,7 +2767,7 @@ export class OutboundGate {
         );
       // Without a purpose or a recipient, only the built message can answer the rest.
       const known = !!carriedPurpose && !!scope.recipient;
-      if (answer === "prohibited" || (answer === "undecided" && known)) {
+      if (answer === "prohibited" || ((answer === "undecided" || answer === "none") && known)) {
         if (!kept || termsPriority(conveyanceReason(item)) > termsPriority(conveyanceReason(kept)))
           kept = item;
         if (answer === "prohibited") break;
@@ -4396,7 +4397,8 @@ export class OutboundGate {
       ? []
       : [(intent ?? opening)?.target ?? operation, operation, opening?.operation ?? operation];
     const conveyed: CarriedStatement[] = [];
-    for (const item of this.carriedStatements(message.evidence ?? [], scope, targets)) {
+    const action = decided ? intent : undefined;
+    for (const item of this.carriedStatements(message.evidence ?? [], scope, targets, action)) {
       const { id, answer, rule } = item;
       // Only a yes to the exact action that names this statement also covers the statement.
       const approved =
@@ -4415,11 +4417,34 @@ export class OutboundGate {
     return conveyed;
   }
 
-  /** The statements in these items that the mandate decides about, each with its answer. */
+  /**
+   * Whether the rule that let an action pass data on also covers this statement: the action names
+   * the statement as its evidence, and the rule names what is passed on, such as the evidence for
+   * an application, and not another statement (CORE-E-13).
+   */
+  private actionCovers(action: ActionIntent, id: string | undefined, scope: ConveyanceScope) {
+    const named = [action.parameters.evidence].flat();
+    return (
+      id !== undefined &&
+      named.includes(id) &&
+      [action.target, action.operation].some((target) => {
+        if (named.includes(target) || this.deps.memory.facts.has(target)) return false;
+        const { answer } = this.conveyance(target, scope);
+        return answer !== "none" && answer !== "prohibited";
+      })
+    );
+  }
+
+  /**
+   * The statements in these items that the mandate decides about, each with its answer. The use
+   * of a statement that only the principal can decide is left to the conditions of use check,
+   * which asks them. `action` is one that passes data on, which the action stage has decided.
+   */
   private *carriedStatements(
     evidence: readonly EvidenceItem[],
     scope: ConveyanceScope,
     targets: readonly Iri[],
+    action?: ActionIntent,
   ): IterableIterator<CarriedStatement> {
     for (const item of evidence) {
       const supporting = item.role !== "credential";
@@ -4428,7 +4453,11 @@ export class OutboundGate {
         const result = supporting
           ? this.paperConveyance(id, scope)
           : this.conveyance(id, scope, targets);
-        if (supporting && result.answer === "none") continue;
+        if (result.answer === "none") {
+          if (supporting || (id && this.principalDecidesUse(this.deps.memory.facts.get(id))))
+            continue;
+          if (action && this.actionCovers(action, id, scope)) continue;
+        }
         yield {
           ...result,
           id,
@@ -4498,6 +4527,16 @@ export class OutboundGate {
     }
   }
 
+  /** Whether only the principal can decide the use of this item. */
+  private principalDecidesUse(fact: AdmittedFact | undefined): fact is AdmittedFact {
+    if (!this.deps.identity.party || !fact) return false;
+    return profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2"
+      ? !!fact.statement && this.isIssuer(fact.statement)
+      : this.deps.gate.configuration?.layers["usage-control"] === "human-approval" &&
+          !fact.terms &&
+          fact.source === this.deps.identity.party;
+  }
+
   /**
    * The principal's mandate governs the issuer's own releases in 0.2 and
    * the principal's unqualified statements under human-approval in 0.1.
@@ -4510,17 +4549,7 @@ export class OutboundGate {
     scope: ReturnType<typeof IntentScopeNode.fromIntent>,
     approved: boolean,
   ): PrincipalUseVerdict | undefined {
-    const principal = this.deps.identity.party;
-    if (!principal || !fact) return;
-    const current = profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2";
-    if (
-      current
-        ? !fact.statement || !this.isIssuer(fact.statement)
-        : this.deps.gate.configuration?.layers["usage-control"] !== "human-approval" ||
-          fact.terms ||
-          fact.source !== principal
-    )
-      return;
+    if (!this.principalDecidesUse(fact)) return;
     const m = this.deps.mandate();
     const now = Date.parse(this.deps.now());
     if (!m || Date.parse(m.validFrom) > now || Date.parse(m.validUntil) <= now)
@@ -5237,14 +5266,12 @@ export class OutboundGate {
       return finish("stop", reason);
     };
     // Whatever its kind, a message carries no statement that the mandate keeps back (CORE-E-5,
-    // CORE-OUT-2). A `describe` waits for nobody, so it carries only what a rule allows outright.
+    // CORE-OUT-2), and none that no rule names (CORE-E-13, CORE-OUT-2a). A `describe` waits for
+    // nobody, so it carries only what a rule allows outright.
     let kept: CarriedStatement | undefined;
     for (const item of conveyed) {
       const { answer } = item;
-      if (
-        answer === "allows" ||
-        (envelope.messageKind !== "describe" && (answer === "none" || answer === "approval"))
-      )
+      if (answer === "allows" || (envelope.messageKind !== "describe" && answer === "approval"))
         continue;
       if (!kept || termsPriority(conveyanceReason(item)) > termsPriority(conveyanceReason(kept)))
         kept = item;

@@ -166,6 +166,24 @@
               "rightOperand": "urn:purpose:wearable-data"
             }
           ]
+        },
+        {
+          "id": "urn:rule:share:weekly-total",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:wearable-data:weekly-total",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:wearable-data"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:wearable-data:receiver"
+            }
+          ]
         }
       ],
       "withApproval": []

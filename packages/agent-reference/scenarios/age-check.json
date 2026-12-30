@@ -255,6 +255,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:age-check:proof-answer"
+        },
+        {
+          "id": "urn:rule:share:document",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:age-check:document",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:age-check"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:age-check:receiver"
+            }
+          ]
         }
       ],
       "withApproval": []

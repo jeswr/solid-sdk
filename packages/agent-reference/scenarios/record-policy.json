@@ -197,6 +197,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:record-policy:agreement"
+        },
+        {
+          "id": "urn:rule:share:contact",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:record-policy:contact",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:record-policy"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:record-policy:bank"
+            }
+          ]
         }
       ],
       "withApproval": [

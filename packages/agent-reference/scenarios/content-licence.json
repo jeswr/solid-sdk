@@ -272,6 +272,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:agreement"
+        },
+        {
+          "id": "urn:rule:share:image",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:content-licence:image",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:content-licence"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:content-licence:receiver"
+            }
+          ]
         }
       ],
       "withApproval": []

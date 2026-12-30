@@ -165,6 +165,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:meeting-notes"
+        },
+        {
+          "id": "urn:rule:share:original",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:meeting-notes:original",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:meeting-notes"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:meeting-notes:receiver"
+            }
+          ]
         }
       ],
       "withApproval": [

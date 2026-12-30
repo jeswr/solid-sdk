@@ -226,6 +226,42 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:permit-application"
+        },
+        {
+          "id": "urn:rule:share:original",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:permit-application:original",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:permit-application"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:permit-application:receiver"
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:height",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:permit-application:height",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:permit-application"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:permit-application:receiver"
+            }
+          ]
         }
       ],
       "withApproval": [

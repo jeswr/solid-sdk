@@ -168,6 +168,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:no-training-terms"
+        },
+        {
+          "id": "urn:rule:share:original",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:no-training-terms:original",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:no-training-terms"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:no-training-terms:receiver"
+            }
+          ]
         }
       ],
       "withApproval": [

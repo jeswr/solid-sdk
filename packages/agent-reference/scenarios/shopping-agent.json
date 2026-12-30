@@ -293,6 +293,24 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:payment-request"
+        },
+        {
+          "id": "urn:rule:share:payment-receipt",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:shopping-agent:payment-receipt",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:shopping-agent"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:supplier"
+            }
+          ]
         }
       ],
       "withApproval": [
@@ -326,6 +344,24 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:payment-provider"
+        },
+        {
+          "id": "urn:rule:share:payment-receipt",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:shopping-agent:payment-receipt",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:shopping-agent"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:business"
+            }
+          ]
         }
       ],
       "withApproval": [],
@@ -346,6 +382,24 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:payment-request"
+        },
+        {
+          "id": "urn:rule:share:invoice-statement",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:shopping-agent:invoice-statement",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:shopping-agent"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:business"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -2866,6 +2920,24 @@
                 "type": "permission",
                 "action": "use",
                 "target": "urn:op:payment-request"
+              },
+              {
+                "id": "urn:rule:share:invoice-statement",
+                "type": "permission",
+                "action": "distribute",
+                "target": "urn:scenario:shopping-agent:invoice-statement",
+                "constraints": [
+                  {
+                    "leftOperand": "purpose",
+                    "operator": "eq",
+                    "rightOperand": "urn:purpose:shopping-agent"
+                  },
+                  {
+                    "leftOperand": "recipient",
+                    "operator": "eq",
+                    "rightOperand": "urn:fictional:business"
+                  }
+                ]
               }
             ],
             "withApproval": []

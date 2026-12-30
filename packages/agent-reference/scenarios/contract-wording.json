@@ -154,6 +154,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:contract-wording"
+        },
+        {
+          "id": "urn:rule:share:original",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:contract-wording:original",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:contract-wording"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:contract-wording:receiver"
+            }
+          ]
         }
       ],
       "withApproval": [

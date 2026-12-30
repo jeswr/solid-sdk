@@ -761,6 +761,24 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:payment-request"
+        },
+        {
+          "id": "urn:rule:share:invoice-statement",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:mortgage-fee-refusals:invoice-statement",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:valuation"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "https://sam.example/#me"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -773,6 +791,24 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:payment-provider"
+        },
+        {
+          "id": "urn:rule:share:payment-receipt",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:mortgage-fee-refusals:payment-receipt",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:valuation"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "https://sam.example/#me"
+            }
+          ]
         }
       ],
       "withApproval": []

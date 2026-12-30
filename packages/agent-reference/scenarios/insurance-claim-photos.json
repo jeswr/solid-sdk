@@ -287,6 +287,78 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:insurance-claim-photos"
+        },
+        {
+          "id": "urn:rule:share:original",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:insurance-claim-photos:original",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:insurance-claim-photos"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:insurance-claim-photos:receiver"
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:photo",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:insurance-claim-photos:photo",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:insurance-claim-photos"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:insurance-claim-photos:receiver"
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:estimate",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:insurance-claim-photos:estimate",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:insurance-claim-photos"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:insurance-claim-photos:receiver"
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:garage-letter",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:insurance-claim-photos:garage-letter",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:insurance-claim-photos"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:insurance-claim-photos:receiver"
+            }
+          ]
         }
       ],
       "withApproval": [

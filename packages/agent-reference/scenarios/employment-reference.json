@@ -161,6 +161,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:employment-reference"
+        },
+        {
+          "id": "urn:rule:share:original",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:employment-reference:original",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:employment-reference"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:employment-reference:receiver"
+            }
+          ]
         }
       ],
       "withApproval": [

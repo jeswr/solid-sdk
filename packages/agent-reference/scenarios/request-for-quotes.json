@@ -856,6 +856,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:request-for-quotes:share"
+        },
+        {
+          "id": "urn:rule:share:quote-3",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:request-for-quotes:quote-3",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:request-for-quotes"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:request-for-quotes:supplier-1"
+            }
+          ]
         }
       ],
       "withApproval": [],
@@ -875,6 +893,24 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:request-for-quotes"
+        },
+        {
+          "id": "urn:rule:share:quote-1",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:request-for-quotes:quote-1",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:request-for-quotes"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:request-for-quotes:owner"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -886,6 +922,24 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:request-for-quotes"
+        },
+        {
+          "id": "urn:rule:share:quote-2",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:request-for-quotes:quote-2",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:request-for-quotes"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:request-for-quotes:owner"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -897,6 +951,24 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:request-for-quotes"
+        },
+        {
+          "id": "urn:rule:share:quote-3",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:request-for-quotes:quote-3",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:request-for-quotes"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:request-for-quotes:owner"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -908,6 +980,24 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:request-for-quotes"
+        },
+        {
+          "id": "urn:rule:share:quote-4",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:request-for-quotes:quote-4",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:request-for-quotes"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:request-for-quotes:owner"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -919,6 +1009,24 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:request-for-quotes"
+        },
+        {
+          "id": "urn:rule:share:quote-5",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:request-for-quotes:quote-5",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:request-for-quotes"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:request-for-quotes:owner"
+            }
+          ]
         }
       ],
       "withApproval": []

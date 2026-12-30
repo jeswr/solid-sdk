@@ -165,6 +165,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:repair-request"
+        },
+        {
+          "id": "urn:rule:share:original",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:repair-request:original",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:repair-request"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:repair-request:receiver"
+            }
+          ]
         }
       ],
       "withApproval": [

@@ -144,6 +144,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:price-negotiation:disclose"
+        },
+        {
+          "id": "urn:rule:share:ceiling",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:price-negotiation:ceiling",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:price-negotiation"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:price-negotiation:receiver"
+            }
+          ]
         }
       ],
       "withApproval": [],

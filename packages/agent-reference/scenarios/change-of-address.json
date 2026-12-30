@@ -1328,6 +1328,46 @@
               "rightOperand": "urn:fictional:change-of-address:organization-20"
             }
           ]
+        },
+        {
+          "id": "urn:rule:share:new-address",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:change-of-address:new-address",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:change-of-address"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "urn:fictional:change-of-address:organization-1",
+                "urn:fictional:change-of-address:organization-2",
+                "urn:fictional:change-of-address:organization-3",
+                "urn:fictional:change-of-address:organization-4",
+                "urn:fictional:change-of-address:organization-5",
+                "urn:fictional:change-of-address:organization-6",
+                "urn:fictional:change-of-address:organization-7",
+                "urn:fictional:change-of-address:organization-8",
+                "urn:fictional:change-of-address:organization-9",
+                "urn:fictional:change-of-address:organization-10",
+                "urn:fictional:change-of-address:organization-11",
+                "urn:fictional:change-of-address:organization-12",
+                "urn:fictional:change-of-address:organization-13",
+                "urn:fictional:change-of-address:organization-14",
+                "urn:fictional:change-of-address:organization-15",
+                "urn:fictional:change-of-address:organization-16",
+                "urn:fictional:change-of-address:organization-17",
+                "urn:fictional:change-of-address:organization-18",
+                "urn:fictional:change-of-address:organization-19",
+                "urn:fictional:change-of-address:organization-20",
+                "urn:fictional:change-of-address:organization-21"
+              ]
+            }
+          ]
         }
       ],
       "withApproval": [

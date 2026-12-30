@@ -300,6 +300,60 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:benefit-claim"
+        },
+        {
+          "id": "urn:rule:share:income",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:benefit-claim:income",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:benefit-claim"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:benefit-claim:receiver"
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:rent",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:benefit-claim:rent",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:benefit-claim"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:benefit-claim:receiver"
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:household",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:benefit-claim:household",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:benefit-claim"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:benefit-claim:receiver"
+            }
+          ]
         }
       ],
       "withApproval": []

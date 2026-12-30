@@ -594,6 +594,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:insurance-quote:proof-answer"
+        },
+        {
+          "id": "urn:rule:share:identity-details",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:insurance-quote:identity-details",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:insurance-quote"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:insurance-quote:receiver"
+            }
+          ]
         }
       ],
       "withApproval": []

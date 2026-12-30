@@ -312,6 +312,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:find-a-time"
+        },
+        {
+          "id": "urn:rule:share:reason",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:find-a-time:reason",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:find-a-time"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:find-a-time:receiver"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -334,6 +352,27 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:find-a-time:slots"
+        },
+        {
+          "id": "urn:rule:share:fda7d686a7861f4f0166fd031ed58e8f8a5daa591aa7181c16e88ac7745c0449",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:derived:fda7d686a7861f4f0166fd031ed58e8f8a5daa591aa7181c16e88ac7745c0449",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:find-a-time"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "urn:fictional:find-a-time:owner",
+                "urn:fictional:find-a-time:receiver"
+              ]
+            }
+          ]
         }
       ],
       "withApproval": []

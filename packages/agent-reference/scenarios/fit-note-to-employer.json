@@ -222,6 +222,42 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:fit-note-to-employer"
+        },
+        {
+          "id": "urn:rule:share:fit-note",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:fit-note-to-employer:fit-note",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:fit-note-to-employer"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:fit-note-to-employer:receiver"
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:diagnosis",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:fit-note-to-employer:diagnosis",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:fit-note-to-employer"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:fit-note-to-employer:receiver"
+            }
+          ]
         }
       ],
       "withApproval": []

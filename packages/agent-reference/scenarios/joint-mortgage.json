@@ -228,6 +228,24 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:agreement"
+        },
+        {
+          "id": "urn:rule:share:other-payslip",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:joint-mortgage:other-payslip",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:joint-mortgage"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:joint-mortgage:receiver"
+            }
+          ]
         }
       ],
       "withApproval": []

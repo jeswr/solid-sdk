@@ -225,6 +225,42 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:hardship-request"
+        },
+        {
+          "id": "urn:rule:share:original",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:hardship-request:original",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:hardship-request"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:hardship-request:receiver"
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:diagnosis",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:hardship-request:diagnosis",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:hardship-request"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:hardship-request:receiver"
+            }
+          ]
         }
       ]
     },
