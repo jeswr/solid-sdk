@@ -210,3 +210,16 @@ Run `pnpm run codegen` after reviewed input changes (`--update-lock` when needed
 `test/codegen.test.ts` regenerates every artifact and compares bytes, including the
 lockfile. Generated files are never edited by hand. Build copies the generated JS and
 declarations into dist; workspace glob registration and suite.json include this package.
+
+<!-- AUTHORED-BY GPT-6.3 Astra -->
+## Calendar rules and allergies in 1.4.0
+
+A time can have a profile `doseRule` (an iCalendar recurrence rule value) and `firstDay`
+instead of `repeat`. Calendar dates use UTC midnight as their JS representation.
+`lastDay` is inclusive. `supersededAt` marks a previous schedule's exclusive cutoff.
+The facade preserves the rule text. The app checks which rules it understands.
+
+`HealthAllergy` exposes the generated FHIR AllergyIntolerance entity with optional
+Health profile fields for kind, reaction, severity, date, confirmation and statuses.
+`NoKnownAllergies` is a separate dated statement. Neither an absent record nor a
+refuted claim is such a statement.

@@ -115,3 +115,8 @@ export function parseObservations(
 ): ParsedObservation[] {
   return parseRecords(dataset, HEALTH.Observation, "observation", maxObservations, parseAt);
 }
+
+// AUTHORED-BY GPT-6.3 Astra
+export const HealthAllergy = entities.Allergy;
+export const NoKnownAllergies = entities.NoKnownAllergies;
+export type { AllergyData } from "./generated/model.js";

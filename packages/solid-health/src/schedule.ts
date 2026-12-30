@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { isSafeAbsoluteIri, subjectIri } from "@jeswr/model-runtime";
 import { NS } from "@jeswr/suite-vocab";
@@ -22,10 +23,29 @@ export interface ParsedSchedule extends GeneratedData {
 const TIME_FIELDS = ["startTime", "repeatFrequency", "scheduleTimezone"];
 
 /** The profile leaves each value optional. A time says nothing without its repeat and time zone. */
-const isWhole = ({ time, repeat, timeZone, modified }: GeneratedData) =>
+const isWhole = ({
+  time,
+  repeat,
+  timeZone,
+  modified,
+  doseRule,
+  firstDay,
+  lastDay,
+  supersededAt,
+}: GeneratedData) =>
   time === undefined
-    ? modified !== undefined && repeat === undefined && timeZone === undefined
-    : repeat !== undefined && !!timeZone?.trim();
+    ? !doseRule &&
+      !firstDay &&
+      !lastDay &&
+      !supersededAt &&
+      modified !== undefined &&
+      repeat === undefined &&
+      timeZone === undefined
+    : (doseRule === undefined
+        ? repeat !== undefined
+        : !!doseRule.trim() && repeat === undefined && !!firstDay) &&
+      !!timeZone?.trim() &&
+      (!lastDay || (!!firstDay && lastDay >= firstDay));
 
 function parseAt(id: string, dataset: DatasetCore): GeneratedData | undefined {
   if (!isSafeAbsoluteIri(id) || !timesHaveZone(dataset, id, [`${NS.DCT}modified`]))
@@ -49,12 +69,21 @@ export function buildSchedule(id: string, data: ScheduleData): Store {
   if (!id.split("#")[1]) throw new TypeError("Schedule requires a document fragment");
   const store = new Store();
   const schedule = new HealthSchedule(id, store, DataFactory).mark();
-  const { time, repeat, timeZone, modified } = data;
-  Object.assign(schedule, { time, repeat, timeZone });
+  const { time, repeat, timeZone, modified, doseRule, firstDay, lastDay, supersededAt } = data;
+  Object.assign(schedule, { time, repeat, timeZone, doseRule, firstDay, lastDay, supersededAt });
   if (modified !== undefined) schedule.modified = moment(modified, "Schedule");
   const parsed = parseAt(id, store);
   // A generated setter drops a value it can't take, which must not pass for one left out.
-  if (!parsed || parsed.time !== time || parsed.repeat !== repeat || parsed.timeZone !== timeZone)
+  if (
+    !parsed ||
+    parsed.doseRule !== doseRule ||
+    parsed.firstDay?.getTime() !== firstDay?.getTime() ||
+    parsed.lastDay?.getTime() !== lastDay?.getTime() ||
+    parsed.supersededAt?.getTime() !== supersededAt?.getTime() ||
+    parsed.time !== time ||
+    parsed.repeat !== repeat ||
+    parsed.timeZone !== timeZone
+  )
     throw new TypeError("Invalid medication schedule");
   return store;
 }

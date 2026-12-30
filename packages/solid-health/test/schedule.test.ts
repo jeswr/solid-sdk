@@ -91,3 +91,17 @@ describe("schedules of a medicine", () => {
     expect(new HealthSchedule(id, store, DataFactory).time).toBe("08:00");
   });
 });
+
+// AUTHORED-BY GPT-6.3 Astra
+it("round trips a bounded former schedule without claiming a daily repeat", () => {
+  const rule = {
+    time: "08:00",
+    timeZone: "Europe/London",
+    doseRule: "FREQ=WEEKLY;BYDAY=MO,WE",
+    firstDay: new Date("2024-02-29"),
+    lastDay: new Date("2026-02-28"),
+    supersededAt: new Date(changed),
+  };
+  expect(parseSchedules(buildSchedule(id, rule))).toEqual([{ id, ...rule }]);
+  expect(() => buildSchedule(id, { ...rule, repeat: "P1D" })).toThrow();
+});

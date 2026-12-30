@@ -1,19 +1,19 @@
-# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/health 1.3.0, without its rule classes. Do not edit.
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/health 1.4.0, without its rule classes. Do not edit.
 @prefix owl: <http://www.w3.org/2002/07/owl#>.
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
 
 <https://jeswr.org/ns/profiles/health> a owl:Ontology;
-    owl:versionIRI <https://jeswr.org/ns/profiles/health/1.3.0>;
-    owl:versionInfo "1.3.0";
-    owl:priorVersion <https://jeswr.org/ns/profiles/health/1.2.0>;
-    owl:backwardCompatibleWith <https://jeswr.org/ns/profiles/health/1.2.0>;
+    owl:versionIRI <https://jeswr.org/ns/profiles/health/1.4.0>;
+    owl:versionInfo "1.4.0";
+    owl:priorVersion <https://jeswr.org/ns/profiles/health/1.3.0>;
+    owl:backwardCompatibleWith <https://jeswr.org/ns/profiles/health/1.3.0>;
     <http://purl.org/dc/terms/title> "Health readings"@en;
     <http://purl.org/dc/terms/description> "Health readings a person brings into their Solid pod from a device or an app, such as heart rate, steps and sleep: what was measured, the value and its unit, when, and who it is about. It also describes one dose of a medicine, taken or skipped, and the times of day a medicine is due. The terms come from the Solid Health vocabulary and its core, OWL-Time, the QUDT units vocabulary, schema.org, Dublin Core and RDF Schema. This says which of them a file that follows this profile has, and in what form. The package that uses it also asks for time zones and checks that the person a reading is about is described in the same file."@en;
     <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
-    <http://purl.org/dc/terms/bibliographicCitation> "Health readings. Version 1.3.0. https://jeswr.org/ns/profiles/health";
-    <http://purl.org/dc/terms/issued> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/bibliographicCitation> "Health readings. Version 1.4.0. https://jeswr.org/ns/profiles/health";
+    <http://purl.org/dc/terms/issued> "2026-12-30"^^<http://www.w3.org/2001/XMLSchema#date>;
     <http://purl.org/dc/terms/license> <https://creativecommons.org/licenses/by/4.0/>;
-    <http://purl.org/dc/terms/modified> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/modified> "2026-12-30"^^<http://www.w3.org/2001/XMLSchema#date>;
     <http://purl.org/dc/terms/type> <http://www.w3.org/ns/dx/prof/Profile>;
     <http://purl.org/vocab/vann/preferredNamespacePrefix> "health";
     <http://purl.org/vocab/vann/preferredNamespaceUri> "https://jeswr.org/ns/profiles/health#"^^<http://www.w3.org/2001/XMLSchema#anyURI>.
@@ -29,6 +29,8 @@
 <http://purl.org/dc/terms/type> a owl:AnnotationProperty.
 <http://purl.org/vocab/vann/preferredNamespacePrefix> a owl:AnnotationProperty.
 <http://purl.org/vocab/vann/preferredNamespaceUri> a owl:AnnotationProperty.
+<http://hl7.org/fhir/AllergyIntolerance> a owl:Class;
+    rdfs:label "Allergy or intolerance"@en.
 <http://www.w3.org/2004/02/skos/core#Concept> a owl:Class.
 <http://www.w3.org/2004/02/skos/core#ConceptScheme> a owl:Class.
 <http://www.w3.org/2006/time#Instant> a owl:Class;
@@ -46,8 +48,8 @@
 <https://jeswr.org/ns/profiles/health#InSchemeList> a <http://www.w3.org/2004/02/skos/core#ConceptScheme>, owl:NamedIndividual;
     <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
     rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health>;
-    <http://purl.org/dc/terms/provenance> "health-readings#1";
     <http://www.w3.org/2004/02/skos/core#definition> "The published lists of codes that say what was measured."@en;
+    <http://purl.org/dc/terms/provenance> "health-readings#1";
     <http://www.w3.org/2004/02/skos/core#prefLabel> "coding systems"@en.
 <https://jeswr.org/ns/core#value> a owl:DatatypeProperty;
     rdfs:label "code value"@en.
@@ -55,8 +57,8 @@
     <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
     rdfs:label "non-blank code"@en;
     rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health>;
-    <http://purl.org/dc/terms/provenance> "health-readings#1";
     <http://www.w3.org/2004/02/skos/core#definition> "A code with at least one visible character."@en;
+    <http://purl.org/dc/terms/provenance> "health-readings#1";
     owl:equivalentClass [
   a rdfs:Datatype;
   owl:onDatatype <http://www.w3.org/2001/XMLSchema#string>;
@@ -70,8 +72,8 @@
 <https://jeswr.org/ns/profiles/health#DoseStatusList> a <http://www.w3.org/2004/02/skos/core#ConceptScheme>, owl:NamedIndividual;
     <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
     rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health>;
-    <http://purl.org/dc/terms/provenance> "health-readings-after-100#1";
     <http://www.w3.org/2004/02/skos/core#definition> "Whether a dose was taken or skipped."@en;
+    <http://purl.org/dc/terms/provenance> "health-readings-after-100#1";
     <http://www.w3.org/2004/02/skos/core#prefLabel> "outcomes of a dose"@en.
 <https://schema.org/scheduledTime> a owl:DatatypeProperty;
     rdfs:label "scheduled time"@en.
@@ -96,18 +98,26 @@
     rdfs:label "unit"@en.
 <http://qudt.org/vocab/unit/BEAT-PER-MIN> a <http://www.w3.org/2004/02/skos/core#Concept>, owl:NamedIndividual;
     <http://www.w3.org/2004/02/skos/core#inScheme> <https://jeswr.org/ns/profiles/health#HasUnitList>;
-    <http://www.w3.org/2004/02/skos/core#topConceptOf> <https://jeswr.org/ns/profiles/health#HasUnitList>;
     <http://www.w3.org/2004/02/skos/core#definition> "How many times the heart beats in a minute."@en;
+    <http://www.w3.org/2004/02/skos/core#topConceptOf> <https://jeswr.org/ns/profiles/health#HasUnitList>;
     <http://www.w3.org/2004/02/skos/core#prefLabel> "beats per minute"@en.
 <http://www.w3.org/2006/time#inXSDDateTimeStamp> a owl:DatatypeProperty;
     rdfs:label "in XSD date-time stamp"@en.
+<https://jeswr.org/ns/profiles/health#NoKnownAllergies> a owl:Class;
+    <http://purl.org/dc/terms/created> "2026-12-30"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "No known allergies"@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health>;
+    <http://www.w3.org/2004/02/skos/core#definition> "A dated statement by a person that they know of no allergies. An empty list alone makes no such statement."@en;
+    <http://purl.org/dc/terms/provenance> "health-readings-after-130#1".
+<http://www.w3.org/2004/02/skos/core#definition> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/provenance> a owl:AnnotationProperty.
 <https://jeswr.org/ns/sectors/health#Observation> a owl:Class;
     rdfs:label "Observation"@en.
 <https://jeswr.org/ns/profiles/health#HasUnitList> a <http://www.w3.org/2004/02/skos/core#ConceptScheme>, owl:NamedIndividual;
     <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
     rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health>;
-    <http://purl.org/dc/terms/provenance> "health-readings#1";
     <http://www.w3.org/2004/02/skos/core#definition> "The QUDT units a reading may be given in. A reading in another unit has only a UCUM code."@en;
+    <http://purl.org/dc/terms/provenance> "health-readings#1";
     <http://www.w3.org/2004/02/skos/core#prefLabel> "units of health readings"@en.
 <https://jeswr.org/ns/sectors/health#value> a owl:DatatypeProperty;
     rdfs:label "measured value"@en.
@@ -133,8 +143,8 @@
     <http://purl.org/dc/terms/created> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
     rdfs:label "how often it repeats"@en;
     rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health>;
-    <http://purl.org/dc/terms/provenance> "health-readings-after-110#1";
     <http://www.w3.org/2004/02/skos/core#definition> "Every day (P1D) or every week (P1W)."@en;
+    <http://purl.org/dc/terms/provenance> "health-readings-after-110#1";
     owl:equivalentClass [
   a rdfs:Datatype;
   owl:oneOf ("P1D" "P1W")
@@ -143,8 +153,8 @@
     <http://purl.org/dc/terms/created> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date>;
     rdfs:label "time of day"@en;
     rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health>;
-    <http://purl.org/dc/terms/provenance> "health-readings-after-110#1";
     <http://www.w3.org/2004/02/skos/core#definition> "A time on a 24-hour clock, in hours and minutes, such as 08:30."@en;
+    <http://purl.org/dc/terms/provenance> "health-readings-after-110#1";
     owl:equivalentClass [
   a rdfs:Datatype;
   owl:onDatatype <http://www.w3.org/2001/XMLSchema#string>;
@@ -155,16 +165,16 @@
     rdfs:subClassOf <https://jeswr.org/ns/sectors/health#Observation>.
 <http://qudt.org/vocab/unit/SEC> a <http://www.w3.org/2004/02/skos/core#Concept>, owl:NamedIndividual;
     <http://www.w3.org/2004/02/skos/core#inScheme> <https://jeswr.org/ns/profiles/health#HasUnitList>;
-    <http://www.w3.org/2004/02/skos/core#topConceptOf> <https://jeswr.org/ns/profiles/health#HasUnitList>;
     <http://www.w3.org/2004/02/skos/core#definition> "Time in seconds."@en;
+    <http://www.w3.org/2004/02/skos/core#topConceptOf> <https://jeswr.org/ns/profiles/health#HasUnitList>;
     <http://www.w3.org/2004/02/skos/core#prefLabel> "seconds"@en.
 <https://jeswr.org/ns/sectors/health#StepCountObservation> a owl:Class;
     rdfs:label "Step count observation"@en;
     rdfs:subClassOf <https://jeswr.org/ns/sectors/health#Observation>.
 <http://qudt.org/vocab/unit/NUM> a <http://www.w3.org/2004/02/skos/core#Concept>, owl:NamedIndividual;
     <http://www.w3.org/2004/02/skos/core#inScheme> <https://jeswr.org/ns/profiles/health#HasUnitList>;
-    <http://www.w3.org/2004/02/skos/core#topConceptOf> <https://jeswr.org/ns/profiles/health#HasUnitList>;
     <http://www.w3.org/2004/02/skos/core#definition> "A plain count, such as of steps."@en;
+    <http://www.w3.org/2004/02/skos/core#topConceptOf> <https://jeswr.org/ns/profiles/health#HasUnitList>;
     <http://www.w3.org/2004/02/skos/core#prefLabel> "number of things"@en.
 <https://jeswr.org/ns/sectors/health#VitalSign> a owl:Class;
     rdfs:label "Vital sign"@en;
@@ -178,27 +188,121 @@
 <http://www.w3.org/ns/prov#invalidatedAtTime> a owl:DatatypeProperty;
     rdfs:label "invalidated at time"@en;
     rdfs:comment "When an imported reading was deleted or moved to another file. It stands alone at the reading's address, without a type, so that importing the same file again leaves the reading out."@en.
+<https://jeswr.org/ns/profiles/health#allergyKind> a owl:DatatypeProperty, owl:FunctionalProperty;
+    <http://purl.org/dc/terms/created> "2026-12-30"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "kind of sensitivity"@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health>;
+    <http://www.w3.org/2004/02/skos/core#definition> "Whether this record describes an allergy, an intolerance or an uncertain kind."@en;
+    <http://purl.org/dc/terms/provenance> "health-readings-after-130#1";
+    rdfs:domain <http://hl7.org/fhir/AllergyIntolerance>;
+    rdfs:range <http://www.w3.org/2001/XMLSchema#string>.
+<https://jeswr.org/ns/profiles/health#clinicalStatus> a owl:DatatypeProperty, owl:FunctionalProperty;
+    <http://purl.org/dc/terms/created> "2026-12-30"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "clinical status"@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health>;
+    <http://www.w3.org/2004/02/skos/core#definition> "Clinical status of the allergy or intolerance as a FHIR allergyintolerance-clinical code."@en;
+    <http://purl.org/dc/terms/provenance> "health-readings-after-130#1";
+    rdfs:domain <http://hl7.org/fhir/AllergyIntolerance>;
+    rdfs:range <http://www.w3.org/2001/XMLSchema#string>.
+<https://jeswr.org/ns/profiles/health#confirmedBy> a owl:DatatypeProperty, owl:FunctionalProperty;
+    <http://purl.org/dc/terms/created> "2026-12-30"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "confirmed by"@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health>;
+    <http://www.w3.org/2004/02/skos/core#definition> "Name or role of the person who confirmed the allergy or intolerance."@en;
+    <http://purl.org/dc/terms/provenance> "health-readings-after-130#1";
+    rdfs:domain <http://hl7.org/fhir/AllergyIntolerance>;
+    rdfs:range <http://www.w3.org/2001/XMLSchema#string>.
+<https://jeswr.org/ns/profiles/health#doseRule> a owl:DatatypeProperty, owl:FunctionalProperty;
+    <http://purl.org/dc/terms/created> "2026-12-30"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "dose recurrence rule"@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health>;
+    <http://www.w3.org/2004/02/skos/core#definition> "The days on which this time applies, as an iCalendar recurrence rule value. Intervals count local calendar days or weeks from the first day."@en;
+    <http://purl.org/dc/terms/provenance> "health-readings-after-130#1";
+    rdfs:domain <https://schema.org/Schedule>;
+    rdfs:range <http://www.w3.org/2001/XMLSchema#string>.
+<https://jeswr.org/ns/profiles/health#firstDay> a owl:DatatypeProperty, owl:FunctionalProperty;
+    <http://purl.org/dc/terms/created> "2026-12-30"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "first day"@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health>;
+    <http://www.w3.org/2004/02/skos/core#definition> "Inclusive local calendar day that anchors the dose schedule."@en;
+    <http://purl.org/dc/terms/provenance> "health-readings-after-130#1";
+    rdfs:domain <https://schema.org/Schedule>;
+    rdfs:range <http://www.w3.org/2001/XMLSchema#date>.
+<https://jeswr.org/ns/profiles/health#lastDay> a owl:DatatypeProperty, owl:FunctionalProperty;
+    <http://purl.org/dc/terms/created> "2026-12-30"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "last day"@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health>;
+    <http://www.w3.org/2004/02/skos/core#definition> "Inclusive final local calendar day of the dose schedule."@en;
+    <http://purl.org/dc/terms/provenance> "health-readings-after-130#1";
+    rdfs:domain <https://schema.org/Schedule>;
+    rdfs:range <http://www.w3.org/2001/XMLSchema#date>.
+<https://jeswr.org/ns/profiles/health#noticedOn> a owl:DatatypeProperty, owl:FunctionalProperty;
+    <http://purl.org/dc/terms/created> "2026-12-30"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "noticed on"@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health>;
+    <http://www.w3.org/2004/02/skos/core#definition> "Calendar date on which the reaction was first noticed."@en;
+    <http://purl.org/dc/terms/provenance> "health-readings-after-130#1";
+    rdfs:domain <http://hl7.org/fhir/AllergyIntolerance>;
+    rdfs:range <http://www.w3.org/2001/XMLSchema#date>.
+<https://jeswr.org/ns/profiles/health#reactionSeverity> a owl:DatatypeProperty, owl:FunctionalProperty;
+    <http://purl.org/dc/terms/created> "2026-12-30"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "reaction severity"@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health>;
+    <http://www.w3.org/2004/02/skos/core#definition> "How serious the reported reaction was."@en;
+    <http://purl.org/dc/terms/provenance> "health-readings-after-130#1";
+    rdfs:domain <http://hl7.org/fhir/AllergyIntolerance>;
+    rdfs:range <http://www.w3.org/2001/XMLSchema#string>.
+<https://jeswr.org/ns/profiles/health#reactionText> a owl:DatatypeProperty, owl:FunctionalProperty;
+    <http://purl.org/dc/terms/created> "2026-12-30"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "reaction"@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health>;
+    <http://www.w3.org/2004/02/skos/core#definition> "What happened, in the words of the person who reported it."@en;
+    <http://purl.org/dc/terms/provenance> "health-readings-after-130#1";
+    rdfs:domain <http://hl7.org/fhir/AllergyIntolerance>;
+    rdfs:range <http://www.w3.org/2001/XMLSchema#string>.
+<https://jeswr.org/ns/profiles/health#statedOn> a owl:DatatypeProperty, owl:FunctionalProperty;
+    <http://purl.org/dc/terms/created> "2026-12-30"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "stated on"@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health>;
+    <http://www.w3.org/2004/02/skos/core#definition> "Calendar date on which the person reported no known allergies."@en;
+    <http://purl.org/dc/terms/provenance> "health-readings-after-130#1";
+    rdfs:domain <https://jeswr.org/ns/profiles/health#NoKnownAllergies>;
+    rdfs:range <http://www.w3.org/2001/XMLSchema#date>.
+<https://jeswr.org/ns/profiles/health#supersededAt> a owl:DatatypeProperty, owl:FunctionalProperty;
+    <http://purl.org/dc/terms/created> "2026-12-30"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "superseded at"@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health>;
+    <http://www.w3.org/2004/02/skos/core#definition> "Instant at which an earlier dose schedule stopped applying, exclusive."@en;
+    <http://purl.org/dc/terms/provenance> "health-readings-after-130#1";
+    rdfs:domain <https://schema.org/Schedule>;
+    rdfs:range <http://www.w3.org/2001/XMLSchema#dateTime>.
+<https://jeswr.org/ns/profiles/health#verificationStatus> a owl:DatatypeProperty, owl:FunctionalProperty;
+    <http://purl.org/dc/terms/created> "2026-12-30"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "verification status"@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health>;
+    <http://www.w3.org/2004/02/skos/core#definition> "Verification status as a FHIR allergyintolerance-verification code. Refuted and entered-in-error records are not allergies."@en;
+    <http://purl.org/dc/terms/provenance> "health-readings-after-130#1";
+    rdfs:domain <http://hl7.org/fhir/AllergyIntolerance>;
+    rdfs:range <http://www.w3.org/2001/XMLSchema#string>.
 <http://purl.org/dc/terms/creator> a owl:AnnotationProperty.
-<http://purl.org/dc/terms/provenance> a owl:AnnotationProperty.
-<http://www.w3.org/2004/02/skos/core#definition> a owl:AnnotationProperty.
 <http://www.w3.org/2004/02/skos/core#prefLabel> a owl:AnnotationProperty.
 <http://loinc.org> a <http://www.w3.org/2004/02/skos/core#Concept>, owl:NamedIndividual;
     <http://www.w3.org/2004/02/skos/core#inScheme> <https://jeswr.org/ns/profiles/health#InSchemeList>;
-    <http://www.w3.org/2004/02/skos/core#topConceptOf> <https://jeswr.org/ns/profiles/health#InSchemeList>;
     <http://www.w3.org/2004/02/skos/core#definition> "Logical Observation Identifiers Names and Codes, a public list of codes for laboratory tests and health measurements."@en;
+    <http://www.w3.org/2004/02/skos/core#topConceptOf> <https://jeswr.org/ns/profiles/health#InSchemeList>;
     <http://www.w3.org/2004/02/skos/core#prefLabel> "LOINC"@en.
 <http://qudt.org/vocab/unit/M> a <http://www.w3.org/2004/02/skos/core#Concept>, owl:NamedIndividual;
     <http://www.w3.org/2004/02/skos/core#inScheme> <https://jeswr.org/ns/profiles/health#HasUnitList>;
-    <http://www.w3.org/2004/02/skos/core#topConceptOf> <https://jeswr.org/ns/profiles/health#HasUnitList>;
     <http://www.w3.org/2004/02/skos/core#definition> "Length in metres."@en;
+    <http://www.w3.org/2004/02/skos/core#topConceptOf> <https://jeswr.org/ns/profiles/health#HasUnitList>;
     <http://www.w3.org/2004/02/skos/core#prefLabel> "metres"@en.
 <https://schema.org/CompletedActionStatus> a <http://www.w3.org/2004/02/skos/core#Concept>, owl:NamedIndividual;
     <http://www.w3.org/2004/02/skos/core#inScheme> <https://jeswr.org/ns/profiles/health#DoseStatusList>;
-    <http://www.w3.org/2004/02/skos/core#topConceptOf> <https://jeswr.org/ns/profiles/health#DoseStatusList>;
     <http://www.w3.org/2004/02/skos/core#definition> "The dose was taken."@en;
+    <http://www.w3.org/2004/02/skos/core#topConceptOf> <https://jeswr.org/ns/profiles/health#DoseStatusList>;
     <http://www.w3.org/2004/02/skos/core#prefLabel> "taken"@en.
 <https://schema.org/FailedActionStatus> a <http://www.w3.org/2004/02/skos/core#Concept>, owl:NamedIndividual;
     <http://www.w3.org/2004/02/skos/core#inScheme> <https://jeswr.org/ns/profiles/health#DoseStatusList>;
-    <http://www.w3.org/2004/02/skos/core#topConceptOf> <https://jeswr.org/ns/profiles/health#DoseStatusList>;
     <http://www.w3.org/2004/02/skos/core#definition> "The dose was not taken."@en;
+    <http://www.w3.org/2004/02/skos/core#topConceptOf> <https://jeswr.org/ns/profiles/health#DoseStatusList>;
     <http://www.w3.org/2004/02/skos/core#prefLabel> "skipped"@en.

@@ -5,6 +5,74 @@ import type { DataFactory, DatasetCore, Term } from "@rdfjs/types";
 import type { EntityWrapper, ModelManifest, ParseOptions } from "@jeswr/model-runtime";
 import type { Store } from "n3";
 
+export interface AllergyData {
+  "allergyKind"?: string;
+  "clinicalStatus"?: string;
+  "confirmedBy"?: string;
+  "noticedOn"?: Date;
+  "reactionSeverity"?: string;
+  "reactionText"?: string;
+  "verificationStatus"?: string;
+}
+
+export interface AllergyWrapper extends EntityWrapper {
+  "allergyKind"?: string;
+  "clinicalStatus"?: string;
+  "confirmedBy"?: string;
+  "noticedOn"?: Date;
+  "reactionSeverity"?: string;
+  "reactionText"?: string;
+  "verificationStatus"?: string;
+}
+
+export interface AllergyEntity {
+  readonly name: "Allergy";
+  readonly typeIri: string;
+  readonly Wrapper: new (
+    term: string | Term,
+    dataset: DatasetCore,
+    factory: DataFactory,
+  ) => AllergyWrapper;
+  subject(resourceUrl: string): string;
+  build(resourceUrl: string, data: AllergyData): Store;
+  parse(resourceUrl: string, dataset: DatasetCore, options?: ParseOptions): AllergyData | undefined;
+  serialize(resourceUrl: string, data: AllergyData): Promise<string>;
+  storeToTurtle(store: Store): Promise<string>;
+  parseDocument(
+    resourceUrl: string,
+    body: string,
+    contentType?: string | null,
+  ): Promise<AllergyData | undefined>;
+}
+
+export interface NoKnownAllergiesData {
+  "statedOn"?: Date;
+}
+
+export interface NoKnownAllergiesWrapper extends EntityWrapper {
+  "statedOn"?: Date;
+}
+
+export interface NoKnownAllergiesEntity {
+  readonly name: "NoKnownAllergies";
+  readonly typeIri: string;
+  readonly Wrapper: new (
+    term: string | Term,
+    dataset: DatasetCore,
+    factory: DataFactory,
+  ) => NoKnownAllergiesWrapper;
+  subject(resourceUrl: string): string;
+  build(resourceUrl: string, data: NoKnownAllergiesData): Store;
+  parse(resourceUrl: string, dataset: DatasetCore, options?: ParseOptions): NoKnownAllergiesData | undefined;
+  serialize(resourceUrl: string, data: NoKnownAllergiesData): Promise<string>;
+  storeToTurtle(store: Store): Promise<string>;
+  parseDocument(
+    resourceUrl: string,
+    body: string,
+    contentType?: string | null,
+  ): Promise<NoKnownAllergiesData | undefined>;
+}
+
 export interface HeartRateData {
   "unit": "http://qudt.org/vocab/unit/BEAT-PER-MIN";
 }
@@ -91,6 +159,10 @@ export interface StepsEntity {
 
 export interface ScheduleData {
   "modified"?: Date;
+  "doseRule"?: string;
+  "firstDay"?: Date;
+  "lastDay"?: Date;
+  "supersededAt"?: Date;
   "repeat"?: "P1D" | "P1W";
   "timeZone"?: string;
   "time"?: string;
@@ -98,6 +170,10 @@ export interface ScheduleData {
 
 export interface ScheduleWrapper extends EntityWrapper {
   "modified"?: Date;
+  "doseRule"?: string;
+  "firstDay"?: Date;
+  "lastDay"?: Date;
+  "supersededAt"?: Date;
   "repeat"?: "P1D" | "P1W";
   "timeZone"?: string;
   "time"?: string;
@@ -273,6 +349,8 @@ export interface GeneratedModel {
   readonly manifest: ModelManifest;
   readonly prefixes: Record<string, string>;
   readonly entities: {
+  readonly Allergy: AllergyEntity;
+  readonly NoKnownAllergies: NoKnownAllergiesEntity;
   readonly HeartRate: HeartRateEntity;
   readonly Sleep: SleepEntity;
   readonly Steps: StepsEntity;

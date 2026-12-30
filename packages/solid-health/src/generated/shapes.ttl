@@ -8,6 +8,9 @@
 @prefix unit: <http://qudt.org/vocab/unit/>.
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
 
+<https://jeswr.org/ns/profiles/health/shapes#AllergyIntoleranceShape> a sh:NodeShape;
+    sh:property shapes:00d6c851a95f9e80c55bb76393d480c63715b67373801769cdb1cbab52f4a662-AllergyIntolerance-noticedOn, shapes:50311ec871eb538ca16106fccb5ac0e70038d7c4d7b799bd088a1f652dc37479-AllergyIntolerance-verificationStatus, shapes:5e3d87ccfa04225d6c24143683561643340de62be9eb2a9e2c1afb9de5146eaf-AllergyIntolerance-reactionSeverity, shapes:711542d55c4e04a3fb7cb6fd1a55c95afea66d63a566b7f4f6a40039b83b2f81-AllergyIntolerance-reactionText, shapes:7bdbdc20c98b22da7e63f28a4c38d6c42ea31a42888663400578c1542b2ef49b-AllergyIntolerance-allergyKind, shapes:cc1f4ced0d0346814c113044cf5e9b204bd19c7a7e5399c55ea6b0ecb48093de-AllergyIntolerance-clinicalStatus, shapes:e6a919f611cbc82cd7f48c697f2b565805c79c45a1c6133705754bbc01c84cf7-AllergyIntolerance-confirmedBy;
+    sh:targetClass <http://hl7.org/fhir/AllergyIntolerance>.
 <https://jeswr.org/ns/profiles/health/shapes#CodeableConceptShape> a sh:NodeShape;
     sh:property shapes:4943015d59450746672df617839a402efc425ef1920902767b1e5a10883e8c78-CodeableConcept-value, shapes:4b4f3d3839bdd8ab15d2d5a139442d62bef1aea4a04f002f13b75d2b79a6c1cf-CodeableConcept-inScheme, shapes:8cd437a18dbdcda2c0e2c7ccd81adf9db99853d03e0ec80d83352aad6066bcdf-CodeableConcept-label;
     sh:targetClass health:CodeableConcept.
@@ -20,6 +23,9 @@
 <https://jeswr.org/ns/profiles/health/shapes#InstantShape> a sh:NodeShape;
     sh:property shapes:b4cf22eea62d8d28163dea533d47eb06697d2ed4bec92405324dff566da4bb4c-Instant-inXSDDateTimeStamp;
     sh:targetClass time:Instant.
+<https://jeswr.org/ns/profiles/health/shapes#NoKnownAllergiesShape> a sh:NodeShape;
+    sh:property shapes:d7089c20eb9af8b41ba0a925e7251350b7ce5cdeffc3d2d86af49be52f882d72-NoKnownAllergies-statedOn;
+    sh:targetClass <https://jeswr.org/ns/profiles/health#NoKnownAllergies>.
 <https://jeswr.org/ns/profiles/health/shapes#ObservationShape> a sh:NodeShape;
     sh:property shapes:11f6ba820618fa77b6a7c7553fdad2ac25e52f6b7f26cab26eea20d80e488290-Observation-patient, shapes:2650602f06fd93e0480ad1b71d50756742fc96b7319ca0017fa52e89ee32c163-Observation-hasUnit, shapes:2e30d6fb5178cda8481cb4fee83f33deaeef8da9893b9080382f0e3904a949ae-Observation-hasCode, shapes:406d1020957522b9eb9f29b23c9e0ce6b19780f050b60fcfdc1b17309e2d5708-Observation-source, shapes:67cdf349ac5f6f611f3dc1264f82c0aa9a9b4ae94d300d50832383f088e7c5ef-Observation-unitCode, shapes:89d62a920bffc4a35cb2c1bcbcd7c280a1accd79181508cb47400fd8fb09419a-Observation-description, shapes:b8be001dc03cc1d3751d538a6faa0389e3eaf900a724a59e108cb803c345e7df-Observation-effectiveTime, shapes:c02cb56e835cf5edc3e5b1c7f324baa0ba7143c2c9a74aa131450c3275352c63-Observation-name, shapes:daa405caad7f2a00f027beb89263a9bd282c504da627e53e7d5f5ccc0a8a5750-Observation-value;
     sh:targetClass health:Observation.
@@ -28,7 +34,7 @@
 <https://jeswr.org/ns/profiles/health/shapes#PersonShape> a sh:NodeShape;
     sh:targetClass core:Person.
 <https://jeswr.org/ns/profiles/health/shapes#ScheduleShape> a sh:NodeShape;
-    sh:property shapes:3f02f0282ae0ee90ec80cd8bb28ac165c707e06a17d1c3072ed8e447fc24731a-Schedule-modified, shapes:75c94c47adac09ea4611f80011806dc72ea9fbde49586f51be6237580e5ac2e6-Schedule-repeatFrequency, shapes:7c5b0a2e58d9619f32c8d2238b7f2f03afb72ab310021a1719b23f508600526d-Schedule-startTime, shapes:8b254676d4e6166f152796419eb63d6cde501fba79ee301506c4615e696067ab-Schedule-scheduleTimezone;
+    sh:property shapes:2b6a545db19662394c04e83c80ade85b9fa3386b31b69079f31a1f74f3cec607-Schedule-doseRule, shapes:3f02f0282ae0ee90ec80cd8bb28ac165c707e06a17d1c3072ed8e447fc24731a-Schedule-modified, shapes:75c94c47adac09ea4611f80011806dc72ea9fbde49586f51be6237580e5ac2e6-Schedule-repeatFrequency, shapes:7c5b0a2e58d9619f32c8d2238b7f2f03afb72ab310021a1719b23f508600526d-Schedule-startTime, shapes:870c7756a6e774f639f32c17987710f960011c162a64265af12169f3e98eba1d-Schedule-firstDay, shapes:8876639212fdd96778d2b4b0a891712d4b6f5e61daf664500a6a6f6e14b60b74-Schedule-supersededAt, shapes:8b254676d4e6166f152796419eb63d6cde501fba79ee301506c4615e696067ab-Schedule-scheduleTimezone, shapes:edd5e08dcdba8da8753bba1c26da65320353290827fe4d35dab5dc9ff76df6e3-Schedule-lastDay;
     sh:targetClass <https://schema.org/Schedule>.
 <https://jeswr.org/ns/profiles/health/shapes#SleepObservationShape> a sh:NodeShape;
     sh:property shapes:305623a5937a13f8003c3eb3ca49cb1d6f53abc69f42e90d4f033dfd3bb1c198-SleepObservation-hasUnit;
@@ -36,6 +42,10 @@
 <https://jeswr.org/ns/profiles/health/shapes#StepCountObservationShape> a sh:NodeShape;
     sh:property shapes:b1730b578edef13c97e840eb70fd837c4e3cd1f0dcc0021804a40136b5e26267-StepCountObservation-hasUnit;
     sh:targetClass health:StepCountObservation.
+shapes:00d6c851a95f9e80c55bb76393d480c63715b67373801769cdb1cbab52f4a662-AllergyIntolerance-noticedOn sh:datatype xsd:date;
+    sh:maxCount 1;
+    sh:name "noticedOn";
+    sh:path <https://jeswr.org/ns/profiles/health#noticedOn>.
 shapes:11f6ba820618fa77b6a7c7553fdad2ac25e52f6b7f26cab26eea20d80e488290-Observation-patient sh:class core:Person;
     sh:maxCount 1;
     sh:minCount 1;
@@ -62,6 +72,10 @@ shapes:279836b4c09f3234c244a4f2a015cb0c9f99d2e05cd2dc922afe2ba73a499291-n4 <http
     <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
 shapes:293832dad4213a6cb40b5dad8f1bd9d4226da44cef7cb0ef9d07ded0da7cb47e-n1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "P1D";
     <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:25f5e1b7821c0e1e6347f01f57fe1b5e9770b98b1d606900adbe3a611fae83fe-n5.
+shapes:2b6a545db19662394c04e83c80ade85b9fa3386b31b69079f31a1f74f3cec607-Schedule-doseRule sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "doseRule";
+    sh:path <https://jeswr.org/ns/profiles/health#doseRule>.
 shapes:2da86d725caea597d4ff3c128a031a8f7415d784fdaf5bfd93e436cebab00eed-n8 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> unit:BEAT-PER-MIN;
     <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
 shapes:2e30d6fb5178cda8481cb4fee83f33deaeef8da9893b9080382f0e3904a949ae-Observation-hasCode sh:class health:CodeableConcept;
@@ -101,11 +115,19 @@ shapes:4b4f3d3839bdd8ab15d2d5a139442d62bef1aea4a04f002f13b75d2b79a6c1cf-Codeable
     sh:name "scheme";
     sh:nodeKind sh:IRI;
     sh:path core:inScheme.
+shapes:50311ec871eb538ca16106fccb5ac0e70038d7c4d7b799bd088a1f652dc37479-AllergyIntolerance-verificationStatus sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "verificationStatus";
+    sh:path <https://jeswr.org/ns/profiles/health#verificationStatus>.
 shapes:5b1baabc2f4a41bbb25f65cdcd4d6b39275fa191019f004a9344726512065d2f-ConsumeAction-references sh:maxCount 1;
     sh:minCount 1;
     sh:name "statement";
     sh:nodeKind sh:IRI;
     sh:path dct:references.
+shapes:5e3d87ccfa04225d6c24143683561643340de62be9eb2a9e2c1afb9de5146eaf-AllergyIntolerance-reactionSeverity sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "reactionSeverity";
+    sh:path <https://jeswr.org/ns/profiles/health#reactionSeverity>.
 shapes:631b90d69333498fb77b6ca227953d33c6d1dc00bafabedf0d2d627b5ff9c304-ConsumeAction-actionStatus sh:in shapes:87d318cd4b38e86c89fc40aeae00f87fa8d3df3a5880cd44553f3e81e71122e0-n2;
     sh:maxCount 1;
     sh:minCount 1;
@@ -125,6 +147,10 @@ shapes:690eba1b7a026ece2109f343220a62117c8be5e4fd88d9d57744d389b54dee85-HeartRat
     sh:name "unit";
     sh:nodeKind sh:IRI;
     sh:path health:hasUnit.
+shapes:711542d55c4e04a3fb7cb6fd1a55c95afea66d63a566b7f4f6a40039b83b2f81-AllergyIntolerance-reactionText sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "reactionText";
+    sh:path <https://jeswr.org/ns/profiles/health#reactionText>.
 shapes:727f486e6bd663c38254ab20e81afeb89dc3f847d07780860fd4e73075023261-n11 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> unit:BEAT-PER-MIN;
     <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:a0a8ce8d6d50935c6939485ef01498d828c560186493d57bb6268f4e6e6382c8-n6.
 shapes:73592910fed878f12de85dcf45e1570b27a02515247f2193a9bd86886076cab4-n0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> unit:SEC;
@@ -134,6 +160,10 @@ shapes:75c94c47adac09ea4611f80011806dc72ea9fbde49586f51be6237580e5ac2e6-Schedule
     sh:maxCount 1;
     sh:name "repeat";
     sh:path <https://schema.org/repeatFrequency>.
+shapes:7bdbdc20c98b22da7e63f28a4c38d6c42ea31a42888663400578c1542b2ef49b-AllergyIntolerance-allergyKind sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "allergyKind";
+    sh:path <https://jeswr.org/ns/profiles/health#allergyKind>.
 shapes:7c5b0a2e58d9619f32c8d2238b7f2f03afb72ab310021a1719b23f508600526d-Schedule-startTime sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "time";
@@ -143,8 +173,16 @@ shapes:87072ca8256018d12346f65e4dcd3a237b3dd62800d8b3413aedd1187a903936-ConsumeA
     sh:name "medication";
     sh:nodeKind sh:IRI;
     sh:path health:medication.
+shapes:870c7756a6e774f639f32c17987710f960011c162a64265af12169f3e98eba1d-Schedule-firstDay sh:datatype xsd:date;
+    sh:maxCount 1;
+    sh:name "firstDay";
+    sh:path <https://jeswr.org/ns/profiles/health#firstDay>.
 shapes:87d318cd4b38e86c89fc40aeae00f87fa8d3df3a5880cd44553f3e81e71122e0-n2 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> <https://schema.org/CompletedActionStatus>;
     <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:279836b4c09f3234c244a4f2a015cb0c9f99d2e05cd2dc922afe2ba73a499291-n4.
+shapes:8876639212fdd96778d2b4b0a891712d4b6f5e61daf664500a6a6f6e14b60b74-Schedule-supersededAt sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:name "supersededAt";
+    sh:path <https://jeswr.org/ns/profiles/health#supersededAt>.
 shapes:89d62a920bffc4a35cb2c1bcbcd7c280a1accd79181508cb47400fd8fb09419a-Observation-description sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "description";
@@ -191,6 +229,14 @@ shapes:c02cb56e835cf5edc3e5b1c7f324baa0ba7143c2c9a74aa131450c3275352c63-Observat
     sh:maxCount 1;
     sh:name "name";
     sh:path <https://schema.org/name>.
+shapes:cc1f4ced0d0346814c113044cf5e9b204bd19c7a7e5399c55ea6b0ecb48093de-AllergyIntolerance-clinicalStatus sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "clinicalStatus";
+    sh:path <https://jeswr.org/ns/profiles/health#clinicalStatus>.
+shapes:d7089c20eb9af8b41ba0a925e7251350b7ce5cdeffc3d2d86af49be52f882d72-NoKnownAllergies-statedOn sh:datatype xsd:date;
+    sh:maxCount 1;
+    sh:name "statedOn";
+    sh:path <https://jeswr.org/ns/profiles/health#statedOn>.
 shapes:daa405caad7f2a00f027beb89263a9bd282c504da627e53e7d5f5ccc0a8a5750-Observation-value sh:datatype xsd:decimal;
     sh:maxCount 1;
     sh:minCount 1;
@@ -198,5 +244,13 @@ shapes:daa405caad7f2a00f027beb89263a9bd282c504da627e53e7d5f5ccc0a8a5750-Observat
     sh:path health:value.
 shapes:e495c7cc6914e653acd2e804160b6de7bfdb1e17c5e217f2b3c278146bd3abe1-n7 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> <http://loinc.org>;
     <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
+shapes:e6a919f611cbc82cd7f48c697f2b565805c79c45a1c6133705754bbc01c84cf7-AllergyIntolerance-confirmedBy sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "confirmedBy";
+    sh:path <https://jeswr.org/ns/profiles/health#confirmedBy>.
+shapes:edd5e08dcdba8da8753bba1c26da65320353290827fe4d35dab5dc9ff76df6e3-Schedule-lastDay sh:datatype xsd:date;
+    sh:maxCount 1;
+    sh:name "lastDay";
+    sh:path <https://jeswr.org/ns/profiles/health#lastDay>.
 shapes:eef4d9b5c8ee789875eab995d53d3a002506fe165dcf867e0141668437d38f8f-n3 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> unit:NUM;
     <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:73592910fed878f12de85dcf45e1570b27a02515247f2193a9bd86886076cab4-n0.

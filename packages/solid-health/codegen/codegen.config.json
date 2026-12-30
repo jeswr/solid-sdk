@@ -110,6 +110,20 @@
       "subject": {
         "convention": "self"
       }
+    },
+    {
+      "name": "Allergy",
+      "targetClass": "http://hl7.org/fhir/AllergyIntolerance",
+      "subject": {
+        "convention": "self"
+      }
+    },
+    {
+      "name": "NoKnownAllergies",
+      "targetClass": "https://jeswr.org/ns/profiles/health#NoKnownAllergies",
+      "subject": {
+        "convention": "self"
+      }
     }
   ]
 }

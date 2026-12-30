@@ -20,6 +20,92 @@ const manifest = {
   },
   "entities": [
     {
+      "name": "Allergy",
+      "typeIris": [
+        "http://hl7.org/fhir/AllergyIntolerance"
+      ],
+      "subject": {
+        "convention": "self"
+      },
+      "fields": [
+        {
+          "name": "allergyKind",
+          "predicate": "https://jeswr.org/ns/profiles/health#allergyKind",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "clinicalStatus",
+          "predicate": "https://jeswr.org/ns/profiles/health#clinicalStatus",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "confirmedBy",
+          "predicate": "https://jeswr.org/ns/profiles/health#confirmedBy",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "noticedOn",
+          "predicate": "https://jeswr.org/ns/profiles/health#noticedOn",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#date",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "reactionSeverity",
+          "predicate": "https://jeswr.org/ns/profiles/health#reactionSeverity",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "reactionText",
+          "predicate": "https://jeswr.org/ns/profiles/health#reactionText",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "verificationStatus",
+          "predicate": "https://jeswr.org/ns/profiles/health#verificationStatus",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        }
+      ]
+    },
+    {
+      "name": "NoKnownAllergies",
+      "typeIris": [
+        "https://jeswr.org/ns/profiles/health#NoKnownAllergies"
+      ],
+      "subject": {
+        "convention": "self"
+      },
+      "fields": [
+        {
+          "name": "statedOn",
+          "predicate": "https://jeswr.org/ns/profiles/health#statedOn",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#date",
+          "maxCount": 1,
+          "guards": {}
+        }
+      ]
+    },
+    {
       "name": "HeartRate",
       "typeIris": [
         "https://jeswr.org/ns/sectors/health#HeartRateObservation"
@@ -103,6 +189,38 @@ const manifest = {
         {
           "name": "modified",
           "predicate": "http://purl.org/dc/terms/modified",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "doseRule",
+          "predicate": "https://jeswr.org/ns/profiles/health#doseRule",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "firstDay",
+          "predicate": "https://jeswr.org/ns/profiles/health#firstDay",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#date",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "lastDay",
+          "predicate": "https://jeswr.org/ns/profiles/health#lastDay",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#date",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "supersededAt",
+          "predicate": "https://jeswr.org/ns/profiles/health#supersededAt",
           "kind": "literal",
           "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
           "maxCount": 1,

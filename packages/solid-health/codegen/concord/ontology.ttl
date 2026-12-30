@@ -14,17 +14,17 @@
 #################################################################
 
 <https://jeswr.org/ns/profiles/health> a owl:Ontology ;
-    owl:versionIRI <https://jeswr.org/ns/profiles/health/1.3.0> ;
-    owl:versionInfo "1.3.0" ;
-    owl:priorVersion <https://jeswr.org/ns/profiles/health/1.2.0> ;
-    owl:backwardCompatibleWith <https://jeswr.org/ns/profiles/health/1.2.0> ;
+    owl:versionIRI <https://jeswr.org/ns/profiles/health/1.4.0> ;
+    owl:versionInfo "1.4.0" ;
+    owl:priorVersion <https://jeswr.org/ns/profiles/health/1.3.0> ;
+    owl:backwardCompatibleWith <https://jeswr.org/ns/profiles/health/1.3.0> ;
     dcterms:title "Health readings"@en ;
     dcterms:description "Health readings a person brings into their Solid pod from a device or an app, such as heart rate, steps and sleep: what was measured, the value and its unit, when, and who it is about. It also describes one dose of a medicine, taken or skipped, and the times of day a medicine is due. The terms come from the Solid Health vocabulary and its core, OWL-Time, the QUDT units vocabulary, schema.org, Dublin Core and RDF Schema. This says which of them a file that follows this profile has, and in what form. The package that uses it also asks for time zones and checks that the person a reading is about is described in the same file."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
-    dcterms:bibliographicCitation "Health readings. Version 1.3.0. https://jeswr.org/ns/profiles/health" ;
-    dcterms:issued "2026-12-24"^^xsd:date ;
+    dcterms:bibliographicCitation "Health readings. Version 1.4.0. https://jeswr.org/ns/profiles/health" ;
+    dcterms:issued "2026-12-30"^^xsd:date ;
     dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
-    dcterms:modified "2026-12-24"^^xsd:date ;
+    dcterms:modified "2026-12-30"^^xsd:date ;
     dcterms:type <http://www.w3.org/ns/dx/prof/Profile> ;
     vann:preferredNamespacePrefix "health" ;
     vann:preferredNamespaceUri "https://jeswr.org/ns/profiles/health#"^^xsd:anyURI .
@@ -32,6 +32,9 @@
 #################################################################
 ### Classes
 #################################################################
+
+<http://hl7.org/fhir/AllergyIntolerance> a owl:Class ;
+    rdfs:label "Allergy or intolerance"@en .
 
 skos:Concept a owl:Class .
 
@@ -158,6 +161,13 @@ health:Instant-rules a owl:Class ;
             owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
     rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health> ;
     sh:targetClass <http://www.w3.org/2006/time#Instant> .
+
+health:NoKnownAllergies a owl:Class ;
+    rdfs:label "No known allergies"@en ;
+    skos:definition "A dated statement by a person that they know of no allergies. An empty list alone makes no such statement."@en ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "health-readings-after-130#1" .
 
 health:Observation-rules a owl:Class ;
     rdfs:label "Observation in this profile"@en ;
@@ -382,6 +392,114 @@ prov:invalidatedAtTime a owl:DatatypeProperty ;
 
 <https://jeswr.org/ns/core#value> a owl:DatatypeProperty ;
     rdfs:label "code value"@en .
+
+health:allergyKind a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "kind of sensitivity"@en ;
+    skos:definition "Whether this record describes an allergy, an intolerance or an uncertain kind."@en ;
+    rdfs:domain <http://hl7.org/fhir/AllergyIntolerance> ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "health-readings-after-130#1" .
+
+health:clinicalStatus a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "clinical status"@en ;
+    skos:definition "Clinical status of the allergy or intolerance as a FHIR allergyintolerance-clinical code."@en ;
+    rdfs:domain <http://hl7.org/fhir/AllergyIntolerance> ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "health-readings-after-130#1" .
+
+health:confirmedBy a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "confirmed by"@en ;
+    skos:definition "Name or role of the person who confirmed the allergy or intolerance."@en ;
+    rdfs:domain <http://hl7.org/fhir/AllergyIntolerance> ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "health-readings-after-130#1" .
+
+health:doseRule a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "dose recurrence rule"@en ;
+    skos:definition "The days on which this time applies, as an iCalendar recurrence rule value. Intervals count local calendar days or weeks from the first day."@en ;
+    rdfs:domain schema:Schedule ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "health-readings-after-130#1" .
+
+health:firstDay a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "first day"@en ;
+    skos:definition "Inclusive local calendar day that anchors the dose schedule."@en ;
+    rdfs:domain schema:Schedule ;
+    rdfs:range xsd:date ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "health-readings-after-130#1" .
+
+health:lastDay a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "last day"@en ;
+    skos:definition "Inclusive final local calendar day of the dose schedule."@en ;
+    rdfs:domain schema:Schedule ;
+    rdfs:range xsd:date ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "health-readings-after-130#1" .
+
+health:noticedOn a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "noticed on"@en ;
+    skos:definition "Calendar date on which the reaction was first noticed."@en ;
+    rdfs:domain <http://hl7.org/fhir/AllergyIntolerance> ;
+    rdfs:range xsd:date ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "health-readings-after-130#1" .
+
+health:reactionSeverity a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "reaction severity"@en ;
+    skos:definition "How serious the reported reaction was."@en ;
+    rdfs:domain <http://hl7.org/fhir/AllergyIntolerance> ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "health-readings-after-130#1" .
+
+health:reactionText a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "reaction"@en ;
+    skos:definition "What happened, in the words of the person who reported it."@en ;
+    rdfs:domain <http://hl7.org/fhir/AllergyIntolerance> ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "health-readings-after-130#1" .
+
+health:statedOn a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "stated on"@en ;
+    skos:definition "Calendar date on which the person reported no known allergies."@en ;
+    rdfs:domain health:NoKnownAllergies ;
+    rdfs:range xsd:date ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "health-readings-after-130#1" .
+
+health:supersededAt a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "superseded at"@en ;
+    skos:definition "Instant at which an earlier dose schedule stopped applying, exclusive."@en ;
+    rdfs:domain schema:Schedule ;
+    rdfs:range xsd:dateTime ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "health-readings-after-130#1" .
+
+health:verificationStatus a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "verification status"@en ;
+    skos:definition "Verification status as a FHIR allergyintolerance-verification code. Refuted and entered-in-error records are not allergies."@en ;
+    rdfs:domain <http://hl7.org/fhir/AllergyIntolerance> ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/health> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "health-readings-after-130#1" .
 
 <https://jeswr.org/ns/sectors/health#unitCode> a owl:DatatypeProperty ;
     rdfs:label "UCUM unit code"@en .
