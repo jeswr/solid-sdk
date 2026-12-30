@@ -24,7 +24,7 @@ import {
 import { A2A_BINDING, a2aRequest } from "@jeswr/agent-reference/bindings/a2a";
 import { MessageNode } from "@jeswr/agent-reference/model/message-nodes";
 import { craftSigned, signClaim } from "@jeswr/agent-reference/scenarios/common";
-import { addSourceRule, pinIssuer, saveTrust } from "@jeswr/agent-reference/setup";
+import { addSourceRule, pinIssuer, provisionAgent, saveTrust } from "@jeswr/agent-reference/setup";
 import { type SignedAnswer, stillBacked } from "@jeswr/agent-reference/trust/signed-answers";
 import { carriageBytes } from "@jeswr/agent-reference/wire/carriage";
 import { writeMessagePacket } from "@jeswr/agent-reference/wire/message-packet";
@@ -34,6 +34,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGate, readGate, readGateStatus, trustedVerdicts } from "../src/gate.js";
+import { denyAllMandate } from "../src/gate-setup.js";
 import * as daemon from "../src/index.js";
 import { createTestGate } from "../src/testing.js";
 import {
@@ -293,6 +294,8 @@ type Shape = {
   signer?: Peer;
   actor?: string;
   onBehalfOf?: string;
+  /** What the named party signed for the sender. */
+  representation?: string;
   /** A register-scoped invocation (default), another purpose, or a purpose-free describe. */
   purpose?: string | null;
   /** The invocation asks for an answer, so the gate replies to the sender. */
@@ -326,9 +329,36 @@ function messageOf(o: ReturnType<typeof options>, shape: Shape = {}) {
       ...(shape.onBehalfOf && { onBehalfOf: shape.onBehalfOf }),
     },
     to: { actor: o.agentWebId },
+    ...(shape.representation && {
+      evidence: [
+        {
+          role: "representation" as const,
+          format: "jws-compact" as const,
+          value: shape.representation,
+        },
+      ],
+    }),
     createdAt: now().toISOString(),
     expiresAt: new Date(now().getTime() + 3_600_000).toISOString(),
   };
+}
+/** A party other than the one the sender's pin names. It has signed that the sender acts for it. */
+async function declareParty(o: ReturnType<typeof options>) {
+  const onBehalfOf = "https://declared.example/owner#id";
+  expect(onBehalfOf).not.toBe(peer.identity.party);
+  const [owner, actor] = await Promise.all([generateSigningKey(), generateSigningKey()]);
+  const provision = (identity: string, actorKey: SigningKey) =>
+    provisionAgent({
+      identity: { name: "declared", actor: identity, party: onBehalfOf },
+      now: now(),
+      mandate: denyAllMandate,
+      representationOperations: [OPERATION],
+      fixedKeys: { owner: owner.key, actor: actorKey },
+    });
+  const { card } = await provision("https://declared.example/agent#id", actor.key);
+  await daemon.pinPeer({ ...o, card });
+  const { representationJws } = await provision(peer.identity.actor, peer.actorKey);
+  return { onBehalfOf, representation: representationJws };
 }
 async function signedJws(o: ReturnType<typeof options>, shape: Shape = {}) {
   const { jws } = await craftSigned(shape.signer ?? peer, messageOf(o, shape));
@@ -1649,9 +1679,9 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
     const o = options();
     await configure(o);
     await daemon.pinPeer({ ...o, card: peer.card });
-    const declared = "https://declared.example/owner#id";
-    expect(declared).not.toBe(peer.identity.party);
-    const { input } = await signedInput(o, { onBehalfOf: declared });
+    const shape = await declareParty(o);
+    const declared = shape.onBehalfOf;
+    const { input } = await signedInput(o, shape);
     let gate = await daemon.openGate(o);
     try {
       expect(await gate.check(input)).toMatchObject({ outcome: "admitted" });
@@ -1678,9 +1708,10 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
     gate = await daemon.openGate(o);
     try {
       expect(await gate.check(input)).toMatchObject({ outcome: "refused", reason: "unknown-key" });
-      expect(
-        await gate.check((await signedInput(o, { onBehalfOf: declared })).input),
-      ).toMatchObject({ outcome: "refused", reason: "source-not-authoritative" });
+      expect(await gate.check((await signedInput(o, shape)).input)).toMatchObject({
+        outcome: "refused",
+        reason: "source-not-authoritative",
+      });
     } finally {
       await gate.close();
     }
@@ -1692,9 +1723,10 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
     const o = options();
     await configure(o);
     await daemon.pinPeer({ ...o, card: peer.card });
-    const declared = "https://declared.example/owner#id";
+    const shape = await declareParty(o);
+    const declared = shape.onBehalfOf;
     const document = async () => {
-      const message = messageOf(o, { onBehalfOf: declared });
+      const message = messageOf(o, shape);
       const packet = await writeMessagePacket(MessageNode.toNode(message as never), {
         suite: "jws",
         key: peer.actorKey,
@@ -1734,9 +1766,7 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
         decision: { outcome: "refuse", reason: "source-not-authoritative" },
       });
       expect(await gate.receiveCarriage(blocked, signal())).toMatchObject(refusal);
-      expect(await deliveries["direct-http"](gate, o, { onBehalfOf: declared })).toMatchObject(
-        refusal,
-      );
+      expect(await deliveries["direct-http"](gate, o, shape)).toMatchObject(refusal);
       expect(gate.facts()).toEqual([]);
     } finally {
       await gate.close();

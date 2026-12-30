@@ -1124,6 +1124,24 @@ function checkCombination({ accepted, gates }: AgentRuntimeOptions): void {
   }
 }
 
+/**
+ * Whether accepting this offer and the adapter call that its agreement prescribes are one action,
+ * such as ordering a valuation and paying its fee. One approval then covers both, bound to the
+ * offer, its terms and the choice by the release of the acceptance (`agreementBindsEffect`). So the
+ * action names no separate acceptance, which would make the call another action.
+ */
+function acceptancePrescribesEffect(
+  operation: OperationRef | undefined,
+  { action, target }: ActionIntent,
+): boolean {
+  const key = operation && operationKey(operation);
+  const pays = action === "compensate" && target === PAYMENT_OP;
+  return (
+    (key === operationKey(VALUATION_OP) && pays) ||
+    (key === operationKey(SCHEDULE_OP) && (pays || (action === "use" && target === SCHEDULE_OP.id)))
+  );
+}
+
 export class AgentRuntime {
   private readonly verifiedEmailPins = new Map<
     string,
@@ -13947,8 +13965,12 @@ export class AgentRuntime {
       const { acceptance: _acceptance, delivery: _delivery, ...rest } = reply.intent.parameters;
       const parameters = this.commitments02(conv.id) ? { ...rest, termsDigest } : rest;
       const acceptance = { offer, termsDigest, selection: reply.selection ?? null };
-      const intent = { ...reply.intent, parameters: { ...parameters, acceptance } };
-      const delivery = reply.delivery;
+      const prescribed = acceptancePrescribesEffect(conv.operation, reply.intent);
+      const intent = {
+        ...reply.intent,
+        parameters: prescribed ? parameters : { ...parameters, acceptance },
+      };
+      const delivery = prescribed ? undefined : reply.delivery;
       const output = delivery?.parameters.output;
       const terms = this.getDomain(`_offer:${offer}`) as JsonObject | undefined;
       if (
@@ -14746,9 +14768,15 @@ export class AgentRuntime {
     };
   }
 
-  private agreementInEffect(agreement: Agreement): boolean {
+  /**
+   * `sent` names a delivery that already left this agent. When the agreement has been carried
+   * out, the peer may still ask for that delivery again, but nothing new goes out under it.
+   */
+  private agreementInEffect(agreement: Agreement, sent?: Iri): boolean {
     const conv = this.state.conversations[agreement.conversation];
-    if (!conv || isTerminal(conv.phase) || conv.agreement !== agreement.id) return false;
+    if (!conv || conv.agreement !== agreement.id) return false;
+    if (isTerminal(conv.phase) && !(conv.phase === "completed" && sent && this.hasLeft(sent)))
+      return false;
     if (this.commitments02(conv.id))
       return this.currentAgreement(agreement.id, conv.id)?.status === "in-effect";
     const entries = this.ledger.entries();
@@ -14779,18 +14807,36 @@ export class AgentRuntime {
   private deliveryAgreementRefusal(
     conversation: Iri,
     body: { basis?: unknown },
+    sent?: Iri,
   ): { reason: string; detail: string } | undefined {
     // `messageAgreementRefusal` decides this in 0.2.
     if (this.commitments02(conversation)) return;
     const basis = body.basis as { kind?: string; agreement?: Iri } | undefined;
     if (basis?.kind !== "agreement") return;
     const agreement = basis.agreement && this.state.agreements[basis.agreement];
-    if (!agreement || agreement.conversation !== conversation || !this.agreementInEffect(agreement))
+    if (
+      !agreement ||
+      agreement.conversation !== conversation ||
+      !this.agreementInEffect(agreement, sent)
+    )
       return { reason: "no-agreement", detail: "The agreement is not in effect." };
   }
 
-  private requireDeliveryAgreement(conversation: Iri, body: { basis?: unknown }): void {
-    const failure = this.deliveryAgreementRefusal(conversation, body);
+  /**
+   * An attempt to send it decides. Without one, and without hand-off tracking, the host sends
+   * what it is given, so a saved message has left.
+   */
+  private hasLeft(id: Iri): boolean {
+    const entry = this.state.outbox[id];
+    const attempt = this.state.transmissions[id];
+    return (
+      !!entry &&
+      (!!entry.handedOff || (attempt ? attempt.status === "sent" : !this.options.trackHandOff))
+    );
+  }
+
+  private requireDeliveryAgreement(conversation: Iri, body: { basis?: unknown }, sent?: Iri): void {
+    const failure = this.deliveryAgreementRefusal(conversation, body, sent);
     if (failure)
       throw new MessageReleaseError(
         this.result("rejected", { ...failure, conversation, outbound: [] }),
@@ -14817,8 +14863,13 @@ export class AgentRuntime {
     if (answer && this.releasedAcceptance(agreement, acceptance, answer.id)) return acceptance;
   }
 
-  private releasedAcceptance(agreement: Agreement, intent: ActionIntent, approval: string) {
-    if (!this.agreementInEffect(agreement)) return;
+  private releasedAcceptance(
+    agreement: Agreement,
+    intent: ActionIntent,
+    approval: string,
+    repeated?: Iri,
+  ) {
+    if (!this.agreementInEffect(agreement, repeated)) return;
     const acceptance = approvalPart(intent, "accept");
     if (!acceptance) return;
     const entries = this.ledger.entries();
@@ -17945,7 +17996,7 @@ export class AgentRuntime {
   ) {
     this.selectConversation(entry.conversation);
     if (message.kind === "deliver") {
-      const ended = this.deliveryAgreementRefusal(entry.conversation, message.body);
+      const ended = this.deliveryAgreementRefusal(entry.conversation, message.body, message.id);
       if (ended) return ended;
     }
     if (
@@ -19809,8 +19860,10 @@ export class AgentRuntime {
     );
     if (paymentBudget) releaseBinding.paymentBudget = paymentBudget;
     let prompt = this.approvalQuestions.get(digest);
+    // The question about an acceptance that the action names shows its terms and choice already.
+    const unnamed = !intent.parameters.acceptance;
     if (
-      this.commitments02(ownerId) &&
+      (unnamed || this.commitments02(ownerId)) &&
       releaseBinding.kind === "accept" &&
       releaseBinding.termsDigest
     ) {
@@ -19819,15 +19872,20 @@ export class AgentRuntime {
       if (offer && terms && typeof terms === "object" && !Array.isArray(terms)) {
         const operation = this.state.conversations[ownerId]?.operation;
         const handler = operation && this.handlers.get(operationKey(operation));
-        const words =
-          handler?.renderTerms?.(NamedValuesNode.from(terms, offer.id)) ??
-          Object.entries(terms)
+        const lines = (values: object) =>
+          Object.entries(values)
             .map(
               ([name, value]) =>
                 `${name} = ${typeof value === "string" ? value : canonicalJson(value)}`,
             )
             .join("\n");
-        const text = `Accept these terms from ${intent.recipient}? Their words (untrusted):\n${words}`;
+        const words = handler?.renderTerms?.(NamedValuesNode.from(terms, offer.id)) ?? lines(terms);
+        const { selection } = releaseBinding.fields;
+        const choice =
+          unnamed && selection && typeof selection === "object"
+            ? `\nThe choice:\n${lines(selection)}`
+            : "";
+        const text = `Accept these terms from ${intent.recipient}? Their words (untrusted):\n${words}${choice}`;
         prompt = prompt ? `${prompt} ${text}` : text;
       }
     }
@@ -22288,7 +22346,7 @@ export class AgentRuntime {
     const releaseBody = opts.resume?.body ?? body;
     this.requireMessageOperation(conversationId, kind, releaseBody);
     if (kind === "deliver")
-      this.requireDeliveryAgreement(conversationId, releaseBody as JsonObject);
+      this.requireDeliveryAgreement(conversationId, releaseBody as JsonObject, opts.resume?.id);
     if (kind === "accept" && !opts.again && this.commitments02(conversationId)) {
       const acceptance = releaseBody as Message<"accept">["body"];
       const terms = this.acceptanceTerms(acceptance, opts.resume?.id ?? opts.id);
@@ -23212,7 +23270,12 @@ export class AgentRuntime {
             id === ownerApproval?.id && { intent: ActionIntentNode.toNode(opts.approvalIntent) }),
           ...(release.agreement &&
             releaseBinding.kind === "accept" && {
-              acceptanceRelease: this.releasedAcceptance(release.agreement, approvedIntent!, id),
+              acceptanceRelease: this.releasedAcceptance(
+                release.agreement,
+                approvedIntent!,
+                id,
+                opts.resume?.id,
+              ),
             }),
         }),
       );
