@@ -97,6 +97,10 @@ facts across history; truncation preserves connected blank nodes and untrusted w
 The trace retains full extracted text. `maxSteps` defaults to 12; each planner call counts as a step.
 Parsing, execution and planner failures become history text, so the next call can recover.
 
+Labels and option values in the catalogue can be the site's own words, so they stand inside
+`untrusted("...")`. A blocked repeat names the earlier write by its step, not by its label,
+and the prompt types the `sab:target` of a receipt as `sab:UntrustedText`.
+
 `promptFor(input)` renders the fixed system instructions and input. Vocabulary prefixes
 are written as CURIEs without URL declarations; the planner can omit their declarations
 in replies. Links and markup in text are escaped/omitted, and only observed item IRIs
@@ -110,7 +114,8 @@ an explicit system prompt, `--tools ""`, a deny-all tool rule and disabled custo
 wrapper, low reasoning, read-only sandbox and `--output-last-message`. It disables shell,
 exec, patch, multi-agent and web search features and user/project instructions. Both use
 stdin, an empty temporary working directory, a 60-second timeout, a 1 MiB output bound
-and one retry. Neither adapter reads auth files, sets API keys or forwards CLI diagnostics.
+and one retry. `signal` stops the running command and starts no other, and `onSubmit(estimate)`
+reports each submission, the retry included. Neither adapter reads auth files, sets API keys or forwards CLI diagnostics.
 The supplied Codex wrapper manages its own login. Real models are opt-in and never used by tests.
 
 ## Trace and demo
@@ -130,6 +135,8 @@ The inner executor accepts the same option. Host-only password login uses a sing
 grant for the learned login operation so credentials never become approval fields.
 Each step's `approvals` array records all prompts in order; `approval` retains the latest
 for compatibility. Refused payments are recorded as `refused` in trace and planner history.
+A step's `effect` is that of the matched operation, and its `outcome` says whether a write was
+completed, failed or uncertain.
 Blocked repeats are recorded as `repeat-blocked` in both, without another HTTP request.
 
 ```sh
@@ -220,10 +227,21 @@ creates a fresh sequence for each fallback run.
 cookies from `SessionProvider.get`; at close it persists changed cookies once using the
 original revision. Rejected updates are never retried. Navigation, resources and credentials
 are restricted to the model origin. New windows, frames, downloads and WebSockets are blocked;
-dialogs are dismissed. Every non-GET pauses at the request boundary. The task's `approver`
+dialogs are dismissed. Every non-GET, and every GET that can be a write of the current model,
+pauses at the request boundary, redirect hops included. The task's `approver`
 sees the site, form/button label and field names, with no password values. Only `"approve"`
 issues a grant for that exact concrete request and browser step; it is consumed once.
 A denied request is aborted. A numeric spending limit cannot approve an unknown write.
+`allowRepeats` lets the same write be sent again in one run, each time with its own approval.
+The fallback browser can't check a price, so it refuses a write that looks like a payment or
+that serves an action that costs money, such as `BuyAction`, and it never learns one.
+Clicks, fills and choices act on the very node that the ref stands for. A node that was replaced,
+moved away or covered is refused with kind `ref`.
+A write counts as completed only when the site says so: a JSON success flag or state, a 201,
+a new notice or heading of success, or a page after the redirect that shows the new values.
+Without such a sign the receipt is Uncertain, the write is not learned, and it stays blocked.
+Sites that confirm a change in another way or in another language therefore end as Uncertain.
+`maxRequests` (500 by default) and `maxResponseBytes` (5 MiB) bound one browser run.
 Sent writes retain executor-compatible fingerprints and Completed/Uncertain RDF receipts,
 so task repeat blocking also covers fallback writes and failures after submission.
 Redirect hops stay manually checked. A redirected document's final response is rendered at

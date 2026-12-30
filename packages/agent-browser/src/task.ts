@@ -56,9 +56,12 @@ export async function runTask(options: RunTaskOptions): Promise<TaskTrace> {
   const redact = (text: string) => executor.redact?.(text) ?? text;
   const history: PlannerHistory[] = [];
   const completed = new Map<string, string>();
+  let current = 0;
+  // Labels can be the site's own words, so an earlier write is named by its step.
   const remember = (result: ExecutionResult): void => {
     for (const entry of result.committed)
-      completed.set(entry.fingerprint, redact(entry.target.label));
+      if (!completed.has(entry.fingerprint))
+        completed.set(entry.fingerprint, `the action of step ${current}`);
   };
   const retryAllowed = new Set(options.allowRetryOf ?? []);
   const exclusions = () =>
@@ -79,6 +82,7 @@ export async function runTask(options: RunTaskOptions): Promise<TaskTrace> {
     elapsedMs: 0,
   };
   for (let index = 0; index < maxSteps; index++) {
+    current = index + 1;
     const began = performance.now();
     const input = budgetHistory(
       {
@@ -144,6 +148,7 @@ export async function runTask(options: RunTaskOptions): Promise<TaskTrace> {
       let knownEffect = false;
       try {
         const plan = executor.planToRequests(request);
+        step.effect = plan.effect;
         knownEffect = plan.effect !== undefined || Boolean(plan.missing?.length);
         for (const write of plan.requests) {
           if (
@@ -178,6 +183,7 @@ export async function runTask(options: RunTaskOptions): Promise<TaskTrace> {
         result = await executor.execute(request, exclusions());
       } catch {
         result = failure("Executor failed to execute the action.");
+        if (step.effect && step.effect !== "read") step.outcome = "uncertain";
       }
       retained = result;
       remember(result);
@@ -198,11 +204,19 @@ export async function runTask(options: RunTaskOptions): Promise<TaskTrace> {
           persona: options.persona,
           maxApprovals,
           exclusions: exclusions(),
+          allowRepeats: options.allowRepeats,
         });
         result = fallback.result;
         retained = result;
+        if (result.committed.length) step.effect = "irreversible-write";
         // Retain commitments before reading/adopting any auxiliary learning output.
         remember(result);
+        // The learned operation leaves out what only that one request needed.
+        for (const { fingerprint } of result.committed) {
+          const learned = fallback.learnedFingerprints?.get(fingerprint);
+          if (learned !== undefined && !retryAllowed.has(fingerprint))
+            completed.set(learned, `the action of step ${current}`);
+        }
         model = fallback.model;
         executor = fallback.executor ?? executor;
         trace.model = model;
@@ -269,6 +283,7 @@ export async function runTask(options: RunTaskOptions): Promise<TaskTrace> {
               committed: result.committed,
               observations: result.observations,
             };
+            step.outcome = "uncertain";
           }
         }
         retained = result;
@@ -278,6 +293,13 @@ export async function runTask(options: RunTaskOptions): Promise<TaskTrace> {
       }
       step.status = result.errorKind === "repeat" ? "repeat-blocked" : result.status;
       if (step.status === "repeat-blocked") step.statuses[step.statuses.length - 1] = step.status;
+      step.outcome ??=
+        result.outcome?.status ??
+        (result.committed.length
+          ? result.status === "done"
+            ? "completed"
+            : "uncertain"
+          : undefined);
       step.observations = orderObservations(result.observations.map((o) => redact(o.turtle)));
       if (result.error) step.error = plainText(redact(result.error));
       if (result.missing?.length)
@@ -306,6 +328,7 @@ export async function runTask(options: RunTaskOptions): Promise<TaskTrace> {
         };
         fallbackReceipt(safe);
         step.status = safe.status;
+        step.outcome ??= safe.status === "done" ? "completed" : "uncertain";
         step.observations = orderObservations(safe.observations.map((o) => redact(o.turtle)));
         step.error =
           "Write result retained; later processing failed and the previous model was kept.";

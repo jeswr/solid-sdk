@@ -7,7 +7,7 @@ import type {
   Executor,
   ExecutorOptions,
 } from "@jeswr/site-executor";
-import type { SiteModel } from "@jeswr/site-model";
+import type { EffectClass, SiteModel } from "@jeswr/site-model";
 import type { Fallback } from "./fallback/index.js";
 
 export type TaskStatus = ExecutionStatus | "repeat-blocked";
@@ -93,6 +93,10 @@ export interface TraceStep {
   error?: string;
   /** Auxiliary host failure; execution status and commitment memory remain authoritative. */
   refreshError?: string;
+  /** The effect of the matched operation, or of what the fallback browser changed. */
+  effect?: EffectClass;
+  /** Whether a write completed; "uncertain" when it may have been made. */
+  outcome?: "completed" | "failed" | "uncertain";
   elapsedMs: number;
 }
 

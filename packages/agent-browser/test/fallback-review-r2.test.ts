@@ -16,7 +16,7 @@ import {
 import { createServer, type Server } from "http";
 import type { AddressInfo } from "net";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { browserWriteFingerprint } from "../src/fallback/fingerprint.js";
+import { browserWrite } from "../src/fallback/fingerprint.js";
 import { candidatesFromTrace, learnFallback } from "../src/fallback/learn.js";
 import {
   escapeControls,
@@ -119,12 +119,7 @@ describe("fallback review r2 wire properties", () => {
       requestHeaders: { "content-type": type as string },
       postData: body,
     });
-    const fingerprint = browserWriteFingerprint(
-      wire,
-      origin,
-      parseForms(current, origin),
-      new Map(),
-    );
+    const fingerprint = browserWrite(wire, origin, parseForms(current, origin), new Map()).learned;
     // A second request with different types cannot alter this request's learned types.
     const other = { ...wire, seq: 2, postData: type?.includes("json") ? '{"x":2}' : "x=2" };
     const candidates = candidatesFromTrace(

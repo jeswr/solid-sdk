@@ -3,6 +3,7 @@
  * renderCatalogue: the compact listing a planner LLM sees. One line per flow, then one per
  * operation, in model order. It names actions, effects and the action properties that
  * supply inputs; it never shows URLs, templates, CSRF rules or anything about sessions.
+ * Labels and options can be the site's own words, so they stand inside `untrusted(...)`.
  */
 import type { Flow, Operation, Parameter, SiteModel } from "./types.js";
 import { SAB, SCHEMA } from "./types.js";
@@ -46,11 +47,14 @@ function pathLabel(path: string[]): string {
     .join("/");
 }
 
+/** JSON strings can't hold a quote that ends them, so no text can leave its marker. */
+const untrusted = (...texts: string[]) =>
+  `untrusted(${texts.map((text) => JSON.stringify(text)).join("|")})`;
+
 function inputLabel(p: Parameter): string {
   const details = [compactIri(p.range)];
   if (p.required) details.push("required");
-  if (p.options !== undefined)
-    details.push(`one of ${p.options.map((o) => JSON.stringify(o)).join("|")}`);
+  if (p.options !== undefined) details.push(`one of ${untrusted(...p.options)}`);
   return `${pathLabel(p.path)}(${details.join(", ")})`;
 }
 
@@ -64,7 +68,7 @@ function line(action: Operation | Flow): string {
   // Inputs without a path are filled by flow bindings: the planner cannot set them.
   const inputs = action.inputs.filter((p) => p.path.length > 0).map(inputLabel);
   columns.push(inputs.length ? `inputs: ${inputs.join(" ")}` : "inputs: none");
-  columns.push(JSON.stringify(action.label));
+  columns.push(untrusted(action.label));
   return columns.join("  ");
 }
 

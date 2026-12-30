@@ -6,6 +6,7 @@ import { access, writeFile } from "fs/promises";
 import { PassThrough } from "stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { claudeCliPlanner, codexCliPlanner } from "../src/cli.js";
+import { promptFor } from "../src/planner.js";
 
 const { spawn } = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock("child_process", () => ({ spawn }));
@@ -120,6 +121,35 @@ describe("opt-in CLI planners without calling a model", () => {
     ).rejects.toThrow("failed after one retry");
     expect(spawn).toHaveBeenCalledTimes(2);
     expect(kills).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports every submission and starts none once it is stopped", async () => {
+    const controller = new AbortController();
+    const submitted: number[] = [];
+    spawn.mockImplementation((_bin: string, args: string[]) => childProcess("broken", args));
+    const planner = claudeCliPlanner({
+      model: "fictional-model",
+      signal: controller.signal,
+      onSubmit: (tokens) => submitted.push(tokens),
+    });
+    await expect(planner.next(input)).rejects.toThrow("failed after one retry");
+    expect(submitted).toEqual(Array(2).fill(Math.ceil(promptFor(input).length / 4)));
+    const kill = vi.fn();
+    spawn.mockImplementation(() =>
+      Object.assign(new EventEmitter(), {
+        stdin: new PassThrough(),
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        kill,
+      }),
+    );
+    const running = expect(planner.next(input)).rejects.toThrow();
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(3));
+    controller.abort();
+    await running;
+    expect(kill).toHaveBeenCalledTimes(1);
+    expect(spawn).toHaveBeenCalledTimes(3);
+    expect(submitted).toHaveLength(3);
   });
 
   it("rejects error JSON, nonzero exits and repeated protocol errors", async () => {

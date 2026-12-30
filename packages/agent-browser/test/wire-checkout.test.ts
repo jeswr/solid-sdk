@@ -110,6 +110,7 @@ it("Rule W executes the learned test-shop checkout with delivery and csrf_token 
   const model = readSiteModel(await writeSiteModel(learned));
   const sessions = new InMemorySessions();
   sessions.set(origin, undefined, {
+    credentialCookies: ["sid"],
     cookies: [
       { name: "sid", value: "session-secret", domain: "shop.test", path: "/", secure: true },
     ],

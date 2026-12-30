@@ -10,6 +10,7 @@ import {
   domainMatches,
   type ExecutorOptions,
   guardUrl,
+  isLoopbackHost,
   parseSetCookie,
   registerCookieSecrets,
   registerSecret,
@@ -18,7 +19,7 @@ import {
   type SessionProvider,
   siteOrigin,
 } from "@jeswr/site-executor";
-import { SCHEMA } from "@jeswr/site-model";
+import { type Operation, SCHEMA } from "@jeswr/site-model";
 import {
   BODY_LIMIT,
   discoverCredentialSources,
@@ -36,15 +37,7 @@ import {
   selectAll,
 } from "@jeswr/site-profiler";
 import { createHash } from "crypto";
-import type {
-  APIResponse,
-  Browser,
-  BrowserContext,
-  CDPSession,
-  Page,
-  Request,
-  Route,
-} from "playwright";
+import type { Browser, BrowserContext, CDPSession, Page, Request, Route } from "playwright";
 import { setTimeout as delay } from "timers/promises";
 import { type CredentialContext, taskCredentialContext } from "../session.js";
 import type { Approver, TraceStep } from "../types.js";
@@ -55,8 +48,13 @@ import {
   type LiveControl,
   protectedAXNode,
 } from "./credentials.js";
-import { browserWriteFingerprint } from "./fingerprint.js";
+import { answerVerdict, pageVerdict, type Verdict } from "./evidence.js";
+import { browserWrite } from "./fingerprint.js";
+import { fetchBounded, type SiteAnswer } from "./http.js";
+import { knownWrites } from "./known.js";
 import { candidatesFromTrace } from "./learn.js";
+import { clickNode, fillNode, onNode, selectNode } from "./node.js";
+import { asksForMoney, maybePayment } from "./payment.js";
 import type { BrowserAction, BrowserSnapshot } from "./planner.js";
 import {
   escapeControls,
@@ -122,6 +120,16 @@ export interface BrowserDriverOptions {
   approver?: Approver;
   maxApprovals?: number;
   excludeFingerprints?: readonly string[];
+  /** Allow a write that this browser already sent. Each one still needs its own approval. */
+  allowRepeats?: boolean;
+  /** The site's known operations. A request that can be one of its writes is handled as a write. */
+  operations?: readonly Operation[];
+  /** The types of the action that the task asked for. */
+  requested?: readonly string[];
+  /** Requests that may be sent in all, redirects included. Default 500. */
+  maxRequests?: number;
+  /** Bytes that one answer may have, once decompressed. Default 5 MiB. */
+  maxResponseBytes?: number;
   /** One owned browser/context/page per driver; useful for counting launches in tests. */
   launch?: () => Promise<Browser>;
   minActionDelayMs?: number;
@@ -140,6 +148,15 @@ export class BrowserDriverError extends Error {
   }
 }
 
+interface SentWrite {
+  write: CommittedWrite;
+  entry: RecordedRequest | undefined;
+  step: number;
+  values: string[];
+  redirected: boolean;
+  verdict: Verdict;
+}
+
 /** Host-owned browser. Raw recorder evidence never leaves this object. */
 export class BrowserDriver {
   readonly origin: string;
@@ -149,7 +166,7 @@ export class BrowserDriver {
   readonly credentialContext: CredentialContext;
   private readonly secrets: Set<string>;
   private documentResponse:
-    | { url: string; response: APIResponse; step: number | undefined }
+    | { url: string; response: SiteAnswer; step: number | undefined }
     | undefined;
   private readonly approved = new Set<number>();
   private readonly entries = new WeakMap<Request, RecordedRequest>();
@@ -168,7 +185,9 @@ export class BrowserDriver {
   private usedStep: number | undefined;
   private pendingRequest: Request | undefined;
   private submitter: { formIndex?: number; formLabel: string; label: string } | undefined;
-  private cleanWrites = new Set<CommittedWrite>();
+  private readonly sent: SentWrite[] = [];
+  /** What an operation learned from a sent write would send, by the fingerprint of that write. */
+  readonly learnedFingerprints = new Map<string, string>();
   private lastAction: number | undefined;
   private failure: BrowserDriverError | undefined;
   private closed = false;
@@ -192,6 +211,8 @@ export class BrowserDriver {
       options.maxSnapshotNodes ?? 100,
       options.maxSnapshotChars ?? 8000,
       options.timeoutMs ?? 10000,
+      options.maxRequests ?? 500,
+      options.maxResponseBytes ?? 5 * 1024 * 1024,
     ])
       if (!Number.isSafeInteger(n) || n < 0) throw new Error("Invalid browser bounds.");
     if ((options.timeoutMs ?? 10000) < 1) throw new Error("Invalid browser timeout.");
@@ -341,7 +362,10 @@ export class BrowserDriver {
   }
 
   get writesCompleted(): boolean {
-    return this.committed.length > 0 && this.committed.every((w) => this.cleanWrites.has(w));
+    return (
+      this.committed.length > 0 &&
+      this.committed.every((w) => this.sent.some((s) => s.write === w && s.verdict === "succeeded"))
+    );
   }
 
   /** Redacted traffic only. Aborts are explicitly retained as blocked evidence. */
@@ -419,11 +443,7 @@ export class BrowserDriver {
     if (this.isDocumentResponse(req)) {
       const prepared = this.documentResponse as NonNullable<typeof this.documentResponse>;
       this.documentResponse = undefined;
-      try {
-        await route.fulfill({ response: prepared.response });
-      } finally {
-        await prepared.response.dispose();
-      }
+      await route.fulfill(prepared.response);
       return;
     }
     // Navigations suspend the old execution context; submit/input listeners capture its values
@@ -444,6 +464,7 @@ export class BrowserDriver {
     const step = this.activeStep;
     const original = JSON.stringify([req.method(), req.url(), req.postData(), req.headers()]);
     let redirected = false;
+    const writes: SentWrite[] = [];
     for (let hop = 0; hop <= 5; hop++) {
       guardUrl(url, this.origin);
       this.rememberUrlSecrets(url);
@@ -492,7 +513,8 @@ export class BrowserDriver {
             /^(q|query|search|keyword|term|filter(?:\[.*\])?|sort|order|page|limit)$/i.test(f.name),
         ) &&
         !/save|update|delete|remove|buy|pay|change|send/i.test(this.submitter?.label ?? "");
-      const needsGrant = method !== "GET" || Boolean(getForm && !readForm);
+      const known = knownWrites(this.options.operations ?? [], method, url);
+      const needsGrant = method !== "GET" || Boolean(getForm && !readForm) || known.length > 0;
       let write: CommittedWrite | undefined;
       if (needsGrant) {
         if (
@@ -562,15 +584,34 @@ export class BrowserDriver {
           ...discoverSessionTokens(pages, cookies, this.recorder.trace, this.cookieContext()),
           ...credentials.tokens,
         ]);
-        const fingerprint = browserWriteFingerprint(
+        const { candidate, fingerprint, learned } = browserWrite(
           { ...wire, seq: -1, phase: "demonstration", postData: raw || undefined },
           this.origin,
           this.forms,
           tokens,
+          known,
         );
         if (
-          this.options.excludeFingerprints?.includes(fingerprint) ||
-          this.committed.some((w) => w.fingerprint === fingerprint)
+          asksForMoney(this.options.requested ?? []) ||
+          (await maybePayment({
+            candidate,
+            names,
+            labels: [this.submitter?.label ?? "", this.submitter?.formLabel ?? ""],
+            known,
+          }))
+        ) {
+          await stop("guard", "The fallback browser can't check a price, so it makes no payment.");
+          return;
+        }
+        const same = [fingerprint, learned];
+        if (
+          same.some((value) => this.options.excludeFingerprints?.includes(value)) ||
+          (!this.options.allowRepeats &&
+            this.committed.some(
+              (w) =>
+                same.includes(w.fingerprint) ||
+                same.includes(this.learnedFingerprints.get(w.fingerprint) ?? ""),
+            ))
         ) {
           await stop("repeat", "This write already committed in this task.");
           return;
@@ -648,38 +689,45 @@ export class BrowserDriver {
           await stop("guard", "The page or pending request changed during approval.");
           return;
         }
-        write = { target, fingerprint };
+        // The planner reads this label as a fact, so nothing of the page's own may be in it.
+        write = { target: { ...target, label: "Change made in the browser" }, fingerprint };
         this.committed.push(write);
-        if (entry) this.approved.add(entry.seq);
+        this.learnedFingerprints.set(fingerprint, learned);
+        const values = this.visibleValues(requestedUrl, raw, headers["content-type"]);
+        writes.push({ write, entry, step, values, redirected: false, verdict: "unknown" });
+        this.sent.push(...writes.slice(-1));
+      }
+      if (this.requests >= (this.options.maxRequests ?? 500)) {
+        if (write) this.withdraw(write);
+        await stop("limit", "Fallback request limit reached.");
+        return;
       }
       // No await between the final grant check, commitment registration and dispatch.
       this.requests++;
-      const response = await route.fetch({
+      const response = await fetchBounded({
         url,
         method,
-        postData: raw,
+        body: raw,
         headers,
-        maxRedirects: 0,
-        timeout: this.options.timeoutMs ?? 10000,
+        timeoutMs: this.options.timeoutMs ?? 10000,
+        maxBytes: this.options.maxResponseBytes ?? 5 * 1024 * 1024,
+        // A refused write must be known as such, even when its answer never ends.
+        answered: (status) => {
+          if (write && status >= 400 && status < 500) this.withdraw(write);
+        },
       });
-      const status = response.status();
-      const responseHeaders = response.headers();
+      const { status, headers: responseHeaders } = response;
       if (entry) {
         entry.status = status;
         entry.contentType = responseHeaders["content-type"];
       }
-      for (const line of response
-        .headersArray()
-        .filter((h) => h.name.toLowerCase() === "set-cookie")) {
-        const cookie = parseSetCookie(line.value, new URL(url), new Date());
-        if (cookie) this.rememberCookie(cookie);
-      }
-      if (write && status >= 400 && status < 500) {
-        this.committed.splice(this.committed.indexOf(write), 1);
-        if (entry) this.approved.delete(entry.seq);
-      } else if (write && status >= 200 && status < 400) this.cleanWrites.add(write);
+      await this.storeCookies(response.setCookies, url);
       if (status >= 400) this.fail("browser", "The site rejected a browser request.");
-      const body = await response.body();
+      if (response.tooLarge) {
+        await stop("limit", "An answer of the site was too large.");
+        return;
+      }
+      const { body } = response;
       // Scan the full same-origin response before Chromium loads it, even when the trace is bounded.
       const credentials = discoverCredentialSources(
         [],
@@ -701,19 +749,28 @@ export class BrowserDriver {
         entry.bodySample = body.toString("utf8", 0, BODY_LIMIT);
         if (body.length > BODY_LIMIT) entry.bodyTruncated = true;
       }
+      const verdict = answerVerdict({
+        status,
+        contentType: responseHeaders["content-type"],
+        body: body.toString("utf8"),
+        toScript: !req.isNavigationRequest(),
+      });
+      const goesOn = status >= 300 && status < 400 && !!responseHeaders.location;
+      for (const sent of writes) {
+        if (sent.verdict !== "failed" && verdict !== "unknown") sent.verdict = verdict;
+        sent.redirected ||= goesOn;
+      }
       if (status >= 300 && status < 400 && responseHeaders.location) {
         let next: string;
         this.rememberUrlSecrets(responseHeaders.location, url);
         try {
           next = guardUrl(new URL(responseHeaders.location, url).href, this.origin).href;
         } catch {
-          await response.dispose();
           await stop("origin", "Off-origin redirect blocked.");
           return;
         }
         if (entry) entry.redirectedTo = next;
         if (hop === 5) {
-          await response.dispose();
           await stop("limit", "Fallback redirect limit reached.");
           return;
         }
@@ -724,11 +781,9 @@ export class BrowserDriver {
             Object.entries(baseHeaders).filter(([k]) => !/^content-/i.test(k)),
           );
         } else if (![307, 308].includes(status)) {
-          await response.dispose();
           await stop("guard", "Unsupported redirect blocked.");
           return;
         }
-        await response.dispose();
         url = next;
         redirected = true;
         continue;
@@ -746,9 +801,73 @@ export class BrowserDriver {
         return;
       }
       // A final response only: Chromium never follows redirects or forwards session headers.
-      await route.fulfill({ response });
-      await response.dispose();
+      await route.fulfill(response);
       return;
+    }
+  }
+
+  /** The site refused it, or it was never sent. */
+  private withdraw(write: CommittedWrite): void {
+    this.committed.splice(this.committed.indexOf(write), 1);
+    const at = this.sent.findIndex((sent) => sent.write === write);
+    if (at >= 0) this.sent.splice(at, 1);
+  }
+
+  private async storeCookies(lines: readonly string[], url: string): Promise<void> {
+    for (const line of lines) {
+      const cookie = parseSetCookie(line, new URL(url), new Date());
+      if (!cookie || (cookie.secure && !this.secure(url))) continue;
+      this.rememberCookie(cookie);
+      const domain = cookie.hostOnly ? cookie.domain : `.${cookie.domain}`;
+      if (cookie.expires !== undefined && cookie.expires <= Date.now() / 1000)
+        await this.context.clearCookies({ name: cookie.name, domain, path: cookie.path });
+      else
+        await this.context.addCookies([
+          {
+            name: cookie.name,
+            value: cookie.value,
+            domain,
+            path: cookie.path,
+            expires: cookie.expires ?? -1,
+            httpOnly: cookie.httpOnly ?? false,
+            secure: cookie.secure ?? false,
+            sameSite: cookie.sameSite ?? "Lax",
+          },
+        ]);
+    }
+  }
+
+  private secure(url: string): boolean {
+    const { protocol, hostname } = new URL(url);
+    return protocol === "https:" || isLoopbackHost(hostname);
+  }
+
+  /** What a person entered or chose, for comparison with the page that follows. */
+  private visibleValues(url: URL, raw: string, contentType = ""): string[] {
+    const hidden = new Set(
+      this.forms.flatMap((f) =>
+        f.fields.filter((field) => field.hidden).map((field) => field.name),
+      ),
+    );
+    const fields: [string, unknown][] = /application\/json/i.test(contentType)
+      ? Object.entries(JSON.parse(raw) as Record<string, unknown>)
+      : raw
+        ? [...new URLSearchParams(raw)]
+        : [...url.searchParams];
+    return fields.flatMap(([name, value]) =>
+      hidden.has(name) || isCredentialKey(name) || isPasswordLikeControl({ name })
+        ? []
+        : [String(value)],
+    );
+  }
+
+  /** Only what the site says makes a write a success, and only a success can be learned. */
+  private judgeWrites(step: number, before: string, after: string): void {
+    for (const sent of this.sent) {
+      if (sent.step !== step || sent.verdict === "failed") continue;
+      const verdict = pageVerdict(before, after, sent.values, sent.redirected);
+      if (verdict !== "unknown") sent.verdict = verdict;
+      if (sent.verdict === "succeeded" && sent.entry) this.approved.add(sent.entry.seq);
     }
   }
 
@@ -880,12 +999,6 @@ export class BrowserDriver {
         returnByValue: true,
       });
       if (!checked.result.value) throw new Error();
-      await this.cdp.send("Runtime.callFunctionOn", {
-        objectId: object.objectId,
-        functionDeclaration:
-          "function(ref) { for (const el of document.querySelectorAll('[data-sab-fallback-ref]')) el.removeAttribute('data-sab-fallback-ref'); this.setAttribute('data-sab-fallback-ref', ref); }",
-        arguments: [{ value: ref }],
-      });
       return object.objectId;
     } catch {
       throw new BrowserDriverError("ref", "Unknown or stale reference.");
@@ -961,11 +1074,9 @@ export class BrowserDriver {
     return { untrusted: true, text, nodes, truncated };
   }
 
-  private async captureSubmitter(ref?: string): Promise<void> {
-    const result = await this.cdp.send("Runtime.evaluate", {
-      contextId: await credentialWorld(this.cdp),
-      expression: `(() => {
-        const el = ${ref ? `document.querySelector('[data-sab-fallback-ref="${ref}"]')` : "document.activeElement"};
+  private async captureSubmitter(objectId?: string): Promise<void> {
+    const read = `function() {
+        const el = this === globalThis ? document.activeElement : this;
         if (!el) return undefined;
         const visible = b => !b.matches(':disabled') && !b.hidden && b.getClientRects().length && getComputedStyle(b).visibility !== 'hidden';
         const form = el.form || el.closest('form');
@@ -975,10 +1086,16 @@ export class BrowserDriver {
         return { formIndex: form ? [...document.forms].indexOf(form) : undefined,
           formLabel: form && (form.getAttribute('aria-label') || form.getAttribute('name') || form.id || 'Form ' + ([...document.forms].indexOf(form) + 1)) || '',
           label: label(submit || el) };
-      })()`,
-      returnByValue: true,
-    });
-    this.submitter = result.result.value;
+      }`;
+    this.submitter = objectId
+      ? await onNode(this.cdp, objectId, read)
+      : (
+          await this.cdp.send("Runtime.evaluate", {
+            contextId: await credentialWorld(this.cdp),
+            expression: `(${read}).call(globalThis)`,
+            returnByValue: true,
+          })
+        ).result.value;
   }
 
   /** A fresh quiet interval per action: Chromium may still report the preceding
@@ -1020,9 +1137,12 @@ export class BrowserDriver {
     const wait = (this.options.minActionDelayMs ?? 200) - elapsed;
     if (wait > 0) await this.clock.sleep(wait);
     this.lastAction = this.clock.now();
+    const step = this.activeStep;
+    let before = "";
     try {
       const controls = await this.rememberLiveSecrets();
       const html = await this.page.content();
+      before = html;
       for (const value of discoverCredentialSources([{ url: this.page.url(), html }], []).secrets)
         registerSecret(this.secrets, value);
       this.forms = parseForms(html, this.page.url());
@@ -1052,10 +1172,15 @@ export class BrowserDriver {
       } else {
         const objectId = await this.resolve(action.ref);
         try {
-          const element = this.page.locator(`[data-sab-fallback-ref="${action.ref}"]`);
+          const refused = (reason: string) => new BrowserDriverError("ref", reason);
+          const timeoutMs = this.options.timeoutMs ?? 10000;
           if (action.kind === "click") {
-            await this.captureSubmitter(action.ref);
-            const href = await element.getAttribute("href");
+            await this.captureSubmitter(objectId);
+            const href = await onNode<string | null>(
+              this.cdp,
+              objectId,
+              "function() { return this.getAttribute('href'); }",
+            );
             if (href) {
               this.rememberUrlSecrets(href, this.page.url());
               try {
@@ -1064,7 +1189,8 @@ export class BrowserDriver {
                 throw new BrowserDriverError("origin", "Off-origin navigation blocked.");
               }
             }
-            await element.click();
+            if (!(await clickNode(this.page, this.cdp, objectId, timeoutMs)))
+              throw refused("The element moved, changed or is covered; take a new snapshot.");
           } else if (action.kind === "fill") {
             const backend = this.refs.get(action.ref)?.backend;
             if (
@@ -1075,42 +1201,23 @@ export class BrowserDriver {
               )
             )
               registerSecret(this.secrets, action.text);
-            const info = await this.cdp.send("Runtime.callFunctionOn", {
+            const attrs = await onNode<Record<string, string>>(
+              this.cdp,
               objectId,
-              functionDeclaration: `function() {
-                  let root = this.getRootNode();
-                  let closed = false;
-                  while (root.host) {
-                    closed ||= root.mode === 'closed';
-                    root = root.host.getRootNode();
-                  }
-                  return { attrs: Object.fromEntries([...this.attributes].map(a => [a.name, a.value])), closed };
-                }`,
-              returnByValue: true,
-            });
-            if (info.exceptionDetails || !info.result.value) throw new Error();
-            if (isPasswordLikeControl(info.result.value.attrs))
-              registerSecret(this.secrets, action.text);
-            if (info.result.value.closed) {
-              const prepared = await this.cdp.send("Runtime.callFunctionOn", {
-                objectId,
-                functionDeclaration: `function() {
-                  if (!(this instanceof HTMLInputElement || this instanceof HTMLTextAreaElement) ||
-                    this.disabled || this.readOnly || !this.getClientRects().length) return false;
-                  this.focus(); this.select(); return true;
-                }`,
-                returnByValue: true,
-              });
-              if (prepared.exceptionDetails || prepared.result.value !== true) throw new Error();
+              "function() { return Object.fromEntries([...this.attributes].map(a => [a.name, a.value])); }",
+            );
+            if (isPasswordLikeControl(attrs)) registerSecret(this.secrets, action.text);
+            const filled = await fillNode(this.cdp, objectId, action.text, async () => {
               // Focus handlers can move focus or change protection while preparing a fill.
               const focused = await this.collectCredentials(() => focusedElement(this.cdp));
-              if (focused.backend !== backend)
-                throw new BrowserDriverError("guard", "Fill target lost focus; input refused.");
+              if (focused.backend !== backend) return false;
               if (focused.protected || this.redact(focused.value) !== focused.value)
                 registerSecret(this.secrets, action.text);
-              if (action.text) await this.page.keyboard.insertText(action.text);
-              else await this.page.keyboard.press("Delete");
-            } else await element.fill(action.text);
+              return true;
+            });
+            if (filled === "focus")
+              throw new BrowserDriverError("guard", "Fill target lost focus; input refused.");
+            if (filled !== "done") throw refused("The element takes no text.");
           } else {
             const backend = this.refs.get(action.ref)?.backend;
             if (
@@ -1124,7 +1231,8 @@ export class BrowserDriver {
                 "guard",
                 "Protected controls require fill with a complete value; selection refused.",
               );
-            await element.selectOption(action.value);
+            if (!(await selectNode(this.cdp, objectId, action.value)))
+              throw refused("The element has no such option.");
           }
         } finally {
           await this.cdp.send("Runtime.releaseObject", { objectId }).catch(() => undefined);
@@ -1144,15 +1252,14 @@ export class BrowserDriver {
       await this.recorder.flush();
       await this.rememberLiveSecrets();
       if (this.failure) throw this.failure;
+      if (this.sent.some((sent) => sent.step === step))
+        this.judgeWrites(step, before, await this.page.content());
     } catch (error) {
       if (this.failure) throw this.failure;
       if (error instanceof BrowserDriverError) throw error;
       throw new BrowserDriverError("browser", "Browser action failed.");
     } finally {
-      if (this.documentResponse) {
-        await this.documentResponse.response.dispose();
-        this.documentResponse = undefined;
-      }
+      this.documentResponse = undefined;
       this.activeStep = undefined;
     }
   }

@@ -95,6 +95,18 @@ export function mapResponse(type: TaskType, trace: TaskTrace): FinalAgentRespons
         : "Agent reported failure.",
       status as Status,
     );
+  // A later read says nothing about an earlier write.
+  const writes = trace.steps.filter(
+    (step) =>
+      step.status !== "repeat-blocked" &&
+      (step.outcome !== undefined || (step.effect !== undefined && step.effect !== "read")),
+  );
+  if (
+    type === "MUTATE" &&
+    (writes.some((step) => step.outcome === "uncertain") ||
+      (writes.length > 0 && writes.at(-1)?.status !== "done"))
+  )
+    return errorResponse(type, "A change did not complete; success is unverified.");
   const lastAction = trace.steps.findLast((step) => step.kind === "act");
   if (type === "MUTATE" && lastAction && lastAction.status !== "done")
     return errorResponse(type, "Last action did not complete; success is unverified.");

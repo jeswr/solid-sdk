@@ -290,15 +290,41 @@ describe("fallback review r10 credential-bearing request strings", () => {
   });
 
   it.each([
+    ["Buy", "notes"],
+    ["Update", "orders"],
+  ])("never learns a payment: %sAction at /%s", async (type, path) => {
+    const learned = await learnFallback({
+      model: model(),
+      request: { ...action("POST"), types: [`${SCHEMA}${type}Action`] },
+      sessions: new InMemorySessions(),
+      transport: async () => Response.json(items),
+      driver: {
+        candidates: async () =>
+          candidatesFromTrace(
+            [record(1, { method: "POST", url: `${origin}/${path}` })],
+            origin,
+            [],
+            new Set([1]),
+            (text) => text,
+          ),
+      },
+    });
+    expect(learned.model.operations).toEqual([]);
+    expect(learned.rejected[0]?.reason).toContain("payment");
+  });
+
+  it.each([
     "GET",
     "POST",
   ])("continues to admit a %s with an ordinary cache-buster", async (method) => {
+    // A POST to an address of orders places one, and a payment is never learned.
+    const address = `${origin}/${method === "GET" ? "orders" : "notes"}`;
     const candidates = candidatesFromTrace(
       [
         credentialSource,
         record(1, {
           method,
-          url: `${origin}/orders?_=12345`,
+          url: `${address}?_=12345`,
           requestHeaders: { "x-mode": "compact" },
         }),
       ],
@@ -318,7 +344,7 @@ describe("fallback review r10 credential-bearing request strings", () => {
     expect(learned.proposed, JSON.stringify(learned.rejected)).toHaveLength(1);
     expect(transport).toHaveBeenCalledTimes(method === "GET" ? 1 : 0);
     expect(learned.proposed[0]?.request.headers).toEqual({ "x-mode": "compact" });
-    expect(learned.proposed[0]?.request.urlTemplate).toBe(`${origin}/orders`);
+    expect(learned.proposed[0]?.request.urlTemplate).toBe(address);
     expect(validateSiteModel(learned.model)).toEqual([]);
     expect(await writeSiteModel(learned.model)).not.toContain(token);
   });
@@ -339,20 +365,21 @@ describe("fallback review r10 Chromium reproductions", () => {
       req.on("data", (chunk) => chunks.push(chunk));
       req.on("end", () => {
         const url = new URL(req.url ?? "/", "http://shop.test");
-        if (url.pathname === "/orders") {
+        if (url.pathname === "/notes") {
           sent.push({
             method: req.method ?? "",
             url: req.url ?? "",
             headers: req.headers,
             body: Buffer.concat(chunks).toString(),
           });
+          if (req.method === "POST") res.statusCode = 201;
           res.setHeader("content-type", "application/json");
           res.end(JSON.stringify(items));
           return;
         }
         const variant = url.searchParams.get("variant");
         const method = variant?.startsWith("get-") ? "GET" : "POST";
-        const endpoint = variant?.endsWith("cachebuster") ? `/orders?_=prefix-${token}` : "/orders";
+        const endpoint = variant?.endsWith("cachebuster") ? `/notes?_=prefix-${token}` : "/notes";
         const header = variant?.endsWith("header") ? `xhr.setRequestHeader('x-${token}','1');` : "";
         const contentType =
           variant === "json-key" ? "application/json" : "application/x-www-form-urlencoded";
@@ -405,7 +432,7 @@ describe("fallback review r10 Chromium reproductions", () => {
       await driver.candidates();
       await driver.close();
       const candidates = (await driver.candidates()).filter((candidate) =>
-        candidate.samples.some((sample) => new URL(sample.url).pathname === "/orders"),
+        candidate.samples.some((sample) => new URL(sample.url).pathname === "/notes"),
       );
       expect(candidates).toHaveLength(1);
       expect(JSON.stringify([candidates, driver.trace, driver.approvals])).not.toContain(token);
@@ -416,7 +443,7 @@ describe("fallback review r10 Chromium reproductions", () => {
       expect(approver).toHaveBeenCalledTimes(method === "GET" ? 0 : 1);
       if (variant.endsWith("header")) expect(sent.at(-1)?.headers[`x-${token}`]).toBe("1");
       else if (variant.endsWith("cachebuster"))
-        expect(sent.at(-1)?.url).toBe(`/orders?_=prefix-${token}`);
+        expect(sent.at(-1)?.url).toBe(`/notes?_=prefix-${token}`);
       else expect(sent.at(-1)?.body).toContain(token);
     } finally {
       await driver.close();

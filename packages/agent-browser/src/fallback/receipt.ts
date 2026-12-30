@@ -9,6 +9,7 @@ export function fallbackReceipt(result: ExecutionResult): void {
   const { namedNode, blankNode, literal, quad } = DataFactory;
   const node = blankNode();
   const status = result.status === "done" ? "completed" : "uncertain";
+  // A trusted fact for the planner: the driver's own label, never one of the page.
   const label = result.committed.at(-1)?.target.label ?? "Fallback write";
   result.outcome = { status, target: label, effect: "irreversible-write" };
   result.observations.unshift({

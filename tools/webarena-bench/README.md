@@ -167,7 +167,7 @@ despite per-task evaluation errors; missing/invalid results count as errors and 
 the denominator. Old result files are removed before evaluation. Reports are written even
 when the Python process fails. Multi-site tasks count in every involved site's row; ALL
 counts each task once. Token counts are `ceil(prompt characters / 4)`, including the answer
-format/start-page context, **estimates rather than provider usage**.
+format/start-page context and each retry of a CLI planner, **estimates rather than provider usage**.
 
 ## HAR contract and redaction
 
@@ -182,8 +182,9 @@ is inserted. No-HTTP setup failures produce an empty HAR, which the reference re
 Only the saved HAR copy is redacted: authorization/CSRF headers; session cookie values;
 password, token and CSRF fields in JSON, forms, multipart, URLs and HTML input/meta fields.
 Known password/session/header secrets of at least eight characters are also removed from
-echoed string values. Short values are removed structurally rather than globally replacing
-common characters. Unrecognized secrets in arbitrary site text are not guaranteed to be
+echoed string values. A field whose value is a configured login password is redacted
+whatever its name and the password's length. Other short values are removed
+structurally rather than globally replacing common characters. Unrecognized secrets in arbitrary site text are not guaranteed to be
 detected. Files/directories are created with 0600/0700 permissions.
 
 **`mage-messages` cookie values are preserved**: five shopping wishlist evaluators match

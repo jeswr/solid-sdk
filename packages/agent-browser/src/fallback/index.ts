@@ -36,18 +36,31 @@ export interface FallbackInput {
   persona?: string;
   maxApprovals: number;
   exclusions: ExecuteOptions;
+  /** The person allowed the same write more than once. */
+  allowRepeats?: boolean;
 }
 export interface FallbackResult extends LearningResult {
   result: ExecutionResult;
   executor?: TaskExecutor;
   approvals: NonNullable<TraceStep["approvals"]>;
+  /** What an operation learned from a sent write would send, by that write's fingerprint. */
+  learnedFingerprints?: ReadonlyMap<string, string>;
   refreshError?: string;
 }
 export interface Fallback {
   run(input: FallbackInput): Promise<FallbackResult>;
 }
 export interface FallbackOptions
-  extends Omit<BrowserDriverOptions, "site" | "approver" | "maxApprovals" | "excludeFingerprints"> {
+  extends Omit<
+    BrowserDriverOptions,
+    | "site"
+    | "approver"
+    | "maxApprovals"
+    | "excludeFingerprints"
+    | "allowRepeats"
+    | "operations"
+    | "requested"
+  > {
   planner: FallbackPlanner | (() => FallbackPlanner);
   maxSteps?: number;
   transport?: LearnFallbackOptions["transport"];
@@ -74,6 +87,9 @@ export function createFallback(options: FallbackOptions): Fallback {
         approver: input.approver,
         maxApprovals: input.maxApprovals,
         excludeFingerprints: input.exclusions.excludeFingerprints,
+        allowRepeats: input.allowRepeats,
+        operations: input.model.operations,
+        requested: input.request.types,
       });
       let learning: LearningResult = {
         model: input.model,
@@ -146,11 +162,19 @@ export function createFallback(options: FallbackOptions): Fallback {
                 fetch: options.transport,
               });
           } else learning.model = input.model;
+          const uncertain = driver.committed.length > 0 && !driver.writesCompleted;
           result = {
             ...result,
-            status: driver.committed.length || learning.proposed.length ? "done" : "no-path",
+            status: uncertain
+              ? "error"
+              : driver.committed.length || learning.proposed.length
+                ? "done"
+                : "no-path",
             observations: learning.observations,
-            ...(driver.committed.length && !learning.proposed.length
+            ...(uncertain
+              ? { error: "The change was sent, but the site didn't say that it succeeded." }
+              : {}),
+            ...(!uncertain && driver.committed.length && !learning.proposed.length
               ? {
                   error: "Write completed but was not learned; previous model retained.",
                 }
@@ -199,6 +223,7 @@ export function createFallback(options: FallbackOptions): Fallback {
         result,
         executor,
         approvals: driver.approvals,
+        learnedFingerprints: driver.learnedFingerprints,
         ...(driver.refreshError ? { refreshError: driver.refreshError } : {}),
       };
     },

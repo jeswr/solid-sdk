@@ -2,6 +2,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  budgetHistory,
   claudeCliPlanner,
   codexCliPlanner,
   createExecutorFetch,
@@ -38,6 +39,9 @@ async function pageFact(url: string): Promise<string> {
     writer.end((error, text) => (error ? reject(error) : resolve(text))),
   );
 }
+
+/** Characters of observations in one prompt, start pages included. */
+const OBSERVATION_BUDGET = 12_000;
 
 export interface RunOptions {
   config: BenchConfig;
@@ -111,7 +115,7 @@ export async function runBenchmark(options: RunOptions): Promise<TaskMetrics[]> 
             ),
           );
       }
-      const initialHistory: PlannerHistory[] = [];
+      const startPages: string[] = [];
       for (const url of task.start_urls) {
         const model = taskModels.find(
           (m) => siteOrigin(m.model.site) === new URL(url).origin,
@@ -121,14 +125,9 @@ export async function runBenchmark(options: RunOptions): Promise<TaskMetrics[]> 
           getPage(model, sessions, har.transport, url, deadline.remaining),
         );
         if (result.status !== "done") throw new Error("Task start page could not be loaded.");
-        // Starting-page identity is observed through a real GET. No HTML enters planner context.
-        initialHistory.push({
-          request: "",
-          status: "done",
-          observations: await pageFact(har.entries.at(-1)?.request.url ?? url),
-        });
+        startPages.push(har.entries.at(-1)?.request.url ?? url);
       }
-      const executor = combineExecutors(
+      const combined = combineExecutors(
         taskModels.map(({ site, model }) =>
           createTaskExecutor({
             model,
@@ -139,25 +138,54 @@ export async function runBenchmark(options: RunOptions): Promise<TaskMetrics[]> 
           }),
         ),
       );
+      // Late executor work is cut off here; the transport refuses what it still tries to send.
+      const executor = {
+        ...combined,
+        execute: (...args: Parameters<typeof combined.execute>) =>
+          deadline.wait(() => combined.execute(...args)),
+      };
+      const redact = (text: string) => executor.redact?.(text) ?? text;
+      const startHistory = async () => {
+        const history: PlannerHistory[] = [];
+        for (const url of startPages) {
+          // Starting-page identity is observed through a real GET. No HTML enters planner context,
+          // and an address with a secret in it is left out whole.
+          const safe = redact(url) === url && har.redact(url) === url && !/redacted/i.test(url);
+          history.push({
+            request: "",
+            status: "done",
+            observations: safe ? await pageFact(url) : "",
+          });
+        }
+        return history;
+      };
       const customPlanner = options.plannerFactory?.(task);
       const planner: Planner = {
         async next(input) {
           if (deadline.expired) return { kind: "ask", question: "Task time limit reached." };
-          const actual = {
-            ...input,
-            goal: executor.redact?.(task.intent) ?? task.intent,
-            catalogue: `${input.catalogue}\n\n${responseInstructions(task.taskType)}`,
-            history: [...initialHistory, ...input.history],
+          const actual = budgetHistory(
+            {
+              ...input,
+              goal: redact(task.intent),
+              catalogue: `${input.catalogue}\n\n${responseInstructions(task.taskType)}`,
+              history: [...(await startHistory()), ...input.history],
+            },
+            OBSERVATION_BUDGET,
+          );
+          const step = tokenEstimates.push(0) - 1;
+          const onSubmit = (estimate: number) => {
+            promptTokens += estimate;
+            tokenEstimates[step] = (tokenEstimates[step] ?? 0) + estimate;
           };
-          const estimate = Math.ceil(promptFor(actual).length / 4);
-          promptTokens += estimate;
-          tokenEstimates.push(estimate);
+          if (customPlanner) onSubmit(Math.ceil(promptFor(actual).length / 4));
           // Each CLI can retry once; budget each invocation to half the remaining task time.
           const planner =
             customPlanner ??
             (options.planner === "claude" ? claudeCliPlanner : codexCliPlanner)({
               model: options.model,
               timeoutMs: Math.max(1, Math.floor(deadline.remaining / 2)),
+              signal: deadline.controller.signal,
+              onSubmit,
             });
           return deadline.wait(() => planner.next(actual));
         },
@@ -168,6 +196,7 @@ export async function runBenchmark(options: RunOptions): Promise<TaskMetrics[]> 
         executor,
         planner,
         maxSteps: config.maxSteps,
+        observationBudget: OBSERVATION_BUDGET,
         approver: (approval) => {
           deadline.check();
           approvals.push({

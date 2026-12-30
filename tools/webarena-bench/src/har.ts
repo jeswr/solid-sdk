@@ -39,40 +39,49 @@ const secretField =
 const visibleCookies = new Set(["mage-messages"]);
 const redacted = "[redacted]";
 const isSecretField = (key: string) =>
-  secretField.test(key) || secretField.test(/\[([^\]]+)\]$/.exec(key)?.[1] ?? "");
+  /pass(?:word|wd|code|phrase)|pwd/i.test(key) ||
+  secretField.test(key) ||
+  secretField.test(/\[([^\]]+)\]$/.exec(key)?.[1] ?? "");
+type IsSecret = (key: string, value: unknown) => boolean;
 
-function jsonSecrets(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(jsonSecrets);
+function jsonSecrets(value: unknown, isSecret: IsSecret): unknown {
+  if (Array.isArray(value)) return value.map((v) => jsonSecrets(v, isSecret));
   if (value && typeof value === "object")
     return Object.fromEntries(
-      Object.entries(value).map(([k, v]) => [k, isSecretField(k) ? redacted : jsonSecrets(v)]),
+      Object.entries(value).map(([k, v]) => [
+        k,
+        isSecret(k, v) ? redacted : jsonSecrets(v, isSecret),
+      ]),
     );
   return value;
 }
-function bodyText(text: string, mime: string): string {
+function bodyText(text: string, mime: string, isSecret: IsSecret): string {
   if (mime.includes("application/json")) {
     try {
-      return JSON.stringify(jsonSecrets(JSON.parse(text)));
+      return JSON.stringify(jsonSecrets(JSON.parse(text), isSecret));
     } catch {
       return text;
     }
   }
   if (mime.includes("application/x-www-form-urlencoded")) {
     const params = new URLSearchParams(text);
-    for (const key of new Set(params.keys())) if (isSecretField(key)) params.set(key, redacted);
+    for (const key of new Set(params.keys()))
+      if (params.getAll(key).some((value) => isSecret(key, value))) params.set(key, redacted);
     return params.toString();
   }
   if (mime.includes("multipart/form-data"))
     return text.replace(
       /(name="([^"]+)"[^\r\n]*\r?\n(?:[^\r\n]+\r?\n)*\r?\n)([\s\S]*?)(?=\r?\n--)/g,
-      (whole, prefix: string, key: string) => (isSecretField(key) ? `${prefix}${redacted}` : whole),
+      (whole, prefix: string, key: string, value: string) =>
+        isSecret(key, value) ? `${prefix}${redacted}` : whole,
     );
   // HTML must retain its DOM/text evidence; strip only credential-bearing input values.
   // Control types follow the shared HTML classifier (type="PASSWORD", unquoted values).
   return text.replace(/<(?:input|meta)\b[^>]*>/gi, (tag) => {
     const el = parseHtmlTag(tag);
     const name = el ? (htmlAttribute(el, "name") ?? "") : "";
-    return isSecretField(name) || (el !== undefined && isHtmlInputType(el, "password"))
+    const value = el ? htmlAttribute(el, "value") : undefined;
+    return isSecret(name, value) || (el !== undefined && isHtmlInputType(el, "password"))
       ? tag.replace(
           /\b(value|content)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+)/gi,
           `$1="${redacted}"`,
@@ -80,10 +89,11 @@ function bodyText(text: string, mime: string): string {
       : tag;
   });
 }
-function safeUrl(value: string): string {
+function safeUrl(value: string, isSecret: IsSecret): string {
   const url = new URL(value, "http://relative.invalid");
   for (const key of new Set(url.searchParams.keys()))
-    if (isSecretField(key)) url.searchParams.set(key, redacted);
+    if (url.searchParams.getAll(key).some((v) => isSecret(key, v)))
+      url.searchParams.set(key, redacted);
   return url.origin === "http://relative.invalid"
     ? `${url.pathname}${url.search}${url.hash}`
     : url.href;
@@ -102,7 +112,7 @@ function cookiesForHar(cookies: Pair[]): Pair[] {
     value: visibleCookies.has(c.name) ? c.value : redacted,
   }));
 }
-function headersForHar(headers: Headers): Pair[] {
+function headersForHar(headers: Headers, isSecret: IsSecret): Pair[] {
   return [...headers].map(([name, value]) => ({
     name,
     value: /^(?:authorization|proxy-authorization|x-csrf-?token|x-xsrf-?token|x-auth-token)$/i.test(
@@ -116,7 +126,7 @@ function headersForHar(headers: Headers): Pair[] {
         : name === "set-cookie"
           ? redacted
           : name === "location" || name === "referer"
-            ? safeUrl(value)
+            ? safeUrl(value, isSecret)
             : value,
   }));
 }
@@ -161,6 +171,9 @@ export function captureHar(
   sensitiveValues: string[] = [],
 ) {
   const entries: HarEntry[] = [];
+  // A field that holds the password is known by its value, whatever its name or length.
+  const isSecret: IsSecret = (key, value) =>
+    isSecretField(key) || (typeof value === "string" && sensitiveValues.includes(value));
   const secrets = new Set(sensitiveValues.filter((s) => s.length >= 8));
   const remember = (headers: Headers) => {
     for (const cookie of cookiePairs(headers.get("cookie") ?? ""))
@@ -204,17 +217,21 @@ export function captureHar(
       time: 0,
       request: {
         method: request.method,
-        url: safeUrl(request.url),
+        url: safeUrl(request.url, isSecret),
         httpVersion: "HTTP/1.1",
-        headers: headersForHar(request.headers),
+        headers: headersForHar(request.headers, isSecret),
         cookies: cookiesForHar(cookiePairs(request.headers.get("cookie") ?? "")),
-        queryString: [...new URL(safeUrl(request.url)).searchParams].map(([name, value]) => ({
-          name,
-          value,
-        })),
+        queryString: [...new URL(safeUrl(request.url, isSecret)).searchParams].map(
+          ([name, value]) => ({
+            name,
+            value,
+          }),
+        ),
         headersSize: -1,
         bodySize: body === undefined ? 0 : Buffer.byteLength(body),
-        ...(body === undefined ? {} : { postData: { mimeType: mime, text: bodyText(body, mime) } }),
+        ...(body === undefined
+          ? {}
+          : { postData: { mimeType: mime, text: bodyText(body, mime, isSecret) } }),
       },
       response: {
         status: 0,
@@ -239,12 +256,14 @@ export function captureHar(
       entry.timings.wait = performance.now() - started;
       entry.response.status = response.status;
       entry.response.statusText = response.statusText;
-      entry.response.headers = headersForHar(response.headers);
+      entry.response.headers = headersForHar(response.headers, isSecret);
       entry.response.cookies = cookiesForHar(
         response.headers.getSetCookie().flatMap((line) => cookiePairs(line.split(";")[0] ?? "")),
       );
       const location = response.headers.get("location");
-      entry.response.redirectURL = location ? safeUrl(new URL(location, request.url).href) : "";
+      entry.response.redirectURL = location
+        ? safeUrl(new URL(location, request.url).href, isSecret)
+        : "";
       const bytes = await readBody(response.clone(), combined);
       const responseMime = response.headers.get("content-type") ?? "application/octet-stream";
       const textual = /json|text|xml|javascript|x-www-form-urlencoded|multipart/i.test(
@@ -255,7 +274,7 @@ export function captureHar(
         size: bytes.length,
         mimeType: responseMime,
         text: textual
-          ? bodyText(Buffer.from(bytes).toString("utf8"), responseMime)
+          ? bodyText(Buffer.from(bytes).toString("utf8"), responseMime, isSecret)
           : Buffer.from(bytes).toString("base64"),
         ...(textual ? {} : { encoding: "base64" as const }),
       };
@@ -274,6 +293,7 @@ export function captureHar(
   return {
     transport: recorded,
     entries,
+    redact: (text: string) => redactKnown(text) as string,
     har: () => ({
       log: {
         version: "1.2",

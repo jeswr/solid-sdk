@@ -38,6 +38,7 @@ import {
   witnessedRequestContainsCredential,
 } from "./credential-scan.js";
 import type { BrowserDriver } from "./driver.js";
+import { asksForMoney } from "./payment.js";
 import { fallbackRedactor, redactSnapshot } from "./redact.js";
 import { buildWireOperation, wireCandidates } from "./wire.js";
 
@@ -285,6 +286,11 @@ export async function learnFallback(options: LearnFallbackOptions): Promise<Lear
       if (!write && options.request.types.includes(`${SCHEMA}SearchAction`)) {
         label.actionType = `${SCHEMA}SearchAction`;
         label.label = label.label.replace(/^View /, "Search ");
+      }
+      // Nobody checked a price, and as another kind of write it would later skip that check.
+      if (write && (label.effect === "payment" || asksForMoney(options.request.types))) {
+        reject("A payment can't be learned from the browser.");
+        continue;
       }
       if (write) {
         // One approved concrete browser write is the only write evidence admitted by candidates().

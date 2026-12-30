@@ -523,10 +523,21 @@ export function requestFingerprint(compiled: CompiledRequest): string {
     ak < bk ? -1 : ak > bk ? 1 : av < bv ? -1 : av > bv ? 1 : 0,
   );
   url.search = new URLSearchParams(query).toString();
+  // A template and a browser encode the same path differently.
+  url.pathname = url.pathname
+    .split("/")
+    .map((segment) => {
+      try {
+        return encodeURIComponent(decodeURIComponent(segment));
+      } catch {
+        return segment;
+      }
+    })
+    .join("/");
   const body =
     compiled.body?.kind === "json"
       ? { kind: "json", value: compiled.body.value }
-      : compiled.body
+      : compiled.body?.fields.length
         ? {
             kind: compiled.body.kind,
             fields: [...compiled.body.fields].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),

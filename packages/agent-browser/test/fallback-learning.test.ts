@@ -169,7 +169,7 @@ describe("fallback learning admission", () => {
 });
 
 it("browser fingerprints equal executor fingerprints for typed form lexicals and session slots", async () => {
-  const { browserWriteFingerprint } = await import("../src/fallback/fingerprint.js");
+  const { browserWrite } = await import("../src/fallback/fingerprint.js");
   const { compileOperation, requestFingerprint } = await import("@jeswr/site-executor");
   const { buildOperation, parseForms } = await import("@jeswr/site-profiler");
   const token = "opaque-session-material-12345";
@@ -185,7 +185,7 @@ it("browser fingerprints equal executor fingerprints for typed form lexicals and
     bodySample: undefined,
   });
   const tokens = new Map([[token, { kind: "cookie" as const, name: "sid" }]]);
-  const fingerprint = browserWriteFingerprint(write, origin, form, tokens);
+  const fingerprint = browserWrite(write, origin, form, tokens).learned;
   // The same operation learned from the full recorded run, with the CSRF page as evidence.
   const source = entry(0, {
     url: `${origin}/address`,

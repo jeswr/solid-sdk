@@ -14,7 +14,7 @@ import { createServer, type Server } from "http";
 import type { AddressInfo } from "net";
 import type { Browser, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { browserWriteFingerprint } from "../src/fallback/fingerprint.js";
+import { browserWrite } from "../src/fallback/fingerprint.js";
 import { candidatesFromTrace, learnFallback } from "../src/fallback/learn.js";
 import { fallbackRedactor, redactSnapshot } from "../src/fallback/redact.js";
 import {
@@ -638,7 +638,7 @@ describe("fallback review r1 learning regressions", () => {
         sessionCookies: [],
       },
     );
-    expect(browserWriteFingerprint(wire, origin, forms, new Map())).toBe(
+    expect(browserWrite(wire, origin, forms, new Map()).fingerprint).toBe(
       requestFingerprint(compileOperation(operation, { x: "1" }, origin)),
     );
   });
