@@ -11,27 +11,54 @@
 @prefix r: <https://w3id.org/jeswr/awp#reason/>.
 @prefix ok: <https://w3id.org/jeswr/awp#result/>.
 @prefix kind: <https://w3id.org/jeswr/awp#kind/>.
+@prefix under: <https://answerableagents.org/ns/applicability/>.
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
 
-rule:terms-evaluation a ans:CheckRule;
-    ans:orderedCases ( rule:terms-prohibited rule:terms-not-decided rule:terms-permitted );
-    rdfs:comment "Evaluating terms is a function of the terms, the action, the purpose, the recipient and the time. It gives permitted, prohibited or not decided, and never chooses what the gate does next (UC-4, UC-4a). A matching prohibition that can be read gives prohibited whatever else in the terms cannot be read.".
-rule:terms-prohibited a ans:CheckRule; ans:givesVerdict v:fail; ans:verdictReason r:terms-not-acceptable;
+under:odrl-rules-0.2 a ans:Applicability; rdfs:label "Usage control as revised";
+    rdfs:comment "A configuration that selects version 0.2 of the odrl-rules profile, or another usage control profile version described by the current text. baseline/0.1 selects version 0.1 of odrl-rules and keeps the behaviour of the pinned text. Version 0.2 is not in the registry yet.".
+
+rule:terms-evaluation a ans:CheckRule; ans:appliesUnder under:odrl-rules-0.2;
+    rdfs:comment "Evaluating terms is a function of the terms, the action, the purpose, the recipient and the time. It gives permitted, prohibited or not decided, and never chooses what the gate does next (UC-4, UC-4a). One order holds for every profile: a matching prohibition that can be read gives prohibited, whatever else in the terms cannot be read. How permitted is told from not decided is defined by the usage control profile, and not decided is never treated as permitted.".
+rule:terms-prohibited a ans:CheckRule; ans:appliesUnder under:odrl-rules-0.2;
+    ans:givesVerdict v:fail;
+    ans:verdictReason r:terms-not-acceptable;
     rdfs:comment "Prohibited, or a prohibition or duty that the receiver understands and has established it cannot keep (UC-4b).".
-rule:terms-not-decided a ans:CheckRule; ans:givesVerdict v:indeterminate;
+rule:terms-not-decided a ans:CheckRule; ans:appliesUnder under:odrl-rules-0.2;
+    ans:givesVerdict v:indeterminate;
     ans:reasonOrder ( r:unsupported-term r:missing-context r:indeterminate-policy );
-    rdfs:comment "Not decided. The reason is the first of this order that applies (UC-4a). unsupported-term: an action, a constraint, a duty or a purpose the receiver does not implement or the configuration does not list. missing-context: a fact the evaluation needs was not stated. indeterminate-policy: the terms can be read and still give no answer. The reason is kept in the verdict and in the record, and is never replaced by a more general one.".
-rule:terms-permitted a ans:CheckRule; ans:givesVerdict v:pass;
-    rdfs:comment "Permitted.".
-rule:terms-of-message a ans:CheckRule; ans:atCheck check:terms; ans:outcome o:refuse;
-    rdfs:comment "Terms of the message as a whole that are prohibited, cannot be kept or are not decided: refuse the message. Where the commitments profile in force lets terms be proposed again and the limit on rounds is not reached, the receiver may ask for different terms instead, naming the term (UC-4b, CORE-IN-10).".
-rule:terms-of-item a ans:CheckRule; ans:itemCheck check:terms;
-    rdfs:comment "Terms of an item that give anything but permitted: the failure is recorded against the item, the item is withheld and stays out of memory, and by itself it does not hold the message up (UC-4b). An item whose terms use a term the receiver cannot read is rule:item-terms-unreadable.".
-rule:item-terms-unreadable a ans:CheckRule; ans:atCheck check:terms; ans:outcome o:refuse; ans:replyReason r:unsupported-term;
-    rdfs:comment "An item's terms use a term the receiver cannot read, so it cannot keep them: the message is refused (UC-4b).".
-rule:terms-reply-limited a ans:CheckRule; ans:replyReason r:rule-not-accepted;
-    rdfs:comment "Only for a subject-scoped query, or a request refused at admission under a grant (DA-13): the reply carries this public code for a failure of terms and the record keeps the specific one, with both named. Outside those refusals this code is never sent for a failure of terms (UC-4b).".
-rule:prohibition-reads-up a ans:CheckRule;
-    rdfs:comment "A prohibition of an action or a purpose covers it and everything narrower, along every broader action or purpose at any distance. One that names something the receiver does not know covers every broader one it does know. When not all the broader ones can be established, the result is not decided (UC-10, UC-11).".
-rule:permission-reads-down a ans:CheckRule;
+    rdfs:comment "Not decided, and no matching prohibition that can be read. The reason is the first of this order that applies (UC-4a). unsupported-term: an action, a constraint, a duty or a purpose the receiver does not implement or the configuration does not list. missing-context: a fact the evaluation needs was not stated, or a purpose is listed and a broader purpose it names could not be fetched or was not stated (UC-11). indeterminate-policy: the terms can be read and still give no answer. The reason is kept in the verdict and in the record, and is never replaced by a more general one.".
+rule:terms-permitted a ans:CheckRule; ans:appliesUnder under:odrl-rules-0.2;
+    ans:givesVerdict v:pass;
+    rdfs:comment "Permitted, as the usage control profile defines it, and no matching prohibition that can be read.".
+rule:terms-of-message a ans:CheckRule; ans:appliesUnder under:odrl-rules-0.2;
+    ans:atCheck check:terms;
+    ans:outcome o:refuse;
+    rdfs:comment "The default for a message that is intact and whose terms as a whole are prohibited, cannot be kept or are not decided: refuse it. The verdict and its reason stay as the evaluation gave them. The receiver may take rule:terms-of-message-renegotiated instead where that rule allows it (UC-4b, CORE-IN-10).".
+rule:terms-of-message-renegotiated a ans:CheckRule; ans:appliesUnder under:odrl-rules-0.2;
+    ans:atCheck check:terms;
+    ans:outcome o:ask-more;
+    rdfs:comment "The allowed alternative to rule:terms-of-message. The message is intact, the commitments profile in force lets terms be proposed again and the limit on rounds is not reached: the receiver may ask for different terms, naming the term it cannot accept or what it would need. The verdict and its reason stay as the evaluation gave them (UC-4b, CORE-IN-10).".
+rule:terms-of-item a ans:CheckRule; ans:appliesUnder under:odrl-rules-0.2;
+    ans:itemCheck check:terms;
+    rdfs:comment "Terms of an item that give anything but permitted: the failure is recorded against the item with the reason the evaluation kept, and the item is withheld and stays out of memory. By itself it does not hold the message up: it is not one of the verdicts that decide the outcome of the message. Where it leaves a kind that the operation needs uncovered, rule:uncovered gives the reply. An item whose terms use a term the receiver cannot read is rule:item-terms-unreadable (UC-4b, CORE-C-1b).".
+rule:item-terms-unreadable a ans:CheckRule; ans:appliesUnder under:odrl-rules-0.2;
+    ans:atCheck check:terms;
+    ans:outcome o:refuse;
+    ans:recordReason r:unsupported-term;
+    rdfs:comment "An item's terms use a term the receiver cannot read, so it cannot keep them. It is a case of rule:precondition: the message is refused only when no case that rule:items puts before that one applies, and the coverage rule is one of those. The reply carries the same code, except where rule:terms-reply-limited or another limit on what a refusal may reveal applies (UC-4b, CORE-X-1).".
+rule:terms-reply-limited a ans:CheckRule; ans:appliesUnder under:odrl-rules-0.2;
+    ans:replyReason r:rule-not-accepted;
+    rdfs:comment "Only for a refusal of a subject-scoped query, or of a request refused at admission under a grant (DA-13): the reply carries this public code for any failure of terms, in place of the code of the verdict. The record keeps the specific code and names both. Other limits of CORE-X-1 or of the data access profile can give a public code of their own. Outside those refusals this code is never sent for a failure of terms (UC-4b).".
+rule:prohibition-reads-up a ans:CheckRule; ans:appliesUnder under:odrl-rules-0.2;
+    rdfs:comment "A prohibition of an action or a purpose covers it and everything narrower, along every broader action or purpose at any distance and not along one branch only. For actions the hierarchy is that of the policy language, in which every action is included in use. For purposes it is that of the versions the configuration fixes, of the common scheme and of each domain scheme used. A prohibition that names an action or a purpose the receiver does not know covers every broader one it does know. When not all the broader ones can be established, rule:action-not-established or rule:purpose-not-established applies, unless a matching prohibition that can be read already gives prohibited (UC-10, UC-11).".
+rule:action-not-established a ans:CheckRule; ans:appliesUnder under:odrl-rules-0.2;
+    ans:givesVerdict v:indeterminate;
+    ans:verdictReason r:unsupported-term;
+    rdfs:comment "A prohibition names an action the receiver does not know, and the receiver cannot establish all of its broader actions, or knows none of them: the result is not decided, never permitted (UC-10).".
+rule:purpose-not-established a ans:CheckRule; ans:appliesUnder under:odrl-rules-0.2;
+    ans:givesVerdict v:indeterminate;
+    ans:checkVerdict [ ans:givesVerdict v:indeterminate; ans:verdictReason r:unsupported-term; rdfs:comment "The purpose is not in a vocabulary version the configuration lists." ],
+        [ ans:givesVerdict v:indeterminate; ans:verdictReason r:missing-context; rdfs:comment "The purpose is listed, and a broader purpose it names could not be fetched or was not stated." ];
+    rdfs:comment "The receiver cannot establish all the broader purposes of a purpose, on every branch, whether it is the purpose of the use or one the terms name: the result is not decided, never permitted (UC-11). A matching prohibition that can be read still gives prohibited.".
+rule:permission-reads-down a ans:CheckRule; ans:appliesUnder under:odrl-rules-0.2;
     rdfs:comment "A permission for an action or a purpose covers the narrower ones that the versions fixed by the configuration list. One that names something the receiver does not know permits nothing. An action in the collection ns:uses/explicit, or one narrower than it, is permitted only by a permission that names that action itself (UC-10, UC-11).".

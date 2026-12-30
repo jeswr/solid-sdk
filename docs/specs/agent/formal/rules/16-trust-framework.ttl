@@ -11,9 +11,19 @@
 @prefix r: <https://w3id.org/jeswr/awp#reason/>.
 @prefix ok: <https://w3id.org/jeswr/awp#result/>.
 @prefix kind: <https://w3id.org/jeswr/awp#kind/>.
+@prefix under: <https://answerableagents.org/ns/applicability/>.
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
 
-rule:answer-without-accepted-status a ans:CheckRule; ans:atCheck check:source; ans:givesVerdict v:fail; ans:verdictReason r:source-not-authoritative;
-    rdfs:comment "A register's answer states no status, or one the profile does not define: it does not establish the party (TF-5).".
-rule:register-unreachable a ans:CheckRule; ans:givesVerdict v:indeterminate; ans:verdictReason r:lookup-failed;
-    rdfs:comment "A register that the lookup needs cannot be reached. Never acceptance (TF-7).".
+under:register-status a ans:Applicability; rdfs:label "An answer states its status";
+    rdfs:comment "Version 0.2 of the register-chain profile, and the other trust framework profiles from their next version. No version published before the change has this rule: baseline/0.1 selects version 0.1 of register-chain.".
+under:trust-framework a ans:Applicability; rdfs:label "Trust framework as it stands";
+    rdfs:comment "Every trust framework profile. A configuration that adopts the draft Trust roots follows TA-8 for evidence that is still current.".
+
+rule:answer-without-accepted-status a ans:CheckRule; ans:appliesUnder under:register-status;
+    ans:givesVerdict v:fail;
+    ans:verdictReason r:source-not-authoritative;
+    rdfs:comment "A register's answer states no status, or one the profile does not define: it does not establish the party (TF-5). The verdict is recorded on the check that relied on the answer.".
+rule:register-unreachable a ans:CheckRule; ans:appliesUnder under:trust-framework;
+    ans:givesVerdict v:indeterminate;
+    ans:verdictReason r:lookup-failed;
+    rdfs:comment "A register that the lookup needs cannot be reached. The missing answer is never read as acceptance (TF-7). Where a configuration adopts the draft Trust roots, TA-8 says when evidence that is still current may be reused instead, and rule:resolution-unavailable applies.".

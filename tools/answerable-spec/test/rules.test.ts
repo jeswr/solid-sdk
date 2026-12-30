@@ -29,8 +29,16 @@ describe("the check rules", () => {
   it("are refused when no clause is linked to them", async () => {
     const { findings } = await changed(
       "rule:resolution-conflict a",
-      'rule:nobody a ans:CheckRule; rdfs:comment "Test.".\nrule:resolution-conflict a',
+      'rule:nobody a ans:CheckRule; ans:appliesUnder under:trust-roots; rdfs:comment "Test.".\nrule:resolution-conflict a',
     );
     expect(findings?.map(({ what }) => what)).toEqual(["no clause is linked to this rule"]);
+  });
+
+  it("are refused when they do not say which versions they hold for", async () => {
+    const { findings } = await changed(
+      "rule:resolution-conflict a ans:CheckRule; ans:appliesUnder under:trust-roots;",
+      "rule:resolution-conflict a ans:CheckRule;",
+    );
+    expect(findings?.map(({ where }) => where.split("/").at(-1))).toEqual(["resolution-conflict"]);
   });
 });

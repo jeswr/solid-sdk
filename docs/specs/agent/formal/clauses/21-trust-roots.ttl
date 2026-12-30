@@ -71,8 +71,9 @@ c:TA-5 a ans:Clause;
     ans:section "3. Resolution at check time";
     ans:level level:MUST;
     ans:text "Deciding scoped authority. The gate MUST decide authority separately from identity.\n  It MUST apply the authenticated scope, status and current policy to the actual operation, kind\n  of claim, subject and purpose as applicable. It MUST apply those checks to the actual outbound\n  recipient, including any registration for the data to be released. A direct party's acceptance\n  extends only to its recorded scope. The domain profile's requirements for regulated authority still\n  apply.";
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "How a scope applies to an operation, a kind of claim, a subject and a purpose needs the policy in force.".
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:SourceAuthorityAssessmentShape;
+    ans:proseOnlyBecause "The shape covers an assessment of authority kept apart from identity: a source, a kind of claim, the subject if there is one, and the result. The purpose, the authenticated status, and how policy applies to the actual recipient need the policy in force.".
 
 c:TA-18 a ans:Clause;
     ans:clauseId "TA-18";
@@ -83,7 +84,7 @@ c:TA-18 a ans:Clause;
     dcterms:references c:CORE-OUT-7, c:TA-11, reason:source-unknown;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:key-change, rule:key-change-asked, rule:key-change-refused, rule:key-change-shown;
-    ans:proseOnlyBecause "The verdicts are in the graph. The continuity record, the evidence of a change and what the question showed are not in a trace.".
+    ans:proseOnlyBecause "The verdicts are in the graph, with the check for a message and for an action. The continuity record, how long it is kept, the evidence of a change and what the question showed are not in a trace.".
 
 c:TA-19 a ans:Clause;
     ans:clauseId "TA-19";
@@ -123,8 +124,8 @@ c:TA-8 a ans:Clause;
     ans:text "Reuse during an outage. When a lookup is unavailable,\n  the gate MAY reuse a still-current verified entry only if the domain profile permits it and TA-6 and\n  TA-7 are satisfied. Current denials, withdrawals and unresolved conflicts MUST take precedence\n  over cached positive answers, even during an outage. Their verdicts follow TA-9 and TA-10.\n  The domain profile MAY set tighter freshness limits or require an online check, for example for\n  regulated disclosure or payment. If an unavailable lookup still prevents a decision and no\n  entry qualifies for reuse, the gate MUST give `indeterminate` with `lookup-failed`.";
     dcterms:references c:TA-10, c:TA-6, c:TA-7, c:TA-9, reason:lookup-failed;
     ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy rule:resolution, rule:resolution-unavailable;
-    ans:proseOnlyBecause "The rules give the order of denials, conflicts and outages, and the verdict. Whether the domain profile permits reuse, and whether an entry is still current, are not in a trace.".
+    ans:formalisedBy rule:resolution, rule:resolution-conflict, rule:resolution-denied, rule:resolution-unavailable;
+    ans:proseOnlyBecause "The rules give the verdicts, and a comment says that denials, withdrawals and unresolved conflicts take precedence over cached positive answers and what an outage gives. Whether the domain profile permits reuse, and whether an entry is still current, are not in a trace.".
 
 c:TA-9 a ans:Clause;
     ans:clauseId "TA-9";
@@ -135,7 +136,7 @@ c:TA-9 a ans:Clause;
     dcterms:references c:CORE-C-7, c:CORE-IN-19, c:TA-11, c:TF-5, reason:evidence-invalid, reason:lookup-failed, reason:prohibited, reason:sender-key-mismatch, reason:source-not-authoritative, reason:source-unknown, reason:status-withdrawn, reason:unknown-key;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:resolution, rule:resolution-denied, rule:resolution-first-contact, rule:resolution-key, rule:resolution-no-route, rule:resolution-unavailable;
-    ans:proseOnlyBecause "Each row of the table is a rule with its verdict and reasons. The condition of a row is stated in a comment.".
+    ans:proseOnlyBecause "Each row of the table is a rule with its verdict and reasons. The condition of a row, that the reason is recorded on the check that needed the resolution, and when replacement evidence is asked for are stated in comments.".
 
 c:TA-10 a ans:Clause;
     ans:clauseId "TA-10";
@@ -145,8 +146,8 @@ c:TA-10 a ans:Clause;
     ans:text "Conflict and the gate boundary. A profile MUST define the order of routes and how to\n  handle conflicting answers. A route that cannot be reached is not a route that does not\n  exist. When a route cannot be reached, the gate MUST NOT accept a party, a key or a scope on\n  the answer of a route that comes after it in that order. A denial, a block or a withdrawal\n  from a later route still counts (TA-8). Otherwise the check gives `indeterminate` with\n  `lookup-failed`, unless TA-8 allows the gate to reuse a current entry from the route that is\n  down. If conflicting authenticated answers remain unresolved under those rules, the check\n  MUST give `indeterminate` with `indeterminate-policy`. When required resolution fails or is\n  indeterminate, the gate MUST withhold the affected content from the core and memory and\n  prevent admission or release that depends on it. Inbound integrity must pass for later checks\n  to run (CORE-C-1 in Decision Semantics).";
     dcterms:references c:CORE-C-1, c:TA-8, reason:indeterminate-policy, reason:lookup-failed;
     ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy rule:resolution-conflict, rule:resolution-unavailable;
-    ans:proseOnlyBecause "The verdicts are in the graph. The order of the routes is defined by the profile, and that affected content was withheld needs the dependencies between items.".
+    ans:formalisedBy gate:inbound, rule:resolution-conflict, rule:resolution-denied, rule:resolution-unavailable;
+    ans:proseOnlyBecause "The verdicts are in the graph, and that integrity comes first. The order of the routes is defined by the profile. That affected content was kept from the core, from memory, from admission and from release needs the dependencies between items.".
 
 c:TA-20 a ans:Clause;
     ans:clauseId "TA-20";
@@ -155,8 +156,9 @@ c:TA-20 a ans:Clause;
     ans:level level:MUST-NOT;
     ans:text "A lookup that failed at integrity. When integrity gives `indeterminate` with\n  `lookup-failed`, no sender has been established, so the message has no replay key\n  (CORE-IN-2a). The gate MUST NOT record one. The same message sent again inside its time window\n  is a first delivery and is evaluated. The gate MAY keep the digest of the message, to count\n  attempts against the bounds of TA-19 and for nothing else.";
     dcterms:references c:CORE-IN-2a, c:TA-19, reason:lookup-failed;
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "That no replay key was recorded is not visible in a trace.".
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:resolution-unavailable;
+    ans:proseOnlyBecause "The rule gives the verdict, also at integrity. That no replay key was recorded, that the same message sent again counts as a first delivery, and that a digest is kept only to count attempts are not visible in a trace.".
 
 c:TA-11 a ans:Clause;
     ans:clauseId "TA-11";
@@ -167,7 +169,7 @@ c:TA-11 a ans:Clause;
     dcterms:references c:CORE-C-7, c:CORE-E-14, c:CORE-IN-19, c:TA-18, reason:approval-denied, reason:expired, reason:source-unknown;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:first-contact-approval, rule:first-contact-denied, rule:first-contact-expired, rule:hold-sender, rule:resolution-first-contact;
-    ans:proseOnlyBecause "The hold and its reasons are in the graph. What the question showed, what the approval binds and how control of the identifier was established are not in a trace.".
+    ans:proseOnlyBecause "The hold and its reasons are in the graph. What the question showed and that it named what the sender says as the sender's words, what the approval binds, how control of the identifier was established, and that the record names the question and source-unknown are not checked.".
 
 c:TA-12 a ans:Clause;
     ans:clauseId "TA-12";
@@ -178,7 +180,7 @@ c:TA-12 a ans:Clause;
     dcterms:references c:RL-8;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:reliance-by-choice;
-    ans:proseOnlyBecause "The rule covers relying on one statement for one action. What the question about an issuer showed is not in a trace.".
+    ans:proseOnlyBecause "The rule covers relying on one statement for one action. That the prompt about an issuer is separate from the enrollment of a sender, and that it names the issuer and the claim at issue, are not in a trace.".
 
 c:TA-13 a ans:Clause;
     ans:clauseId "TA-13";
@@ -225,5 +227,6 @@ c:TA-17 a ans:Clause;
     ans:level level:MUST;
     ans:text "Reproducible traces. Conformance runs MUST use deterministic fixture dereferencing\n  and an injected clock. The new configurations MUST have their own expected outlines and\n  evidence, including an outage without a usable cache. That outline MUST require\n  `indeterminate` with `lookup-failed` on the affected check and show that no dependent content\n  was stored and no dependent action released.";
     dcterms:references reason:lookup-failed;
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "That a run used fixtures and an injected clock is a property of the run.".
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:resolution-unavailable;
+    ans:proseOnlyBecause "The rule gives the verdict that the outline of an outage requires. That a run used fixtures and an injected clock, that the new configurations have outlines of their own, and that nothing dependent was stored or released are properties of the run.".

@@ -78,7 +78,7 @@ c:CF-6 a ans:Clause;
     ans:level level:MUST-NOT;
     ans:text "A trace MUST NOT contain a private key, or personal data about a real person.";
     ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "Whether data is about a real person cannot be decided from a trace.".
+    ans:proseOnlyBecause "Whether data is about a real person cannot be decided from a trace, and no shape recognizes a private key in an arbitrary field.".
 
 c:CF-13 a ans:Clause;
     ans:clauseId "CF-13";
@@ -136,7 +136,7 @@ c:CF-7 a ans:Clause;
     dcterms:references c:CORE-C-1c;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy gate:inbound, gate:outbound, rule:comparison, rule:gate-run;
-    ans:proseOnlyBecause "The kinds of event, the fields, the phases and the outcome table are in the graph, and the checker applies them to the traces. Which claim is tested is stated in prose.".
+    ans:proseOnlyBecause "The kinds of event, the fields, the phases and the outcome table are in the graph, and the checker applies them to the traces. Which claim is tested is stated in prose, and so is that an outline takes contextReason in place of reason where an event has one.".
 
 c:CF-8 a ans:Clause;
     ans:clauseId "CF-8";
@@ -168,7 +168,7 @@ c:CF-18 a ans:Clause;
     dcterms:references c:CF-9, c:CORE-C-1c, c:DA-17;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:comparison;
-    ans:proseOnlyBecause "The rule gives the fields of an outline. Added segments and the common projection are computed from marks on the events that the graph does not define.".
+    ans:proseOnlyBecause "Only the list of fields is taken from the rule. Its kinds of event are those of CF-7 and not those of this clause: the common projection takes the shared check events alone, and an added segment takes all of its events, record included. The choice of segments, the checks that the changed layer feeds, the shared start of a branch and the comparison for Answerable Core alone are not in the graph.".
 
 c:CF-10 a ans:Clause;
     ans:clauseId "CF-10";
@@ -188,7 +188,7 @@ c:CF-11 a ans:Clause;
     dcterms:references c:CORE-L-13, c:CORE-L-9;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy ans:AgentDescriptionShape;
-    ans:proseOnlyBecause "The shape covers a description. That it carries the claim is not checked, and whether to rely on it is up to the receiver.".
+    ans:proseOnlyBecause "The shape requires a description to name the version of Answerable Core it claims. The rest of the claim, its signature, and that a receiver verifies it and may decline to rely on it are not checked.".
 
 c:CF-12 a ans:Clause;
     ans:clauseId "CF-12";

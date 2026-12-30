@@ -11,9 +11,19 @@
 @prefix r: <https://w3id.org/jeswr/awp#reason/>.
 @prefix ok: <https://w3id.org/jeswr/awp#result/>.
 @prefix kind: <https://w3id.org/jeswr/awp#kind/>.
+@prefix under: <https://answerableagents.org/ns/applicability/>.
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
 
-rule:reliance-by-choice a ans:CheckRule; ans:atCheck check:limits-approval; ans:givesVerdict v:ask-principal; ans:verdictReason r:method-not-accepted;
-    rdfs:comment "An action depends on a statement of a kind the domain profile lets a person choose to rely on, and the mandate lets someone decide (RL-8). The statement is not admitted and never reaches the core. The approver sees the statement, who made it and that nobody vouches for it. A yes covers that action only.".
-rule:method-accepted-exactly a ans:CheckRule; ans:atCheck check:fitness; ans:givesVerdict v:fail; ans:verdictReason r:method-not-accepted;
+under:reliance a ans:Applicability; rdfs:label "Reliance as it stands";
+    rdfs:comment "A configuration whose reliance profile is described by the current text. A configuration that selects an earlier version keeps the text that the registry entry of that version pins (CORE-L-15).".
+
+rule:reliance-by-choice a ans:CheckRule; ans:appliesUnder under:reliance;
+    ans:atCheck check:limits-approval;
+    ans:givesVerdict v:ask-principal;
+    ans:verdictReason r:method-not-accepted;
+    rdfs:comment "An action depends on a claim that is not admitted, a statement of it arrived, the domain profile names its kind as one a person may choose to rely on, the mandate names someone who decides, and no approval that CORE-OUT-7 accepts covers this exact action and names the statement (RL-8, CORE-OUT-15). With such an approval the approved branch of rule:support applies and nobody is asked again. The statement is not admitted and never reaches the core. The approver sees the statement, who made it and that nobody vouches for it. A yes covers that action only.".
+rule:method-accepted-exactly a ans:CheckRule; ans:appliesUnder under:reliance;
+    ans:atCheck check:fitness;
+    ans:givesVerdict v:fail;
+    ans:verdictReason r:method-not-accepted;
     rdfs:comment "The method of a statement is not itself on the list of accepted methods, a broader method being on the list or not, or the receiver does not know the method, or its policy excludes the method or one of its broader methods (RL-3, RL-9).".

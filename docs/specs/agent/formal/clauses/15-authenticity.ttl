@@ -42,7 +42,7 @@ c:AY-3 a ans:Clause;
     dcterms:references c:CORE-M-1, c:CORE-M-5;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy awp:EvidenceItemShape, awp:MessageShape;
-    ans:proseOnlyBecause "The shapes state the parts of a message and that an evidence item holds a statement or its digest. That the proof covers them needs the signed bytes.".
+    ans:proseOnlyBecause "The shapes state the parts of a message and the form of an evidence item that carries a credential or a presentation. Which content item the evidence supports, the digest that ties the two, and that the proof covers them are not checked.".
 
 c:AY-4 a ans:Clause;
     ans:clauseId "AY-4";
@@ -52,7 +52,7 @@ c:AY-4 a ans:Clause;
     ans:text "Result. What a verifier reports: the object checked by digest, the property\n  tested, the mechanism, the key, the time, the outcome, and the limits. The property tested\n  is never \"true\" or \"authorized\".";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy awp:VerificationResultShape;
-    ans:proseOnlyBecause "The shape requires the object by digest, the property, the mechanism, the verifier and the time. It cannot show that the limits it reports are the right ones.".
+    ans:proseOnlyBecause "The shape requires a value for the object, one of the permitted properties, the mechanism, the outcome and the limits, and leaves the key optional. That the value is the digest of the object, that the key is named where one was used, and that the report is right are not checked.".
 
 c:AY-5 a ans:Clause;
     ans:clauseId "AY-5";
@@ -92,4 +92,4 @@ c:AY-8 a ans:Clause;
     dcterms:references c:CORE-E-1a, c:CORE-M-13, reason:expired, reason:replay-conflict, reason:unsigned-not-allowed;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:public-request, rule:public-request-integrity, rule:unlisted-unsigned;
-    ans:proseOnlyBecause "The configuration's list of kinds is not in a trace, and unsigned-public-request is not in the published registry.".
+    ans:proseOnlyBecause "The configuration's list of kinds is not in a trace. A verifier reports unsigned-public-request, which the registry version of public-read/0.1 does not have. That a listed kind with a proof is verified in full, and that the answer carries a proof, are prose.".
