@@ -11,7 +11,13 @@ import {
   readPolicyEvidence,
   verifyStorageOwner,
 } from "@jeswr/pod-access/requests-solid";
-import { isGrantableTarget, type RoleGrant, readGrants, setGrants } from "@jeswr/pod-access/roles";
+import {
+  isGrantableTarget,
+  type RoleGrant,
+  readGrants,
+  sealAccess,
+  setGrants,
+} from "@jeswr/pod-access/roles";
 import { createSolidBackend } from "@jeswr/storage-client/solid";
 import { eventStorage } from "./access.js";
 import type { EventsRepositoryOptions } from "./repository.js";
@@ -249,6 +255,55 @@ function named(webId: string, role: RoleGrant["role"]): RoleGrant {
 }
 function ownFile({ url, etag, control, policyEtag, model }: PolicyEvidence): HostedFile {
   return { url, etag, control, policyEtag: strong(policyEtag), model };
+}
+
+function sameFile(given: HostedFile, actual: HostedFile) {
+  requireAccess(
+    given.url === actual.url &&
+      given.control === actual.control &&
+      given.model === actual.model &&
+      given.etag === actual.etag &&
+      given.policyEtag === actual.policyEtag,
+    "The file or its permissions changed",
+  );
+}
+
+// Require the complete selection, including modes which have no corresponding
+// role. A resource editor is never a manager and a reply writer gets only Append.
+function otherAccounts(proof: PolicyEvidence, owner: string, modes: string) {
+  requireAccess(!proof.sealed && !proof.securing && proof.policyEtag !== null);
+  if (proof.url.endsWith("/")) privateModes(proof.members, owner);
+  const others: string[] = [];
+  for (const row of proof.resource) {
+    requireAccess(row.agent.type === "webid");
+    if (row.agent.id === owner) continue;
+    requireAccess(row.modes.join(" ") === modes, "Unexpected hosted event permissions");
+    others.push(account(row.agent.id));
+  }
+  return others.sort();
+}
+
+function outstanding(pending: readonly HostingWrite[], target: string, control: string) {
+  const versions = new Set<string>();
+  for (const write of pending) {
+    if (!write.grant || (write.target !== target && write.url !== control)) continue;
+    requireAccess(write.target === target && write.url === control && write.method === "PUT");
+    versions.add(strong(write.ifMatch));
+  }
+  return versions;
+}
+function confirmClosed(
+  pending: readonly HostingWrite[],
+  target: string,
+  model: Model,
+  proof?: PolicyEvidence,
+) {
+  const versions = outstanding(pending, target, target + suffixFor(model));
+  if (proof)
+    requireAccess(
+      proof.sealed && !proof.securing && !versions.has(strong(proof.policyEtag)),
+      "Finish removal",
+    );
 }
 
 function privateName(paths: HostingPaths, url: string) {
@@ -659,13 +714,214 @@ export function createHostingAccess(
       ownFile(proof);
     return proof.etag;
   }
+  // This instance can make the offer only once, with the two versions returned
+  // by its own reservation. Recovery on another device can only close it.
+  const offers = new Map<string, AssignmentRights>();
   async function prepareAssignment(id: string, guard: HostingGuard) {
     const assignment = paths.assignment(id);
     await reserve(assignment.folder, guard);
     const brief = ownFile(await reserve(assignment.brief, guard));
     const request = ownFile(await reserve(assignment.request, guard));
+    offers.set(id, { brief: { ...brief }, request: { ...request } });
     return { brief, request };
   }
+
+  async function assignmentState(id: string, webId: string, phase: "empty" | "request" | "live") {
+    requireAccess(account(webId) !== owner);
+    const assignment = paths.assignment(id);
+    const view = await inspect();
+    await view.parents(assignment.brief);
+    await view.privateResource(paths.log);
+    await view.privateResource(paths.invitees);
+    requireAccess(
+      !otherAccounts(await view.evidence(eventUrl), owner, "read").includes(webId),
+      "An invited guest can't also be a co-host",
+    );
+    const brief = await view.evidence(assignment.brief);
+    const request = await view.evidence(assignment.request);
+    const reader = otherAccounts(brief, owner, "read");
+    const writer = otherAccounts(request, owner, "append read write");
+    if (phase === "live") requireAccess(reader.length === 1 && reader[0] === webId);
+    else {
+      await view.privateResource(brief.url);
+      await emptyFile(io, brief);
+    }
+    if (phase !== "empty") requireAccess(writer.length === 1 && writer[0] === webId);
+    else {
+      await view.privateResource(request.url);
+      await emptyFile(io, request);
+    }
+    return { brief, request };
+  }
+  async function assignmentRights(id: string, webId: string) {
+    const { brief, request } = await assignmentState(id, webId, "live");
+    return { brief: ownFile(brief), request: ownFile(request) };
+  }
+  async function assignmentPolicy(
+    proof: PolicyEvidence,
+    guard: HostingGuard,
+    grant?: { webId: string; role: "editor" | "viewer" },
+  ) {
+    const { url, control, policyEtag, model, version } = proof;
+    const effect: HostingWrite = {
+      target: url,
+      url: control,
+      method: "PUT",
+      ifMatch: policyEtag,
+      ...(grant && { grant: grant.role }),
+    };
+    const selection = [named(owner, "manager")];
+    if (grant) selection.push(named(grant.webId, grant.role));
+    const result = await setGrants([url], selection, {
+      ...roleOptions(model),
+      expected: { [url]: version },
+      ownOnly: true,
+      securing: !grant,
+      fetch: conditional(io, effect, guard),
+    });
+    if (result.failed.length) throw result.failed[0]?.error;
+  }
+  async function grantAssignment(
+    id: string,
+    webId: string,
+    expected: AssignmentRights,
+    guard: HostingGuard,
+  ) {
+    const receipt = offers.get(id);
+    requireAccess(receipt, "Use a fresh co-host invitation");
+    offers.delete(id);
+    sameFile(receipt.brief, expected.brief);
+    sameFile(receipt.request, expected.request);
+    const before = await assignmentState(id, webId, "empty");
+    sameFile(receipt.brief, ownFile(before.brief));
+    sameFile(receipt.request, ownFile(before.request));
+    await assignmentPolicy(before.request, guard, { webId, role: "editor" });
+    const after = await assignmentState(id, webId, "request");
+    sameFile(receipt.brief, ownFile(after.brief));
+    requireAccess(
+      receipt.request.policyEtag !== after.request.policyEtag &&
+        receipt.request.etag === after.request.etag,
+    );
+    await assignmentPolicy(after.brief, guard, { webId, role: "viewer" });
+    const granted = await assignmentRights(id, webId);
+    requireAccess(
+      receipt.brief.policyEtag !== granted.brief.policyEtag &&
+        receipt.brief.etag === granted.brief.etag &&
+        granted.request.policyEtag === after.request.policyEtag,
+    );
+    return granted;
+  }
+
+  async function exists(url: string, model: Model) {
+    const head = await io(url, { method: "HEAD" });
+    if (head.ok) return true;
+    // Absence alone says nothing about the surviving authority at the old name.
+    requireAccess(
+      head.status === 404 && (await io(url + suffixFor(model))).status === 404,
+      "Couldn't verify removal",
+    );
+    return false;
+  }
+  async function closing(url: string) {
+    const view = await inspect();
+    const folder = parent(url);
+    await view.parents(folder);
+    const directory = await exists(folder, view.model);
+    if (directory) await view.privateResource(folder);
+    if (!(await exists(url, view.model))) return { view };
+    requireAccess(directory);
+    return { view, proof: await view.evidence(url) };
+  }
+  async function privateAssignment(view: Observation, proof: PolicyEvidence) {
+    // A named ACR can itself carry the SDK's seal. The generic checker rejects
+    // metadata on that node. Only readPolicyEvidence verifies the exact marker,
+    // checks the remaining closed CSS graph and accounts for every ancestor.
+    // All parents have independently passed checkOwnerOnly in this observation.
+    if (proof.model === "acp" && (proof.sealed || proof.securing)) {
+      privateModes(proof.resource, owner);
+      strong(proof.policyEtag);
+    } else await view.privateResource(proof.url);
+  }
+  async function revoke(url: string, guard: HostingGuard) {
+    const { view, proof } = await closing(url);
+    if (!proof) return;
+    if (!proof.sealed && !proof.securing) {
+      await assignmentPolicy(proof, guard);
+      return;
+    }
+    // A previous attempt already narrowed the policy. A mark by itself proves
+    // nothing. Verify before proceeding even if that attempt lost its response.
+    await privateAssignment(view, proof);
+  }
+  async function clearAndSeal(url: string, guard: HostingGuard) {
+    const { view, proof } = await closing(url);
+    if (!proof) return;
+    await privateAssignment(view, proof);
+    if (proof.sealed) return;
+    requireAccess(proof.securing);
+    const previous = ownFile(proof);
+    await changeFile(io, guard, { method: "PUT", target: url, url, ifMatch: previous.etag });
+    const checked = await inspect();
+    await checked.parents(url);
+    const cleared = await checked.evidence(url);
+    await privateAssignment(checked, cleared);
+    requireAccess(
+      cleared.securing &&
+        cleared.policyEtag === previous.policyEtag &&
+        cleared.etag !== previous.etag,
+    );
+    await emptyFile(io, cleared);
+    const effect: HostingWrite = {
+      method: "PUT",
+      target: url,
+      url: previous.control,
+      ifMatch: previous.policyEtag,
+    };
+    await sealAccess(url, { ...roleOptions(cleared.model), fetch: conditional(io, effect, guard) });
+  }
+  async function checkRetired(id: string, pending: readonly HostingWrite[] = []) {
+    const { brief, request } = paths.assignment(id);
+    const saved = pending.map((entry) => ({ ...entry }));
+    for (const url of [brief, request]) {
+      const { view, proof } = await closing(url);
+      confirmClosed(saved, url, view.model, proof);
+      if (proof) {
+        await privateAssignment(view, proof);
+        await emptyFile(io, proof);
+      }
+    }
+  }
+  async function retireAssignment(
+    id: string,
+    guard: HostingGuard,
+    pending: readonly HostingWrite[] = [],
+  ) {
+    const { brief, request } = paths.assignment(id);
+    offers.delete(id);
+    const saved = pending.map((entry) => ({ ...entry }));
+    // Try both withdrawals before reading back content. Failure on one file
+    // must neither leave the other untouched nor be reported as success.
+    const failures: unknown[] = [];
+    const narrowed: string[] = [];
+    for (const url of [brief, request]) {
+      try {
+        await revoke(url, guard);
+        narrowed.push(url);
+      } catch (cause) {
+        failures.push(cause);
+      }
+    }
+    for (const url of narrowed) {
+      try {
+        await clearAndSeal(url, guard);
+      } catch (cause) {
+        failures.push(cause);
+      }
+    }
+    if (failures.length) throw new AggregateError(failures, "Finish removal");
+    await checkRetired(id, saved);
+  }
+
   const unavailable = async (): Promise<never> => {
     throw new Error("Hosted events unavailable");
   };
@@ -678,10 +934,10 @@ export function createHostingAccess(
     guestRights: unavailable,
     setGuestRights: unavailable,
     prepareAssignment,
-    grantAssignment: unavailable,
-    assignmentRights: unavailable,
-    retireAssignment: unavailable,
-    checkRetired: unavailable,
+    grantAssignment,
+    assignmentRights,
+    retireAssignment,
+    checkRetired,
     deleteHostedEvent: unavailable,
   });
 }
