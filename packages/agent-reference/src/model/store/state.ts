@@ -139,6 +139,8 @@ const omittedWhenAbsent: ReadonlySet<Section> = new Set([
   "configurationRefusals",
   "mandateVersions",
 ]);
+/** The header names these only when they are there. Earlier writers did not know them. */
+const declaredWhenPresent: readonly Section[] = ["mandateVersions", "refusedApprovals"];
 const optionalSections: ReadonlySet<Section> = new Set(["descriptionAddresses", "ledgerAuditHead"]);
 const typed = (section: Section): string | undefined =>
   typedSections[section as keyof typeof typedSections];
@@ -484,13 +486,14 @@ function ordered(parent: StoreNode, predicate: string) {
   return children;
 }
 
-function header(hasMandateVersions: boolean): IndexedStore {
+function header(present: readonly Section[]): IndexedStore {
   const local = new IndexedStore();
   const root = new StoreNode(ROOT, local, "RuntimeSnapshot");
   root.types.add(AWP + "RuntimeSnapshot");
   root.put(VERSION, literal("2", namedNode(XSD + "integer")));
   for (const section of sections) {
-    if (section !== "mandateVersions" || hasMandateVersions) root.add(SECTION, sectionIri(section));
+    if (!declaredWhenPresent.includes(section) || present.includes(section))
+      root.add(SECTION, sectionIri(section));
   }
   return local;
 }
@@ -659,8 +662,7 @@ export class SnapshotMemo {
     readonly contents: LayoutBlock;
   };
   private readonly verified = new WeakMap<EntryPayload, VerifiedEntry>();
-  private legacyRoot?: LayoutBlock;
-  private versionedRoot?: LayoutBlock;
+  private readonly roots = new Map<string, LayoutBlock>();
   private readonly present = new Map(
     sections.map((section) => [section, sectionHeader(section, true)]),
   );
@@ -675,13 +677,12 @@ export class SnapshotMemo {
     return this.output ? this.output.root.bytes + this.output.contents.bytes : "";
   }
 
-  private snapshotRoot(hasMandateVersions: boolean): LayoutBlock {
-    if (hasMandateVersions) {
-      this.versionedRoot ??= layoutBlock(header(true));
-      return this.versionedRoot;
-    }
-    this.legacyRoot ??= layoutBlock(header(false));
-    return this.legacyRoot;
+  private snapshotRoot(state: RuntimeState): LayoutBlock {
+    const present = declaredWhenPresent.filter((section) => state[section] !== undefined);
+    const key = present.join();
+    const root = this.roots.get(key) ?? layoutBlock(header(present));
+    this.roots.set(key, root);
+    return root;
   }
 
   write(state: RuntimeState): string {
@@ -755,7 +756,7 @@ export class SnapshotMemo {
     for (const id of [...policies.keys()].sort()) chunks.push(policies.get(id)!);
     const body = chunks.join("");
     const contents = contentsHeader(body);
-    const root = this.snapshotRoot(state.mandateVersions !== undefined);
+    const root = this.snapshotRoot(state);
     const bytes = root.bytes + contents.bytes + body;
     assertLocalSnapshotSize(bytes);
     this.entries = next;
@@ -874,10 +875,10 @@ function readSnapshotHeader(dataset: Store): ReturnType<typeof literal> {
   if (version.value !== "2")
     throw new UnsupportedSnapshotVersion(`unsupported state version ${version.value}`);
   const declared = new Set(root.terms(SECTION).map(named));
-  const hasMandateVersions = declared.has(sectionIri("mandateVersions"));
+  const absent = sections.filter((section) => !declared.has(sectionIri(section)));
   if (
-    declared.size !== sections.length - (hasMandateVersions ? 0 : 1) ||
-    sections.some((section) => section !== "mandateVersions" && !declared.has(sectionIri(section)))
+    declared.size !== sections.length - absent.length ||
+    absent.some((section) => !declaredWhenPresent.includes(section))
   )
     throw new TypeError("Missing or unknown snapshot section header");
   const digest = root.term(CONTENTS_DIGEST);

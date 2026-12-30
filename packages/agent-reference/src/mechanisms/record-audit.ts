@@ -260,6 +260,7 @@ export async function auditReleases(
                   agreements,
                   !!chain.prunedThroughSeq,
                 ),
+                !!chain.prunedThroughSeq,
                 approvals,
                 spent,
                 !!prior,
@@ -426,6 +427,8 @@ async function verifyLinks(
   binding: LinkedBinding,
   release: AuditedRelease,
   held: ReleasePurpose,
+  /** Rows were removed, so an answer that is not there may have been one of them. */
+  pruned: boolean,
   approvals: Map<string, LedgerEntry>,
   spent: Set<string>,
   repeat: boolean,
@@ -448,19 +451,21 @@ async function verifyLinks(
     const approval = answer ?? approvals.get(link.id);
     const intent = link.intent;
     const combined = binding.intent && binding.ruleDigest && binding.approval === link.id;
-    // An action that states no purpose leaves it to the question about the message.
-    const stated = combined ? held.known : release.action.purpose !== undefined;
-    const expected = combined ? held.purpose : release.action.purpose;
     const other = link.actionDigest !== release.actionDigest && link.id !== pairedApproval;
+    // The question about the reply itself can have the purpose of the request that it answers.
+    const reply = combined || (other && binding.replyContext && binding.approval === link.id);
+    // An action that states no purpose leaves it to the question about the message.
+    const stated = reply ? held.known : release.action.purpose !== undefined;
+    const expected = reply ? held.purpose : release.action.purpose;
     if (
-      !approval ||
+      (!approval && !pruned) ||
       !intent ||
       link.decision !== "approve" ||
-      approval.record.decision !== link.decision ||
+      (approval && approval.record.decision !== link.decision) ||
       (!repeat && spent.has(link.id)) ||
       identifiedAction(intent).actionId !== link.actionId ||
       actionDigest(intent) !== link.actionDigest ||
-      approval.record.actionDigest !== link.actionDigest ||
+      (approval && approval.record.actionDigest !== link.actionDigest) ||
       intent.conversation !== release.action.conversation ||
       (other &&
         (intent.action !== "distribute" ||
@@ -469,8 +474,11 @@ async function verifyLinks(
           (stated && intent.purpose !== expected)))
     )
       return false;
-    if (other && combined && !held.known && intent.purpose !== release.action.purpose)
+    if (other && reply && !held.known && intent.purpose !== release.action.purpose) unknown = true;
+    if (!approval) {
       unknown = true;
+      continue;
+    }
     if (answer) continue;
     if (
       !(await verify?.(approval, {
@@ -526,6 +534,14 @@ async function judge(
   if (again.approvals && again.outcome !== "deny") {
     // A message names the answers it rests on. Without them, nothing says which it used.
     if (!links && (message || typeof releaseEntry.record.messageId === "string"))
+      return indeterminate;
+    if (
+      pruned &&
+      links?.some(
+        ({ id, actionDigest }) =>
+          actionDigest === digest && !answers.some(({ record }) => record.id === id),
+      )
+    )
       return indeterminate;
     const counted = await evidence.verifyDesignated?.(answers, {
       action,

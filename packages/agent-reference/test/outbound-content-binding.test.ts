@@ -1097,7 +1097,10 @@ it("names the rule in force when the delivery row of a relayed message is writte
   expect(await f.runtime.auditRecord()).toMatchObject({ judged: 1, inside: 1, outside: [] });
 });
 
-it("keeps a payment under the rule that reserved it when that rule ends in the flush", async () => {
+it.each([
+  ["relayed", false],
+  ["not relayed", true],
+])("keeps a payment under the rule that reserved it when that rule ends in the flush (%s)", async (_, bare) => {
   let advance = false;
   const f = await fixture({
     nextRule: true,
@@ -1119,7 +1122,7 @@ it("keeps a payment under the rule that reserved it when that rule ends in the f
   });
   const evidence = await f.admit("urn:statement:catalogue", { subject });
   const before = f.store.load();
-  refused(await f.send(evidence), "approval-mismatch");
+  refused(await f.send(evidence, { bare }), "approval-mismatch");
   expect(advance).toBe(true);
   const after = f.store.load();
   for (const section of ["outbox", "paymentTotals", "paymentReservations"] as const)

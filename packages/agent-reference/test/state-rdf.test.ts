@@ -111,6 +111,27 @@ it("round-trips a populated real state across every section, including native or
   ).toBe(true);
 });
 
+it.each<[string, readonly string[]]>([
+  ["neither", []],
+  ["mandateVersions", ["mandateVersions"]],
+  ["refusedApprovals", ["refusedApprovals"]],
+  ["both", ["mandateVersions", "refusedApprovals"]],
+])("opens a snapshot that declares only the later sections it holds (%s)", (_, held) => {
+  const later = {
+    mandateVersions: { "urn:mandate:fictional": { version: 3, digest: digestOf("mandate") } },
+    refusedApprovals: { "urn:approval:late": "2026-11-13T10:00:00.000Z" },
+  };
+  const state = normaliseState({
+    ...emptyState(),
+    ...Object.fromEntries(Object.entries(later).filter(([section]) => held.includes(section))),
+  });
+  const bytes = writeNQuads(stateDataset(state));
+  // A reader from before a section existed accepts only the sections it knows.
+  for (const section of Object.keys(later))
+    expect(bytes.includes(section), section).toBe(held.includes(section));
+  expect(digestOf(stateFromRdf(readNQuads(bytes)))).toBe(digestOf(state));
+});
+
 it("keeps the generic sections at the ratchet and rejects an unclassified section", () => {
   const { sections } = JSON.parse(
     readFileSync(new URL("fixtures/state-generic-sections.json", import.meta.url), "utf8"),

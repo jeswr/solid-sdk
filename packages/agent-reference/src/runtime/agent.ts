@@ -2201,6 +2201,7 @@ export class AgentRuntime {
         // The runtime serializes release attempts. Keep the reservation in this attempt's
         // state until its outcome is saved, and restore the previous values if it aborts.
         return {
+          decision,
           undo,
           release: (reason) => {
             undo();
@@ -18351,7 +18352,12 @@ export class AgentRuntime {
   private answerTo(decided: { actionDigest?: string; messageDigest?: string }, closed = false) {
     const { messageId, messageDigest, digestBasis, check, configuration, reason } = this.aboutRow(
       (row) =>
-        (closed ? this.isRequest(row, decided) : row.type === "approval") &&
+        (closed
+          ? // A held message is closed by its own digest, also when the question was about its sender.
+            this.isRequest(row, decided) ||
+            row.type === "trust-requested" ||
+            row.type === "configuration-approval-requested"
+          : row.type === "approval") &&
         (decided.actionDigest
           ? row.actionDigest === decided.actionDigest
           : !!row.messageDigest && row.messageDigest === decided.messageDigest),
@@ -21220,7 +21226,9 @@ export class AgentRuntime {
         this.rejectReplyPlan(conv.id, message.inReplyTo ?? replyTo, "approval-mismatch");
       link(held.id, opts.held.intent);
       const request =
-        opts.held?.rule && this.replyPurpose02(conv.id) ? message.inReplyTo : undefined;
+        (opts.held.rule || message.kind === "deliver") && this.replyPurpose02(conv.id)
+          ? message.inReplyTo
+          : undefined;
       // The audit can read the statement of purpose even if the request is later erased.
       const requestPurpose = request ? this.replyRequestPurpose(conv.id, request) : undefined;
       approvalBindingRecord = {
@@ -22245,14 +22253,19 @@ export class AgentRuntime {
       });
       const { announce } = sealed;
       payment = sealed.payment;
+      if (payment) {
+        // The row names the rule that the payment is charged to. A change after this stops the
+        // release, also when the row is not written yet.
+        lastDecision = payment.decision;
+        recordedBasis = releaseBasis();
+      }
       if (relayed) {
         this.recordItemTransfer(message, conv, false);
         recordWithdrawal();
         // Signatures, reservations, transfers and withdrawals must reach the principal before carriage.
         let refusal = bindingRefusal(await ensureRecord());
         if (!refusal && mirroredRelease) {
-          // The flush can take long, so look again at what the row names. A payment is charged
-          // to the rule that reserved it: the row names that one, and a change stops the release.
+          // The flush can take long, so look again at what the row names.
           if (opts.intent && !payment) permittedNow(opts.intent);
           recordDelivery();
           // Require the principal's copy of the delivery row before exposing the packet.

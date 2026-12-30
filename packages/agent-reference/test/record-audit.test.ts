@@ -762,3 +762,108 @@ it.each([
     expect(result.judged[0]?.verdict).toBe("outside");
   }
 });
+
+describe("a named answer that is not in the record", () => {
+  const use = intent("use");
+  const digest = actionDigest(use);
+  const document: ActionIntent = {
+    ...use,
+    action: "distribute",
+    parameters: { messageDigest: "sha-256:document" },
+  };
+  const linkOf = (id: string, action: ActionIntent) => ({
+    id,
+    decision: "approve",
+    actionId: `urn:awp:action:${actionDigest(action)}`,
+    actionDigest: actionDigest(action),
+    intent: action,
+  });
+  /** The record of one release, whole or without its first row. */
+  const recorded = (pruned: boolean, links: object[], extra: object, ...rows: object[]) => {
+    const entries = new MemoryLedger();
+    const first = entries.append({ type: "earlier" }, at);
+    const count = rows.length;
+    for (const row of [
+      ...rows,
+      decision("use"),
+      check,
+      {
+        ...message,
+        actionId: `urn:awp:action:${digest}`,
+        actionDigest: digest,
+        releaseDecision: count + 2,
+        approvalBinding: {
+          message: message.id,
+          messageDigest: "sha-256:document",
+          links,
+          ...extra,
+        },
+      },
+      { ...go, messageId: message.id, digestBasis: "document", messageDigest: "sha-256:document" },
+    ])
+      entries.append(row as { type: string }, at);
+    if (pruned)
+      entries.append(
+        {
+          type: "ledger-checkpoint",
+          lastPrunedSeq: first.seq,
+          lastPrunedHash: first.hash,
+          prunedSegments: ["segment-1"],
+        },
+        at,
+      );
+    return { entries: entries.entries().slice(pruned ? 1 : 0), head: entries.head() };
+  };
+
+  it.each([
+    ["approval of the document", false, "outside"],
+    ["approval of the document", true, "indeterminate"],
+    ["answer of a named approver", false, "outside"],
+    ["answer of a named approver", true, "indeterminate"],
+  ] as const)("judges a missing %s (rows removed: %s) as %s", async (which, pruned, expected) => {
+    const named = which === "answer of a named approver";
+    const approvals = { count: 1, people: ["urn:test:a"], distinctFromRequester: true };
+    const answer = { type: "organisation-approval", decision: "approve", actionDigest: digest };
+    const { entries, head } = recorded(
+      pruned,
+      named
+        ? [linkOf("urn:test:kept", use), linkOf("urn:test:missing", use)]
+        : [linkOf("urn:test:missing", document)],
+      { approval: named ? "urn:test:kept" : "urn:test:missing" },
+      ...(named ? [{ ...answer, id: "urn:test:kept" }] : []),
+    );
+    const report = await auditReleases(
+      entries,
+      (...args) => {
+        const result = evaluate(...args);
+        return result && { ...result, ...(named && { approvals }) };
+      },
+      {
+        head,
+        verifyApproval: async () => true,
+        verifyDesignated: async (rows) => rows.map(({ record }) => String(record.id)),
+      },
+    );
+    expect(report.judged.map(({ verdict }) => verdict)).toEqual([expected]);
+  });
+
+  it.each([
+    ["the purpose of the request", "urn:test:asked", "urn:test:asked", "inside"],
+    ["another purpose", "urn:test:other", "urn:test:asked", "outside"],
+    ["the purpose of the action, not of the request", use.purpose, "urn:test:asked", "outside"],
+  ] as const)("judges a separate approval of a reply for %s", async (_, purpose, asked, expected) => {
+    const held = { ...document, purpose } as ActionIntent;
+    const id = "urn:test:document-approval";
+    const { entries, head } = recorded(
+      false,
+      [linkOf(id, held)],
+      { approval: id, replyContext: { request: "urn:test:request", requestPurpose: asked } },
+      { type: "approval", id, decision: "approve", actionDigest: actionDigest(held) },
+    );
+    const report = await auditReleases(entries, evaluate, {
+      head,
+      verifyApproval: async () => true,
+    });
+    expect(report.judged.map(({ verdict }) => verdict)).toEqual([expected]);
+  });
+});

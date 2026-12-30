@@ -773,9 +773,7 @@ it("refuses a reference with the specific reason for undecided terms", async () 
   const pinned = required(rt["trust"].keysFor(sender.actor, "actor", at)[0]);
   Object.assign(inbound["deps"], {
     earlierRepresentation: () => ({
-      role: "representation",
-      format: "jws-compact",
-      value: f.peer.representationJws,
+      item: { role: "representation", format: "jws-compact", value: f.peer.representationJws },
     }),
   });
   const read = await inbound.admitStatements([{ jws: await signClaim(f.peer.ownerKey, claim) }], {

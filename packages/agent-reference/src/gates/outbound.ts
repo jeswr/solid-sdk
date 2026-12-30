@@ -284,6 +284,8 @@ export type ReleaseRefusal = RefusalDetails &
   );
 /** Money reserved for one release. It is held in memory until the runtime next saves its state. */
 export interface PaymentHold {
+  /** The decision whose rule the payment is charged to. */
+  readonly decision: AuthorisationDecision;
   /** Put back the totals and the order. Safe to repeat. */
   undo(): void;
   /** Undo, then record why the money was given back. */

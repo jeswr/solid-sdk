@@ -5159,12 +5159,21 @@ it.each([
     .entries()
     .map((e) => e.record)
     .filter((r) => r.actionDigest === hold.digest);
-  expect(rows.filter((r) => r.type === "approval")).toEqual([
-    expect.objectContaining({
-      decision: "timeout",
-      detail: reason === "sender-established" ? "superseded" : reason,
-    }),
-  ]);
+  // A stop is no answer, so the decision that closes the question stands alone.
+  expect(rows.filter((r) => r.type === "approval")).toEqual(
+    reason === "stopped-by-principal"
+      ? []
+      : [
+          expect.objectContaining({
+            decision: "timeout",
+            detail: reason === "sender-established" ? "superseded" : reason,
+          }),
+        ],
+  );
+  if (reason === "stopped-by-principal")
+    expect(ledger.entries().map((e) => e.record)).toContainEqual(
+      expect.objectContaining({ type: "gate-decision", outcome: "refuse", reason }),
+    );
   expect(rows).toContainEqual(expect.objectContaining({ type: "question-dropped", reason }));
   expect(
     verifyCoreRecord(ledger.entries(), ledger.head()).findings.filter(
@@ -5591,7 +5600,7 @@ it.each([
   const ensure = gate.ensureRecord.bind(gate);
   let unavailable = true;
   const record = vi.spyOn(gate, "ensureRecord").mockImplementation((...args) => {
-    if (unavailable && runtime.conversation(conversation)?.phase === "negotiating") {
+    if (unavailable) {
       unavailable = false;
       return Promise.resolve(false);
     }
