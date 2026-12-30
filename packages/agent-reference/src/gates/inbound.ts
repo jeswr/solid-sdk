@@ -5101,7 +5101,10 @@ export class Admission {
   failIntegrity(reason: string, detail: string, roots?: Answer): void {
     this.done.add("integrity");
     // TF-7: a lookup that could not be completed leaves the check undecided. It still refuses.
-    const undecided = reason === "lookup-failed" || roots?.result.verdict === "indeterminate";
+    const undecided =
+      reason === "lookup-failed" ||
+      reason === "missing-context" ||
+      roots?.result.verdict === "indeterminate";
     this.gate.verdictEvent(
       "integrity",
       undecided ? "indeterminate" : "fail",

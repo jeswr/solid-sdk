@@ -38,13 +38,14 @@ import { signPrincipalInstruction } from "../src/mechanisms/statements.js";
 import { type PinnedKey, TrustStore } from "../src/mechanisms/trust.js";
 import { MessageNode } from "../src/model/message-nodes.js";
 import { stateDataset, stateFromRdf } from "../src/model/store/state.js";
-import { CONFIG_ED25519, CONFIG_QUERY } from "../src/profile/configurations.js";
+import { alternativeWireId, CONFIG_ED25519, CONFIG_QUERY } from "../src/profile/configurations.js";
 import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
 import { AgentRuntime, type OutboundMessage } from "../src/runtime/agent.js";
 import type { HandlerContext, OperationHandler } from "../src/runtime/operations.js";
 import { respondWithReplies, wireDigest } from "../src/runtime/transmission.js";
 import { Cast, craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
 import { reissue } from "../src/setup.js";
+import { FixedUsageModel } from "../src/standins/usage-model.js";
 import { FileLedger, type LedgerEntry, MemoryLedger } from "../src/store/ledger.js";
 import {
   domainValue,
@@ -119,9 +120,14 @@ async function fixture(
     coreVersion?: string;
     fileLedger?: (name: string) => FileLedger;
     stateStore?: (name: string) => StateStore;
+    /** The offeror's adapter for the configuration of every message. */
+    adapter?: { installed: boolean };
   } = {},
 ) {
   const { delivery } = options;
+  const wireId = options.adapter
+    ? alternativeWireId("usage-control-odrl-model-tighten")
+    : CONFIG_ED25519;
   const relayPurpose = options.allowRelease ? service : "urn:purpose:quote";
   let time = Date.parse("2026-11-13T09:00:00.000Z");
   const now = () => new Date(time);
@@ -399,6 +405,7 @@ async function fixture(
         new MemoryLedger({ segmentMaxEntries: options.segmentMaxEntries }),
     };
     stores.set(who.name, saved);
+    const installed = who.name === offeree.name || options.adapter?.installed;
     const p = cast.get(who.name);
     const trust = await TrustStore.load(cast.trust.get(who.name));
     const mirror = who.name === offeror.name ? recordMirror : undefined;
@@ -407,7 +414,9 @@ async function fixture(
       actorKeys: [p.actorKey],
       mandateJws: p.mandateJws,
       representationJws: p.representationJws,
-      accepted: options.mixed ? [CONFIG_ED25519, CONFIG_QUERY] : [CONFIG_ED25519],
+      accepted: options.mixed
+        ? [CONFIG_ED25519, CONFIG_QUERY]
+        : [installed ? wireId : CONFIG_ED25519],
       trust,
       handlers: [handler],
       ...(changes
@@ -449,6 +458,10 @@ async function fixture(
           name: String,
         }),
         recordMirror: mirror,
+        ...(options.adapter &&
+          installed && {
+            usageModel: new FixedUsageModel(),
+          }),
         ...(changes ? { configuration: current } : {}),
         ...(options.mixed
           ? {
@@ -474,7 +487,7 @@ async function fixture(
     terms: relay ? { ...terms, purpose: relayPurpose } : terms,
     models: [],
     discover: false,
-    configuration: CONFIG_ED25519,
+    configuration: wireId,
   });
   expect(started.outbound.length, started.reason ?? started.detail).toBe(1);
   const offer = required(started.outbound[0]);
@@ -7740,11 +7753,8 @@ it.each([
   f.b.close();
 });
 
-/**
- * The next message is verified, but this agent has no adapter for its configuration. Only the
- * way in: without the adapter the outbound gate also keeps an answer back until it returns.
- */
-const withoutAdapter = (a: AgentRuntime) => {
+/** The next message is verified, but its identity method is not one of its configuration. */
+const withOtherIdentity = (a: AgentRuntime) => {
   const inbound = a["inbound"];
   const verify = inbound.verifyIntegrity.bind(inbound);
   vi.spyOn(inbound, "verifyIntegrity").mockImplementationOnce(async (...args) => {
@@ -7753,14 +7763,14 @@ const withoutAdapter = (a: AgentRuntime) => {
     return {
       ok: false,
       reason: "unsupported-configuration",
-      detail: "The selected identity or authority adapter is not installed.",
+      detail: "The declared identity method is not listed in this configuration.",
       message: checked.message,
       unsupportedSender: checked.signedBy,
     };
   });
 };
 
-it("keeps an offer for the acceptance that waits when another one has no adapter", async () => {
+it("keeps an offer for the acceptance that waits when another one has a refused identity", async () => {
   const f = await fixture(quote, undefined, false, true);
   const accept = await f.approveAccept();
   const undecided = vi.spyOn(f.a["inbound"], "checkRepresentation").mockResolvedValueOnce({
@@ -7776,13 +7786,13 @@ it("keeps an offer for the acceptance that waits when another one has no adapter
   expect((await f.a.receive(accept.wire)).outbound[0]?.kind).toBe("indeterminate");
   undecided.mockRestore();
   const other = (id: string) => craftSigned(f.cast.get(offeree.name), { ...accept.message, id });
-  withoutAdapter(f.a);
+  withOtherIdentity(f.a);
   expect((await f.a.receive(await other("urn:test:second"))).outbound[0]?.message).toMatchObject({
     kind: "indeterminate",
     body: { reason: "missing-context", ref: "urn:test:second" },
   });
   expect((await f.a.receive(accept.wire)).outbound[0]?.kind).toBe("receipt");
-  withoutAdapter(f.a);
+  withOtherIdentity(f.a);
   expect((await f.a.receive(await other("urn:test:third"))).outbound[0]?.message).toMatchObject({
     kind: "refuse",
     body: { reason: "protocol-violation", ref: "urn:test:third" },
@@ -7792,58 +7802,70 @@ it("keeps an offer for the acceptance that waits when another one has no adapter
 });
 
 it.each([
-  "configuration",
-  "trust",
-  "named",
-])("keeps the place of an acceptance that waits when its adapter goes: %s", async (route) => {
-  const f = await fixture(quote, undefined, route === "trust", true, true, {
-    configurationApproval: route === "configuration",
-  });
+  "first",
+  "waiting",
+  "waiting, then stopped",
+  "another",
+])("decides nothing about an acceptance while its adapter is missing: %s", async (state) => {
+  const adapter = { installed: true };
+  const f = await fixture(quote, undefined, true, true, true, { adapter });
   const accept = await f.approveAccept();
-  const setup = (a: AgentRuntime) => {
-    if (route === "trust")
-      Object.assign(a["options"].gates!, {
-        trust: { levels: ["own-list"], onUnknown: "ask-principal" },
-      });
-    if (route === "named")
-      vi.spyOn(a["inbound"], "checkRepresentation").mockResolvedValue({
-        type: "representation-assessment",
-        evaluator: offeror.actor,
-        actor: offeree.actor,
-        party: offeree.party,
-        operation: operation.id,
-        at: f.now().toISOString(),
-        outcome: "unresolved",
-        reason: "approval-required",
-        deciderRole: "urn:test:role",
-      });
-  };
-  if (route === "configuration") weaker(f);
-  setup(f.a);
-  expect((await f.a.receive(accept.wire)).disposition).toBe("pending-approval");
-  f.a.close();
-  const a = await f.open(offeror);
-  setup(a);
-  const saved = () => {
-    const { trustHolds, configurationHolds, recordMessages } = a["state"];
-    return structuredClone({ trustHolds, configurationHolds, recordMessages });
-  };
-  const before = saved();
-  withoutAdapter(a);
-  expect(await a.receive(accept.wire)).toMatchObject({
-    disposition: "pending-approval",
-    outbound: [],
-  });
-  const changed = await craftSigned(f.cast.get(offeree.name), {
+  let { a } = f;
+  if (state !== "first") {
+    Object.assign(a["options"].gates!, {
+      trust: { levels: ["own-list"], onUnknown: "ask-principal" },
+    });
+    expect((await a.receive(accept.wire)).disposition).toBe("pending-approval");
+  }
+  a.close();
+  adapter.installed = false;
+  a = await f.open(offeror);
+  if (state.endsWith("stopped"))
+    for (const [i, action] of (["stop", "resume"] as const).entries())
+      await a[action](
+        await signPrincipalInstruction(f.cast.get(offeror.name).ownerKey, {
+          type: "PrincipalInstruction",
+          actor: offeror.actor,
+          issuer: offeror.party,
+          action,
+          sequence: i + 1,
+          issuedAt: f.now().toISOString(),
+          validUntil: new Date(f.now().getTime() + 3600000).toISOString(),
+        }),
+      );
+  const other = await craftSigned(f.cast.get(offeree.name), {
     ...accept.message,
-    expiresAt: new Date(Date.parse(accept.message.expiresAt) - 1000).toISOString(),
+    ...(state === "another"
+      ? { id: "urn:test:another" }
+      : { expiresAt: new Date(Date.parse(accept.message.expiresAt) - 1000).toISOString() }),
   });
-  withoutAdapter(a);
-  expect(await a.receive(changed)).toMatchObject({ reason: "replay-conflict", outbound: [] });
-  expect(saved()).toEqual(before);
-  f.advance(Date.parse(accept.message.expiresAt) - f.now().getTime());
-  await a.receive(accept.wire);
-  expect(a["state"].recordMessages[f.offer.id]?.refusalReason).toBe("expired");
+  const saved = () => structuredClone(a["state"]);
+  const { ledger } = required(f.stores.get(offeror.name));
+  const before = saved();
+  for (const wire of [accept.wire, other]) {
+    expect(await a.receive(wire)).toMatchObject({
+      disposition: "pending-approval",
+      reason: "missing-context",
+      outbound: [],
+    });
+    expect(ledger.entries().at(-1)?.record).toMatchObject({
+      type: "gate-decision",
+      outcome: "refuse",
+      reason: "missing-context",
+    });
+  }
+  const { recordMessages, seen, trustHolds, configurationHolds, conversations } = saved();
+  expect({ recordMessages, seen, trustHolds, configurationHolds, conversations }).toEqual({
+    recordMessages: before.recordMessages,
+    seen: before.seen,
+    trustHolds: before.trustHolds,
+    configurationHolds: before.configurationHolds,
+    conversations: before.conversations,
+  });
+  a.close();
+  adapter.installed = true;
+  a = await f.open(offeror);
+  expect((await a.receive(accept.wire)).outbound.map((o) => o.kind)).toEqual(["receipt"]);
   a.close();
   f.b.close();
 });

@@ -10978,22 +10978,16 @@ export class AgentRuntime {
       this.reject("capacity", "replay set is full; refusing new input");
     }
     if (!checked.ok) {
+      // Without its adapter no answer can leave, and the acceptance may be fine once it is back.
+      if (ownOffer && !alternativeInstalled(this.options.gates ?? {}, msg.configuration)) {
+        const reason = "missing-context";
+        admission.failIntegrity(reason, checked.detail);
+        admission.refuse(reason, checked.detail);
+        return this.result("pending-approval", { reason, outbound: [] });
+      }
       admission.failIntegrity(checked.reason, checked.detail);
       const other = await this.answerOtherAcceptance(msg, admission);
       if (other) return other;
-      // One that waits here keeps its place, whatever became of the adapter since.
-      const waiting = ownOffer
-        ? (this.retainedMessageViews.get(msg.id) ??
-          Object.values(this.state.trustHolds).find(
-            ({ message }) => message.id === msg.id && message.from.actor === msg.from.actor,
-          )?.message)
-        : undefined;
-      if (waiting && digestOf(waiting) !== msgDigest) {
-        admission.failIntegrity("replay-conflict", "message id reused with different content");
-        this.reject("replay-conflict", "message id reused with different content");
-      }
-      if (waiting && instantBefore(at, msg.expiresAt))
-        return this.result("pending-approval", { reason: "missing-context", outbound: [] });
       const settled = await this.refuseAcceptanceConfiguration(msg, admission, replayIdentity);
       if (settled) return settled;
       return this.refuseConfiguration(
