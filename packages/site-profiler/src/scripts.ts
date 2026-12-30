@@ -452,12 +452,41 @@ export interface ScriptAnalysis {
 export const SCRIPT_SIZE_LIMIT = 512 * 1024;
 
 function parseScript(source: string): N {
-  const opts = { ecmaVersion: "latest" as const, locations: true, allowHashBang: true };
+  const opts = {
+    ecmaVersion: "latest" as const,
+    locations: true,
+    allowHashBang: true,
+    // An event handler's text is the body of a function.
+    allowReturnOutsideFunction: true,
+  };
   try {
     return parse(source, { ...opts, sourceType: "script" }) as unknown as N;
   } catch {
     return parse(source, { ...opts, sourceType: "module" }) as unknown as N;
   }
+}
+
+/** Stands for the parts of a template literal that only the running script knows. */
+export const UNKNOWN_PART = "profiler0unknown0part";
+
+/** The texts that a script holds, or undefined when it can't be parsed. */
+export function scriptTexts(source: string): string[] | undefined {
+  const texts: string[] = [];
+  try {
+    if (Buffer.byteLength(source, "utf8") > SCRIPT_SIZE_LIMIT) return undefined;
+    walk(parseScript(source), (node) => {
+      if (node.type === "Literal" && typeof node.value === "string") texts.push(node.value);
+      if (node.type !== "TemplateLiteral") return;
+      const parts = list(node, "quasis").map((quasi) => {
+        const { cooked, raw } = quasi.value as { cooked?: string | null; raw: string };
+        return cooked ?? raw;
+      });
+      texts.push(parts.join(UNKNOWN_PART));
+    });
+  } catch {
+    return undefined;
+  }
+  return texts;
 }
 
 /** Credential literals are evidence only: the contract cannot replay script variables. */

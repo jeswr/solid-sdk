@@ -70,9 +70,17 @@ const FALLBACK_CHROMIUM = ["/opt/pw-browsers/chromium-1243/chrome-linux64/chrome
 
 // A sandboxed frame in its own process starts before Playwright can stop its requests.
 const ONE_PROCESS = "--disable-site-isolation-trials";
+/** The browsers that were launched with the setting above. */
+const guarded = new WeakSet<Browser>();
 
-/** Launch headless Chromium; SAB_CHROMIUM_PATH overrides the executable. */
+/** Launch headless Chromium for profiling; SAB_CHROMIUM_PATH overrides the executable. */
 export async function launchChromium(): Promise<Browser> {
+  const browser = await launch();
+  guarded.add(browser);
+  return browser;
+}
+
+async function launch(): Promise<Browser> {
   const { chromium } = await import("playwright");
   const override = process.env.SAB_CHROMIUM_PATH;
   if (override)
@@ -166,6 +174,8 @@ export async function profileSite(options: ProfileOptions): Promise<ProfileResul
   const labeller = options.labeller ?? heuristicLabeller;
   const warnings: string[] = [];
 
+  if (options.browser && !guarded.has(options.browser))
+    throw new Error("Profile with a browser from launchChromium(), or let the profiler launch one");
   const browser = options.browser ?? (await launchChromium());
   const context = await browser.newContext({ serviceWorkers: "block" });
   const cookieSecrets = new Set<string>();

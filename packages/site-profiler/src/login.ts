@@ -6,12 +6,15 @@
 
 import type { LoginRoute } from "@jeswr/site-model";
 import type { BrowserContext, Cookie } from "playwright";
-import { isCsrfFieldName, parseForms } from "./forms.js";
+import { isCsrfFieldName, parseForms, signInSignature } from "./forms.js";
 import { attr, descendants, parseHtml, text } from "./html.js";
 import type { Recorder } from "./recorder.js";
 import type { EndpointCandidate, FormInfo } from "./types.js";
 import { urlCredentials } from "./url-credentials.js";
 import { normaliseUrl, sameOrigin } from "./util.js";
+
+/** How long a page may take to show its password form after it loaded. */
+const FORM_WAIT_MS = 3_000;
 
 export interface LoginObservation {
   success: boolean;
@@ -90,19 +93,32 @@ export async function performLogin(
     return error ? { success: false, loginPageUrl: url, sessionCookies: [], error } : undefined;
   };
 
+  /** The page with its password form. A script may add the form a little after the page loads. */
+  const readPage = async (waits: (html: string) => boolean) => {
+    let html = await pageBody();
+    const find = () => parseForms(html, page.url()).find((f) => f.hasPassword);
+    if (!find() && waits(html)) {
+      const field = page.locator('form input[type="password" i]').first();
+      await field.waitFor({ state: "attached", timeout: FORM_WAIT_MS }).catch(() => undefined);
+      html = await pageBody();
+    }
+    return { html, form: find() };
+  };
+
   try {
     const opened = await open(startUrl);
     if (opened) return opened;
     let loginPageUrl = page.url();
-    let html = await pageBody();
-    let form = parseForms(html, loginPageUrl).find((f) => f.hasPassword);
+    // A link to the sign-in page leads there at once.
+    const start = await readPage((html) => !findLoginLink(html, loginPageUrl));
+    let form = start.form;
     if (!form) {
+      const { html } = start;
       const target = findLoginLink(html, loginPageUrl) ?? loginFallbackUrl(loginPageUrl);
       const failed = await open(target);
       if (failed) return failed;
       loginPageUrl = page.url();
-      html = await pageBody();
-      form = parseForms(html, loginPageUrl).find((f) => f.hasPassword);
+      form = (await readPage(() => true)).form;
     }
     if (!form)
       return { success: false, loginPageUrl, sessionCookies: [], error: "no password form found" };
@@ -133,11 +149,19 @@ export async function performLogin(
     const navigated = page
       .waitForEvent("framenavigated", { predicate: (f) => f === page.mainFrame(), timeout: 15_000 })
       .catch(() => undefined);
-    const submit = scope
-      .locator('button[type="submit"], button:not([type]), input[type="submit"]')
-      .first();
-    const button = (await submit.count()) ? await submit.elementHandle() : null;
-    const { fixed, absent } = await scope.evaluate((node, clicked) => {
+    const changedForm = {
+      success: false,
+      loginPageUrl,
+      form,
+      sessionCookies: [],
+      error: "the sign-in form changed while it was filled in",
+    };
+    const element = await scope.elementHandle({ timeout: 1_000 }).catch(() => null);
+    if (!element) return changedForm;
+    const button = await element.$(
+      ':is(button[type="submit"], button:not([type]), input[type="submit"]):enabled',
+    );
+    const { fixed, absent, shown } = await element.evaluate((node, clicked) => {
       const inputs = [...(node as HTMLFormElement).elements].filter(
         (el): el is HTMLInputElement =>
           // Also when it is a fieldset around it that is disabled.
@@ -149,8 +173,13 @@ export async function performLogin(
           .filter((el) => el.type === "hidden" || (submits(el) && el.isSameNode(clicked)))
           .map(({ name, value }) => ({ name, value })),
         absent: inputs.filter((el) => submits(el) && !el.isSameNode(clicked)).map((el) => el.name),
+        shown: node.outerHTML,
       };
     }, button);
+    // What the form is now counts: a script may have changed it since the page was read.
+    const live = parseForms(shown, page.url())[0];
+    if (!live || live.method !== form.method || live.action !== form.action) return changedForm;
+    const signature = signInSignature(live);
     const other = (name: string) => name !== user && name !== pass;
     recorder.loginAnswered = false;
     recorder.loginGrant = {
@@ -161,8 +190,8 @@ export async function performLogin(
       username: { name: user, value: credentials.username },
       password: { name: pass, value: credentials.password },
     };
-    if (button) await submit.click();
-    else await scope.evaluate((f) => (f as HTMLFormElement).requestSubmit());
+    if (button) await button.click();
+    else await element.evaluate((f) => (f as HTMLFormElement).requestSubmit());
     await navigated;
     await page.waitForLoadState("load").catch(() => undefined);
     await recorder.flush();
@@ -172,7 +201,7 @@ export async function performLogin(
     const changed = changedCookies(before, after);
     const stillForm = parseForms(await pageBody(), page.url()).some((f) => f.hasPassword);
     const success = answered && changed.length > 0 && !stillForm;
-    if (success) recorder.signedInWith(form);
+    if (success) recorder.signedInWith(signature);
     const obs: LoginObservation = {
       success,
       loginPageUrl,

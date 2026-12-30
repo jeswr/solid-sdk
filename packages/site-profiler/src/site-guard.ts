@@ -30,6 +30,8 @@ export interface SitePolicy {
 
 const withoutFragment = (url: string) => url.replace(/#.*$/, "");
 
+const hasAddress = (frame: Frame) => /^https?:/.test(frame.url());
+
 /** The request that a browser makes to follow a redirect. */
 function nextHop(from: Hop, status: number, location: string): Hop | undefined {
   try {
@@ -50,7 +52,10 @@ export class SiteGuard {
   popups = 0;
   private readonly navigations = new WeakMap<Page, string>();
   private readonly guarded = new WeakSet<Page>();
-  /** Whether a frame's document was loaded into a sandbox without the site's origin. */
+  /**
+   * Whether a frame ever loaded a document into a sandbox without the site's origin. The answer
+   * is taken when a document is asked for, and a frame that was sandboxed once stays so.
+   */
   private readonly sandboxed = new WeakMap<Frame, boolean>();
   /** Requests on their way, to tell which one an answer belongs to. */
   private readonly open = new Set<Request>();
@@ -116,19 +121,19 @@ export class SiteGuard {
 
   /**
    * Whether a request may be sent at all. Its redirects must be checked, so its page has had the
-   * guard from the start and its frame is in the page's process. A sandbox gets its document only.
+   * guard from the start and its frame is in the page's process. A sandbox gets its document only,
+   * and a frame whose own document has no address, such as a `srcdoc`, gets nothing for it.
    */
   async covers(request: Request): Promise<boolean> {
     try {
       const frame = request.frame();
       if (this.fromPopup(request)) return false;
       if (!frame.parentFrame()) return true;
-      const document = request.isNavigationRequest();
-      // Sandboxing starts with a document, whatever the page does to the attribute later.
-      const known = document ? undefined : this.sandboxed.get(frame);
-      const sandboxed = known ?? (await this.inSandbox(frame));
-      this.sandboxed.set(frame, sandboxed);
-      return (document || !sandboxed) && !(await this.runsApart(frame));
+      if (request.isNavigationRequest()) {
+        // Sandboxing starts with a document, whatever the page does to the attribute later.
+        if (!this.sandboxed.get(frame)) this.sandboxed.set(frame, await this.inSandbox(frame));
+      } else if (!hasAddress(frame) || this.sandboxed.get(frame) !== false) return false;
+      return !(await this.runsApart(frame));
     } catch {
       return false;
     }
@@ -138,7 +143,9 @@ export class SiteGuard {
   private async inSandbox(frame: Frame): Promise<boolean> {
     const parent = frame.parentFrame();
     if (!parent) return false;
-    if (this.sandboxed.get(parent)) return true;
+    // Nothing tells whether a document without an address was loaded into a sandbox.
+    if (parent.parentFrame() && (this.sandboxed.get(parent) !== false || !hasAddress(parent)))
+      return true;
     let timer: NodeJS.Timeout | undefined;
     // A page that waits for this very request can't answer.
     const late = new Promise<string>((resolve) => {

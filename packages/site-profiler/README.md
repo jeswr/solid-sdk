@@ -73,9 +73,15 @@ A page that the site opens itself (`target="_blank"`, `window.open`) could start
 It is closed, its requests are stopped, and `warnings` says so. A demonstration that needs such a
 page can open its address with `page.goto()` instead. The requests of such a page
 are not in the trace. A sandboxed frame without `allow-same-origin` shows its document but loads
-nothing more. `SharedWorker` is removed, because its requests belong to no page. Give
-`options.browser` only a browser from `launchChromium()`: without its flag, a sandboxed frame runs in
-its own process and can send requests before anything can stop them.
+nothing more, and a frame whose own document has no address (`srcdoc`, `about:blank`) loads nothing.
+`SharedWorker` is removed, because its requests belong to no page. `options.browser` must be a
+browser from `launchChromium()`; `profileSite` refuses another one. Its flag
+`--disable-site-isolation-trials` keeps a sandboxed frame in the page's process, where its first
+request can be stopped. The flag also separates pages less from each other, so load nothing but the
+profiled site in that browser.
+
+One rule decides whether a request could change something (`Recorder.refuses`). It sees the final
+address of every request: the browser's, each redirect and each replay.
 
 A request whose answer broke off has `failed` and no status in the trace, and nothing is learned
 from it, not even its field names. `flush()` waits for open requests for `flushTimeoutMs` at most.
@@ -83,17 +89,22 @@ What is still open then counts as broken off, and `warnings` says that the recor
 
 Signing in may send one POST: the password form's, from its own frame to its own action. It must
 carry the username, the password and the form's hidden fields and button as the form has them, and
-nothing of the form's other buttons. It may also be JSON in which one object holds both credentials
-under names that say so and every hidden field, and in which none of these names occurs twice. A site that hashes the password in the page, or redirects
+nothing of the form's other buttons. It may also be JSON in which one object, outside every list,
+holds both credentials under names that say so and every hidden field. None of these names may occur
+twice, and the form's own names may hold no other value anywhere. The profiler waits up to three
+seconds for a form that a script adds, and stops when the form's target changes while it is filled in. A site that hashes the password in the page, or redirects
 the POST with 307 or 308, is therefore reported as a failed sign-in, and the error says that the
 submission was not sent on. A cookie counts as a sign-in only if the site's answer to the submission
 arrived and did not break off. After a sign-in, the request keeps a signature of the form (`signInForm`): the
-profiler tests a possible sign-in page with the session only if that page shows the same form.
+profiler tests a possible sign-in page with the session only if that page shows the same form. The
+values of hidden fields count, except form tokens, addresses and empty ones, so a form with another
+value that is new on every load is never recognised again.
 Links that change state stay blocked while signing in, whatever asks for them.
 
 A query or fragment parameter whose name says that it holds a credential (`url-credentials.ts`) is
 redacted everywhere, also in links that nobody visited, never becomes an input, and such an address is never used to test a session.
-Paging tokens such as `pageToken` are ordinary inputs.
+Paging tokens such as `pageToken` are ordinary inputs. Scripts are read with a parser. A script that
+can't be parsed and builds texts with `${...}` is left out of the trace.
 
 ## Flow bindings
 
@@ -589,12 +600,10 @@ verify is also fetched once signed in (read gate first, no redirect followed, re
 `replay` with `loginRouteProbe`). `verifiedLoginRoutes` then also needs every login document
 served there to post (each password form) to the learned login operation's target
 (`loginPostTargets`: the login operation's endpoint and the sign-in form target the sign-in
-posted to). Owner decision: a form at the target itself also qualifies when it posts to its own
-URL (empty, missing or self-referencing action), its credential field names are exactly the
-learned login's (username field, password fields and the form-key slots: the login operation's
-form CSRF targets, or without one the sign-in form's hidden anti-forgery fields), and every
-signed-in fetch of that URL redirected to another route (never 200). A hop's login page must
-post to a learned target. Round 22: the signed-in fetch is sent only after the control
+posted to). A form that posts to its own page (empty, missing or self-referencing action) does not
+qualify, even with the learned login's field names: nothing but the session itself could show
+that it is the same form. An admin that answers an expired session with such a page therefore gets
+no learned refusal, and its writes stay Uncertain. A hop's login page must post to a learned target. Round 22: the signed-in fetch is sent only after the control
 answered a login document at the target or hopped to a learned login route, and
 `isDangerousLink` also reads the decoded query names and values for session-ending words
 (`?route=account/logout`, `?action=logout`, `?logout=1`, `?signout`), so such a target is never

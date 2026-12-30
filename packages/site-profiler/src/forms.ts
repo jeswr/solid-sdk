@@ -17,14 +17,16 @@ import {
   text,
 } from "./html.js";
 import type { FormField, FormInfo, SignInForm } from "./types.js";
-import { normaliseUrl } from "./util.js";
+import { nameWords, normaliseUrl } from "./util.js";
 
 const CSRF_NAME =
-  /csrf|xsrf|authenticity|anti-?forgery|_token$|^token$|(?<!an)nonce|requestverification|form[_-]?key/i;
+  /csrf|xsrf|authenticity|anti-?forgery|_token$|^token$|requestverification|form[_-]?key/i;
 
 export function isCsrfFieldName(name: string): boolean {
   return (
     CSRF_NAME.test(name) ||
+    // As a word: an advertisement can be an `annonce`.
+    nameWords(name).some((word) => /^(?:wp)?nonce$/.test(word)) ||
     CSRF_NAME.test(
       name
         .split(/[[\].]/)
@@ -63,11 +65,25 @@ function labelFor(doc: Document, el: Element): string | undefined {
   return attr(el, "placeholder") ?? attr(el, "aria-label");
 }
 
+/** Whether a control is disabled, by itself or by a fieldset around it. */
+function isDisabled(el: Element): boolean {
+  if (attr(el, "disabled") !== undefined) return true;
+  let inner = el;
+  for (let at = el.parent as Element | null; at?.type === "tag"; at = at.parent as Element | null) {
+    if (at.name === "fieldset" && attr(at, "disabled") !== undefined) {
+      const legend = at.children.find((c) => c.type === "tag" && c.name === "legend");
+      if (legend !== inner) return true;
+    }
+    inner = at;
+  }
+  return false;
+}
+
 function fieldsOf(doc: Document, form: Element): FormField[] {
   const fields: FormField[] = [];
   for (const el of descendants(form)) {
     const name = attr(el, "name");
-    if (!name || attr(el, "disabled") !== undefined) continue;
+    if (!name || isDisabled(el)) continue;
     if (el.name === "input") {
       const type = htmlControlType(el) ?? "text";
       if (["submit", "button", "image", "reset", "file"].includes(type)) continue;
@@ -214,19 +230,16 @@ export function sampleGetUrl(form: FormInfo, word: string): string | undefined {
   return url.toString();
 }
 
-/** A hidden value that may be new for every page, such as a build id. */
-const VARIES = /^(?=.*\d).{8,}$/;
-
 /**
- * The signature of a sign-in form. A hidden field counts with its value, such as `op=login`; one
- * whose value varies counts by name, and an empty one or an address, such as the way back, not.
+ * The signature of a sign-in form. A hidden field counts with its value, such as `op=login`. Only a
+ * form token counts by name, and an empty field or an address, such as the way back, not at all.
+ * A form with another value that changes on every load is never recognised again.
  */
 export function signInSignature(form: FormInfo): SignInForm {
   const fields = form.fields.flatMap((f) => {
     const value = f.value ?? "";
     if (!f.hidden || isCsrfFieldName(f.name)) return [[f.name]];
-    if (!value || /[/:]/.test(value)) return [];
-    return [VARIES.test(value) ? [f.name] : [f.name, value]];
+    return !value || /^(?:\/|https?:)/i.test(value) ? [] : [[f.name, value]];
   });
   const names = [...new Set(fields.map((field) => JSON.stringify(field)))].sort();
   return {

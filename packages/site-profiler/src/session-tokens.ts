@@ -15,6 +15,7 @@ import { isCsrfFieldName } from "./forms.js";
 import { attr, attrValue, descendants, parseHtml, selectAll } from "./html.js";
 import { scriptCredentialSecrets } from "./scripts.js";
 import type { RecordedRequest } from "./types.js";
+import { isCredentialParam } from "./url-credentials.js";
 
 export type SessionTokens = ReadonlyMap<string, CsrfSource>;
 const opaque = (v: string) =>
@@ -116,7 +117,12 @@ export function discoverCredentialSources(
       const name = attr(el, "name") ?? "";
       const value = attr(el, el.name === "meta" ? "content" : "value");
       if (!value) continue;
-      if (isHtmlInputType(el, "password")) registerSecret(secrets, value);
+      if (
+        isHtmlInputType(el, "password") ||
+        // A control that no request has sent yet, whatever hides it.
+        (["input", "select", "textarea", "button"].includes(el.name) && isCredentialParam(name))
+      )
+        registerSecret(secrets, value);
       if (!credentialName(name)) continue;
       if (el.name === "meta") {
         tokens.set(value, { kind: "meta", urlTemplate: page.url, name });

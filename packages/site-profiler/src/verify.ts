@@ -221,10 +221,8 @@ export async function findProbeUrl(
   for (const url of candidates) {
     const anon = await replayer.get(url, { signedIn: false }).catch(() => undefined);
     if (!anon) continue;
-    const loginPage =
-      /<form\b/i.test(anon.body) && parseForms(anon.body, url).some((f) => f.hasPassword);
     const refused =
-      loginPage ||
+      deniesAccess(anon, url) ||
       (anon.status >= 300 && anon.status < 400) ||
       anon.status === 401 ||
       anon.status === 403;
@@ -246,6 +244,11 @@ export function playwrightReplayer(
   phase: "probe" | "verify",
   loginEvidence: () => CookieSecretContext = () => ({}),
 ): Replayer {
+  /** The browser's rule for requests, on the address that is about to be sent. */
+  const mustNotChange = (url: string) => {
+    if (recorder.refuses({ method: "GET", url }))
+      throw new Error("The address may change something");
+  };
   return {
     async get(
       url,
@@ -286,6 +289,7 @@ export function playwrightReplayer(
                 recorder.siteOrigin,
               ).href;
               await authorize?.(sourceUrl);
+              mustNotChange(sourceUrl);
               const response = await context.request.get(sourceUrl, {
                 maxRedirects: 0,
                 timeout: 5000,
@@ -329,6 +333,7 @@ export function playwrightReplayer(
             await context.cookies(url),
           );
           await authorize?.(url);
+          mustNotChange(url);
           const r = await context.request.get(url, {
             headers: requestHeaders,
             maxRedirects: 0,
@@ -378,6 +383,7 @@ export function playwrightReplayer(
           if (kept.length)
             sent.set("cookie", kept.map((cookie) => `${cookie.name}=${cookie.value}`).join("; "));
           await authorize?.(url);
+          mustNotChange(url);
           const r = await fetch(url, {
             headers: sent,
             redirect: "manual",

@@ -15,12 +15,12 @@ import {
 } from "@jeswr/site-executor";
 import type { BrowserContext, Frame, Page, Request, Response } from "playwright";
 import { formFields } from "./form-body.js";
-import { isCsrfFieldName, signInSignature } from "./forms.js";
+import { isCsrfFieldName } from "./forms.js";
 import { responseFlash, responsePageError } from "./response-evidence.js";
 import { discoverCredentialSources } from "./session-tokens.js";
 import { type Hop, SiteGuard } from "./site-guard.js";
-import type { FormInfo, Phase, RecordedRequest } from "./types.js";
-import { linkedCredentials, urlCredentials } from "./url-credentials.js";
+import type { Phase, RecordedRequest, SignInForm } from "./types.js";
+import { linkedCredentials, urlCredentials, withoutUnreadableScripts } from "./url-credentials.js";
 import { isDangerousLink, isStatic, truncate, tryJson } from "./util.js";
 import { captureVerificationEvidence } from "./verification-evidence.js";
 
@@ -139,17 +139,22 @@ export interface LoginGrant {
 const USERNAME_KEY = /user|e-?mail|login|account|name|identifier/i;
 const PASSWORD_KEY = /pass|pwd|^pw$|secret/i;
 
-/** Every object in a JSON document, or undefined when it holds one in a list. */
-function objectsIn(document: unknown): [string, unknown][][] | undefined {
-  const out: [string, unknown][][] = [];
+interface JsonObject {
+  entries: [string, unknown][];
+  /** It stands in a list. */
+  listed: boolean;
+}
+
+/** Every object in a JSON document. */
+function objectsIn(document: unknown): JsonObject[] {
+  const out: JsonObject[] = [];
   const open = [{ value: document, listed: false }];
   for (let next = open.pop(); next; next = open.pop()) {
     const { value, listed } = next;
     if (value === null || typeof value !== "object") continue;
     const list = Array.isArray(value);
-    if (listed && !list) return undefined;
     const entries = Object.entries(value);
-    if (!list) out.push(entries);
+    if (!list) out.push({ entries, listed });
     for (const [, member] of entries) open.push({ value: member, listed: listed || list });
   }
   return out;
@@ -157,8 +162,9 @@ function objectsIn(document: unknown): [string, unknown][][] | undefined {
 
 /**
  * Whether a POST body is the form's submission: its fields with the credentials and everything that
- * the form fixes. In JSON, one object holds both credentials under names that say so and every
- * fixed field, and none of these names occurs a second time.
+ * the form fixes. In JSON, one object outside every list holds both credentials under names that
+ * say so and every fixed field. None of these names occurs a second time, wherever it stands, and
+ * the form's own names never hold another value.
  */
 function submitsCredentials(grant: LoginGrant, body: string | null, contentType: string): boolean {
   if (!body || body.length > BODY_LIMIT) return false;
@@ -184,24 +190,31 @@ function submitsCredentials(grant: LoginGrant, body: string | null, contentType:
     return false; // Nested too deeply.
   }
   const objects = objectsIn(document);
-  if (!objects) return false;
   const names = grant.fixed.map(({ name }) => name);
-  const all = objects.flat();
+  const all = objects.flatMap(({ entries }) => entries);
   const isPassword = ([k, v]: [string, unknown]) =>
     v === grant.password.value && (k === grant.password.name || PASSWORD_KEY.test(k));
   const isUsername = (entry: [string, unknown]) =>
     entry[1] === grant.username.value &&
     !isPassword(entry) &&
     (entry[0] === grant.username.name || USERNAME_KEY.test(entry[0]));
-  const once = (test: (entry: [string, unknown]) => boolean) => all.filter(test).length === 1;
+  // One entry holds the value, and no other entry has its name.
+  const once = (test: (entry: [string, unknown]) => boolean) => {
+    const [entry, ...more] = all.filter(test);
+    return !!entry && !more.length && all.filter(([k]) => k === entry[0]).length === 1;
+  };
   return (
     new Set(names).size === names.length &&
     !all.some(([k]) => grant.absent.includes(k)) &&
+    [grant.username, grant.password].every(({ name, value }) =>
+      all.every(([k, v]) => k !== name || v === value),
+    ) &&
     once(isPassword) &&
     once(isUsername) &&
     names.every((name) => once(([k]) => k === name)) &&
     objects.some(
-      (entries) =>
+      ({ entries, listed }) =>
+        !listed &&
         entries.some(isPassword) &&
         entries.some(isUsername) &&
         grant.fixed.every(({ name, value }) => entries.some(([k, v]) => k === name && v === value)),
@@ -379,7 +392,10 @@ export class Recorder {
     for (const secret of linkedCredentials(prefix, metadata.url)) this.rememberSecret(secret);
     if (bytes.byteLength > VERIFICATION_EVIDENCE_LIMIT)
       throw new Error("Profiler response byte limit exceeded");
-    return prefix;
+    return withoutUnreadableScripts(
+      prefix,
+      metadata.resourceType === "script" || /(?:java|ecma)script/i.test(contentType ?? ""),
+    );
   }
 
   /** Bound Fetch streams; Playwright has already buffered its response body. Failed
@@ -443,8 +459,11 @@ export class Recorder {
     return this.phase === "demonstration";
   }
 
-  /** Whether a request, first or from a redirect, could change something and must stay here. */
-  private refuses({ method, url }: Hop): boolean {
+  /**
+   * Whether a request could change something and must not be sent. Every request passes here with
+   * its final address: the browser's, one from a redirect and one that the profiler makes itself.
+   */
+  refuses({ method, url }: Hop): boolean {
     if (this.writesAllowed()) return false;
     return (
       !SAFE_METHODS.has(method.toUpperCase()) ||
@@ -534,7 +553,7 @@ export class Recorder {
       page.on("close", () => {
         for (const req of [...this.open.keys()])
           if (belongsTo(req, page)) {
-            this.complete(req);
+            this.settle(req);
             this.brokeOff(this.entries.get(req));
           }
       });
@@ -547,9 +566,9 @@ export class Recorder {
   }
 
   /** Keep what the form that signed in looks like with its request, to recognise it again. */
-  signedInWith(form: FormInfo): void {
+  signedInWith(form: SignInForm): void {
     for (const [req, entry] of this.entries)
-      if (this.loginRequests.has(req)) entry.signInForm = signInSignature(form);
+      if (this.loginRequests.has(req)) entry.signInForm = form;
   }
 
   /** Headers without a complete body are no answer to learn from. */
@@ -579,9 +598,8 @@ export class Recorder {
         if (this.open.size) this.incomplete = true;
         for (const [req, settle] of this.open) {
           settle();
-          const entry = this.entries.get(req);
-          if (entry) entry.completedAt ??= this.seq;
-          this.brokeOff(entry);
+          // Nobody saw it end, so it has no time of completion.
+          this.brokeOff(this.entries.get(req));
         }
         this.open.clear();
         break;
@@ -628,6 +646,8 @@ export class Recorder {
     const headers = await req.allHeaders().catch(() => req.headers());
     for (const [name, value] of parseCookieHeader(headers.cookie))
       this.onCookie?.({ name, value }, false);
+    // A late answer about the request doesn't change an entry that broke off.
+    if (this.hasFailed(entry)) return;
     const clean = sanitiseHeaders(headers);
     entry.authenticationContext = this.authenticationContext(headers);
     entry.requestHeaders = clean.requestHeaders;
@@ -669,12 +689,17 @@ export class Recorder {
     if (names.length) entry.setCookieNames = names;
   }
 
-  /** Note on the request clock when a response body ended, before any asynchronous work. */
-  private complete(req: Request): void {
+  /** Stop waiting for a request. */
+  private settle(req: Request): void {
     this.open.get(req)?.();
     this.open.delete(req);
+  }
+
+  /** Note on the request clock when a response body ended, before any asynchronous work. */
+  private complete(req: Request): void {
+    this.settle(req);
     const entry = this.entries.get(req);
-    if (entry && entry.completedAt === undefined) entry.completedAt = this.seq;
+    if (entry && !this.hasFailed(entry)) entry.completedAt ??= this.seq;
   }
 
   private async onResponse(res: Response): Promise<void> {
@@ -696,7 +721,8 @@ export class Recorder {
     this.receivedCookies(entry, cookies, this.loginRequests.has(res.request()));
     // An event stream never ends, and nothing is learned from it.
     if (/event-stream/i.test(entry.contentType ?? "")) {
-      this.complete(res.request());
+      if (this.loginRequests.has(res.request())) this.loginAnswered = true;
+      this.settle(res.request());
       this.brokeOff(entry);
       return;
     }

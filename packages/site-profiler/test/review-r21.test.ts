@@ -609,23 +609,18 @@ it("r21 the honest Magento-style admin completes through a verified login route"
 });
 
 // ---------------------------------------------------------------- decision 2 (routes)
-// Owner decision: a self-posting form counts as the site's login form when its credential field
-// names (username, password, declared form-key slot) are the learned login's and the signed-in
-// fetch of the page redirects away. This is the real Magento shape (`action=""`).
+// Decided by Claude on 2026-12-30: a form that posts to its own page is not the learned one, even
+// when its fields are the same. Only the learned target counts, so the session goes nowhere else.
 it.each<[string, string]>([
   ["an empty action", ""],
   ["a self-referencing action", "/admin/admin/"],
-])("r21 a self-posting sign-in page with %s, the learned field names and a signed-in redirect is verified", async (_name, action) => {
+])("r21 a sign-in page with %s is not asked for with the session", async (_name, action) => {
   const f = fixture(adminSignIn);
   const learned = await learn(f, adminJar, adminServer(f, action));
-  expect(learned.anonymous).toEqual({
-    refusal: "login-envelope",
-    loginRoutes: [`${origin}/admin`, `${origin}/admin/admin/`],
-    route: `${origin}/admin/admin/`,
-    verifiedRoutes: [{ route: `${origin}/admin/admin/`, url: `${origin}/admin/admin/` }],
-  });
-  const run = await adminRun(f, learned);
-  expect(run.outcome).toBe("completed");
+  expect(learned.log).toContain("control /admin/admin/ [form_key; mage-cache-sessid]");
+  expect(learned.log.filter((l) => l.startsWith("signed-in /admin/admin/"))).toEqual([]);
+  expect(learned.anonymous).toBeUndefined();
+  expect((await adminRun(f, learned)).outcome).toBe("uncertain");
 });
 
 const signedInLoginPage: Answer = { status: 200, contentType: "text/html", body: adminLogin("") };

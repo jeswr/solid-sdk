@@ -4,15 +4,8 @@
 
 import { isCsrfFieldName } from "./forms.js";
 import { descendants, parseHtml } from "./html.js";
-import { tryJson } from "./util.js";
-
-/** The lower-case words of a parameter name, split at punctuation and camel-case humps. */
-const words = (name: string): string[] =>
-  name
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean);
+import { scriptTexts, UNKNOWN_PART } from "./scripts.js";
+import { nameWords, tryJson } from "./util.js";
 
 const CREDENTIAL =
   /^(?:secret|password|passwd|passcode|pwd|otp|jwt|csrf|xsrf|sid|sessid|phpsessid|jsessionid|sessionid|sessiontoken|signature|sig|auth|authorization|authtoken|accesstoken|idtoken|refreshtoken|bearer|credentials?|apikey|accesskey|formkey)$/;
@@ -25,7 +18,7 @@ const KEYED = /^(?:api|access|form|secret|private|session|auth)$/;
  * the controls of GET forms and what is redacted.
  */
 export function isCredentialParam(name: string): boolean {
-  const parts = words(name);
+  const parts = nameWords(name);
   if (parts.some((word) => CREDENTIAL.test(word))) return true;
   if (parts.includes("token")) return !parts.some((word) => PAGING.test(word));
   if (parts.length === 1 && parts[0] === "session") return true;
@@ -72,21 +65,23 @@ const unescaped = (literal: string) =>
     char === undefined ? String.fromCharCode(Number.parseInt(u ?? x, 16)) : char,
   );
 
-/** Stands for the parts of a template literal that only the running script knows. */
-const UNKNOWN = "profiler0unknown0part";
+const NAMED_VALUE = /[?&#]([\w.[\]-]{1,100})=([^&#"'`\s$<>{}\\]{1,4000})/g;
 
-/** A template literal with each `${...}`, also one that holds braces, replaced by a stand-in. */
-function withoutParts(literal: string): string {
-  let out = "";
-  let depth = 0;
-  for (let i = 0; i < literal.length; i++) {
-    if (!depth && literal.startsWith("${", i)) {
-      out += UNKNOWN;
-      depth = 1;
-      i++;
-    } else if (!depth) out += literal[i];
-    else if (literal[i] === "{") depth++;
-    else if (literal[i] === "}") depth--;
+/**
+ * An answer without the scripts that can't be parsed and build texts with `${...}`: nothing tells
+ * where the texts in them end, so nothing in them is kept.
+ */
+export function withoutUnreadableScripts(body: string, script: boolean): string {
+  const unreadable = (text: string) => text.includes("${") && !scriptTexts(text);
+  if (script) return unreadable(body) ? "" : body;
+  if (!body.includes("${") || !/^\s*</.test(body)) return body;
+  let out = body;
+  for (const el of descendants(parseHtml(body))) {
+    // Data and templates of the page's own have another type.
+    if (el.name !== "script" || !/^$|script|^module$/i.test((el.attribs.type ?? "").trim()))
+      continue;
+    for (const child of el.children)
+      if (child.type === "text" && unreadable(child.data)) out = out.replace(child.data, () => "");
   }
   return out;
 }
@@ -98,14 +93,19 @@ export function linkedCredentials(body: string, base: string): string[] {
     if (!/[?#][^=]*=/.test(text)) return;
     try {
       for (const value of urlCredentials(new URL(text.trim(), base).href))
-        if (!value.includes(UNKNOWN)) out.add(value);
+        if (!value.includes(UNKNOWN_PART)) out.add(value);
     } catch {
       // Not an address.
     }
   };
   const script = (text: string) => {
-    for (const [, quote, literal = ""] of text.matchAll(STRING_LITERAL))
-      link(unescaped(quote === "`" ? withoutParts(literal) : literal));
+    const texts = scriptTexts(text);
+    for (const found of texts ?? []) link(found);
+    if (texts) return;
+    for (const [, , literal = ""] of text.matchAll(STRING_LITERAL)) link(unescaped(literal));
+    // Without its syntax, every value under such a name counts, up to where it can end.
+    for (const [, name = "", value = ""] of text.matchAll(NAMED_VALUE))
+      if (isCredentialParam(name)) out.add(value);
   };
   const html = (text: string) => {
     for (const el of descendants(parseHtml(text))) {
