@@ -11,9 +11,7 @@ const part: Part = {
   run(context) {
     const tables = wireTables(context.data);
     return {
-      blocks: tables
-        .filter(({ name }) => name === "limits")
-        .map(({ name, text }) => ({ file: FILE, id: name, text })),
+      blocks: tables.map(({ name, text }) => ({ file: FILE, id: name, text })),
       notes: [`${tables.length} tables of the wire format`],
     };
   },

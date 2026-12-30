@@ -304,6 +304,7 @@ agent needs to know which is in use.
   than the one it expects, so that a signature made for one kind of thing is never accepted for
   another.
 
+  <!-- generated:signature-types from docs/specs/agent/formal by tools/answerable-spec. Do not edit here. -->
   | What is signed | `typ` |
   |---|---|
   | A message | `awp-jsonld+jws` |
@@ -312,6 +313,7 @@ agent needs to know which is in use.
   | An approval statement | `awp-approval+jws` |
   | A representation statement | `awp-representation+jws` |
   | A principal's instruction to their own agent | `awp-principal-instruction+jws` |
+  <!-- /generated:signature-types -->
 
   A profile that adds a signed statement of its own names its `typ`. A statement in a format
   defined elsewhere, such as an OpenID Federation entity statement, keeps the header of that
