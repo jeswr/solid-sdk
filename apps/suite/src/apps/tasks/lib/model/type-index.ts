@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
@@ -26,15 +27,32 @@ export interface Registration {
   location: string;
   kind: "instance" | "instanceContainer";
 }
-class Index extends DatasetWrapper {
-  get registrations(): Node[] {
-    return [...this.instancesOf(`${NS.SOLID}TypeRegistration`, Node)];
+export class Index extends DatasetWrapper {
+  *locations(forClass: string): Iterable<Registration> {
+    for (const { subject, object } of this.match(
+      null,
+      this.factory.namedNode(`${NS.SOLID}forClass`),
+    )) {
+      if (object.termType !== "NamedNode" || !termsEqual(object.value, forClass)) continue;
+      const reg = new Node(subject, this, this.factory);
+      const typed = reg.types.has(`${NS.SOLID}TypeRegistration`);
+      for (const kind of ["instance", "instanceContainer"] as const) {
+        for (const target of reg.nodes(`${NS.SOLID}${kind}`)) {
+          if (target.termType !== "NamedNode") continue;
+          const location = target.value;
+          // solid-ui 5.1.0 login.ts:247-253 writes only forClass and the tracker subject.
+          if (
+            typed ||
+            (forClass === `${NS.WF}Tracker` && kind === "instance" && location.endsWith("#this"))
+          )
+            yield { forClass, kind, location };
+        }
+      }
+    }
   }
   registers(desired: Registration): boolean {
-    return this.registrations.some(
-      (reg) =>
-        termsEqual(reg.iri(`${NS.SOLID}forClass`) ?? "", desired.forClass) &&
-        reg.iris(`${NS.SOLID}${desired.kind}`).has(desired.location),
+    return [...this.locations(desired.forClass)].some(
+      (reg) => reg.kind === desired.kind && reg.location === desired.location,
     );
   }
 }
@@ -61,13 +79,7 @@ export class TypeIndex {
       if (read.status === "rejected") throw read.reason;
       const resource = read.value;
       if (!resource) continue;
-      for (const reg of new Index(resource.dataset, DataFactory).registrations) {
-        if (!termsEqual(reg.iri(`${NS.SOLID}forClass`) ?? "", forClass)) continue;
-        for (const kind of ["instance", "instanceContainer"] as const) {
-          for (const location of reg.iris(`${NS.SOLID}${kind}`))
-            result.push({ forClass, kind, location });
-        }
-      }
+      result.push(...new Index(resource.dataset, DataFactory).locations(forClass));
     }
     return result;
   }

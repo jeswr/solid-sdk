@@ -10,7 +10,7 @@ import { DataFactory, documentUrl, NS, requireHttp, requireTitle, Store } from "
 import { type StoredProject, type StoredTask, type StoreOptions, TaskStore } from "../model/store";
 import { createTask, type TaskDetails, type TaskItem, validateTask } from "../model/task";
 import type { TaskTracker } from "../model/tracker";
-import { TypeIndex } from "../model/type-index";
+import { type Registration, TypeIndex } from "../model/type-index";
 import { allowsWrite, discoverIssues, inside, isIssueMember, storageRoots } from "./discovery";
 import { IssueItem, IssuesTracker, isIssuesProject, syncIssueState } from "./model";
 
@@ -33,6 +33,17 @@ export class IssuesTaskStore extends TaskStore {
     super({ ...config, fetch: trackedFetch });
     this.permissions = permissions;
     this.issuesIO = new RdfIO(trackedFetch);
+  }
+  // My Trackers displays the container itself. Include each native project as a direct link.
+  protected override registrations(stateStore: string): Registration[] {
+    return [
+      ...super.registrations(stateStore),
+      {
+        forClass: `${NS.WF}Tracker`,
+        kind: "instance",
+        location: `${stateStore.slice(0, -1)}.ttl#this`,
+      },
+    ];
   }
   canWrite(url: string, append = false): boolean {
     return allowsWrite(this.permissions.get(url) ?? null, append);

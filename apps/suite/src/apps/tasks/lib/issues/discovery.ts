@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
@@ -6,6 +7,7 @@ import type { DatasetCore } from "@rdfjs/types";
 import { Agent } from "@solid/object";
 import type { RdfIO, Resource } from "../model/io";
 import { DataFactory, documentUrl, NS, node, requireHttp } from "../model/rdf";
+import { Index } from "../model/type-index";
 
 /** Path segments that would escape or smuggle a separator once decoded. */
 function unsafeRelative(relative: string): boolean {
@@ -68,15 +70,11 @@ export async function discoverIssues(
     const indexUrl = node(webId, dataset).iri(`${NS.SOLID}publicTypeIndex`);
     if (indexUrl && [...roots].some((root) => inside(documentUrl(indexUrl), root))) {
       const index = await io.read(indexUrl);
-      for (const quad of index.dataset.match(
-        null,
-        DataFactory.namedNode(`${NS.SOLID}forClass`),
-        DataFactory.namedNode(`${NS.WF}Tracker`),
+      for (const { kind, location } of new Index(index.dataset, DataFactory).locations(
+        `${NS.WF}Tracker`,
       )) {
-        const registration = node(quad.subject.value, index.dataset);
-        if (!registration.types.has(`${NS.SOLID}TypeRegistration`)) continue;
-        for (const url of registration.iris(`${NS.SOLID}instance`))
-          if ([...roots].some((root) => inside(documentUrl(url), root))) urls.add(documentUrl(url));
+        if (kind === "instance" && [...roots].some((root) => inside(documentUrl(location), root)))
+          urls.add(documentUrl(location));
       }
     }
   } catch {

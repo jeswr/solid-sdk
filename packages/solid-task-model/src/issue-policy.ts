@@ -33,13 +33,14 @@ export function editIssueText(
   doc: TermWrapper,
   predicates: string[],
   value: string | undefined,
+  mirrorMissing = false,
 ): void {
   const previous = predicates.map((p) => literal(doc, p)).find((term) => term !== undefined);
   const text = value === undefined ? undefined : sanitizeText(value);
   if (text === previous?.value) return;
   for (const predicate of predicates) {
     const terms = SetFrom.subjectPredicate(doc, predicate, TermAs.term, TermFrom.itself);
-    if (previous && !terms.delete(previous)) continue;
+    if (previous && !terms.delete(previous) && (!mirrorMissing || terms.size)) continue;
     if (text !== undefined) terms.add(doc.factory.literal(text, previous?.language || undefined));
   }
 }

@@ -302,7 +302,7 @@ export class TaskStore {
       throw error;
     }
   }
-  private registrations(stateStore: string): Registration[] {
+  protected registrations(stateStore: string): Registration[] {
     return [
       { forClass: `${NS.WF}Tracker`, location: this.projects, kind: "instanceContainer" },
       { forClass: `${NS.WF}Task`, location: stateStore, kind: "instanceContainer" },

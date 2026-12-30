@@ -28,7 +28,7 @@ import {
   unparseableHttpIri,
 } from "./task-policy.js";
 import type { TaskData, TaskPriority, TaskState } from "./task-types.js";
-import { dc, dct, PREFIXES, WF_CLOSED, WF_OPEN, wf } from "./vocab.js";
+import { dc, dct, PREFIXES, rdf, WF_CLOSED, WF_OPEN, wf } from "./vocab.js";
 
 export { isHttpIri } from "./iri.js";
 export { isAssignedTo, PRIORITIES, sortTasks } from "./task-policy.js";
@@ -71,7 +71,10 @@ export class Task extends RestoredTask {
   }
 
   get isIssue(): boolean {
-    return httpObjects(this, scalarIris.project).length > 0;
+    return (
+      httpObjects(this, scalarIris.project).length > 0 &&
+      (hasStoredValue(this, rdf("type")) || hasStoredValue(this, dc("title")))
+    );
   }
 
   get isTask(): boolean {
@@ -124,7 +127,7 @@ export class Task extends RestoredTask {
     return super.description ?? view(this).descriptionDct;
   }
   override set description(value: string | undefined) {
-    if (this.isIssue) editIssueText(this, descriptions, value);
+    if (this.isIssue) editIssueText(this, descriptions, value, true);
     else {
       super.description = value;
       view(this).descriptionDct = value;
