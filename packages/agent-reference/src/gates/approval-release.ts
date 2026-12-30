@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43d)
 // AUTHORED-BY Codex GPT-6
 /** Pre-action approval binds the intent and terms; release binds the eventual whole message. */
-import { digestOf } from "../core/canonical.js";
+import { canonicalJson, digestOf } from "../core/canonical.js";
 import type { ActionIntent } from "../core/types.js";
 import { actionDigest } from "../mechanisms/mandate.js";
 import { isClaimEvidence, unverifiedEvidenceClaim } from "../mechanisms/selective.js";
@@ -9,7 +9,13 @@ import type { ActionIntentNode, MessageNode } from "../model/message-nodes.js";
 import type { PaymentTaskBudget } from "../settlement/types.js";
 import { messageSubject } from "../trace/gate-subject.js";
 import type { TraceSink } from "../trace/recorder.js";
-import { approvalPart, intentEvidenceMatches } from "../wire/approval-release.js";
+import {
+  type ApprovalEvidence,
+  approvalEvidenceSchema,
+  approvalPart,
+  describeApprovalEvidence,
+  intentEvidenceMatches,
+} from "../wire/approval-release.js";
 
 export interface ApprovalReleaseBinding {
   intentDigest: string;
@@ -18,7 +24,35 @@ export interface ApprovalReleaseBinding {
   termsDigest?: string;
   carriedIntent?: boolean;
   paymentBudget?: PaymentTaskBudget;
+  evidence?: ApprovalEvidence;
+  deliveryEvidence?: ApprovalEvidence;
 }
+
+export interface ReleaseEvidence {
+  readonly supplied: ApprovalEvidence;
+  readonly assembled: ApprovalEvidence;
+}
+
+export function evidenceMatches(saved: unknown, actual: ApprovalEvidence): boolean {
+  const parsed = approvalEvidenceSchema.safeParse(saved);
+  return (
+    parsed.success &&
+    canonicalJson(parsed.data.map(canonicalJson).sort()) ===
+      canonicalJson(actual.map(canonicalJson).sort())
+  );
+}
+
+/** Whether a delivery carries what was shown with its acceptance. An older answer has no list. */
+export function deliveryEvidenceMatches(
+  binding: ApprovalReleaseBinding | undefined,
+  supplied: NonNullable<MessageNode["live"]["evidence"]>,
+): boolean {
+  return (
+    binding?.deliveryEvidence === undefined ||
+    evidenceMatches(binding.deliveryEvidence, describeApprovalEvidence(supplied))
+  );
+}
+
 export function deliveryValuesMatch(
   intent: ActionIntent,
   output: unknown,
@@ -45,6 +79,8 @@ export function checkApprovalRelease(input: {
   binding: ApprovalReleaseBinding;
   termsDigest?: string;
   paymentMatches?: boolean;
+  /** False for a document that is already bound. */
+  evidence?: ReleaseEvidence | false;
   agreement?: import("../core/types.js").Agreement;
   /** The acceptance named by the completed release in this agent's record. */
   acceptanceRelease?: string;
@@ -82,6 +118,10 @@ export function checkApprovalRelease(input: {
     (m.to?.party ?? m.to?.actor) === delivery.recipient;
   // A stored binding without its fields shows nothing about what was approved.
   const { fields } = input.binding as { fields: unknown };
+  const savedEvidence = followingAcceptance
+    ? input.binding.deliveryEvidence
+    : input.binding.evidence;
+  const evidence = input.evidence;
   const valid =
     !!fields &&
     typeof fields === "object" &&
@@ -101,6 +141,14 @@ export function checkApprovalRelease(input: {
         sameDisclosure ? actionDigest(delivery) : input.binding.intentDigest,
       ),
     ) &&
+    (savedEvidence === undefined ||
+      evidence === false ||
+      (evidenceMatches(
+        savedEvidence,
+        evidence?.supplied ?? describeApprovalEvidence(m.evidence ?? []),
+      ) &&
+        (!evidence ||
+          evidenceMatches(evidence.assembled, describeApprovalEvidence(m.evidence ?? []))))) &&
     input.paymentMatches !== false;
   if (!valid) {
     const recordSubject = {
