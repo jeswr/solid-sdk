@@ -113,6 +113,97 @@
       "subject": {
         "convention": "self"
       }
+    },
+    {
+      "targetClass": "https://jeswr.org/ns/site-action#ResponsePolicy",
+      "name": "ResponsePolicy",
+      "subject": {
+        "convention": "self"
+      }
+    },
+    {
+      "targetClass": "https://jeswr.org/ns/site-action#InputEvidence",
+      "name": "InputEvidence",
+      "subject": {
+        "convention": "self"
+      }
+    },
+    {
+      "targetClass": "https://jeswr.org/ns/site-action#SuccessMarker",
+      "name": "SuccessMarker",
+      "subject": {
+        "convention": "self"
+      }
+    },
+    {
+      "targetClass": "https://jeswr.org/ns/site-action#ReadBack",
+      "name": "ReadBack",
+      "subject": {
+        "convention": "self"
+      }
+    },
+    {
+      "targetClass": "https://jeswr.org/ns/site-action#ResponseBinding",
+      "name": "ResponseBinding",
+      "subject": {
+        "convention": "self"
+      }
+    },
+    {
+      "targetClass": "https://jeswr.org/ns/site-action#EffectCheck",
+      "name": "EffectCheck",
+      "subject": {
+        "convention": "self"
+      }
+    },
+    {
+      "targetClass": "https://jeswr.org/ns/site-action#InputChange",
+      "name": "InputChange",
+      "subject": {
+        "convention": "self"
+      }
+    },
+    {
+      "targetClass": "https://jeswr.org/ns/site-action#ConstantChange",
+      "name": "ConstantChange",
+      "subject": {
+        "convention": "self"
+      }
+    },
+    {
+      "targetClass": "https://jeswr.org/ns/site-action#ScopeConstant",
+      "name": "ScopeConstant",
+      "subject": {
+        "convention": "self"
+      }
+    },
+    {
+      "targetClass": "https://jeswr.org/ns/site-action#ResponseSignature",
+      "name": "ResponseSignature",
+      "subject": {
+        "convention": "self"
+      }
+    },
+    {
+      "targetClass": "https://jeswr.org/ns/site-action#SessionCheck",
+      "name": "SessionCheck",
+      "subject": {
+        "convention": "self"
+      }
+    },
+    {
+      "targetClass": "https://jeswr.org/ns/site-action#Refusal",
+      "name": "Refusal",
+      "subject": {
+        "convention": "self"
+      }
+    },
+    {
+      "targetClass": "https://jeswr.org/ns/site-action#VerifiedRoute",
+      "name": "VerifiedRoute",
+      "subject": {
+        "convention": "self"
+      }
     }
   ]
 }

@@ -95,6 +95,59 @@
       ]
     },
     {
+      "name": "ConstantChange",
+      "typeIris": [
+        "https://jeswr.org/ns/site-action#ConstantChange"
+      ],
+      "subject": {
+        "convention": "self"
+      },
+      "fields": [
+        {
+          "name": "property",
+          "predicate": "https://jeswr.org/ns/site-action#fieldProperty",
+          "kind": "iri",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "name",
+          "predicate": "https://schema.org/name",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "position",
+          "predicate": "https://schema.org/position",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+          "maxCount": 1,
+          "guards": {
+            "minInclusive": 0
+          }
+        },
+        {
+          "name": "sent",
+          "predicate": "https://schema.org/value",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        }
+      ]
+    },
+    {
       "name": "CsrfRule",
       "typeIris": [
         "https://jeswr.org/ns/site-action#CsrfRule"
@@ -238,6 +291,107 @@
           "guards": {
             "requiredFailClosed": true
           }
+        }
+      ]
+    },
+    {
+      "name": "EffectCheck",
+      "typeIris": [
+        "https://jeswr.org/ns/site-action#EffectCheck"
+      ],
+      "subject": {
+        "convention": "self"
+      },
+      "fields": [
+        {
+          "name": "constantChanges",
+          "predicate": "https://jeswr.org/ns/site-action#constantChange",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {}
+        },
+        {
+          "name": "displaySlug",
+          "predicate": "https://jeswr.org/ns/site-action#displaySlug",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#boolean",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "identityAliases",
+          "predicate": "https://jeswr.org/ns/site-action#identityAlias",
+          "kind": "literal",
+          "collection": "set",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "guards": {}
+        },
+        {
+          "name": "identityInput",
+          "predicate": "https://jeswr.org/ns/site-action#identityInput",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "identityPattern",
+          "predicate": "https://jeswr.org/ns/site-action#identityPattern",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "changes",
+          "predicate": "https://jeswr.org/ns/site-action#inputChange",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {}
+        },
+        {
+          "name": "notFound",
+          "predicate": "https://jeswr.org/ns/site-action#notFoundSignature",
+          "kind": "iri",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "operation",
+          "predicate": "https://jeswr.org/ns/site-action#operation",
+          "kind": "iri",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "bindings",
+          "predicate": "https://jeswr.org/ns/site-action#responseBinding",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {}
+        },
+        {
+          "name": "scopeConstants",
+          "predicate": "https://jeswr.org/ns/site-action#scopeConstant",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {}
+        },
+        {
+          "name": "sessionCheck",
+          "predicate": "https://jeswr.org/ns/site-action#sessionCheck",
+          "kind": "iri",
+          "maxCount": 1,
+          "guards": {}
         }
       ]
     },
@@ -570,6 +724,118 @@
       ]
     },
     {
+      "name": "InputChange",
+      "typeIris": [
+        "https://jeswr.org/ns/site-action#InputChange"
+      ],
+      "subject": {
+        "convention": "self"
+      },
+      "fields": [
+        {
+          "name": "mode",
+          "predicate": "https://jeswr.org/ns/site-action#changeMode",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "in": [
+            "delta"
+          ],
+          "guards": {}
+        },
+        {
+          "name": "property",
+          "predicate": "https://jeswr.org/ns/site-action#fieldProperty",
+          "kind": "iri",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "input",
+          "predicate": "https://jeswr.org/ns/site-action#inputName",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "prefix",
+          "predicate": "https://jeswr.org/ns/site-action#numberPrefix",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "scale",
+          "predicate": "https://jeswr.org/ns/site-action#numberScale",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+          "maxCount": 1,
+          "guards": {
+            "minInclusive": 0,
+            "maxInclusive": 20
+          }
+        },
+        {
+          "name": "suffix",
+          "predicate": "https://jeswr.org/ns/site-action#numberSuffix",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "position",
+          "predicate": "https://schema.org/position",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+          "maxCount": 1,
+          "guards": {
+            "minInclusive": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "InputEvidence",
+      "typeIris": [
+        "https://jeswr.org/ns/site-action#InputEvidence"
+      ],
+      "subject": {
+        "convention": "self"
+      },
+      "fields": [
+        {
+          "name": "property",
+          "predicate": "https://jeswr.org/ns/site-action#fieldProperty",
+          "kind": "iri",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "input",
+          "predicate": "https://jeswr.org/ns/site-action#inputName",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        }
+      ]
+    },
+    {
       "name": "LoginRoute",
       "typeIris": [
         "https://jeswr.org/ns/site-action#LoginRoute"
@@ -754,6 +1020,13 @@
           }
         },
         {
+          "name": "writeResponse",
+          "predicate": "https://jeswr.org/ns/site-action#responsePolicy",
+          "kind": "iri",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
           "name": "returnsShape",
           "predicate": "https://jeswr.org/ns/site-action#returnsShape",
           "kind": "iri",
@@ -919,6 +1192,53 @@
       ]
     },
     {
+      "name": "ReadBack",
+      "typeIris": [
+        "https://jeswr.org/ns/site-action#ReadBack"
+      ],
+      "subject": {
+        "convention": "self"
+      },
+      "fields": [
+        {
+          "name": "identityAliases",
+          "predicate": "https://jeswr.org/ns/site-action#identityAlias",
+          "kind": "literal",
+          "collection": "set",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "guards": {}
+        },
+        {
+          "name": "identityPattern",
+          "predicate": "https://jeswr.org/ns/site-action#identityPattern",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "operation",
+          "predicate": "https://jeswr.org/ns/site-action#operation",
+          "kind": "iri",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "bindings",
+          "predicate": "https://jeswr.org/ns/site-action#responseBinding",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {}
+        }
+      ]
+    },
+    {
       "name": "RefreshRule",
       "typeIris": [
         "https://jeswr.org/ns/site-action#RefreshRule"
@@ -951,6 +1271,349 @@
           "predicate": "https://schema.org/urlTemplate",
           "kind": "literal",
           "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "Refusal",
+      "typeIris": [
+        "https://jeswr.org/ns/site-action#Refusal"
+      ],
+      "subject": {
+        "convention": "self"
+      },
+      "fields": [
+        {
+          "name": "loginRoutes",
+          "predicate": "https://jeswr.org/ns/site-action#loginAddress",
+          "kind": "literal",
+          "collection": "set",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "guards": {}
+        },
+        {
+          "name": "kind",
+          "predicate": "https://jeswr.org/ns/site-action#refusalKind",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "minCount": 1,
+          "maxCount": 1,
+          "in": [
+            "login-redirect",
+            "authentication-status",
+            "login-page",
+            "login-envelope"
+          ],
+          "guards": {
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "route",
+          "predicate": "https://jeswr.org/ns/site-action#refusedTo",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "verifiedRoutes",
+          "predicate": "https://jeswr.org/ns/site-action#verifiedRoute",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {}
+        }
+      ]
+    },
+    {
+      "name": "ResponseBinding",
+      "typeIris": [
+        "https://jeswr.org/ns/site-action#ResponseBinding"
+      ],
+      "subject": {
+        "convention": "self"
+      },
+      "fields": [
+        {
+          "name": "kind",
+          "predicate": "https://jeswr.org/ns/site-action#bindingKind",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "minCount": 1,
+          "maxCount": 1,
+          "in": [
+            "identity",
+            "input",
+            "value"
+          ],
+          "guards": {
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "name",
+          "predicate": "https://schema.org/name",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "bound",
+          "predicate": "https://schema.org/value",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        }
+      ]
+    },
+    {
+      "name": "ResponsePolicy",
+      "typeIris": [
+        "https://jeswr.org/ns/site-action#ResponsePolicy"
+      ],
+      "subject": {
+        "convention": "self"
+      },
+      "fields": [
+        {
+          "name": "completionOnly",
+          "predicate": "https://jeswr.org/ns/site-action#completionOnly",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#boolean",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "createdLocation",
+          "predicate": "https://jeswr.org/ns/site-action#createdLocation",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "effectCheck",
+          "predicate": "https://jeswr.org/ns/site-action#effectCheck",
+          "kind": "iri",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "errorLocations",
+          "predicate": "https://jeswr.org/ns/site-action#errorLocation",
+          "kind": "literal",
+          "collection": "set",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "guards": {}
+        },
+        {
+          "name": "extraction",
+          "predicate": "https://jeswr.org/ns/site-action#extraction",
+          "kind": "iri",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "finalStatus",
+          "predicate": "https://jeswr.org/ns/site-action#finalStatus",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+          "maxCount": 1,
+          "guards": {
+            "minInclusive": 200,
+            "maxInclusive": 299
+          }
+        },
+        {
+          "name": "inputEvidence",
+          "predicate": "https://jeswr.org/ns/site-action#inputEvidence",
+          "kind": "iri",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "readBack",
+          "predicate": "https://jeswr.org/ns/site-action#readBack",
+          "kind": "iri",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "redirectCount",
+          "predicate": "https://jeswr.org/ns/site-action#redirectCount",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+          "maxCount": 1,
+          "guards": {
+            "minInclusive": 1
+          }
+        },
+        {
+          "name": "successMarker",
+          "predicate": "https://jeswr.org/ns/site-action#successMarker",
+          "kind": "iri",
+          "maxCount": 1,
+          "guards": {}
+        }
+      ]
+    },
+    {
+      "name": "ResponseSignature",
+      "typeIris": [
+        "https://jeswr.org/ns/site-action#ResponseSignature"
+      ],
+      "subject": {
+        "convention": "self"
+      },
+      "fields": [
+        {
+          "name": "status",
+          "predicate": "https://jeswr.org/ns/site-action#statusCode",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true,
+            "minInclusive": 200,
+            "maxInclusive": 599
+          }
+        },
+        {
+          "name": "structure",
+          "predicate": "https://jeswr.org/ns/site-action#structureHash",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "contentType",
+          "predicate": "https://schema.org/contentType",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "ScopeConstant",
+      "typeIris": [
+        "https://jeswr.org/ns/site-action#ScopeConstant"
+      ],
+      "subject": {
+        "convention": "self"
+      },
+      "fields": [
+        {
+          "name": "location",
+          "predicate": "https://jeswr.org/ns/site-action#location",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "minCount": 1,
+          "maxCount": 1,
+          "in": [
+            "query",
+            "header"
+          ],
+          "guards": {
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "name",
+          "predicate": "https://schema.org/name",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "position",
+          "predicate": "https://schema.org/position",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+          "maxCount": 1,
+          "guards": {
+            "minInclusive": 0
+          }
+        },
+        {
+          "name": "sent",
+          "predicate": "https://schema.org/value",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "SessionCheck",
+      "typeIris": [
+        "https://jeswr.org/ns/site-action#SessionCheck"
+      ],
+      "subject": {
+        "convention": "self"
+      },
+      "fields": [
+        {
+          "name": "operation",
+          "predicate": "https://jeswr.org/ns/site-action#operation",
+          "kind": "iri",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "refusal",
+          "predicate": "https://jeswr.org/ns/site-action#refusal",
+          "kind": "iri",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "bindings",
+          "predicate": "https://jeswr.org/ns/site-action#responseBinding",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {}
+        },
+        {
+          "name": "signature",
+          "predicate": "https://jeswr.org/ns/site-action#signature",
+          "kind": "iri",
           "minCount": 1,
           "maxCount": 1,
           "guards": {
@@ -1006,6 +1669,118 @@
         {
           "name": "version",
           "predicate": "https://schema.org/version",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "SuccessMarker",
+      "typeIris": [
+        "https://jeswr.org/ns/site-action#SuccessMarker"
+      ],
+      "subject": {
+        "convention": "self"
+      },
+      "fields": [
+        {
+          "name": "attribute",
+          "predicate": "https://jeswr.org/ns/site-action#attribute",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "format",
+          "predicate": "https://jeswr.org/ns/site-action#format",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "minCount": 1,
+          "maxCount": 1,
+          "in": [
+            "json",
+            "html"
+          ],
+          "guards": {
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "path",
+          "predicate": "https://jeswr.org/ns/site-action#selectorPath",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "expected",
+          "predicate": "https://schema.org/value",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        }
+      ]
+    },
+    {
+      "name": "VerifiedRoute",
+      "typeIris": [
+        "https://jeswr.org/ns/site-action#VerifiedRoute"
+      ],
+      "subject": {
+        "convention": "self"
+      },
+      "fields": [
+        {
+          "name": "route",
+          "predicate": "https://jeswr.org/ns/site-action#loginAddress",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "requested",
+          "predicate": "https://jeswr.org/ns/site-action#requestedUrl",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "via",
+          "predicate": "https://jeswr.org/ns/site-action#viaUrl",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "position",
+          "predicate": "https://schema.org/position",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
+          "maxCount": 1,
+          "guards": {
+            "minInclusive": 0
+          }
+        },
+        {
+          "name": "url",
+          "predicate": "https://schema.org/url",
           "kind": "literal",
           "datatype": "http://www.w3.org/2001/XMLSchema#string",
           "minCount": 1,
