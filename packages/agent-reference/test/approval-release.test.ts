@@ -526,17 +526,30 @@ it.each([
 it.each([
   "unchanged",
   "added item",
+  "omitted delivery evidence",
+  "empty delivery evidence",
 ] as const)("checks the evidence of a delivery paired with acceptance (%s)", async (mode) => {
   const { profile, scenario } = loadCase(new URL("../", import.meta.url).pathname, "mortgage-main");
   scenario.stopAfter = "consent";
   scenario.branches = [];
   scenario.result = undefined;
+  const originalProposal = ConsumerMortgageHandler.prototype.onProposal;
+  const proposal = vi
+    .spyOn(ConsumerMortgageHandler.prototype, "onProposal")
+    .mockImplementation(function (this: ConsumerMortgageHandler, ...args) {
+      const reply = originalProposal.apply(this, args);
+      if (reply.type !== "accept") return reply;
+      if (mode === "empty delivery evidence") return { ...reply, deliveryEvidence: [] };
+      if (mode !== "omitted delivery evidence") return reply;
+      const { deliveryEvidence: _, ...accept } = reply;
+      return accept;
+    });
   const original = ConsumerMortgageHandler.prototype.onAgreement;
   const plan = vi
     .spyOn(ConsumerMortgageHandler.prototype, "onAgreement")
     .mockImplementation(function (this: ConsumerMortgageHandler, ...args) {
       const result = original.apply(this, args);
-      if (mode === "unchanged") return result;
+      if (mode !== "added item") return result;
       const delivery = result.messages?.[0];
       const evidence = delivery?.evidence;
       if (delivery?.kind !== "deliver" || !evidence?.length)
@@ -565,7 +578,7 @@ it.each([
           jsonld: packet?.jsonld,
           attachments: packet?.attachments,
         }));
-    if (mode === "unchanged") {
+    if (mode === "unchanged" || mode === "omitted delivery evidence") {
       const recorded = JSON.parse(
         readFileSync(new URL("../traces/mortgage-main--baseline.json", import.meta.url), "utf8"),
       );
@@ -580,6 +593,7 @@ it.each([
     }
   } finally {
     plan.mockRestore();
+    proposal.mockRestore();
   }
 }, 90_000);
 

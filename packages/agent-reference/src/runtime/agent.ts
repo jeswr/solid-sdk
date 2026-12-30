@@ -787,13 +787,7 @@ export type ApprovalPreflightResult =
   | { readonly ok: false; readonly reason: ReasonCode };
 
 type ApprovalCheck =
-  | {
-      ok: true;
-      approval: OwnerApproval;
-      conv?: ConversationState;
-      held?: ConfigurationHold;
-      attestations?: readonly number[];
-    }
+  | { ok: true; approval: OwnerApproval; conv?: ConversationState; held?: ConfigurationHold }
   | { ok: false; reason: "expired"; approval: OwnerApproval; conv: ConversationState }
   | { ok: false; reason: "stopped-by-principal" | "approval-mismatch"; approval: OwnerApproval }
   | {
@@ -924,7 +918,11 @@ interface StartPlan {
   readonly models: readonly { id: string; version: string }[];
   /** Extra protected statements for the opening messages (e.g. a membership credential). */
   readonly evidence?: readonly EvidenceItem[];
-  readonly approvalEvidencePositions?: readonly number[];
+  readonly approvalEvidence?: readonly EvidenceItem[];
+}
+
+function startEvidence(plan?: StartPlan): readonly EvidenceItem[] {
+  return [...(plan?.evidence ?? []), ...(plan?.approvalEvidence ?? [])];
 }
 
 interface ReplyDelivery {
@@ -10228,13 +10226,10 @@ export class AgentRuntime {
     const ctx = this.context(conv);
     const anonymous =
       configurationById(conv.configuration ?? "")?.requesterAuthentication === "not-applicable";
-    const ownEvidence = anonymous ? [] : this.ownEvidence(plan.operation.id);
-    const openingEvidence = anonymous ? [] : (plan.evidence ?? []);
-    const evidence = [...ownEvidence, ...openingEvidence];
-    const addedEvidence = { prefix: ownEvidence.length, positions: plan.approvalEvidencePositions };
-    const suppliedEvidence = openingEvidence.filter(
-      (_, index) => !addedEvidence.positions?.includes(index),
-    );
+    const suppliedEvidence = anonymous ? [] : (plan.evidence ?? []);
+    const evidence = anonymous
+      ? []
+      : [...this.ownEvidence(plan.operation.id), ...startEvidence(plan)];
     if (plan.type === "propose" && plan.terms) {
       let intent = handler.intentForProposal?.(ctx, plan.terms);
       if (!intent) throw new Error("handler provides no proposal intent");
@@ -10265,9 +10260,9 @@ export class AgentRuntime {
               operation: plan.operation,
               terms: plan.terms,
             },
+            suppliedEvidence,
             false,
             decision.paymentBudget,
-            suppliedEvidence,
           ),
         };
       }
@@ -10285,7 +10280,7 @@ export class AgentRuntime {
         messages: [
           await this.emit(conversationId, "propose", body, {
             evidence,
-            addedEvidence,
+            suppliedEvidence,
             ...(plan.conditions ? { conditions: plan.conditions } : {}),
             intent,
             opens: true,
@@ -10335,9 +10330,9 @@ export class AgentRuntime {
               basis: plan.basis ?? { kind: "public" },
               ...(plan.purpose ? { purpose: plan.purpose } : {}),
             },
+            suppliedEvidence,
             false,
             decision.paymentBudget,
-            suppliedEvidence,
           ),
         };
       }
@@ -10362,7 +10357,7 @@ export class AgentRuntime {
         await this.emit(conversationId, "invoke", body, {
           step: !intent,
           evidence,
-          addedEvidence,
+          suppliedEvidence,
           ...(plan.content ? { content: plan.content } : {}),
           ...(plan.conditions ? { conditions: plan.conditions } : {}),
           ...(intent ? { intent } : {}),
@@ -10446,7 +10441,8 @@ export class AgentRuntime {
       const handler = this.handlers.get(operationKey(input.operation));
       const intent = handler?.intentForInvoke?.(this.context(conv), input.input);
       const ownEvidence = this.ownEvidence(input.operation.id);
-      const evidence = [...ownEvidence, ...(input.evidence ?? [])];
+      const suppliedEvidence = input.evidence ?? [];
+      const evidence = [...ownEvidence, ...suppliedEvidence];
       const body = {
         operation: { ...input.operation },
         input: input.input,
@@ -10469,9 +10465,9 @@ export class AgentRuntime {
               plan: { kind: "invoke", body, intent, evidence },
               ownEvidenceCount: ownEvidence.length,
             },
+            suppliedEvidence,
             false,
             decision.paymentBudget,
-            input.evidence ?? [],
           );
           this.persist();
           return this.result("pending-approval", {
@@ -10495,7 +10491,7 @@ export class AgentRuntime {
       const out = await this.emit(conv.id, "invoke", body, {
         step: !intent,
         evidence,
-        addedEvidence: { prefix: ownEvidence.length },
+        suppliedEvidence,
         ...(intent ? { intent } : {}),
       });
       this.persist();
@@ -14241,9 +14237,9 @@ export class AgentRuntime {
             ...(operation ? { operation } : {}),
             ...(indexReceipts ? { indexReceipts } : {}),
           },
+          suppliedEvidence,
           true,
           decision.paymentBudget,
-          suppliedEvidence,
         );
         return { disposition: "pending-approval", outbound: [], pending };
       }
@@ -14280,10 +14276,10 @@ export class AgentRuntime {
       msg.id,
       reply,
       handler,
+      suppliedEvidence,
       operation,
       intent,
       run,
-      indexReceipts,
     );
     return { disposition: "accepted", outbound, ...(run.pending && { pending: run.pending }) };
   }
@@ -14293,11 +14289,11 @@ export class AgentRuntime {
     inReplyTo: Iri,
     reply: HandlerReply,
     handler: OperationHandler,
+    suppliedEvidence: readonly EvidenceItem[],
     answeringOperation?: OperationRef,
     /** The intent authorised for this reply (carried to the outbox for transmission). */
     intent?: ActionIntent,
     run: PlanRun = { outbound: [] },
-    indexReceipts = 0,
   ): Promise<OutboundMessage[]> {
     const conv = this.mustConversation(conversationId);
     const authorised = intent ? { intent } : { step: true };
@@ -14363,16 +14359,16 @@ export class AgentRuntime {
           !terms.nothingFurtherDue &&
           !!handler.onAgreement &&
           (!nativeAcceptance || nativeAcceptance.complete);
-        const addedEvidence = [
-          ...this.ownEvidence(conv.operation?.id),
-          ...acceptanceEvidence,
-          ...(nativeAcceptance ? [nativeAcceptance.evidence] : []),
-        ];
         const out = await this.emit(conv.id, "accept", body, {
           inReplyTo,
           ...(acceptorPlan && { acceptorPlan }),
-          evidence: [...addedEvidence, ...(reply.evidence ?? [])],
-          addedEvidence: { prefix: addedEvidence.length },
+          evidence: [
+            ...this.ownEvidence(conv.operation?.id),
+            ...acceptanceEvidence,
+            ...(nativeAcceptance ? [nativeAcceptance.evidence] : []),
+            ...(reply.evidence ?? []),
+          ],
+          suppliedEvidence,
           ...authorised,
         });
         if (nativeAcceptance && !nativeAcceptance.complete) return [out];
@@ -14414,12 +14410,11 @@ export class AgentRuntime {
           round: open.round + 1,
           counters: open.id,
         };
-        const evidence = this.ownEvidence(conv.operation?.id);
         return [
           await this.emit(conv.id, "propose", body, {
             inReplyTo,
-            evidence,
-            addedEvidence: { prefix: evidence.length },
+            evidence: this.ownEvidence(conv.operation?.id),
+            suppliedEvidence,
             ...authorised,
           }),
         ];
@@ -14438,7 +14433,7 @@ export class AgentRuntime {
           await this.emit(conv.id, "deliver", body, {
             inReplyTo,
             evidence: reply.evidence ?? [],
-            addedEvidence: { suffix: indexReceipts },
+            suppliedEvidence,
             ...authorised,
             ...(reply.conditions && reply.conditions.length > 0
               ? { conditions: reply.conditions }
@@ -15100,7 +15095,7 @@ export class AgentRuntime {
     m: FollowUpPlan,
     compactJws?: boolean,
     reply?: ReplyDelivery,
-    ownEvidenceCount = 0,
+    suppliedEvidence?: readonly EvidenceItem[],
   ): Promise<OutboundMessage[]> {
     if (m.kind === "reply") {
       const resolved = this.resolveReply(m, this.replyRequest(conversationId, m), compactJws);
@@ -15153,6 +15148,8 @@ export class AgentRuntime {
           m,
         ),
       };
+    const evidence = m.evidence ?? [];
+    suppliedEvidence ??= evidence;
     // A changed delivery needs its own yes even if the mandate would normally allow it outright.
     const approvedAcceptance =
       accepted?.parameters.acceptance && this.state.approvals[actionDigest(accepted)];
@@ -15194,13 +15191,14 @@ export class AgentRuntime {
         );
       }
       if (decision.outcome === "approval-required" && !yesNeeded) {
+        const ownEvidenceCount = evidence.length - suppliedEvidence.length;
         this.park(
           conversationId,
           m.intent,
           { type: "message", plan: m, ...(ownEvidenceCount ? { ownEvidenceCount } : {}) },
+          suppliedEvidence,
           false,
           decision.paymentBudget,
-          m.evidence?.slice(ownEvidenceCount),
         );
         return [];
       }
@@ -15220,8 +15218,8 @@ export class AgentRuntime {
       await this.emit(conversationId, m.kind, m.body as never, {
         ...(compactJws && { compactJws }),
         step: !m.intent,
-        evidence: m.evidence ?? [],
-        ...(ownEvidenceCount ? { addedEvidence: { prefix: ownEvidenceCount } } : {}),
+        evidence,
+        suppliedEvidence,
         ...(m.intent ? { intent: m.intent } : {}),
         ...(approvalIntent ? { approvalIntent } : {}),
         ...(reply ? { ...reply, authoredText: true } : {}),
@@ -17489,6 +17487,7 @@ export class AgentRuntime {
         ownerId,
         plan.intent,
         { type: "effect", plan, basis },
+        [],
         false,
         decision.paymentBudget,
       );
@@ -20389,9 +20388,9 @@ export class AgentRuntime {
     ownerId: Iri,
     intent: ActionIntent,
     continuation: Continuation,
+    suppliedEvidence: readonly EvidenceItem[] = [],
     changePhase = false,
     paymentBudget?: PaymentTaskBudget,
-    suppliedEvidence?: readonly EvidenceItem[],
   ) {
     const digest = actionDigest(intent);
     const previous = this.state.pending[digest];
@@ -20411,13 +20410,11 @@ export class AgentRuntime {
       offer ? this.offeredTerms(offer.id, offer.termsDigest) : undefined,
     );
     if (releaseBinding.kind) {
-      const supplied =
-        suppliedEvidence ??
-        (continuation.type === "message" ? continuation.plan.evidence : undefined);
-      releaseBinding.evidence = describeApprovalEvidence(this.releaseEvidence(supplied));
+      releaseBinding.evidence = describeApprovalEvidence(this.releaseEvidence(suppliedEvidence));
       if (
         continuation.type === "reply" &&
         continuation.reply.type === "accept" &&
+        continuation.reply.deliveryEvidence !== undefined &&
         approvalPart(intent, "deliver")
       )
         releaseBinding.deliveryEvidence = describeApprovalEvidence(
@@ -21172,7 +21169,7 @@ export class AgentRuntime {
               ? continuation.plan.evidence
               : continuation.type === "release-message"
                 ? continuation.message.evidence
-                : plan?.evidence;
+                : startEvidence(plan);
           decision = this.authorise(
             waiting.intent,
             false,
@@ -21491,7 +21488,7 @@ export class AgentRuntime {
   submitApproval(
     jws: string,
     extra: {
-      /** Statements that show the approval was given in a stronger form (CORE-OUT-8). */
+      /** Evidence supplied with the answer, including any stronger approval. */
       evidence?: readonly EvidenceItem[];
       /** Consume a submitted answer after the host rolls back a failed exchange. */
       consumeOnly?: boolean;
@@ -21526,8 +21523,9 @@ export class AgentRuntime {
                     ? cont.reply.evidence
                     : cont.type === "release-message"
                       ? cont.message.evidence
-                      : (this.getDomain("_start:" + conv.id) as unknown as StartPlan | undefined)
-                          ?.evidence;
+                      : startEvidence(
+                          this.getDomain("_start:" + conv.id) as unknown as StartPlan | undefined,
+                        );
               const payload =
                 cont.type === "message"
                   ? cont.plan
@@ -21748,7 +21746,6 @@ export class AgentRuntime {
         detail: "approval names another conversation",
       };
     const demand = this.getDomain(`_challenge:${waiting.conversation}`);
-    let attestations: number[] | undefined;
     if (
       extra !== undefined &&
       a.decision === "approve" &&
@@ -21756,16 +21753,18 @@ export class AgentRuntime {
       demand &&
       typeof demand === "object" &&
       !Array.isArray(demand) &&
-      typeof demand.approval === "string"
-    ) {
-      const level = demand.approval;
-      attestations = (extra.evidence ?? []).flatMap((item, index) =>
-        this.matchesApprovalAttestation(item, waiting.intent, a.actionDigest, level, challenge)
-          ? [index]
-          : [],
-      );
-      if (!attestations.length) return { ok: false, reason: "approval-mismatch", approval: a };
-    }
+      typeof demand.approval === "string" &&
+      !extra.evidence?.some((item) =>
+        this.matchesApprovalAttestation(
+          item,
+          waiting.intent,
+          a.actionDigest,
+          demand.approval as string,
+          challenge,
+        ),
+      )
+    )
+      return { ok: false, reason: "approval-mismatch", approval: a };
     if (waiting.intent.action === "pay") {
       const expected = this.paymentApprovalBinding(a.actionDigest);
       if (
@@ -21788,7 +21787,7 @@ export class AgentRuntime {
           detail: "Payment approval must match the task budget scope shown in the request.",
         };
     }
-    return { ok: true, approval: a, conv, attestations };
+    return { ok: true, approval: a, conv };
   }
 
   private async submitApprovalInner(
@@ -21877,13 +21876,7 @@ export class AgentRuntime {
           key,
           {
             ...plan,
-            evidence: [...(plan.evidence ?? []), ...extra.evidence],
-            ...(check.attestations && {
-              approvalEvidencePositions: [
-                ...(plan.approvalEvidencePositions ?? []),
-                ...check.attestations.map((index) => (plan.evidence?.length ?? 0) + index),
-              ],
-            }),
+            approvalEvidence: [...(plan.approvalEvidence ?? []), ...extra.evidence],
           } as unknown as Json,
           pending.conversation,
         );
@@ -22324,7 +22317,7 @@ export class AgentRuntime {
           cont.plan,
           undefined,
           undefined,
-          cont.ownEvidenceCount,
+          cont.plan.evidence?.slice(cont.ownEvidenceCount),
         );
     } else if (cont.type === "effect") {
       const effect = this.state.effects[cont.plan.key];
@@ -22902,7 +22895,7 @@ export class AgentRuntime {
       /** An acceptance receipt states the time of admission, including after recovery. */
       admittedAt?: string;
       evidence?: readonly EvidenceItem[];
-      addedEvidence?: { prefix?: number; suffix?: number; positions?: readonly number[] };
+      suppliedEvidence?: readonly EvidenceItem[];
       approvalEvidence?: ReleaseEvidence;
       content?: readonly import("../core/types.js").ContentPart[];
       /** Only the executor's single, runtime-built reply part is statement-exempt. */
@@ -23240,14 +23233,7 @@ export class AgentRuntime {
       (!opts.resume && opts.intent
         ? {
             supplied: describeApprovalEvidence(
-              this.releaseEvidence(
-                proposedEvidence
-                  .slice(
-                    opts.addedEvidence?.prefix ?? 0,
-                    proposedEvidence.length - (opts.addedEvidence?.suffix ?? 0),
-                  )
-                  .filter((_, index) => !opts.addedEvidence?.positions?.includes(index)),
-              ),
+              this.releaseEvidence(opts.suppliedEvidence ?? proposedEvidence),
             ),
             assembled: describeApprovalEvidence(assembledEvidence),
           }
@@ -23770,10 +23756,7 @@ export class AgentRuntime {
             ...(this.state.organisationApprovals[actionDigest(opts.intent)] ?? []),
           ]
         : [];
-    const boundApprovals = approvals.flatMap(({ id, releaseBinding }) =>
-      releaseBinding ? [{ id, releaseBinding }] : [],
-    );
-    const [approval] = boundApprovals;
+    const counted = () => opts.intent && this.countedApprovals.get(actionDigest(opts.intent))?.ids;
     const links: {
       id: string;
       decision: string;
@@ -23836,16 +23819,13 @@ export class AgentRuntime {
         at: this.now(),
       };
     }
-    // Every approval for this action must carry a release binding, and every binding must
-    // match below: an approval whose binding cannot be checked is never silently skipped.
-    if (
-      (opts.approvalIntent && !ownerApproval) ||
-      (opts.intent && boundApprovals.length !== approvals.length)
-    )
+    if (opts.approvalIntent && !ownerApproval)
       throw new MessageReleaseError(
         this.result("rejected", { reason: "approval-mismatch", outbound: [] }),
       );
-    if (opts.intent && approval) {
+    let approvalsMatch = () => true;
+    const [firstAnswer] = approvals;
+    if (opts.intent && firstAnswer) {
       const basis = (message.body as { basis?: { agreement?: string } }).basis;
       const terms =
         message.kind === "accept"
@@ -23888,37 +23868,53 @@ export class AgentRuntime {
         ...(paymentMatches === undefined ? {} : { paymentMatches }),
         sink: this.options.gates?.sink,
       };
-      const matches = boundApprovals.every(({ id, releaseBinding }) =>
-        checkApprovalRelease({
-          ...release,
-          binding: releaseBinding,
-          ...(opts.approvalIntent &&
-            id === ownerApproval?.id && { intent: ActionIntentNode.toNode(opts.approvalIntent) }),
-          ...(release.agreement &&
-            releaseBinding.kind === "accept" && {
-              acceptanceRelease: this.releasedAcceptance(
-                release.agreement,
-                approvedIntent!,
-                id,
-                opts.resume?.id,
-              ),
-            }),
-        }),
-      );
-      if (!matches || (message.kind === "accept" && !terms))
+      const checked = new Set<(typeof approvals)[number]>();
+      approvalsMatch = () => {
+        const ids = counted();
+        return approvals.every((answer) => {
+          const { id, releaseBinding } = answer;
+          // Without a count of named answers, each stored answer has to match.
+          if ((answer !== ownerApproval && ids && !ids.has(id)) || checked.has(answer)) return true;
+          if (
+            !releaseBinding ||
+            !checkApprovalRelease({
+              ...release,
+              binding: releaseBinding,
+              ...(opts.approvalIntent &&
+                answer === ownerApproval && {
+                  intent: ActionIntentNode.toNode(opts.approvalIntent),
+                }),
+              ...(release.agreement &&
+                releaseBinding.kind === "accept" && {
+                  acceptanceRelease: this.releasedAcceptance(
+                    release.agreement,
+                    approvedIntent!,
+                    id,
+                    opts.resume?.id,
+                  ),
+                }),
+            }) ||
+            (message.kind === "accept" && !terms)
+          )
+            return false;
+          checked.add(answer);
+          return true;
+        });
+      };
+      if (!approvalsMatch())
         throw new MessageReleaseError(
           this.result("rejected", { reason: "approval-mismatch", outbound: [] }),
         );
       approvalBindingRecord = {
         type: "approval-message-binding",
-        approval: approval.id,
+        approval: firstAnswer.id,
         approvals: links.map((a) => a.id),
         intentDigest: actionDigest(approvedIntent!),
         // The question about the message keeps the purpose of the request that it answers.
         ...(approvalBindingRecord?.replyContext
           ? { replyContext: approvalBindingRecord.replyContext }
           : {}),
-        termsDigest: approval.releaseBinding.termsDigest ?? null,
+        termsDigest: firstAnswer.releaseBinding?.termsDigest ?? null,
         message: message.id,
         messageDigest: preparedDigest,
         at: this.now(),
@@ -24010,32 +24006,37 @@ export class AgentRuntime {
     if (release.outcome !== "go") {
       const pending =
         release.outcome === "ask-principal" && !opts.provisional
-          ? this.park(conv.id, release.intent, {
-              type: "release-message",
-              ...(release.undecidedUse ? { undecidedUse: true } : {}),
-              ...(release.heldByRule ? { heldByRule: true } : {}),
-              ...(opts.yesNeeded ? { yesNeeded: opts.yesNeeded } : {}),
-              ...(this.commitments02(conv.id) && {
-                opens: opts.opens,
-                acceptorPlan: opts.acceptorPlan,
-              }),
-              message,
-              ...(opts.challengedRequest ? { challengedRequest: opts.challengedRequest } : {}),
-              document: {
-                format: "awp-jsonld/0.1",
-                jsonld: JSON.stringify(prepared.document),
-                attachments: prepared.attachments,
+          ? this.park(
+              conv.id,
+              release.intent,
+              {
+                type: "release-message",
+                ...(release.undecidedUse ? { undecidedUse: true } : {}),
+                ...(release.heldByRule ? { heldByRule: true } : {}),
+                ...(opts.yesNeeded ? { yesNeeded: opts.yesNeeded } : {}),
+                ...(this.commitments02(conv.id) && {
+                  opens: opts.opens,
+                  acceptorPlan: opts.acceptorPlan,
+                }),
+                message,
+                ...(opts.challengedRequest ? { challengedRequest: opts.challengedRequest } : {}),
+                document: {
+                  format: "awp-jsonld/0.1",
+                  jsonld: JSON.stringify(prepared.document),
+                  attachments: prepared.attachments,
+                },
+                ...(opts.intent ? { intent: opts.intent } : {}),
+                ...(opts.force ? { force: true } : {}),
+                ...(opts.conditions ? { conditions: opts.conditions } : {}),
+                ...(opts.authoredText
+                  ? {
+                      replyDigest: opts.replyDigest,
+                      ...(opts.compactJws ? { compactJws: true } : {}),
+                    }
+                  : {}),
               },
-              ...(opts.intent ? { intent: opts.intent } : {}),
-              ...(opts.force ? { force: true } : {}),
-              ...(opts.conditions ? { conditions: opts.conditions } : {}),
-              ...(opts.authoredText
-                ? {
-                    replyDigest: opts.replyDigest,
-                    ...(opts.compactJws ? { compactJws: true } : {}),
-                  }
-                : {}),
-            })
+              [],
+            )
           : undefined;
       this.record({
         type: "message-held",
@@ -24275,6 +24276,7 @@ export class AgentRuntime {
       const stopped = stopRefusal();
       if (stopped) return stopped;
       const refusal = this.handOffRefusal(entry, message) ?? lapse();
+      if (!refusal && !approvalsMatch()) return { failure: { reason: "approval-mismatch" } };
       return (
         refusal && {
           failure: { reason: "not-authorised", ...refusal },
@@ -24780,8 +24782,6 @@ export class AgentRuntime {
           ? this.recordDecision(lastDecision)
           : recorded;
       };
-      const counted = () =>
-        opts.intent && this.countedApprovals.get(actionDigest(opts.intent))?.ids;
       const approvalBinding = () => {
         const used = links.filter(({ id }) => !designated.has(id) || counted()?.has(id));
         const [first] = used;
@@ -24791,7 +24791,11 @@ export class AgentRuntime {
           ...approvalBindingRecord,
           ...(!opts.held &&
             !ids.includes(approvalBindingRecord.approval) && { approval: first.id }),
-          ...(!opts.held && { approvals: ids }),
+          ...(!opts.held && {
+            approvals: ids,
+            termsDigest:
+              approvals.find(({ id }) => id === first.id)?.releaseBinding?.termsDigest ?? null,
+          }),
           links: used,
         };
       };

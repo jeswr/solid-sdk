@@ -69,7 +69,7 @@ export type HandlerReply =
        * prescribes: that question names no delivery, and the mandate decides about it separately.
        */
       readonly delivery?: ActionIntent;
-      /** Evidence for the delivery named in the same approval. */
+      /** Omit to leave delivery evidence unspecified. An empty list specifies no handler evidence. */
       readonly deliveryEvidence?: readonly EvidenceItem[];
       readonly intent: ActionIntent;
       readonly evidence?: readonly EvidenceItem[];

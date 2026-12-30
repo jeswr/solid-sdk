@@ -1755,6 +1755,56 @@ it("binds, spends and audits only the approvals that a message rests on", async 
 });
 
 it.each([
+  "expired",
+  "current",
+])("checks message evidence when an earlier answer is %s", async (status) => {
+  const f = await fixture({
+    reply: true,
+    peopleRule: { ...namedRule, count: 2, people: [person, "urn:other"] },
+  });
+  const expiresAt = "2026-11-13T09:01:00.000Z";
+  expect((await f.submit({ validUntil: expiresAt })).disposition).toBe("pending-approval");
+  if (status === "expired") f.advance(expiresAt);
+  const ref = "urn:msg:note-request";
+  const evidence = [
+    {
+      role: "representation" as const,
+      format: "jws-compact",
+      value: f.publisher.representationJws,
+    },
+  ];
+  const held = await f.runtime.sendMessage(conversation, {
+    kind: "deliver",
+    body: {
+      ref,
+      basis: { kind: "invocation", invocation: ref },
+      operation: { id: operation, version: "0.1" },
+      output: {},
+    },
+    intent: f.pending.intent,
+    evidence,
+  });
+  expect(held.pendingApproval?.actionDigest).toBe(f.pending.actionDigest);
+  const other = "urn:approval:other";
+  const second = await f.submit({ id: other, signer: "urn:other" }, f.other.actorKey);
+  if (status === "current") {
+    expect(second).toMatchObject({
+      disposition: "rejected",
+      reason: "approval-mismatch",
+      outbound: [],
+    });
+    expect(f.store.load().usedApprovals).toEqual({});
+    return;
+  }
+  expect(second.disposition).toBe("pending-approval");
+  const fresh = "urn:approval:fresh";
+  const result = await f.submit({ id: fresh });
+  expect(result).toMatchObject({ disposition: "accepted", outbound: [{ kind: "deliver" }] });
+  expect(result.outbound[0]?.message.evidence).toContainEqual(evidence[0]);
+  expect(f.store.load().usedApprovals).toEqual({ [other]: true, [fresh]: true });
+});
+
+it.each([
   "WebID",
   "organisation",
   "role",
