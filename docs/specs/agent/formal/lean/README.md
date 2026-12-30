@@ -75,7 +75,7 @@ and separate premises constrain the trace.
 | ASM-12 | `RecordKept`, only for the result that a decision stays in the record |
 | ASM-14 | `Unforgeable` for signatures, `DigestExact` and `Collisionless` for digests. A status answer names the mandate itself, where the text names its digest |
 | ASM-15 | `KeysAreParties` |
-| Not in the table | `StatusHonest`: for an in-force status event in the run, with a key that may sign the status of that mandate, and a signature matching its key, mandate and status fields, the stated time is no later than the signing time. No signature withdrawing that mandate with either key that may do so occurs before the status signature, even if the withdrawal was never delivered. Section 5.1 has no corresponding assumption |
+| Not in the table | `StatusHonest`. For a matching in-force status event and signature, the status key must qualify in the event's prior history for this premise to apply, and the stated time is no later than signing. No earlier withdrawal signature over that mandate may use its designated status key or any key with which the gate verifies the mandate anywhere in the run. Section 5.1 does not state this premise |
 | Not in the table | `Ordered`: in trace order, true event times never decrease |
 
 ## Not modelled

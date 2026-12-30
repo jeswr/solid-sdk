@@ -28,9 +28,8 @@ def Vouched (env : Env D) (h : Run D) (c : Claim) (p : Purpose) : Prop :=
 def FreshAt (env : Env D) (t : Time) (c : Claim) : Prop :=
   c.madeAt ≤ t ∧ t ≤ c.madeAt + env.maxAge c.kind
 
-/-- A person chose to rely on the claim for this action. A statement of it had arrived when they were
-asked. The one request that their approval answers shows this very action, which rests on the claim, and
-lists the claim as one that nobody vouches for. The approval is exact, as in G-4. -/
+/-- A signed exact approval binds a request listing this action and this previously arrived claim as
+unvouched. A statement of the claim had arrived before the gate asked. The approval is exact, as in G-4. -/
 def ChosenByPerson (env : Env D) (h : Run D) (t : Time) (c : Claim) (a : Action) : Prop :=
   env.mayRely c.kind = true ∧ ∃ m ap r, ExactlyApproved env h t m ap a ∧ Answers env h ap r
     ∧ a ∈ r.actions ∧ c ∈ r.unvouched ∧ ∃ t' t'' g, Occurs h g ⟨t'', .ask ap.approver r ap.covers⟩

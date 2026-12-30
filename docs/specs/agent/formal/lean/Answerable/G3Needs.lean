@@ -74,7 +74,7 @@ theorem content_needs_labeled : Breaks G3Content { labeled := false } [] :=
   ⟨world, runOf [.give (.raw 1 false) true], by decide,
     allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide),
     fun g => absurd (g _ 0 (.raw 1 false) true (List.suffix_refl _)).2 (by decide)⟩
-/-- An unknown page is handed over as if it were an item of data. -/
+/-- An ordinary item reaches the core without a prior label. -/
 theorem content_needs_itemLabeled : Breaks G3Content { itemLabeled := false } [] :=
   ⟨world, runOf [.give (.item 1) true], by decide,
     allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide),
@@ -235,7 +235,7 @@ theorem support_needs_once : Breaks G3Support { once := false } [] :=
         cases (m.grants.any fun g => covers {} g wordPay && decide (1 ∈ g.approvers)) <;> simp
       rcases this with e | e <;>
         simp [approvedB, runOf, given, asked, goes, onWord, wordApproval, wordPay, List.zipIdx])
-/-- The core made the statement up: none ever arrived. -/
+/-- The approval lists a claim for which no arrival was recorded. -/
 theorem support_needs_showArrived : Breaks G3Support { showArrived := false } [] :=
   breaks_support world 7 onWord true
     (runOf (given mandate ++ asked wordApproval wordRequest ++ [.decide onWord])) word (by decide)

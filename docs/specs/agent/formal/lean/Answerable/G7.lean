@@ -52,9 +52,9 @@ theorem before_or_later (ord : Ordered run) {g : Run D} {e x : Entry D} (o : Occ
     · exact .inr (Nat.le_refl _)
     · exact .inl hp
 
-/-- **A fresh status answer sees the withdrawal.** Whoever checks, a gate or a receiver: when the
-answer that says "in force" was made at or after the check began, the check began no later than the
-withdrawal. -/
+/-- **A fresh status answer sees the withdrawal.** This is a time inequality under the stated hypotheses:
+when the time that an in-force answer states is no earlier than `began`, then `began` is no later than the
+withdrawal. It doesn't model the gate of a receiver. -/
 theorem fresh_answer_sees_withdrawal (ord : Ordered run) (a14 : Unforgeable run)
     (st : StatusHonest run) {g : Run D} {t tw began made exp : Time} {k kw : Key} {m : Mandate}
     {qw : Party} (o : Occurs run g ⟨t, .status m k (.inForce m made exp)⟩) (sk : StatusKeyOf g m k)
@@ -69,9 +69,9 @@ theorem fresh_answer_sees_withdrawal (ord : Ordered run) (a14 : Unforgeable run)
 
 /-- The second half of G-7 at the agent's own gate, for a whole run. Take a release marked as having
 lasting effect, based on a mandate or an approval under it, with a signature over a withdrawal of that
-mandate before it, by a key that may. Then there is a proposal of the same action with the gate-run
-identifier of the release, and every proposal with that identifier has a time no later than the
-withdrawal. -/
+mandate before it, by a key that may. Before that release there is a proposal of the same action with the
+release's modeled decision ID, and every proposal before the release with that ID is timestamped no later
+than the withdrawal. Equal timestamps are allowed. -/
 def G7Withdrawn (_ : Env D) (run : Run D) : Prop :=
   ∀ h t x b m tw qw kw, Occurs run h ⟨t, .act x b⟩ → x.basis.under = some m →
     x.action.lasting = true → StatusKeyOf h m kw → (⟨tw, .sign qw kw (.withdraw m)⟩ : Entry D) ∈ h →

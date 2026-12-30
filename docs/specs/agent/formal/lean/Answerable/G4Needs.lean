@@ -127,7 +127,7 @@ theorem needs_once : Breaks G4 { once := false } [] :=
     (allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide))
     (fun e => e.once 7 (paid 1) mandate (by decide) rfl rfl)
 
-/-- The core writes the request: the approver reads "pay 1", and approves the digest of "pay 10". -/
+/-- The display lists pay 1 and the signature covers pay 10. -/
 theorem needs_builtFromAction : Breaks G4 { builtFromAction := false } [] :=
   let r : Request := { id := 1, actions := [{ pay with amount := 1 }], unvouched := [] }
   breaks world 7 (paid 1) (runOf (given mandate ++ asked approval r ++ [.decide (paid 1)]))
@@ -145,7 +145,7 @@ theorem needs_oneOrPair : Breaks G4 { oneOrPair := false } [] :=
       have e : r.actions = batchRequest.actions := by simpa [world, batch] using e.symm
       rw [e] at p; exact absurd p (by decide)
 
-/-- What the offer needs goes out before the offer is accepted, or after the offer was withdrawn. -/
+/-- The paired delivery goes out with no prior acceptance. -/
 theorem needs_pairOrder : Breaks G4 { pairOrder := false } [] :=
   breaks world 7 (paid 1 trade both delivery)
     (runOf (given trade ++ asked both bothRequest ++ [.decide (paid 1 trade both delivery)])) trade
@@ -155,7 +155,7 @@ theorem needs_pairOrder : Breaks G4 { pairOrder := false } [] :=
       obtain ⟨⟨t', y, _, hy, _⟩, _⟩ := e.inOrder 3 rfl (by decide)
       simp [runOf, given, asked] at hy)
 
-/-- Two questions share an identifier, so the yes to one could be taken for a yes to the other. -/
+/-- Two different requests share an identifier, so the approval fails the request-uniqueness condition. -/
 theorem needs_newRequest : Breaks G4 { newRequest := false } [] :=
   let other : Request := { id := 1, actions := [{ pay with amount := 1 }], unvouched := [] }
   breaks world 8 (paid 1)

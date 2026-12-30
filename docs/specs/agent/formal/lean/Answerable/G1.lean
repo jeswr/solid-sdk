@@ -26,12 +26,12 @@ structure InForce (env : Env D) (h : Run D) (t : Time) (m : Mandate) (a : Action
   notProhibited : a.kind ∉ m.prohibits
   /-- Everything spent under it so far, and this, stay within its total. -/
   within : spent m.id h + a.amount ≤ m.budget
-  /-- No withdrawal has reached the gate. -/
+  /-- The earlier history has no accepted status event recording withdrawal of this mandate. -/
   notWithdrawn : ∀ t' k, (⟨t', .status m k (.withdraw m)⟩ : Entry D) ∉ h
 
-/-- The action ends access that the agent gave itself, at the place it gave it, and carries nothing but the
-name of that grant.
-Its time is up, or the action it was made for did not complete, or the principal asked. -/
+/-- The action names the grant ID as its object, has no items, text or amount, and matches an earlier gated
+grant by ID and recipient. Expiry, an `unfinished` event or the principal's signed instruction supplies the
+reason. -/
 def EndsOwnAccess (env : Env D) (h : Run D) (t : Time) (a : Action) : Prop :=
   ∃ g u t' y, a.kind = .endAccess g ∧ (a.bare = true ∧ a.object = g) ∧ (⟨t', .act y true⟩ : Entry D) ∈ h
     ∧ y.action.kind = .giveAccess g u ∧ y.action.to_ = a.to_

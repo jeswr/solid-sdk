@@ -26,8 +26,9 @@ open Generated
 /-- The version of a profile that a configuration selects. -/
 def version (c : Configuration) (p : Profile) : Option String := (c.selects.find? (·.1 == p)).map (·.2)
 
-/-- The rules that an agent under this configuration is bound by. Everything in Core holds under every
-configuration (BL-10). The rule on fresh status answers came with version 0.2 of `mandate-signed`. -/
+/-- The configuration's modeled switch settings. Everything in Core holds under every configuration
+(BL-10). The rule on fresh status answers came with version 0.2 of `mandate-signed`. `statusKey` stays on,
+although version 0.1 has no designated status key: that restriction isn't modeled. -/
 def rulesOf (c : Configuration) : Rules :=
   { statusFresh := !(version c .mandateSigned == some "0.1") }
 

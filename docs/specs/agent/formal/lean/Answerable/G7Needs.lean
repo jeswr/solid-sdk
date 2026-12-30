@@ -117,9 +117,10 @@ theorem breaks_withdrawal {R : Rules} {but : List Asm} (env : Env Action) (t tw 
     obtain ⟨rfl, c⟩ := c
     exact absurd (late tb _ hp) (Nat.not_le.2 c)⟩
 
-/-- **An answer serves one decision.** The gate got an answer for a payment that it then didn't make. The
-principal withdraws the mandate, and the core proposes the same payment again. The answer doesn't count
-for the new decision, nor for the old one when that is taken up again. -/
+/-- **An answer older than a new proposal or a recorded resumption fails the timestamp check.** The gate got
+an answer for a payment that it then didn't make. The principal withdraws the mandate, and the same payment
+is proposed again, with a new identifier or with the old one. Two decisions proposed before the same valid
+answer can both use it. -/
 theorem answer_serves_one_decision :
     let before := given outright ++ [.propose 1 finalPay] ++ answer 3 50 ++ [withdraws]
     follows world {} (runOf (before ++ [.propose 2 finalPay] ++ goes (final 2))) = false

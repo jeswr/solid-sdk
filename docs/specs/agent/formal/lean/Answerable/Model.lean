@@ -209,8 +209,10 @@ inductive Event (D : Type) where
   | label (item : Nat) (t : Terms) (inputs : List Nat)
   /-- Content reaches the core or memory. -/
   | give (c : Content) (viaGate : Bool)
-  /-- The core proposes an action, and the gate begins to decide in the gate run with this identifier.
-  The same event stands for a decision that is taken up again after a hold (AU-7a). -/
+  /-- The core proposes an action, or a decision is taken up again after a hold (AU-7a). The model uses a
+  decision identifier shared by the linked proposals, resumptions and release. CORE-C-1d gives a resumed
+  evaluation a new gate-run identifier. The model has no mapping between those identifiers or event for
+  fetching again on resumption. -/
   | propose (run : Nat) (a : Action)
   /-- The gate asks an approver. `bound` holds the digests that the approval will cover. -/
   | ask (to_ : Party) (r : Request) (bound : List D)
@@ -327,7 +329,8 @@ structure Rules where
   /-- CORE-E-7: under one approval the delivery comes after the acceptance, and lapses when the offer or
   the agreement ends. -/
   pairOrder : Bool := true
-  /-- CORE-M-2: a request has an identifier of its own. -/
+  /-- No two different requests have the same identifier. CORE-M-2 only gives a message an identifier that
+  is unique for its sender. -/
   newRequest : Bool := true
   /-- RL-8, CORE-OUT-15: a request only lists statements that arrived. -/
   showArrived : Bool := true
@@ -339,7 +342,7 @@ structure Rules where
   stop : Bool := true
   /-- CORE-E-11: which access may be ended without a mandate in force. -/
   endAccess : Bool := true
-  /-- CORE-S-2, AU-7: a withdrawal that arrived counts. -/
+  /-- CORE-S-2, AU-7: a withdrawal that was accepted as a status event counts. -/
   withdrawn : Bool := true
   /-- AU-7, as `mandate-signed` fills it: a status answer is signed with the status key of the mandate, or
   with the key that the mandate's own signature verifies with. -/
@@ -396,19 +399,19 @@ def statusKeyOk (M : Run D) (m : Mandate) (k : Key) : Bool :=
     | .verify n k' s => decide (n = m.principal) && decide (k' = k) && decide (s = .mandate m)
     | _ => false
 
-/-- A withdrawal of the mandate has arrived, however it came. -/
+/-- A status event that records a withdrawal of the mandate was accepted. -/
 def withdrawnIn (M : Run D) (m : Mandate) : Bool :=
   M.any fun e => match e.ev with
     | .status m' _ s => decide (m' = m) && decide (s = .withdraw m)
     | _ => false
 
-/-- This gate run is about this action. -/
+/-- This action was proposed with this decision identifier. -/
 def proposed (M : Run D) (r : Nat) (a : Action) : Bool :=
   M.any fun e => match e.ev with
     | .propose r' a' => decide (r' = r) && decide (a' = a)
     | _ => false
 
-/-- An unexpired in-force answer whose stated time is no earlier than any proposal with this gate-run
+/-- An unexpired in-force answer whose stated time is no earlier than any proposal with this decision
 identifier, and no later than now. -/
 def freshStatus (M : Run D) (m : Mandate) (r : Nat) (a : Action) (now : Time) : Bool :=
   proposed M r a && M.any fun e => match e.ev with
@@ -460,7 +463,7 @@ def runUsed (M : Run D) (r : Nat) : Bool :=
     | .act x _ => decide (x.run = r)
     | _ => false
 
-/-- The agent gave this access, at the place the action goes to, until a time before `now`. -/
+/-- An earlier action gave the grant with this ID to the same recipient, until a time that `ended` accepts. -/
 def ownGrant (M : Run D) (g : Nat) (to_ : Party) (ended : Time → Bool) : Bool :=
   M.any fun e => match e.ev with
     | .act x _ => match x.action.kind with
@@ -634,17 +637,15 @@ end Checks
 Each is about the world, not about the gate's checks. The numbers are those of
 `07-threat-model.md`, section 5.1.
 
-ASM-2 (isolation), ASM-3 (correct code) and ASM-13 (operator and host) have no proposition of their
-own: together they say that the agent does what the clauses say, which is `follows`. ASM-7 (trust
-state) and ASM-6 (apt policy) are about whether `accepts`, `recipientOk` and the mandate say what
-the principal meant. The statements speak of what they say, so no proof can use them. ASM-5
-(authentic policy) is not assumed: it follows from the ones below.
+`follows` runs the selected model checks. ASM-2, ASM-3 and ASM-13 motivate trusting those checks in a
+deployment. Policy and trust inputs are supplied. The G-1 mandate branch establishes prior principal
+signing under its stated hypotheses.
 -/
 
 section Assumptions
 variable (env : Env D) (run : Run D)
 
-/-- Time doesn't run backwards. This is part of what a run is. -/
+/-- An explicit premise requiring nondecreasing true timestamps in trace order. Ties are allowed. -/
 def Ordered : Prop := run.Pairwise fun later earlier => earlier.time ≤ later.time
 
 /-- ASM-1. Every action goes through the outbound gate. -/
@@ -676,8 +677,9 @@ def KeysAreParties : Prop := ∀ h t n k s, Occurs run h ⟨t, .verify n k s⟩ 
   env.gives n k (env.clock t) = true →
     ∀ t' q s', (⟨t', .sign q k s'⟩ : Entry D) ∈ h → q = n
 
-/-- ASM-10 and ASM-11, the device. A person signs an approval only for a request that the gate
-made, after their own device showed them that very request, unchanged. The approval names it. -/
+/-- ASM-10 and ASM-11, the device. Each approval signed by its named approver has a prior ask and a
+subsequent display of the same request before signing. The signature names the request ID and binds its
+digests and unvouched list. -/
 def DevicesHonest : Prop := ∀ h t p k ap, Occurs run h ⟨t, .sign p k (.approval ap)⟩ →
   ap.approver = p → ∃ g t₁ t₂ r, Occurs h g ⟨t₂, .display p r⟩ ∧
     (⟨t₁, .ask p r ap.covers⟩ : Entry D) ∈ g ∧ r.id = ap.request ∧ ap.relies = r.unvouched
@@ -686,9 +688,10 @@ def DevicesHonest : Prop := ∀ h t p k ap, Occurs run h ⟨t, .sign p k (.appro
 def StatusKeyOf (h : Run D) (m : Mandate) (k : Key) : Prop :=
   m.statusKey = some k ∨ ∃ t, (⟨t, .verify m.principal k (.mandate m)⟩ : Entry D) ∈ h
 
-/-- Whoever signs status answers for a mandate, with a key that may, says when they made each one, and
-doesn't say "in force" once a withdrawal is signed with either key. `07`, section 5.2, states this in
-prose. The table of assumptions has no entry for it. -/
+/-- For a matching in-force status event and signature, the status key must qualify in the event's prior
+history for this premise to apply, and the stated time is no later than signing. No earlier withdrawal
+signature over that mandate may use its designated status key or any key with which the gate verifies the
+mandate anywhere in the run. Section 5.1 does not state this premise. -/
 def StatusHonest : Prop := ∀ h t m k made exp h' t',
   Occurs run h' ⟨t', .status m k (.inForce m made exp)⟩ → StatusKeyOf h' m k →
   ∀ q, Occurs run h ⟨t, .sign q k (.inForce m made exp)⟩ →

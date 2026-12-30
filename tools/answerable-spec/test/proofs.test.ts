@@ -66,8 +66,8 @@ describe("the proof results", () => {
 
   it("refuse to apply a result about something else", async () => {
     const context = changed(
-      'ans:appliesResult proof:G-6 ;\n    ans:premiseMetWhen "premise:KeysAreParties holds when each entry',
-      'ans:appliesResult proof:G-4 ;\n    ans:premiseMetWhen "premise:KeysAreParties holds when each entry',
+      'ans:appliesResult proof:G-6 ;\n    ans:premiseMetWhen "`KeysAreParties` holds when the modeled lookup',
+      'ans:appliesResult proof:G-4 ;\n    ans:premiseMetWhen "`KeysAreParties` holds when the modeled lookup',
     );
     expect(await faults(context)).toEqual([
       "https://answerableagents.org/ns/proof/baseline-G-6 is proved for G-6, and https://answerableagents.org/ns/proof/G-4 is proved for G-4",

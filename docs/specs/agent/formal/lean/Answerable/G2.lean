@@ -82,9 +82,9 @@ def G2Items (env : Env D) (run : Run D) : Prop :=
       ∀ t₀, Carries h c.item t₀ →
         t₀.allows x.action.to_ x.action.purpose = true ∧ c.terms.atLeast t₀ = true
 
-/-- The second sentence of G-2, for a whole run: free text that no approver approved exactly as it goes
-out. It also covers UNS-9a, which the text of G-2 doesn't mention: the core has read nothing that no
-accepted source vouches for. -/
+/-- The second sentence of G-2, for a whole run. For each release with a populated text field and no
+`ExactlyApproved` witness, the preceding recorded item labels and claim terms permit the recipient and
+purpose, and the preceding history has no raw-content give event. -/
 def G2Text (env : Env D) (run : Run D) : Prop :=
   ∀ h t x b, Occurs run h ⟨t, .act x b⟩ → x.action.text ≠ none →
     (¬ ∃ m ap, ExactlyApproved env h t m ap x.action) →

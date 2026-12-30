@@ -6,7 +6,8 @@ One offer under `signed-offer-acceptance`, in version 0.1 and 0.2 alike. The res
 histories allowed by the modelled rules. Delivery of a receipt or withdrawal may be absent.
 
 Not modelled: signatures and the links between the messages, the time until which the offer stands,
-replacements, more than one acceptance, a final refusal, and the end of an agreement.
+replacements, a final refusal, and the end of an agreement. Events have no index, so repeated deliveries
+aren't told apart from separate acceptances.
 -/
 
 namespace Answerable.Commitments
@@ -51,8 +52,8 @@ def acceptorSees (r : Run) : Run := r.filter fun
   | .accept | .receiptArrives | .withdrawArrives => true
   | _ => false
 
-/-- **The acceptor can't know.** No way of reading what it holds tells whether the agreement stands,
-once its `accept` is sent. -/
+/-- **The acceptor can't always know.** Two allowed histories after sending acceptance have the same
+observations and differ on admission, so no observation-only judge works for all allowed histories. -/
 theorem acceptor_cannot_tell : ¬ ∃ judge : Run → Bool,
     ∀ r, allowed r = true → .accept ∈ r → (judge (acceptorSees r) = true ↔ InEffect r) := by
   rintro ⟨judge, j⟩
@@ -63,9 +64,8 @@ theorem acceptor_cannot_tell : ¬ ∃ judge : Run → Bool,
   rw [same] at yes
   exact absurd (no.1 (yes.2 (by simp [InEffect]))) (by simp [InEffect])
 
-/-- **The offeror can choose, while it hasn't decided.** The acceptance arrived, and the offeror has neither
-admitted nor withdrawn. Both are then open to it, and the acceptor sees no difference. Once it has
-admitted, it has no choice any more, also when the receipt is lost. The acceptor still can't tell. -/
+/-- **The offeror can choose, while it hasn't decided.** From an undecided allowed prefix with an arrived
+acceptance, admission and withdrawal are both allowed next, with identical immediate observations. -/
 theorem offeror_can_choose (r : Run) (ok : allowed r = true) (arrived : .acceptArrives ∈ r)
     (undecided : .admit ∉ r ∧ .withdraw ∉ r) :
     allowed (.admit :: r) = true ∧ InEffect (.admit :: r)
