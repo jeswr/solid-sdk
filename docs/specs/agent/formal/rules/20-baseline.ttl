@@ -36,7 +36,7 @@ rule:unsupported-configuration a ans:CheckRule; ans:appliesUnder under:baseline;
 rule:accepted-configurations a ans:CheckRule; ans:appliesUnder under:baseline; vs:term_status "testing";
     ans:givesWayTo rule:configuration-floor-reply;
     rdfs:comment "The refusal of rule:unsupported-configuration lists the configurations the receiver does accept (BL-2). A refusal that rests on a remembered floor lists what rule:configuration-floor-reply says instead.".
-rule:discovery-mismatch a ans:CheckRule; ans:appliesUnder under:reference-engine;
+rule:discovery-mismatch a ans:CheckRule; ans:appliesUnder under:reference-engine; vs:term_status "unstable";
     ans:outcome o:refuse;
     ans:replyReason r:unsupported-configuration;
     rdfs:comment "The configuration that selection gives differs from the one used for discovery. This is what the reference engine and the pilot do (BL-8).".
@@ -58,7 +58,7 @@ rule:configuration-memory-full a ans:CheckRule; ans:appliesUnder under:configura
     ans:replyReason r:capacity;
     ans:givesWayTo rule:configuration-representation;
     rdfs:comment "A new verified party needs an entry, the memory is full, and no eviction is possible: no entry is older than the replay window, which is the maximum message lifetime plus two clock-skew allowances, or the cap on evictions prevents the one that is needed. An eviction takes only the least recently seen entry older than that window. The refusal comes before configuration approval is requested. For a signer whose key is not bound to a party, and whose representation would update the memory, this is checked for the represented party. Under the revised text a representation that does not verify is refused for that reason first. When a held offer meets this check on replay, the hold and the unused approval stay available for a retry while they are valid (BL-9).".
-rule:configuration-representation a ans:CheckRule; ans:appliesUnder under:configuration-memory-revised;
+rule:configuration-representation a ans:CheckRule; ans:appliesUnder under:configuration-memory-revised; vs:term_status "unstable";
     ans:outcome o:refuse;
     rdfs:comment "An unbound signer's representation would update the configuration memory and does not verify: the offer is refused for that reason, whatever the memory holds, and capacity is not checked (BL-9).".
 rule:configuration-memory-unbound a ans:CheckRule; ans:appliesUnder under:configuration-memory; vs:term_status "testing";

@@ -19,16 +19,16 @@ under:trust-roots a ans:Applicability; rdfs:label "Configurations that adopt Tru
     ans:excludesVersion <https://answerableagents.org/ns/config/baseline/0.1>, <https://answerableagents.org/ns/config/public-read/0.1>, <https://answerableagents.org/ns/config/entry-email/0.1>;
     rdfs:comment "Only the new configuration versions of TA-15, which adopt the draft Trust roots. None exists yet, so none of these rules is in force under a published configuration.".
 
-rule:resolution a ans:CheckRule; ans:appliesUnder under:trust-roots;
+rule:resolution a ans:CheckRule; ans:appliesUnder under:trust-roots; vs:term_status "unstable";
     rdfs:comment "What a check gives when it needs a resolution that did not establish its answer (TA-9, TA-10). The profile defines the order of routes and how conflicting answers are handled, and no order is given here between a denial and a conflict that stays unresolved. Current denials, withdrawals and unresolved conflicts take precedence over cached positive answers, also during an outage (TA-8). When an unavailable lookup still prevents a decision and no entry qualifies for reuse, rule:resolution-unavailable applies. The reason is recorded on the check that needed the resolution, and at the inbound gate the rules for items (rule:items) say whether replacement evidence is asked for.".
-rule:resolution-denied a ans:CheckRule; ans:appliesUnder under:trust-roots;
+rule:resolution-denied a ans:CheckRule; ans:appliesUnder under:trust-roots; vs:term_status "unstable";
     ans:noOrderWith rule:resolution-conflict;
     ans:givesVerdict v:fail;
     ans:checkVerdict [ ans:givesVerdict v:fail; ans:verdictReason r:source-not-authoritative; rdfs:comment "A denial, or a register answer whose status is not the accepted one." ],
         [ ans:givesVerdict v:fail; ans:verdictReason r:status-withdrawn; rdfs:comment "A delegation or a credential was withdrawn." ],
         [ ans:givesVerdict v:fail; ans:verdictReason r:prohibited; rdfs:comment "A current policy veto. It needs no answer from a register." ];
     rdfs:comment "An authenticated answer denies the requested authority or shows it was withdrawn, or a current policy of the receiver vetoes it. A denial, a block or a withdrawal from a later route counts also when an earlier route is down (TA-7, TA-9, TA-10).".
-rule:resolution-conflict a ans:CheckRule; ans:appliesUnder under:trust-roots;
+rule:resolution-conflict a ans:CheckRule; ans:appliesUnder under:trust-roots; vs:term_status "unstable";
     ans:noOrderWith rule:resolution-denied;
     ans:givesVerdict v:indeterminate;
     ans:verdictReason r:indeterminate-policy;
@@ -51,25 +51,25 @@ rule:resolution-evidence-invalid a ans:CheckRule; ans:appliesUnder under:trust-r
     ans:givesVerdict v:fail;
     ans:verdictReason r:evidence-invalid;
     rdfs:comment "The evidence of a delegation or of authority is invalid, whether or not a key was established (TA-9). For an invalid key binding that neither leaves the key unestablished nor contradicts the claimed signer, TA-9 names no code, and these rules leave that open.".
-rule:resolution-first-contact a ans:CheckRule; ans:appliesUnder under:trust-roots;
+rule:resolution-first-contact a ans:CheckRule; ans:appliesUnder under:trust-roots; vs:term_status "unstable";
     ans:atCheck check:source;
     ans:givesVerdict v:ask-principal;
     ans:verdictReason r:source-unknown;
     rdfs:comment "The gate has established that no route from an accepted root covers the sender, which an outage alone does not show, and the domain profile lets the principal decide (CORE-IN-19). The gate may offer the review only if it can establish control of the identifier independently of the held message, and has verified the proof of the held message with the method established that way (TA-11). When the review is offered, the run ends in a hold (CORE-C-7). What the gate gives when it does not offer the review is not stated in TA-9 or TA-11.".
-rule:resolution-no-route a ans:CheckRule; ans:appliesUnder under:trust-roots;
+rule:resolution-no-route a ans:CheckRule; ans:appliesUnder under:trust-roots; vs:term_status "unstable";
     ans:givesVerdict v:fail;
     ans:verdictReason r:source-unknown;
     rdfs:comment "The gate has established that no route from an accepted root covers the party and scope, and the domain profile does not let the principal decide.".
-rule:key-change a ans:CheckRule; ans:appliesUnder under:trust-roots;
+rule:key-change a ans:CheckRule; ans:appliesUnder under:trust-roots; vs:term_status "unstable";
     rdfs:comment "Resolution gives a method for a known party and role that the continuity record does not hold (TA-18). The three cases exclude one another: rule:key-change-shown needs authenticated evidence of the change, and the other two apply without it. Without it the gate admits no content and takes no action on the new method alone. When the continuity record no longer holds the party, the party is a first contact again.".
-rule:key-change-shown a ans:CheckRule; ans:appliesUnder under:trust-roots;
+rule:key-change-shown a ans:CheckRule; ans:appliesUnder under:trust-roots; vs:term_status "unstable";
     rdfs:comment "Authenticated evidence explains the change: a statement signed with an earlier method of the party that was verified, is not blocked and was still valid on receipt, or a current signed answer, from a register that an accepted root covers, that binds the party to the new method. The new method is used and the record updated.".
 rule:key-change-asked a ans:CheckRule; ans:appliesUnder under:trust-roots; vs:term_status "testing";
     ans:atCheck check:source, check:recipient;
     ans:givesVerdict v:ask-principal;
     ans:verdictReason r:source-unknown;
     rdfs:comment "No such evidence, the mandate or the domain profile lets the principal decide, and no valid approval covers this change for this retry. For a message the verdict is on the source check, and the hold of TA-11 applies. For an action it is on the recipient check, and step-up authorization applies (CORE-OUT-7). The question says that the key of a known party changed and that nothing signed explains it, and shows both fingerprints and when the earlier one was last verified. With an approval, the evaluation is made again and this rule no longer asks. The new method enters the continuity record when that evaluation passes, and not before.".
-rule:key-change-refused a ans:CheckRule; ans:appliesUnder under:trust-roots;
+rule:key-change-refused a ans:CheckRule; ans:appliesUnder under:trust-roots; vs:term_status "unstable";
     ans:atCheck check:source, check:recipient;
     ans:givesVerdict v:fail;
     ans:verdictReason r:source-unknown;
@@ -80,7 +80,7 @@ rule:first-contact-expired a ans:CheckRule; ans:appliesUnder under:trust-roots; 
     ans:outcome o:refuse;
     ans:recordReason r:expired;
     rdfs:comment "A held message whose time window has closed when its retry starts (TA-11). The reply carries expired where the rules for replies permit it. For a subject-scoped query they do not (DA-13).".
-rule:first-contact-denied a ans:CheckRule; ans:appliesUnder under:trust-roots;
+rule:first-contact-denied a ans:CheckRule; ans:appliesUnder under:trust-roots; vs:term_status "unstable";
     ans:outcome o:refuse;
     ans:recordReason r:approval-denied;
     rdfs:comment "The principal says no, or no answer arrives in the time allowed: the hold ends with a refusal, recorded in a new gate run that holds that one decision (TA-11, CORE-C-7). What a reply may say is governed by the rules for replies.".

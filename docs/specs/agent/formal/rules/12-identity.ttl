@@ -7,13 +7,14 @@
 @prefix rule: <https://answerableagents.org/ns/rule/>.
 @prefix o: <https://w3id.org/jeswr/awp#gate-outcome/>.
 @prefix r: <https://w3id.org/jeswr/awp#reason/>.
+@prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#>.
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
 
 under:identity a ans:Applicability; rdfs:label "Identity, draft 0.5, as revised on 28 December 2026";
     ans:excludesVersion <https://answerableagents.org/ns/config/baseline/0.1>, <https://answerableagents.org/ns/config/public-read/0.1>, <https://answerableagents.org/ns/config/entry-email/0.1>;
     rdfs:comment "The two codes in ID-1 were added on 28 December 2026. The text pinned for the published configurations has only the first sentence of the clause. CORE-IN-1 has the mismatch of a key on its own.".
 
-rule:name-form-unaccepted a ans:CheckRule; ans:appliesUnder under:identity; ans:outcome o:refuse; ans:replyReason r:unsupported-configuration;
+rule:name-form-unaccepted a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:identity; ans:outcome o:refuse; ans:replyReason r:unsupported-configuration;
     rdfs:comment "A message names a party in a form the configuration does not accept (ID-1).".
-rule:name-of-other-key a ans:CheckRule; ans:appliesUnder under:identity; ans:verdictReason r:sender-key-mismatch;
+rule:name-of-other-key a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:identity; ans:verdictReason r:sender-key-mismatch;
     rdfs:comment "A name in an accepted form whose key is another party's (ID-1). For an inbound message this is found at the integrity check, which compares the signer with the sender (CORE-IN-1). The clause itself names no check.".
