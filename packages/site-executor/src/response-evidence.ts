@@ -22,12 +22,17 @@ const authenticationMarker = (value: string) =>
   );
 /**
  * The same tokens in a title or heading. The short ones count only as whole words there, because
- * "Authors", "Blog in brief" and "Design ideas" hold them too.
+ * "Authors", "Blog in brief" and "Design ideas" hold them too. "Permissions updated" is no refusal.
  */
 const HEADING_WORDS =
-  /\b(?:o?auth2?|\w*authentica\w*|\w*authori[sz]\w*|log[\s_-]*in|sign[\s_-]*in|token|credentials?|forbidden|permissions?|denied|restricted|not[\s_-]*provided)\b/i;
+  /\b(?:o?auth2?|\w*authentica\w*|\w*authori[sz]\w*|log[\s_-]*in|sign[\s_-]*in|tokens?|credentials?|forbidden|(?:not?|don['’]?t|insufficient|missing|without|lack|need)\s+(?:\w+\s+){0,3}permissions?|permissions?\s+(?:(?:is|are|was)\s+)?(?:not|required|needed|missing|error)|denied|restricted|not[\s_-]*provided)\b/i;
 const authenticationHeading = (text: string): boolean =>
-  HEADING_WORDS.test(text.replace(/([a-z\d])([A-Z])/g, "$1 $2").replaceAll("_", " "));
+  HEADING_WORDS.test(
+    text
+      .replace(/[\u2010-\u2015]/g, "-")
+      .replace(/([a-z\d])([A-Z])/g, "$1 $2")
+      .replaceAll("_", " "),
+  );
 /**
  * The same tokens for prose (message-like values, element-less documents, main document text):
  * whole words, so "No such blog in this forum" is not "login". Round 19 adds "logged in/out",
