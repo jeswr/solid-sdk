@@ -602,8 +602,13 @@ describe.each(models)("%s helper rights", (model) => {
       "http://bad.example/",
       "https://www.w3.org/ns/solid/acp#PublicAgent",
       "https://xmlns.com/foaf/0.1/Agent",
-    ])
-      await expect(access.grantAssignment(idA, who, empty, guard)).rejects.toThrow();
+    ]) {
+      const fresh = await offer(model);
+      await expect(
+        fresh.access.grantAssignment(idA, who, fresh.empty, fresh.guard),
+      ).rejects.toThrow();
+      expect(fresh.writes).toEqual([]);
+    }
     await expect(
       createHostingAccess(pod.config, paths.eventUrl).grantAssignment(idA, helperOne, empty, guard),
     ).rejects.toThrow();
@@ -828,4 +833,95 @@ describe.each(models)("%s helper rights", (model) => {
       await ended(pod, idA);
     }
   }, 60000);
+
+  it("finishes retirement if any reservation response is lost, including before either policy exists", async () => {
+    for (let lost = 0; lost <= 6; lost++) {
+      const pod = await draft(model);
+      pod.hooks.after = ({ method }) => {
+        if (method === "PUT" && pod.writes.length === lost) throw new Error("Lost");
+      };
+      if (lost) await expect(pod.access.prepareAssignment(idA, pod.guard)).rejects.toThrow();
+      pod.hooks.after = undefined;
+      const created = new Set(pod.files.keys());
+      pod.reset();
+      await createHostingAccess(pod.config, pod.paths.eventUrl).retireAssignment(idA, pod.guard);
+      expect(pod.steps.every((write) => created.has(write.target) && !write.grant)).toBe(true);
+      await ended(pod, idA);
+    }
+  }, 60000);
+
+  it("does not mark an assignment ended with a live old precondition, unverifiable removal or changed contents", async () => {
+    const pod = await offer(model);
+    await pod.grant();
+    const old = pod.steps.slice();
+    await pod.access.retireAssignment(idA, pod.guard, old);
+    const [step] = old;
+    if (!step) throw new Error("No grant to check");
+    const sealed = structuredClone(pod.files);
+    const { brief, request } = pod.assignment;
+    pod.reset();
+    for (const bad of [
+      { ...step, ifMatch: null },
+      { ...step, ifMatch: 'W/"weak"' },
+      { ...step, ifMatch: pod.get(step.url).etag },
+      { ...step, url: brief + pod.suffix },
+      { ...step, target: brief },
+      { ...step, method: "DELETE" as const },
+    ])
+      await expect(pod.access.checkRetired(idA, [bad])).rejects.toThrow();
+    pod.put(request, "Another value");
+    await expect(pod.access.checkRetired(idA, old)).rejects.toThrow();
+    pod.restore(sealed);
+    pod.remove(brief);
+    pod.hooks.before = ({ url }) =>
+      url === brief + pod.suffix ? new Response(null, { status: 403 }) : undefined;
+    await expect(pod.access.checkRetired(idA, old)).rejects.toThrow();
+    expect(pod.writes).toEqual([]);
+  }, 30000);
+
+  it("requires an advanced policy version on securing and sealing even without an outstanding grant receipt", async () => {
+    for (const phase of ["secure", "seal"]) {
+      const pod = await offer(model);
+      await pod.grant();
+      pod.reset();
+      let count = 0;
+      pod.hooks.after = ({ method, url, headers }) => {
+        if (
+          method === "PUT" &&
+          url === pod.empty.brief.control &&
+          ++count === (phase === "secure" ? 1 : 2)
+        )
+          pod.get(url).etag = headers.get("if-match") as string;
+      };
+      await expect(pod.access.retireAssignment(idA, pod.guard), phase).rejects.toThrow();
+      expect((await observed(pod, pod.assignment.request)).resource).toEqual([manager]);
+    }
+  }, 30000);
+
+  it("blocks weak and missing versions and never clears a changed request under a stale validator", async () => {
+    const pod = await offer(model);
+    await pod.grant();
+    const { request } = pod.assignment;
+    const live = structuredClone(pod.files);
+    for (const url of [request, request + pod.suffix]) {
+      for (const weak of ["", 'W/"weak"']) {
+        pod.restore(live);
+        pod.reset();
+        pod.get(url).etag = weak;
+        await expect(pod.access.retireAssignment(idA, pod.guard)).rejects.toThrow();
+        expect(pod.steps.every((step) => step.target !== request)).toBe(true);
+      }
+    }
+    pod.restore(live);
+    pod.reset();
+    pod.hooks.before = ({ method, url }) => {
+      if (method === "PUT" && url === request) pod.put(request, "A concurrent change");
+    };
+    await expect(pod.access.retireAssignment(idA, pod.guard)).rejects.toThrow();
+    expect(pod.get(request).body).toBe("A concurrent change");
+    expect((await observed(pod, request)).securing).toBe(true);
+    pod.hooks.before = undefined;
+    await pod.access.retireAssignment(idA, pod.guard);
+    await ended(pod, idA);
+  }, 30000);
 });
