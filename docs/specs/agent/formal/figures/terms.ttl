@@ -52,7 +52,7 @@ ans:canBeIssuedBy a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Can b
     rdfs:comment "An identity provider that can issue the mandate instead, with its own key and on the principal's instruction: the profile mandate-credential of document 14." ;
     rdfs:domain ans:Document ;
     rdfs:range ans:Entity .
-ans:accepts a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Accepts" ;
+ans:namesOffer a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Names offer" ;
     rdfs:comment "An offer that a document names by the digest of its terms (CORE-M-7)." ;
     rdfs:subPropertyOf ans:refersTo ;
     rdfs:domain ans:Document ;
@@ -67,12 +67,20 @@ ans:givesKey a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Gives key"
     rdfs:subPropertyOf ans:refersTo ;
     rdfs:domain ans:Document ;
     rdfs:range ans:Key .
+ans:assumesProfile a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Assumes profile" ;
+    rdfs:comment "A profile that the flow uses with others, where no published configuration selects them together. Such a flow names no configuration." ;
+    rdfs:domain ans:Flow ;
+    rdfs:range ans:LayerProfile .
+ans:answerLists a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Answer lists" ;
+    rdfs:comment "Whom the answer to a lookup lists with an accepted status. A lookup without it says only what was asked." ;
+    rdfs:domain ans:LookupStep ;
+    rdfs:range ans:Entity .
 ans:presents a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Presents" ;
     rdfs:comment "A document whose terms an approval request shows to the approver." ;
     rdfs:domain ans:ApprovalRequestStep ;
     rdfs:range ans:Document .
 ans:completes a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Completes" ;
-    rdfs:comment "The agreement that this message makes." ;
+    rdfs:comment "The agreement that is made when the recipient admits this message (CM-6). Sending it binds nobody." ;
     rdfs:domain ans:MessageStep ;
     rdfs:range ans:Agreement .
 ans:binds a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Binds" ;

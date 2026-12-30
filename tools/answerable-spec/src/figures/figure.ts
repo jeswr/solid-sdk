@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 /** A figure of one message: what it shows, what it may not show, and what it leaves out. */
+import { checksOf } from "./checks.ts";
 import { flowFacts, names, rowId, signatureId } from "./facts.ts";
 import { type Fault, flowFaults, MANDATE_NAMES_AGENT } from "./flow-rules.ts";
 import { type IconName, isIcon } from "./icons.ts";
@@ -338,7 +339,7 @@ function messageScene(
     }
     arrows.push({ from: one.from, to: one.to, label: one.text, color: "ink", kind: "outside" });
     said.push(
-      `${words.get(one.from)} ${one.text.replaceAll("\n", " ")} ${words.get(one.to)}, which the specifications do not settle`,
+      `The specifications leave open, for ${words.get(one.from)} and ${words.get(one.to)}: ${one.text.replaceAll("\n", " ")}`,
     );
   }
   // A thing of the flow that is missing is named, except what a message of its own would show.
@@ -397,16 +398,22 @@ export function drawFigure(
 function captionOf(figure: Figure, flow: Flow, picture: Picture): string {
   return [
     figure.caption,
-    "The color of an arrow or a document shows whose key signs.",
+    "The color of a document shows whose key signs it, and the color of an arrow shows who acts.",
     picture.optional &&
-      "The dashed arrows show another way to issue a mandate: an identity provider checks the person and issues the mandate with its own key, on their instruction (profile mandate-credential).",
-    figure.unsettled.length && "A dotted arrow shows what the specifications do not settle yet.",
+      "The dashed arrows show a second possible issuer of the mandate: an identity provider checks the person and issues it with its own key, on their instruction (profile mandate-credential).",
+    figure.unsettled.length && "A dotted arrow asks what the specifications do not settle yet.",
     flow.proposals.includes(MANDATE_NAMES_AGENT) &&
       "That the mandate names the agent by its identifier is proposed. The published rule names its key.",
     flow.invented && `The scenario is invented. ${flow.invented}`,
   ]
     .filter(Boolean)
     .join(" ");
+}
+
+function configurationOf(flow: Flow): string {
+  if (flow.configuration) return `<${flow.configuration}>`;
+  if (!flow.profiles.length) return "None named.";
+  return `None that is published. The flow uses these profiles together, which is proposed: ${flow.profiles.map((id) => `<${id}>`).join(", ")}.`;
 }
 
 const bullets = (lines: readonly string[]) => lines.map((line) => `- ${line}`);
@@ -423,13 +430,15 @@ function pageOf(figure: Figure, flow: Flow, caption: string, picture: Picture): 
     "",
     `**Clauses.** ${figure.demonstrates.join(", ") || "None named."}`,
     "",
-    `**Configuration.** ${flow.configuration ? `<${flow.configuration}>` : "None named."}`,
+    `**Configuration.** ${configurationOf(flow)}`,
+    "",
+    checksOf(figure.demonstrates),
     "",
     "## The figure in words",
     "",
     ...bullets(picture.said),
     "",
-    "## What the figure leaves out",
+    "## Some of what the figure leaves out",
     "",
     ...(omitted.length ? bullets(omitted) : ["Nothing that the flow states."]),
   ].join("\n")}\n`;

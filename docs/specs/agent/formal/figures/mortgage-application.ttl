@@ -8,7 +8,7 @@
 
 <https://answerableagents.org/ns/figure/mortgage-application> a ans:Figure ;
     rdfs:label "How one signed mortgage application fits together" ;
-    ans:caption "Sam's agent puts documents from Sam and from Sam's bank into one message and signs it. The lender can check each document against the key of whoever signed it. Each fact has its own source, and this message needs one from the bank. That the mandate goes with its limits hidden is proposed." ;
+    ans:caption "Sam's agent puts documents from Sam and from Sam's bank into one message and signs it. The lender can check each document against the key of whoever signed it. Each fact has its own source, and this message needs one from the bank. Hiding the limits is a proposal: it needs a mandate credential with selective disclosure, which the specification only sketches." ;
     ans:drawsFlow <https://answerableagents.org/ns/flow/mortgage> ; ans:drawsMessage m:apply ;
     ans:demonstrates c:CORE-M-1, c:CORE-M-5, c:CORE-M-6, c:AU-1, c:AU-2, c:TF-4, c:TF-5 ;
     ans:height 628 ;
@@ -40,9 +40,8 @@
     ans:wording [ a ans:Wording ; ans:ofFact ans:canBeIssuedBy ; ans:arrowFrom m:sam ; ans:arrowTo m:identity-provider ; ans:words "or passes\na face\ncheck" ],
         [ a ans:Wording ; ans:ofFact ans:citesNumberIn ; ans:arrowFrom m:lei-root ; ans:arrowTo m:bank-register ; ans:words "LEI record\ncites FDIC\nnumber 628" ],
         [ a ans:Wording ; ans:ofFact ans:key ; ans:arrowFrom m:sam ; ans:arrowTo m:sams-key ; ans:words "PIN or fingerprint\nunlocks" ],
-        [ a ans:Wording ; ans:ofFact ans:about ; ans:arrowFrom m:lender-register ; ans:arrowTo m:lender ; ans:words "lists as a lender" ],
+        [ a ans:Wording ; ans:ofFact ans:answerLists ; ans:arrowFrom m:lender-register ; ans:arrowTo m:lender ; ans:words "lists as a lender" ],
         [ a ans:Wording ; ans:ofFact ans:identifies ; ans:arrowFrom m:credential ; ans:arrowTo m:bank ; ans:words "" ] ;
     ans:leavesOut [ a ans:Omission ; ans:ofFact ans:givesKey ; ans:arrowFrom m:credential ; ans:arrowTo m:banks-key ],
         [ a ans:Omission ; ans:ofFact ans:refersTo ; ans:arrowFrom m:balance ; ans:arrowTo m:sam ],
-        [ a ans:Omission ; ans:ofFact ans:register ; ans:arrowFrom m:lenders-agent ; ans:arrowTo m:lei-root ],
-        [ a ans:Omission ; ans:ofFact ans:about ; ans:arrowFrom m:lei-root ; ans:arrowTo m:bank ] .
+        [ a ans:Omission ; ans:ofFact ans:register ; ans:arrowFrom m:lenders-agent ; ans:arrowTo m:lei-root ] .

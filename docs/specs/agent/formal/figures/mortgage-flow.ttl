@@ -12,16 +12,19 @@
 <https://answerableagents.org/ns/flow/mortgage> a ans:Flow ;
     rdfs:label "An agent applies for a mortgage and accepts the offer" ;
     rdfs:comment "Sam's agent looks the lender up, applies with a statement from Sam's bank, and accepts the lender's offer after Sam approves that exact offer." ;
-    ans:invented "The companies named took no part in it and may not offer these services." ;
+    ans:invented "The companies named took no part in it and may not offer these services. The identifiers and register numbers are examples." ;
     ans:assumesProposal <https://answerableagents.org/ns/proposal/mandate-names-agent> ;
-    ans:configuration <https://answerableagents.org/ns/config/baseline/0.1> ;
+    # Hidden limits and a second issuer need these two. No published configuration has both, and
+    # document 15 only sketches the second.
+    ans:assumesProfile <https://answerableagents.org/ns/profile/authority/mandate-credential>,
+        <https://answerableagents.org/ns/profile/authenticity/selective-disclosure> ;
     ans:shows c:CORE-M-5, c:CORE-M-6, c:CORE-M-7, c:CORE-E-7, c:CM-2, c:CM-4 ;
     ans:usesWordsOf :fibo ;
     ans:entity :sam, :sams-agent, :lender, :lenders-agent, :bank, :identity-provider,
         :lender-register, :bank-register, :co-borrower, :lei-root, :lei-issuer ;
     ans:steps ( :look-up-lender :apply :look-up-bank :check-bank-key :offer :ask-sam :sam-approves :accept ) .
 
-:fibo a ans:Vocabulary ; rdfs:label "The Financial Industry Business Ontology" .
+:fibo a ans:Vocabulary ; rdfs:label "An ontology, for example the Financial Industry Business Ontology," .
 
 # ---- Who takes part ----
 
@@ -74,14 +77,14 @@
     ans:documentType ans:Offer ; ans:issuer :lenders-agent ; ans:signingKey :lenders-key .
 :approval a ans:Document ; rdfs:label "Approval" ;
     ans:documentType ans:Approval ; ans:issuer :sam ; ans:signingKey :sams-key ;
-    ans:namesAction :accept ; ans:accepts :offered ; ans:limitedBy :mandate .
+    ans:namesAction :accept ; ans:namesOffer :offered ; ans:limitedBy :mandate .
 
 :agreement a ans:Agreement ; rdfs:label "Agreement" ; ans:binds :sam, :lender .
 
 # ---- What happens ----
 
 :look-up-lender a ans:LookupStep ; rdfs:label "looks up the lender" ;
-    ans:asker :sams-agent ; ans:register :lender-register ; ans:about :lender .
+    ans:asker :sams-agent ; ans:register :lender-register ; ans:about :lender ; ans:answerLists :lender .
 :apply a ans:MessageStep ; rdfs:label "Mortgage application" ;
     ans:sender :sams-agent ; ans:recipient :lenders-agent ; ans:kind kind:propose ;
     ans:signingKey :agents-key ;
@@ -92,7 +95,7 @@
         [ a ans:StepPart ; ans:messagePart part:terms ; ans:drawnFrom :mandate ],
         [ a ans:StepPart ; ans:messagePart part:provenance ; ans:drawnFrom :balance ] .
 :look-up-bank a ans:LookupStep ; rdfs:label "looks up the bank" ;
-    ans:asker :lenders-agent ; ans:register :bank-register ; ans:about :bank .
+    ans:asker :lenders-agent ; ans:register :bank-register ; ans:about :bank ; ans:answerLists :bank .
 :check-bank-key a ans:LookupStep ; rdfs:label "asks for the bank's key" ;
     ans:asker :lenders-agent ; ans:register :lei-root ; ans:about :bank ; ans:produces :credential .
 :offer a ans:MessageStep ; rdfs:label "Mortgage offer" ;

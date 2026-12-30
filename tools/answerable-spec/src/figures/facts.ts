@@ -26,7 +26,7 @@ const REFERENCE_WORDS: Record<string, [label: string, verb: string]> = {
   namesKey: ["names", "names"],
   namesAction: ["approves", "describes the action of"],
   limitedBy: ["within", "is limited by"],
-  accepts: ["names", "names"],
+  namesOffer: ["names", "names"],
   identifies: ["identifies", "identifies"],
   givesKey: ["gives its key", "gives the key"],
   refersTo: ["refers to", "refers to"],
@@ -111,8 +111,14 @@ export function flowFacts(flow: Flow): Fact[] {
         verb: "asks",
         by: step.from,
       });
-      for (const about of step.about)
-        facts.push({ property: "about", from: step.to, to: about, label: "lists", verb: "lists" });
+      for (const listed of step.answerLists)
+        facts.push({
+          property: "answerLists",
+          from: step.to,
+          to: listed,
+          label: "lists",
+          verb: "lists",
+        });
     }
     if (step.type === "ApprovalRequest" && step.to)
       for (const document of step.presents)
@@ -180,8 +186,9 @@ export function flowFacts(flow: Flow): Fact[] {
         property: "completes",
         from: step.id,
         to: step.completes,
-        label: "completes",
-        verb: "completes",
+        // Sending it binds nobody (CM-6).
+        label: "completes,\nonce admitted",
+        verb: "completes, once the recipient admits it,",
         ...(by && { by }),
         strong: true,
       });

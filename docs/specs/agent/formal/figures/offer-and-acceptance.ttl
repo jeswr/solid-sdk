@@ -7,7 +7,7 @@
 
 <https://answerableagents.org/ns/figure/offer-and-acceptance> a ans:Figure ;
     rdfs:label "An offer becomes an agreement" ;
-    ans:caption "North Bank answers an application with an offer. Sam's agent asks before it accepts, and the approval names that one acceptance. The acceptance makes the agreement, and the statements that it asks for follow." ;
+    ans:caption "North Bank answers an application with an offer. Sam's agent asks before it accepts, and the approval names that one acceptance. Both sides are bound once North Bank's agent admits the acceptance. The statements that the offer asks for follow." ;
     ans:drawsFlow <https://answerableagents.org/ns/flow/offer-and-acceptance> ;
     ans:demonstrates c:CORE-M-7, c:CORE-E-7, c:CM-2, c:CM-4 ;
     ans:depicts (
@@ -18,6 +18,8 @@
         [ a ans:Depiction ; ans:depictionOf flow:paywell ; ans:icon "badge-check" ; ans:color "orange" ; rdfs:label "Payroll provider" ]
         [ a ans:Depiction ; ans:depictionOf flow:harbour-bank ; ans:icon "landmark" ; ans:color "magenta" ]
         [ a ans:Depiction ; ans:depictionOf flow:application ; rdfs:label "Application" ]
+        [ a ans:Depiction ; ans:depictionOf flow:approval ; rdfs:label "Approval" ]
+        [ a ans:Depiction ; ans:depictionOf flow:sams-mandate ; rdfs:label "Mandate" ]
         [ a ans:Depiction ; ans:depictionOf flow:lenders-mandate ; rdfs:label "Bank's mandate" ]
         [ a ans:Depiction ; ans:depictionOf flow:evidence-offer ; rdfs:label "Offer" ]
         [ a ans:Depiction ; ans:depictionOf flow:income-statement ; rdfs:label "Income" ]

@@ -19,6 +19,7 @@ const NAME_WIDTH = 105;
 const SHORTEST_LABEL = 172;
 
 interface Chip {
+  readonly signer: string;
   readonly label: string;
   readonly color: Color;
 }
@@ -61,6 +62,7 @@ export function layoutSequence(
       const place = flow.steps.findIndex((one) => one.id === action) + 1;
       return [
         {
+          signer: look.get(document.issuer ?? "")?.label ?? "nobody",
           label: `${notes.get(id)?.label ?? document.label}${place ? ` for ${place}` : ""}`,
           color: look.get(document.issuer ?? "")?.color ?? ("grey" as const),
         },
@@ -181,7 +183,7 @@ export function layoutSequence(
       Action: "acts",
     }[step.type ?? "Action"];
     said.push(
-      `${number}. ${who} ${verb}${self ? "" : ` ${other}`}: ${words}${chips.length ? ` (${step.type === "Approval" ? "signs" : "with"} ${chips.map((chip) => chip.label).join(", ")})` : ""}`.replace(
+      `${number}. ${who} ${verb}${self ? "" : ` ${other}`}: ${words}${chips.length ? ` (with ${chips.map((chip) => `${chip.label}, signed by ${chip.signer}`).join("; ")})` : ""}`.replace(
         /\.(?=$| \()/,
         "",
       ),

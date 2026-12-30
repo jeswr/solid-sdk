@@ -3,18 +3,20 @@
 
 ![An approval covers one exact action](approval.svg)
 
-**Caption.** An agent asks before it restarts a worker. The approval that comes back names this one change, so it permits nothing else, and it can be used once. The color of an arrow or a document shows whose key signs.
+**Caption.** An agent asks before it restarts a worker. The approval that comes back names this one change, so it permits nothing else, and it can be used once. The color of a document shows whose key signs it, and the color of an arrow shows who acts.
 
 **Clauses.** CORE-E-14, CORE-E-7, CORE-OUT-7
 
 **Configuration.** <https://answerableagents.org/ns/config/baseline/0.1>
 
+Checked: one approval for one action, from the approver who was asked, before the action (CORE-E-7); each answer of an approver has a question before it (CORE-E-14). Not checked: the digests, the expiry, that it is used once, and that the mandate lets this approver approve (CORE-E-7); how long a question stays open (CORE-E-14); CORE-OUT-7 as a whole. [All checks](checks.md).
+
 ## The figure in words
 
 - 1. Its agent asks The operations team: May I restart this worker?
-- 2. The operations team approves for Its agent: Yes, restart this worker (signs Approval for 3)
-- 3. Its agent acts: Restart the worker (with Approval for 3, Mandate)
+- 2. The operations team approves for Its agent: Yes, restart this worker (with Approval for 3, signed by The operations team)
+- 3. Its agent acts: Restart the worker (with Approval for 3, signed by The operations team; Mandate, signed by The operations team)
 
-## What the figure leaves out
+## Some of what the figure leaves out
 
 - The keys, and what each document names

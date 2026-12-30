@@ -3,11 +3,13 @@
 
 ![How Sam's yes becomes a binding acceptance](mortgage-acceptance.svg)
 
-**Caption.** Sam accepts one offer, named by the digest of its terms, with a one-time mandate. The acceptance carries that mandate and names the same offer, so offer and acceptance make one agreement. The published text calls the one-time mandate an approval and the standing mandate a mandate. The new names wait for a decision there. The color of an arrow or a document shows whose key signs. The dashed arrows show another way to issue a mandate: an identity provider checks the person and issues the mandate with its own key, on their instruction (profile mandate-credential). A dotted arrow shows what the specifications do not settle yet. That the mandate names the agent by its identifier is proposed. The published rule names its key. The scenario is invented. The companies named took no part in it and may not offer these services.
+**Caption.** Sam accepts one offer, named by the digest of its terms, with a one-time mandate. The acceptance carries that mandate and names the same offer, so offer and acceptance make one agreement once the lender admits the acceptance. The published text calls the one-time mandate an approval and the standing mandate a mandate. The new names wait for a decision there. The color of a document shows whose key signs it, and the color of an arrow shows who acts. The dashed arrows show a second possible issuer of the mandate: an identity provider checks the person and issues it with its own key, on their instruction (profile mandate-credential). A dotted arrow asks what the specifications do not settle yet. That the mandate names the agent by its identifier is proposed. The published rule names its key. The scenario is invented. The companies named took no part in it and may not offer these services. The identifiers and register numbers are examples.
 
 **Clauses.** CM-2, CM-4, CM-6, CM-9, CORE-E-7, CORE-M-7
 
-**Configuration.** <https://answerableagents.org/ns/config/baseline/0.1>
+**Configuration.** None that is published. The flow uses these profiles together, which is proposed: <https://answerableagents.org/ns/profile/authenticity/selective-disclosure>, <https://answerableagents.org/ns/profile/authority/mandate-credential>.
+
+Checked: one approval for one action, from the approver who was asked, before the action (CORE-E-7); the kind of each message is known (CORE-M-7); the sender of an offer signed it (CM-2); the acceptance carries a mandate, and the approval where one was asked for (CM-4). Not checked: the digests, the expiry, that it is used once, and that the mandate lets this approver approve (CORE-E-7); that the digest of the terms is right (CORE-M-7); the terms in full, the offeree and the deadline (CM-2); that the terms are the ones offered (CM-4); CM-6, CM-9 as a whole. [All checks](checks.md).
 
 ## The figure in words
 
@@ -29,10 +31,10 @@
 - "Approval" travels in the part "Authority" of "Acceptance"
 - "Mandate" travels in the part "Authority" of "Acceptance"
 - "Offer" decides the part "Terms" of "Acceptance"
-- "Acceptance" completes "Agreement"
-- Nadia must accept too "Agreement", which the specifications do not settle
+- "Acceptance" completes, once the recipient admits it, "Agreement"
+- The specifications leave open, for Nadia and "Agreement": must accept too?
 
-## What the figure leaves out
+## Some of what the figure leaves out
 
 - Chase controls Chase's key
 - iProov controls iProov's key
@@ -51,7 +53,7 @@
 - "Lender's mandate" names Rocket Mortgage's agent
 - Agent's key signs the message "Mortgage application"
 - "Mortgage application" is sent to Rocket Mortgage's agent
-- The Financial Industry Business Ontology defines the words used in "Mortgage application"
+- An ontology, for example the Financial Industry Business Ontology, defines the words used in "Mortgage application"
 - "Mandate" travels in the part "Authority" of "Mortgage application"
 - "Balance statement" travels in the part "Evidence" of "Mortgage application"
 - "Mandate" decides the part "Terms" of "Mortgage application"
@@ -59,14 +61,13 @@
 - Rocket Mortgage's agent asks FDIC
 - FDIC lists Chase
 - Rocket Mortgage's agent asks GLEIF
-- GLEIF lists Chase
 - Lender's key signs the message "Mortgage offer"
 - "Mortgage offer" is sent to Sam's agent
-- The Financial Industry Business Ontology defines the words used in "Mortgage offer"
+- An ontology, for example the Financial Industry Business Ontology, defines the words used in "Mortgage offer"
 - "Lender's mandate" travels in the part "Authority" of "Mortgage offer"
 - "Offer" travels in the part "Content" of "Mortgage offer"
 - "Offer" decides the part "Terms" of "Mortgage offer"
-- The Financial Industry Business Ontology defines the words used in "Acceptance"
+- An ontology, for example the Financial Industry Business Ontology, defines the words used in "Acceptance"
 - "Offer" decides the part "Content" of "Acceptance"
 - "Offer" decides the part "Provenance and quality" of "Acceptance"
 - "Agreement" binds Rocket Mortgage
@@ -83,4 +84,4 @@
 - "Balance statement"
 - "vLEI credential"
 - "Lender's mandate"
-- The Financial Industry Business Ontology
+- An ontology, for example the Financial Industry Business Ontology,

@@ -3,23 +3,25 @@
 
 ![An offer becomes an agreement](offer-and-acceptance.svg)
 
-**Caption.** North Bank answers an application with an offer. Sam's agent asks before it accepts, and the approval names that one acceptance. The acceptance makes the agreement, and the statements that it asks for follow. The color of an arrow or a document shows whose key signs.
+**Caption.** North Bank answers an application with an offer. Sam's agent asks before it accepts, and the approval names that one acceptance. Both sides are bound once North Bank's agent admits the acceptance. The statements that the offer asks for follow. The color of a document shows whose key signs it, and the color of an arrow shows who acts.
 
 **Clauses.** CM-2, CM-4, CORE-E-7, CORE-M-7
 
 **Configuration.** <https://answerableagents.org/ns/config/baseline/0.1>
 
+Checked: one approval for one action, from the approver who was asked, before the action (CORE-E-7); the kind of each message is known (CORE-M-7); the sender of an offer signed it (CM-2); the acceptance carries a mandate, and the approval where one was asked for (CM-4). Not checked: the digests, the expiry, that it is used once, and that the mandate lets this approver approve (CORE-E-7); that the digest of the terms is right (CORE-M-7); the terms in full, the offeree and the deadline (CM-2); that the terms are the ones offered (CM-4). [All checks](checks.md).
+
 ## The figure in words
 
-- 1. Sam's agent sends propose to North Bank's agent: I would like a mortgage in principle (with Sam's mandate, Application)
-- 2. North Bank's agent sends propose to Sam's agent: Send me these statements and I will decide (with Bank's mandate, Offer)
+- 1. Sam's agent sends propose to North Bank's agent: I would like a mortgage in principle (with Mandate, signed by Sam; Application, signed by Sam's agent)
+- 2. North Bank's agent sends propose to Sam's agent: Send me these statements and I will decide (with Bank's mandate, signed by North Bank; Offer, signed by North Bank's agent)
 - 3. Sam's agent asks Sam: May I accept North Bank's offer?
-- 4. Sam approves for Sam's agent: Yes, share them for the credit check (signs Sam's approval for 5)
-- 5. Sam's agent sends accept to North Bank's agent: I accept these terms (with Sam's mandate)
-- 6. Sam's agent sends deliver to North Bank's agent: Here are the statements (with Savings, Income)
+- 4. Sam approves for Sam's agent: Yes, accept this offer (with Approval for 5, signed by Sam)
+- 5. Sam's agent sends accept to North Bank's agent: I accept these terms (with Approval for 5, signed by Sam; Mandate, signed by Sam)
+- 6. Sam's agent sends deliver to North Bank's agent: Here are the statements (with Savings, signed by Sam's bank; Income, signed by Payroll provider)
 - 7. North Bank's agent sends receipt to Sam's agent: I received and checked them
 
-## What the figure leaves out
+## Some of what the figure leaves out
 
 - Which part of a message each document travels in
 - The keys, and what each document names

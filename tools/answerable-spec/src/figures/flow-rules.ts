@@ -9,6 +9,10 @@ export interface Fault {
   readonly what: string;
 }
 
+/** The only profile in which someone other than the principal can issue a mandate. */
+export const MANDATE_CREDENTIAL =
+  "https://answerableagents.org/ns/profile/authority/mandate-credential";
+
 /** Proposed, not published: a mandate names the agent by its identifier and not by its key. */
 export const MANDATE_NAMES_AGENT = "https://answerableagents.org/ns/proposal/mandate-names-agent";
 
@@ -73,7 +77,9 @@ export function flowFaults(flow: Flow, rules: Rules): Fault[] {
           `${about} is no mandate, so an identity provider cannot issue it for ${issuer.label}`,
         );
       if (!entities.get(provider)?.keys.length)
-        fault(`${about} can be issued by ${nameOf(provider)}, who has no key in the flow`, "AU-1");
+        fault(`${about} can be issued by ${nameOf(provider)}, who has no key in the flow`, "AU-2");
+      if (!flow.profiles.includes(MANDATE_CREDENTIAL))
+        fault(`${about} has a second issuer, and the flow does not use mandate-credential`, "AU-2");
     }
     const targets = (name: string) =>
       document.references.filter((one) => one.property === name).map((one) => one.target);
@@ -198,6 +204,16 @@ export function flowFaults(flow: Flow, rules: Rules): Fault[] {
       const target = id ? steps.get(id) : undefined;
       if (id && (target?.type !== "Message" || target.index >= step.index))
         fault(`${about} ${what} a message that was not sent before it`, "CORE-M-11", "CORE-M-12");
+    }
+    if (kind === "accept") {
+      const carried = step.parts.flatMap((part) => part.carries).map((id) => documents.get(id));
+      if (!carried.some((one) => one && type(one) === "Mandate"))
+        fault(`${about} accepts and carries no mandate`, "CM-4");
+      const asked = flow.steps.some(
+        (one) => one.type === "ApprovalRequest" && one.forAction === step.id,
+      );
+      if (asked && !carried.some((one) => one && type(one) === "Approval"))
+        fault(`${about} needed an approval and does not carry it`, "CM-4");
     }
     for (const part of step.parts) {
       for (const id of [...part.carries, ...part.drawnFrom])

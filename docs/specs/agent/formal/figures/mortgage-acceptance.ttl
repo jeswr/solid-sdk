@@ -8,7 +8,7 @@
 
 <https://answerableagents.org/ns/figure/mortgage-acceptance> a ans:Figure ;
     rdfs:label "How Sam's yes becomes a binding acceptance" ;
-    ans:caption "Sam accepts one offer, named by the digest of its terms, with a one-time mandate. The acceptance carries that mandate and names the same offer, so offer and acceptance make one agreement. The published text calls the one-time mandate an approval and the standing mandate a mandate. The new names wait for a decision there." ;
+    ans:caption "Sam accepts one offer, named by the digest of its terms, with a one-time mandate. The acceptance carries that mandate and names the same offer, so offer and acceptance make one agreement once the lender admits the acceptance. The published text calls the one-time mandate an approval and the standing mandate a mandate. The new names wait for a decision there." ;
     ans:drawsFlow <https://answerableagents.org/ns/flow/mortgage> ; ans:drawsMessage m:accept ;
     ans:demonstrates c:CORE-E-7, c:CORE-M-7, c:CM-2, c:CM-4, c:CM-6, c:CM-9 ;
     ans:height 640 ;
@@ -36,7 +36,7 @@
     ) ;
     ans:wording [ a ans:Wording ; ans:ofFact ans:register ; ans:arrowFrom m:sams-agent ; ans:arrowTo m:lender-register ; ans:words "looks up\nthe lender" ],
         [ a ans:Wording ; ans:ofFact ans:key ; ans:arrowFrom m:sam ; ans:arrowTo m:sams-key ; ans:words "PIN or fingerprint\nunlocks" ],
-        [ a ans:Wording ; ans:ofFact ans:about ; ans:arrowFrom m:lender-register ; ans:arrowTo m:lender ; ans:words "lists as\na lender" ],
+        [ a ans:Wording ; ans:ofFact ans:answerLists ; ans:arrowFrom m:lender-register ; ans:arrowTo m:lender ; ans:words "lists as\na lender" ],
         [ a ans:Wording ; ans:ofFact ans:presents ; ans:arrowFrom m:offered ; ans:arrowTo m:sam ; ans:words "is shown to Sam before Sam signs" ] ;
     ans:leavesOut [ a ans:Omission ; ans:ofFact ans:namesAction ; ans:arrowFrom m:approval ; ans:arrowTo m:accept ],
         [ a ans:Omission ; ans:ofFact ans:drawnFrom ; ans:arrowFrom m:offered ; ans:arrowTo m:accept ; ans:inPart part:content ],
@@ -44,5 +44,5 @@
         [ a ans:Omission ; ans:ofFact ans:limitedBy ; ans:arrowFrom m:approval ; ans:arrowTo m:mandate ],
         [ a ans:Omission ; ans:ofFact ans:binds ; ans:arrowFrom m:agreement ; ans:arrowTo m:sam ],
         [ a ans:Omission ; ans:ofFact ans:binds ; ans:arrowFrom m:agreement ; ans:arrowTo m:lender ] ;
-    ans:unsettled [ a ans:Unsettled ; ans:arrowFrom m:co-borrower ; ans:arrowTo m:agreement ; ans:words "must accept too" ;
+    ans:unsettled [ a ans:Unsettled ; ans:arrowFrom m:co-borrower ; ans:arrowTo m:agreement ; ans:words "must accept too?" ;
         rdfs:comment "The commitments profile has one offeror and one acceptor. No clause says how a second borrower joins the acceptance." ] .

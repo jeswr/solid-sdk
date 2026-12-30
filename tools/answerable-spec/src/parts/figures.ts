@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+import { checksPage } from "../figures/checks.ts";
 import { drawFigure } from "../figures/figure.ts";
 import { flowFaults } from "../figures/flow-rules.ts";
 import { readFigures, readFlows, readRules } from "../figures/read.ts";
@@ -16,7 +17,7 @@ const part: Part = {
     const rules = readRules(data);
     const figures = readFigures(data);
     const findings: Finding[] = [];
-    const files: GeneratedFile[] = [];
+    const files: GeneratedFile[] = [{ file: `${DRAWN}/checks.md`, text: checksPage() }];
     const say = (what: string, clauses: readonly string[]) =>
       clauses.length ? `${what} (${clauses.join(", ")})` : what;
     for (const flow of flows.values())

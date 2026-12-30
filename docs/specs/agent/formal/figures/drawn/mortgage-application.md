@@ -3,11 +3,13 @@
 
 ![How one signed mortgage application fits together](mortgage-application.svg)
 
-**Caption.** Sam's agent puts documents from Sam and from Sam's bank into one message and signs it. The lender can check each document against the key of whoever signed it. Each fact has its own source, and this message needs one from the bank. That the mandate goes with its limits hidden is proposed. The color of an arrow or a document shows whose key signs. The dashed arrows show another way to issue a mandate: an identity provider checks the person and issues the mandate with its own key, on their instruction (profile mandate-credential). That the mandate names the agent by its identifier is proposed. The published rule names its key. The scenario is invented. The companies named took no part in it and may not offer these services.
+**Caption.** Sam's agent puts documents from Sam and from Sam's bank into one message and signs it. The lender can check each document against the key of whoever signed it. Each fact has its own source, and this message needs one from the bank. Hiding the limits is a proposal: it needs a mandate credential with selective disclosure, which the specification only sketches. The color of a document shows whose key signs it, and the color of an arrow shows who acts. The dashed arrows show a second possible issuer of the mandate: an identity provider checks the person and issues it with its own key, on their instruction (profile mandate-credential). That the mandate names the agent by its identifier is proposed. The published rule names its key. The scenario is invented. The companies named took no part in it and may not offer these services. The identifiers and register numbers are examples.
 
 **Clauses.** AU-1, AU-2, CORE-M-1, CORE-M-5, CORE-M-6, TF-4, TF-5
 
-**Configuration.** <https://answerableagents.org/ns/config/baseline/0.1>
+**Configuration.** None that is published. The flow uses these profiles together, which is proposed: <https://answerableagents.org/ns/profile/authenticity/selective-disclosure>, <https://answerableagents.org/ns/profile/authority/mandate-credential>.
+
+Checked: the sender signs, and a figure of a message shows each part that it has (CORE-M-1); each document has its own signer, and the figure shows them (CORE-M-6); a mandate comes from the principal that its agent acts for, and another issuer needs a profile that allows one (AU-2); a register qualifies or cites something that is in the flow (TF-4). Not checked: that the proof covers each part (CORE-M-1); whether a statement is true or allowed to be passed on (CORE-M-6); that the issuer was instructed (AU-2); which statements it answers for, and its signed answer (TF-4); AU-1, CORE-M-5, TF-5 as a whole. [All checks](checks.md).
 
 ## The figure in words
 
@@ -27,7 +29,7 @@
 - NMLS lists Rocket Mortgage
 - Agent's key signs the message "Mortgage application"
 - "Mortgage application" is sent to Rocket Mortgage's agent
-- The Financial Industry Business Ontology defines the words used in "Mortgage application"
+- An ontology, for example the Financial Industry Business Ontology, defines the words used in "Mortgage application"
 - "Mandate" travels in the part "Authority" of "Mortgage application"
 - "Balance statement" travels in the part "Evidence" of "Mortgage application"
 - "Mandate" decides the part "Terms" of "Mortgage application"
@@ -35,7 +37,7 @@
 - Rocket Mortgage's agent asks FDIC
 - FDIC lists Chase
 
-## What the figure leaves out
+## Some of what the figure leaves out
 
 - iProov controls iProov's key
 - Provenant controls Provenant's key
@@ -51,23 +53,22 @@
 - "Lender's mandate" names Rocket Mortgage's agent
 - Lender's key signs "Offer"
 - Rocket Mortgage's agent asks GLEIF
-- GLEIF lists Chase
 - Lender's key signs the message "Mortgage offer"
 - "Mortgage offer" is sent to Sam's agent
-- The Financial Industry Business Ontology defines the words used in "Mortgage offer"
+- An ontology, for example the Financial Industry Business Ontology, defines the words used in "Mortgage offer"
 - "Lender's mandate" travels in the part "Authority" of "Mortgage offer"
 - "Offer" travels in the part "Content" of "Mortgage offer"
 - "Offer" decides the part "Terms" of "Mortgage offer"
 - "Offer" is shown, before the approval, to Sam
 - Agent's key signs the message "Acceptance"
 - "Acceptance" is sent to Rocket Mortgage's agent
-- The Financial Industry Business Ontology defines the words used in "Acceptance"
+- An ontology, for example the Financial Industry Business Ontology, defines the words used in "Acceptance"
 - "Approval" travels in the part "Authority" of "Acceptance"
 - "Mandate" travels in the part "Authority" of "Acceptance"
 - "Offer" decides the part "Content" of "Acceptance"
 - "Offer" decides the part "Terms" of "Acceptance"
 - "Offer" decides the part "Provenance and quality" of "Acceptance"
-- "Acceptance" completes "Agreement"
+- "Acceptance" completes, once the recipient admits it, "Agreement"
 - "Agreement" binds Rocket Mortgage
 - "Agreement" binds Sam
 - Nadia
