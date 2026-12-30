@@ -660,19 +660,21 @@ export async function confirmDelivered(a: OpenAgent, path: string): Promise<stri
 }
 
 /**
- * The name under which this file is kept. It starts with the digest of the content, so no other
- * report is ever replaced. A file that can't be read as a report gets a name of its own.
+ * The name under which this file is kept. It starts with the digest of the content, if that can be
+ * read as a report. The random part after it makes the name new, so nothing is ever replaced.
  */
 function archiveName(path: string): string {
-  let mark: string;
+  let mark = "unread";
   try {
     const digest = digestBytes(readRegularFile(path, MAX_CONFIRMATION_BYTES));
     mark = digest.slice(digest.indexOf(":") + 1).slice(0, 16);
   } catch (error) {
     if (!(error instanceof WrongReport)) throw error;
-    mark = randomUUID();
   }
-  return `${mark}-${basename(path)}`;
+  // A file name has at most 255 bytes, and its end says more than its start.
+  const letters = [...basename(path)];
+  while (Buffer.byteLength(letters.join("")) > 200) letters.shift();
+  return `${mark}-${randomUUID()}-${letters.join("")}`;
 }
 
 /** Take the peer's reports that the supervisor put in `delivered/`, one for each receipt. */

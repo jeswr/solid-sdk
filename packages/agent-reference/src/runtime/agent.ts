@@ -10840,13 +10840,20 @@ export class AgentRuntime {
         });
     }
     if (checked.ok && this.repeatedAnswer(msg)) {
-      const { answerActor, answerDocument } = this.state.recordMessages[msg.id] ?? {};
+      const admitted = this.state.recordMessages[msg.id];
+      const envelope = this.signedEnvelope(wire);
       // CORE-IN-2a compares the sender and the document, and not the proof or its key. Another
       // signed document can decode to the same message, and that one was not admitted.
       const same =
         !!signedBy &&
-        answerActor === msg.from.actor &&
-        answerDocument === (admittedDocumentDigest ?? msgDigest);
+        (admitted?.answerActor
+          ? admitted.answerActor === msg.from.actor &&
+            admitted.answerDocument === (admittedDocumentDigest ?? msgDigest)
+          : // An older record doesn't name the sender. Then only the very same envelope counts.
+            !!envelope &&
+            admitted?.direction === "in" &&
+            admitted.jws === envelope.jws &&
+            admitted.envelopeDigest === envelope.envelopeDigest);
       this.admission = undefined;
       this.record({ type: "duplicate", message: msg.id, interrupted: false, at });
       this.persist();
@@ -11904,22 +11911,26 @@ export class AgentRuntime {
     return this.result("pending-approval", { reason: "source-unknown", outbound: [] });
   }
 
+  /** The proof of a signed message and the digest of its envelope, as the record keeps them. */
+  private signedEnvelope(wire: unknown) {
+    if (isMessagePacket(wire))
+      return { jws: encodeMessageProof(wire), envelopeDigest: digestBytes(wire.jsonld) };
+    if ((wire as WireMessage | undefined)?.format !== "awp-jws-compact/0.1") return;
+    const { jws } = wire as { jws: string };
+    return { jws, envelopeDigest: digestBytes(jws) };
+  }
+
   private rememberInbound(msg: AnyMessage, wire: unknown, recordedAt: string) {
-    if (
-      wire &&
-      typeof wire === "object" &&
-      ((wire as WireMessage).format === "awp-jws-compact/0.1" || isMessagePacket(wire))
-    )
+    const envelope = this.signedEnvelope(wire);
+    if (envelope)
       this.state.recordMessages[msg.id] = {
         direction: "in",
         conversation: msg.conversation,
         digest: digestOf(msg),
-        jws: isMessagePacket(wire) ? encodeMessageProof(wire) : (wire as { jws: string }).jws,
+        jws: envelope.jws,
         credentialsAdmitted: false,
         recordedAt,
-        envelopeDigest: isMessagePacket(wire)
-          ? digestBytes(wire.jsonld)
-          : digestBytes((wire as { jws: string }).jws),
+        envelopeDigest: envelope.envelopeDigest,
       };
     this.retainedMessageViews.set(msg.id, msg);
   }

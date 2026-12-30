@@ -25,6 +25,7 @@ import { AgreementRetries } from "@jeswr/agent-reference/runtime/agreement-retri
 import type { HandlerContext, OperationHandler } from "@jeswr/agent-reference/runtime/operations";
 import { wireDigest } from "@jeswr/agent-reference/runtime/transmission";
 import { Cast, craftSigned, mandateOf } from "@jeswr/agent-reference/scenarios/common";
+import type { RuntimeState } from "@jeswr/agent-reference/store/state";
 import { BASELINE } from "@jeswr/agent-reference/suites/baseline";
 import { afterEach, expect, it, vi } from "vitest";
 import { A2aDispatcher } from "./bindings/a2a.js";
@@ -390,6 +391,33 @@ it("tells the repeat of an admitted answer from another signed document that say
   expect((await step(receipt.wire)).repeatsAdmittedAnswer).toBe(true);
 });
 
+it("tells the repeat of an answer that an older version recorded by its envelope", async () => {
+  const f = await fixture();
+  const { receipt } = await f.replace();
+  const step = async (wire: typeof receipt.wire) => required((await f.deliver(wire)).step);
+  const again = await f.signedAgain(receipt);
+  const other = await f.signedWithSecondKey(receipt);
+  expect((await step(again)).disposition).toBe("accepted");
+  const { state } = f.rt as unknown as { state: RuntimeState };
+  const {
+    answerActor: _actor,
+    answerDocument: _document,
+    ...older
+  } = required(state.recordMessages[receipt.id]);
+  expect(older).toMatchObject({ acceptanceReceipt: true, direction: "in" });
+  state.recordMessages[receipt.id] = older;
+  f.advance(Date.parse(receipt.message.expiresAt) - f.now().getTime() + 3_600_000);
+  expect(await step(again)).toMatchObject({
+    disposition: "duplicate",
+    repeatsAdmittedAnswer: true,
+  });
+  const { disposition, repeatsAdmittedAnswer } = await step(other);
+  expect({ disposition, repeatsAdmittedAnswer }).toEqual({ disposition: "duplicate" });
+  const { jws: _jws, ...pruned } = older;
+  state.recordMessages[receipt.id] = pruned as typeof older;
+  expect(await step(again)).not.toHaveProperty("repeatsAdmittedAnswer");
+});
+
 it("tells the repeat of an admitted answer when the same sender signed it with another key", async () => {
   const f = await fixture();
   const { receipt } = await f.replace();
@@ -656,11 +684,15 @@ it("keeps every confirmation file, also when two have the same name", async () =
     writeFileSync(join(f.delivered, "report.json"), content);
     await f.round();
   }
-  copyFileSync(f.report, join(f.delivered, "report.json"));
-  await f.round();
+  // The same report is kept each time that it comes, also under the longest possible name.
+  const long = `${"é".repeat(125)}.json`;
+  for (const name of ["report.json", "report.json", long]) {
+    copyFileSync(f.report, join(f.delivered, name));
+    await f.round();
+  }
   expect(f.left()).toEqual([]);
-  expect(f.archived("rejected")).toEqual(["report.json", "report.json"]);
-  expect(f.archived("done")).toEqual(["report.json"]);
+  expect(f.archived("rejected")).toEqual(["report.json", "report.json", "report.json"]);
+  expect(f.archived("done")).toEqual(["report.json", "report.json", `${"é".repeat(97)}.json`]);
   // The folders of the files that came in are not used for this.
   expect(["done", "rejected"].some((name) => existsSync(join(f.root, name)))).toBe(false);
 });
@@ -687,16 +719,10 @@ it("keeps a saved confirmation when the clean-up after the save fails", async ()
 
 it("goes on after a confirmation file that can't be moved away", async () => {
   const f = await spooled();
-  // The target is a folder with content, so the move fails.
-  const block = (to: string, name: string) => {
-    const digest = digestBytes(readFileSync(join(f.delivered, name)));
-    const mark = digest.slice(digest.indexOf(":") + 1).slice(0, 16);
-    mkdirSync(join(f.delivered, to, `${mark}-${name}`, "full"), { recursive: true });
-  };
+  // A file stands where the archive folders should be, so the moves fail.
+  for (const to of ["done", "rejected"]) writeFileSync(join(f.delivered, to), "");
   writeFileSync(join(f.delivered, "a.json"), "no JSON");
-  block("rejected", "a.json");
   renameSync(f.report, join(f.delivered, "b.json"));
-  block("done", "b.json");
   await f.round();
   expect(f.left()).toEqual(["a.json", "b.json"]);
   expect(f.written()).toEqual(["invoke"]);
