@@ -152,8 +152,10 @@ verifiers use the general trust store, which contains only independently install
 no other: a register that the configuration accepts for the agent's identifier publishes a new entry,
 or the verifier's own principal signs one. A register is accepted for this only when its stated policy
 is to change an entry for whoever controls the identifier, and not on a signature by a key of the
-agent alone (ID-4). An approval pin adds no signing key. It serves only the uses stated above, and a
-block, or an end of the key that the verifier has learned of, stops it too.
+agent alone (ID-4). An approval pin adds no signing key, serves only the uses stated above, and
+cannot extend the life of the evidence under it. A block stops every use of it. An end of the key that
+the verifier has learned of is applied at the first recorded receipt for the exact held message, and at
+the current time for a new reply.
 
 A configuration that selects this version MUST set the longest time for ID-4. A verifier MUST use an
 answer from a register only until just before the earlier of the time it expires and the time it was

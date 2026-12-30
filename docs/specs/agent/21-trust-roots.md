@@ -135,13 +135,12 @@ Under this draft the same fact is an entry in the continuity record.
   `source-unknown`. A profile MUST say how long the continuity record is kept. When it no
   longer holds a party, the party is a first contact again.
 
-  *An agent's keys.* When the gate resolves a method that signs messages for an agent, under an
-  identity profile that applies ID-4, it MUST establish a change of key before integrity passes, also
-  when the message shows no mandate. It MUST use only a way of changing keys that the profile
-  allows: the controller, a register accepted for that identifier and for changes of its keys, or a
-  local update that the principal authorized for that exact key. A statement signed with an earlier
-  key of the agent does not establish the change. An approval under TA-11 counts as a local update
-  only when it says so.
+  *An agent's keys.* For a known agent and a method for signing messages that the record does not
+  hold, the gate MUST establish the change under the identity profile (ID-4) before integrity passes,
+  also when the message carries no mandate. A statement signed with an earlier key of the agent does
+  not establish it. If the profile needs a local update, the principal MUST authorize the exact
+  identifier, signing role and key, apart from the held message, before the message can pass when it
+  is tried again. A TA-11 approval of the held message alone is not enough.
 - **TA-19. Fetching for a sender who is not yet verified.** Until integrity passes, an address
   taken from a message was chosen by someone unknown. The limits of CORE-IN-18 MUST be applied
   before anything is fetched. The gate MUST fetch over HTTPS, and only from public addresses. It
