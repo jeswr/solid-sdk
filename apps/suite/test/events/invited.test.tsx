@@ -403,3 +403,19 @@ it("keeps a co-host inbox offer out of guest rows and never reads the briefing o
   expect(invited.offers).toEqual([expect.objectContaining({ url, sender: actor })]);
   expect(fetch.mock.calls.every(([url]) => String(url).startsWith(STORAGE))).toBe(true);
 });
+
+it("hides a declined co-host offer by address without retaining its briefing", async () => {
+  const { createNotify, roomInvitation } = await import("@jeswr/pod-access/notify");
+  const { session } = pod();
+  const url = `${HOST}hosted/events/${"a".repeat(32)}/hosting/${"b".repeat(32)}/brief.ttl`;
+  const actor = `${HOST}profile/card#me`;
+  await createNotify({ fetch: session.fetch, webId: actor, ownStorageRoots: [HOST] })(ME, {
+    ...roomInvitation(url),
+    actor,
+  });
+  await mount(h(Probe, { session, ready: true }));
+  await vi.waitFor(() => expect(invited.offers).toHaveLength(1));
+  await act(() => invited.hide({ url, known: undefined }, true));
+  expect(invited.offers).toHaveLength(0);
+  expect(invited.rows).toHaveLength(1);
+});

@@ -84,7 +84,9 @@ export function useInvited(session: PodSession, ready: boolean, now: Date) {
   );
   return {
     rows,
-    offers: claims.filter((row) => row.hosting),
+    offers: claims.filter(
+      (row) => row.hosting && !known.some((saved) => saved.url === row.url && saved.hidden),
+    ),
     status,
     refresh,
     opened: useCallback((event: Invitation) => setKnown(remember(session.webId, event)), [session]),

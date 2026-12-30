@@ -30,7 +30,8 @@ it("routes an exact briefing to account consent, kept separate from guest invita
   expect(offeredEvent(brief, own)).toBeUndefined();
   expect(claimOf(activity, own)?.value).toEqual({ url: brief, hosting: event, sender: owner });
   expect(claimOf(activity, root)).toBeNull();
-  expect(claimOf({ ...activity, actor: undefined }, own)).toBeNull();
+  const { actor: _sender, ...anonymous } = activity;
+  expect(claimOf(anonymous, own)).toBeNull();
   const fetch = vi.fn();
   vi.mocked(createInboxReader).mockReturnValue({
     inbox: async () => `${own}inbox/`,
