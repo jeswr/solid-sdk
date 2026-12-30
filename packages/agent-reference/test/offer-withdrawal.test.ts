@@ -5900,6 +5900,12 @@ it.each(
   (side === "offeror" ? f.b : f.a).close();
 });
 
+/** Let only a message's own time limit end it, not the idle limit of its conversation. */
+const neverIdle = (runtime: AgentRuntime) => {
+  const engine = runtime as unknown as { limits: { conversationTtlMs: number } };
+  engine.limits = { ...engine.limits, conversationTtlMs: Number.MAX_SAFE_INTEGER };
+};
+
 const unsent = (runtime: AgentRuntime) =>
   runtime.agreementMessages().map(({ state, id }) => [state, id]);
 
@@ -5926,7 +5932,10 @@ it.each([
   const f = await fixture(terms, undefined, false, true);
   if (end === "accepted") await f.a.receive((await f.approveAccept()).wire);
   else if (end === "withdrawn") await f.a.withdrawOffer(f.conversation);
-  else f.advance(end === "lapsed" ? 1000 : 400 * 24 * 3600_000);
+  else {
+    neverIdle(f.a);
+    f.advance(end === "lapsed" ? 1000 : 400 * 24 * 3600_000);
+  }
   expect(unsent(f.a)).toEqual([["retry", f.offer.id]]);
   const { ledger } = required(f.stores.get(offeror.name));
   const rows = () => records(ledger, "gate-decision").map(({ record }) => record);
@@ -5959,8 +5968,10 @@ it.each(
     if (end === "withdrawn") await f.a.withdrawOffer(f.conversation);
     else if (end === "closed by the operator")
       await f.a.closeConversation(f.conversation, "The customer called.");
-    else if (end === "expired") f.advance(400 * 24 * 3600_000);
-    else if (end === "lapsed") f.advance(1000);
+    else if (end === "expired") {
+      neverIdle(f.a);
+      f.advance(400 * 24 * 3600_000);
+    } else if (end === "lapsed") f.advance(1000);
     else {
       const engine = f.a as unknown as {
         limits: { conversationTtlMs: number };
@@ -5988,6 +5999,8 @@ it.each(
   // A withdrawal and the operator's close have rows of their own.
   const own = ["withdrawn", "closed by the operator"].includes(end);
   expect(result).toMatchObject({ status: "refused", reason: own ? "no-agreement" : "expired" });
+  if (end === "expired" && moment !== "before an old copy goes")
+    expect(result).toMatchObject({ detail: expect.stringContaining("message expired at") });
   expect(sent).toBe(0);
   expect(f.a.undeliveredOutbound().map(({ kind }) => kind)).not.toContain("propose");
   // The record says once why the offer ended, also after the next look at the list.
@@ -6047,6 +6060,58 @@ it.each([
   f.b.close();
 });
 
+it("records one outcome when the provider answers while a compaction waits", async () => {
+  const f = await fixture(quote, undefined, false, true, true, {
+    trackHandOff: false,
+    closedRetentionMs: 0,
+  });
+  const [due] = f.a.agreementMessages();
+  if (due?.state !== "due") throw new Error("The offer is not listed as due");
+  const { ledger } = required(f.stores.get(offeror.name));
+  const engine = f.a as unknown as {
+    limits: { conversationTtlMs: number };
+    guardCapacity(): void;
+    exclusive(work: () => Promise<void>): Promise<void>;
+  };
+  engine.limits = { ...engine.limits, conversationTtlMs: 500 };
+  let compaction: Promise<void> | undefined;
+  const result = await f.a.transmit(transmitRequest(due.message), {
+    send: async (_out, lastCheck) => {
+      lastCheck();
+      // This turn is first in line. It goes on once the answer is back.
+      compaction = engine.exclusive(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        f.advance(1000);
+        engine.guardCapacity();
+      });
+      return { outcome: "accepted", providerRef: "test" };
+    },
+  });
+  await compaction;
+  expect(result).toMatchObject({ status: "sent" });
+  expect(records(ledger, "transmission").map(({ record }) => record.status)).toEqual([
+    "attempting",
+    "sent",
+  ]);
+  expect(
+    records(ledger, "gate-decision").filter(({ record }) => record.outcome === "stop"),
+  ).toEqual([]);
+  f.a.close();
+  f.b.close();
+});
+
+it("does not send an offer again that another binding took", async () => {
+  const f = await fixture(quote, undefined, false, true, true, { trackHandOff: true });
+  await f.a.markHandedOff([f.offer.id]);
+  const send = vi.fn();
+  expect(await f.a.transmit(transmitRequest(f.offer), { send })).toMatchObject({
+    status: "duplicate",
+  });
+  expect(send).not.toHaveBeenCalled();
+  f.a.close();
+  f.b.close();
+});
+
 it("notes only what its own saved calls keep, in each set around them", async () => {
   const f = await fixture(quote, undefined, false, true);
   const { store } = required(f.stores.get(offeror.name));
@@ -6062,15 +6127,18 @@ it("notes only what its own saved calls keep, in each set around them", async ()
   );
   await expect(failed).rejects.toThrow("The rest");
   expect([[...outer], [...inner]]).toEqual([[id], [id]]);
-  // Another caller's message, and one whose save fails, are not noted.
+  // Another caller's message is not noted, and one whose save fails is noted apart.
+  const saved = new Set<string>();
   const unsaved = new Set<string>();
   await start();
   const down = vi.spyOn(store, "save").mockImplementation(() => {
     throw new Error("The disk is full.");
   });
-  await expect(f.a.collectKept(unsaved, start)).rejects.toThrow("The disk");
+  await expect(f.a.collectKept(saved, start, unsaved)).rejects.toThrow("The disk");
   down.mockRestore();
-  expect([...unsaved]).toEqual([]);
+  expect([...saved]).toEqual([]);
+  expect(unsaved.size).toBe(1);
+  expect(unsent(f.a).map(([, kept]) => kept)).toEqual(expect.arrayContaining([...unsaved]));
   f.a.close();
   f.b.close();
 });

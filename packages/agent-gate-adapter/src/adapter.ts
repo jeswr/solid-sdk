@@ -53,14 +53,24 @@ export interface Delivery {
   readonly binding: string;
 }
 /**
- * Carry one message and return the replies, `waiting` when its agreement is not in effect,
- * `duplicate` when it was sent before and did not go out again, so that this shows no reply, or
- * `uncertain` when the peer answered this one message with an error in place of a result.
+ * How a send went: `waiting` when its agreement is not in effect, `duplicate` when it was sent
+ * before and did not go out again, so that this shows no reply, or `uncertain` when the peer
+ * answered this one message with an error in place of a result.
  */
+type CarriageStatus = "waiting" | "duplicate" | "uncertain";
+/** The replies that came in, also when the send then failed or not every reply could be taken. */
+export interface Carried {
+  readonly replies: readonly Delivery[];
+  /** `failed` stands for what a carriage without replies reports by throwing. */
+  readonly status: CarriageStatus | "sent" | "failed";
+  /** Whether these are all the replies that the peer had. */
+  readonly complete: boolean;
+}
+/** Carry one message. A plain list is every reply to a message that was sent. */
 export type Carriage = (
   runtime: AgentRuntime,
   out: OutboundMessage,
-) => Promise<readonly Delivery[] | "waiting" | "duplicate" | "uncertain">;
+) => Promise<readonly Delivery[] | CarriageStatus | Carried>;
 export type Operation = (
   input: Record<string, unknown>,
   id: string,
@@ -280,6 +290,11 @@ class ApprovalNotices {
 }
 
 /** A refused reply answers nothing. One that waits for a person here has arrived. */
+/** What a carriage gave back, in one form. */
+const carriedOf = (carried: Awaited<ReturnType<Carriage>>): Carried => {
+  if (typeof carried === "string") return { replies: [], status: carried, complete: true };
+  return "status" in carried ? carried : { replies: carried, status: "sent", complete: true };
+};
 const hasArrived = ({ admitted, disposition }: StepResult) =>
   admitted === true || disposition === "pending-approval";
 
@@ -459,10 +474,13 @@ export class Adapter {
     else this.following.delete(id);
   }
 
-  /** Run this work, and note in `kept` which messages the engine keeps from its own calls. */
-  private collect<T>(kept: Set<string>, work: () => Promise<T>): Promise<T> {
+  /**
+   * Run this work, and note in `kept` which messages the engine keeps from its own calls, and in
+   * `unsaved` which of them it could not save yet.
+   */
+  private collect<T>(kept: Set<string>, work: () => Promise<T>, unsaved?: Set<string>): Promise<T> {
     const { runtime } = this.options;
-    return runtime.holdsForAgreement ? runtime.collectKept(kept, work) : work();
+    return runtime.holdsForAgreement ? runtime.collectKept(kept, work, unsaved) : work();
   }
 
   /** The conversation of this hold or of these kept messages, when they name only one. */
@@ -849,20 +867,18 @@ export class Adapter {
       this.retries.attempted(message.id);
       const opened = this.openExchange(message.id);
       try {
-        const replies = await this.options.carry(this.options.runtime, message);
-        if (replies === "waiting") {
+        const carried = await this.options.carry(this.options.runtime, message);
+        const { replies, status, complete } = carriedOf(carried);
+        // Without a reply nothing shows that the peer can be reached.
+        if (status === "failed" && replies.length === 0) throw new Error("The send failed");
+        if (status === "waiting") {
           // It goes as soon as its agreement is in effect, whatever pause came before.
           this.retries.forget(message.id);
           this.closeExchange(message.id, opened);
           continue;
         }
         // An earlier send can still have lost its reply, so its exchange stays as it was.
-        if (replies === "duplicate") continue;
-        // The peer can be reached, so the other messages still go.
-        if (replies === "uncertain") {
-          delivery = "unresolved";
-          continue;
-        }
+        if (status === "duplicate") continue;
         const answered = new Set<string>();
         let arrived = false;
         let refused = false;
@@ -875,7 +891,10 @@ export class Adapter {
           const parent = this.answers(step);
           if (parent) answered.add(parent);
         }
-        if (refused && !arrived) delivery = "unresolved";
+        // The peer can be reached, so the other messages still go. Its other replies can be lost.
+        const open = status !== "sent" || !complete;
+        if (open) answered.delete(message.id);
+        if (open || (refused && !arrived)) delivery = "unresolved";
         else if (!this.owed(message.id)) this.closeExchange(message.id, opened);
         // An exchange that was open before ends with the answer to its own message, whichever
         // message that answer came back for.
@@ -1059,6 +1078,10 @@ export class Adapter {
     ended?: { question: string; reason: string },
   ): Outcome | undefined {
     if (!status || status.link) return status?.result;
+    // What the engine could not save yet can still be lost.
+    const cutOff = status.exchanging?.includes("interrupted");
+    if (cutOff && status.result.outcome === "unknown" && !this.committed()?.settled)
+      return status.result;
     let members = (status.members ?? []).map((member) => this.standing(member));
     const { conversation, exchanging = [] } = status;
     const following = () => ({ members, exchanging });
@@ -1237,6 +1260,8 @@ export class Adapter {
     const { runtime } = this.options;
     const holds = !!runtime.holdsForAgreement;
     const kept = new Set<string>();
+    /** Made by this operation too, but its save failed. */
+    const lingering = new Set<string>();
     this.saveStatus(
       id,
       { id, outcome: "unknown", reason: "interrupted" },
@@ -1257,24 +1282,29 @@ export class Adapter {
       return held.length > 0 || under02 ? [...outbound.map(({ id }) => id), ...held] : [];
     };
     /** What the engine has not saved can be lost, so the outcome is open until it is. */
-    const unsaved = (conversation = id) =>
-      holds && !this.committed()?.settled
-        ? this.saveStatus(
-            conversation,
-            { id, outcome: "unknown", reason: "interrupted" },
-            undefined,
-            undefined,
-            heldFrom,
-            { exchanging: ["interrupted"] },
-          )
-        : undefined;
+    const unsaved = (conversation?: string, step?: StepResult) => {
+      if (!holds || this.committed()?.settled) return undefined;
+      // The next save of any caller takes them along. They are followed from then on.
+      const left = [...made(step), ...lingering];
+      return this.saveStatus(
+        conversation ?? this.conversationOf(left) ?? id,
+        { id, outcome: "unknown", reason: "interrupted" },
+        undefined,
+        undefined,
+        heldFrom,
+        { members: this.withMembers([], left), exchanging: ["interrupted"] },
+      );
+    };
     let step: StepResult;
     try {
-      step = await this.collect(kept, () =>
-        installed(input, id, (prior) => {
-          const status = this.readStatus(prior)?.result;
-          return status?.outcome === "go" ? status.receipt.conversation : undefined;
-        }),
+      step = await this.collect(
+        kept,
+        () =>
+          installed(input, id, (prior) => {
+            const status = this.readStatus(prior)?.result;
+            return status?.outcome === "go" ? status.receipt.conversation : undefined;
+          }),
+        lingering,
       );
     } catch {
       const open = unsaved();
@@ -1295,7 +1325,7 @@ export class Adapter {
       );
     }
     const conversation = step.conversation ?? id;
-    const open = unsaved(conversation);
+    const open = unsaved(conversation, step);
     if (open) return open;
     const members = this.withMembers([], made(step)).map((member) => this.standing(member));
     // Persist the proposal-to-action association before any request is published.

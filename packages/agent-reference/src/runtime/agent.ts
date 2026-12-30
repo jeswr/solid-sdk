@@ -944,6 +944,9 @@ type TransmitStep =
       readonly status?: ReturnType<MandateStatusGate["beginSending"]>;
     };
 
+/** What one caller of {@link AgentRuntime.collectKept} keeps, and what no save has taken yet. */
+type Keeper = { readonly saved: Set<Iri>; readonly unsaved: Set<Iri> };
+
 const OFFER_NOT_OPEN: [TransmissionRefusal, string] = ["no-agreement", "The offer is not open."];
 const REPLY_APPROVAL_ENDED =
   "The approval of this reply has ended, so the reply is not given again.";
@@ -1217,10 +1220,10 @@ export class AgentRuntime {
   private queue: Promise<void> = Promise.resolve();
   private readonly inside = new AsyncLocalStorage<true>();
   /** Where {@link collectKept} notes what the turns of one caller keep. */
-  private readonly keepers = new AsyncLocalStorage<readonly Set<Iri>[]>();
-  /** The present turn's sets for that, and what was kept when it began. */
+  private readonly keepers = new AsyncLocalStorage<readonly Keeper[]>();
+  /** The present turn's notes for that, and what was kept when it began. */
   private keeping?: {
-    readonly ids: readonly Set<Iri>[];
+    readonly keepers: readonly Keeper[];
     readonly before: ReadonlyMap<Iri, boolean>;
   };
   /** Provider sends from this process that timed out but have not settled (not cancelled). */
@@ -2821,8 +2824,8 @@ export class AgentRuntime {
         this.outboundRoots?.clear();
         this.turnActive = true;
         const outboxBefore = new Set(Object.keys(this.state.outbox));
-        const ids = this.keepers.getStore();
-        this.keeping = ids && { ids, before: this.keptMessages() };
+        const keepers = this.keepers.getStore();
+        this.keeping = keepers && { keepers, before: this.keptMessages() };
         return fn()
           .finally(() => {
             this.statusAnswers?.endTurn();
@@ -2860,6 +2863,7 @@ export class AgentRuntime {
             // Even a rejected or thrown step can have observed the end of a saved path.
             if (!this.closed && !this.snapshotNotSynced && this.inbound.roots?.hasUnsavedEnds)
               this.saveRootPathEnds();
+            this.noteUnsaved();
             this.keeping = undefined;
           });
       });
@@ -2875,11 +2879,12 @@ export class AgentRuntime {
 
   /**
    * Do this work, and add to `ids` each message that its own calls keep: for its agreement, for a
-   * binding or for a question. A message counts once it is saved. What other callers do meanwhile
-   * is not added. Work inside this work counts for both.
+   * binding or for a question. A message counts once it is saved. One whose save failed goes to
+   * `unsaved`: it stays in the live state, and the next save of any caller takes it along. What
+   * other callers do meanwhile is not added. Work inside this work counts for both.
    */
-  collectKept<T>(ids: Set<Iri>, work: () => Promise<T>): Promise<T> {
-    return this.keepers.run([...(this.keepers.getStore() ?? []), ids], work);
+  collectKept<T>(ids: Set<Iri>, work: () => Promise<T>, unsaved: Set<Iri> = new Set()): Promise<T> {
+    return this.keepers.run([...(this.keepers.getStore() ?? []), { saved: ids, unsaved }], work);
   }
 
   /** The messages that this state keeps, and whether a question to the principal holds them. */
@@ -2899,12 +2904,28 @@ export class AgentRuntime {
 
   /** Note what the present turn keeps, now that it is saved. */
   private noteKept(state: RuntimeState): void {
-    if (!this.keeping) return;
-    const { ids, before } = this.keeping;
+    for (const id of this.newlyKept(state))
+      for (const { saved, unsaved } of this.keeping?.keepers ?? []) {
+        saved.add(id);
+        unsaved.delete(id);
+      }
+  }
+
+  /** At the end of a turn: note what it leaves in the live state without a save. */
+  private noteUnsaved(): void {
+    for (const id of this.newlyKept(this.state))
+      for (const { saved, unsaved } of this.keeping?.keepers ?? [])
+        if (!saved.has(id)) unsaved.add(id);
+  }
+
+  private newlyKept(state: RuntimeState): Iri[] {
+    if (!this.keeping) return [];
+    const { before } = this.keeping;
     // An answered question lets its message go on. That an agreement took effect is not counted,
     // because it also releases the messages of other callers.
-    for (const [id, held] of this.keptMessages(state))
-      if (!before.has(id) || (before.get(id) && !held)) for (const set of ids) set.add(id);
+    return [...this.keptMessages(state)].flatMap(([id, held]) =>
+      !before.has(id) || (before.get(id) && !held) ? [id] : [],
+    );
   }
 
   private now(): string {
@@ -18698,6 +18719,15 @@ export class AgentRuntime {
     entry: OutboxEntry,
     message: AnyMessage,
   ): { reason: string; detail: string } | undefined {
+    const offerEnd = this.offerEnd(entry, message);
+    if (offerEnd) {
+      const [reason, detail] = OFFER_NOT_OPEN;
+      const why = offerEnd === "not-open" ? { reason: reason as ReasonCode, detail } : offerEnd;
+      this.outbound.refuseQueuedRelease(message, why);
+      // The stop is on record now, so nothing records it again for the mark.
+      delete this.state.domain[`_agreementDue:${entry.id}`];
+      return why;
+    }
     const ended = this.repeatedCommitment(message) ? undefined : this.endedBasis(entry);
     const unshown = ended && this.statusAnswers?.entryRefusal(entry);
     if (unshown) {
@@ -19477,6 +19507,14 @@ export class AgentRuntime {
       };
     }
     const message = queued && this.outboundFromEntry(queued).message;
+    // Another binding took this offer without a transmission record, so this copy is a second one.
+    if (
+      !rec &&
+      queued?.handedOff &&
+      queued.kind === "propose" &&
+      this.commitments02(queued.conversation)
+    )
+      return { result: { status: "duplicate" } };
     // The protocol asks for an acceptance again until it has its final answer, and for that
     // answer each time the acceptance comes again.
     const repeats = io.idempotentResend && message && this.repeatedCommitment(message);
@@ -19661,11 +19699,16 @@ export class AgentRuntime {
     } finally {
       // A timed-out send still owns its answer until its promise settles.
       if (!sending.pending) {
-        const current = this.state.transmissions[req.messageId];
-        if (!current || current.attempts === attempt) this.inFlight.delete(req.messageId);
+        this.landed(req, attempt);
         status?.close();
       }
     }
+  }
+
+  /** This attempt is over, unless a newer one has taken its place. */
+  private landed({ messageId }: TransmitRequest, attempt: number): void {
+    const current = this.state.transmissions[messageId];
+    if (!current || current.attempts === attempt) this.inFlight.delete(messageId);
   }
 
   private async sendWithChecks(
@@ -19679,7 +19722,11 @@ export class AgentRuntime {
     provisional?: ProvisionalReply,
     rootCheck?: ReturnType<OutboundRoots["snapshot"]>,
   ): Promise<TransmitResult> {
-    const due = this.state.domain[`_agreementDue:${req.messageId}`];
+    const marked = () => this.state.domain[`_agreementDue:${req.messageId}`];
+    const began = marked();
+    // Only a timeout of this attempt takes its mark away while the attempt can still be refused.
+    let timedOut = false;
+    const due = () => marked() ?? (timedOut ? began : undefined);
     const entry = provisional?.entry ?? this.state.outbox[req.messageId];
     const message = entry && this.outboundFromEntry(entry).message;
     const namedRequest = entry?.namedApproval;
@@ -19723,7 +19770,7 @@ export class AgentRuntime {
       if (answered) sendRefusal = ["no-agreement", "the acceptance no longer waits for its answer"];
       const release =
         !sendRefusal && entry && message
-          ? this.refusalAtSend(entry, message, at, approvalCurrent, status, rootCheck, !!due)
+          ? this.refusalAtSend(entry, message, at, approvalCurrent, status, rootCheck, !!due())
           : undefined;
       const { agreement, refusal } = release ?? {};
       if (!sendRefusal) {
@@ -19748,7 +19795,7 @@ export class AgentRuntime {
         req,
         { number: attempt, resend },
         reason === "stopped-by-principal" ? "Stopped before calling the provider." : detail,
-        due,
+        due(),
       );
       if (checked.answered) {
         delete this.state.domain[`_agreementDue:${req.messageId}`];
@@ -19813,6 +19860,7 @@ export class AgentRuntime {
       failure = `provider error: ${(error as Error).message.slice(0, 200)}`;
     }
     if (failure && !settled) {
+      timedOut = true;
       const ctx = { number: attempt, resend };
       call.then(
         (v) =>
@@ -19820,8 +19868,8 @@ export class AgentRuntime {
         (e: unknown) =>
           this.settleLate(req, undefined, `provider error: ${String(e)}`, ctx, unsent),
       );
-    } else this.inFlight.delete(req.messageId);
-    return this.exclusive(async () => {
+    }
+    const record = async (): Promise<TransmitResult> => {
       // A closed runtime no longer owns the state: the durable record stays `attempting`
       // (unresolved) and is reconciled by the next owner.
       if (this.closed) {
@@ -19868,7 +19916,15 @@ export class AgentRuntime {
       }
       this.persist();
       return result;
-    }, "settling");
+    };
+    // Until the outcome is on record, a turn in between must not end the message as unsent.
+    return this.exclusive(
+      () =>
+        record().finally(() => {
+          if (!sending.pending) this.landed(req, attempt);
+        }),
+      "settling",
+    );
   }
 
   private namedApprovalStillNeeded(
@@ -20150,6 +20206,7 @@ export class AgentRuntime {
     const { message } = this.outboundFromEntry(entry);
     const commitment = this.repeatedCommitment(message);
     if (
+      this.offerEnd(entry, message) ||
       this.answeredAcceptance(message) ||
       (!commitment && !instantBefore(this.now(), messageDeadline(message))) ||
       this.messageAgreementRefusal(message) ||

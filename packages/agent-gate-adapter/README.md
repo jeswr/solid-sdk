@@ -285,15 +285,20 @@ the new agreement. The engine keeps such a step, and the adapter follows it:
   receiving agent drops a second copy. A JSON-RPC error in place of a result is an uncertain send.
 - `unknown` with `outcome-not-recorded` means that neither the engine's state nor its
   verified record shows what became of a message, for example after the record was pruned.
-  An outcome that was read from them before stays as it is. `unknown` with `interrupted` means
-  that an answer to a question is on record and the process stopped before the adapter could
-  save which message it was for.
+  An outcome that was read from them before stays as it is.
+- `unknown` with `interrupted` has three causes: an answer to a question is on record and the
+  process stopped before the adapter could save which message it was for, the engine could not
+  save an offer or another message that the operation made, or the process stopped after the
+  engine saved a message and before the adapter noted it. In the second case the proposal goes on
+  as soon as a later save takes the message along. If the process ends before that, the message is
+  lost and the reason becomes `outcome-not-recorded`.
 
 The engine saves these messages with its own state, so they survive a restart. At start-up
 the adapter first ties them to their proposals and then goes on with them. A proposal that
 was cut off after its messages were noted is followed too. One that was cut off while its operation
 ran stays `unknown`, because nothing says which messages the operation made. The engine still
-sends them.
+sends those that it lists. If the operation left a question to the principal, the adapter finds
+that question again and the proposal becomes `ask-principal`.
 
 An acceptance without its final answer, and a final answer that was not delivered, are sent
 again when the adapter checks for answers, with the same growing pause as below, until the
@@ -304,8 +309,8 @@ because sealing it failed. The same check makes and sends it when that has passe
 acceptance whose question to the principal has expired.
 
 An offer that was saved and never left, for example because the process stopped or the peer's
-tools could not be read, is sent later in the same way, until it is answered, withdrawn or has
-ended. Two offers are not. One that an earlier version of the engine saved, and that surely never
+tools could not be read, is sent later in the same way as long as the engine lists it, that is,
+until it is answered, withdrawn or has ended. Two offers are not. One that an earlier version of the engine saved, and that surely never
 left, can be made again. One whose first try failed in a way that leaves open whether it arrived,
 such as a lost connection, may have arrived, so ask the peer before you make another.
 

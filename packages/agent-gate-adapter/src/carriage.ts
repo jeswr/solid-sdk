@@ -15,7 +15,7 @@ import type { CarriageDelivery } from "@jeswr/agent-reference/runtime/carriage-g
 import { type TransmitResult, wireDigest } from "@jeswr/agent-reference/runtime/transmission";
 import { carriageBytes } from "@jeswr/agent-reference/wire/carriage";
 import { createNodeGuardedFetch } from "@jeswr/guarded-fetch/node";
-import type { Carriage, Delivery } from "./adapter.js";
+import type { Carriage, Carried, Delivery } from "./adapter.js";
 import { object } from "./files.js";
 
 export const DIRECT_BINDING = "direct-local/0.1";
@@ -24,6 +24,9 @@ export function directCarriage(peer: AgentRuntime): Carriage {
   return async (runtime, out) => {
     if (out.toActor !== peer.identity.actor) throw new Error("No local route for recipient");
     const replies: Delivery[] = [];
+    let complete = true;
+    /** A send that took too long is over: what the peer still has must stay with the peer. */
+    let over = false;
     const deliver = async () => {
       const answers: OutboundMessage[] = [];
       const bus = new DirectBus().register(runtime, peer).send(runtime, [out]);
@@ -35,9 +38,12 @@ export function directCarriage(peer: AgentRuntime): Carriage {
       const askedAgain = bus.results.some(({ disposition }) => disposition === "duplicate");
       for (const reply of answers) {
         // The host must supply its admission receipt when it receives a peer reply.
-        const take = () =>
+        const take = () => {
+          if (over) throw new Error("The send is over");
           replies.push({ input: carriageBytes(reply.wire), binding: DIRECT_BINDING });
+        };
         if (!peer.holdsForAgreementUnder(reply.message.configuration)) take();
+        else if (over) return;
         else {
           // The peer has to know that its reply was taken, or it sends the reply again later. It
           // keeps a reply that fails here, and those after it.
@@ -46,7 +52,11 @@ export function directCarriage(peer: AgentRuntime): Carriage {
           // again goes twice.
           if (result?.status === "duplicate") {
             if (askedAgain && peer.mayRepeatReply(reply.id)) take();
-          } else if (result?.status !== "sent") break;
+            else if (askedAgain) complete = false;
+          } else if (result?.status !== "sent") {
+            complete = false;
+            break;
+          }
         }
       }
     };
@@ -55,7 +65,15 @@ export function directCarriage(peer: AgentRuntime): Carriage {
       return replies;
     }
     // The engine checks the agreement right before the send, and records it before and after.
-    return carried(await transmitDirect(runtime, out, peer, deliver), replies);
+    // What the peer handed over counts, also when the send or its record fails afterwards.
+    let status: Carried["status"];
+    try {
+      status = statusOf(await transmitDirect(runtime, out, peer, deliver));
+    } catch {
+      status = "failed";
+    }
+    over = true;
+    return { replies, status, complete };
   };
 }
 
@@ -84,10 +102,14 @@ function transmitDirect(
 }
 
 function carried(result: TransmitResult, replies: readonly Delivery[]) {
+  const status = statusOf(result);
+  if (status === "failed") throw new Error("Peer transmission did not complete");
+  return status === "sent" ? replies : status;
+}
+
+function statusOf(result: TransmitResult) {
   if (result.status === "waiting" && result.reason === "pending-agreement") return "waiting";
-  if (result.status === "duplicate") return result.status;
-  if (result.status !== "sent") throw new Error("Peer transmission did not complete");
-  return replies;
+  return result.status === "duplicate" || result.status === "sent" ? result.status : "failed";
 }
 
 export function endpointOf(value: string): URL {

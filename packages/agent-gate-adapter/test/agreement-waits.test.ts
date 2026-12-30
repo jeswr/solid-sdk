@@ -100,10 +100,13 @@ async function fixture({
   ask = false,
   version = "0.2",
   counter = false,
+  direct01 = false,
 }: {
   ask?: boolean;
   version?: string;
   counter?: boolean;
+  /** Both sides also accept a direct configuration under version 0.1. */
+  direct01?: boolean;
 } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "gate-adapter-waits-"));
   const approvals = join(directory, "approvals");
@@ -179,6 +182,7 @@ async function fixture({
   };
   const gates = {
     configuration: { ...BASELINE, versions: { commitments: version } },
+    ...(direct01 && { configurations: { [CONFIG_ED25519]: BASELINE } }),
   };
   const countering: OperationHandler = {
     ...handler,
@@ -190,12 +194,13 @@ async function fixture({
   };
   // Counteroffers go directly. A2A is for the rest.
   const configuration = counter ? CONFIG_ED25519 : CONFIG_TRANSPORT_A2A;
+  const accepted = [configuration, ...(direct01 ? [CONFIG_ED25519] : [])];
   const peerStore = trackCheckpoint(new MemoryStateStore());
   const { runtime: peer, ledger: peerLedger } = await cast.runtime(
     "supplier",
     [counter ? countering : handler],
     [],
-    [configuration],
+    accepted,
     { gates, store: peerStore.store },
   );
 
@@ -222,7 +227,7 @@ async function fixture({
       actorKeys: [agent.actorKey],
       mandateJws: agent.mandateJws,
       representationJws: agent.representationJws,
-      accepted: [configuration],
+      accepted,
       trust: loaded,
       handlers: [handler],
       store: tracked.store,
@@ -694,14 +699,17 @@ test("an in-process peer gets no step while its agreement is pending", async () 
   const second = required((await request(f.runtime, f.first.conversation)).outbound[0]);
   const receive = vi.spyOn(f.peer, "receive");
   const carry = directCarriage(f.peer);
-  expect(await carry(f.runtime, step)).toHaveLength(1);
+  expect(await carry(f.runtime, step)).toMatchObject({
+    status: "sent",
+    replies: [expect.anything()],
+  });
   expect(f.runtime.messageProgress(step.id)).toEqual({ state: "sent" });
   // A second copy of a message that was sent does not go out.
-  expect(await carry(f.runtime, step)).toBe("duplicate");
+  expect(await carry(f.runtime, step)).toMatchObject({ status: "duplicate", replies: [] });
   expect(receive).toHaveBeenCalledTimes(1);
   await f.replace();
   receive.mockClear();
-  expect(await carry(f.runtime, second)).toBe("waiting");
+  expect(await carry(f.runtime, second)).toMatchObject({ status: "waiting", replies: [] });
   expect(receive).not.toHaveBeenCalled();
   expect(f.runtime.messageProgress(second.id)).toEqual({ state: "kept", released: true });
 });
@@ -1384,8 +1392,11 @@ test("a counteroffer that the direct carriage took is not sent again", async () 
     discover: false,
     configuration: CONFIG_ED25519,
   });
-  const replies = await directCarriage(f.peer)(f.runtime, required(outbound[0]));
-  expect(replies).toHaveLength(1);
+  expect(await directCarriage(f.peer)(f.runtime, required(outbound[0]))).toMatchObject({
+    status: "sent",
+    complete: true,
+    replies: [expect.anything()],
+  });
   const counter = f.peer.transmissions().at(-1);
   expect(f.peer.conversation(required(outbound[0]).conversation)?.openProposal).toMatchObject({
     id: counter?.messageId,
@@ -1460,7 +1471,12 @@ test.each([
     return transmit(message, io);
   });
   const mine = required(outbound[0]);
-  expect(await directCarriage(f.peer)(f.runtime, mine)).toHaveLength(at);
+  const carried = await directCarriage(f.peer)(f.runtime, mine);
+  expect(carried).toMatchObject({
+    status: "sent",
+    complete: false,
+    replies: Array(at).fill(expect.anything()),
+  });
   expect(f.runtime.transmissions().find(({ messageId }) => messageId === mine.id)?.status).toBe(
     "sent",
   );
@@ -1498,9 +1514,96 @@ test.each([
   disk.mockRestore();
   await f.restart();
   await f.adapter.pollApprovals();
-  expect(await f.adapter.status(id)).toEqual(unknown);
+  expect(await f.adapter.status(id)).toEqual({ ...unknown, reason: "outcome-not-recorded" });
   expect(f.runtime.agreementMessages()).toEqual([]);
   expect(f.arrived).toHaveLength(seen);
+});
+
+test("an offer whose save failed is named once another caller's save takes it along", async () => {
+  const f = await fixture();
+  const save = f.saved.save.bind(f.saved);
+  const disk = vi.spyOn(f.saved, "save");
+  let offered = "";
+  f.pin({
+    custom: async (runtime) => {
+      disk.mockImplementation((state) => {
+        const due = Object.keys(state.domain).find((key) => key.startsWith("_agreementDue:"));
+        if (!due) return save(state);
+        offered = due.slice("_agreementDue:".length);
+        throw new Error("the disk is full");
+      });
+      return offerAgain(runtime, f.digest, CONFIG_TRANSPORT_A2A);
+    },
+  });
+  const { id } = await f.adapter.propose("custom", {});
+  disk.mockRestore();
+  expect(offered).not.toBe("");
+  await request(f.runtime, f.first.conversation);
+  await f.adapter.pollApprovals();
+  expect(await f.adapter.status(id)).toMatchObject({
+    outcome: "go",
+    receipt: { messages: [offered] },
+  });
+});
+
+test("a reply that the peer handed over is read although the send could not be recorded", async () => {
+  const f = await fixture({ counter: true });
+  f.pin({ custom: (runtime) => offerAgain(runtime, f.digest, CONFIG_ED25519) });
+  const transmit = f.runtime.transmit.bind(f.runtime);
+  vi.spyOn(f.runtime, "transmit").mockImplementationOnce(async (message, io) => {
+    await transmit(message, io);
+    throw new Error("the disk is full");
+  });
+  const proposed = await f.adapter.propose("custom", {});
+  if (proposed.outcome !== "go") throw new Error(JSON.stringify(proposed));
+  expect(proposed.receipt.delivery).toBe("unresolved");
+  const counter = f.peer.transmissions().at(-1);
+  expect(counter).toMatchObject({ status: "sent" });
+  const read = f.ledger
+    .entries()
+    .map(({ record }) => record as Record<string, unknown>)
+    .filter(({ type, id }) => type === "message-in" && id === counter?.messageId);
+  expect(read).toHaveLength(1);
+});
+
+test("a proposal is not completed while the peer still has a reply to it", async () => {
+  const f = await fixture({ counter: true });
+  f.pin({ custom: (runtime) => offerAgain(runtime, f.digest, CONFIG_ED25519) });
+  // The peer cannot start the send of its reply.
+  vi.spyOn(f.peer, "transmit").mockRejectedValueOnce(new Error("the disk is full"));
+  const proposed = await f.adapter.propose("custom", {});
+  expect(proposed).toMatchObject({ outcome: "go", receipt: { delivery: "unresolved" } });
+  expect(await f.adapter.status(proposed.id)).toMatchObject({
+    receipt: { delivery: "unresolved" },
+  });
+  // It goes with the peer's own poll, and then nothing is missing.
+  const peerAdapter = await f.openPeer();
+  await peerAdapter.pollApprovals();
+  expect(f.peer.agreementMessages()).toEqual([]);
+  expect(await f.adapter.status(proposed.id)).toMatchObject({
+    receipt: { messages: [expect.any(String)] },
+  });
+});
+
+test.each(["withdrawn", "expired"])("a counteroffer that is %s is not given again", async (end) => {
+  const f = await fixture({ counter: true });
+  const { outbound } = await offerAgain(f.runtime, f.digest, CONFIG_ED25519);
+  const mine = required(outbound[0]);
+  const { outbound: replies } = await f.peer.receive(carriageBytes(mine.wire), {
+    binding: DIRECT_BINDING,
+  });
+  const counter = required(replies[0]);
+  expect(f.peer.mayRepeatReply(counter.id)).toBe(true);
+  if (end === "withdrawn") await f.peer.withdrawOffer(counter.conversation);
+  else {
+    const engine = f.peer as unknown as { limits: { conversationTtlMs: number } };
+    engine.limits = { ...engine.limits, conversationTtlMs: 500 };
+    f.advance(1000);
+  }
+  expect(f.peer.mayRepeatReply(counter.id)).toBe(false);
+  const repeated = await f.peer.receive(carriageBytes(mine.wire), { binding: DIRECT_BINDING });
+  expect(repeated.outbound).toEqual([]);
+  expect(f.peer.agreementMessages().map(({ id }) => id)).not.toContain(counter.id);
 });
 
 test("a proposal that is asked again after a crash names its real conversation", async () => {
@@ -1650,6 +1753,34 @@ test("a message under version 0.1 keeps its carriage and status on a host that a
   const step = required((await request(f.runtime, f.first.conversation)).outbound[0]);
   await directCarriage(f.peer)(f.runtime, step);
   expect(transmit).not.toHaveBeenCalled();
+});
+
+test("a host with configurations under both versions keeps each to its own rules", async () => {
+  const f = await fixture({ direct01: true });
+  expect(f.runtime.holdsForAgreementUnder(CONFIG_TRANSPORT_A2A)).toBe(true);
+  expect(f.runtime.holdsForAgreementUnder(CONFIG_ED25519)).toBe(false);
+  const transmit = vi.spyOn(f.runtime, "transmit");
+  const answer = vi.spyOn(f.peer, "transmit");
+  const old = required(
+    (
+      await f.runtime.startNegotiation({
+        peer: supplier,
+        operation,
+        terms: quote,
+        models: [],
+        discover: false,
+        configuration: CONFIG_ED25519,
+      })
+    ).outbound[0],
+  );
+  expect(f.runtime.agreementMessages()).toEqual([]);
+  const carried = await directCarriage(f.peer)(f.runtime, old);
+  expect(carried).toEqual([{ input: expect.anything(), binding: DIRECT_BINDING }]);
+  expect(transmit).not.toHaveBeenCalled();
+  expect(answer).not.toHaveBeenCalled();
+  const proposed = await f.adapter.propose("step", { conversation: f.first.conversation });
+  expect(proposed).toMatchObject({ outcome: "go", receipt: { delivery: "completed" } });
+  expect(transmit.mock.calls[0]?.[1]).toMatchObject({ idempotentResend: true });
 });
 
 test("a stop at start-up does not delay the end of a step that has expired", async () => {
