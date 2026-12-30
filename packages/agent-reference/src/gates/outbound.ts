@@ -341,6 +341,8 @@ export interface OutboundDeps {
   readonly isReplyTo: (conversation: Iri, party: Iri) => boolean;
   /** The offered terms with this digest, as received in this agent's conversations. */
   readonly offerTerms: (termsDigest: string) => JsonObject | undefined;
+  /** The offer that the action under review accepts, in words for the principal. */
+  readonly answeredOffer?: () => string | undefined;
   readonly conversationPurpose?: (conversation: Iri, replyTo?: Iri) => Iri | undefined;
   /** The operation that a conversation is about. An action in it can be another operation. */
   readonly conversationOperation?: (conversation: Iri) => Iri | undefined;
@@ -1693,6 +1695,7 @@ export class OutboundGate {
       // The RDF payment document mirrors the service and compensation fields.
       const { payment: _payment, ...details } = terms ?? {};
       const shown = terms?.compensation ? details : terms;
+      const asked = this.deps.answeredOffer?.();
       const offer = `May I accept the offer from ${who}? ${shown && Object.keys(shown).length ? `Terms are ${words(shown)}.` : "No terms accompany the offer."}`;
       const limit = (rule as (OdrlRule & { limit?: PaymentLimit }) | undefined)?.limit;
       const paymentLimit =
@@ -1704,6 +1707,7 @@ export class OutboundGate {
       const send = delivery
         ? ` I would then deliver ${items.length ? listWords(items) : idWords(delivery.target, this.name)} to ${this.name(delivery.recipient)} for ${delivery.purpose ? this.name(delivery.purpose) : "the agreed purpose"}. Structured values are ${JSON.stringify(delivery.parameters.output)}.${this.referenceApproval(delivery)}`
         : "";
+      if (asked) return `${asked}\n${`${send}${paymentLimit} ${reason}`.trim()}`;
       return `${offer}${choice}${send}${paymentLimit} ${reason}`;
     }
     if (scope.action === "distribute") {
@@ -1722,6 +1726,13 @@ export class OutboundGate {
     return `${who} asks me to ${this.describeAction(intent)}${
       scope.purpose ? ` for ${idWords(scope.purpose, this.name)}` : ""
     }.${p.output === undefined ? "" : ` Structured values are ${JSON.stringify(p.output)}.`}${limitText ? ` ${limitText}` : ""} May I go ahead?`;
+  }
+
+  /** The offer that the action accepts. `approvalRequest` shows one that the action names. */
+  private offerDetails(intent: ActionIntent, asked?: "approvalRequest"): string {
+    const shown = asked && intent.parameters.acceptance;
+    const offer = shown ? undefined : this.deps.answeredOffer?.();
+    return offer ? ` ${offer}` : "";
   }
 
   /**
@@ -2158,7 +2169,10 @@ export class OutboundGate {
         reason,
         chat: {
           who: "agent",
-          text: this.approvalRequest(intent, text, evidence) + this.effectDetails(intent),
+          text:
+            this.approvalRequest(intent, text, evidence) +
+            this.effectDetails(intent) +
+            this.offerDetails(intent, "approvalRequest"),
         },
         caption: "The gate asks the principal to approve this exact action over the task budget.",
       });
@@ -2658,7 +2672,8 @@ export class OutboundGate {
         };
         const text =
           this.paymentApprovalRequest(facts, held?.agreement?.service, limit) +
-          this.effectDetails(intent);
+          this.effectDetails(intent) +
+          this.offerDetails(intent);
         const budgetNotice = budget
           ? `This also goes over the task budget of ${budget.maxSteps} proposal steps and ${budget.maxActions} actions per ${budget.actionWindowMs / 1000} seconds. This exception covers this exact payment once in any action window until the approval expires. Do you also approve this exception?`
           : undefined;
@@ -3417,6 +3432,7 @@ export class OutboundGate {
                 `Statement: ${JSON.stringify(h.statement)}. Made by: ${String(h.statement.issuer)}. Nobody vouches for this statement. It was not admitted. Statement digest: ${h.digest}.`,
             )
             .join(" ") +
+          this.offerDetails(intent) +
           " Do you choose to rely on it for this exact action only?";
         this.verdict(
           verdicts,
@@ -3484,7 +3500,7 @@ export class OutboundGate {
       const namedPrompt = people.length && this.namedApprovalPrompt(intent, approvals?.count ?? 1);
       const request =
         namedPrompt ||
-        `${roles.length ? `To ${roles.join(", ")}: ` : ""}${this.approvalRequest(intent, undefined, evidence)} Action digest: ${subject}.${this.effectDetails(intent) || ` Parameters: ${JSON.stringify(intent.parameters)}`}`;
+        `${roles.length ? `To ${roles.join(", ")}: ` : ""}${this.approvalRequest(intent, undefined, evidence)} Action digest: ${subject}.${this.effectDetails(intent) || ` Parameters: ${JSON.stringify(intent.parameters)}`}${this.offerDetails(intent, "approvalRequest")}`;
       if (namedPrompt) this.deps.requestNamedApproval?.(intent, people);
       this.verdict(
         verdicts,
@@ -3616,7 +3632,9 @@ export class OutboundGate {
       const request =
         (demandText && demanded
           ? this.strongerApprovalRequest(intent, demanded.label)
-          : this.approvalRequest(intent, ownerLimitText, evidence)) + this.effectDetails(intent);
+          : this.approvalRequest(intent, ownerLimitText, evidence)) +
+        this.effectDetails(intent) +
+        this.offerDetails(intent, demandText && demanded ? undefined : "approvalRequest");
       this.verdict(
         verdicts,
         subject,
