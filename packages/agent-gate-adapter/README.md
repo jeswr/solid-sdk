@@ -104,6 +104,14 @@ endpoint. Provision and rotate the channel credential with the peer. Both bindin
 guarded HTTPS POST and accept synchronous signed replies. There is no listener for
 independent peer submissions. In-process tests use the engine's direct byte carriage.
 
+A host can install its own `Carriage`. It returns the peer's replies, and one that does not call
+`transmit` has handed the message over when it returns, so that the adapter does not send it again.
+If the peer has to know that a reply arrived, the carriage gives the reply to its third argument,
+`take`, and does not return it. `take` fails when the reply could not be saved here, and once the
+send is over; the peer then keeps the reply. `directCarriage(peer)` works in this way. Its second
+argument says how the peer takes in a message. For a peer that has an adapter, pass
+`(delivery) => peerAdapter.take(delivery)`, so that its evidence is noted there.
+
 The installed operations are `mortgage.apply` with numeric `propertyPrice` and
 `loanAmount`, and `mortgage.decision` with the earlier application `proposalId`.
 The operator can supply a local JSON wallet to the mortgage handler with
@@ -290,8 +298,9 @@ the new agreement. The engine keeps such a step, and the adapter follows it:
   process stopped before the adapter could save which message it was for, the engine could not
   save an offer or another message that the operation made, or the process stopped after the
   engine saved a message and before the adapter noted it. In the second case the proposal goes on
-  as soon as a later save takes the message along. If the process ends before that, the message is
-  lost and the reason becomes `outcome-not-recorded`.
+  as soon as any later save takes the message along, also when that happens before the operation
+  returns. If the process ends before that, the message is lost and the reason becomes
+  `outcome-not-recorded`.
 
 The engine saves these messages with its own state, so they survive a restart. At start-up
 the adapter first ties them to their proposals and then goes on with them. A proposal that

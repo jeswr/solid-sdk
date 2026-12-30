@@ -53,24 +53,23 @@ export interface Delivery {
   readonly binding: string;
 }
 /**
- * How a send went: `waiting` when its agreement is not in effect, `duplicate` when it was sent
- * before and did not go out again, so that this shows no reply, or `uncertain` when the peer
- * answered this one message with an error in place of a result.
+ * Take in one reply, with its admission receipt. It fails when the reply could not be saved here,
+ * or when the send that it belongs to is over. The peer then has to keep it.
  */
-type CarriageStatus = "waiting" | "duplicate" | "uncertain";
-/** The replies that came in, also when the send then failed or not every reply could be taken. */
-export interface Carried {
-  readonly replies: readonly Delivery[];
-  /** `failed` stands for what a carriage without replies reports by throwing. */
-  readonly status: CarriageStatus | "sent" | "failed";
-  /** Whether these are all the replies that the peer had. */
-  readonly complete: boolean;
-}
-/** Carry one message. A plain list is every reply to a message that was sent. */
+export type Take = (delivery: Delivery) => Promise<void>;
+/**
+ * Carry one message and return the replies, `waiting` when its agreement is not in effect,
+ * `duplicate` when it was sent before and did not go out again, so that this shows no reply, or
+ * `uncertain` when a reply is missing or the peer answered this one message with an error in place
+ * of a result. A carriage whose peer has to know that its reply arrived gives it to `take` first,
+ * and does not return it. One that does not use `transmit` has handed the message over when it
+ * returns.
+ */
 export type Carriage = (
   runtime: AgentRuntime,
   out: OutboundMessage,
-) => Promise<readonly Delivery[] | CarriageStatus | Carried>;
+  take: Take,
+) => Promise<readonly Delivery[] | "waiting" | "duplicate" | "uncertain">;
 export type Operation = (
   input: Record<string, unknown>,
   id: string,
@@ -124,6 +123,8 @@ type Member = {
   reason?: string;
 };
 type Following = Pick<Status, "members" | "exchanging">;
+/** In `exchanging`: the engine has not saved these messages yet. */
+const UNSAVED = "unsaved";
 type Link = { digest: string; from?: number; heldFrom?: number };
 /**
  * What the committed record says about one hold of an approval request after `from`.
@@ -290,11 +291,6 @@ class ApprovalNotices {
 }
 
 /** A refused reply answers nothing. One that waits for a person here has arrived. */
-/** What a carriage gave back, in one form. */
-const carriedOf = (carried: Awaited<ReturnType<Carriage>>): Carried => {
-  if (typeof carried === "string") return { replies: [], status: carried, complete: true };
-  return "status" in carried ? carried : { replies: carried, status: "sent", complete: true };
-};
 const hasArrived = ({ admitted, disposition }: StepResult) =>
   admitted === true || disposition === "pending-approval";
 
@@ -848,9 +844,23 @@ export class Adapter {
       admissionReceipt: receipt,
     });
     const view = step.messageId ? this.options.receipts?.get(step.messageId) : undefined;
-    this.options.receipts?.clear();
+    // Another message can be taken in at the same time.
+    if (step.messageId) this.options.receipts?.delete(step.messageId);
     if (step.admitted === true)
       writeLocal(join(this.admissions, receipt), view ? JSON.stringify(view) : "");
+    return step;
+  }
+
+  /**
+   * Take in one message with its admission receipt, and return what the engine made of it. An
+   * agent in this process carries its messages here. This does not wait for the adapter's own
+   * turn, so two adapters that carry to each other never wait for each other. An exchange that
+   * was open ends with the answer to its own message, whichever way that came.
+   */
+  async take(delivery: Delivery): Promise<StepResult> {
+    const step = await this.accept(delivery);
+    const parent = this.answers(step);
+    if (parent) this.closeAnswered(parent);
     return step;
   }
 
@@ -866,43 +876,46 @@ export class Adapter {
       messages.push(message.id);
       this.retries.attempted(message.id);
       const opened = this.openExchange(message.id);
+      let arrived = false;
+      let refused = false;
+      let over = false;
+      const take: Take = async (reply) => {
+        if (over) throw new Error("The send is over");
+        const step = await this.take(reply);
+        queue.push(...step.outbound);
+        if (hasArrived(step)) arrived = true;
+        // A peer that has nothing to say can answer with a result that holds no message.
+        else if (step.reason !== "no-structured-content") refused = true;
+      };
       try {
-        const carried = await this.options.carry(this.options.runtime, message);
-        const { replies, status, complete } = carriedOf(carried);
-        // Without a reply nothing shows that the peer can be reached.
-        if (status === "failed" && replies.length === 0) throw new Error("The send failed");
-        if (status === "waiting") {
+        const { runtime, carry } = this.options;
+        const replies = await carry(runtime, message, take);
+        if (replies === "waiting") {
           // It goes as soon as its agreement is in effect, whatever pause came before.
           this.retries.forget(message.id);
           this.closeExchange(message.id, opened);
           continue;
         }
         // An earlier send can still have lost its reply, so its exchange stays as it was.
-        if (status === "duplicate") continue;
-        const answered = new Set<string>();
-        let arrived = false;
-        let refused = false;
-        for (const reply of replies) {
-          const step = await this.accept(reply);
-          queue.push(...step.outbound);
-          if (hasArrived(step)) arrived = true;
-          // A peer that has nothing to say can answer with a result that holds no message.
-          else if (step.reason !== "no-structured-content") refused = true;
-          const parent = this.answers(step);
-          if (parent) answered.add(parent);
+        if (replies === "duplicate") continue;
+        // This carriage did not tell the engine that the message went.
+        if (this.kept(message.id)) await runtime.markHandedOff([message.id]);
+        // The peer can be reached, so the other messages still go.
+        if (replies === "uncertain") {
+          delivery = "unresolved";
+          continue;
         }
-        // The peer can be reached, so the other messages still go. Its other replies can be lost.
-        const open = status !== "sent" || !complete;
-        if (open) answered.delete(message.id);
-        if (open || (refused && !arrived)) delivery = "unresolved";
+        for (const reply of replies) await take(reply);
+        if (refused && !arrived) delivery = "unresolved";
         else if (!this.owed(message.id)) this.closeExchange(message.id, opened);
-        // An exchange that was open before ends with the answer to its own message, whichever
-        // message that answer came back for.
-        for (const parent of answered) this.closeAnswered(parent);
       } catch {
         // While the engine keeps the message, nothing of its exchange has been lost.
         if (this.kept(message.id)) this.closeExchange(message.id, opened);
-        return { messages, delivery: "unresolved" };
+        delivery = "unresolved";
+        // A reply shows that the peer can be reached, and what it led to still goes.
+        if (!arrived && !refused) return { messages, delivery };
+      } finally {
+        over = true;
       }
     }
     return { messages, delivery };
@@ -1079,11 +1092,10 @@ export class Adapter {
   ): Outcome | undefined {
     if (!status || status.link) return status?.result;
     // What the engine could not save yet can still be lost.
-    const cutOff = status.exchanging?.includes("interrupted");
-    if (cutOff && status.result.outcome === "unknown" && !this.committed()?.settled)
-      return status.result;
+    if (status.exchanging?.includes(UNSAVED) && !this.committed()?.settled) return status.result;
     let members = (status.members ?? []).map((member) => this.standing(member));
-    const { conversation, exchanging = [] } = status;
+    const { conversation } = status;
+    const exchanging = (status.exchanging ?? []).filter((message) => message !== UNSAVED);
     const following = () => ({ members, exchanging });
     const asked = members.find(({ state, question }) => {
       return state === "open" && question !== undefined && this.isPending(question);
@@ -1275,7 +1287,12 @@ export class Adapter {
       if (!holds) return [];
       const outbound = step?.outbound ?? [];
       // The engine keeps messages, and names the one it holds, only under version 0.2.
-      const held = [...(step && waitsForAgreement(step) ? [step.messageId] : []), ...kept];
+      const held = [
+        ...(step && waitsForAgreement(step) ? [step.messageId] : []),
+        ...kept,
+        // The save of another turn can have taken these along already.
+        ...lingering,
+      ];
       const under02 = outbound.some(({ message }) =>
         runtime.holdsForAgreementUnder(message.configuration),
       );
@@ -1285,14 +1302,14 @@ export class Adapter {
     const unsaved = (conversation?: string, step?: StepResult) => {
       if (!holds || this.committed()?.settled) return undefined;
       // The next save of any caller takes them along. They are followed from then on.
-      const left = [...made(step), ...lingering];
+      const left = made(step);
       return this.saveStatus(
         conversation ?? this.conversationOf(left) ?? id,
         { id, outcome: "unknown", reason: "interrupted" },
         undefined,
         undefined,
         heldFrom,
-        { members: this.withMembers([], left), exchanging: ["interrupted"] },
+        { members: this.withMembers([], left), exchanging: [UNSAVED] },
       );
     };
     let step: StepResult;
@@ -1311,7 +1328,7 @@ export class Adapter {
       if (open) return open;
       const left = made();
       if (left.length === 0) return this.failed(id, id, before, heldFrom);
-      const following = { members: this.withMembers([], left), exchanging: ["interrupted"] };
+      const following = { members: this.withMembers([], left), exchanging: [] };
       const conversation = this.conversationOf(left) ?? id;
       const interrupted: Status = {
         conversation,
@@ -1324,7 +1341,7 @@ export class Adapter {
         this.failed(id, conversation, before, heldFrom, undefined, following)
       );
     }
-    const conversation = step.conversation ?? id;
+    const conversation = step.conversation ?? this.conversationOf(made(step)) ?? id;
     const open = unsaved(conversation, step);
     if (open) return open;
     const members = this.withMembers([], made(step)).map((member) => this.standing(member));
@@ -1494,9 +1511,7 @@ export class Adapter {
 
   receive(delivery: Delivery): Promise<void> {
     return this.serial(async () => {
-      const step = await this.accept(delivery);
-      const parent = this.answers(step);
-      if (parent) this.closeAnswered(parent);
+      const step = await this.take(delivery);
       await this.publishApprovals();
       await this.dispatch(step.outbound);
       await this.publishApprovals();

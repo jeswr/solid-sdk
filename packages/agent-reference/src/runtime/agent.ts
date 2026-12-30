@@ -19065,20 +19065,16 @@ export class AgentRuntime {
     // Only the response that a direct HTTP answer belongs to carries it.
     const unrecorded = response ? undefined : this.provisionalAnswers.get(req.messageId);
     if (unrecorded) return this.transmitUnrecorded(unrecorded, req, io);
-    let step = await this.exclusive(async () => {
-      const s = await this.transmitStart(req, io, provisional);
-      this.persist();
-      return s;
-    });
+    let step = await this.exclusive(() =>
+      this.beginAttempt(req, () => this.transmitStart(req, io, provisional)),
+    );
     if ("lookup" in step) {
       if (this.stopped) return this.stopTransmissionBeforeIo(req);
       const attempt = step.lookup;
       const found = await this.lookupOutside(io);
-      step = await this.exclusive(async () => {
-        const s = await this.transmitAfterLookup(req, io, attempt, found);
-        this.persist();
-        return s;
-      });
+      step = await this.exclusive(() =>
+        this.beginAttempt(req, () => this.transmitAfterLookup(req, io, attempt, found)),
+      );
     }
     if ("repeat" in step) return this.transmitUnrecorded(step.repeat, req, io);
     if ("result" in step) return step.result;
@@ -19093,6 +19089,30 @@ export class AgentRuntime {
       provisional,
       step.check,
     );
+  }
+
+  /**
+   * Decide on an attempt and save that. Only a saved attempt counts as being sent: when the save
+   * fails, nothing left, so the message is again where it was before.
+   */
+  private async beginAttempt(
+    { messageId }: TransmitRequest,
+    decide: () => Promise<TransmitStep>,
+  ): Promise<TransmitStep> {
+    const before = this.state.transmissions[messageId];
+    const step = await decide();
+    try {
+      this.persist();
+    } catch (error) {
+      if ("send" in step) {
+        step.status?.close();
+        if (before) this.state.transmissions[messageId] = before;
+        else delete this.state.transmissions[messageId];
+      }
+      throw error;
+    }
+    if ("send" in step) this.inFlight.add(messageId);
+    return step;
   }
 
   /**
@@ -19353,7 +19373,7 @@ export class AgentRuntime {
     outcome: ProviderSendResult | undefined,
     why: string,
     attempt: { readonly number: number; readonly resend: boolean },
-    unsent?: () => TransmitResult | undefined,
+    unsent?: (outcome?: ProviderSendResult) => TransmitResult | undefined,
   ) {
     this.inside.exit(() => {
       void this.exclusive(async () => {
@@ -19364,8 +19384,8 @@ export class AgentRuntime {
         // Only the latest attempt may move the record; and a late REFUSAL of a resend says
         // nothing about an EARLIER request, which stays unresolved (positive evidence only).
         const current = rec?.attempts === attempt.number;
-        if ((!rec || (open && current)) && outcome?.outcome !== "accepted" && unsent?.()) {
-          // The dispatch fence established that this timed-out attempt never left.
+        if ((!rec || (open && current)) && outcome?.outcome !== "accepted" && unsent?.(outcome)) {
+          // The dispatch fence or the binding established that this timed-out attempt never left.
           this.persist();
           return;
         }
@@ -19507,9 +19527,9 @@ export class AgentRuntime {
       };
     }
     const message = queued && this.outboundFromEntry(queued).message;
-    // Another binding took this offer without a transmission record, so this copy is a second one.
+    // Another binding took this offer, and no attempt here sent it, so this copy is a second one.
     if (
-      !rec &&
+      (!rec || rec.status === "not-sent") &&
       queued?.handedOff &&
       queued.kind === "propose" &&
       this.commitments02(queued.conversation)
@@ -19661,7 +19681,6 @@ export class AgentRuntime {
         ? { detail: "identical resend after an unresolved attempt (receiver deduplicates)" }
         : {}),
     });
-    this.inFlight.add(req.messageId);
     const path = this.outboundRoots?.snapshot();
     return {
       send: attempts + 1,
@@ -19839,7 +19858,14 @@ export class AgentRuntime {
       }
       passed = true;
     };
-    const unsent = () => (!passed && refused ? finishRefusal(refused) : undefined);
+    const unsent = (outcome?: ProviderSendResult): TransmitResult | undefined => {
+      if (!passed && refused) return finishRefusal(refused);
+      if (outcome?.outcome !== "rejected" || !outcome.again) return undefined;
+      if (interrupted) this.interruptedSends.add(req.messageId);
+      const detail = outcome.detail.slice(0, 200);
+      this.finishUnsentTransmission(req, { number: attempt, resend }, detail, due());
+      return { status: "not-sent", detail };
+    };
     // A timeout does not cancel the request: keep observing it and record its settlement.
     let settled = false;
     sending.pending = true;
@@ -19899,6 +19925,8 @@ export class AgentRuntime {
         const detail = failure ?? "malformed provider send result";
         this.noteTransmission(req, "uncertain", { detail });
         result = { status: "uncertain", detail };
+      } else if (sent.outcome === "rejected" && sent.again) {
+        result = unsent(sent) ?? { status: "not-sent", detail: sent.detail };
       } else if (sent.outcome === "accepted") {
         if (rec) this.noteTransmission(req, "sent", { providerRef: sent.providerRef });
         else this.noteSupersededResponse(req, attempt, sent);

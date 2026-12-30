@@ -84,8 +84,11 @@ export interface TransmissionRecord {
 /** What the provider said about one send request. */
 export type ProviderSendResult =
   | { readonly outcome: "accepted"; readonly providerRef: string }
-  /** The provider definitively refused before accepting (no message was created). */
-  | { readonly outcome: "rejected"; readonly detail: string };
+  /**
+   * The provider definitively refused before accepting (no message was created). With `again`,
+   * nobody refused it: it was not handed over this time, and a message that was due stays due.
+   */
+  | { readonly outcome: "rejected"; readonly detail: string; readonly again?: true };
 
 /** What the provider says about an earlier request for this message. */
 export type ProviderLookupResult =
@@ -143,8 +146,10 @@ export function providerSendResultOf(value: unknown): ProviderSendResult | undef
     return typeof v.providerRef === "string" && PROVIDER_REF.test(v.providerRef)
       ? { outcome: "accepted", providerRef: v.providerRef }
       : undefined;
-  if (v.outcome === "rejected" && has(v, ["outcome", "detail"]))
-    return typeof v.detail === "string" ? { outcome: "rejected", detail: v.detail } : undefined;
+  if (v.outcome === "rejected" && has(v, ["outcome", "detail", "again"]))
+    return typeof v.detail === "string" && (v.again === undefined || v.again === true)
+      ? { outcome: "rejected", detail: v.detail, ...(v.again && { again: true }) }
+      : undefined;
   return undefined;
 }
 
