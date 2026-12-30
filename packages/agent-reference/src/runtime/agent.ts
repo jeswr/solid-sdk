@@ -8073,14 +8073,17 @@ export class AgentRuntime {
           throw new Error("No such agreement in this agent's record");
       }
       const at = this.now();
-      delete this.state.domain[`_replacementPlan:${agreement}`];
       const targets = [...(formed.size ? formed : [undefined])].filter(
         (conversation) =>
           typeof conversation !== "string" ||
           !this.commitments02(conversation) ||
-          this.currentAgreement(agreement, conversation)?.status === "in-effect",
+          this.currentAgreement(agreement, conversation)?.status === "in-effect" ||
+          // A change that waits for its answer can end too. Its acceptance then goes no more.
+          (this.currentAgreement(agreement, conversation)?.status === "pending" &&
+            !this.recordedAgreements().pastEnd(agreement, conversation)),
       );
-      if (!targets.length) throw new Error("The agreement is not in effect");
+      if (!targets.length) throw new Error("The agreement is not in effect or pending");
+      delete this.state.domain[`_replacementPlan:${agreement}`];
       for (const conversation of targets) {
         const entry = this.record({
           type: "agreement-ended",
@@ -19117,14 +19120,7 @@ export class AgentRuntime {
     if (io.sendRefusal !== undefined)
       return { result: this.refuseTransmission(req, "wire-mismatch", io.sendRefusal) };
     const entry = provisional ?? this.state.outbox[req.messageId];
-    // The peer needs a commitment however often it was tried before.
-    const unlimited =
-      resend && entry && this.repeatedCommitment(this.outboundFromEntry(entry).message);
-    const refusal = await this.transmissionRefusal(
-      req,
-      unlimited ? Number.POSITIVE_INFINITY : io.maxAttempts,
-      entry,
-    );
+    const refusal = await this.transmissionRefusal(req, io.maxAttempts, entry);
     if (refusal) return { result: this.refuseTransmission(req, refusal[0], refusal[1]) };
     const checked = provisional ?? this.state.outbox[req.messageId];
     const approvalCurrent = checked && this.approvalAtSend(checked);
@@ -19233,8 +19229,12 @@ export class AgentRuntime {
         sendRefusal = ["unknown-message", "The provisional transmission is no longer available."];
       else if (!entry || (!provisional && this.state.outbox[req.messageId] !== entry) || !message)
         sendRefusal = ["unknown-message", "The outbox entry is no longer available."];
-      const answered = !sendRefusal && resend && !!message && this.answeredAcceptance(message);
-      // The final answer came in meanwhile, so the acceptance does not go again.
+      const answered =
+        !sendRefusal &&
+        !!message &&
+        ((resend && this.answeredAcceptance(message)) || this.acknowledgedAcceptance(message));
+      // The final answer came in meanwhile, so the acceptance does not go again. The first
+      // recorded send can come after it, when a binding that keeps no record sent it before.
       if (answered) sendRefusal = ["no-agreement", "the acceptance no longer waits for its answer"];
       const release =
         !sendRefusal && entry && message
@@ -19581,7 +19581,8 @@ export class AgentRuntime {
       ];
     }
     const attempts = this.state.transmissions[req.messageId]?.attempts ?? 0;
-    if (attempts >= maxAttempts)
+    // The peer needs a commitment however often it was tried or rejected before.
+    if (attempts >= maxAttempts && !this.repeatedCommitment(message))
       return ["attempt-limit", `${attempts} provider attempts already made`];
     return undefined;
   }
@@ -25049,6 +25050,17 @@ export class AgentRuntime {
       message.kind === "accept" &&
       this.commitmentsVersion02(message.configuration) &&
       !this.repeatedCommitment(message)
+    );
+  }
+
+  /** Whether the offeror has admitted this acceptance under version 0.2. */
+  private acknowledgedAcceptance(message: AnyMessage) {
+    return (
+      message.kind === "accept" &&
+      this.commitmentsVersion02(message.configuration) &&
+      this.state.agreements[message.body.agreement]?.acceptance === message.id &&
+      this.state.conversations[message.conversation]?.peerAcknowledgedAgreement ===
+        message.body.agreement
     );
   }
 

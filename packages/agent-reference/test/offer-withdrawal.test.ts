@@ -7100,3 +7100,99 @@ it("takes a request for a named person's approval while an agreement change is p
   f.a.close();
   f.b.close();
 });
+
+it.each([
+  "accept",
+  "receipt",
+] as const)("sends an unanswered commitment again after more rejected sends than the limit (%s)", async (kind) => {
+  const f = await pair();
+  const change = await f.change();
+  const [runtime, out] =
+    kind === "accept"
+      ? [f.b, change]
+      : [f.a, required((await f.a.receive(change.wire)).outbound[0])];
+  const send = vi.fn(
+    async (): Promise<import("../src/runtime/transmission.js").ProviderSendResult> => ({
+      outcome: "rejected",
+      detail: "try later",
+    }),
+  );
+  const io = { idempotentResend: true as const, maxAttempts: 2, send };
+  for (let i = 0; i < 3; i++)
+    expect(await runtime.transmit(transmitRequest(out), io)).toMatchObject({
+      status: "not-sent",
+    });
+  send.mockResolvedValue({ outcome: "accepted", providerRef: "ref" });
+  expect(await runtime.transmit(transmitRequest(out), io)).toMatchObject({ status: "sent" });
+  expect(send).toHaveBeenCalledTimes(4);
+  f.a.close();
+  f.b.close();
+});
+
+it("does not send an acceptance for the first time after its final answer", async () => {
+  const f = await pair();
+  // A binding that keeps no record of its sends hands the acceptance over first.
+  const change = await f.change();
+  const receipt = required((await f.a.receive(change.wire)).outbound[0]);
+  expect(await f.b.receive(receipt.wire)).toMatchObject({ disposition: "accepted" });
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "ref" }));
+  expect(
+    await f.b.transmit(transmitRequest(change), { idempotentResend: true, send }),
+  ).toMatchObject({ status: "duplicate" });
+  expect(send).not.toHaveBeenCalled();
+  f.a.close();
+  f.b.close();
+});
+
+it.each([
+  "receipt",
+  "refusal",
+] as const)("records the end of a change that waits for its answer (%s)", async (answer) => {
+  const f = await pair();
+  const change = await f.change();
+  const digest = (change.message as Message<"accept">).body.termsDigest;
+  const { agreement } = (change.message as Message<"accept">).body;
+  const settled = required((await f.a.receive(change.wire)).outbound[0]);
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "ref" }));
+  const io = { idempotentResend: true as const, send };
+  await f.b.transmit(transmitRequest(change), io);
+  expect(f.b.owedCommitments()).toHaveLength(1);
+
+  await f.b.recordAgreementEnded(agreement, "The buyer left the scheme");
+  await expect(f.b.recordAgreementEnded(agreement, "Again")).rejects.toThrow("not in effect");
+  const check = async (runtime: AgentRuntime) => {
+    // The state stays pending, and no step goes out, but the acceptance is not repeated.
+    expect(f.state(offeree, digest)).toMatchObject({ status: "pending" });
+    expect(runtime.owedCommitments()).toEqual([]);
+    expect(await runtime.transmit(transmitRequest(change), io)).toMatchObject({
+      status: "duplicate",
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    const step = { conversation: f.conversation, operation, input: {} };
+    expect((await runtime.invokeUnderAgreement(step)).outbound).toEqual([]);
+  };
+  await check(f.b);
+  f.b.close();
+  const reopened = await f.open(offeree);
+  await check(reopened);
+
+  // The late answer still says which agreement was made.
+  const late =
+    answer === "receipt"
+      ? settled.wire
+      : await craftSigned(f.cast.get(offeror.name), {
+          ...settled.message,
+          id: "urn:test:refusal",
+          kind: "refuse",
+          body: { ref: change.id, reason: "no-agreement" },
+        } as never);
+  expect(await reopened.receive(late)).toMatchObject({ disposition: "accepted" });
+  expect(f.state(offeree, f.offerDigest)).toMatchObject({
+    status: answer === "receipt" ? "replaced" : "in-effect",
+  });
+  expect(f.state(offeree, digest)).toMatchObject({
+    status: answer === "receipt" ? "ended" : "void",
+  });
+  f.a.close();
+  reopened.close();
+});

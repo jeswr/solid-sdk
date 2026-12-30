@@ -23,6 +23,8 @@ export type AgreementState =
 interface FormedAgreement {
   readonly expiresAt?: string;
   state: AgreementState;
+  /** An end that was recorded while the settlement was pending. */
+  end?: Extract<AgreementState, { status: "ended" }>;
   readonly conversation: string | undefined;
   readonly termsDigest: string | undefined;
   readonly purpose: string | undefined;
@@ -188,6 +190,13 @@ export class RecordedAgreements {
         if (formed) {
           const wasPending = this.#pending.has(formed);
           if (record.type === "agreement-voided") this.#clearPending(formed);
+          // The settlement still decides which agreement was made, so the end is kept beside it.
+          else if (
+            wasPending &&
+            !formed.end &&
+            (!formed.expiresAt || instantBefore(at, formed.expiresAt))
+          )
+            formed.end = { status: "ended", how: String(record.condition), at };
           for (const member of this.#names.get(name) ?? [])
             if (
               member.id === name &&
@@ -256,7 +265,8 @@ export class RecordedAgreements {
   #state(formed: FormedAgreement, at = this.#at): AgreementState {
     const pending = this.#pending.get(formed);
     if (pending) return { status: "pending", acceptDigest: pending.acceptDigest };
-    const { state, expiresAt } = formed;
+    const { state, end, expiresAt } = formed;
+    if (end && state.status === "in-effect") return end;
     if (expiresAt && state.status === "in-effect" && at && !instantBefore(at, expiresAt))
       return { status: "expired", at: expiresAt };
     return state;
@@ -273,10 +283,13 @@ export class RecordedAgreements {
     return match && this.#state(match);
   }
 
-  /** Whether its own terms have ended it, also while its settlement is pending. */
+  /** Whether its own terms or a recorded end have ended it, also while its settlement is pending. */
   pastEnd(name: string, conversation: string): boolean {
     const formed = this.#names.get(name)?.findLast((a) => a.conversation === conversation);
-    return !!formed?.expiresAt && !!this.#at && !instantBefore(this.#at, formed.expiresAt);
+    return (
+      !!formed?.end ||
+      (!!formed?.expiresAt && !!this.#at && !instantBefore(this.#at, formed.expiresAt))
+    );
   }
 
   #keep(formed: FormedAgreement): Keep {
