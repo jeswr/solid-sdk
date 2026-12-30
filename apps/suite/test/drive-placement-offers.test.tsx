@@ -13,6 +13,7 @@ import {
   offerPlacement,
   recoverPlacement,
   savePlacementRetry,
+  updatePlacementTitle,
 } from "@/apps/drive/state/placement-offers";
 import type { PodSession } from "@/lib/session/types";
 import { tellShared } from "@/lib/shared/tell";
@@ -170,6 +171,21 @@ it("keeps typing in the editor and waits for a choice for each folder", async ()
   view.unmount();
   render(<PlacementOffers session={{ ...session }} />);
   expect((await screen.findByRole("dialog")).textContent).toContain(second.name);
+  expect(run).not.toHaveBeenCalled();
+  expect(tell).not.toHaveBeenCalled();
+});
+
+it("keeps a title saved while the folder's people are still being checked", async () => {
+  const pending = Promise.withResolvers<SharingSnapshot>();
+  load.mockReturnValueOnce(pending.promise);
+  const asking = offerPlacement(session, folder, [first]);
+  await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+  updatePlacementTitle(session, first.url, "Budget for the year");
+  updatePlacementTitle({ ...session, webId: viewer }, first.url, "Other account");
+  expect(currentPlacement(session)).toBeUndefined();
+  pending.resolve(snapshot());
+  await asking;
+  expect(currentPlacement(session)?.documents).toEqual([{ ...first, name: "Budget for the year" }]);
   expect(run).not.toHaveBeenCalled();
   expect(tell).not.toHaveBeenCalled();
 });

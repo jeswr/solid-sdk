@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 /**
  * A document can finish saving after its editor has closed. Keep the choice with the
  * signed-in account, so either Drive or Docs can show it. No credentials are kept here.
@@ -29,6 +30,9 @@ export interface Placement {
   missed: string[];
 }
 type Queued = { account: string; offer: Placement; done: () => void };
+// An audience check may take longer than a second save. Keep the title current
+// during the check, without publishing a question for a private folder.
+const checking = new Set<Pick<Queued, "account" | "offer">>();
 const queue: Queued[] = [];
 const listeners = new Set<() => void>();
 let next = 0;
@@ -64,6 +68,27 @@ export function updatePlacement(offer: Placement, changes: Partial<Placement>) {
   if (!entry) return;
   entry.offer = { ...entry.offer, ...changes };
   emit();
+}
+
+/** The save of the full first line can finish after the editor has closed.
+ * Refresh only the label of an unanswered question in this account. */
+export function updatePlacementTitle(session: PodSession, url: string, title: string) {
+  if ((!queue.length && !checking.size) || (session.canFinishSave ?? session.active)?.() === false)
+    return;
+  const owner = account(session);
+  const name = title || "Untitled document";
+  let changed = false;
+  for (const entry of [...checking, ...queue]) {
+    const { offer } = entry;
+    if (entry.account !== owner || offer.busy || offer.retry || offer.documents.length !== 1)
+      continue;
+    const [document] = offer.documents;
+    if (document?.url === url && name !== document.name) {
+      entry.offer = { ...offer, documents: [{ ...document, name }] };
+      if (!checking.has(entry)) changed = true;
+    }
+  }
+  if (changed) emit();
 }
 
 export function closePlacement(offer: Placement) {
@@ -177,25 +202,27 @@ export async function offerPlacement(
   // with that save. Any later sharing needs a choice in the currently open app.
   const saving = session.canFinishSave ? { ...session, active: session.canFinishSave } : session;
   if (!documents.length || saving.active?.() === false) return;
+  const entry: Pick<Queued, "account" | "offer"> = {
+    account: account(session),
+    offer: {
+      id: ++next,
+      folder,
+      // Two source folders can both hold the same document.
+      documents: uniqueDocuments(documents),
+      moved,
+      inviting: new Map(),
+      told: new Set(),
+      missed: [],
+    },
+  };
+  checking.add(entry);
   const audience = await readAudience(saving, folder).catch(() => undefined);
+  checking.delete(entry);
   if (saving.active?.() === false || (audience && !audience.people.length && !audience.others))
     return;
   return new Promise((resolve) => {
-    queue.push({
-      account: account(session),
-      offer: {
-        id: ++next,
-        folder,
-        // Two source folders can both hold the same document.
-        documents: uniqueDocuments(documents),
-        moved,
-        audience,
-        inviting: new Map(),
-        told: new Set(),
-        missed: [],
-      },
-      done: resolve,
-    });
+    entry.offer.audience = audience;
+    queue.push({ ...entry, done: resolve });
     // A background save may run between the two apps. It never needs to hold up navigation.
     if (!listeners.size) resolve();
     emit();

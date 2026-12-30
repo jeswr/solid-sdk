@@ -16,6 +16,7 @@ export async function placeNewDocument(
   folderRef: string,
   url: string,
   title?: string,
+  retryDraft?: (pending: boolean) => Promise<void>,
 ): Promise<"added" | "retry" | "unavailable"> {
   const mayFinish = () => (session.canFinishSave ?? session.active)?.() !== false;
   if (!mayFinish()) return "retry";
@@ -41,25 +42,39 @@ export async function placeNewDocument(
     const made = await placeDocument(client, folder, { url, title });
     // A link and its target have separate access rules. Offering to share the document
     // must never delay or repeat a successful placement.
-    if (!made.already)
+    // With an outstanding draft, this can be the first confirmation of a
+    // successful write whose reply was lost. Its lock and marker make it one offer.
+    if (!made.already || retryDraft)
       void offerPlacement(session, folder, [
         { url, shortcut: made.url, name: title || "Untitled document", app: "docs" },
       ]);
     return "added";
   } catch (error) {
     if (!mayFinish()) return "retry";
-    toast.error("Your document is saved, but couldn't be added to the folder you started it in.", {
+    const pending = valid && !isAnswer(error);
+    let spent = false;
+    toast.error("Your document is saved. We couldn’t add it to the folder.", {
       action: {
         label: "Try again",
         onClick: () => {
+          if (spent) return;
           if (session.active?.() === false && !session.resume?.()) {
             toast.error("Sign in to the same account and add the document from Drive.");
             return;
           }
-          void placeNewDocument(session, folderRef, url, title);
+          // A definite refusal leaves no draft marker to consume. Use this
+          // action once. A further failure offers its own retry.
+          if (!pending) spent = true;
+          // The draft may have been finished in another tab, or its editor closed.
+          if (retryDraft)
+            return retryDraft(pending).catch(() => {
+              if (mayFinish())
+                toast.error("Couldn’t check this draft. Open Drive to check the folder.");
+            });
+          return placeNewDocument(session, folderRef, url, title);
         },
       },
     });
-    return valid && !isAnswer(error) ? "retry" : "unavailable";
+    return pending ? "retry" : "unavailable";
   }
 }

@@ -11,7 +11,6 @@ import {
   htmlChipRefs,
   notifySavedChips,
 } from "@jeswr/suite-sdk/chips";
-import { toast } from "@jeswr/suite-ui";
 import { type SolidPersistence, SolidUpdateStore } from "@jeswr/y-solid";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import {
@@ -41,6 +40,7 @@ import { type LocalEdits, watchLocalEdits } from "@/lib/live/local";
 import { registerOpenCopy, signedOutHere } from "@/lib/session/open-copies";
 import type { PodSession } from "@/lib/session/pod-session";
 import { createSolidDriveClient } from "../../drive/lib/client/client";
+import { updatePlacementTitle } from "../../drive/state/placement-offers";
 import { chipPeople } from "../lib/editor/chip-people";
 import {
   embedFootnotes,
@@ -1671,6 +1671,7 @@ export class DocumentPersistence {
     writtenTitle: string | undefined,
     sequence: number,
   ) {
+    updatePlacementTitle(this.session, stored.url, stored.data.title);
     this.titleState =
       writtenTitle === stored.data.title
         ? acknowledgeTitle(this.currentTitleState(), stored.data.title, sequence)
@@ -1932,7 +1933,7 @@ export class DocumentPersistence {
           this.creation = "created";
           await this.linkMirror(stored.url, this.local.name);
           if (this.draftMirror)
-            await placeDraft(this.session, this.store, this.draftMirror, stored.url);
+            await placeDraft(this.session, this.store, this.draftMirror, stored.url, this.draftId);
           this.onCreated(stored.url);
           if (stored.data.body !== snapshot.body || stored.data.title !== title) {
             writingSnapshot = true;

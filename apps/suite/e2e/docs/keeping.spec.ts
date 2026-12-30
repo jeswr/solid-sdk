@@ -34,6 +34,12 @@ async function refusable(page: Page) {
           if (
             method === "PUT" &&
             url.endsWith(".shortcut.ttl") &&
+            sessionStorage.getItem("refuse-filing")
+          )
+            return new Response(null, { status: 503 });
+          if (
+            method === "PUT" &&
+            url.endsWith(".shortcut.ttl") &&
             sessionStorage.getItem("hold-filing")
           ) {
             sessionStorage.removeItem("hold-filing");
@@ -428,7 +434,11 @@ test("keeps every word in the document while folder sharing becomes available", 
   await expect(body).toBeFocused();
   await expect(body).toHaveText(before + during + after);
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Document title" })).toHaveValue(
+    before + during + after,
+  );
   await saved(page);
+  await expect(page).toHaveURL(/\/docs\/d\//);
   const documentUrl = page.url();
   await page.getByRole("link", { name: "Back to documents" }).click();
   await expect(page).toHaveURL(/\/docs$/);
@@ -455,6 +465,69 @@ test("keeps every word in the document while folder sharing becomes available", 
   await expect(offer).toBeHidden();
   await page.goto(documentUrl);
   await expect(body).toHaveText(before + during + after);
+});
+
+test("Try again files the document once and leaves a removed shortcut out of the folder", async ({
+  page,
+}, info) => {
+  await refusable(page);
+  const { row, open } = await newInFolder(page);
+  await page.evaluate(() => sessionStorage.setItem("refuse-filing", "1"));
+  const draft = new URL(page.url()).searchParams.get("draft");
+  if (!draft) throw new Error("Missing draft");
+  const title = "Directions to the gardens";
+  await page.keyboard.insertText(title);
+  const retry = page
+    .locator("[data-sonner-toast]")
+    .filter({ hasText: "We couldn’t add it to the folder" })
+    .getByRole("button", { name: "Try again" });
+  await expect(retry).toBeVisible();
+  await page.screenshot({ path: info.outputPath("retry-folder.png") });
+  await page.evaluate(() => sessionStorage.removeItem("refuse-filing"));
+  await retry.click();
+  await expect(bodyOf(page)).toHaveText(title);
+  await page.getByRole("button", { name: "Review sharing" }).click();
+  await page.getByRole("button", { name: "Keep existing access" }).click();
+  await saved(page);
+  await expect(page).toHaveURL(/\/docs\/d\//);
+  // Check this before opening Drive. Opening the folder can itself finish an interrupted request.
+  await expect
+    .poll(() =>
+      page.evaluate(async (draftId) => {
+        const { name } =
+          (await indexedDB.databases()).find(
+            ({ name }) => name?.startsWith("suite.docs.draft:") && name.includes(draftId),
+          ) ?? {};
+        if (!name) return;
+        return new Promise<unknown>((resolve, reject) => {
+          const open = indexedDB.open(name);
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const db = open.result;
+            const marker = db.transaction("custom").objectStore("custom").get("startFolder");
+            marker.onsuccess = () => resolve(marker.result);
+            marker.onerror = () => reject(marker.error);
+            db.close();
+          };
+        });
+      }, draft),
+    )
+    .toBe("");
+  const documentUrl = page.url();
+  await open();
+  await expect(row(title)).toHaveCount(1);
+  await row(title).press("Shift+F10");
+  await page.getByRole("menuitem", { name: "Remove from folder", exact: true }).click();
+  await expect(
+    page.locator("[data-sonner-toast]").filter({ hasText: `Removed ${title} from Lisbon` }),
+  ).toBeVisible();
+  await expect(row(title)).toHaveCount(0);
+  await page.goto(documentUrl);
+  await expect(bodyOf(page)).toHaveText(title);
+  await page.getByRole("link", { name: "Back to documents" }).click();
+  await expect(page.getByRole("link", { name: title, exact: true })).toBeVisible();
+  await open();
+  await expect(row(title)).toHaveCount(0);
 });
 
 test("explains access when the document is added to a shared folder", async ({ page }, info) => {

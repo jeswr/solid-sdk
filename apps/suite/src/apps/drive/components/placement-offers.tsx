@@ -9,7 +9,7 @@ import {
   currentPlacement,
   recoverPlacement,
   subscribePlacement,
-  updatePlacement,
+  updatePlacementTitle,
 } from "../state/placement-offers";
 
 export interface PlacementNotice {
@@ -37,18 +37,11 @@ export function PlacementOffers({
   // A first line can still be growing when the shortcut is made. Keep the
   // saved title with the question if it will be answered later in Drive.
   const { documentUrl, documentTitle } = notice ?? {};
+  const offerId = offer?.id;
   useEffect(() => {
-    if (!offer || offer.busy || offer.retry || documentTitle === undefined) return;
-    const [document] = offer.documents;
-    const name = documentTitle || "Untitled document";
-    if (
-      offer.documents.length === 1 &&
-      document &&
-      document.url === documentUrl &&
-      name !== document.name
-    )
-      updatePlacement(offer, { documents: [{ ...document, name }] });
-  }, [offer, documentUrl, documentTitle]);
+    if (offerId !== undefined && documentUrl && documentTitle !== undefined)
+      updatePlacementTitle(session, documentUrl, documentTitle);
+  }, [session, offerId, documentUrl, documentTitle]);
 
   // Losing the connection while loading this optional question must not unmount
   // the editor. Load before showing the trigger so opening never happens late.

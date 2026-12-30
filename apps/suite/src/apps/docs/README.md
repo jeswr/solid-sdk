@@ -97,6 +97,12 @@ with its original pod even when the same WebID uses more than one. Older
 drafts retain their device keys and any address already reserved. A folder entry
 points to the document and changes no permissions.
 
+If the document saves but the folder is unavailable, **Try again** checks the
+same draft and document before adding it. A shortcut already there counts as
+success, even if the first reply went missing. Docs then clears the folder
+choice, so removing the shortcut later keeps it out of the folder. If the
+folder refused the request, only an explicit retry will try it again.
+
 When you start a document in a shared folder, keep typing as it saves.
 Choose **Review sharing** above the page or in the document list to see who
 can open the folder. You can keep existing access or choose who to share

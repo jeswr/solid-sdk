@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 import { isDirectChild } from "@jeswr/solid-docs/layout";
 import type { IndexeddbPersistence } from "y-indexeddb";
 import { withBrowserLock as withDraftLock } from "@/lib/browser-lock";
@@ -158,15 +159,25 @@ async function unconfirmed(mirror: IndexeddbPersistence) {
 }
 const hasWords = (name: string) => withDraftMirror(name, unconfirmed);
 
+// A definite refusal ends automatic retries. Only the original button may
+// try that folder again, and only while the draft still has the expected value.
+interface FolderRetry {
+  folder: string;
+  expected: string;
+  instanceId: string;
+}
+
 function finishPlacement(
   session: PodSession,
   store: DocsStore,
   { name, id }: { name: string; id: string },
   url: string,
+  retry?: FolderRetry,
 ) {
   return withDraftLock(draftLock(session.webId, id), async () => {
-    if (session.active?.() !== false)
-      await withDraftMirror(name, (mirror) => placeDraft(session, store, mirror, url));
+    // An explicit retry can resume the closing app's save for the same account.
+    if (retry ? mayFinish(session) : session.active?.() !== false)
+      await withDraftMirror(name, (mirror) => placeDraft(session, store, mirror, url, id, retry));
   });
 }
 
@@ -257,25 +268,28 @@ export async function listLocalDrafts(
   return drafts;
 }
 
+/** A first save may finish just after its page is left; one of a closed account may not. */
+export const mayFinish = (session: PodSession) =>
+  (session.canFinishSave ?? session.active)?.() !== false;
+
 /**
  * Run under the draft lock, independently of the page which started the save.
  * A lost reply is safe to repeat. Drive checks for a shortcut to this document
  * before making one. Never re-add one on later opens after the job is done.
  */
-/** A first save may finish just after its page is left; one of a closed account may not. */
-export const mayFinish = (session: PodSession) =>
-  (session.canFinishSave ?? session.active)?.() !== false;
-
 export async function placeDraft(
   session: PodSession,
   store: DocsStore,
   mirror: IndexeddbPersistence,
   url: string,
+  id: string,
+  retry?: FolderRetry,
 ) {
   try {
-    const folder: unknown = await mirror.get("startFolder");
+    const saved: unknown = await mirror.get("startFolder");
+    if (typeof saved !== "string" || (retry && saved !== retry.expected)) return;
+    const folder = retry?.folder ?? saved;
     if (
-      typeof folder !== "string" ||
       !folder ||
       (await mirror.get("startStorage")) !== session.storageUrl ||
       !mayFinish(session) ||
@@ -285,14 +299,35 @@ export async function placeDraft(
     const raw: unknown = await mirror.get("creating");
     if (typeof raw !== "string") return;
     const original = JSON.parse(raw) as StoredDocument;
-    if (original?.url !== url || !original.data?.instanceId) return;
+    const instanceId = original?.data?.instanceId;
+    if (original?.url !== url || !instanceId || (retry && retry.instanceId !== instanceId)) return;
     const latest = await store.read(url);
     if (!latest || !sameIncarnation(original, latest) || !mayFinish(session)) return;
     const { placeNewDocument } = await import("../../drive/state/place-new");
     if (!mayFinish(session)) return;
-    const result = await placeNewDocument(session, folder, url, latest.data.title);
-    if (result !== "retry") await mirror.set("startFolder", "");
-  } catch {
+    const draft = { name: mirror.name, id };
+    const result = await placeNewDocument(session, folder, url, latest.data.title, (pending) =>
+      finishPlacement(session, store, draft, url, {
+        folder,
+        expected: pending ? saved : "",
+        instanceId,
+      }),
+    );
+    if (saved && result !== "retry")
+      await updateMirrorMetadata(
+        mirror,
+        (fields) =>
+          fields.startStorage === session.storageUrl &&
+          fields.startFolder === folder &&
+          fields.creating === raw
+            ? { startFolder: "" }
+            : undefined,
+        () => mayFinish(session),
+        undefined,
+        { openingDraft: true },
+      );
+  } catch (error) {
     // When the document itself cannot be checked, keep the request with the draft.
+    if (retry) throw error;
   }
 }

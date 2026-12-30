@@ -1,21 +1,29 @@
 // @vitest-environment jsdom
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex
 import { Blob as NodeBlob } from "node:buffer";
 // AUTHORED-BY Codex GPT-6
 import { createRequire } from "node:module";
-import { TooltipProvider } from "@jeswr/suite-ui";
+import { TooltipProvider, toast } from "@jeswr/suite-ui";
 import { act, createElement, type ReactNode, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IndexeddbPersistence } from "y-indexeddb";
 import { Doc, XmlElement, XmlText } from "yjs";
 import { DocumentList } from "../src/apps/docs/components/document-list";
-import { listLocalDrafts, resumeFolderDocuments } from "../src/apps/docs/editor/drafts";
+import {
+  draftLock,
+  draftMirrorName,
+  listLocalDrafts,
+  resumeFolderDocuments,
+  withDraftLock,
+} from "../src/apps/docs/editor/drafts";
 import { DocumentPersistence } from "../src/apps/docs/editor/persistence";
 import { useDocument } from "../src/apps/docs/hooks/use-document";
 import { createSolidDriveClient } from "../src/apps/drive/lib/client/client";
 import { readShortcut } from "../src/apps/drive/lib/documents/shortcuts";
 import { isShortcut } from "../src/apps/drive/lib/files/paths";
+import { closePlacement, currentPlacement } from "../src/apps/drive/state/placement-offers";
 import { startInFolder, takeStartFolder } from "../src/apps/drive/state/start-document";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_NAME, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
@@ -453,6 +461,186 @@ it("leaves an untouched blank sheet alone on returning to its folder", async () 
   await runtime.destroy();
   expect(await resumeFolderDocuments(account, folder)).toBe(false);
   expect(await shortcuts()).toHaveLength(0);
+});
+
+it("keeps the title saved after leaving the editor with the folder choice", async () => {
+  const { account, runtime, leave } = await inFolder();
+  const sharing = await import("../src/apps/drive/lib/sharing/adapter");
+  vi.spyOn(sharing, "loadSharing").mockRejectedValue(new Error("Offline"));
+  try {
+    await act(async () => {
+      runtime.stageTitle("Travel");
+      await runtime.flush();
+    });
+    await vi.waitFor(() => expect(currentPlacement(account)?.documents[0]?.name).toBe("Travel"));
+    await act(async () => runtime.stageTitle("Travel notes"));
+    await leave();
+    await runtime.destroy();
+    expect(runtime.stored?.data.title).toBe("Travel notes");
+    expect(currentPlacement(account)?.documents[0]?.name).toBe("Travel notes");
+  } finally {
+    const offer = currentPlacement(account);
+    if (offer) closePlacement(offer);
+  }
+});
+
+async function waitingForFolder(outcome: "refused" | "lost" | "denied" = "refused") {
+  const opened = await inFolder();
+  const { account, folder, runtime, leave } = opened;
+  const real = account.fetch;
+  const unavailable = vi.spyOn(account, "fetch").mockImplementation(async (input, init) => {
+    if (init?.method === "PUT" && String(input).startsWith(folder)) {
+      if (outcome === "lost") {
+        await real(input, init);
+        throw new TypeError("Connection closed");
+      }
+      return new Response(null, { status: outcome === "denied" ? 403 : 503 });
+    }
+    return real(input, init);
+  });
+  const error = vi.spyOn(toast, "error").mockImplementation(() => "toast");
+  await act(async () => {
+    runtime.stageTitle("Travel notes");
+    await runtime.flush();
+  });
+  const action = error.mock.lastCall?.[1]?.action;
+  if (!action || typeof action !== "object" || !("onClick" in action))
+    throw Error("Expected retry");
+  expect(action.label).toBe("Try again");
+  await leave();
+  await runtime.destroy();
+  unavailable.mockRestore();
+  const pending = async () => (await settleCopies([account], { remove: false })).documents;
+  expect(await pending()).toBe(outcome === "denied" ? 0 : 1);
+  return { ...opened, error, pending, retry: () => action.onClick({} as never) };
+}
+
+it("rechecks the draft on an explicit retry after permission returns", async () => {
+  const { account, folder, runtime, shortcuts, pending, retry } = await waitingForFolder("denied");
+  expect(await resumeFolderDocuments(account, folder)).toBe(false);
+  expect(await shortcuts()).toEqual([]);
+  const read = vi.spyOn(runtime.store, "read");
+  const held = vi.spyOn(navigator.locks, "request");
+  await retry();
+  expect(held.mock.calls[0]?.[0]).toBe(draftLock(account.webId, runtime.draftId));
+  expect(read).toHaveBeenCalledWith(runtime.stored?.url);
+  expect(await shortcuts()).toEqual([runtime.stored?.url]);
+  expect(await pending()).toBe(0);
+  // Unlike a temporary failure there is no automatic request to consume here.
+  // Even two activations of the original action should file it just once.
+  await retry();
+  expect(read).toHaveBeenCalledOnce();
+});
+
+it("offers sharing once when a retry confirms a shortcut after a lost reply", async () => {
+  const { account, runtime, shortcuts, retry, pending } = await waitingForFolder("lost");
+  const sharing = await import("../src/apps/drive/lib/sharing/adapter");
+  const check = vi.spyOn(sharing, "loadSharing").mockRejectedValue(new Error("Offline"));
+  try {
+    await Promise.all([retry(), retry()]);
+    expect(await shortcuts()).toEqual([runtime.stored?.url]);
+    expect(await pending()).toBe(0);
+    await vi.waitFor(() =>
+      expect(currentPlacement(account)?.documents[0]?.url).toBe(runtime.stored?.url),
+    );
+    expect(check).toHaveBeenCalledOnce();
+  } finally {
+    const offer = currentPlacement(account);
+    if (offer) closePlacement(offer);
+  }
+});
+
+it.each([
+  "refused",
+  "lost",
+] as const)("finishes the folder choice on Try again and respects a later removal (%s reply)", async (outcome) => {
+  const { account, folder, runtime, shortcuts, pending, retry } = await waitingForFolder(outcome);
+  expect(await shortcuts()).toEqual(outcome === "lost" ? [runtime.stored?.url] : []);
+  const sent = vi.spyOn(account, "fetch");
+  await Promise.all([retry(), retry()]);
+  await vi.waitFor(async () => expect(await shortcuts()).toEqual([runtime.stored?.url]));
+  expect(await pending()).toBe(0);
+  expect(
+    sent.mock.calls.filter(
+      ([url, init]) => init?.method === "PUT" && String(url).startsWith(folder),
+    ),
+  ).toHaveLength(outcome === "lost" ? 0 : 1);
+  const client = createSolidDriveClient(account);
+  const link = (await client.list(folder)).find(({ url }) => isShortcut(url));
+  if (!link) throw Error("Expected a shortcut");
+  await account.fetch(link.url, { method: "DELETE" });
+  await retry();
+  expect(await resumeFolderDocuments(account, folder)).toBe(false);
+  expect(await shortcuts()).toEqual([]);
+});
+
+it("checks the account again after waiting for the draft lock on Try again", async () => {
+  const { account, runtime, shortcuts, pending, retry, error } = await waitingForFolder();
+  let active = true;
+  let resumed = false;
+  Object.assign(account, {
+    active: () => active,
+    canFinishSave: () => active || resumed,
+    resume: () => resumed,
+  });
+  const sent = vi.spyOn(account, "fetch");
+  const lock = draftLock(account.webId, runtime.draftId);
+  const held = vi.spyOn(navigator.locks, "request");
+  let attempt: unknown;
+  await withDraftLock(lock, async () => {
+    held.mockClear();
+    attempt = retry();
+    expect(held.mock.calls[0]?.[0]).toBe(lock);
+    active = false;
+  });
+  await attempt;
+  await retry();
+  expect(error.mock.lastCall?.[0]).toContain("Sign in to the same account");
+  expect(sent).not.toHaveBeenCalled();
+  expect(await pending()).toBe(1);
+  resumed = true;
+  await retry();
+  expect(await pending()).toBe(0);
+  expect(await shortcuts()).toEqual([runtime.stored?.url]);
+});
+
+it("keeps the retry with its original document when a draft address is reused", async () => {
+  const { account, runtime, shortcuts, pending, retry } = await waitingForFolder();
+  const stored = runtime.stored;
+  if (!stored) throw new Error("Missing saved document");
+  const replacement = {
+    ...stored,
+    data: { ...stored.data, instanceId: crypto.randomUUID() },
+  };
+  const name = await draftMirrorName(account.webId, runtime.draftId, account.storageUrl, false);
+  const doc = new Doc();
+  const mirror = new IndexeddbPersistence(name, doc);
+  try {
+    await mirror.whenSynced;
+    await mirror.set("creating", JSON.stringify(replacement));
+  } finally {
+    await mirror.destroy();
+    doc.destroy();
+  }
+  const read = vi.spyOn(runtime.store, "read").mockResolvedValueOnce(replacement);
+  await retry();
+  expect(read).not.toHaveBeenCalled();
+  expect(await pending()).toBe(1);
+  expect(await shortcuts()).toEqual([]);
+});
+
+it("confirms the document identity before retrying a folder entry", async () => {
+  const { runtime, shortcuts, pending, retry } = await waitingForFolder();
+  const stored = runtime.stored;
+  if (!stored) throw new Error("Missing saved document");
+  const read = vi.spyOn(runtime.store, "read").mockResolvedValueOnce({
+    ...stored,
+    data: { ...stored.data, instanceId: crypto.randomUUID() },
+  });
+  await retry();
+  expect(read).toHaveBeenCalledWith(stored.url);
+  expect(await pending()).toBe(1);
+  expect(await shortcuts()).toEqual([]);
 });
 
 it("retries a saved document's outstanding folder entry on returning to Drive", async () => {
