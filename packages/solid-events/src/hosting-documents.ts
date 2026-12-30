@@ -106,7 +106,10 @@ function fields(entity: Entity) {
 
 export function hostingDocument(url: string, factory: DataFactory, header: HostingActionData) {
   const graph = actionGraph(url, header);
+  const names = new Set(["it"]);
   function add<E extends Entity>(fragment: string, entity: E, data: RecordOf<E>) {
+    ensure(!names.has(fragment));
+    names.add(fragment);
     const subject = `${url}#${fragment}`;
     const row = new entity.Wrapper(subject, graph, factory).mark();
     for (const { name, collection } of fields(entity)) {
