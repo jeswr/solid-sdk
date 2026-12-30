@@ -19,8 +19,9 @@
  *    entries belong together only when both are the same. An entry that names no whole subject is
  *    linked to nothing, and two digests of one message in two forms are reported. A message and the
  *    action it carries out count as one subject where the entry for the action taken names both, as
- *    CORE-R-2 asks. Without that entry, a decision about a message that rests on questions about an
- *    action is reported.
+ *    CORE-R-2 asks, and no such entry gives the message another action or the action another
+ *    message. Otherwise a go for one message would cover another. Without that entry, a decision
+ *    about a message that rests on questions about an action is reported.
  * 2. An evaluation is the questions about one subject up to its outcome. Where entries say their
  *    gate run, it is the questions about one subject in one run, and evaluations can overlap. In a
  *    record without runs it is all the questions about the subject, so two that overlap count as
@@ -480,16 +481,20 @@ function readEntry(entry: LedgerEntry, activities: Activities): CoreRecordEntry 
 /** What identifies a subject: its identifier and its digest, never one alone. */
 const subjectKey = (subject: CoreRecordEntry["subject"]) =>
   subject?.id && subject.digest ? JSON.stringify([subject.id, subject.digest]) : undefined;
-/** The action of each message that an entry for the action taken names beside it. */
+/** The action of each message that an entry for the action taken names beside it, one to one. */
 function carriedActions(record: readonly CoreRecordEntry[]): ReadonlyMap<string, string> {
   const actions = new Map<string, string>();
+  const messages = new Map<string, string>();
   const unclear = new Set<string>();
   for (const { kind, subject, carriesOut } of record) {
     const message = subjectKey(subject);
     const action = subjectKey(carriesOut);
     if (kind !== "action" || !message || !action) continue;
+    const other = messages.get(action) ?? message;
+    if (other !== message) unclear.add(message).add(other);
     if ((actions.get(message) ?? action) !== action) unclear.add(message);
     actions.set(message, action);
+    messages.set(action, message);
   }
   for (const message of unclear) actions.delete(message);
   return actions;

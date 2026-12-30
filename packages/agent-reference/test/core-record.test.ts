@@ -145,6 +145,51 @@ describe("a message and the action it carries out", () => {
     expect(elsewhere(drafts)).toBe(true);
   });
 
+  const N = { subject: { id: "N", digest: "sha-256:n" } };
+  const otherForm = { subject: { id: "M", digest: "sha-256:other-form" } };
+  const taken = (message: Partial<CoreRecordEntry>) => [
+    entry("action", { id: "act", ...message, carriesOut }),
+    entry("result", { names: ["act"], ...message }),
+  ];
+  const allowed = (message: Partial<CoreRecordEntry>) => [
+    question("q", message),
+    decided("go", ["q"], message),
+  ];
+
+  it.each<[string, Draft[], string[]]>([
+    [
+      "a go for one message and the sending of another",
+      [...allowed(M), ...taken(N), ...allowed(N), ...taken(M)],
+      ["decision-missing", "action-missing"],
+    ],
+    [
+      "a go for one form of a message and the sending of another",
+      [...allowed(M), ...taken(otherForm), ...allowed(otherForm), ...taken(M)],
+      ["decision-missing"],
+    ],
+    [
+      "a hold of one message and a yes about another",
+      [
+        ...held({
+          ...Object.fromEntries((["q1", "hold"] as const).map((step) => [step, M])),
+          ...Object.fromEntries(
+            (["request", "reply", "q2", "go", "result"] as const).map((step) => [step, N]),
+          ),
+          action: { ...N, carriesOut },
+        }),
+        ...taken(M),
+      ],
+      ["hold-open"],
+    ],
+  ])("cover nothing for each other: %s", (_, drafts, expected) => {
+    const found = check(drafts).findings.map(({ problem }) => problem);
+    for (const problem of expected) expect(found).toContain(problem);
+  });
+
+  it("stay one subject when the same message is sent again", () => {
+    expect(problems([...sent({ carriesOut }), ...allowed(M), ...taken(M)])).toEqual([]);
+  });
+
   it("do not go ahead after a no about the action", () => {
     expect(problems(held({ ...refused, reply: { result: "deny" }, go: denial(M) }))).not.toEqual(
       [],

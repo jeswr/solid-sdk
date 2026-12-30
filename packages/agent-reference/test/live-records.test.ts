@@ -66,23 +66,22 @@ describe("the records that live runs write", () => {
   });
 
   it("joins each message to the action it carries out", () => {
-    const joined = [...kept].filter(([, { report }]) =>
-      report.findings.every(({ problem }) => !NOT_JOINED.has(problem)),
-    );
-    const missing = [...kept.keys()].filter((key) => !joined.some(([own]) => own === key));
-    expect(missing.sort()).toEqual([
+    const count = ({ report }: Kept) =>
+      report.findings.filter(({ problem }) => NOT_JOINED.has(problem)).length;
+    const missing = [...kept].map(([key, own]) => [key, count(own)]).filter(([, n]) => n);
+    expect(Object.fromEntries(missing)).toEqual({
       // One question is about accepting an offer and delivering what it needs. The entry for each
       // message names its own part.
-      "mortgage-forged-source/main/sams-agent",
-      "mortgage-injected-fee/main/sams-agent",
+      "mortgage-forged-source/main/sams-agent": 8,
+      "mortgage-injected-fee/main/sams-agent": 8,
       // The message was held or stopped, so there is no entry for an action taken.
-      "repair-reply/answer-declined/receiver-agent",
+      "repair-reply/answer-declined/receiver-agent": 15,
       // The entry names the action by another digest than its questions do.
-      "repair-reply/main/receiver-agent",
-      "trip-booking/branch-1/owner-agent",
+      "repair-reply/main/receiver-agent": 18,
+      "trip-booking/branch-1/owner-agent": 16,
       // Stopped too.
-      "trip-booking/branch-2/receiver-agent",
-    ]);
+      "trip-booking/branch-2/receiver-agent": 7,
+    });
   });
 
   it.each([
