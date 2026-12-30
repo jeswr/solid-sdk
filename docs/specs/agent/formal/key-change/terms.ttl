@@ -10,7 +10,7 @@
 ans:BindingRule a owl:Class ; vs:term_status "unstable" ; rdfs:label "Binding rule" ;
     rdfs:comment "How a mandate is tied to its agent, so that a copy is useless to another agent (AU-3)." .
 ans:proposed a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Proposed" ;
-    rdfs:comment "True for wording that waits for the maintainer's decision. No published text requires it." ;
+    rdfs:comment "True for the rule of version 0.2 of the profiles, which the registry does not describe yet. False for the rule of version 0.1." ;
     rdfs:range xsd:boolean .
 
 ans:KeyEntry a owl:Class ; vs:term_status "unstable" ; rdfs:label "Key entry" ;

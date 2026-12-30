@@ -26,6 +26,10 @@ Revised 29 December 2026: `mandate-signed` 0.2 says what a date with no time zon
 Revised 30 December 2026: `mandate-signed` 0.2 says that a receipt is not judged by a status
 answer.
 
+Revised 30 December 2026: AU-3 ties a mandate that a principal signs to the agent's identifier, and
+not to its key. Under version 0.2 of `mandate-signed` and of `mandate-credential`, a mandate
+outlives an ordinary change of the agent's key. Version 0.1 of each is not affected (CORE-L-15).
+
 **Question: may this agent do this for this person?**
 
 ## What this layer decides
@@ -49,8 +53,12 @@ trust framework layer covers the third, and a domain profile states the fourth.
   agent is the assignee.
 - **AU-2. Who can grant.** Whose signature makes a mandate effective, and how the receiver
   ties that signature to the principal.
-- **AU-3. Binding to the agent.** How the mandate is tied to the agent's key, so that a
-  copied mandate is useless to another agent.
+- **AU-3. Binding to the agent.** How the mandate is tied to the agent, so that a copied
+  mandate is useless to another agent. A mandate that a principal signs MUST name the agent by its
+  identifier, and not by a key. The identity profile in force says which keys that identifier
+  has, and when (ID-2, ID-4). A grant that a server issues again for each new key MAY be bound to
+  the key instead. A profile MUST say what stops a stolen key of the agent from being used with a
+  mandate, and how soon.
 - **AU-4. Approval and its strength.** How the mandate records the way the principal
   approved it, and the levels of approval the profile can express.
 - **AU-5. Asking for more.** How a receiver states the level it requires for an action, and
@@ -97,16 +105,17 @@ step-up authorization.
 ### `mandate-signed`
 
 *Versions.* The form of a status answer, and the rule for a mandate that names no place to
-check status, added on 15 December 2026, the status key, added on 28 December 2026, and the
-rule that every date and time states its time zone, added on 29 December 2026, are version 0.2
+check status, added on 15 December 2026, the status key, added on 28 December 2026, the
+rule that every date and time states its time zone, added on 29 December 2026, and the
+binding to the agent's identifier, added on 30 December 2026, are version 0.2
 of `mandate-signed`. Version 0.1 is the text its registry entry pins (`ans:definedAt`), and it
 is unchanged (CORE-L-15): a configuration that selects version 0.1 is not bound by them.
-Version 0.2 has no description in the registry on 29 December 2026, so it cannot yet be
+Version 0.2 has no description in the registry on 30 December 2026, so it cannot yet be
 selected.
 
 The mandate is an ODRL policy, signed as a JWS with a key the principal controls. It names the
-agent by its key thumbprint (AU-3), lists permissions and prohibitions, and marks the actions
-that need approval first. It has a start and an end. Each of them, and every date and time in a
+agent by its identifier (AU-3), lists permissions and prohibitions, and marks the actions
+that need approval first. (Version 0.1 names the agent by its key thumbprint (AU-3).) It has a start and an end. Each of them, and every date and time in a
 limit, states its time zone. One that does not cannot be read. Where it is the start or the
 end, the whole mandate permits nothing. Where it is in a permission, that permission permits
 nothing. Where it is in a prohibition or a duty, every action that the rule could cover is not
@@ -117,6 +126,70 @@ A permission is read as written. A permission to use something does not let the 
 disclose it, pay for it, accept an offer about it or pass authority on: each of those has
 to be permitted by name (CORE-OUT-2a). A person who writes "may use my payslip for this
 application" has not said "may send my payslip to anyone".
+
+**The agent and its keys.** The mandate says who the agent is. The identity profile in force says
+which keys the agent has. These rules hold.
+
+- *One agent, by its identifier.* The expanded signed policy MUST have exactly one `odrl:assignee`, an
+  IRI, stated for the whole policy: the agent's identifier. No rule in it may add or replace an
+  assignee. The policy MUST NOT state or limit the key the agent signs messages with. A checker
+  refuses any other policy with `representation-invalid`. The status key and the key named in the
+  policy's own proof have other roles, and do not count.
+- *Which messages it covers.* The integrity check comes first. It says whether the key that signed
+  the message was the sender's, judged at the time ID-5 gives. Then the checker looks at the binding,
+  the dates and the status, in this order. The binding holds only when the assignee and that sender
+  are the same string. Otherwise the mandate check fails with `representation-invalid`. A mandate is
+  in force from its start until just before its end. The mandate MUST be in force when
+  the decision relies on it. On a retry under CORE-C-7, this check is required even if the mandate was
+  in force when the run started.
+- *A change of key.* An ordinary change of the agent's key ends neither the mandate nor a
+  conversation or an agreement. Every other check still applies to each message. A message signed
+  with the old key, and first received at or after the end of that key, fails its integrity check,
+  also when the receiver learns of the end only before it decides. The agent can send the request
+  again as a new message, with a new identifier, signed with the new key. An approval that is bound to
+  one message or one key covers only that one.
+- *Held messages.* An ordinary change of key while a message is held does not undo the check of its
+  key. When the message is taken up again, every check runs again, for blocks, dates and status as
+  they are then (CORE-C-7).
+- *Whoever can sign.* Anyone who can use a key that the identity profile gives for the agent can use
+  the mandate, and so can anyone who can change those keys. A receiver cannot tell two holders of
+  one key apart. An agent's signing keys MUST NOT be shared with anyone who is not to have the
+  mandate.
+- *One identifier, one agent.* An identifier MUST NOT pass to another agent. A successor gets an
+  identifier of its own. This rule cannot stop somebody who takes over an address against the will of
+  its owner. That person can use the mandates in force that name it, if the identity profile
+  accepts a signing key that they control.
+- *Which identity profile.* A configuration that selects this version MUST select an identity
+  profile version that says who may change an agent's keys, and the longest time for which an ended
+  key can still be used, on every route it accepts (ID-4).
+
+**A stolen key.** When an operator learns that somebody else may be able to use a key of the agent, or
+to change its keys:
+
+- The operator MUST stop using the affected signing setup, including when the suspected compromise is
+  in the way its keys are changed. It MUST tell, without delay,
+  whoever may change the agent's keys, so that the keys are ended or blocked, and every principal and
+  issuer it knows of whose mandate names the agent.
+- A principal that learns of it SHOULD withdraw each of those mandates at once, also one that has not
+  started yet.
+- A principal or issuer that learns of it MUST issue or release a new mandate only for a new
+  identifier, whose signing keys, and the ways to change them, were not exposed. It MUST NOT name the
+  old identifier in a new mandate again. A false alarm does not undo this, or a withdrawal.
+
+*What stops the thief.* The stolen key is not a key of the new identifier, so it gives no use of the
+new mandate, whatever a receiver still believes about the old one. For the old mandate, three things
+count. A verified withdrawal ends the mandate's authority, except that CORE-E-11 still allows the agent
+to end access it granted under that mandate. A block of the key stops every use of
+that key, also for a message that was received earlier and is not decided. The end of the key, once
+learned, excludes it for messages first received at or after that end. If the thief can
+establish another accepted key for the old identifier, a receiver can still accept it under an otherwise
+valid mandate whose withdrawal it has yet to verify.
+
+*What it costs.* The principal signs again. The others have to get to know the agent under its new
+identifier, which cannot continue conversations of the old one. Those conversations and their
+agreements end under their own rules, and the change itself neither transfers nor ends an agreement.
+Principals, issuers and receivers that never learn of the theft may go on issuing or accepting mandates
+for the old identifier.
 
 **Approval levels.** The mandate carries an approval statement saying how the principal
 approved it. Three levels are defined:
@@ -179,8 +252,9 @@ gives `indeterminate` (`lookup-failed`).
   operation, and any agreement it is sent under. Otherwise the earlier mandate still decides, so
   a mandate for something else never stands in for one that was withdrawn. An operation that asks
   for a mandate with each message still does: when the one shown does not cover it, the message
-  fails, whatever the earlier mandate says. Either way, the
-  mandate MUST name the key that signed the message (AU-3).
+  fails, whatever the earlier mandate says. Either way, where CORE-IN-7 asks for a mandate, it
+  MUST name the established sender of the message (AU-3). A notice that only ends the exchange needs
+  none (CORE-IN-9).
 - *Receipts.* A receipt, or another message with no lasting effect, is not judged by a status
   answer: its receiver need not ask for one, and an answer that has expired since does not
   matter. Only a verified withdrawal that the receiver has kept makes it fail, and that
@@ -202,9 +276,18 @@ service that is always online. These rules hold.
   a mandate that names it. It cannot sign, widen or extend a mandate, approve an action, or
   bring back a mandate that was withdrawn.
 - A withdrawal signed with either key counts, whatever the other key signs afterwards.
-- The status key MUST NOT be the agent's key, because an agent that answered for itself could
-  hide its own withdrawal. A checker refuses such a mandate with `representation-invalid`. For
-  the same reason the holder of the status key SHOULD be independent of the agent's operator.
+- Every key that can answer for status, the mandate's own signing key included, MUST be kept apart
+  from the agent's signing keys, because an agent that answered for itself could hide its own
+  withdrawal. The agent's software and anyone authorized only to operate it MUST NOT be able to use or
+  invoke a status-answer key. Anyone else who can sign as the agent is subject to the same prohibition
+  unless they qualify for the direct-custody exception below. The same custody rule applies to keys
+  authorized to sign a mandate credential's status list. It holds now and later. The principal may directly hold both, as distinct keys. For an
+  organization this holds only for somebody with explicit authority to use the principal's powers over
+  mandates and to sign as the agent. For the same reason any other holder of the status key SHOULD be
+  independent of the agent's operator.
+- At each mandate check, a checker MUST compare these keys with every key that it knows of for the
+  agent, ended and blocked ones included. It refuses the mandate with `representation-invalid` when
+  one is the same. This finds only a key that the checker knows of. It does not show who holds a key.
 
 Whoever holds the status key can say that a mandate is in force after the principal asked for it
 to be withdrawn, until the mandate's end date. The principal can still sign a withdrawal with
@@ -220,10 +303,11 @@ relationship, or the credential profile with selective disclosure.
 
 ### `mandate-credential`
 
-*Versions.* The form of a status answer added on 15 December 2026 is version 0.2 of
+*Versions.* The form of a status answer added on 15 December 2026, and what this
+section says from "The policy names the agent" on, added on 30 December 2026, are version 0.2 of
 `mandate-credential`. Version 0.1 is the text its registry entry pins (`ans:definedAt`), and
-it is unchanged (CORE-L-15): a configuration that selects version 0.1 is not bound by it.
-Version 0.2 has no description in the registry on 17 December 2026, so it cannot yet be
+it is unchanged (CORE-L-15): a configuration that selects version 0.1 is not bound by them.
+Version 0.2 has no description in the registry on 30 December 2026, so it cannot yet be
 selected.
 
 The same ODRL policy is the subject of a verifiable credential issued by the principal, or
@@ -237,6 +321,23 @@ it expires when the list says so. AU-7a applies to it. A set bit for `revocation
 gives `indeterminate` (`lookup-failed`). With a selective
 disclosure profile in the authenticity layer, the agent shows a receiver only the permissions
 that concern it. A delegation chain is a chain of credentials, each naming the one above it.
+
+The policy names the agent as in `mandate-signed` 0.2, and all of the rules there under "The agent
+and its keys" and "A stolen key" apply. A selective disclosure MUST establish, for the signed policy as
+a whole, that it has exactly one assignee, who that is, and that it neither states nor limits the key
+the agent signs with. Showing one assignee does not show that there is no other. A presentation that
+cannot establish this is refused with `representation-invalid`.
+
+In a chain, a checker verifies the authority, the scope, the dates and the status of every link that is
+needed. It compares the established sender of the message with the assignee of the last link. Once it
+has verified that a link is revoked, nothing below that link can be used through it.
+
+The keys that may sign the status list of the credential are kept apart from the agent's signing keys
+as "The status key" in `mandate-signed` 0.2 says.
+
+After a theft, an issuer that learns of it MUST revoke each credential that names the agent, and MUST
+NOT only suspend it. Revocation ends the whole credential, for every key of the agent. A new link for a
+new identifier needs new links below it too.
 
 ### `authorization-server`
 
