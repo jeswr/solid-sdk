@@ -108,10 +108,12 @@ From the moment the offeror admits the `accept`, both are bound. Each side holds
 messages, and each can show the agreement to a third party without the other's help. The
 offeror answers the `accept` with a `receipt` so that the acceptor knows it arrived.
 
-- The first offer in a negotiation has round 1 and no `counters`. The round of a counter-offer is
-  one greater than that of the offer that its `counters` names. An offer with another round is
-  refused with `protocol-violation`. A counter-offer need not be about the same operation as
-  the offer it counters, unless the domain profile says so.
+- The first offer of terms in a negotiation MUST have round 1 and no `counters`. A proposal to
+  change or end an agreement starts a new negotiation. A counter-offer MUST name the other
+  party's current offer in `counters`, and its round is one greater than the round of that
+  offer. An offer with another link or round is refused with `protocol-violation`. A proposal
+  of a configuration does not count as a round. A counter-offer need not be about the same
+  operation, unless the domain profile says so.
 - An `accept` whose digest does not match the offer is refused with `terms-digest-mismatch`.
 - An `accept` after the offer's time is refused with `expired`.
 - An `accept` has one final answer. The offeror answers every verified `accept` of its own offer,
