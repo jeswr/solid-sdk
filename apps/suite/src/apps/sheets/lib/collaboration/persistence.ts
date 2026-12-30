@@ -141,6 +141,9 @@ export class WorkbookCollaboration {
   private unwatch: (() => void) | undefined;
   private rewatch: (() => void) | undefined;
   private mirror: IndexeddbPersistence | undefined;
+  // A remote assignment can permanently replace an unconfirmed value in
+  // Y.Map. Settle shared edits before integrating a competing log member.
+  private localChanges = false;
   private instanceId: string | undefined;
   private openedSheets = new Set<string>();
   private recordedSheets = new Set<string>();
@@ -380,6 +383,13 @@ export class WorkbookCollaboration {
       if (unreadable.has(url)) return null;
       try {
         const update = await read(url);
+        if (update && this.localChanges && !this.writeRefusal) {
+          // A cell may have changed while this member was downloading.
+          // Wait for the appends already in flight. A transient failure
+          // leaves the member available for the next pull.
+          await this.provider.flush();
+          if (this.failure && !this.writeRefusal) throw this.failure;
+        }
         // y-solid answers null for 404/410: a member listed and then deleted. Compaction
         // writes its merged member before deleting, so another listing will find it.
         if (update === null) this.vanished = true;
@@ -426,6 +436,8 @@ export class WorkbookCollaboration {
     this.doc.on("update", (update: Uint8Array, origin: unknown) => {
       this.changes++;
       if (!this.opening && origin === this.provider) this.countReceived(update);
+      if (origin !== this.provider && this.instance?.foreign && this.instance.separate)
+        this.localChanges = true;
       // Shared editors write to their mirror in one direction only. A fold
       // of its IndexedDB rows may read another tab's still-private changes.
       if (this.mirror && this.mirror.doc !== this.doc && !this.writeRefusal)
@@ -1133,6 +1145,7 @@ export class WorkbookCollaboration {
    * Lock first. Even an interrupted pull must let the file reach the reader. */
   async followReadOnly() {
     this.readOnly = true;
+    if (this.localChanges) this.refuse(new Error("This spreadsheet is view only"));
     try {
       await this.sync(true);
     } catch {
@@ -1151,6 +1164,10 @@ export class WorkbookCollaboration {
         await this.checkCurrent();
         if (this.stopped) return;
         if (this.readRefusal) throw this.readRefusal;
+        // A failed offline append is repaired, or its words kept on refusal,
+        // before another writer can replace the same cell in the local mirror.
+        if (this.localChanges && this.failure && !viewing && !this.readOnly && !this.writeRefusal)
+          await this.flush();
         await this.pull();
         await this.rereadIfVanished();
         // A prior native replay may have failed after Yjs accepted its update.
@@ -1217,6 +1234,7 @@ export class WorkbookCollaboration {
     // replaced log, without tearing the grid down inside a save.
     if (confirmed && this.unverified.size && (await this.checkUploads()) !== "current") return;
     this.confirmedVector = vector;
+    if (this.changes === changes) this.localChanges = false;
     if (confirmed && mirror && this.mirror === mirror) await this.mark(mirror, confirmed, changes);
   }
 

@@ -2018,3 +2018,64 @@ it("keeps the change in access and reports an interrupted first pull as a reader
     await runtime.destroy();
   }
 });
+
+it.each([
+  "accepted",
+  "interrupted",
+  "refused",
+])("waits for a change made during a pull to be %s before applying the incoming value", async (result) => {
+  const t = transport();
+  const owner = await t.open();
+  const store = new t.FakeStore();
+  const read = store.readUpdate.bind(store);
+  const append = store.appendUpdate.bind(store);
+  let change = false;
+  store.readUpdate = async (url) => {
+    if (change) {
+      change = false;
+      edit(log, "Typed during the read");
+    }
+    return read(url);
+  };
+  store.appendUpdate = async (update) => {
+    if (result === "refused")
+      throw new SolidStoreError("View only", {
+        operation: "appendUpdate",
+        reason: "status",
+        url: container,
+        status: 403,
+      });
+    return append(update);
+  };
+  const log = new WorkbookCollaboration(container, t.fetch, false, store, undefined, {
+    workbook: container,
+    foreign: true,
+    separate: true,
+    currency: async () => "current",
+  });
+  try {
+    await log.open(snapshot);
+    log.doc.clientID = 10;
+    owner.runtime.doc.clientID = 20;
+    edit(owner.runtime, "Saved elsewhere");
+    await owner.runtime.flush();
+    store.failWrite = result === "interrupted";
+    change = true;
+    if (result === "interrupted") {
+      await expect(log.sync()).rejects.toThrow("Offline");
+      expect(JSON.stringify(sheetStates(log.doc).toJSON())).toContain("Typed during the read");
+      await log.followReadOnly();
+    } else if (result === "refused") {
+      await expect(log.sync()).rejects.toMatchObject({ status: 403 });
+    } else await log.sync();
+    expect(JSON.stringify(sheetStates(log.doc).toJSON())).toContain("Saved elsewhere");
+    if (result === "accepted") expect(store.writes).toBe(1);
+    else {
+      expect(store.writes).toBe(0);
+      expect(JSON.stringify(log.snapshotForCopy(snapshot))).toContain("Typed during the read");
+    }
+  } finally {
+    await owner.runtime.destroy();
+    await log.destroy().catch(() => {});
+  }
+});

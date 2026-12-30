@@ -90,11 +90,12 @@ async function shared(change: (snapshot: Snapshot) => Snapshot = (it) => it) {
       body: JSON.stringify(change(stored)),
     });
   }
-  const access = { writes: true, says: true, log: true, list: true };
+  const access = { writes: true, says: true, log: true, list: true, offline: false };
   const writes: string[] = [];
   const bob = createDemoPod({ root: BOB.storageUrl, seed: [] });
   const fetchAsBob: typeof fetch = async (input, init) => {
     if (String(input).startsWith(BOB.storageUrl)) return bob.fetch(input, init);
+    if (access.offline) throw new TypeError("Offline");
     const method = init?.method ?? "GET";
     if (!access.list && method === "GET" && /\/collab\/[^/]+\/$/.test(String(input)))
       return new Response(null, { status: 403 });
@@ -1956,5 +1957,41 @@ it("keeps private cells available while asking to open with the account again", 
     expect(here.writes).toEqual([]);
   } finally {
     await editor.unmount();
+  }
+});
+
+it("keeps an offline value when another device changed the same cell before reconnection", async () => {
+  const here = await shared();
+  const { service, opened } = await here.visit();
+  const log = await service.collaborate?.(opened.container, opened.snapshot, false, true);
+  if (!log) throw new Error("Expected a writer");
+  const owner = await here.collaborate(here.alice.service, opened.snapshot);
+  try {
+    // Yjs orders concurrent assignments by client id.
+    log.doc.clientID = 10;
+    owner.doc.clientID = 20;
+    here.access.offline = true;
+    write(log, "Typed offline");
+    await expect(log.flush()).rejects.toThrow();
+    write(owner, "Published meanwhile");
+    await owner.flush();
+    here.access.writes = false;
+    here.access.offline = false;
+    await expect(log.sync()).rejects.toMatchObject({ status: 403 });
+    await log.sync(true);
+    expect(shown(log)).toContain("Published meanwhile");
+    expect(JSON.stringify(log.snapshotForCopy(opened.snapshot))).toContain("Typed offline");
+  } finally {
+    await owner.destroy();
+    await log.destroy().catch(() => {});
+  }
+  const again = await service.collaborate?.(opened.container, opened.snapshot, true, true);
+  if (!again) throw new Error("Expected a reader");
+  try {
+    expect(shown(again)).toContain("Published meanwhile");
+    expect(shown(again)).not.toContain("Typed offline");
+    expect(JSON.stringify(again.snapshotForCopy(opened.snapshot))).toContain("Typed offline");
+  } finally {
+    await again.destroy();
   }
 });
