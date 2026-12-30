@@ -2697,7 +2697,7 @@ async function runPath(
       ...(agent.id === "sam-agent" && recordMirror
         ? {
             recordMirror: {
-              flush: async () => {
+              flush: async (check?: () => void) => {
                 if (
                   scenario.solid?.fault === "mirror-unreachable" &&
                   solidStep === scenario.solid.at &&
@@ -2706,7 +2706,7 @@ async function runPath(
                   recordMirror.storage.available = false;
                   mirrorFault = true;
                 }
-                return recordMirror.flush();
+                return recordMirror.flush(check);
               },
               ...(scenario.solid?.fault === "mirror-unreachable"
                 ? {

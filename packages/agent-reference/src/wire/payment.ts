@@ -185,7 +185,7 @@ export async function verifyPaymentProofs(
   };
   let offerNode: PaymentOfferNode;
   try {
-    offerNode = await readPaymentOffer(offer.body.terms);
+    offerNode = await readPaymentOffer(offer.body.terms, acceptance.from.onBehalfOf);
   } catch {
     return false;
   }
@@ -347,6 +347,7 @@ export async function withPaymentOffer(
 }
 export async function readPaymentOffer(
   terms: import("../core/types.js").JsonObject,
+  payer?: string,
 ): Promise<PaymentOfferNode> {
   const parsed = await readDocument(JSON.stringify(terms.payment), "application/ld+json");
   if (!parsed.ok) throw new TypeError("The signed RDF offer is invalid");
@@ -362,6 +363,9 @@ export async function readPaymentOffer(
     offer.duty?.constraint?.currency !== due.currency ||
     offer.duty?.payee !== due.payee ||
     offer.service !== terms.service ||
+    // The document may leave these out, but it cannot say something else than what is around it.
+    (offer.purpose !== undefined && offer.purpose !== terms.purpose) ||
+    (offer.payer !== undefined && payer !== undefined && offer.payer !== payer) ||
     offer.validUntil !== terms.validUntil ||
     offer.validFrom !== terms.validFrom ||
     offer.instalment !== (due.instalment ?? 1)

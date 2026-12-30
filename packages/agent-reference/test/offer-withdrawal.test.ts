@@ -22,6 +22,7 @@ import { type ConversationState, challengeState, transition } from "../src/core/
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type {
   ActionIntent,
+  Agreement,
   AuthorisationDecision,
   EvidenceItem,
   JsonObject,
@@ -58,6 +59,7 @@ import {
   ANSWERABLE_REFUSAL_CONTEXT,
 } from "../src/wire/contexts.js";
 import { readDocument } from "../src/wire/document.js";
+import { withPaymentOffer } from "../src/wire/payment.js";
 import { readNQuads, writeNQuads } from "../src/wire/store-quads.js";
 
 const operation = { id: "urn:op:fictional-quote", version: "0.1" };
@@ -311,6 +313,11 @@ async function fixture(
             "terms.nothingFurtherDue": { type: "code", values: ["Q-17"] },
           }),
         ...(changes ? { "terms.end": { type: "date" } } : {}),
+        ...(terms.duties && {
+          "terms.duties.*.kind": { type: "code", values: ["delete"] },
+          "terms.duties.*.items.*": { type: "code", values: ["urn:test:item"] },
+          "terms.duties.*.by": { type: "date" },
+        }),
         ...(relay || (changes && terms.purpose) ? { "terms.purpose": { type: "identifier" } } : {}),
       },
     },
@@ -1784,6 +1791,22 @@ it("refuses dispatch when a state checkpoint fails before the last check", async
   }
 });
 
+it("does not repeat a saved reply after a snapshot sync failure", async () => {
+  const f = await pair();
+  const { store } = required(f.stores.get(offeror.name));
+  const failure = new SnapshotNotSyncedError(new Error("Directory sync failed"));
+  expect(f.a.mayRepeatReply(f.receipt.id)).toBe(true);
+  const save = store.save.bind(store);
+  using _saving = vi.spyOn(store, "save").mockImplementationOnce((state) => {
+    save(state);
+    throw failure;
+  });
+  await expect(f.a.checkpoint()).rejects.toBe(failure);
+  expect(f.a.mayRepeatReply(f.receipt.id)).toBe(false);
+  f.a.close();
+  f.b.close();
+});
+
 it("finds a cut-off step again after a second restart when the last check held it back", async () => {
   const f = await pair();
   const cut = required((await f.step(f.conversation)).outbound[0]);
@@ -1996,6 +2019,84 @@ it("rolls back a ledger write ahead of the outbox checkpoint on restart", async 
   expect((await b.submitApproval(approval)).outbound[0]?.message.kind).toBe("accept");
   f.a.close();
   b.close();
+});
+
+it.each([
+  "first",
+  "replacement",
+] as const)("retries an approved %s acceptance after its joint save fails", async (kind) => {
+  const f = await fixture(
+    {
+      ...quote,
+      duties: [{ kind: "delete", items: ["urn:test:item"], by: "2026-11-14T09:00:00Z" }],
+    },
+    undefined,
+    false,
+    true,
+    true,
+    { onAgreement: () => ({ requiredOutcomes: ["self"] }) },
+  );
+  let { conversation } = f;
+  if (kind === "replacement") {
+    const initial = await f.approveAccept();
+    await f.b.receive(required((await f.a.receive(initial.wire)).outbound[0]).wire);
+    const offer = required(
+      (await offerFrom(f.a, offeree, { ...quote, replaces: [f.offerDigest] })).outbound[0],
+    );
+    expect(await f.b.receive(offer.wire)).toMatchObject({ disposition: "pending-approval" });
+    conversation = offer.conversation;
+  }
+  holdReleaseOnce(f.b, "accept");
+  const held = await f.b.submitApproval(await f.approval(conversation));
+  const pending = required(held.pendingApproval);
+  const { store, ledger } = required(f.stores.get(offeree.name));
+  const before = store.load();
+  const failure = new Error("Save failed before replacement");
+  const save = store.save.bind(store);
+  let failed: Agreement | undefined;
+  using _saving = vi.spyOn(store, "save").mockImplementation((state) => {
+    const formed = Object.values(state.agreements).find((a) => a.conversation === conversation);
+    if (!failed && formed) {
+      failed = formed;
+      throw failure;
+    }
+    save(state);
+  });
+  const approval = await f.cast.approval(offeree.name, pending.actionDigest, conversation);
+  const result = await f.b.submitApproval(approval).catch((error: unknown) => error);
+  const { id, acceptance } = required(failed);
+  const wait = `_agreementWait:${acceptance}`;
+  const after = `_agreementAfter:${acceptance}`;
+  const rows = () =>
+    ledger
+      .entries()
+      .map(({ record }) => record)
+      .filter((row) => row.id === id || row.agreement === id || row.source === id);
+  const checkRollback = (state: typeof before) => {
+    expect(state.agreements).toEqual(before.agreements);
+    expect(state.duties).toEqual(before.duties);
+    expect(state.domain[after]).toBeUndefined();
+    expect(state.domain[wait]).toBeDefined();
+    expect(state.outbox[acceptance]).toBeUndefined();
+    expect(state.pending).toEqual({});
+    expect(rows()).toEqual([]);
+  };
+  checkRollback(f.b["state"]);
+  expect(result).toBe(failure);
+  await f.b.checkpoint();
+  checkRollback(store.load());
+  expect((await f.b.recover()).outbound).toContainEqual(
+    expect.objectContaining({ id: acceptance }),
+  );
+  await f.b.recover();
+  expect(store.load().agreements[id]).toBeDefined();
+  expect(store.load().domain[wait]).toBeUndefined();
+  expect(rows().map((row) => row.type)).toEqual([
+    "agreement",
+    kind === "first" ? "duty-created" : "agreement-pending",
+  ]);
+  f.a.close();
+  f.b.close();
 });
 
 function savedPrefixes({
@@ -3233,6 +3334,70 @@ it("releases both parts once for an offer with compensation", async () => {
     f.a.close();
     f.b.close();
   }
+});
+
+/** The JSON-LD without each property that has this IRI as its value. */
+function withoutValue(value: unknown, iri: string): unknown {
+  if (Array.isArray(value)) return value.map((item) => withoutValue(item, iri));
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([, item]) => item !== iri && (item as { "@id"?: string } | null)?.["@id"] !== iri)
+      .map(([key, item]) => [key, withoutValue(item, iri)]),
+  );
+}
+
+it.each([
+  "no purpose or payer",
+  "extra purpose",
+  "different purpose",
+  "different payer",
+  "different payer, addressed to the actor only",
+] as const)("checks a signed payment offer with %s in the RDF document", async (difference) => {
+  const f = await fixture();
+  const base = {
+    service: "Translation",
+    validFrom: "2026-11-13T09:00:00Z",
+    validUntil: "2026-11-14T09:00:00Z",
+    compensation: { payee: offeror.party, amount: "5", currency: "GBP" },
+  };
+  const { payment } = await withPaymentOffer(
+    difference === "extra purpose" || difference === "different purpose"
+      ? { ...base, purpose: "urn:purpose:other" }
+      : base,
+    difference.startsWith("different payer") ? offeror.party : offeree.party,
+  );
+  const mismatched = {
+    ...base,
+    ...(difference === "no purpose or payer" || difference === "different purpose"
+      ? { purpose: "urn:purpose:translation" }
+      : {}),
+    payment: required(payment),
+  };
+  const allowed = difference === "no purpose or payer";
+  if (allowed) {
+    const text = JSON.stringify(mismatched.payment);
+    expect(text).toContain(offeree.party);
+    mismatched.payment = withoutValue(mismatched.payment, String(offeree.party)) as JsonObject;
+    expect(JSON.stringify(mismatched.payment)).not.toContain(offeree.party);
+  }
+  const offer = f.offer.message as Message<"propose">;
+  const wire = await craftSigned(f.cast.get(offeror.name), {
+    ...offer,
+    ...(difference.endsWith("only") && { to: { actor: offer.to!.actor } }),
+    id: "urn:test:mismatched-offer",
+    conversation: "urn:test:mismatched-negotiation",
+    body: { ...offer.body, terms: mismatched, termsDigest: digestOf(mismatched) },
+  });
+  const result = await f.b.receive(wire);
+  if (allowed) expect(result).toMatchObject({ disposition: "pending-approval" });
+  else
+    expect(result.outbound[0]?.message, result.reason ?? result.disposition).toMatchObject({
+      kind: "refuse",
+      body: { reason: "protocol-violation" },
+    });
+  f.a.close();
+  f.b.close();
 });
 
 it("records the stopped acceptance locally when the principal declines", async () => {

@@ -1366,6 +1366,24 @@ it("rejects mandate reload when its closing save cannot be synced", async () => 
   expect(f.rt.activeMandateDigest()).toBe(digest);
 });
 
+it("fences settlement ingress before it can refuse an oversized wire", async () => {
+  const f = await paymentFixture();
+  onTestFinished(() => f.rt.close());
+  const failure = new SnapshotNotSyncedError(new Error("Directory sync failed"));
+  const save = f.store.save.bind(f.store);
+  using bounds = vi.spyOn(InboundGate.prototype, "wireBounds");
+  using _saving = vi.spyOn(f.store, "save").mockImplementationOnce((state) => {
+    save(state);
+    throw failure;
+  });
+  await expect(f.rt.checkpoint()).rejects.toBe(failure);
+  const jws = "x".repeat(DEFAULT_LIMITS.maxEnvelopeBytes + 1);
+  await expect(f.rt.admitSettlementMessage({ format: "awp-jws-compact/0.1", jws })).rejects.toBe(
+    failure,
+  );
+  expect(bounds).not.toHaveBeenCalled();
+});
+
 it("refuses an older mandate that comes back under another id", async () => {
   const f = await paymentFixture();
   const original = f.payer.mandateJws;
