@@ -2,9 +2,13 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { digestOf } from "../src/core/canonical.js";
-import type { ActionIntent, AnyMessage } from "../src/core/types.js";
+import { digestBytes, digestOf } from "../src/core/canonical.js";
+import type { ActionIntent, AnyMessage, EvidenceItem } from "../src/core/types.js";
+import { ConsumerMortgageHandler } from "../src/domains/mortgage.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import { checkApprovalRelease } from "../src/gates/approval-release.js";
@@ -13,8 +17,11 @@ import { ActionIntentNode, MessageNode } from "../src/model/message-nodes.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
 import { testKey } from "../src/reference/keys.js";
+import { AgentRuntime } from "../src/runtime/agent.js";
+import type { OperationHandler } from "../src/runtime/operations.js";
 import { Cast, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
 import { runMortgage } from "../src/scenarios/mortgage.js";
+import { FileStateStore, MemoryStateStore } from "../src/store/state.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
 import { identifiedAction, snapshotApprovalRelease } from "../src/wire/approval-release.js";
 import * as authenticity from "../src/wire/authenticity.js";
@@ -198,6 +205,10 @@ it.each([
   });
   const pending = held.pendingApproval!;
   expect(pending).toBeDefined();
+  if (mode === "valid")
+    expect(runtime["state"].pending[pending.actionDigest]?.releaseBinding).toMatchObject({
+      evidence: [],
+    });
   if (
     mode === "two matching bindings" ||
     mode === "second binding differs" ||
@@ -277,6 +288,10 @@ it.each([
       expect(result.disposition).toBe("accepted");
       expect(result.pendingApproval).toBeUndefined();
       expect(result.outbound).toHaveLength(1);
+      if (mode === "valid")
+        expect(result.outbound[0]!.message.evidence).toContainEqual(
+          expect.objectContaining({ role: "representation" }),
+        );
       const binding = ledger
         .entries()
         .find((entry) => entry.record.type === "approval-message-binding");
@@ -315,6 +330,258 @@ it.each([
     spy.mockRestore();
   }
 });
+
+it.each([
+  "added item",
+  "removed item",
+  "other terms",
+  "other value",
+  "unchanged items in a different order",
+  "restart",
+  "older pending entry",
+] as const)("checks the evidence of an approved delivery (%s)", async (mode) => {
+  const cast = new Cast(() => new Date(at));
+  const sender = { name: "sender", actor: "urn:test:sender-agent", party: "urn:test:sender" };
+  const recipient = {
+    name: "recipient",
+    actor: "urn:test:recipient-agent",
+    party: "urn:test:recipient",
+  };
+  const supplier = await cast.add(
+    sender,
+    mandateOf("sender", [], [permit("distribute", op.id, [purpose], [recipient.party])]),
+    [op.id],
+  );
+  await cast.add(
+    recipient,
+    mandateOf("recipient", [permit("use", op.id, [purpose], [sender.party])], []),
+    [op.id],
+  );
+  cast.introduce(sender.name, recipient.name);
+  const claim = {
+    id: "urn:test:approved-claim",
+    issuer: sender.party,
+    subject: sender.party,
+    claimType: "test",
+    method: "recorded-by-authority",
+    value: 1,
+  };
+  const credential: EvidenceItem = {
+    role: "credential",
+    format: "jws-compact",
+    value: await signClaim(supplier.ownerKey, claim),
+  };
+  const changed = await signClaim(supplier.ownerKey, { ...claim, value: 2 });
+  const supporting: EvidenceItem = {
+    role: "representation",
+    format: "jws-compact",
+    value: supplier.representationJws,
+  };
+  const handler: OperationHandler = {
+    requiresRepresentation: true,
+    contentProfile: {
+      vocabulary: { "output.amount": { type: "number", values: [450] } },
+    },
+    description: {
+      ...op,
+      label: "Approved delivery",
+      pattern: "invoke",
+      access: "represented",
+      roles: ["initiator", "responder"],
+      models: [],
+      effects: [],
+      outcomes: [],
+    },
+    intentForInvoke: (ctx) => ({
+      ...intent,
+      recipient: sender.party,
+      conversation: ctx.conversation.id,
+      parameters: {},
+    }),
+    onInvoke: (ctx) => ({
+      type: "deliver",
+      output: { amount: 450 },
+      evidence: [credential, supporting],
+      intent: {
+        ...intent,
+        action: "distribute",
+        conversation: ctx.conversation.id,
+      },
+    }),
+  };
+  const { runtime: client } = await cast.runtime(recipient.name, [handler]);
+  const started = await client.startInvocation({
+    peer: sender,
+    operation: op,
+    input: {},
+    basis: { kind: "represented" },
+    purpose,
+    models: [],
+    discover: false,
+    configuration: CONFIG_ED25519,
+  });
+  expect(started).toMatchObject({ disposition: "local", outbound: [{ kind: "invoke" }] });
+  const directory =
+    mode === "restart" ? mkdtempSync(join(tmpdir(), "approved-delivery-")) : undefined;
+  const file = directory && join(directory, "state.nq");
+  const store = file ? new FileStateStore(file) : new MemoryStateStore();
+  const recorder = new TraceRecorder();
+  const { runtime, ledger } = await cast.runtime(sender.name, [handler], [], [CONFIG_ED25519], {
+    store,
+    gates: { sink: recorder.sink(sender.actor), purposes: { [purpose]: ["test"] } },
+  });
+  let replying = runtime;
+  try {
+    const held = await runtime.receive(started.outbound[0]!.wire);
+    expect(held.outbound.map(({ kind }) => kind)).toEqual([]);
+    const pending = runtime.pendingApprovals()[0]!;
+    const readBinding = () => store.load().pending[pending.actionDigest]?.releaseBinding;
+    if (file) {
+      runtime.close();
+      replying = await AgentRuntime.create({
+        ...runtime["options"],
+        store: new FileStateStore(file),
+      });
+    }
+    if (mode === "older pending entry") {
+      const binding = replying["state"].pending[pending.actionDigest]!.releaseBinding!;
+      delete (binding as { evidence?: unknown }).evidence;
+    }
+    const original = MessageNode.toNode;
+    const construction = vi.spyOn(MessageNode, "toNode").mockImplementation((...args) => {
+      const message = args[0];
+      if (message.kind === "deliver") {
+        const evidence = message.evidence ?? [];
+        args[0] = {
+          ...message,
+          evidence:
+            mode === "added item" || mode === "older pending entry"
+              ? [...evidence, supporting]
+              : mode === "removed item" || mode === "restart"
+                ? evidence.filter((item) => item.role !== "representation")
+                : mode === "other terms"
+                  ? [{ ...credential, terms: { purpose: "urn:test:other-purpose" } }, supporting]
+                  : mode === "other value"
+                    ? [{ ...credential, value: changed }, supporting]
+                    : [...evidence].reverse(),
+        };
+      }
+      return original(...args);
+    });
+    const binding =
+      mode === "older pending entry" || mode === "unchanged items in a different order"
+        ? readBinding()
+        : undefined;
+    const signing = vi.spyOn(authenticity, "sign");
+    try {
+      const result = await replying.submitApproval(
+        await cast.approval(sender.name, pending.actionDigest, pending.conversation),
+      );
+      if (mode === "older pending entry" || mode === "unchanged items in a different order") {
+        expect(result).toMatchObject({ disposition: "accepted" });
+        expect(result.outbound.map(({ kind }) => kind)).toEqual(["deliver"]);
+        expect(signing).toHaveBeenCalledTimes(1);
+        expect(binding).toMatchObject({
+          evidence: expect.arrayContaining([
+            {
+              role: "credential",
+              format: "jws-compact",
+              valueDigest: digestBytes(credential.value),
+            },
+            {
+              role: "representation",
+              format: "jws-compact",
+              valueDigest: digestBytes(supporting.value),
+            },
+          ]),
+        });
+      } else {
+        expect(result).toMatchObject({
+          disposition: "rejected",
+          reason: "approval-mismatch",
+          outbound: [],
+        });
+        expect(signing).not.toHaveBeenCalled();
+        expect(ledger.entries().some(({ record }) => record.type === "message-out")).toBe(false);
+        expect(recorder.events()).toContainEqual(
+          expect.objectContaining({
+            part: "outbound-gate",
+            kind: "decision",
+            outcome: "stop",
+            reason: "approval-mismatch",
+          }),
+        );
+      }
+    } finally {
+      signing.mockRestore();
+      construction.mockRestore();
+    }
+  } finally {
+    replying.close();
+    client.close();
+    if (directory) rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  "unchanged",
+  "added item",
+] as const)("checks the evidence of a delivery paired with acceptance (%s)", async (mode) => {
+  const { profile, scenario } = loadCase(new URL("../", import.meta.url).pathname, "mortgage-main");
+  scenario.stopAfter = "consent";
+  scenario.branches = [];
+  scenario.result = undefined;
+  const original = ConsumerMortgageHandler.prototype.onAgreement;
+  const plan = vi
+    .spyOn(ConsumerMortgageHandler.prototype, "onAgreement")
+    .mockImplementation(function (this: ConsumerMortgageHandler, ...args) {
+      const result = original.apply(this, args);
+      if (mode === "unchanged") return result;
+      const delivery = result.messages?.[0];
+      const evidence = delivery?.evidence;
+      if (delivery?.kind !== "deliver" || !evidence?.length)
+        throw new Error("Expected mortgage evidence");
+      return {
+        ...result,
+        messages: [
+          { ...delivery, evidence: [...evidence, { ...evidence[0]!, role: "authorisation" }] },
+        ],
+      };
+    });
+  try {
+    const [path] = await runScenario(profile, scenario, { compare: false });
+    const events = path!.trace!.events;
+    expect(plan).toHaveBeenCalledTimes(1);
+    const releases = (trace: typeof events) =>
+      trace
+        .filter(
+          ({ kind, step, packet }) =>
+            kind === "message-out" &&
+            step === 11 &&
+            (packet?.kind === "accept" || packet?.kind === "deliver"),
+        )
+        .map(({ packet }) => ({
+          kind: packet?.kind,
+          jsonld: packet?.jsonld,
+          attachments: packet?.attachments,
+        }));
+    if (mode === "unchanged") {
+      const recorded = JSON.parse(
+        readFileSync(new URL("../traces/mortgage-main--baseline.json", import.meta.url), "utf8"),
+      );
+      expect(releases(events).map(({ kind }) => kind)).toEqual(["accept", "deliver"]);
+      expect(releases(events)).toEqual(releases(recorded.events));
+    } else {
+      expect(releases(events).map(({ kind }) => kind)).toEqual(["accept"]);
+      expect(events.findLast(({ kind }) => kind === "decision")).toMatchObject({
+        outcome: "stop",
+        reason: "approval-mismatch",
+      });
+    }
+  } finally {
+    plan.mockRestore();
+  }
+}, 90_000);
 
 it("binds an absent acceptance selection as well as its exact terms", () => {
   const message = acceptance();
