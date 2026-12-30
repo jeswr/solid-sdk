@@ -8112,6 +8112,9 @@ importers:
       '@types/node':
         specifier: ^25.9.2
         version: 25.9.5
+      '@xmldom/xmldom':
+        specifier: ^0.9.12
+        version: 0.9.12
       typescript:
         specifier: ^6.0.3
         version: 6.0.3

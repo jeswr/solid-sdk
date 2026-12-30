@@ -148,4 +148,35 @@ describe("the check of the threat model reports", () => {
     const rows = (drift.get(file) ?? "").split("\n").filter((line, i) => line !== now[i]);
     expect(rows.map((row) => row.split(" | ")[0])).toEqual(["| ASM-1", "| G-1"]);
   });
+
+  it("a guarantee that a check no longer supports", async () => {
+    const path = `${FORMAL}/threats/checks.ttl`;
+    const text = openContext().read(path);
+    const without = text.replace("guarantee:G-3, guarantee:G-7", "guarantee:G-3");
+    expect(without).not.toBe(text);
+    const { drift } = await inspect(
+      parts.filter(({ name }) => name === "threats"),
+      openContext(undefined, { [path]: without }),
+    );
+    const file = `${SPECS}/07-threat-model.md`;
+    const now = openContext().read(file).split("\n");
+    const rows = (drift.get(file) ?? "").split("\n").filter((line, i) => line !== now[i]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatch(/^\| Inbound 3\. Mandate .* \| G-3 \|$/);
+  });
+
+  it("a guarantee that no check supports", async () => {
+    const path = `${FORMAL}/threats/checks.ttl`;
+    const text = openContext().read(path);
+    const without = text.replace(
+      "ans:supportsGuarantee guarantee:G-5",
+      "rdfs:seeAlso guarantee:G-5",
+    );
+    expect(without).not.toBe(text);
+    const { findings } = await inspect(
+      parts.filter(({ name }) => name === "terms"),
+      openContext(undefined, { [path]: without }),
+    );
+    expect(findings.map(({ what }) => what).join()).toContain("supports this guarantee");
+  });
 });
