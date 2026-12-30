@@ -101,4 +101,16 @@ describe("RDF profiles and deterministic persona selection", () => {
     );
     expect(profiles.accounts(SITE)).toHaveLength(4);
   });
+  it("binds an account once when two profiles ask at the same time", async () => {
+    const { profiles } = setup();
+    await profiles.putProfile({ id: "personal", label: "Personal" });
+    await profiles.putProfile({ id: "work", label: "Work" });
+    const results = await Promise.allSettled(
+      ["personal", "work"].map((profile) =>
+        profiles.putAccount({ id: "alex", site: SITE, profile, label: profile }),
+      ),
+    );
+    expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(profiles.accounts()).toHaveLength(1);
+  });
 });

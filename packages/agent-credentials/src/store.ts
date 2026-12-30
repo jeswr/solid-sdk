@@ -290,16 +290,7 @@ export class CredentialStore {
     if (!isAbsolute(dir)) throw new HelperError("invalid", "--dir must be an absolute path");
     this.dir = dir;
     ensureDir(dir);
-    for (const sub of [
-      "clients",
-      "profiles",
-      "grants",
-      "providers",
-      "locks",
-      "ledger",
-      "matrix",
-      "vault",
-    ])
+    for (const sub of ["clients", "profiles", "grants", "providers", "locks", "ledger", "matrix"])
       ensureDir(join(dir, sub));
   }
 
@@ -402,13 +393,18 @@ export class CredentialStore {
 
   /** Generic host-private records, reusing the same validated atomic store discipline. */
   privateRecord<T>(name: string, schema: z.ZodType<T>): T | undefined {
-    return this.read(this.path("vault", name), schema);
+    return this.read(this.vaultPath(name), schema);
   }
   putPrivateRecord<T>(name: string, schema: z.ZodType<T>, value: T): void {
     validFor(schema, value);
     if (Buffer.byteLength(`${JSON.stringify(value, null, 2)}\n`) > MAX_FILE)
       throw new HelperError("invalid", "private record is too large");
-    this.write(this.path("vault", name), value);
+    this.write(this.vaultPath(name), value);
+  }
+  /** `vault/` is made and checked at its first use, so it can't stop the store's other records. */
+  private vaultPath(name: string): string {
+    ensureDir(join(this.dir, "vault"));
+    return this.path("vault", name);
   }
 
   googleClient(): GoogleClient | undefined {

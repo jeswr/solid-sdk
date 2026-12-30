@@ -58,9 +58,11 @@ export class Profiles {
       throw new VaultError("unavailable");
     }
   }
-  async #put(kind: string, id: string, value: object): Promise<void> {
+  /** `check` runs under the lock, so nothing can change what it saw before the write. */
+  async #put(kind: string, id: string, value: object, check = () => true): Promise<void> {
     return boundary(() =>
       this.#store.withLock("vault-account-graph", async () => {
+        if (!check()) throw new VaultError("invalid");
         const g = this.#read();
         const s = namedNode(`urn:agent-vault:${kind}:${id}`);
         g.removeQuads(g.getQuads(s, null, null, null));
@@ -136,27 +138,29 @@ export class Profiles {
     return boundary(() => {
       const a = parse(accountSchema, input);
       a.site = origin(a.site);
-      if (!this.profiles().some((p) => p.id === a.profile)) throw new VaultError("invalid");
-      const old = this.accounts().find((p) => p.id === a.id);
-      if (old && (old.site !== a.site || old.profile !== a.profile))
-        throw new VaultError("invalid");
-      return this.#put("account", a.id, a);
+      return this.#put("account", a.id, a, () => {
+        const old = this.accounts().find((p) => p.id === a.id);
+        return (
+          this.profiles().some((p) => p.id === a.profile) &&
+          (!old || (old.site === a.site && old.profile === a.profile))
+        );
+      });
     });
   }
   putRoute(input: AccountRoute): Promise<void> {
     return boundary(() => {
       const r = parse(routeSchema, input);
       r.site = origin(r.site);
-      if (!this.accounts(r.site).some((a) => a.id === r.account && a.profile === r.profile))
-        throw new VaultError("invalid");
-      if (
-        r.method.startsWith("sso:") &&
-        (!r.providerAccount ||
-          r.provider !== r.method.slice(4) ||
-          !this.accounts().some((a) => a.id === r.providerAccount && a.profile === r.profile))
-      )
-        throw new VaultError("invalid");
-      return this.#put("route", r.account, r);
+      return this.#put(
+        "route",
+        r.account,
+        r,
+        () =>
+          this.accounts(r.site).some((a) => a.id === r.account && a.profile === r.profile) &&
+          (!r.method.startsWith("sso:") ||
+            (r.provider === r.method.slice(4) &&
+              this.accounts().some((a) => a.id === r.providerAccount && a.profile === r.profile))),
+      );
     });
   }
 }

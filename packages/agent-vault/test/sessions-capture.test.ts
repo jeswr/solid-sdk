@@ -53,6 +53,30 @@ const initialState = (): SessionState => ({
 });
 
 describe("encrypted sessions and validated capture", () => {
+  it("keeps what the executor knows about the cookies", async () => {
+    const { sessions } = setup();
+    await sessions.store(initialState());
+    const names = { credentialCookies: ["sid"], loginCookies: ["sid", "theme"] };
+    const update = await sessions.update(SITE, "alex", {
+      ...(await sessions.get(SITE, "alex")),
+      cookies: [cookie()],
+      ...names,
+    });
+    expect(update.accepted).toBe(true);
+    expect(await sessions.get(SITE, "alex")).toMatchObject(names);
+  });
+  it("keeps accepting sign-ins after many notices", async () => {
+    const { sessions } = setup();
+    for (let i = 0; i < 25; i++) {
+      const transaction = await sessions.beginLogin(SITE, "alex");
+      const state = { ...initialState(), capturedAt: NOW + i, origin: "browser-capture" as const };
+      await sessions.storeCapture(state, transaction);
+    }
+    const entries = await sessions.listPendingBrowserSignIns(SITE, "alex");
+    expect(entries.map((e) => e.capturedAt - NOW)).toEqual(
+      Array.from({ length: 20 }, (_, i) => i + 5),
+    );
+  });
   it("acknowledges each new revision so consecutive cookie updates persist deletions", async () => {
     const { sessions } = setup();
     await sessions.store(initialState());

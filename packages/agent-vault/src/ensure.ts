@@ -123,7 +123,7 @@ export class AgentVault {
             { site, account: account.id, backend: backend.id, purpose: "totp" },
             ref.ref,
           );
-          return match.backend.totp(ref.ref);
+          return match.backend.totp(ref.ref, site);
         }
       }
       if (!o.askOtp) throw new VaultError("missing");

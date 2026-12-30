@@ -78,7 +78,7 @@ bindings. Multiple matching credentials refuse with `ambiguous`; the host must b
 ## Secret backends and permission
 
 `SecretBackend` supplies `id`, `find(siteOrigin)`, `read(ref, 'login')`, `save(Secret<LoginItem>)`
-and optional `totp(ref)`. Save-capable adapters declare `profiles`. These are **trusted host
+and optional `totp(ref, site)`, which must refuse an item for another site. Save-capable adapters declare `profiles`. These are **trusted host
 adapters**; direct calls are intended for explicit provisioning, and do not apply UI policy.
 Normal browser access goes through `AgentVault`, which checks `PermissionPolicy` before every
 backend secret read, TOTP read and save. Do not expose adapters, policy, sessions or callbacks
@@ -257,12 +257,13 @@ await profiles.putRoute({ account: 'alex-shop', profile: 'personal',
   site: 'https://shop.test', method: 'passkey', probeUrl: 'https://shop.test/session' });
 ```
 
-Build with Node 24, load `apps/extension/dist` unpacked, and read its ID from
+Build with Node 24, load `apps/extension/dist-agent` unpacked, and read its ID from
 `chrome://extensions`. Generate a host pinned to that ID (the checked-in manifest key
 currently gives `bicabcdahgfbkgmlidjpmiadmjlppikk`):
 
 ```sh
 pnpm turbo run build --filter=@jeswr/agent-vault --filter=@jeswr/app-extension
+pnpm --filter @jeswr/app-extension run build:agent
 node packages/agent-vault/scripts/native-manifest.mjs \
   --extension-id bicabcdahgfbkgmlidjpmiadmjlppikk \
   --store-dir /absolute/private/agent-store \
@@ -350,7 +351,7 @@ Every accepted native capture atomically stores `origin: "browser-capture"` on i
 session and appends a pending **New sign-in from browser** entry. The host can call
 `sessions.listPendingBrowserSignIns(site, account)` for each `profiles.accounts()` entry.
 It returns only entry ID, site, account, label, origin, status and capture time; no cookies
-or tokens. Entries survive restart, later captures, login resets and revocation. A future
+or tokens. The latest 20 are kept, because each new sign-in replaces the one before it. Entries survive restart, later captures, login resets and revocation. A future
 agent approval UI can show this list. Pending is a notification status: it does not add an
 approval gate to current session use.
 

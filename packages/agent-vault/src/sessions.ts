@@ -40,8 +40,12 @@ export interface LoginTransaction {
   readonly account: string;
   readonly generation: string;
 }
+const cookieNames = z.array(cookieSchema.shape.name.max(1000)).max(300).optional();
 const bundleSchema = z.strictObject({
   cookies: z.array(cookieSchema).max(300),
+  /** Which cookies are the sign-in, and which a sign-in answer set (only for redaction). */
+  credentialCookies: cookieNames,
+  loginCookies: cookieNames,
   headers: z.record(z.string(), z.string().max(8192)).optional(),
 });
 const browserSignInSchema = z.strictObject({
@@ -51,6 +55,8 @@ const browserSignInSchema = z.strictObject({
   status: z.literal("pending"),
   capturedAt: z.number().finite(),
 });
+/** Each new sign-in replaces the one before it, so only the latest notices are kept. */
+const MAX_PENDING_SIGN_INS = 20;
 export type PendingBrowserSignIn = z.infer<typeof browserSignInSchema> & {
   site: string;
   account: string;
@@ -204,7 +210,7 @@ export class SessionStore implements SessionProvider {
             });
           return this.#prepare({
             ...snapshot,
-            pendingBrowserSignIns: entries,
+            pendingBrowserSignIns: entries.slice(-MAX_PENDING_SIGN_INS),
             generation: expected.generation,
           });
         },
@@ -245,6 +251,8 @@ export class SessionStore implements SessionProvider {
     if (!cookies.length && !bundle.headers && bundle.cookies.length) return undefined;
     return opaque({
       cookies,
+      ...(bundle.credentialCookies ? { credentialCookies: [...bundle.credentialCookies] } : {}),
+      ...(bundle.loginCookies ? { loginCookies: [...bundle.loginCookies] } : {}),
       ...(bundle.headers ? { headers: { ...bundle.headers } } : {}),
       revision: r.revision,
     });
