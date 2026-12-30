@@ -1,13 +1,17 @@
 // AUTHORED-BY Claude Opus 5.6
 import { readFileSync } from "fs";
+import { isDeepStrictEqual } from "util";
 import { describe, expect, it } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import {
+  type CoreRecord,
   type CoreRecordEntry,
   checkCoreRecord,
   type EntryKind,
+  type RecordCheckOptions,
   type RecordReport,
-  verifyCoreRecord,
+  readReferenceRecord,
+  type verifyCoreRecord,
 } from "../src/engine/core-record.js";
 import { CONFIG_PUBLIC } from "../src/profile/configurations.js";
 import { type LedgerRecord, MemoryLedger } from "../src/store/ledger.js";
@@ -91,32 +95,46 @@ const stopped = (names: string[], more: Partial<CoreRecordEntry> = {}) =>
 
 /** What the entry for a sent message can take back, when it names the action (rule 11). */
 const ABOUT_THE_ACTION = new Set(["run-shared", "question-elsewhere", "hold-open"]);
-const checked = (drafts: readonly Draft[], ok: boolean) =>
-  checkCoreRecord({
+/**
+ * Check a record, and check it a second time with the other answer to whether the entry for an
+ * action taken names what the message carries out. That may only take back findings of those three
+ * kinds, and leaves every other one in its place. A record without such an entry is checked once.
+ */
+const checkBoth = (record: CoreRecord, options?: RecordCheckOptions) => {
+  const report = checkCoreRecord(record, options);
+  const names = record.entries.some(({ carriesOut }) => carriesOut);
+  let changed = 0;
+  const entries = record.entries.map((own, index) => {
+    if (own.kind !== "action") return own;
+    const { carriesOut, ...rest } = own;
+    const other = record.entries
+      .slice(0, index)
+      .findLast(({ subject }) => subject?.id && subject.digest && subject.id !== own.subject?.id);
+    if (names ? !carriesOut : !other) return own;
+    changed++;
+    return names ? rest : { ...rest, carriesOut: other?.subject as typeof carriesOut };
+  });
+  if (!changed) return report;
+  const second = checkCoreRecord({ ...record, entries }, options);
+  const [joined, apart] = names ? [report, second] : [second, report];
+  expect(joined.unjudged).toEqual(apart.unjudged);
+  const left = [...joined.findings];
+  const takenBack = apart.findings.filter((finding) => {
+    if (!isDeepStrictEqual(left[0], finding)) return true;
+    left.shift();
+    return false;
+  });
+  expect(left).toEqual([]);
+  for (const { problem } of takenBack) expect(ABOUT_THE_ACTION).toContain(problem);
+  return report;
+};
+const verifyBoth = (...[entries, head, options]: Parameters<typeof verifyCoreRecord>) =>
+  checkBoth(readReferenceRecord(entries, head), options);
+const check = (drafts: readonly Draft[], ok = true) =>
+  checkBoth({
     entries: drafts.map((draft, index) => ({ ...draft, position: index + 1 })),
     integrity: { ok },
   });
-/** Check a log. The action that a message carries out may change nothing but those three. */
-const check = (drafts: readonly Draft[], ok = true) => {
-  const report = checked(drafts, ok);
-  const names = drafts.some((draft) => draft.carriesOut);
-  const A = { id: "A", digest: "sha-256:a" };
-  const other = drafts.map((draft): Draft => {
-    const { carriesOut: _, ...rest } = draft;
-    return !names && draft.kind === "action" && draft.subject?.id !== "A"
-      ? { ...rest, carriesOut: A }
-      : rest;
-  });
-  const reports = [report, checked(other, ok)];
-  const [first, second] = reports.map(({ findings, unjudged }) => [
-    findings.filter(({ problem }) => !ABOUT_THE_ACTION.has(problem)),
-    unjudged,
-  ]);
-  expect(second).toEqual(first);
-  const [joined, apart] = names ? reports : reports.reverse();
-  expect(apart?.findings).toEqual(expect.arrayContaining([...(joined?.findings ?? [])]));
-  return report;
-};
 /** Every finding in order: the position of its entry, its clause and the problem. */
 const listed = ({ findings }: Pick<RecordReport, "findings">) =>
   findings.map(({ seq, clause, problem }) => `${seq} ${clause.replace("CORE-", "")} ${problem}`);
@@ -141,17 +159,24 @@ describe("a message and the action it carries out", () => {
   const carriesOut = action as { id: string; digest: string };
   const carriesB = B.subject;
   const asks = { question: "May it go ahead?" };
+  type Changes = Parameters<typeof held>[0];
+  const Outbound = "outbound-gate";
+  /** Say which gate wrote each question and decision. */
+  const by = (gate: string, drafts: readonly Draft[]) =>
+    drafts.map((e) => (e.kind === "question" || e.kind === "outcome" ? { ...e, gate } : e));
   /** The action is held and approved, and the message that carries it out is then decided on. */
   const sent = (taken: Partial<CoreRecordEntry> = { carriesOut }, change: Changes = {}) =>
-    held({
-      go: { ...M, ...asks, reason: "within-mandate" },
-      action: { ...M, ...taken },
-      result: M,
-      ...change,
-    });
-  type Changes = Parameters<typeof held>[0];
+    by(
+      Outbound,
+      held({
+        go: { ...M, ...asks, reason: "within-mandate" },
+        action: { ...M, ...taken },
+        result: M,
+        ...change,
+      }),
+    );
   /** The same with the run of each question and decision. */
-  const run = (id: number, gate = "outbound-gate") => ({ gate, run: { gate, id } });
+  const run = (id: number, gate = Outbound) => ({ gate, run: { gate, id } });
   const numbered = (drafts: readonly Draft[], runs: readonly number[]) => {
     const left = [...runs];
     return drafts.map((draft) =>
@@ -370,11 +395,12 @@ describe("a message and the action it carries out", () => {
     [
       "a question of the gate that takes messages in and a go of another gate",
       [
+        ...first,
         question("in", { gate: "inbound-gate" }),
-        decided("go", ["in"], { ...M, ...asks, gate: "outbound-gate" }),
+        decided("go", ["in"], { ...M, ...asks, gate: Outbound }),
         ...taken(M),
       ],
-      ["2 R-1 question-elsewhere"],
+      [`${at + 2} R-1 question-elsewhere`],
     ],
     [
       "a chain of actions",
@@ -403,10 +429,89 @@ describe("a message and the action it carries out", () => {
   it("need a question about the action after the yes, in a run with only these two", () => {
     // The question was asked before the yes.
     const early = [HELD.q1, HELD.hold, HELD.request, HELD.q2, HELD.reply].map((e) => ({ ...e }));
-    expect(problemsIn([...early, ...sent().slice(5)])).toEqual(["hold-open"]);
+    expect(problemsIn([...by(Outbound, early), ...sent().slice(5)])).toEqual([
+      "hold-open",
+      "question-elsewhere",
+    ]);
     const third = [...inRuns];
     third.splice(5, 0, { ...question("b", B), ...run(2) });
     expect(problemsIn(third)).toContain("run-shared");
+  });
+
+  /** The action established by itself, and the decision to send that rests on it. */
+  const allowedBy = (its: Partial<CoreRecordEntry>, goes: Partial<CoreRecordEntry> = its) => [
+    question("p", its),
+    decided("go", ["p"], { ...M, ...asks, ...goes }),
+  ];
+  const send = (more: Partial<CoreRecordEntry> = {}) =>
+    taken(M, "send").map((e) => (e.kind === "action" ? { ...e, ...more } : e));
+  const outbound = { gate: Outbound };
+  const twoGates = { gate: "another-gate", run: { gate: Outbound, id: 1 } };
+
+  it("give no finding where everything that the rule uses agrees", () => {
+    for (const its of [outbound, run(1), { run: run(1).run }]) {
+      expect(problems([...allowedBy(its), ...send()])).toEqual([]);
+      expect(problems([...allowedBy(its), ...send(its)])).toEqual([]);
+    }
+  });
+
+  it.each<[string, Draft[], string[]]>([
+    ["no gate", [...allowedBy({}), ...send()], ["2 R-1 question-elsewhere"]],
+    [
+      "two gates",
+      [...allowedBy(twoGates), ...send()],
+      ["2 C-1d run-shared", "2 R-1 question-elsewhere"],
+    ],
+    [
+      "no run in a record with runs",
+      [...plain("b", { ...B, ...run(1) }), ...allowedBy(outbound), ...send()],
+      ["5 C-1d run-missing", "6 C-1d run-missing", "6 R-1 question-elsewhere"],
+    ],
+    [
+      "a run that another decision ended",
+      [
+        question("m", { ...M, ...run(1) }),
+        question("no", { ...failed, ...run(1) }),
+        stopped(["no"], run(1)),
+        decided("go", ["m"], { ...M, ...run(1) }),
+        ...send(),
+      ],
+      ["2 C-1d run-shared", "3 C-1d run-shared", "4 C-1d run-ended"],
+    ],
+    [
+      "a question from before the yes",
+      [
+        ...by(Outbound, held(refused).slice(0, 3)),
+        question("early", outbound),
+        HELD.reply,
+        question("late", outbound),
+        decided("go", ["early", "late"], { ...M, ...asks, ...outbound }),
+        ...send(),
+      ],
+      ["7 R-1 question-elsewhere"],
+    ],
+    [
+      "a hold of the gate that takes messages in",
+      [...by("inbound-gate", held().slice(0, 4)), ...allowedBy(outbound), ...send()],
+      ["2 R-1 hold-open"],
+    ],
+    [
+      "a sending in another run",
+      [...allowedBy(run(1)), ...send(run(2))],
+      ["2 C-1d run-shared", "2 R-1 question-elsewhere"],
+    ],
+    [
+      "a sending of another gate",
+      [...allowedBy(run(1)), ...send({ gate: "another-gate" })],
+      ["2 C-1d run-shared", "2 R-1 question-elsewhere"],
+    ],
+    [
+      "an approval that was used before",
+      [...held(), ...by(Outbound, held().slice(0, 4)), ...allowedBy(outbound), ...send()],
+      ["10 R-1 hold-open", "12 R-1 approval-used"],
+    ],
+  ])("keep a finding where the record shows %s", (_, drafts, expected) => {
+    expect(problems(drafts)).toEqual(expected);
   });
 
   it("leave a decision about the message when a try of the action is stopped", () => {
@@ -1506,7 +1611,7 @@ describe("verifyCoreRecord", () => {
   };
   const verify = (records: readonly LedgerRecord[]) => {
     const kept = keep(records);
-    return verifyCoreRecord(kept.entries(), kept.head());
+    return verifyBoth(kept.entries(), kept.head());
   };
 
   it("reads this engine's record types", () => {
@@ -2006,6 +2111,30 @@ describe("verifyCoreRecord", () => {
     );
   });
 
+  it("reads what a message carries out only where its sending began", () => {
+    const action = { actionId: "urn:example:a1", actionDigest: "sha-256:a" };
+    const about = { messageId: undefined, messageDigest: undefined, digestBasis: "action-intent" };
+    const gate = "outbound-gate";
+    const release = { activityType: "message-release", id: "urn:example:send" };
+    const row = (type: string, fields: object) => ({
+      ...says,
+      type,
+      check: "limits-approval",
+      ...fields,
+    });
+    const pass = row("gate-check", { ...about, ...action, gate, verdict: "pass" });
+    const log = (status: string, conclusion: string) =>
+      verify([
+        pass,
+        row("gate-decision", { gate, outcome: "go", checks: [digestOf(pass as never)] }),
+        row("activity", { ...release, ...action, status }),
+        row("outcome", { activity: release.id, conclusion }),
+      ] as LedgerRecord[]).findings.map(({ seq, problem }) => `${seq} ${problem}`);
+    expect(log("started", "completed")).toEqual([]);
+    expect(log("intended", "failed")).toEqual(["2 question-elsewhere"]);
+    expect(log("intended", "not-executed")).toEqual(["2 question-elsewhere"]);
+  });
+
   it("takes an entry that gives a message and an action to name neither", () => {
     const both = { actionId: "urn:example:a1", actionDigest: "sha-256:a" };
     expect(verify(ledger({ approval: both })).findings).toContainEqual(
@@ -2022,16 +2151,14 @@ describe("verifyCoreRecord", () => {
     const entries = kept
       .entries()
       .map((e, i) => (i === 1 ? { ...e, record: { ...e.record, reason: "within-limits" } } : e));
-    expect(verifyCoreRecord(entries, kept.head()).clauses["CORE-R-3"]).toBe("fails");
-    expect(verifyCoreRecord(kept.entries().slice(0, -1), kept.head()).clauses["CORE-R-3"]).toBe(
-      "fails",
-    );
+    expect(verifyBoth(entries, kept.head()).clauses["CORE-R-3"]).toBe("fails");
+    expect(verifyBoth(kept.entries().slice(0, -1), kept.head()).clauses["CORE-R-3"]).toBe("fails");
   });
 });
 
 describe("a record after removal", () => {
   const checkSuffix = (drafts: Draft[], prunedThroughSeq = 7, first = 8) =>
-    checkCoreRecord({
+    checkBoth({
       entries: drafts.map((draft, index) => ({ ...draft, position: first + index })),
       integrity: { ok: true, prunedThroughSeq },
     });

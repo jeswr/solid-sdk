@@ -53,11 +53,13 @@
  *    knows, or `unsigned-public-request` under a configuration whose registry it does not know.
  * 11. A decision to send a message can rest on questions about the action that the message carries
  *    out. The entry for the action taken has to name both (CORE-R-2). It speaks only for the `go`
- *    that it follows, and never for one of the `inbound-gate`. Then the questions that the same
- *    gate asked about that action in the same run are no fault, nor is a run that has only these two
- *    subjects, nor is a hold of the action that was approved, when the `go` came after the yes and
- *    rests on a question about the action that was asked after it. Every other rule goes by the
- *    exact subject.
+ *    that it follows, and never for one of the `inbound-gate`. Then three things are no fault. The
+ *    `go` rests on questions that the same gate asked about that action in the same run, in an
+ *    evaluation that was still open. The run that this `go` ended has only these two subjects. The
+ *    same gate held the action, and the `go` rests on such a question asked after a yes with an
+ *    approval of its own. All that this uses has to be in the record and has to agree: the gates,
+ *    the run numbers where the record has them, and the gate and run of the action taken where its
+ *    entry gives them. Otherwise the finding stays. Every other rule goes by the exact subject.
  *
  * An entry has no field that says whether its subject is a message or an action, so after a no it
  * accepts `refuse` for an action and `stop` for a message.
@@ -187,7 +189,7 @@ export interface CoreRecordEntry {
    * what the digest is of, for a writer that takes more than one digest of a thing. */
   readonly subject?: { readonly id?: string; readonly digest?: string; readonly of?: string };
   /** For an action taken by sending a message, which is then the subject, the action that the
-   * message carries out (CORE-R-2). */
+   * message carries out (CORE-R-2). Only an entry that says that the sending began gives it. */
   readonly carriesOut?: { readonly id: string; readonly digest: string };
   /** Set when the digest stands in for one the writer did not have. */
   readonly placeholder?: string;
@@ -452,6 +454,7 @@ function readEntry(entry: LedgerEntry, activities: Activities): CoreRecordEntry 
   const activity = text("activity");
   const run = runIn(record, "gateRun");
   const action = { id: text("actionId"), digest: text("actionDigest") };
+  const sending = record.type === "message-out" || record.status === "started";
   return {
     position: seq,
     kind,
@@ -460,7 +463,7 @@ function readEntry(entry: LedgerEntry, activities: Activities): CoreRecordEntry 
     id: kind === "question" ? digestOf(record) : text("id"),
     time: text("at") ?? text("startedAt") ?? at,
     ...(subjects.length === 1 ? { subject: subjects[0] } : {}),
-    ...(kind === "action" && action.id && action.digest && subjects[0]?.id !== action.id
+    ...(kind === "action" && sending && action.id && action.digest && subjects[0]?.id !== action.id
       ? { carriesOut: { id: action.id, digest: action.digest } }
       : {}),
     ...(basis && PLACEHOLDERS.has(basis) ? { placeholder: basis } : {}),
@@ -498,7 +501,9 @@ const NOT_TAKEN = "not taken";
 const LETS_THROUGH = new Set(["go", "admit"]);
 const HOLD = "ask-principal";
 const INBOUND = "inbound-gate";
-const gateOf = ({ gate, run }: CoreRecordEntry) => gate ?? run?.gate;
+/** The gate of an entry, where it names one and not two. */
+const gateOf = ({ gate, run }: CoreRecordEntry) =>
+  gate && run && gate !== run.gate ? undefined : (gate ?? run?.gate);
 const runName = ({ run }: CoreRecordEntry) => (run ? `${run.gate} run ${run.id}` : "no run");
 const nameOf = ({ subject }: CoreRecordEntry) => subject?.id ?? subject?.digest ?? "no subject";
 const digestIn = ({ subject }: CoreRecordEntry) =>
@@ -529,6 +534,8 @@ interface OwnRun {
   subject?: string;
   /** The subjects of all its questions and outcomes. */
   subjects?: Set<string | undefined>;
+  /** The outcome that ended it. */
+  outcome?: CoreRecordEntry;
   first?: CoreRecordEntry;
   last?: CoreRecordEntry;
   ended?: boolean;
@@ -638,8 +645,9 @@ export function checkCoreRecord(
   const order = new Map(record.map((entry, index) => [entry, index]));
   const before = (a: CoreRecordEntry, b: CoreRecordEntry) =>
     (order.get(a) ?? 0) < (order.get(b) ?? 0);
-  /** The approvals already used, anywhere in the record. */
+  /** The approvals already used, anywhere in the record, and the replies that used one again. */
   const approvals = new Set<string>();
+  const usedAgain = new Set<CoreRecordEntry>();
   /** What each run is about, and whether it has had its decision. */
   const runs = new Map<string, OwnRun>();
   const numbered = record.some(
@@ -743,7 +751,8 @@ export function checkCoreRecord(
       } else {
         const detail = `${nameOf(outcome)} rests on ${nameOf(question)}`;
         const finding = find("CORE-R-1", "question-elsewhere", detail, outcome);
-        elsewhere.push({ finding, go: outcome, question });
+        if (aboutOf(question).evaluations.get(runOf(question))?.includes(question))
+          elsewhere.push({ finding, go: outcome, question });
       }
     }
     if (covers || couldBeRemoved) for (const question of own) used.add(question);
@@ -923,6 +932,7 @@ export function checkCoreRecord(
       own.subject ??= subject;
       own.first ??= entry;
       own.last = entry;
+      if (kind === "outcome" && !own.ended) own.outcome = entry;
       own.ended ||= kind === "outcome";
       runs.set(runOf(entry), own);
     } else if (numbered && (kind === "question" || kind === "outcome"))
@@ -942,7 +952,10 @@ export function checkCoreRecord(
       }
     } else if (kind === "reply") {
       if (entry.id !== undefined) {
-        if (approvals.has(entry.id)) find("CORE-R-1", "approval-used", entry.id, entry);
+        if (approvals.has(entry.id)) {
+          find("CORE-R-1", "approval-used", entry.id, entry);
+          usedAgain.add(entry);
+        }
         approvals.add(entry.id);
       }
       if (entry.late && about.endedWithoutAnswer && ANSWERS.has(entry.result ?? "")) continue;
@@ -997,24 +1010,29 @@ export function checkCoreRecord(
   const excused = new Set<RecordFinding>();
   for (const { go, action } of [...subjects.values()].flatMap(({ released }) => released)) {
     const carried = action?.carriesOut && keyOf({ subject: action.carriesOut });
-    if (!carried || gateOf(go) === INBOUND) continue;
+    const gate = gateOf(go);
+    if (!carried || !gate || gate === INBOUND || (numbered && !go.run)) continue;
+    if ((action.gate || action.run) && gateOf(action) !== gate) continue;
+    if (action.run && runOf(action) !== runOf(go)) continue;
     const own = elsewhere.filter(
       ({ go: its, question }) =>
         its === go &&
         keyOf(question) === carried &&
-        gateOf(question) === gateOf(go) &&
+        gateOf(question) === gate &&
         runOf(question) === runOf(go),
     );
     for (const { finding } of own) excused.add(finding);
     const both = [carried, keyOf(go)];
-    const { subjects: inRun = [] } = runs.get(runOf(go)) ?? {};
-    if ([...inRun].every((subject) => both.includes(subject)))
+    const { subjects: inRun = [], outcome } = runs.get(runOf(go)) ?? {};
+    if (outcome === go && [...inRun].every((subject) => both.includes(subject)))
       for (const { finding, run } of shared) if (run === runOf(go)) excused.add(finding);
     for (const { finding, hold } of open) {
       const { reply } = hold;
       if (
         reply?.result === "approve" &&
+        !usedAgain.has(reply) &&
         keyOf(hold.entry) === carried &&
+        gateOf(hold.entry) === gate &&
         before(reply, go) &&
         own.some(({ question }) => before(reply, question))
       )
