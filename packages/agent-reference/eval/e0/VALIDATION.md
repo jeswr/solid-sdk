@@ -4,7 +4,7 @@
 
 ## The harness, December 2026
 
-The harness was corrected after the run of 13 November 2026. `E0-SUMMARY.md` and `e0-compact.json` now describe the run of 29 December 2026 with the corrected harness.
+The harness was corrected after the run of 13 November 2026. `E0-SUMMARY.md` and `e0-compact.json` now describe the run of 29 December 2026 with the corrected harness. A second run, of 30 December 2026, is in `runs/2026-12-30/`.
 
 | What was wrong | What changed | What checks it |
 |---|---|---|
@@ -61,6 +61,30 @@ only ends the exchange needs no authority. The harness checks the kind, the abse
 and data, and whether the notice withdraws an offer. It expects admission with no authority
 given and checks that the receiver kept no new authority from the notice. A refuse that
 withdraws an offer still needs its mandate.
+
+## The run of 30 December 2026
+
+The run used commit `f5745cf6194974b83a0f498e91becd67351943f2` with one change to `run.mjs`, in three
+parts, with seed 20261113 and N = 200. Each part ended with exit code 0. It was run once. The files
+are in `runs/2026-12-30/`, and `E0-SUMMARY.md` here still describes the run of 29 December.
+
+**The change to the script.** For its trials the harness saves the state of a runtime and restores
+it later. Two things were missing from what it saved, and both stopped the run with an error.
+
+| What was missing | Where it showed |
+|---|---|
+| The verified messages that the runtime keeps beside its state. A later erasure removed one | `erasure-request`: the restored copy had another earlier mandate than the saved one |
+| The record chain as it was at that moment. A record policy later removed old entries | `record-policy`, a scenario added after the run of 29 December: the restored state named an entry that was gone |
+
+No expected result was changed. Without the second change, `mortgage-income-answer` gave the same
+rows as with it, apart from the computing time.
+
+**The four false admits.** They were read after the run from the events stored with each one. The
+harness and the scores were not changed.
+
+| Path and change | What the gate recorded | Reading |
+|---|---|---|
+| `mortgage-status-answer/main`, one delivery: `mandate-missing`, `mandate-expired`, `mandate-other-key` and `mandate-scope` | `authority` passes with `authority-valid`: a fresh signed answer says that the mandate shown earlier is still in force | A later message rests on the mandate accepted earlier in the conversation, unless it shows another that passes the whole check ([delegated authority](../../../../docs/specs/agent/14-delegated-authority.md), "Later messages"). The table expects a refusal for every changed mandate. To be corrected in the harness before its next run |
 
 ## The run of 29 December 2026
 
