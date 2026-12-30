@@ -345,19 +345,22 @@ it("retains the fractional stop cutoff and accepts an approval issued 500 ns lat
   const cutoff = fraction("000500");
   const after = fraction("001000");
   const validUntil = new Date(f.now().getTime() + 60_000).toISOString();
-  const stop = await signPrincipalInstruction(f.receiver.ownerKey, {
-    type: "PrincipalInstruction",
-    action: "stop",
-    sequence: 1,
-    issuer: principal.party,
-    actor: principal.actor,
-    issuedAt: cutoff,
-    validUntil,
-  });
+  const instruction = (action: "stop" | "resume", sequence: number, issuedAt: string) =>
+    signPrincipalInstruction(f.receiver.ownerKey, {
+      type: "PrincipalInstruction",
+      action,
+      sequence,
+      issuer: principal.party,
+      actor: principal.actor,
+      issuedAt,
+      validUntil,
+    });
+  const stop = await instruction("stop", 1, cutoff);
   expect((await runtime.stop(stop)).disposition).toBe("local");
   expect(f.store.load().principalControl?.stoppedAt).toBe(cutoff);
-  f.advance(1);
-  expect((await runtime.resume(await f.instruction("resume", 2))).disposition).toBe("local");
+  // The clock stays where it is, so that the new question comes before the answers below.
+  const resume = await instruction("resume", 2, fraction("000700"));
+  expect((await runtime.resume(resume)).disposition).toBe("local");
   expect(
     (
       await runtime.sendMessage(pending.intent.conversation, {
@@ -367,6 +370,7 @@ it("retains the fractional stop cutoff and accepts an approval issued 500 ns lat
       })
     ).pendingApproval?.actionDigest,
   ).toBe(pending.actionDigest);
+  f.advance(1);
 
   const approval = (issuedAt: string) =>
     signApproval(f.receiver.ownerKey, {
