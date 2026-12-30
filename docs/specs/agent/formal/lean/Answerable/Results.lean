@@ -31,6 +31,7 @@ example : (Configurations.rulesOf Generated.baseline_0_1).derive_ = true := rfl
 example : (Configurations.rulesOf Generated.baseline_0_1).endAccess = true := rfl
 example : (Configurations.rulesOf Generated.baseline_0_1).exact = true := rfl
 example : (Configurations.rulesOf Generated.baseline_0_1).fresh = true := rfl
+example : (Configurations.rulesOf Generated.baseline_0_1).itemLabeled = true := rfl
 example : (Configurations.rulesOf Generated.baseline_0_1).itemTerms = true := rfl
 example : (Configurations.rulesOf Generated.baseline_0_1).keepTerms = true := rfl
 example : (Configurations.rulesOf Generated.baseline_0_1).keyLookup = true := rfl
@@ -59,6 +60,7 @@ example : (Configurations.rulesOf Generated.entryEmail_0_1).builtFromAction = tr
 example : (Configurations.rulesOf Generated.entryEmail_0_1).endAccess = true := rfl
 example : (Configurations.rulesOf Generated.entryEmail_0_1).exact = true := rfl
 example : (Configurations.rulesOf Generated.entryEmail_0_1).fresh = true := rfl
+example : (Configurations.rulesOf Generated.entryEmail_0_1).itemLabeled = true := rfl
 example : (Configurations.rulesOf Generated.entryEmail_0_1).keepTerms = true := rfl
 example : (Configurations.rulesOf Generated.entryEmail_0_1).keyLookup = true := rfl
 example : (Configurations.rulesOf Generated.entryEmail_0_1).labeled = true := rfl
@@ -84,6 +86,7 @@ example : (Configurations.rulesOf Generated.publicRead_0_1).builtFromAction = tr
 example : (Configurations.rulesOf Generated.publicRead_0_1).endAccess = true := rfl
 example : (Configurations.rulesOf Generated.publicRead_0_1).exact = true := rfl
 example : (Configurations.rulesOf Generated.publicRead_0_1).fresh = true := rfl
+example : (Configurations.rulesOf Generated.publicRead_0_1).itemLabeled = true := rfl
 example : (Configurations.rulesOf Generated.publicRead_0_1).keepTerms = true := rfl
 example : (Configurations.rulesOf Generated.publicRead_0_1).keyLookup = true := rfl
 example : (Configurations.rulesOf Generated.publicRead_0_1).labeled = true := rfl
@@ -135,7 +138,7 @@ theorem_premises Answerable.TH4.unpinned_key_refused [] rules [keyLookup] others
 theorem_premises Answerable.g1_authorized_actions_only [ClockTrue, DevicesHonest, DigestExact, KeysAreParties, Mediated, StateKept, Unforgeable, follows] rules [approvalExpiry, approver, bareRead, builtFromAction, endAccess, exact, keyLookup, limits, mandateVerified, mandateWindow, named, newRequest, once, oneOrPair, pairOrder, prohibited, withdrawn] others 0
 theorem_premises Answerable.g2_items [Mediated, StateKept, follows] rules [attach, bareRead, derive_, endAccess, itemTerms, recipient] others 0
 theorem_premises Answerable.g2_text [ClockTrue, DevicesHonest, DigestExact, KeysAreParties, Mediated, MediatedIn, StateKept, Unforgeable, follows] rules [approvalExpiry, approver, bareRead, builtFromAction, context, derive_, endAccess, exact, keyLookup, named, newRequest, once, oneOrPair, pairOrder] others 0
-theorem_premises Answerable.g3_content [KeysAreParties, MediatedIn, Unforgeable, follows] rules [accepted, admittedOnly, keepTerms, keyLookup, labeled] others 0
+theorem_premises Answerable.g3_content [KeysAreParties, MediatedIn, Unforgeable, follows] rules [accepted, admittedOnly, itemLabeled, keepTerms, keyLookup, labeled] others 0
 theorem_premises Answerable.g3_support [ClockTrue, DevicesHonest, DigestExact, KeysAreParties, Mediated, StateKept, Unforgeable, follows] rules [accepted, approvalExpiry, approver, builtFromAction, endAccess, exact, fresh, keepTerms, keyLookup, named, newRequest, once, oneOrPair, pairOrder, showArrived, support] others 0
 theorem_premises Answerable.g4_exact_approval [ClockTrue, DevicesHonest, DigestExact, KeysAreParties, StateKept, Unforgeable, follows] rules [approvalExpiry, approver, builtFromAction, exact, keyLookup, named, newRequest, once, oneOrPair, pairOrder] others 0
 theorem_premises Answerable.g5_change_detected [Collisionless] rules [] others 2

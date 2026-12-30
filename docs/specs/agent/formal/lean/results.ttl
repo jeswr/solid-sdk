@@ -58,12 +58,12 @@ proof:G-3-content a ans:ProofResult ;
     ans:resultFor guarantee:G-3 ;
     ans:ofStatement "The first two sentences" ;
     ans:proofStatus status:proved ;
-    ans:shows "What the core and memory receive in the run comes through the inbound gate. A claim among it was signed by a source that the environment accepts for its kind and some purpose, and its duties can be kept. Content given as unstructured is labeled so" ;
+    ans:shows "What the core and memory receive in the run comes through the inbound gate. A claim among it was signed by a source that the environment accepts for its kind and some purpose, and its duties can be kept. Content given as unstructured is labeled so, and an item is given only after the gate has recorded terms for it" ;
     ans:theorem "Answerable.g3_content" ;
     ans:satisfiedBy "Answerable.G3Needs.content_not_vacuous" ;
     ans:underPremise premise:follows, premise:MediatedIn, premise:Unforgeable, premise:KeysAreParties ;
-    ans:usesRule "keyLookup", "accepted", "keepTerms", "admittedOnly", "labeled" ;
-    ans:leavesOut "Items: nothing is shown about where an item came from. The subject of a claim, replayed messages, the audience of a message, the mandate of the sender and the default terms (CORE-IN-11)" .
+    ans:usesRule "keyLookup", "accepted", "keepTerms", "admittedOnly", "itemLabeled", "labeled" ;
+    ans:leavesOut "Where an item came from, and whether the terms that the gate recorded for it are the right ones. The subject of a claim, replayed messages, the audience of a message, the mandate of the sender and the default terms (CORE-IN-11)" .
 
 proof:G-3-support a ans:ProofResult ;
     ans:resultFor guarantee:G-3 ;

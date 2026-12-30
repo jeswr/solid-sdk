@@ -344,6 +344,8 @@ structure Rules where
   support : Bool := true
   /-- CORE-IN-16, CORE-IN-17: only admitted claims are given to the core and memory as claims. -/
   admittedOnly : Bool := true
+  /-- CORE-IN-16, UNS-8: an item reaches the core with its terms, which the gate has fixed. -/
+  itemLabeled : Bool := true
   /-- UNS-2: unstructured content is labeled. -/
   labeled : Bool := true
   /-- CORE-OUT-5: the terms on each item allow the recipient and the purpose. -/
@@ -468,6 +470,12 @@ def labels (M : Run D) (i : Nat) (test : Terms → Bool) : Bool :=
     | .label i' t _ => !decide (i' = i) || test t
     | _ => true
 
+/-- The gate has fixed terms on this item. -/
+def labeledIn (M : Run D) (i : Nat) : Bool :=
+  M.any fun e => match e.ev with
+    | .label i' _ _ => decide (i' = i)
+    | _ => false
+
 /-- Every item and claim in the core's context could itself be sent, and nothing in it is unaccepted. -/
 def contextClear (M : Run D) (to_ : Party) (p : Purpose) : Bool :=
   M.all fun e => match e.ev with
@@ -580,7 +588,7 @@ def stepOk (h : Run D) (e : Entry D) : Bool :=
   | .give c true => match c with
       | .claim c => req R.admittedOnly (admittedAny M c)
       | .raw _ l => req R.labeled l
-      | .item _ => true
+      | .item i => req R.itemLabeled (labeledIn M i)
   | .ask _ r bound => req R.builtFromAction (decide (bound = r.actions.map env.digest))
       && req R.oneOrPair (oneOrPair r.actions)
       && req R.newRequest (!askedIn M r.id)

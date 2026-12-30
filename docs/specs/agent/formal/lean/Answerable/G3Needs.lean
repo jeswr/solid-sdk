@@ -72,6 +72,13 @@ theorem content_needs_labeled : Breaks G3Content { labeled := false } [] :=
   ⟨world, runOf [.give (.raw 1 false) true], by decide,
     allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide),
     fun g => absurd (g _ 0 (.raw 1 false) true (List.suffix_refl _)).2 (by decide)⟩
+/-- An unknown page is handed over as if it were an item of data. -/
+theorem content_needs_itemLabeled : Breaks G3Content { itemLabeled := false } [] :=
+  ⟨world, runOf [.give (.item 1) true], by decide,
+    allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide),
+    fun g => by
+      obtain ⟨_, _, _, _, m⟩ := g _ 0 (.item 1) true (List.suffix_refl _)
+      cases m⟩
 /-- ASM-1. The core reads a page without the gate. -/
 theorem content_needs_mediatedIn : Breaks G3Content {} [.mediatedIn] :=
   ⟨world, runOf [.give (.raw 1 false) false], by decide,

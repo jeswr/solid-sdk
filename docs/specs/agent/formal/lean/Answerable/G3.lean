@@ -12,7 +12,8 @@ import Answerable.G4
 
 "Accepted" is what the trust framework and the domain profile say (`Env.accepts`), and not whether
 they are right to say it (ASM-6, ASM-7). Not modelled: replayed messages, the audience of a message,
-the sender's own mandate, and how a claim was made.
+the sender's own mandate, how a claim was made, and where an item came from: the gate has fixed its terms,
+and the model doesn't say on what grounds.
 -/
 
 namespace Answerable
@@ -40,7 +41,7 @@ def G3Content (env : Env D) (run : Run D) : Prop :=
   ∀ h t c b, Occurs run h ⟨t, .give c b⟩ → b = true ∧ match c with
     | .claim c => ∃ p, Vouched env h c p
     | .raw _ labeled => labeled = true
-    | .item _ => True
+    | .item i => ∃ t' terms inputs, (⟨t', .label i terms inputs⟩ : Entry D) ∈ h
 
 /-- The rest of G-3, for a whole run. -/
 def G3Support (env : Env D) (run : Run D) : Prop :=
@@ -62,6 +63,7 @@ theorem admitted_vouched
 theorem g3_content
     (f : follows env R run = true) (rk : R.keyLookup = true) (ra : R.accepted = true)
     (rt : R.keepTerms = true) (rg : R.admittedOnly = true) (rl : R.labeled = true)
+    (ri : R.itemLabeled = true)
     (a1 : MediatedIn run) (a14 : Unforgeable run) (a15 : KeysAreParties env run) :
     G3Content env run := by
   intro h t c b o
@@ -69,7 +71,12 @@ theorem g3_content
   refine ⟨rfl, ?_⟩
   have st := step_of_follows f o
   cases c with
-  | item i => trivial
+  | item i =>
+    simp only [stepOk, ri, req_true] at st
+    obtain ⟨⟨t', ev⟩, hm, e⟩ := List.any_eq_true.1 st
+    cases ev <;> simp only [Bool.false_eq_true] at e
+    obtain rfl := of_decide_eq_true e
+    exact ⟨t', _, _, mem_subset hm⟩
   | raw n l => simpa [stepOk, rl] using st
   | claim c =>
     simp only [stepOk, rg, req_true] at st
