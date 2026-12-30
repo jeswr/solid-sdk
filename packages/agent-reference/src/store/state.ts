@@ -103,6 +103,8 @@ export interface OutboxEntry {
   readonly createdAt: string;
   /** Set when a binding confirmed it took the message (only with hand-off tracking). */
   readonly handedOff?: string;
+  /** Set when a request to send it was put off or refused before any attempt. */
+  readonly refusedSend?: true;
   /** Parties whose identities or authority this release relied on. */
   readonly authorities?: readonly Iri[];
   /**
