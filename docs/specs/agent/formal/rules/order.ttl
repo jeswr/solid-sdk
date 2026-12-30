@@ -1,0 +1,10 @@
+# AUTHORED-BY Claude Opus 5.6
+# How to say that the text leaves an order open. DRAFT, NOT PUBLISHED (MW-1).
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+@prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#>.
+
+ans:noOrderWith a rdf:Property; vs:term_status "unstable"; rdfs:label "No order with";
+    rdfs:comment "Both rules can hold for one case, they give different reasons, and the text doesn't say which counts. It holds in both directions. A tool reports that the text gives no order, and doesn't choose. ans:givesWayTo is for the cases in which the text decides.";
+    rdfs:domain ans:CheckRule; rdfs:range ans:CheckRule.

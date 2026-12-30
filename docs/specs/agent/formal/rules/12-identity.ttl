@@ -10,7 +10,8 @@
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
 
 under:identity a ans:Applicability; rdfs:label "Identity, draft 0.5, as revised on 28 December 2026";
-    rdfs:comment "The code for a form of name that is not accepted was added on that date. The draft number is unchanged.".
+    ans:excludesVersion <https://answerableagents.org/ns/config/baseline/0.1>, <https://answerableagents.org/ns/config/public-read/0.1>, <https://answerableagents.org/ns/config/entry-email/0.1>;
+    rdfs:comment "The two codes in ID-1 were added on 28 December 2026. The text pinned for the published configurations has only the first sentence of the clause. CORE-IN-1 has the mismatch of a key on its own.".
 
 rule:name-form-unaccepted a ans:CheckRule; ans:appliesUnder under:identity; ans:outcome o:refuse; ans:replyReason r:unsupported-configuration;
     rdfs:comment "A message names a party in a form the configuration does not accept (ID-1).".

@@ -32,3 +32,18 @@ export function disputedVersions(data: Store): Finding[] {
       what: `both covers and excludes ${object.value}`,
     }));
 }
+
+/** Pairs of rules that have an order in one place and no order in another. */
+export function disputedOrders(data: Store): Finding[] {
+  return data
+    .getQuads(null, `${ANS}noOrderWith`, null, null)
+    .filter(
+      ({ subject, object }) =>
+        data.countQuads(subject, GIVES_WAY, object, null) ||
+        data.countQuads(object.value, GIVES_WAY, subject, null),
+    )
+    .map(({ subject, object }) => ({
+      where: subject.value,
+      what: `has no order with ${object.value}, and one of the two gives way to the other`,
+    }));
+}

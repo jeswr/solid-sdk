@@ -47,7 +47,7 @@ c:SM-3 a ans:Clause;
     dcterms:references reason:unsupported-term;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:unknown-term;
-    ans:proseOnlyBecause "The rule gives indeterminate at the conditions of use check. Whether a term matters to a decision is only in the text.".
+    ans:proseOnlyBecause "The rule gives indeterminate at the conditions of use check. Its reason, unsupported-term, and whether a term matters to a decision, are only in the text.".
 
 c:SM-4 a ans:Clause;
     ans:clauseId "SM-4";
@@ -96,4 +96,4 @@ c:SM-8 a ans:Clause;
     dcterms:references c:CORE-L-16, c:CORE-L-17, c:SM-3, c:UC-11, reason:unsupported-term;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy ans:ConfigurationShape, ans:VocabularyVersionShape, rule:scheme-version-unlisted;
-    ans:proseOnlyBecause "The shapes require a configuration to name the versions of its vocabularies, and the rule has the verdict on a version it doesn't list. That it lists one version of each scheme a domain profile adds, beside the common scheme, and that the domain profile names such configurations, are only in the text.".
+    ans:proseOnlyBecause "The shapes require a configuration to name the versions of its vocabularies, and the rule has the verdict on a version it doesn't list. That it lists one version of each scheme a domain profile adds, beside the common scheme, that the domain profile names such configurations or states how one is made, and that a change of versions makes another configuration, are only in the text.".

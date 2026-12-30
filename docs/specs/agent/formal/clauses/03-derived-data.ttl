@@ -193,7 +193,7 @@ c:DER-14c a ans:Clause;
     dcterms:references c:DER-18, c:DER-20, assurance:joint, reason:completeness-not-established, reason:stale-data;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:joint-completeness-missing, rule:joint-record-refused, rule:joint-reference-refused, rule:joint-reference-unfit;
-    ans:proseOnlyBecause "The rules have the refusals. Working out the time, basis, unit and expiry of the result needs the attestations, the receiver's policy and its reliance rules.".
+    ans:proseOnlyBecause "The rules have the refusals of the result. The trust framework check on each holder, the time, basis, unit and earliest expiry of the result, and that a joint record omits partial, need the attestations, the receiver's policy and its reliance rules.".
 
 c:DER-14d a ans:Clause;
     ans:clauseId "DER-14d";
@@ -265,7 +265,7 @@ c:DER-20 a ans:Clause;
     dcterms:references c:DER-14c, method:derived;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:joint-completeness-missing;
-    ans:proseOnlyBecause "The rule has the case of a joint result without a needed statement of completeness. The oldest input, the weakest method in the receiver's order and the mark partial for other results need the inputs.".
+    ans:proseOnlyBecause "The rule has the case of a joint result without a needed statement of completeness. That the claim has the method derived, the time of the oldest input, the weakest method in the receiver's order and the mark partial for other results need the inputs.".
 
 c:DER-21 a ans:Clause;
     ans:clauseId "DER-21";
@@ -317,7 +317,7 @@ c:DER-25 a ans:Clause;
     dcterms:references c:DER-14c, c:DER-20;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:joint-completeness-missing;
-    ans:proseOnlyBecause "The rule has the case of a joint result. Who can make a statement of completeness, and the mark partial for other results, depend on the trust framework and the domain profile.".
+    ans:proseOnlyBecause "The rule has the case of a joint result. The trust framework check on a statement of completeness, who can make one, and the mark partial with the words 'over the inputs supplied' for other records are only in the text.".
 
 c:DER-26 a ans:Clause;
     ans:clauseId "DER-26";

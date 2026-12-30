@@ -69,4 +69,15 @@ describe("the check rules", () => {
     );
     expect(findings?.map(({ where }) => where.split("/").at(-1))).toEqual(["trust-roots"]);
   });
+
+  it("are refused when a pair without an order has one", async () => {
+    const { findings } = await changed(
+      "ans:noOrderWith rule:resolution-denied;",
+      "ans:noOrderWith rule:resolution-denied; ans:givesWayTo rule:resolution-denied;",
+    );
+    expect(findings?.map(({ where }) => where.split("/").at(-1))).toEqual([
+      "resolution-denied",
+      "resolution-conflict",
+    ]);
+  });
 });

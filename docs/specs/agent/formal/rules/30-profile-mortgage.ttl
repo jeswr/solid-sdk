@@ -12,6 +12,7 @@
 @prefix ok: <https://w3id.org/jeswr/awp#result/>.
 @prefix kind: <https://w3id.org/jeswr/awp#kind/>.
 @prefix under: <https://answerableagents.org/ns/applicability/>.
+@prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#>.
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
 
 under:mortgage-out-of-limit a ans:Applicability; rdfs:label "The run mortgage-out-of-limit";
@@ -24,7 +25,7 @@ rule:mortgage-purpose-unlisted a ans:CheckRule; ans:appliesUnder under:mortgage-
     ans:givesVerdict v:indeterminate;
     ans:verdictReason r:unsupported-term;
     rdfs:comment "A receiver under baseline/0.1 meets a mortgage purpose: the check that meets it gives this verdict (MG-5).".
-rule:mortgage-rate-limit a ans:CheckRule; ans:appliesUnder under:mortgage-out-of-limit;
+rule:mortgage-rate-limit a ans:CheckRule; ans:appliesUnder under:mortgage-out-of-limit; vs:term_status "testing";
     ans:atCheck check:limits-approval;
     ans:givesVerdict v:fail;
     ans:verdictReason r:limit-exceeded;
