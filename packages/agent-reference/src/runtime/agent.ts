@@ -18313,7 +18313,9 @@ export class AgentRuntime {
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
       .flatMap((entry) => {
         const out = this.outboundFromEntry(entry);
-        return this.handOffRefusal(entry, out.message, "list") ? [] : [out];
+        return this.challengeRefusal(out.message) || this.handOffRefusal(entry, out.message, "list")
+          ? []
+          : [out];
       });
   }
 
@@ -18699,6 +18701,8 @@ export class AgentRuntime {
   ): DispatchRefusal | undefined {
     if (!instantBefore(this.now(), message.expiresAt) && !this.repeatedCommitment(message))
       return { reason: "expired", detail: `message expired at ${message.expiresAt}` };
+    const closed = this.challengeRefusal(message);
+    if (closed) return closed;
     const refusal = this.handOffRefusal(entry, message);
     if (refusal?.statusRule) return refusal;
     if (
@@ -18749,6 +18753,30 @@ export class AgentRuntime {
           decided: true,
         }
       : { reason: "not-authorised", detail: `${outcome}: ${reason}`, decided: true };
+  }
+
+  /** Why a saved challenge can't go: its time is over, or it isn't the open one any more. */
+  private challengeRefusal(
+    message: AnyMessage,
+    provisional = !this.state.outbox[message.id],
+  ): { reason: "expired" | "protocol-violation"; detail: string } | undefined {
+    if (message.kind !== "challenge") return undefined;
+    const deadline = messageDeadline(message);
+    if (!instantBefore(this.now(), deadline))
+      return { reason: "expired", detail: `message expired at ${deadline}` };
+    const conv = this.state.conversations[message.conversation];
+    // A provisional answer changes no exchange, and a delivery keeps its own window.
+    const open =
+      provisional ||
+      (conv?.phase === "challenged"
+        ? conv.challenge?.by === "self" && conv.challenge.id === message.body.needs.id
+        : Object.values(conv?.requests ?? {}).some(
+            ({ replacementChallenge, replacementUntil }) =>
+              replacementChallenge === message.id && !!replacementUntil,
+          ));
+    return open
+      ? undefined
+      : { reason: "protocol-violation", detail: "The challenge is no longer open." };
   }
 
   /** The principal's answer that a saved message rests on, for the evidence it was given for. */
@@ -19317,6 +19345,8 @@ export class AgentRuntime {
     const deadline = messageDeadline(message);
     if (!instantBefore(at, deadline) && !this.repeatedCommitment(message))
       return { sendRefusal: ["expired", `message expired at ${deadline}`] };
+    const closed = this.challengeRefusal(message);
+    if (closed) return { sendRefusal: [closed.reason, closed.detail], refusal: closed };
     const checkRelease = (unshown?: import("../gates/outbound.js").MandateStatusRefusal) => {
       const agreement = unshown ? undefined : this.messageAgreementRefusal(message);
       const refusal: ReleaseRefusal | undefined = unshown
@@ -20261,6 +20291,7 @@ export class AgentRuntime {
     const commitment = this.repeatedCommitment(message);
     if (
       this.answeredAcceptance(message) ||
+      this.challengeRefusal(message) ||
       (!commitment && !instantBefore(this.now(), messageDeadline(message))) ||
       this.messageAgreementRefusal(message) ||
       (!commitment && this.endedBasis(entry))
@@ -24508,7 +24539,10 @@ export class AgentRuntime {
     const releaseRefusal = (entry: OutboxEntry): Refusal | undefined => {
       const stopped = stopRefusal();
       if (stopped) return stopped;
-      const refusal = this.handOffRefusal(entry, message) ?? lapse();
+      const refusal =
+        this.challengeRefusal(message, opts.provisional) ??
+        this.handOffRefusal(entry, message) ??
+        lapse();
       if (!refusal && !approvalsMatch()) return { failure: { reason: "approval-mismatch" } };
       return (
         refusal && {

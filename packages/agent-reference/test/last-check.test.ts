@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1 Sol
+// AUTHORED-BY Claude Opus 5.6
 import { expect, it, vi } from "vitest";
+import { Admission } from "../src/gates/inbound.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { TransmissionLastCheckError, wireDigest } from "../src/runtime/transmission.js";
 import type { RuntimeState } from "../src/store/state.js";
@@ -348,6 +350,56 @@ it("rejects an outbox entry replaced during transport preparation", async () => 
     expect(dispatch).not.toHaveBeenCalled();
     expect(rt.transmissions()).toMatchObject([{ status: "not-sent" }]);
   } finally {
+    rt.close();
+  }
+});
+
+it.each([
+  ["its window has ended", "expired"],
+  ["another challenge is open", "protocol-violation"],
+] as const)("doesn't send a saved challenge when %s before the last check", async (when, reason) => {
+  const f = await controlsFixture();
+  const rt = await f.make();
+  const complete = vi.spyOn(Admission.prototype, "complete").mockResolvedValueOnce({
+    ok: false,
+    reason: "missing-context",
+    detail: "Evidence is incomplete.",
+    askMore: true,
+  });
+  try {
+    const out = required((await rt.receive(await f.signed(1))).outbound[0]);
+    const { message } = out;
+    if (message.kind !== "challenge") throw new Error("Expected challenge");
+    expect(rt.undeliveredOutbound().map(({ id }) => id)).toEqual([out.id]);
+    const dispatched = vi.fn();
+    const result = await rt.transmit(
+      { messageId: out.id, binding: "test", externalId: "test", wireDigest: wireDigest(out.wire) },
+      {
+        send: async (_, lastCheck) => {
+          if (reason === "expired")
+            f.advance(Date.parse(message.body.needs.expiresAt) - f.now().getTime());
+          else {
+            const conversation = required(rt["state"].conversations[message.conversation]);
+            const { challenge } = conversation;
+            rt["state"].conversations[message.conversation] = {
+              ...conversation,
+              challenge: { ...required(challenge), id: "urn:test:later-challenge" },
+            };
+          }
+          lastCheck();
+          dispatched();
+          return { outcome: "accepted", providerRef: "test" };
+        },
+      },
+    );
+    expect(f.now().getTime()).toBeLessThan(Date.parse(message.expiresAt));
+    expect(result).toMatchObject({ status: "refused", reason });
+    expect(dispatched).not.toHaveBeenCalled();
+    expect(rt.transmissions()).toMatchObject([{ status: "not-sent" }]);
+    expect(rt.undeliveredOutbound()).toEqual([]);
+    expect(rt.mayRepeatReply(out.id)).toBe(false);
+  } finally {
+    complete.mockRestore();
     rt.close();
   }
 });
