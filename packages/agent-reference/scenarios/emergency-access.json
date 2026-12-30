@@ -1499,8 +1499,8 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
-      "reason": "no-action"
+      "verdict": "pass",
+      "reason": "authority-valid"
     },
     {
       "agent": "clinician-agent",
@@ -1668,8 +1668,8 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
-      "reason": "no-action"
+      "verdict": "pass",
+      "reason": "authority-valid"
     },
     {
       "agent": "patient-agent",
@@ -1778,8 +1778,8 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
-      "reason": "no-action"
+      "verdict": "pass",
+      "reason": "authority-valid"
     },
     {
       "agent": "contact-agent",

@@ -542,8 +542,8 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
-      "reason": "no-action"
+      "verdict": "pass",
+      "reason": "authority-valid"
     },
     {
       "agent": "owner-agent",
@@ -874,8 +874,8 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
-      "reason": "no-action"
+      "verdict": "pass",
+      "reason": "authority-valid"
     },
     {
       "agent": "owner-agent",

@@ -59,10 +59,17 @@ test('the phone labels the mortgage evidence, its onward recipient and the valua
   assert.match(shown, /search mortgage products with the mortgage product index/);
   assert.doesNotMatch(shown, /the fictional applicant|\buse [A-Z]| The (?:fictional|mortgage)/);
 
-  const ask = indexOf(base, (e) => e.kind === 'ask-principal' && /pass them on/.test(e.chat.text));
+  const ask = indexOf(base, (e) => e.kind === 'ask-principal' && /passed on only to/.test(e.chat.text));
   const screen = phone.model(base, ask, opt);
-  assert.match(screen.feed.find((item) => item.now).text, /pass them on only to the underwriter/);
-  assert.deepEqual(screen.overlay.ask.facts.at(-1), ['Passed on to', 'the underwriter']);
+  assert.match(screen.feed.find((item) => item.now).text, /passed on only to the underwriter/);
+  assert.equal(screen.overlay.ask.title, 'Accept the offer and share');
+  assert.deepEqual(screen.overlay.ask.facts, [
+    ['With', 'the fictional lender'],
+    ['What', "Sam’s fictional bank's deposit balance statement and the fictional payroll provider's income gross monthly series statement"],
+    ['Used for', 'Credit Assessment'],
+    ['Kept', 'at most 60 days'],
+    ['Passed on to', 'the underwriter'],
+  ]);
   assert.match(base.events[ask].chat.text, /the unlabelled resource/);
 });
 

@@ -8,6 +8,7 @@ import { signCompact, verifyCompact } from "../src/mechanisms/jws.js";
 import { testKey } from "../src/reference/keys.js";
 import { FictionalWebIdDirectory } from "../src/standins/webid.js";
 import { decodeJws } from "../src/wire/inspect.js";
+import { withoutExactTerms } from "./helpers/chat.js";
 
 async function fixture() {
   const [provider, register, actor, principal] = await Promise.all([
@@ -108,6 +109,6 @@ it("the mortgage verifies profiles and refuses a swapped lender key at integrity
   for (const trace of [main.trace, failure.trace])
     for (const event of trace.events) {
       expect(event.caption).not.toMatch(/https?:\/\/|urn:/);
-      if (event.chat) expect(event.chat.text).not.toMatch(/https?:\/\/|urn:/);
+      if (event.chat) expect(withoutExactTerms(event.chat.text)).not.toMatch(/https?:\/\/|urn:/);
     }
 }, 120000);

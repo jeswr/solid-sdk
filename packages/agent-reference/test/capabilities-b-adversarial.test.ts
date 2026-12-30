@@ -50,13 +50,16 @@ it("counts a typed model reading when its method and reading agent are accepted,
   expect(path?.trace?.events.at(-1)).toMatchObject({ outcome: "go" });
 });
 
-it("does not treat a sender's asserted principal as the content source without its source binding", async () => {
+it("refuses content from a sender that only asserts its principal, so nobody is named as the source", async () => {
   const { profile, scenario } = loadCase(root, "discharge-letter");
   const operation = profile.operations.find((o) => o.id === "urn:op:letter");
   if (!operation) throw new Error("fixture");
   operation.requiresRepresentation = false;
   scenario.branches = [];
-  scenario.script = scenario.script.slice(0, 5);
+  scenario.script = scenario.script.slice(
+    0,
+    scenario.script.findIndex(({ id }) => id === "letter-arrives") + 1,
+  );
   scenario.stress = ["integrity"];
   scenario.inject = [
     { step: "letter-arrives", target: "message", path: ["evidence"], value: [], resign: true },
@@ -69,14 +72,12 @@ it("does not treat a sender's asserted principal as the content source without i
     },
   ];
   const [path] = await runScenario(profile, scenario, { compare: false });
-  expect(
-    path?.trace?.events.some(
-      (e) =>
-        e.caption.includes("Unstructured data") &&
-        e.caption.includes("source The patient") &&
-        e.refs?.some((ref) => ref.id === "urn:fictional:patient"),
-    ),
-  ).toBe(true);
+  const events = path?.trace?.events ?? [];
+  expect(events.findLast((e) => e.part === "inbound-gate")).toMatchObject({
+    outcome: "refuse",
+    reason: "representation-missing",
+  });
+  expect(events.some((e) => e.caption.includes("Unstructured data"))).toBe(false);
 });
 
 it("checks the actual signed emergency request and actual output, including future or withdrawn roles", async () => {

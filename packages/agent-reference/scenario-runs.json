@@ -15949,6 +15949,12 @@
           "seq": 103,
           "agent": "sams-agent",
           "outcome": "admit"
+        },
+        {
+          "seq": 104,
+          "agent": "sams-agent",
+          "outcome": "stop",
+          "reason": "status-withdrawn"
         }
       ],
       "trace": "mortgage-offer-withdrawn--baseline.json"

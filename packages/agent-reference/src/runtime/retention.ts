@@ -159,6 +159,7 @@ export function compactState(
   const removedOwners = new Set<Iri>(remove);
   for (const id of remove) {
     delete state.conversations[id];
+    delete state.rootEvidence?.mandates?.[id];
   }
   const replies = new Set(Object.values(state.recordMessages).map((s) => s.answer));
   for (const [id, o] of Object.entries(state.outbox)) {

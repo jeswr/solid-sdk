@@ -1,0 +1,397 @@
+# AUTHORED-BY Claude Opus 5.6
+# The phase that one side keeps for one conversation: its states, and how a message moves it from
+# one to the next. DRAFT, NOT PUBLISHED. The terms are declared in terms.ttl.
+#
+# THIS IS NOT THE RULE FOR ADMITTING A MESSAGE. An event here is a message that the outbound gate of
+# this side has released, or that its inbound gate has admitted. The rules that decide this come
+# first. ans:decidedBefore on ns/guard/every-message names them. A message that is refused, one that
+# is held for an approval and an identical repeat of an earlier one are no events here.
+#
+# At most one transition may match an event. Two that match are a fault of this model. None that
+# matches means that this model has no such event: it is a gap in the model, not a refusal, and it
+# gives no reason code.
+#
+# What this file leaves out:
+#   - the rules of commitments 0.2 on the one final answer to an acceptance, on the state of an
+#     agreement at each step, on agreements that are pending and on the purpose of later messages;
+#   - a change of an agreement, under 0.1 as well as 0.2. That an open offer takes the place of an
+#     earlier one is in;
+#   - a request on its own beside an open offer or an agreement;
+#   - outcomes. A receipt is recorded with what it is about, and it changes no phase. A profile
+#     says how reports are put together or corrected;
+#   - rules on values that can be used only once, and limits on time, rounds and messages.
+#
+# ans:statedBy names a clause and ans:statedIn a section with no numbered clause. ans:engineOnly
+# marks what only the reference engine states. Each is a question for the specification.
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix s: <https://answerableagents.org/ns/conversation-state/> .
+@prefix t: <https://answerableagents.org/ns/transition/> .
+@prefix g: <https://answerableagents.org/ns/guard/> .
+@prefix e: <https://answerableagents.org/ns/effect/> .
+@prefix c: <https://answerableagents.org/ns/clause/> .
+@prefix rule: <https://answerableagents.org/ns/rule/> .
+@prefix kind: <https://w3id.org/jeswr/awp#kind/> .
+@prefix awp: <https://w3id.org/jeswr/awp#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+
+# ---- States ----
+
+s:open a ans:ConversationState ; rdfs:label "open" ; ans:terminal false ;
+    rdfs:comment "Nothing has been said yet." .
+s:discovering a ans:ConversationState ; rdfs:label "discovering" ; ans:terminal false ;
+    rdfs:comment "This side asked the peer to describe itself." .
+s:described a ans:ConversationState ; rdfs:label "described" ; ans:terminal false ;
+    rdfs:comment "One side has described itself to the other, or has been asked to." .
+s:negotiating a ans:ConversationState ; rdfs:label "negotiating" ; ans:terminal false ;
+    rdfs:comment "An offer is open." .
+s:acceptance-sent a ans:ConversationState ; rdfs:label "acceptance-sent" ; ans:terminal false ;
+    rdfs:comment "The offeree sent the acceptance and has not learned the offeror's decision." .
+s:agreed a ans:ConversationState ; rdfs:label "agreed" ; ans:terminal false ;
+    rdfs:comment "This side admitted the acceptance as offeror or received the offeror's acknowledgement of its acceptance as offeree." .
+s:invoked a ans:ConversationState ; rdfs:label "invoked" ; ans:terminal false ;
+    rdfs:comment "This side tracks a standalone request and whether it has been answered." .
+s:challenged a ans:ConversationState ; rdfs:label "challenged" ; ans:terminal false ;
+    rdfs:comment "The receiver of a standalone request said what more it needs." .
+s:refused a ans:ConversationState ; rdfs:label "refused" ; ans:terminal true ;
+    rdfs:comment "One side refused, or withdrew its offer." .
+s:unsupported a ans:ConversationState ; rdfs:label "unsupported" ; ans:terminal true ;
+    rdfs:comment "One side does not implement what the other used." .
+s:indeterminate a ans:ConversationState ; rdfs:label "indeterminate" ; ans:terminal true ;
+    rdfs:comment "One side could not decide." .
+
+# ---- Guards ----
+
+g:same-conversation a ans:Guard ; rdfs:label "same-conversation" ;
+    rdfs:comment "The message names this conversation." ;
+    ans:statedIn "06-decision-semantics.md: 5.2 Inbound checks" .
+g:from-the-peer a ans:Guard ; rdfs:label "from-the-peer" ;
+    rdfs:comment "A non-opening inbound message is from the verified party to this conversation. A verified permitted opener may establish the peer. An anonymous public opener establishes no named sender." ;
+    ans:statedIn "06-decision-semantics.md: 5.2 Inbound checks" .
+g:answers-describe a ans:Guard ; rdfs:label "answers-describe" ;
+    rdfs:comment "The description answers the other side's describe in this conversation." ;
+    ans:statedBy c:CORE-L-10 ;
+    ans:statedIn "01-core.md: 4.2 Kinds of message" .
+g:opening-round a ans:Guard ; rdfs:label "opening-round" ;
+    rdfs:comment "An offer that answers no other has round 1 and counters nothing." ;
+    rdfs:seeAlso awp:round, awp:counters ;
+    ans:engineOnly "The wire vocabulary says that rounds are one-based. No text says what starts a new sequence of rounds." .
+g:counters-open-offer a ans:Guard ; rdfs:label "counters-open-offer" ;
+    rdfs:comment "The counter names the current open proposal of the opposite side." ;
+    ans:statedBy c:CORE-M-7, c:CM-4 ;
+    ans:statedIn "06-decision-semantics.md: 5.2 Inbound checks" ;
+    ans:engineOnly "The engine permits a counter only against the currently open proposal of the opposite side. The text states that changed terms are a new offer and that references must resolve." .
+g:next-round a ans:Guard ; rdfs:label "next-round" ;
+    rdfs:comment "The round of a counter-offer is one more than that of the offer it counters." ;
+    rdfs:seeAlso awp:round ;
+    ans:engineOnly "The wire vocabulary says rounds are one-based. It does not specify the increment along a counter chain or which event starts a new chain." .
+g:names-open-offer a ans:Guard ; rdfs:label "names-open-offer" ;
+    rdfs:comment "The acceptance names the open offer." ;
+    ans:statedBy c:CM-4 .
+g:offer-of-other-side a ans:Guard ; rdfs:label "offer-of-other-side" ;
+    rdfs:comment "The other side made the open offer." ;
+    ans:statedBy c:CM-4 .
+g:terms-digest-matches a ans:Guard ; rdfs:label "terms-digest-matches" ;
+    rdfs:comment "The acceptance names the digest established for the exact retained terms of the identified offer." ;
+    ans:statedBy c:CORE-M-7, c:CM-3 .
+g:offer-in-time a ans:Guard ; rdfs:label "offer-in-time" ;
+    rdfs:comment "The applicable offer deadline holds at this event. For receipt of an acceptance use the offeror's admission time, including reevaluation after a hold." ;
+    ans:statedIn "18-commitments.md: signed-offer-acceptance" .
+g:names-request a ans:Guard ; rdfs:label "names-request" ;
+    rdfs:comment "The resolved target is an invocation by the other side in this conversation, identified by established sender and message identifier. A sent challenge can target an intact invocation evaluated without admission." ;
+    ans:statedBy c:CORE-M-8, c:CORE-E-9 .
+g:request-under-agreement a ans:Guard ; rdfs:label "request-under-agreement" ;
+    rdfs:comment "The resolved invocation that the challenge targets has an agreement basis." .
+g:request-without-agreement a ans:Guard ; rdfs:label "request-without-agreement" ;
+    rdfs:comment "The resolved invocation that the challenge targets has a basis other than an agreement." .
+g:challenge-open a ans:Guard ; rdfs:label "challenge-open" ;
+    rdfs:comment "The needs deadline of the identified challenge has not passed." ;
+    rdfs:seeAlso awp:ChallengeNeedsShape ;
+    ans:engineOnly "The shape states the needs expiry. No text says which reason a stale answer inside a fresh envelope gets." .
+g:asks-to-replace-delivery a ans:Guard ; rdfs:label "asks-to-replace-delivery" ;
+    rdfs:comment "The resolved target is the other side's delivery, identified by sender and message identifier. The challenge reopens its answered request under the applicable rule, or asks for a corrected delivery after an intact candidate failed admission and the request stayed open." ;
+    ans:statedBy c:CORE-M-11, c:CORE-E-9 .
+g:is-withdrawal a ans:Guard ; rdfs:label "is-withdrawal" ;
+    rdfs:comment "The refusal carries a digest of terms, so it withdraws an offer." ;
+    ans:statedBy c:CM-7 .
+g:no-withdrawal a ans:Guard ; rdfs:label "no-withdrawal" ;
+    rdfs:comment "The refusal carries no digest of terms." ;
+    ans:statedBy c:CM-7 .
+g:withdraws-own-open-offer a ans:Guard ; rdfs:label "withdraws-own-open-offer" ;
+    rdfs:comment "The released or admitted signed withdrawal is from the identified offeror and names its current unsuperseded open offer and exact terms digest within the offer's time." ;
+    ans:statedIn "18-commitments.md: signed-offer-acceptance" .
+g:crosses-acceptance a ans:Guard ; rdfs:label "crosses-acceptance" ;
+    rdfs:comment "The offeree receives the signed withdrawal from the offeror of the exact offer for which it sent an acceptance and still has no acknowledgement. The offer identifier and terms digest match. After the offer deadline the durable crossingEligible marker for that acceptance must be present and the signed envelope valid at receipt." ;
+    ans:statedIn "18-commitments.md: signed-offer-acceptance" .
+g:names-message-of-recipient a ans:Guard ; rdfs:label "names-message-of-recipient" ;
+    rdfs:comment "The notice names a message that its recipient sent in this conversation." ;
+    ans:statedBy c:CORE-M-12 .
+g:answers-refused-message a ans:Guard ; rdfs:label "answers-refused-message" ;
+    rdfs:comment "This locally constructed reply refers to the intact, evaluated message from this peer that was not admitted, and its reason is supported by that evaluation." ;
+    ans:statedBy c:CORE-E-9, c:CORE-M-12 .
+g:under-agreement a ans:Guard ; rdfs:label "under-agreement" ;
+    rdfs:comment "The request is made under an agreement." ;
+    ans:statedBy c:CM-8 .
+g:not-under-agreement a ans:Guard ; rdfs:label "not-under-agreement" ;
+    rdfs:comment "The request is made on another basis than an agreement." .
+g:names-agreement a ans:Guard ; rdfs:label "names-agreement" ;
+    rdfs:comment "A later message under an agreement identifies that agreement by its digest or its identifier in the record of this side. Whether the agreement is still in effect is evaluated separately." ;
+    ans:statedBy c:CM-8 ;
+    ans:statedIn "18-commitments.md: signed-offer-acceptance" .
+g:no-challenge-named a ans:Guard ; rdfs:label "no-challenge-named" ;
+    rdfs:comment "This is an ordinary request without a challenge binding." .
+g:answers-challenge a ans:Guard ; rdfs:label "answers-challenge" ;
+    rdfs:comment "The response names the peer's applicable challenge and echoes its nonce. Single use and fresh inbound evaluation are separate checks." ;
+    rdfs:seeAlso awp:nonce, awp:InvokeBodyChallengeShape ;
+    ans:statedBy c:CORE-IN-2a ;
+    ans:engineOnly "The exact equality of the retry's needs identifier and the stored challenge identifier is additional to the published nonce binding." .
+g:same-request a ans:Guard ; rdfs:label "same-request" ;
+    rdfs:comment "For the mandate-signed stronger-mandate-approval retry, compare the request content with the challenged request and require a new message identifier. Added approval material is allowed. Other challenges use their own applicable response requirements." ;
+    ans:statedIn "14-delegated-authority.md: mandate-signed" .
+g:answers-open-request a ans:Guard ; rdfs:label "answers-open-request" ;
+    rdfs:comment "The delivery names a request that the other side made and that has no delivery, or whose delivery a challenge asked to replace." ;
+    ans:statedBy c:CORE-M-11 .
+g:prose-reply-binding a ans:Guard ; rdfs:label "prose-reply-binding" ;
+    rdfs:comment "For a prose delivery the operation permits prose. The body identifies the outstanding request and basis in this conversation. The header names the admitted peer request for a first answer and the exact peer challenge for a replacement. For structured delivery use the request association established under the applicable profile." ;
+    ans:statedBy c:CORE-M-11, c:UNS-13a .
+g:receipt-reference a ans:Guard ; rdfs:label "receipt-reference" ;
+    rdfs:comment "The applicable receipt rule resolves the single subject named by ref, the reported activity where applicable, and the established reporter for that subject." ;
+    ans:statedIn "01-core.md: 4.2 Kinds of message" .
+g:acknowledges-sent-acceptance a ans:Guard ; rdfs:label "acknowledges-sent-acceptance" ;
+    rdfs:comment "In acceptance-sent this received receipt is from the established offeror and the applicable profile binds it as acknowledgement of this exact acceptance and agreement." ;
+    ans:statedIn "18-commitments.md: signed-offer-acceptance" .
+g:other-receipt a ans:Guard ; rdfs:label "other-receipt" ;
+    rdfs:comment "The receipt does not match acknowledges-sent-acceptance for this event and pre-state." .
+
+g:every-message a ans:Guard ; rdfs:label "every message" ;
+    rdfs:comment "What holds for every message event, whatever its kind. The rules that ans:decidedBefore names are evaluated earlier, at the gate. The link gives no order among them and does not evaluate them. Each rule says itself in which versions it applies. The limit on rounds and the use of a value only once are decided before too." ;
+    ans:guard g:same-conversation, g:from-the-peer ;
+    ans:decidedBefore rule:unsupported-kind, rule:conversation-fits, rule:conversation-misfit,
+        rule:window-not-open, rule:window-closed, rule:identical-retry, rule:conflicting-reuse,
+        rule:reply-to-broken-message, rule:notice-reference, rule:notice-without-authority,
+        rule:hold-approved, rule:held-message-expired, rule:held-message-denied,
+        rule:held-message-stopped, rule:held-message-offer-withdrawn, rule:held-action-denied,
+        rule:held-action-stopped, rule:held-action-offer-withdrawn,
+        rule:unsupported-configuration, rule:configuration-step-down, rule:configuration-floor,
+        rule:configuration-memory, rule:message-rate-limit, rule:limits, rule:approval ;
+    rdfs:seeAlso rule:retry-reply .
+
+# ---- Effects ----
+
+e:opens-offer a ans:Effect ; rdfs:label "opens-offer" ;
+    rdfs:comment "Retain the exact signed terms offer, its identifier, offeror, intended offeree, established terms digest and acceptance deadline. A counter supersedes the open offer it names." ;
+    rdfs:seeAlso rule:conversation-fits ;
+    ans:statedBy c:CM-2, c:CM-3 .
+e:records-sent-acceptance a ans:Effect ; rdfs:label "records-sent-acceptance" ;
+    rdfs:comment "Close this side's open offer entry and retain the signed acceptance and the exact offer as a candidate for crossing. Persist crossingEligible for that acceptance. Retain any delivery reference supplied by the applicable terms. The local record establishes dispatch." ;
+    ans:statedIn "18-commitments.md: signed-offer-acceptance" .
+e:forms-agreement a ans:Effect ; rdfs:label "forms-agreement" ;
+    rdfs:comment "On admission by the offeror, close the accepted offer, retain both signed messages and record the instant from which the parties are bound." ;
+    ans:statedIn "18-commitments.md: signed-offer-acceptance" .
+e:records-delivery-duty a ans:Effect ; rdfs:label "records-delivery-duty" ;
+    rdfs:comment "One side owes a delivery under the agreement, where the operation says so." .
+e:withdraws-offer a ans:Effect ; rdfs:label "withdraws-offer" ;
+    rdfs:comment "Record this withdrawal and mark only the identified offer withdrawn. Retain that identity for later references. The gate closes any question held on this offer under the applicable hold rule." ;
+    rdfs:seeAlso rule:held-message-offer-withdrawn, rule:held-action-offer-withdrawn .
+e:voids-crossing-agreement a ans:Effect ; rdfs:label "voids-crossing-agreement" ;
+    rdfs:comment "Void the agreement identified by the crossing withdrawal, remove its duties and pending plans, stop its performance, and write agreement-voided accounting for attempted or completed effects." ;
+    ans:statedIn "18-commitments.md: signed-offer-acceptance" .
+e:opens-challenge a ans:Effect ; rdfs:label "opens-challenge" ;
+    rdfs:comment "Retain the challenge with its sender, the identifier and nonce of its needs, its deadline, and the sender, identifier, content and basis of the request it targets." .
+e:reopens-delivery a ans:Effect ; rdfs:label "reopens-delivery" ;
+    rdfs:comment "Keep the original request and basis, the challenged delivery, and the exact reopening or correction challenge, including its sender, identifier and any applicable deadline. A corrected candidate can answer only that request." ;
+    ans:statedBy c:CORE-M-11 .
+e:records-request a ans:Effect ; rdfs:label "records-request" ;
+    rdfs:comment "The request is open until it is answered. A request that answers a challenge closes that challenge." .
+e:closes-request a ans:Effect ; rdfs:label "closes-request" ;
+    rdfs:comment "Keep the identity of the delivery and mark the request answered. A challenge can reopen it." .
+e:acknowledges-acceptance a ans:Effect ; rdfs:label "acknowledges-acceptance" ;
+    rdfs:comment "Record knowledge of offeror admission and clear crossing eligibility for this acceptance alone." ;
+    ans:statedIn "18-commitments.md: signed-offer-acceptance" .
+e:records-outcome a ans:Effect ; rdfs:label "records-outcome" ;
+    rdfs:comment "Record the report with its reporter, reference, activity and final flag. Preserve earlier reports. Apply the operation's aggregation and correction rules only when the profile defines them." ;
+    rdfs:seeAlso awp:final .
+
+# ---- Transitions ----
+
+t:describe-sent a ans:Transition ; rdfs:label "describe-sent" ;
+    ans:onKind kind:describe ; ans:direction ans:Sent ;
+    ans:from s:open ;
+    ans:to s:discovering ;
+    ans:statedIn "01-core.md: 4.2 Kinds of message" ;
+    ans:engineOnly "The engine restricts describe to its open phase. Core defines its purpose and requires the ability to describe." .
+t:describe-received a ans:Transition ; rdfs:label "describe-received" ;
+    ans:onKind kind:describe ; ans:direction ans:Received ;
+    ans:from s:open ;
+    ans:to s:described ;
+    ans:statedIn "01-core.md: 4.2 Kinds of message" ;
+    ans:engineOnly "The engine restricts describe to its open phase. Core defines its purpose and requires the ability to describe." .
+t:description-sent a ans:Transition ; rdfs:label "description-sent" ;
+    ans:onKind kind:description ; ans:direction ans:Sent ;
+    ans:from s:described ;
+    ans:to s:described ;
+    ans:guard g:answers-describe ;
+    ans:statedIn "01-core.md: 4.2 Kinds of message" ;
+    ans:engineOnly "The engine imposes these exact discovery phases. Core specifies the request and answer relationship." .
+t:description-received a ans:Transition ; rdfs:label "description-received" ;
+    ans:onKind kind:description ; ans:direction ans:Received ;
+    ans:from s:discovering ;
+    ans:to s:described ;
+    ans:guard g:answers-describe ;
+    ans:statedIn "01-core.md: 4.2 Kinds of message" ;
+    ans:engineOnly "The engine imposes these exact discovery phases. Core specifies the request and answer relationship." .
+t:propose-first a ans:Transition ; rdfs:label "propose-first" ;
+    ans:onKind kind:propose ; ans:direction ans:Sent, ans:Received ;
+    ans:from s:open, s:discovering, s:described, s:challenged ;
+    ans:to s:negotiating ;
+    ans:guard g:opening-round ;
+    ans:effect e:opens-offer ;
+    ans:statedBy c:CM-2 ;
+    ans:engineOnly "The engine selects these phases for a first terms offer. Core also defines configuration proposals; the terms-offer phases do not specify their admission." .
+t:propose-counter a ans:Transition ; rdfs:label "propose-counter" ;
+    ans:onKind kind:propose ; ans:direction ans:Sent, ans:Received ;
+    ans:from s:negotiating ;
+    ans:to s:negotiating ;
+    ans:guard g:counters-open-offer, g:next-round ;
+    ans:effect e:opens-offer ;
+    ans:statedBy c:CORE-M-7, c:CM-4 .
+t:accept-sent a ans:Transition ; rdfs:label "accept-sent" ;
+    ans:onKind kind:accept ; ans:direction ans:Sent ;
+    ans:from s:negotiating ;
+    ans:to s:acceptance-sent ;
+    ans:guard g:names-open-offer, g:offer-of-other-side, g:terms-digest-matches, g:offer-in-time ;
+    ans:effect e:records-sent-acceptance ;
+    ans:statedBy c:CORE-M-7, c:CM-5 ;
+    ans:statedIn "18-commitments.md: signed-offer-acceptance" .
+t:accept-admitted a ans:Transition ; rdfs:label "accept-admitted" ;
+    ans:onKind kind:accept ; ans:direction ans:Received ;
+    ans:from s:negotiating ;
+    ans:to s:agreed ;
+    ans:guard g:names-open-offer, g:offer-of-other-side, g:terms-digest-matches, g:offer-in-time ;
+    ans:effect e:forms-agreement, e:records-delivery-duty ;
+    ans:statedBy c:CORE-M-7, c:CORE-E-1, c:CM-9 ;
+    ans:statedIn "18-commitments.md: signed-offer-acceptance" .
+t:withdraw-offer a ans:Transition ; rdfs:label "withdraw-offer" ;
+    ans:onKind kind:refuse ; ans:direction ans:Sent, ans:Received ;
+    ans:from s:negotiating ;
+    ans:to s:refused ;
+    ans:guard g:is-withdrawal, g:withdraws-own-open-offer ;
+    ans:effect e:withdraws-offer ;
+    ans:statedBy c:CM-7 ;
+    ans:statedIn "18-commitments.md: signed-offer-acceptance" .
+t:withdraw-crossing a ans:Transition ; rdfs:label "withdraw-crossing" ;
+    ans:onKind kind:refuse ; ans:direction ans:Received ;
+    ans:from s:acceptance-sent, s:refused, s:unsupported, s:indeterminate ;
+    ans:to s:refused ;
+    ans:guard g:is-withdrawal, g:crosses-acceptance ;
+    ans:effect e:withdraws-offer, e:voids-crossing-agreement ;
+    ans:statedBy c:CM-7 ;
+    ans:statedIn "18-commitments.md: signed-offer-acceptance" .
+t:refuse a ans:Transition ; rdfs:label "refuse" ;
+    ans:onKind kind:refuse ; ans:direction ans:Sent, ans:Received ;
+    ans:from s:discovering, s:described, s:negotiating, s:acceptance-sent, s:agreed, s:invoked, s:challenged ;
+    ans:to s:refused ;
+    ans:guard g:no-withdrawal, g:names-message-of-recipient ;
+    ans:statedBy c:CORE-M-12, c:CORE-E-9 .
+t:refuse-unadmitted a ans:Transition ; rdfs:label "refuse-unadmitted" ;
+    ans:onKind kind:refuse ; ans:direction ans:Sent ;
+    ans:from s:open, s:discovering, s:described, s:negotiating, s:acceptance-sent, s:agreed, s:invoked, s:challenged ;
+    ans:to s:refused ;
+    ans:guard g:no-withdrawal, g:answers-refused-message ;
+    ans:statedBy c:CORE-E-9 .
+t:unsupported a ans:Transition ; rdfs:label "unsupported" ;
+    ans:onKind kind:unsupported ; ans:direction ans:Sent, ans:Received ;
+    ans:from s:discovering, s:described, s:negotiating, s:acceptance-sent, s:agreed, s:invoked, s:challenged ;
+    ans:to s:unsupported ;
+    ans:guard g:names-message-of-recipient ;
+    ans:statedBy c:CORE-M-12, c:CORE-E-9 .
+t:unsupported-unadmitted a ans:Transition ; rdfs:label "unsupported-unadmitted" ;
+    ans:onKind kind:unsupported ; ans:direction ans:Sent ;
+    ans:from s:open, s:discovering, s:described, s:negotiating, s:acceptance-sent, s:agreed, s:invoked, s:challenged ;
+    ans:to s:unsupported ;
+    ans:guard g:answers-refused-message ;
+    ans:statedBy c:CORE-E-9 .
+t:indeterminate a ans:Transition ; rdfs:label "indeterminate" ;
+    ans:onKind kind:indeterminate ; ans:direction ans:Sent, ans:Received ;
+    ans:from s:discovering, s:described, s:negotiating, s:acceptance-sent, s:agreed, s:invoked, s:challenged ;
+    ans:to s:indeterminate ;
+    ans:guard g:names-message-of-recipient ;
+    ans:statedBy c:CORE-M-12, c:CORE-E-9 .
+t:indeterminate-unadmitted a ans:Transition ; rdfs:label "indeterminate-unadmitted" ;
+    ans:onKind kind:indeterminate ; ans:direction ans:Sent ;
+    ans:from s:open, s:discovering, s:described, s:negotiating, s:acceptance-sent, s:agreed, s:invoked, s:challenged ;
+    ans:to s:indeterminate ;
+    ans:guard g:answers-refused-message ;
+    ans:statedBy c:CORE-E-9 .
+t:invoke a ans:Transition ; rdfs:label "invoke" ;
+    ans:onKind kind:invoke ; ans:direction ans:Sent, ans:Received ;
+    ans:from s:open, s:described ;
+    ans:to s:invoked ;
+    ans:guard g:not-under-agreement, g:no-challenge-named ;
+    ans:effect e:records-request ;
+    ans:statedIn "01-core.md: 4.2 Kinds of message" ;
+    ans:engineOnly "The engine restricts an ordinary invocation to open or described. A configured public request is expressly an opener under Decision Semantics." .
+t:invoke-under-agreement a ans:Transition ; rdfs:label "invoke-under-agreement" ;
+    ans:onKind kind:invoke ; ans:direction ans:Sent, ans:Received ;
+    ans:from s:acceptance-sent, s:agreed ;
+    ans:guard g:under-agreement, g:no-challenge-named, g:names-agreement ;
+    ans:effect e:records-request ;
+    ans:statedBy c:CM-8 ;
+    ans:statedIn "18-commitments.md: signed-offer-acceptance" .
+t:challenge-request a ans:Transition ; rdfs:label "challenge-request" ;
+    ans:onKind kind:challenge ; ans:direction ans:Sent, ans:Received ;
+    ans:from s:open, s:discovering, s:described, s:invoked, s:challenged ;
+    ans:to s:challenged ;
+    ans:guard g:names-request, g:request-without-agreement, g:challenge-open ;
+    ans:effect e:opens-challenge ;
+    ans:statedBy c:CORE-M-8, c:CORE-E-9 .
+t:challenge-request-under-agreement a ans:Transition ; rdfs:label "challenge-request-under-agreement" ;
+    ans:onKind kind:challenge ; ans:direction ans:Sent, ans:Received ;
+    ans:from s:acceptance-sent, s:agreed ;
+    ans:guard g:names-request, g:request-under-agreement, g:challenge-open ;
+    ans:effect e:opens-challenge ;
+    ans:statedBy c:CORE-M-8, c:CORE-E-9 .
+t:invoke-again a ans:Transition ; rdfs:label "invoke-again" ;
+    ans:onKind kind:invoke ; ans:direction ans:Sent, ans:Received ;
+    ans:from s:challenged ;
+    ans:to s:invoked ;
+    ans:guard g:not-under-agreement, g:answers-challenge, g:same-request, g:challenge-open ;
+    ans:effect e:records-request ;
+    ans:statedIn "14-delegated-authority.md: mandate-signed" .
+t:invoke-again-under-agreement a ans:Transition ; rdfs:label "invoke-again-under-agreement" ;
+    ans:onKind kind:invoke ; ans:direction ans:Sent, ans:Received ;
+    ans:from s:acceptance-sent, s:agreed ;
+    ans:guard g:under-agreement, g:names-agreement, g:answers-challenge, g:same-request, g:challenge-open ;
+    ans:effect e:records-request ;
+    ans:statedIn "14-delegated-authority.md: mandate-signed" .
+t:deliver a ans:Transition ; rdfs:label "deliver" ;
+    ans:onKind kind:deliver ; ans:direction ans:Sent, ans:Received ;
+    ans:from s:invoked ;
+    ans:guard g:answers-open-request, g:prose-reply-binding ;
+    ans:effect e:closes-request ;
+    ans:statedBy c:CORE-M-11 .
+t:deliver-under-agreement a ans:Transition ; rdfs:label "deliver-under-agreement" ;
+    ans:onKind kind:deliver ; ans:direction ans:Sent, ans:Received ;
+    ans:from s:acceptance-sent, s:agreed ;
+    ans:guard g:answers-open-request, g:prose-reply-binding ;
+    ans:effect e:closes-request ;
+    ans:statedBy c:CORE-M-11, c:CM-8 .
+t:challenge-delivery a ans:Transition ; rdfs:label "challenge-delivery" ;
+    ans:onKind kind:challenge ; ans:direction ans:Sent, ans:Received ;
+    ans:from s:acceptance-sent, s:invoked, s:agreed ;
+    ans:guard g:asks-to-replace-delivery, g:challenge-open ;
+    ans:effect e:reopens-delivery ;
+    ans:statedBy c:CORE-M-8, c:CORE-M-11 .
+t:receipt-acknowledges-acceptance a ans:Transition ; rdfs:label "receipt-acknowledges-acceptance" ;
+    ans:onKind kind:receipt ; ans:direction ans:Received ;
+    ans:from s:acceptance-sent ;
+    ans:to s:agreed ;
+    ans:guard g:receipt-reference, g:acknowledges-sent-acceptance ;
+    ans:effect e:acknowledges-acceptance, e:records-outcome ;
+    ans:statedIn "18-commitments.md: signed-offer-acceptance" .
+t:receipt a ans:Transition ; rdfs:label "receipt" ;
+    ans:onKind kind:receipt ; ans:direction ans:Sent, ans:Received ;
+    ans:from s:acceptance-sent, s:invoked, s:agreed ;
+    ans:guard g:receipt-reference, g:other-receipt ;
+    ans:effect e:records-outcome ;
+    ans:statedIn "01-core.md: 4.2 Kinds of message" .

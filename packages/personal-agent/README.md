@@ -215,7 +215,9 @@ and deterministic state machine; implementation descriptions that separate suppo
 accepted configurations; JWS (Ed25519 / P-256) with pinned keys, party-signed representation
 statements, an owner-signed ODRL-subset mandate evaluated through `@jeswr/solid-odrl`, and
 owner approvals bound to exact actions; persistent replay/idempotency with reconciliation of
-uncertain effects; direct and email (MIME / Gmail payload) bindings; and executable
+uncertain effects; direct and email (MIME / Gmail payload) bindings (the Gmail sender refuses an
+agent with version 0.2 of `signed-offer-acceptance`, because it never sends a message twice and
+that version needs it); and executable
 scheduling, mortgage, public-energy, synthetic-FHIR and industrial workflows; a remembered
 conventional scheduling link (UC-02) booked through a deterministic adapter against a local
 **synthetic** reference service (not Calendly); bounded retention; an optional RDF

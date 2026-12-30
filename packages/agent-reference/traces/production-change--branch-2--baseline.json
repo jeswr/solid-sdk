@@ -71,7 +71,7 @@
     }
   ],
   "generated": {
-    "commit": "1dceaf42ea6c261a4aeeb878634a7eb47d13542c",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:de37668ef39378cbff217c506d1a1d8c9b5348bc11e186997d790c10ca8cd855"
   },
@@ -543,7 +543,7 @@
       "caption": "The invoke message goes to The monitoring service’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3ba84265fed471f0cef360402119489ea3962fd45f1289d9f667205f46d7c105"
+        "sha-256:e1694a26588f25c3380b9a6eca7121e2b0b13433a4eff3bdc3340d0227854c62"
       ]
     },
     {
@@ -1393,7 +1393,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7a1fc52097e284de251ee70a4b42dbe15830aad9209eb5c3e37260b9e144a179"
+        "sha-256:4be76cd8f95ee7edffab19176a3250671507e43b4f7eb1735dccb8d6f46b888e"
       ]
     },
     {
@@ -1410,7 +1410,7 @@
       },
       "chat": {
         "who": "agent",
-        "text": "May I send this exact text to The operations team for Production change?\nThe worker is stalled. Its supervised restart is an approved operation during the maintenance window."
+        "text": "May I send this exact text to The operations team for Production change?\n\nProposed text:\n> The worker is stalled. Its supervised restart is an approved operation during the maintenance window.\n\nIt goes with urn:awp:representation:ab6c6aa9fd73a358d90e73bd98475bbb:1794560400000, The monitoring service's unstructured content statement (urn:scenario:production-change:original) and text/plain (urn:content:production-change:original). The task context is not clear for this text, recipient and purpose."
       },
       "caption": "The text is held before release; approval binds message digest sha-256:77294e6071e395e71d03fdbd31fed01f8f929d97ed079d4af1e2867f78decbc3."
     },
@@ -1946,7 +1946,7 @@
       "caption": "The invoke message goes to The operations team’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:c93bd7396a3bafedfb116fc3b711d3a1f2a73258bff555973c520eb61368ef3d"
+        "sha-256:774b6455d1538e75ab4266873e463f4cd45d99736e7dc91139667e6d1e827313"
       ]
     },
     {
@@ -2549,7 +2549,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:28b2908e97b3c41f5776d2dd6e293ae644f5b935fb10e33862e4012f8c4e2191"
+        "sha-256:f3c44e79e7acd5db27f4a74fcfc214bc04738a76f4520048eca859656ce54eaa"
       ]
     },
     {
@@ -2813,7 +2813,7 @@
       "caption": "The gate holds the action and asks The operations team.",
       "gateRun": 2,
       "linked": [
-        "sha-256:c6218f9a0b0791c6f2c27e35d077255df53ef689dcd3334d1d3a8a2c5d08967d"
+        "sha-256:fb71cbcd81633a4420e0d5d80373c48c70dbcedb37f17e2af25754f2d06e8f31"
       ]
     },
     {
