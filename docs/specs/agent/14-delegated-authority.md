@@ -128,48 +128,49 @@ application" has not said "may send my payslip to anyone".
 which keys the agent has. These rules hold.
 
 - *One agent, by its identifier.* The signed policy MUST name exactly one agent, as its assignee, by
-  the agent's identifier. A checker refuses a policy that names none or several, or that also states
-  or limits the key the agent signs with, with `representation-invalid`. The status key and the key
-  named in the policy's own proof have other roles, and do not count.
+  the agent's identifier, for the whole policy. No rule in it adds or replaces an assignee, or limits
+  the key the agent signs with. A checker refuses any other policy with `representation-invalid`. The
+  status key and the key named in the policy's own proof have other roles, and do not count.
 - *Which messages it covers.* The integrity check comes first. It says whether the key that signed
-  the message was the sender's, judged at the time ID-5 gives. The mandate covers the message only
-  when its assignee and that sender are the same string. Otherwise the mandate check fails with
-  `representation-invalid`. The checker looks at this and at the mandate's dates before it looks at
-  status.
+  the message was the sender's, judged at the time ID-5 gives. Then the checker looks at the binding,
+  the dates and the status, in this order. The binding holds only when the assignee and that sender
+  are the same string. Otherwise the mandate check fails with `representation-invalid`. A mandate is
+  in force from its start until just before its end.
 - *A change of key.* An ordinary change of the agent's key ends neither the mandate nor a
   conversation or an agreement. Every other check still applies to each message. A message signed
-  with the old key, and first received after the receiver has learned that this key has ended, fails
-  its integrity check. The agent can send the request again as a new message, with a new identifier,
-  signed with the new key. An approval that is bound to one message or one key covers only that one.
-- *Held messages.* A change of key while a message is held does not undo the check of its key. When
-  the message is taken up again, every check runs again, for blocks, dates and status as they are
-  then (CORE-C-7).
+  with the old key, and first received at or after the end of that key, fails its integrity check,
+  also when the receiver learns of the end only before it decides. The agent can send the request
+  again as a new message, with a new identifier, signed with the new key. An approval that is bound to
+  one message or one key covers only that one.
+- *Held messages.* An ordinary change of key while a message is held does not undo the check of its
+  key. When the message is taken up again, every check runs again, for blocks, dates and status as
+  they are then (CORE-C-7).
 - *Whoever can sign.* Anyone who can use a key that the identity profile gives for the agent can use
   the mandate, and so can anyone who can change those keys. A receiver cannot tell two holders of
   one key apart. An agent's signing keys MUST NOT be shared with anyone who is not to have the
   mandate.
-- *One identifier, one agent.* An identifier MUST NOT pass to another agent while a mandate that
-  names it can still be used. Before the control of an identifier passes to somebody else, each such
-  mandate has to be withdrawn or to have ended, and the longest time of ID-4 has to have passed. A
-  successor gets an identifier of its own.
+- *One identifier, one agent.* An identifier MUST NOT pass to another agent. A successor gets an
+  identifier of its own. This rule cannot stop somebody who takes over an address against the will of
+  its owner. That person can use the mandates that name it.
 - *Which identity profile.* A configuration that selects this version MUST select an identity
   profile version that says who may change an agent's keys, and the longest time for which an ended
   key can still be used, on every route it accepts (ID-4).
 
-**A stolen key.** When an operator learns that somebody else may be able to use a key of the agent:
+**A stolen key.** When an operator learns that somebody else may be able to use a key of the agent, or
+to change its keys:
 
-- The operator MUST stop using the key in every system it controls. It MUST tell, without delay,
-  whoever may change the agent's keys, so that the key is ended or blocked, and every principal it
-  knows of whose mandate names the agent.
-- The principal SHOULD withdraw each of those mandates, also one that has not started yet. The
-  withdrawal counts at a receiver from the moment the receiver has verified it.
-- A new mandate for the same identifier MUST NOT be made available before the key has been ended or
-  blocked and the longest time of ID-4 has passed since then. Until that time, a receiver that has
-  not learned of the end could accept the stolen key with the new mandate.
+- The operator MUST stop using the key. It MUST tell, without delay, whoever may change the agent's
+  keys, so that the key is ended or blocked, and every principal and issuer it knows of whose mandate
+  names the agent.
+- The principal SHOULD withdraw each of those mandates at once, also one that has not started yet.
+- A new mandate MUST name a new identifier, whose keys, and the control over them, were not exposed.
+  The old identifier MUST NOT be named in a new mandate again.
 
-This has a cost. After a theft, and only then, the agent has no mandate until that time has passed
-and the principal has signed again. A principal who cannot wait can give a mandate to an agent with
-another identifier.
+The stolen key is not a key of the new identifier, so it gives no use of the new mandate, whatever a
+receiver still believes about the old one. This has a cost. The principal signs again, the others have
+to get to know the agent under its new identifier, and its open conversations end. Until a receiver has
+verified the withdrawal, or learned of the end or the block of the key, the thief can still use the old
+mandate there. A principal who was not told stays exposed.
 
 **Approval levels.** The mandate carries an approval statement saying how the principal
 approved it. Three levels are defined:
@@ -232,8 +233,9 @@ gives `indeterminate` (`lookup-failed`).
   operation, and any agreement it is sent under. Otherwise the earlier mandate still decides, so
   a mandate for something else never stands in for one that was withdrawn. An operation that asks
   for a mandate with each message still does: when the one shown does not cover it, the message
-  fails, whatever the earlier mandate says. Either way, the
-  mandate MUST name the agent that signed the message (AU-3).
+  fails, whatever the earlier mandate says. Either way, where CORE-IN-7 asks for a mandate, it
+  MUST name the established sender of the message (AU-3). A notice that only ends the exchange needs
+  none (CORE-IN-9).
 
 **The status key.** AU-7a asks for a new answer for each action with lasting effect, and the
 principal is not always there to sign one. A passkey, for example, signs only when its owner is
@@ -251,12 +253,14 @@ service that is always online. These rules hold.
   a mandate that names it. It cannot sign, widen or extend a mandate, approve an action, or
   bring back a mandate that was withdrawn.
 - A withdrawal signed with either key counts, whatever the other key signs afterwards.
-- The status key MUST be kept apart from the agent's signing keys, because an agent that answered
-  for itself could hide its own withdrawal. Whoever holds the status key MUST NOT be able to sign
-  as the agent. For the same reason the holder SHOULD be independent of the agent's operator.
-- A checker MUST compare the status key with every key that it knows of for the agent, ended and
-  blocked ones included, and refuses the mandate with `representation-invalid` when one is the
-  same. This finds only a key that the checker knows of. It does not show who holds a key.
+- Every key that can answer for status, the mandate's own signing key included, MUST be kept apart
+  from the agent's signing keys, because an agent that answered for itself could hide its own
+  withdrawal. Whoever can sign as the agent, other than the principal, MUST NOT be able to use such a
+  key, now or later. For the same reason the holder of the status key SHOULD be independent of the
+  agent's operator.
+- At each mandate check, a checker MUST compare these keys with every key that it knows of for the
+  agent, ended and blocked ones included. It refuses the mandate with `representation-invalid` when
+  one is the same. This finds only a key that the checker knows of. It does not show who holds a key.
 
 Whoever holds the status key can say that a mandate is in force after the principal asked for it
 to be withdrawn, until the mandate's end date. The principal can still sign a withdrawal with
@@ -292,13 +296,13 @@ disclosure profile in the authenticity layer, the agent shows a receiver only th
 that concern it. A delegation chain is a chain of credentials, each naming the one above it.
 
 The policy names the agent as in `mandate-signed` 0.2, and all of the rules there under "The agent
-and its keys" apply. A selective disclosure MUST still show the assignee.
+and its keys" and "A stolen key" apply. A selective disclosure MUST establish, for the signed policy as
+a whole, that it has exactly one assignee, who that is, and that it neither states nor limits the key
+the agent signs with. Showing one assignee does not show that there is no other. A presentation that
+cannot establish this is refused with `representation-invalid`.
 
-After a theft of a key of the agent, the duties of the operator in `mandate-signed` 0.2 apply. The
-issuer SHOULD revoke each credential that names the agent. It MUST NOT issue another for the same
-identifier before the key has been ended or blocked and the longest time of ID-4 has passed since
-then. Revocation ends the whole credential, for every key of the agent. Suspension does the same for
-as long as it lasts, and MUST NOT be lifted before that time either.
+After a theft, an issuer that learns of it MUST revoke each credential that names the agent, and MUST
+NOT only suspend it. Revocation ends the whole credential, for every key of the agent.
 
 ### `authorization-server`
 

@@ -116,15 +116,13 @@ Under this draft the same fact is an entry in the continuity record.
   extends only to its recorded scope. The domain profile's requirements for regulated authority still
   apply.
 - **TA-18. A key that changes.** The gate MUST keep a continuity record for each party it has
-  verified. When resolution gives a method for a known party and role that the record does not
-  hold, the gate MUST look for authenticated evidence of the change: a statement signed with
-  an earlier method of that party that the gate had verified, that is not blocked, and that was
-  still valid when the gate received the statement, or a
+  verified. For the keys that sign an agent's messages, the last paragraph of this clause says
+  which evidence counts, in place of the evidence named here. When resolution gives a method for a
+  known party and role that the record does not hold, the gate MUST look for authenticated evidence
+  of the change: a statement signed with an earlier method of that party that the gate had
+  verified, that is not blocked, and that was still valid when the gate received the statement, or a
   current signed answer, from a register that an accepted root covers, that binds the party to
-  the new method. For an agent named by an identifier in a mandate, the verifier MUST establish the
-  change through the controller, an accepted register, or an independently authorized local update
-  under ID-4. An earlier message-signing key alone does not establish that change. With such
-  evidence the gate uses the new method and updates the record.
+  the new method. With such evidence the gate uses the new method and updates the record.
   Without it, control of the address is all that has been shown, and a person who took over the
   address would show the same. The gate MUST NOT admit content or act on the new method alone.
   Where the mandate or the domain profile lets the principal decide, the trust framework check
@@ -136,6 +134,14 @@ Under this draft the same fact is an entry in the continuity record.
   passes, and not before. Where nobody may decide, the check gives `fail` with
   `source-unknown`. A profile MUST say how long the continuity record is kept. When it no
   longer holds a party, the party is a first contact again.
+
+  *An agent's keys.* When the gate resolves a method that signs messages for an agent, under an
+  identity profile that applies ID-4, it MUST establish a change of key before integrity passes, also
+  when the message shows no mandate. It MUST use only a way of changing keys that the profile
+  allows: the controller, a register accepted for that identifier and for changes of its keys, or a
+  local update that the principal authorized for that exact key. A statement signed with an earlier
+  key of the agent does not establish the change. An approval under TA-11 counts as a local update
+  only when it says so.
 - **TA-19. Fetching for a sender who is not yet verified.** Until integrity passes, an address
   taken from a message was chosen by someone unknown. The limits of CORE-IN-18 MUST be applied
   before anything is fetched. The gate MUST fetch over HTTPS, and only from public addresses. It

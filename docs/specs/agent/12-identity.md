@@ -148,24 +148,24 @@ MUST consume the approval and hold only once it accepts the message. A rejected 
 both available while they remain valid. Record anchors, agreements, payments and other
 verifiers use the general trust store, which contains only independently installed keys.
 
-**Who may change an agent's keys.** The keys of an agent change in the two ways above, and in no
-other: the register that answers for the agent publishes a new entry, or the verifier's own
-principal signs one. The verifier takes a register's entry as evidence of a change only when the
-register accepts changes from whoever controls the agent's identifier, and not on a signature by a
-key of the agent alone (ID-4).
+**Who may change an agent's keys.** The signing keys of an agent change in the two ways above, and in
+no other: a register that the configuration accepts for the agent's identifier publishes a new entry,
+or the verifier's own principal signs one. A register is accepted for this only when its stated policy
+is to change an entry for whoever controls the identifier, and not on a signature by a key of the
+agent alone (ID-4). An approval pin adds no signing key. It serves only the uses stated above, and a
+block, or an end of the key that the verifier has learned of, stops it too.
 
-A configuration that selects this version MUST set the longest time for ID-4. The verifier MUST NOT
-use an answer from a register for longer than that, however late the answer says that it expires.
-The same time applies to an entry for an agent in the principal's own list that was copied from an
-answer. An entry that the principal made by hand counts until its end, or until the principal ends
-or blocks it, so for that entry the principal is the one who has to be told. The configuration MUST
-say whether it accepts such entries for agents, and if it does, the longest time is the longest that
-such an entry may last.
+A configuration that selects this version MUST set the longest time for ID-4. A verifier MUST use an
+answer from a register only until just before the earlier of the time it expires and the time it was
+issued plus that longest time. An entry for an agent that the principal made by hand is allowed, and
+MUST end no later than that longest time after the principal approved it. Copying or loading an answer
+or an entry again does not start its time again.
 
-A verifier that refuses a message with `unknown-key`, from a sender whose name it knows, SHOULD ask
-the register again, within the limits of CORE-IN-18, so that the message can be accepted when it is
-sent again. It takes the address of the register from its principal's roots, and not from the
-message. A key that the principal has blocked stays blocked, whatever the register answers.
+Where the configuration has a register, a verifier that refuses a message with `unknown-key`, from a
+sender whose name it knows, SHOULD ask it again, within the limits of CORE-IN-18, so that the message
+can be accepted when it is sent again. It takes the address of the register from its principal's
+roots, and not from the message. A key that the principal has blocked stays blocked, whatever the
+register answers.
 
 The verifier MUST keep the local provisioning time with each record-key delegation
 and check the signer’s key window at that time on subsequent loads. A delegation
@@ -183,9 +183,10 @@ document is control of the name, so the security of this profile is the security
 server and of the name's registration. The fetch MUST be made safely: no private addresses,
 bounded size, no redirects to other sites without re-checking.
 
-Where the name is an agent's, whoever controls the document, its server or its domain name can also
-use every mandate that names the agent (AU-3). This profile does not yet state the longest time that
-ID-4 asks for, so it cannot be selected together with such a mandate.
+This profile does not yet say who may change an agent's keys, or state the longest time that ID-4 asks
+for, so it cannot be selected together with a mandate that names the agent by its identifier (AU-3).
+With such a mandate, whoever controls the document, its server or its domain name could use the
+mandate.
 
 ### `did`
 
