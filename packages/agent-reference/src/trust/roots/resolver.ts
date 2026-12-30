@@ -9,7 +9,7 @@ import { instantAtOrBefore, instantBefore } from "../../core/schema.js";
 import type { Iri } from "../../core/types.js";
 import { assessSourceRules } from "../../mechanisms/trust.js";
 import { type TrustPolicy, vetoOf } from "../material.js";
-import { type AnswerInUse, SignedAnswers } from "../signed-answers.js";
+import { type AnswerInUse, SignedAnswers, stillBacked } from "../signed-answers.js";
 import { afterRoute, type RouteWord, routesFor } from "./authority.js";
 import { namesOf, type Observations, RootCache, type Usable } from "./cache.js";
 import {
@@ -25,7 +25,7 @@ import { type Found, judged, lookUp } from "./lookup.js";
 import type { AuthorityAnswer, RootQuestion, RootResolution } from "./question.js";
 import { currentKeys, decideRoute } from "./register-chain.js";
 import { boundedProfile, type DomainRules, type RootProfile } from "./settings.js";
-import { documentDigest } from "./webid-document.js";
+import { documentAddress, documentDigest } from "./webid-document.js";
 
 /** What the principal and the domain profile say now. It is read on every use. */
 export interface RootSettings {
@@ -138,6 +138,7 @@ export class RootResolver {
 
     const pending: Observations = {
       party: question.party,
+      asked: new Set(),
       documents: new Map(),
       replies: new Map(),
       routes: [],
@@ -153,6 +154,7 @@ export class RootResolver {
         requiresRegister: started.domain?.requiresRegister === true,
         dereference: {
           document: async (address) => {
+            pending.asked.add(address);
             const document = await lookup.document(address);
             pending.documents.set(
               address,
@@ -165,6 +167,15 @@ export class RootResolver {
         at,
         answers: this.#answers,
         served: (issuer, digests) => pending.replies.set(issuer, digests),
+        // What these words end is known now, whatever becomes of the rest of the lookup.
+        heard: (words) => {
+          for (const { result, retained } of this.retained?.() ?? [])
+            if (
+              !this.#ended.has(retained) &&
+              stillBacked(retained.backing, words) !== retained.backing
+            )
+              this.#end(result, retained, "route-changed");
+        },
         routes: pending.routes,
         methods: pending.methods,
       },
@@ -175,9 +186,18 @@ export class RootResolver {
       await this.#cache.checkRetainedMethods(pending, retainedPaths(), profile, at);
     for (const answer of found.news) this.#answers.add(answer);
     const { authority, identity } = found.resolution;
+    // The principal may have changed their mind while the lookup ran. A root that they removed
+    // meanwhile, or that expired, says nothing about the answers of the others.
+    const settings = this.#current();
+    const now = this.options.now();
+    const limited = found.notMade === "limited";
     this.#cache.observe(
       pending,
-      (previous, entry) => this.#displaced(previous, entry, authority, pending, started, at),
+      (previous, entry) => {
+        const change = this.#displaced(previous, entry, authority, pending, settings, now);
+        // TA-19: reaching a fetch limit does not stop the use of a method already held.
+        return change === "suspended" && limited ? undefined : change;
+      },
       retainedPaths &&
         ((changed) => {
           for (const { result, retained } of retainedPaths()) {
@@ -187,10 +207,7 @@ export class RootResolver {
               (this.#answers.left(retained.backing) !== retained.backing
                 ? "route-changed"
                 : undefined);
-            if (ended) {
-              this.#ended.set(retained, ended);
-              this.#unsavedEnds.set(digestOf([result, retained]), ended);
-            }
+            if (ended) this.#end(result, retained, ended);
           }
         }),
     );
@@ -198,9 +215,6 @@ export class RootResolver {
     if (refuses(identity?.reason)) this.#cache.forget("identity", names);
     this.#cache.put(names, found, at, profile);
 
-    const settings = this.#current();
-    const now = this.options.now();
-    // The principal may have changed their mind while the lookup ran.
     const changed = this.#vetoed(
       { ...question, kid: found.resolution.identity?.method?.kid ?? question.kid },
       settings.policy,
@@ -215,7 +229,6 @@ export class RootResolver {
     if (found.resolution.verdict === "pass" && kept?.found !== found)
       return overtaken(found.resolution);
     if (kept && found.notMade) {
-      const limited = found.notMade === "limited";
       // TA-8: an unresolved authority question still decides. Reusing a key needs permission
       // or a fetch limit (TA-19), and no other route may stand in for the one down.
       const root = kept.found.entry;
@@ -326,6 +339,11 @@ export class RootResolver {
     );
   }
 
+  #end(result: RootResolution, path: RetainedPath, how: PathEnd) {
+    this.#ended.set(path, how);
+    this.#unsavedEnds.set(digestOf([result, path]), how);
+  }
+
   get hasUnsavedEnds() {
     return this.#unsavedEnds.size > 0;
   }
@@ -346,45 +364,53 @@ export class RootResolver {
    * Whether an earlier answer would not pass now, by the walk of a live lookup over what this one
    * saw of the routes to the same party (TA-7, TA-8, TA-10). A route it did not see is taken to
    * say what it said when the answer was made: nothing before the answer's own route, and yes there.
+   * It is suspended while an earlier route is known to be down.
    */
   #displaced(
     { authority: { question }, identity }: RootResolution,
     entry: AcceptedRoot | undefined,
     { question: asked }: AuthorityAnswer,
-    { routes: observed, methods }: Observations,
+    seen: Observations,
     settings: RootSettings,
     at: string,
-  ): boolean {
-    if (!entry || !question || !asked || question.party !== asked.party) return false;
+  ): "ended" | "suspended" | undefined {
+    if (!entry || !question || !asked || question.party !== asked.party) return;
     const routes = this.#routes(question, settings, at);
     const own = routeIndex(routes, entry);
-    if (own < 0) return false;
+    if (own < 0) return;
     let waiting: RouteWord | undefined;
+    let earlier = false;
     for (const [index, { root }] of routes.entries()) {
-      const seen = observed.find((route) => digestOf(route.root) === digestOf(root));
-      const decision = seen && decideRoute(seen, question);
+      const route = seen.routes.find((route) => digestOf(route.root) === digestOf(root));
+      const decision = route && decideRoute(route, question);
       const word = wordOf(decision?.found, index === own);
       const next = afterRoute(word, waiting !== undefined);
-      if (next === "waits") waiting = word;
+      if (next === "waits") {
+        earlier ||= index < own;
+        waiting = word;
+      }
       if (next !== "decides") continue;
-      if (word !== "accepted") return true;
+      if (word !== "accepted") return "ended";
       const reply = decision?.found === "accepted" ? decision.reply : undefined;
-      return !this.#givesKey(identity?.method, index === own, root, reply, methods, at);
+      return this.#givesKey(identity, index === own, root, reply, seen, at) ? undefined : "ended";
     }
     // An outage alone is no news. No route at all, or a conflict during the outage, is.
-    return waiting !== "down";
+    if (waiting !== "down") return "ended";
+    // TA-10: while a route is down, no answer of a route after it may be used.
+    return earlier ? "suspended" : undefined;
   }
 
-  /** Whether the route that decides now still gives the key of the earlier answer. Another route
-   * than the answer's own has to show it in this lookup. */
+  /** Whether the route that decides now still gives the key of the earlier answer. A document that
+   * the lookup never asked for is no news about the key. */
   #givesKey(
-    method: FoundKey | undefined,
+    answer: RootResolution["identity"],
     own: boolean,
     root: AcceptedRoot,
     reply: Parameters<typeof currentKeys>[0] | undefined,
-    methods: Observations["methods"],
+    { asked, documents, methods }: Observations,
     at: string,
   ): boolean {
+    const method = answer?.method;
     if (!method) return own;
     const { identifier, role, kid } = method;
     // A register names the party's own keys. An agent's come from its own document.
@@ -393,7 +419,12 @@ export class RootResolver {
     if (root.root === identifier && root.onlyKey !== undefined && root.onlyKey !== kid)
       return false;
     const shown = methods.get(role === "actor" ? `actor:${identifier}` : identifier);
-    return !!shown?.some((key) => key.kid === kid);
+    if (shown) return shown.some((key) => key.kid === kid);
+    const address = documentAddress(identifier);
+    if (!asked.has(address)) return true;
+    // It was read for something else. The key stands when this is the document that gave it.
+    const read = documents.get(address)?.digest;
+    return !!read && answer.path.some(({ says, evidence }) => says === "key" && evidence === read);
   }
 
   #routes(question: Parameters<typeof routesFor>[0], settings: RootSettings, at: string) {
@@ -513,6 +544,8 @@ export class RootResolver {
     }
     if (
       !held ||
+      // An earlier route went down since, so this answer has to be asked again.
+      held.suspended ||
       digestOf(held.found.resolution.authority) !== digestOf(result.authority) ||
       digestOf(identity ?? null) !== digestOf(result.identity ?? null)
     )

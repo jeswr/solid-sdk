@@ -1047,6 +1047,30 @@ type AnswerTarget =
   | { kind: "action" | "configuration" | "trust" | "unknown" }
   | { kind: "ended"; reason: ReasonCode; organisation?: OrganisationQuestion };
 
+/** What this version cannot run together. Each of these would otherwise fail in the middle of work. */
+function checkCombination({ accepted, gates }: AgentRuntimeOptions): void {
+  if (!gates) return;
+  const { trustRoots } = gates;
+  if (
+    gates.mandateStatusAnswers &&
+    (trustRoots ||
+      gates.mandateCredential ||
+      gates.authorizationGrant ||
+      gates.authorityChains ||
+      gates.organizations)
+  )
+    throw new Error("Signed mandate status cannot be combined with another form of authority");
+  if (!trustRoots) return;
+  for (const id of [trustRoots.configuration, ...accepted]) {
+    const configuration = activeConfiguration(gates, id);
+    // An acceptance is not settled, and a deletion is not carried out, with trust roots yet.
+    if (selectsCommitments02(configuration))
+      throw new Error("Trust roots cannot be combined with signed-offer-acceptance 0.2");
+    if (profileVersion(configuration, "usage-control") !== "0.1")
+      throw new Error("Trust roots cannot be combined with usage-control 0.2");
+  }
+}
+
 export class AgentRuntime {
   private readonly verifiedEmailPins = new Map<
     string,
@@ -1134,6 +1158,8 @@ export class AgentRuntime {
   private readonly discoveredSenders = new Map<string, DiscoveredSender>();
   private readonly seenByWireDigest = new Map<string, Iri>();
   private readonly loadedFresh: boolean;
+  /** The record's head at opening or at the last save. Not every ledger has it in the state. */
+  private committedHead: LedgerHead | undefined;
   /** The last saved snapshot, kept only while a record mirror needs {@link saveRecordHead}. */
   private savedState?: RuntimeState;
   private readonly retainedProofDigests = new WeakMap<object, string>();
@@ -1341,6 +1367,7 @@ export class AgentRuntime {
     // A memory ledger can run ahead of the snapshot at a crash, just like a file ledger.
     if (this.hasCommitments02() && savedHead && head && head.seq > savedHead.seq && !recoversTail)
       this.ledger.takeBack(savedHead);
+    this.committedHead = this.ledger.head();
     for (const [id, seen] of Object.entries(this.state.seen))
       if (seen.wireDigest) this.seenByWireDigest.set(seen.wireDigest, id);
     if (!options.gates?.trustRoots) {
@@ -1755,10 +1782,18 @@ export class AgentRuntime {
     // A mirrored row can never be replaced, so the saved head must cover it first.
     const recordMirror = mirror && {
       flush: async () => {
+        this.assertOpen();
         this.saveRecordHead();
         return mirror.flush();
       },
-      ...(mirror.recover ? { recover: () => mirror.recover!() } : {}),
+      ...(mirror.recover
+        ? {
+            recover: async () => {
+              this.assertOpen();
+              await mirror.recover!();
+            },
+          }
+        : {}),
       ...(mirror.maxWaitMs === undefined ? {} : { maxWaitMs: mirror.maxWaitMs }),
     };
     const mirrorGate = recordMirror ? { recordMirror } : {};
@@ -1859,14 +1894,6 @@ export class AgentRuntime {
         ),
       );
     if (gate.mandateStatusAnswers) {
-      if (
-        gate.trustRoots ||
-        gate.mandateCredential ||
-        gate.authorizationGrant ||
-        gate.authorityChains ||
-        gate.organizations
-      )
-        throw new Error("Signed mandate status cannot be combined with another form of authority");
       this.statusAnswers = new MandateStatusGate(
         this.mandateStatusHost(),
         gate.mandateStatusAnswers,
@@ -2394,6 +2421,8 @@ export class AgentRuntime {
     options: AgentRuntimeOptions,
     recordedMessages?: RecordedMessageRestore,
   ): Promise<AgentRuntime> {
+    // Before anything is opened or taken back.
+    checkCombination(options);
     const conformance = [
       ...(options.conformance ?? []),
       ...(options.description?.conformance ?? []),
@@ -9459,14 +9488,17 @@ export class AgentRuntime {
   }
 
   close(): void {
-    if (!this.closed) {
-      // The record is still this runtime's to change, so an unfinished evaluation goes first.
-      this.undoInbound?.();
-      if (this.inboundCheckpointPending) this.persist();
-      if (this.inbound.roots) this.leaveAsSaved();
+    try {
+      if (!this.closed) {
+        // The record is still this runtime's to change, so an unfinished evaluation goes first.
+        this.undoInbound?.();
+        if (this.inboundCheckpointPending) this.persist();
+        if (this.inbound.roots) this.leaveAsSaved();
+      }
+    } finally {
+      this.closed = true;
+      this.store.close();
     }
-    this.closed = true;
-    this.store.close();
   }
 
   /** The next owner gets the last saved state, with the paths that ended since and no row past it. */
@@ -9474,8 +9506,8 @@ export class AgentRuntime {
     if (this.inbound.roots?.hasUnsavedEnds) this.saveRootPathEnds();
     // A ledger file is taken back to its saved head when it is opened again.
     if (this.ledger.recoverUncommittedSuffix) return;
-    const head = (this.savedState ?? this.store.load()).ledgerAuditHead ?? LEDGER_GENESIS;
-    if (this.ledger.head().seq !== head.seq) this.ledger.takeBack(head);
+    const head = this.committedHead;
+    if (head && this.ledger.head().seq !== head.seq) this.ledger.takeBack(head);
   }
 
   /**
@@ -9653,6 +9685,8 @@ export class AgentRuntime {
       "policyModule",
       "approvalPrompt",
       "assertHostAgreementSupport",
+      "agreementsHoldingRecord",
+      "workHoldingRecord",
     ] satisfies (keyof AgentRuntime)[]);
     // These entry points already report refusals as step results.
     const steps = new Set<PropertyKey>([
@@ -9686,6 +9720,8 @@ export class AgentRuntime {
         if (typeof value !== "function" || name === "constructor") return value;
         if (moved.has(name)) return value.bind(target);
         if (steps.has(name)) return async () => target.unsupportedRoots();
+        // A repeat needs a current check of the recipient, which this answer can't wait for.
+        if (name === "mayRepeatReply") return () => false;
         if (name === "receiveEmail")
           return async () => ({ ok: false, reason: "unsupported-configuration" });
         if (name === "admitStatements")
@@ -11369,6 +11405,11 @@ export class AgentRuntime {
     delete evidence.pendingContinuity;
     if (!evidence.credentials && !evidence.mandates && !evidence.senders)
       delete this.state.rootEvidence;
+  }
+
+  /** The host's record of keys is another runtime's to write once this one is closed. */
+  private commitContinuity(): void {
+    if (!this.ended) this.outboundRoots?.commit();
   }
 
   /** An unfinished step can amend only the paths in the last committed snapshot. */
@@ -14048,6 +14089,8 @@ export class AgentRuntime {
         : record?.direction !== "in" ||
           record.digest !== plan.digest ||
           (!record.credentialsAdmitted &&
+            // An admission through trust roots saves this list, and nothing else does.
+            !record.admittedCredentials &&
             this.legacyCredentialDecisions().get(plan.inReplyTo)?.admitted !== true))
     )
       return reject("protocol-violation");
@@ -16462,7 +16505,7 @@ export class AgentRuntime {
       return refused(checked);
     }
     announce(() => this.recordStart(planned));
-    this.outboundRoots?.commit();
+    this.commitContinuity();
     const attempting: EffectState = {
       ...planned,
       authorities,
@@ -22307,7 +22350,7 @@ export class AgentRuntime {
         );
       }
       announce();
-      this.outboundRoots?.commit();
+      this.commitContinuity();
       this.recordSent(message.id, conv.id);
       return this.outboundFromEntry(opts.again);
     }
@@ -22340,6 +22383,7 @@ export class AgentRuntime {
           throw new Error("The outbound release decision was not recorded");
         // Link a committed response before handing its trace to the presentation sink.
         const seen = answered ? this.state.seen[answered] : undefined;
+        let saved = opened !== undefined;
         const linked =
           answered && seen && !seen.responses.includes(message.id)
             ? { [answered]: { ...seen, responses: [...seen.responses, message.id] } }
@@ -22390,6 +22434,7 @@ export class AgentRuntime {
           if (offer && !offer.answer) {
             offer.answer = message.id;
             this.persist();
+            saved = true;
           }
         }
         if (this.commitments02(message.conversation) && message.kind === "accept") {
@@ -22401,6 +22446,15 @@ export class AgentRuntime {
               conv.id,
             );
           this.persist();
+          saved = true;
+        }
+        if (saved || opts.provisional || !this.inbound.roots) return;
+        // With trust roots the host may close this runtime from its trace, so save first.
+        try {
+          this.saveState();
+        } catch (error) {
+          if (answered && seen) this.state.seen[answered] = seen;
+          throw error;
         }
       };
       this.releasePublication = publication;
@@ -22408,7 +22462,7 @@ export class AgentRuntime {
         // Record any pending delivery row before settling the gate decision.
         release.recordDelivery?.();
         release.announce(commit);
-        this.outboundRoots?.commit();
+        this.commitContinuity();
         this.recordSent(entry.id, entry.conversation);
       } finally {
         this.releasePublication = undefined;
@@ -24178,6 +24232,7 @@ export class AgentRuntime {
       domain: { ...saved.domain, [INTERRUPTED_KEY]: step },
     };
     this.saveSnapshot(next);
+    this.committedHead = this.ledger.head();
     this.savedState = next;
   }
 
@@ -24434,6 +24489,7 @@ export class AgentRuntime {
     if (this.inboundWindows) state.senderWindows = this.inboundWindows;
     const saved = copyData({ ...state, ...changes, ...paths });
     this.saveSnapshot(saved);
+    this.committedHead = this.ledger.head();
     this.inbound.roots?.savedEnds();
     if (memory) this.gateMemory.commit(memory);
     if (this.hasRecordMirror) this.savedState = saved;

@@ -14,6 +14,7 @@ import { gateRunProblems } from "../src/engine/gate-runs.js";
 import type { GateContext } from "../src/gates/common.js";
 import { claimSchema } from "../src/gates/inbound.js";
 import { type SigningKey, signCompact } from "../src/mechanisms/jws.js";
+import { LocalDocumentResolver } from "../src/mechanisms/organizations.js";
 import { unverifiedEvidenceClaim } from "../src/mechanisms/selective.js";
 import { TYP } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
@@ -34,8 +35,14 @@ import {
   TrustWorld,
   WEB,
 } from "../src/standins/trust-roots-world.js";
-import { FileLedger, MemoryLedger } from "../src/store/ledger.js";
+import {
+  type EvidenceLedger,
+  FileLedger,
+  MemoryLedger,
+  verifyLedgerAtHead,
+} from "../src/store/ledger.js";
 import { FileStateStore, MemoryStateStore, normaliseState } from "../src/store/state.js";
+import { BASELINE } from "../src/suites/baseline.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
 import { outlineOf } from "../src/trace/types.js";
 import type { Continuity } from "../src/trust/roots/continuity.js";
@@ -394,6 +401,91 @@ describe("retained issuer answers", () => {
     // The admission was saved, so the next owner finishes the write.
     await f.make();
     expect(f.world.settings.continuity).not.toEqual(continuity);
+  });
+
+  it("keeps the saved rows of a ledger that states nothing about how it reopens", async () => {
+    const f = await setup();
+    const inner = new MemoryLedger();
+    const ledger: EvidenceLedger = {
+      head: () => inner.head(),
+      append: (...row) => inner.append(...row),
+      entries: (...range) => inner.entries(...range),
+      takeBack: (head) => inner.takeBack(head),
+    };
+    const store = new MemoryStateStore();
+    const runtime = await f.make({ store, ledger });
+    expect(await runtime.receive(await f.signed())).toMatchObject({ admitted: true });
+    const rows = inner.entries();
+    expect(rows.length).toBeGreaterThan(0);
+    runtime.close();
+    expect(inner.entries()).toEqual(rows);
+  });
+
+  it("takes a ledger file back to its saved head after a handler wrote more", async () => {
+    const f = await setup();
+    const dir = mkdtempSync(join(tmpdir(), "roots-tail-"));
+    const open = () => ({
+      store: new FileStateStore(join(dir, "state")),
+      ledger: new FileLedger(join(dir, "ledger")),
+    });
+    const running = deferred();
+    const resume = deferred();
+    f.onInvoke.mockImplementationOnce(async (ctx) => {
+      ctx.record({ type: "duplicate", message: "urn:late", interrupted: false, at: START });
+      running.resolve();
+      await resume.promise;
+      return { type: "none" };
+    });
+    try {
+      const first = open();
+      const runtime = await f.make(first);
+      const pending = runtime.receive(await f.signed());
+      await running.promise;
+      const saved = required(first.store.load().ledgerAuditHead);
+      expect(first.ledger.head().seq).toBeGreaterThan(saved.seq);
+      runtime.close();
+      resume.resolve();
+      await expect(pending).rejects.toThrow("runtime is closed");
+      const second = open();
+      const next = await f.make(second);
+      await next.recover();
+      const rows = second.ledger.entries();
+      expect(rows.some(({ record }) => record.message === "urn:late")).toBe(false);
+      expect(rows.find(({ seq }) => seq === saved.seq)?.hash).toBe(saved.hash);
+      expect(verifyLedgerAtHead(rows, second.ledger.head()).ok).toBe(true);
+      next.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("restarts no record store after close during a flush that fails", async () => {
+    const flushing = deferred();
+    const resume = deferred();
+    const recover = vi.fn(async () => {});
+    let held = false;
+    const f = await setup({
+      recordMirror: {
+        maxWaitMs: 1000,
+        flush: async () => {
+          if (held) {
+            flushing.resolve();
+            await resume.promise;
+            return false;
+          }
+          return true;
+        },
+        recover,
+      },
+    });
+    f.onInvoke.mockReturnValueOnce({ type: "deliver", output: {} } as never);
+    held = true;
+    const pending = f.send(1);
+    await flushing.promise;
+    f.runtime.close();
+    resume.resolve();
+    await expect(pending).rejects.toThrow("runtime is closed");
+    expect(recover).not.toHaveBeenCalled();
   });
 
   it("reports no success for a delivery that ends after close, and marks it on recovery", async () => {
@@ -1029,7 +1121,10 @@ describe("retained issuer answers", () => {
     }
     expect((await ask(action)).verdict).toBe(state === "accepted" ? "pass" : "indeterminate");
     expect(roots.current(saved).verdict).toBe("pass");
-    expect((await ask(question)).reused).toBeDefined();
+    // During the outage the saved path stands, and a new question waits for the earlier route.
+    const next = await ask(question);
+    if (state === "accepted") expect(next.reused).toBeDefined();
+    else expect(next).toMatchObject({ verdict: "indeterminate", reason: "lookup-failed" });
   });
 
   it("ends a saved path on a newer signed withdrawal learned for another question", async () => {
@@ -3518,6 +3613,9 @@ describe("inbound trust roots", () => {
       "policyModule",
       "approvalPrompt",
       "assertHostAgreementSupport",
+      "agreementsHoldingRecord",
+      "workHoldingRecord",
+      "mayRepeatReply",
     ] as const;
     const unsupported = [
       "reloadMandate",
@@ -3596,14 +3694,11 @@ describe("inbound trust roots", () => {
       "submitMandateWithdrawal",
       "recordClaimClosed",
       "closeConversation",
-      "agreementsHoldingRecord",
       "recordAgreementEnded",
       "holdWitnessReceipt",
-      "workHoldingRecord",
       "concludeEffectUncertain",
       "removeExpiredRecord",
       "checkedOutbound",
-      "mayRepeatReply",
     ] as const;
     expect(runtime.conversations()).toEqual([]);
     expect(runtime.pendingApprovals()).toEqual([]);
@@ -3643,6 +3738,41 @@ describe("inbound trust roots", () => {
       };
       expect(await call(), name).toMatchObject({ reason: "unsupported-configuration" });
     }
+  });
+
+  it("answers a host that asks what holds the record or whether a reply may repeat", async () => {
+    const f = await fixture(await TrustWorld.create());
+    const runtime = await f.make({
+      store: new MemoryStateStore(),
+      ledger: new MemoryLedger(),
+      recordPolicy: { period: "P30D" },
+    });
+    expect(runtime.agreementsHoldingRecord()).toEqual([]);
+    expect(runtime.workHoldingRecord()).toEqual([]);
+    expect(runtime.mayRepeatReply(f.message().id)).toBe(false);
+  });
+
+  it.each([
+    ["mandate status answers", "another form of authority"],
+    ["signed-offer-acceptance 0.2", "signed-offer-acceptance 0.2"],
+    ["usage-control 0.2", "usage-control 0.2"],
+  ])("creates no agent with trust roots and %s, and writes nothing", async (which, message) => {
+    const layer = which === "usage-control 0.2" ? "usage-control" : "commitments";
+    const world = await TrustWorld.create();
+    const gates: Partial<GateContext> = {};
+    const f = await fixture(world, false, principal, world.web, undefined, gates);
+    Object.assign(
+      gates,
+      which === "mandate status answers"
+        ? { mandateStatusAnswers: { resolver: new LocalDocumentResolver({}) } }
+        : { configurations: { [CONFIG_ED25519]: { ...BASELINE, versions: { [layer]: "0.2" } } } },
+    );
+    const store = new MemoryStateStore();
+    const ledger = new MemoryLedger();
+    const { revision } = store;
+    await expect(f.make({ store, ledger })).rejects.toThrow(message);
+    expect(store.revision).toBe(revision);
+    expect(ledger.head()).toEqual(new MemoryLedger().head());
   });
 
   it("refuses direct ingress, agreement invocation and saved outbound access", async () => {

@@ -782,6 +782,12 @@ Ordinary approvals bind the recipient and key in the signed intent's `recipientK
 field, outside the application's parameters. Dispatch checks that binding again.
 `close()` ends the runtime like stopping the process, so a step still waiting for a trust-root
 lookup releases and commits nothing, and the next lookup after reopening reads the evidence again.
+A call to a provider that had begun stays `uncertain` after reopening, also when the provider was
+never reached. Reconciliation settles it, and nothing is sent twice.
+Trust roots cannot be combined with `signed-offer-acceptance` 0.2, `usage-control` 0.2 or signed
+mandate status answers yet. Creating such an agent fails before anything is written.
+A prose reply to a request that trust roots admitted works until the runtime closes. After reopening
+it is refused with `protocol-violation`, because the saved request cannot be verified again yet.
 
 The mandate store projection reuses the loaded credential and preserves ODRL
 rule order and native supplements. The RDF vocabulary uses `awp:pay` for the

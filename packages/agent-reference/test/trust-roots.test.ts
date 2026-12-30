@@ -1715,6 +1715,8 @@ describe("what one lookup does to the answers before it", () => {
   };
   const gone = { saved: false, reused: false };
   const both = { saved: true, reused: true };
+  /** The admitted fact stays, and a new use has to ask again. */
+  const asks = { saved: true, reused: false };
 
   it("ends an answer when a refresh finds another acceptance and not the actor", async () => {
     const w = await world(sector(), acceptedRoot());
@@ -1865,7 +1867,111 @@ describe("what one lookup does to the answers before it", () => {
     expect(brief(await resolver.resolve({ ...question, askAgain: true }))).toBe(
       "indeterminate lookup-failed",
     );
+    expect(await still()).toEqual(asks);
+    // No later route may stand in for the one that is down (TA-10).
+    expect(brief(await resolver.resolve(question))).toBe("indeterminate lookup-failed");
+  });
+
+  it("ends an answer when the only key of a later register is blocked behind an outage", async () => {
+    const w = await world(sector(), third, national);
+    await w.says("fourth", "bank");
+    const from = later(START, -60);
+    w.set({
+      policy: {
+        sourceAuthority: [],
+        ownList: [],
+        blockedKeys: [{ kid: w.key("register").kid, from }],
+      },
+    });
+    const question = w.ask("bank");
+    const { resolver, still } = await warm(w, question);
+    w.web.outage(WEB.body, "down");
+    expect(brief(await resolver.resolve({ ...question, askAgain: true }))).toBe("fail prohibited");
+    expect(await still()).toEqual(gone);
+  });
+
+  it("does not end an answer on the word of a root that was removed during the lookup", async () => {
+    const w = await world(sector(), third, national);
+    await w.says("fourth", "bank");
+    const question = w.ask("bank");
+    const { resolver, still } = await warm(w, question);
+    w.web.outage(WEB.body, "down");
+    await w.says("register", "bank", { status: "withdrawn" });
+    const begin = w.web.begin.bind(w.web);
+    vi.spyOn(w.web, "begin").mockImplementationOnce((sender) => {
+      const lookup = begin(sender);
+      return {
+        ...lookup,
+        async replies(issuer, party) {
+          if (issuer === WEB.register) w.accept(sector(), third);
+          return lookup.replies(issuer, party);
+        },
+      };
+    });
+    expect(brief(await resolver.resolve({ ...question, askAgain: true }))).toBe(
+      "indeterminate lookup-failed",
+    );
+    w.web.outage(WEB.body, undefined);
+    expect((await still()).saved).toBe(true);
+  });
+
+  it("keeps an agent's answer when an earlier route accepts and nobody asked for the agent's key", async () => {
+    const purposes = [PURPOSE, savings];
+    const w = await world(sector({ purposes }), acceptedRoot({ purposes }));
+    const { resolver, still } = await warm(w, w.ask("bankAgent"));
+    await w.says("body", "bank", { purposes });
+    expect(brief(await resolver.resolve(w.ask("bank", { purpose: savings })))).toBe("pass");
     expect(await still()).toEqual(both);
+  });
+
+  it("applies a newer reply only within the scope of the delegation it was asked under", async () => {
+    const w = await world(acceptedRoot(), sector({ purposes: [savings] }));
+    const old = w.reply("register", "bank", { purposes: [savings] });
+    await w.says("body", "register", { purposes: [savings] });
+    await w.web.reply(WEB.bank, old);
+    const { resolver, still } = await warm(w, w.ask("bank", { purpose: savings }));
+    w.pass(1);
+    await w.web.reply(WEB.bank, old, w.reply("register", "bank", { purposes: [PURPOSE, savings] }));
+    expect(brief(await resolver.resolve(w.ask("bank")))).toBe("pass");
+    expect(await still()).toEqual(both);
+  });
+
+  it("keeps an answer when the root of an earlier route without an entry changes its key", async () => {
+    const w = await world(sector(), acceptedRoot());
+    const { resolver, still } = await warm(w, w.ask("bank", { subject: WEB.bank }));
+    await w.web.publish(WEB.body, [{ key: w.key("new"), for: "assertionMethod" }]);
+    expect(brief(await resolver.resolve(w.ask("bank", { subject: WEB.robin })))).toBe("pass");
+    expect(await still()).toEqual(both);
+  });
+
+  it("knows what a verified withdrawal ends before the lookup is over", async () => {
+    const purposes = [PURPOSE, savings];
+    const w = await world(acceptedRoot({ purposes }), sector({ purposes }));
+    await w.says("root", "register", { purposes });
+    const { resolver, still } = await warm(w, w.ask("bank"));
+    await w.says("register", "bank", { status: "withdrawn" });
+    const waiting = deferred();
+    const release = deferred();
+    const begin = w.web.begin.bind(w.web);
+    vi.spyOn(w.web, "begin").mockImplementationOnce((sender) => {
+      const lookup = begin(sender);
+      return {
+        ...lookup,
+        async document(address) {
+          if (address === WEB.body.split("#")[0]) {
+            waiting.resolve();
+            await release.promise;
+          }
+          return lookup.document(address);
+        },
+      };
+    });
+    const asked = resolver.resolve(w.ask("bank", { purpose: savings }));
+    await waiting.promise;
+    expect(resolver.hasUnsavedEnds).toBe(true);
+    release.resolve();
+    expect(brief(await asked)).toBe("fail source-unknown");
+    expect(await still()).toEqual(gone);
   });
 
   it.each([
@@ -1903,14 +2009,23 @@ describe("what one lookup does to the answers before it", () => {
   });
 
   it("keeps an answer in a plain outage of any route", async () => {
-    for (const down of [WEB.body, WEB.root]) {
+    for (const [down, why] of [
+      [WEB.body, "down"],
+      // Reaching a fetch limit does not stop the use of a key already held (TA-19).
+      [WEB.body, "limited"],
+      [WEB.root, "down"],
+    ] as const) {
       const w = await world(sector(), acceptedRoot());
       const question = w.ask("bank");
       const { resolver, still } = await warm(w, question);
-      w.web.outage(down, "down");
+      w.web.outage(down, why);
       expect(brief(await resolver.resolve({ ...question, askAgain: true }))).toBe(
         "indeterminate lookup-failed",
       );
+      // An answer of a route after the one that is down waits until that one is back (TA-10).
+      expect(await still()).toEqual(down === WEB.body && why === "down" ? asks : both);
+      w.web.outage(down, undefined);
+      expect(brief(await resolver.resolve(question))).toBe("pass");
       expect(await still()).toEqual(both);
     }
   });

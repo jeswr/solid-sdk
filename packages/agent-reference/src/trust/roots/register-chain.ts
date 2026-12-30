@@ -47,6 +47,8 @@ export interface LookupContext {
   readonly answers: Pick<SignedAnswers, "ends">;
   /** Replies served by the issuer for this party, after verification. */
   readonly served: (issuer: Iri, digests: readonly Digest[]) => void;
+  /** The signed words of a register, as soon as they are verified. The lookup may never end. */
+  readonly heard?: (words: readonly SignedAnswer[]) => void;
   readonly routes: Observation[];
   /** Methods observed for each identifier and relationship in a fetched document. */
   readonly methods: Map<string, readonly DocumentKey[]>;
@@ -296,13 +298,15 @@ export function decideRoute(
   }
 }
 
-/** Only the party asked about depends on this exact signed reply. */
+/** Only the party asked about depends on this exact signed reply, within what its issuer received:
+ * the same issuer may have received something else by another delegation. */
 function partyAnswers(reply: Reply, party: Iri, received: ReplyScope): SignedAnswer[] {
   const { issuer, issuedAt, evidence, stated, status } = reply;
   const refusal = status !== "authorized";
-  const purposes = refusal && !stated.purposes.length ? received.purposes : stated.purposes;
+  const scope = overlap(stated, received);
+  const purposes = refusal && !stated.purposes.length ? received.purposes : scope.purposes;
   const claims = stated.claimTypes.length
-    ? stated.claimTypes
+    ? scope.claimTypes
     : [...(refusal ? received.claimTypes : []), ANY_CLAIM];
   return purposes.map((purpose) => ({
     name: digestBytes(JSON.stringify([issuer, party, purpose])),
@@ -336,7 +340,7 @@ function subjectAnswers(reply: Reply, received: ReplyScope, at: string): SignedA
 export async function verifyRegisterChain(
   root: AcceptedRoot,
   question: RootQuestion,
-  { policy, profile, dereference, at, answers, served, routes, methods }: LookupContext,
+  { policy, profile, dereference, at, answers, served, heard, routes, methods }: LookupContext,
   { path, news }: Walk,
 ): Promise<Route> {
   const backing: AnswerInUse[] = [];
@@ -363,8 +367,8 @@ export async function verifyRegisterChain(
   const observation: Observation = { root, registers: new Map() };
   routes.push(observation);
   const { registers } = observation;
-  const blocked = (issuer: Iri) => {
-    observation.stopped = { at: issuer, why: "blocked" };
+  const blocked = (issuer: Iri, under?: Digest) => {
+    observation.stopped = { at: issuer, why: "blocked", ...(under && { under }) };
     step(issuer, "accepted-root", "blocked");
     return end("refused", "fail", "prohibited");
   };
@@ -453,6 +457,7 @@ export async function verifyRegisterChain(
       const exact = replies.flatMap((reply) => partyAnswers(reply, question.party, received));
       const words = [...exact, ...replies.flatMap((reply) => subjectAnswers(reply, received, at))];
       news.push(...words);
+      heard?.(words);
 
       registers.set(under, { received, replies, incomplete: replies.length < read.length });
       const decision = decideRoute(observation, question);
@@ -541,6 +546,8 @@ export async function verifyRegisterChain(
             ...(expires === undefined ? {} : { expires }),
           },
         };
+      // With every current key blocked, the register is blocked and its reply is not bad evidence.
+      if (current.length && !listed.length) return blocked(about, evidence);
       received = overlap(received, reply.allows);
       keys = listed;
       under = evidence;

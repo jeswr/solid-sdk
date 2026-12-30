@@ -6,6 +6,7 @@ import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 import { describe, expect, it, vi } from "vitest";
+import { digestContent } from "../src/core/canonical.js";
 import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { mandateOf, permit } from "../src/fixtures/credentials.js";
 import { signCompact } from "../src/mechanisms/jws.js";
@@ -42,6 +43,7 @@ async function fixture(
   flush?: () => Promise<boolean>,
   bounded = false,
   messageOnly = false,
+  prose = false,
 ) {
   const world = await TrustWorld.create();
   world.accept(root, direct);
@@ -50,24 +52,37 @@ async function fixture(
     { key: world.key("robinAgent"), for: "authentication" },
   ]);
   const f = await controlsFixture(hold, !hold);
-  const receiver = messageOnly
-    ? await reissue(f.receiver, {
-        now: f.now(),
-        mandate: mandateOf(
-          "receiver",
-          [{ type: "permission", action: "use", target: operation.id }],
-          [{ type: "permission", action: "distribute", target: "urn:claim:registration" }],
-        ),
-        representationOperations: [operation.id],
-        validityDays: 60,
-      })
-    : f.receiver;
+  const receiver =
+    messageOnly || prose
+      ? await reissue(f.receiver, {
+          now: f.now(),
+          mandate: mandateOf(
+            "receiver",
+            [{ type: "permission", action: "use", target: operation.id }],
+            [
+              {
+                type: "permission",
+                action: "distribute",
+                target: prose ? operation.id : "urn:claim:registration",
+              },
+            ],
+          ),
+          representationOperations: [operation.id],
+          validityDays: 60,
+        })
+      : f.receiver;
   const onInvoke = vi.fn<(ctx: HandlerContext) => HandlerReply | Promise<HandlerReply>>(f.onInvoke);
   const make = (extra: Parameters<typeof f.make>[0] = {}) =>
     f.make({
       mandateJws: receiver.mandateJws,
       ...extra,
-      handlers: [{ ...f.handler, onInvoke }],
+      handlers: [
+        {
+          ...f.handler,
+          onInvoke,
+          ...(prose && { contentProfile: { vocabulary: {}, proseReply: { maxBytes: 1024 } } }),
+        },
+      ],
       limits: { maxEvidenceItems },
       now: () => new Date(world.at),
       gates: {
@@ -576,6 +591,81 @@ describe("outbound trust roots", () => {
     const reopened = await f.make();
     expect([...reopened["gateMemory"].facts.values()][0]?.issuerPathEnd).toBe("method-changed");
     expect((await reopened.startInvocation(input)).outbound).toHaveLength(1);
+  });
+
+  it("saves a reply before its trace, and leaves the host's keys alone after a close from there", async () => {
+    const f = await fixture();
+    f.onInvoke.mockReturnValueOnce({ type: "deliver", output: {} });
+    let atGo: ReturnType<typeof f.store.load> | undefined;
+    let continuity: unknown;
+    const events = f.trace.events.bind(f.trace);
+    const sink = f.trace.sink("receiver");
+    const emit = sink.emit.bind(sink);
+    vi.spyOn(f.trace, "sink").mockReturnValue(
+      Object.assign(Object.create(sink), {
+        emit: (...event: Parameters<typeof emit>) => {
+          emit(...event);
+          const [row] = event;
+          if (atGo || row.part !== "outbound-gate" || row.kind !== "decision") return;
+          atGo = f.store.load();
+          continuity = f.world.settings.continuity;
+          runtime.close();
+        },
+      }),
+    );
+    const runtime = await f.make();
+    const wire = await f.wire();
+    await expect(runtime.receive(wire)).rejects.toThrow("runtime is closed");
+    expect(events().findLast((e) => e.part === "outbound-gate" && e.outcome)?.outcome).toBe("go");
+    const reply = required(Object.keys(required(atGo).outbox)[0]);
+    expect(Object.values(required(atGo).seen).flatMap(({ responses }) => responses)).toEqual([
+      reply,
+    ]);
+    expect(f.world.settings.continuity).toEqual(continuity);
+    vi.restoreAllMocks();
+    // The next owner has the reply that the record says may go.
+    const next = await f.make();
+    expect((await next.receive(wire)).outbound.map(({ id }) => id)).toEqual([reply]);
+  });
+
+  it("sends a prose reply to a request that trust roots admitted", async () => {
+    const f = await fixture(false, 16, undefined, false, false, true);
+    f.onInvoke.mockReturnValueOnce({ type: "none" });
+    const incoming = await f.runtime.receive(await f.wire());
+    expect(incoming).toMatchObject({ admitted: true });
+    const text = "Thank you. We have your registration.";
+    const id = required(incoming.messageId);
+    const reply = () => ({
+      kind: "reply" as const,
+      inReplyTo: id,
+      digest: required(incoming.messageDigest),
+      text,
+      intent: {
+        action: "use",
+        operation: operation.id,
+        target: operation.id,
+        recipient: WEB.robin,
+        purpose: PURPOSE,
+        conversation: required(incoming.conversation),
+        parameters: { inReplyTo: id, contentDigest: digestContent(text) },
+      },
+    });
+    // A reply that names another request than the admitted one stays refused.
+    expect(
+      await f.runtime.sendMessage(required(incoming.conversation), {
+        ...reply(),
+        digest: digestContent("another request"),
+      }),
+    ).toMatchObject({ reason: "protocol-violation", outbound: [] });
+    // The principal sees the exact text first, as without trust roots.
+    expect(await f.runtime.sendMessage(required(incoming.conversation), reply())).toMatchObject({
+      disposition: "pending-approval",
+      reason: "context-not-clear",
+    });
+    const sent = await f.approve(f.runtime, "approve", required(incoming.conversation));
+    expect(sent.outbound, JSON.stringify([sent.reason, sent.detail])).toMatchObject([
+      { kind: "deliver", message: { inReplyTo: id, content: [{ bytes: text }] } },
+    ]);
   });
 
   it("drops an approval still looking up its recipient when the runtime closes", async () => {

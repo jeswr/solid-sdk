@@ -12,7 +12,7 @@ import type { SignedAnswers } from "../signed-answers.js";
 import type { FetchedDocument } from "./dereference.js";
 import type { AcceptedRoot } from "./entry.js";
 import type { Found } from "./lookup.js";
-import type { RootQuestion, RootResolution } from "./question.js";
+import type { RootQuestion, RootResolution, RootStep } from "./question.js";
 import type { Observation } from "./register-chain.js";
 import type { DomainRules, RootProfile } from "./settings.js";
 import { type DocumentKey, documentAddress, webIdKeys } from "./webid-document.js";
@@ -72,19 +72,32 @@ interface Entry {
   readonly verifiedAt: string;
   readonly askAgainAt: string;
   readonly until: string;
+  /** A lookup found an earlier route down, so this answer waits until it is asked again (TA-10). */
+  readonly suspended?: true;
 }
-export interface Usable extends Pick<Entry, "found" | "verifiedAt" | "until"> {
+export interface Usable extends Pick<Entry, "found" | "verifiedAt" | "until" | "suspended"> {
   /** Whether it may be used without asking again. */
   readonly fresh: boolean;
 }
 /** What one lookup learned, including evidence outside its final path. */
 export interface Observations {
   readonly party: Iri;
+  /** The addresses asked for, also those that gave no answer. */
+  readonly asked: Set<string>;
   readonly documents: Map<string, { document: FetchedDocument; digest: Digest } | null>;
   readonly replies: Map<Iri, readonly Digest[]>;
   readonly routes: Observation[];
   readonly methods: Map<string, readonly DocumentKey[]>;
 }
+
+/** The part of a path that an accepted answer rests on. The routes before it had no entry. */
+const accepted = (path: readonly RootStep[]) =>
+  path.slice(
+    Math.max(
+      0,
+      path.findLastIndex(({ kind, says }) => kind === "accepted-root" && says === "accepted"),
+    ),
+  );
 
 const later = (at: string, seconds: number) =>
   new Date(Date.parse(at) + seconds * 1000).toISOString();
@@ -135,7 +148,7 @@ export class RootCache {
   /** A document can change, or an issuer can stop serving a reply, whatever its signing time. */
   observe(
     pending: Observations,
-    displaced: (answer: RootResolution, entry?: AcceptedRoot) => boolean,
+    displaced: (answer: RootResolution, entry?: AcceptedRoot) => "ended" | "suspended" | undefined,
     invalidate?: (
       changed: (
         result: RootResolution,
@@ -143,10 +156,12 @@ export class RootCache {
       ) => "method-changed" | "route-changed" | undefined,
     ) => void,
   ): void {
-    const steps = (answer: RootResolution) =>
-      [...answer.authority.path, ...(answer.identity?.path ?? [])].filter(
+    const steps = ({ authority, identity }: RootResolution) => {
+      const part = authority.verdict === "pass" ? accepted : (path: readonly RootStep[]) => path;
+      return [...part(authority.path), ...part(identity?.path ?? [])].filter(
         ({ kind, says }) => kind === "document" && says !== "unreachable",
       );
+    };
     const documents = pending.documents;
     // Serving an unexpired reply again at the issuer's authenticated HTTPS address reaffirms it.
     const { replies, party } = pending;
@@ -170,8 +185,9 @@ export class RootCache {
           return "method-changed" as const;
         return "route-changed" as const;
       }
+      const now = displaced(result, entry);
       if (
-        displaced(result, entry) ||
+        now === "ended" ||
         (question?.party === party &&
           path.some(
             ({ says, at, evidence }) =>
@@ -181,10 +197,18 @@ export class RootCache {
           ))
       )
         return "route-changed" as const;
+      return now;
     };
-    for (const [name, entry] of this.#entries)
-      if (changed(entry.found.resolution, entry.found.entry)) this.#entries.delete(name);
-    invalidate?.(changed);
+    for (const [name, entry] of this.#entries) {
+      const change = changed(entry.found.resolution, entry.found.entry);
+      if (change === "suspended") this.#entries.set(name, { ...entry, suspended: true });
+      else if (change) this.#entries.delete(name);
+    }
+    invalidate?.((result, entry) => {
+      const change = changed(result, entry);
+      // An outage says nothing about a fact that was already admitted.
+      return change === "suspended" ? undefined : change;
+    });
   }
 
   get size(): number {
@@ -203,8 +227,9 @@ export class RootCache {
       this.#entries.delete(name);
       return undefined;
     }
-    const { found, verifiedAt, until, askAgainAt } = entry;
-    return { found, verifiedAt, until, fresh: instantBefore(at, askAgainAt) };
+    const { found, verifiedAt, until, askAgainAt, suspended } = entry;
+    const fresh = !suspended && instantBefore(at, askAgainAt);
+    return { found, verifiedAt, until, fresh, ...(suspended && { suspended }) };
   }
 
   /** Keep what a lookup established. Nothing is kept that expires before it could be used. */
