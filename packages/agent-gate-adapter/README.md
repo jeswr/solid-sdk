@@ -76,7 +76,7 @@ The adapter refuses runtimes with a configured independent record mirror at star
    has to trust the folder's contents: requests are signed by the gate, answers by the
    principal, and each side checks the other's signature before using an entry.
 3. Compare both public key thumbprints with the peer out of band, then run
-   `answerable-adapter --dir "$GATE" pin peer-card.json --party-thumbprint "$PARTY_KID" --actor-thumbprint "$ACTOR_KID" --default-lifetime-days 365`.
+   `answerable-adapter --dir "$GATE" pin peer-card.json --party-thumbprint="$PARTY_KID" --actor-thumbprint="$ACTOR_KID" --default-lifetime-days 365`.
    Choose a positive whole number of days if either key lacks an expiry. Each pin
    expires at the earlier of its stated expiry and the end of that period. The
    programmatic option is `defaultLifetimeDays`.

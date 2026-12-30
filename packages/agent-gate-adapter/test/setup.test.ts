@@ -153,10 +153,8 @@ test("provisions separate key files, checks both pin thumbprints and verifies th
       directory,
       "pin",
       cardPath,
-      "--party-thumbprint",
-      card.partyKey.kid,
-      "--actor-thumbprint",
-      card.actorKey.kid,
+      `--party-thumbprint=${card.partyKey.kid}`,
+      `--actor-thumbprint=${card.actorKey.kid}`,
     ];
     await expect(adapterCli(args)).rejects.toThrow(/--default-lifetime-days/);
     await expect(adapterCli([...args, "--default-lifetime-days", "0"])).rejects.toThrow(
