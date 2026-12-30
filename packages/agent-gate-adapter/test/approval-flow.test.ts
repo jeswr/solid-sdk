@@ -161,6 +161,8 @@ async function harness(existing?: { root: string; engine: Engine }) {
     failSave?: boolean;
     /** Override fields of the next release row's approval binding. */
     binding?: { approval?: string; intentDigest?: string };
+    /** A last check stops the next release after its row was written, for this reason. */
+    abort?: string;
   } = {};
   const { prompts, sink } = approvalPrompts(undefined, stateDir);
   const runtime = {
@@ -219,6 +221,8 @@ async function harness(existing?: { root: string; engine: Engine }) {
           },
         });
       }
+      const { abort } = hooks;
+      if (abort) record({ type: "message-release-aborted", id: released, reason: abort });
       // The rows are appended but the state save fails: nothing past the checkpoint is saved.
       if (hooks.failSave) {
         hooks.failSave = false;
@@ -234,6 +238,8 @@ async function harness(existing?: { root: string; engine: Engine }) {
       if (decision === "reheld") park(held, conversation);
       commit();
       if (hooks.hangAfter) return new Promise(() => undefined);
+      if (abort)
+        return { disposition: "rejected", reason: "stale-data", decisions: [], outbound: [] };
       if (decision === "permit-unreleased")
         // A final release check refused the exact message after the permit was recorded.
         return {
@@ -1368,6 +1374,26 @@ test("a release row with another approval id or another digest is never a releas
     // The same holds when the record settles the status after a restart.
     const again = await harness({ root: h.root, engine: h.engine });
     expect(await again.adapter.status(asked.id)).toEqual(status);
+  }
+});
+
+test.each([
+  ["stale-data", "stale-data"],
+  ["a reason the adapter does not know", "not-authorised"],
+])("a release that was stopped after its row is never a release (%s)", async (abort, reason) => {
+  // Both when the engine answers and when the adapter stopped before it saved the outcome.
+  for (const hangAfter of [false, true]) {
+    const h = await harness();
+    const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
+    Object.assign(h.hooks, { abort, hangAfter });
+    h.approve(D1);
+    const stopped = { id: asked.id, outcome: "stop", reason };
+    if (hangAfter) {
+      void h.adapter.status(asked.id);
+      await vi.waitFor(() => expect(h.submitted).toEqual([D1]));
+    } else expect(await h.adapter.status(asked.id)).toEqual(stopped);
+    const again = await harness({ root: h.root, engine: h.engine });
+    expect(await again.adapter.status(asked.id)).toEqual(stopped);
   }
 });
 
