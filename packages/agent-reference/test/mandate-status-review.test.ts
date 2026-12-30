@@ -1125,10 +1125,20 @@ it.each([
     reason: failure,
     outbound: [],
   });
-  // Nothing left the agent, so the approval is not recorded as used. Its question is closed.
+  // Nothing left the agent, so the approval is not recorded as used.
   expect(f.agents.bank.store.load().usedApprovals[approval.id]).toBeUndefined();
-  expect(f.agents.bank.store.load().pending[approval.actionDigest]).toBeUndefined();
   armed = false;
+  if (failure === "lookup-failed") {
+    // An unreadable status says nothing about the answer, so it can be given again.
+    expect(f.agents.bank.store.load().pending[approval.actionDigest]).toBeDefined();
+    const reopened = await f.make("bank");
+    expect(kinds(await reopened.submitOrganisationApproval(signed))).toEqual(["accept"]);
+    expect(f.agents.bank.store.load().usedApprovals[approval.id]).toBe(true);
+    expect(f.agents.bank.store.load().pending[approval.actionDigest]).toBeUndefined();
+    expect(await reopened.submitOrganisationApproval(signed)).toMatchObject({ outbound: [] });
+    return;
+  }
+  expect(f.agents.bank.store.load().pending[approval.actionDigest]).toBeUndefined();
   expect(await bank.submitOrganisationApproval(signed)).toMatchObject({
     disposition: "rejected",
     outbound: [],

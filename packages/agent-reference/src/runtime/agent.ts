@@ -16971,6 +16971,14 @@ export class AgentRuntime {
     if (release.paymentRule) this.movePaymentReservation(plan, release.paymentRule, at);
     const blocked = this.effectAgreementRefusal(saved);
     if (blocked) return blocked.reason;
+    // The mandate can have changed since the decision that was recorded.
+    const recorded = this.ledger
+      .entries()
+      .findLast(
+        ({ record }) => record.type === "authorisation-decision" && record.actionDigest === digest,
+      )?.record as unknown as AuthorisationDecision | undefined;
+    if (recorded && basisOf(release.decision) !== basisOf(recorded))
+      this.recordDecision(release.decision);
     return {
       approvalCurrent: this.approvalCurrent(
         intent,
@@ -20780,6 +20788,8 @@ export class AgentRuntime {
           if (!(error instanceof MessageReleaseError)) throw error;
           return error.result;
         });
+        if (this.reopenQuestion(waiting, result))
+          this.state.organisationApprovals[a.actionDigest] = prior;
         this.persist();
         return result;
       } finally {
@@ -21475,7 +21485,35 @@ export class AgentRuntime {
       });
     }
     await this.refreshApprovalActors(pending.intent);
-    return this.resumeApproved(pending, a);
+    const result = await this.resumeApproved(pending, a).catch((error: unknown) => {
+      if (error instanceof MessageReleaseError && this.reopenQuestion(pending, error.result))
+        this.persist();
+      throw error;
+    });
+    if (this.reopenQuestion(pending, result)) this.persist();
+    return result;
+  }
+
+  /**
+   * A mandate status that could not be read says nothing about the answer, so the question stays
+   * open for another try. A later version of the commitments and an effect keep the step itself.
+   */
+  private reopenQuestion(pending: PendingAction, result: StepResult): boolean {
+    const digest = pending.actionDigest;
+    const conv = this.state.conversations[pending.conversation];
+    if (
+      result.reason !== "lookup-failed" ||
+      result.outbound.length > 0 ||
+      this.statusAnswers?.refusal(digest)?.reason !== "lookup-failed" ||
+      (pending.continuation as unknown as Continuation).type === "effect" ||
+      !conv ||
+      isTerminal(conv.phase) ||
+      this.commitments02(conv.id) ||
+      this.state.pending[digest]
+    )
+      return false;
+    this.state.pending[digest] = pending;
+    return true;
   }
 
   private async resumeApproved(
