@@ -2650,3 +2650,53 @@ it("keeps the issuer's elapsed duty in the signed statement and rejects an added
     ).toMatchObject({ outcome: "stop", reason: "terms-not-acceptable" });
   }
 });
+
+it("asks no named approver about a question that has ended (sst-ans.417)", async () => {
+  const f = await fixture({ recordPolicy: { period: "P30D" } });
+  f.advance("2026-12-13T08:59:59.000Z");
+  const request = required((await f.runtime.pendingNamedApprovalRequests())[0]);
+  f.advance("2026-12-13T09:00:00.000Z");
+  expect(await f.runtime.pendingNamedApprovalRequests()).toEqual([]);
+  const send = vi.fn();
+  expect(await f.runtime.transmit(request, { send })).toMatchObject({ status: "refused" });
+  expect(send).not.toHaveBeenCalled();
+});
+
+it.each([
+  undefined,
+  { period: "P30D" },
+])("records why a late answer of an approver was refused, once (policy %s)", async (recordPolicy) => {
+  const f = await fixture({ recordPolicy });
+  const answer = await f.sign({ id: "urn:approval:slow" });
+  const foreign = await f.sign({ id: "urn:approval:foreign" }, f.other.actorKey);
+  f.advance(end);
+  for (const jws of [answer, foreign, answer])
+    expect(await f.runtime.submitOrganisationApproval(jws)).toMatchObject({
+      disposition: "rejected",
+      reason: "approval-denied",
+    });
+  expect(
+    f.ledger
+      .entries()
+      .map(({ record }) => record)
+      .filter(({ type }) => type === "approval-refused"),
+  ).toEqual([
+    expect.objectContaining({
+      id: "urn:approval:slow",
+      issuer: person,
+      reason: "expired",
+      actionDigest: f.pending.actionDigest,
+    }),
+  ]);
+  expect(f.released()).toBe(0);
+  // A fresh answer to the same question still counts.
+  expect(
+    (
+      await f.submit({
+        id: "urn:approval:fresh",
+        issuedAt: end,
+        validUntil: "2026-11-13T11:00:00.000Z",
+      })
+    ).disposition,
+  ).toBe("accepted");
+});

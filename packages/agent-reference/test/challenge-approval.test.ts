@@ -20,6 +20,7 @@ import {
 } from "../src/reference/main-fixtures.js";
 import { Cast, craftSigned, newIssuer, signClaim } from "../src/scenarios/common.js";
 import { MemoryStateStore } from "../src/store/state.js";
+import { TraceRecorder } from "../src/trace/recorder.js";
 import { required } from "./helpers/runtime-controls.js";
 
 const recordPolicy = { period: "P30D" };
@@ -44,6 +45,7 @@ async function challenged(
     claimTypes: ["identity.approval"],
     subjects: "any",
   });
+  const trace = new TraceRecorder();
   const gates = {
     ...MORTGAGE_CONTENT,
     vocabulary: {
@@ -54,7 +56,7 @@ async function challenged(
   };
   const requester = new BalanceRequestHandler();
   const { runtime, ledger } = await cast.runtime(SAM.name, [requester], [], undefined, {
-    gates,
+    gates: { ...gates, sink: trace.sink(SAM.name) },
     recordPolicy: policy,
   });
   const { runtime: bank } = await cast.runtime(
@@ -164,6 +166,7 @@ async function challenged(
     });
   return {
     runtime,
+    trace,
     ledger,
     conversation,
     actionDigest: pending.actionDigest,
@@ -223,6 +226,14 @@ it.each(
     );
     expect(rows.filter((r) => r.type === "question-dropped")).toHaveLength(policy ? 1 : 0);
     const refusals = rows.filter(({ type }) => type === "approval-refused");
+    if (path !== "retry") {
+      const shown = f.trace
+        .events()
+        .filter((e) => e.part === "principal" && e.kind === "record" && e.outcome === "refuse");
+      expect(shown).toEqual([
+        expect.objectContaining({ reason: "expired", actionDigest: f.actionDigest }),
+      ]);
+    }
     expect(refusals).toEqual([
       expect.objectContaining({
         reason: "expired",

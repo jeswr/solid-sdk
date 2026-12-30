@@ -4745,7 +4745,7 @@ export class AgentRuntime {
         // A stop can arrive during any wait here, and then no request may go out.
         if (this.stopped) break;
         const at = this.now();
-        const rule = this.namedApprovalRule(pending, at);
+        const rule = this.namedRequestRule(pending, at);
         if (!rule?.people?.length) continue;
         const approvals = this.designatedApprovals(pending.intent, rule, at);
         if (approvals.state !== "missing") continue;
@@ -4862,7 +4862,7 @@ export class AgentRuntime {
       );
     };
     const named = () =>
-      this.namedApprovalRule(pending, this.now())?.people?.includes(to.party) === true;
+      this.namedRequestRule(pending, this.now())?.people?.includes(to.party) === true;
     // The request is a message like any other, so it passes the outbound gate (CORE-OUT-12).
     const release = async (): Promise<OutboxEntry> => {
       await this.statusAnswers?.read(id, message.conversation);
@@ -4949,6 +4949,12 @@ export class AgentRuntime {
     });
     if (decision.outcome === "approval-required" || decision.outcome === "permit")
       return this.outbound.actionApprovalRule(pending.intent, matched, at);
+  }
+
+  /** The rule for a request to a named approver. Nobody is asked about a question that ended. */
+  private namedRequestRule(pending: PendingAction, at: string): ApprovalsRule | undefined {
+    const { end } = this.questionEnd(pending);
+    return end && !instantBefore(at, end) ? undefined : this.namedApprovalRule(pending, at);
   }
 
   private recordNamedApprovalHold(
@@ -10332,6 +10338,10 @@ export class AgentRuntime {
       ...(approval ? { id: approval.id, issuer: approval.issuer } : {}),
       at: this.now(),
     });
+    if (approval) {
+      this.showRefusedApproval(approval.actionDigest, "expired");
+      this.keepRefusedApproval(approval);
+    }
     this.closeLocally(conv.id, "refused", "expired");
     this.persist();
     return this.result("rejected", { conversation: conv.id, reason: "expired", outbound: [] });
@@ -19471,7 +19481,7 @@ export class AgentRuntime {
       this.approvalConfiguration(pending.conversation) !== message.configuration
     )
       return false;
-    const rule = this.namedApprovalRule(pending, at);
+    const rule = this.namedRequestRule(pending, at);
     if (
       !rule?.people?.includes(party) ||
       digestOf(message.body.input) !==
@@ -20591,6 +20601,10 @@ export class AgentRuntime {
           });
         };
         if (!a || !check.signer) return refuse("approval-denied");
+        const expired = this.refuseExpiredAnswer({ ...a, kid: check.signer.kid }, target, () =>
+          this.record(check.verification),
+        );
+        if (expired) return expired;
         if (
           !instantBefore(at, a.validUntil) ||
           !instantAtOrBefore(a.issuedAt, at) ||
@@ -20958,17 +20972,57 @@ export class AgentRuntime {
       this.recordRefusedApproval(approval, reason);
     if (!closed) this.showRefusedApproval(approval.actionDigest, reason);
     // Only something that left the agent uses an answer up.
-    if (!used)
-      this.state.refusedApprovals = {
-        ...this.state.refusedApprovals,
-        [approval.id]: approval.validUntil,
-      };
+    if (!used) this.keepRefusedApproval(approval);
     this.persist();
     return this.result("rejected", {
       reason,
       ...(used && reason === "approval-denied" ? { detail: "approval already used" } : {}),
       outbound: [],
     });
+  }
+
+  /** An approver's own answer that ended before it arrived. Anyone else's gets no row here. */
+  private refuseExpiredAnswer(
+    answer: OrganisationApproval,
+    target: AnswerTarget | undefined,
+    verified: () => void,
+  ): StepResult | undefined {
+    const at = this.now();
+    if (
+      instantBefore(at, answer.validUntil) ||
+      !instantBefore(answer.issuedAt, answer.validUntil) ||
+      this.approvalBeforeStop(answer.issuedAt)
+    )
+      return;
+    const ended = target?.kind === "ended" ? target.organisation : undefined;
+    const pending = this.state.pending[answer.actionDigest];
+    const waiting = pending?.conversation === answer.conversation ? pending : undefined;
+    const rule = ended?.rule ?? (waiting && this.namedApprovalRule(waiting, at));
+    const conversation = ended?.conversation ?? waiting?.intent.conversation;
+    if (!rule || !conversation) return;
+    const requester = ended?.requester ?? this.approvalRequester(conversation);
+    // Whether it was theirs to give is judged at the time that they gave it.
+    const { valid } = this.designatedApprovals(
+      { conversation, requester, answer },
+      rule,
+      answer.issuedAt,
+      { allowUsed: true },
+    );
+    if (!valid.length) return;
+    verified();
+    const late = this.refuseLateApproval(answer, target);
+    if (late) return late;
+    if (!this.approvalClosed(answer.id)) {
+      this.recordRefusedApproval(answer, "expired");
+      this.showRefusedApproval(answer.actionDigest, "expired");
+      this.keepRefusedApproval(answer);
+    }
+    this.persist();
+    return this.result("rejected", { reason: "approval-denied", outbound: [] });
+  }
+
+  private keepRefusedApproval({ id, validUntil }: Pick<OwnerApproval, "id" | "validUntil">) {
+    this.state.refusedApprovals = { ...this.state.refusedApprovals, [id]: validUntil };
   }
 
   private showRefusedApproval(digest: string, reason: ReasonCode) {
@@ -25553,7 +25607,7 @@ export class AgentRuntime {
 
   private recordChange(agreement: Agreement, acceptDigest: string, effectiveAt?: string) {
     const party = this.agreementPeerParty(agreement);
-    const settling = effectiveAt && agreement.acceptor.actor === this.identity.actor;
+    const settling = effectiveAt && !this.offeredByUs(agreement);
     const row = this.record({
       type: effectiveAt ? "agreement-settled" : "agreement-pending",
       ...(!settling && {

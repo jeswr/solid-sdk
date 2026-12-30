@@ -2961,6 +2961,19 @@ it("binds a withdrawal in the pure state machine to the sender's own open offer"
     );
   const admitted = withdrawal({ termsDigest: offer.termsDigest });
   expect(admitted).toMatchObject({ ok: true, state: { phase: "refused" } });
+  // An offer made on top of an agreement ends alone (sst-ans.451).
+  const requests = {
+    "urn:agreement": {
+      operation: { id: "urn:op", version: "1" },
+      basis: { kind: "agreement" as const, agreement: "sha-256:agreed" },
+      by: "peer" as const,
+    },
+  };
+  const agreed = { agreement: "urn:agreement", agreementDigest: "sha-256:agreed", requests };
+  const kept = withdrawal({ termsDigest: offer.termsDigest }, "in", { ...state, ...agreed });
+  expect(kept).toMatchObject({ ok: true, state: { ...agreed, phase: "agreed" } });
+  expect(kept.ok && kept.state).not.toHaveProperty("openProposal");
+  expect(kept.ok && kept.state).not.toHaveProperty("closedReason");
   expect(admitted.ok && admitted.state.openProposal).toBeUndefined();
   for (const result of [
     withdrawal({ termsDigest: offer.termsDigest }, "in", { ...state, id: "urn:different" }),
@@ -7321,4 +7334,29 @@ it("checks a replacement against the principal of the offer it accepts", async (
   ).toEqual(["accept"]);
   f.a.close();
   reopened.close();
+});
+
+it("tells the settling side by its principal when one agent acts for both parties (sst-ans.449)", async () => {
+  const f = await fixture();
+  try {
+    const record = vi.spyOn(f.a as unknown as { record: (row: object) => unknown }, "record");
+    const agreement = (offerorParty: string, acceptorParty: string) => ({
+      id: "urn:agreement",
+      conversation: "urn:conversation",
+      offeror: { actor: offeror.actor, onBehalfOf: offerorParty },
+      acceptor: { actor: offeror.actor, onBehalfOf: acceptorParty },
+      terms: { replaces: ["sha-256:earlier"] },
+    });
+    const settle = (value: ReturnType<typeof agreement>) => {
+      f.a["recordChange"](value as never, "sha-256:accept", f.now().toISOString());
+      return record.mock.lastCall?.[0];
+    };
+    expect(settle(agreement(offeror.party, "urn:other"))).toHaveProperty("replacedConversations");
+    expect(settle(agreement("urn:other", offeror.party))).not.toHaveProperty(
+      "replacedConversations",
+    );
+  } finally {
+    f.a.close();
+    f.b.close();
+  }
 });
