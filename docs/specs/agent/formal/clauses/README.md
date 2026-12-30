@@ -30,6 +30,15 @@ These need an editor's decision. Neither the text nor the published vocabularies
 - **ID-1 and DA-11 to DA-18.** The clauses use `unsupported-configuration` for a form of name and
   `rule-not-accepted` for every refusal of a subject-scoped query, for a request that isn't admitted, for a
   failed group check and for DA-18. The registry's definitions are narrower.
+- **Document 00, "`CORE-C-1` to `CORE-C-5`".** The overview names these for Decision Semantics, and
+  CORE-C-7 (how a hold ends) is there too.
+- **CORE-C-7 and CORE-E-14.** CORE-E-14 judges the time window of a held message when the answer
+  arrives, and CORE-C-7 when the new gate run starts. `rules/06-decision-semantics.ttl` follows CORE-C-7.
+- **CORE-IN-2a.** A value to be used once fails on any second use, and an identical retry gets no verdict.
+  The clause doesn't say which holds when both apply. The rules read it this way: a retry that isn't
+  evaluated again doesn't use the value again.
+- **Section 4 of document 06.** The row of CORE-E-1 covers CORE-IN-2a and the row of CORE-E-2 names RL-8.
+  `answerable-decision-semantics.ttl` leaves both out of `ans:carriedBy`.
 
 This one isn't a difference but a planned version: UNS-3 names the method `self-reported` of version 0.2
 of the scheme of methods. It binds only where a configuration selects that version and a reliance
