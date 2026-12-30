@@ -78,6 +78,12 @@ code none of its clauses prints. It lists the codes that stand only in the text.
   `ans:excludesVersion` name published versions, so that a tool can decide them against what a
   configuration selects. When neither decides, the answer is unknown, and never yes.
 
+## The recorded runs
+
+The part [`flows`](src/parts/flows.ts) compares what a recording says with the model of a
+conversation. A match is no proof that the run followed the specification, and "not checked" means
+just that. See [`formal/flows`](../../docs/specs/agent/formal/flows/README.md).
+
 ## The overview tables
 
 [`formal/overview/checks-and-layers.ttl`](../../docs/specs/agent/formal/overview/checks-and-layers.ttl)

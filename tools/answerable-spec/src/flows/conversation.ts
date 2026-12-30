@@ -193,6 +193,16 @@ const acknowledges = ({ memory, message }: Context) =>
 const replaced = (requests: readonly Request[], next: Request) =>
   requests.map((one) => (one.by === next.by && one.id === next.id ? next : one));
 
+/** Whether a receipt names an agreement or a message that this side knows. */
+export function knowsSubject(memory: Memory, message: MessageEvent): boolean {
+  const { ref } = message.body;
+  const agreements = [memory.agreement, memory.acceptance, memory.acceptance?.message];
+  return (
+    agreements.some((one) => (typeof one === "object" ? one.id : one) === ref) ||
+    memory.messages.some((one) => one.id === ref)
+  );
+}
+
 const guards: Readonly<Record<string, (context: Context) => boolean>> = {
   "same-conversation": ({ memory, message }) => message.conversation === memory.conversation,
   "from-the-peer": ({ memory, message }) =>
@@ -276,14 +286,7 @@ const guards: Readonly<Record<string, (context: Context) => boolean>> = {
       : basis.kind === "invocation" && basis.invocation === open.id;
     return sameBasis && message.inReplyTo === (open.reopenedBy ?? open.id);
   },
-  "receipt-reference": ({ memory, message }) => {
-    const { ref } = message.body;
-    const agreements = [memory.agreement, memory.acceptance, memory.acceptance?.message];
-    return (
-      agreements.some((one) => (typeof one === "object" ? one.id : one) === ref) ||
-      memory.messages.some((one) => one.id === ref)
-    );
-  },
+  "receipt-reference": ({ memory, message }) => knowsSubject(memory, message),
   "acknowledges-sent-acceptance": acknowledges,
   "other-receipt": (context) => !acknowledges(context),
 };
