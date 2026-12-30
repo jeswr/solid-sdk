@@ -145,7 +145,7 @@ export interface Room {
   memberContainers?: MemberContainer[];
   /** Folders of people taken off the list: their history, which only the creator may moderate. */
   formerContainers?: MemberContainer[];
-  /** A chat SolidOS made: Chat shows it but does not post, react or edit in it. */
+  /** A SolidOS LongChat. Its messages share one appendable document per day. */
   solidOs?: true;
   /** Kept in somebody else's pod, which serves whatever it likes: its owner controls never show. */
   remote?: true;
@@ -652,7 +652,7 @@ export class ChatClient {
   }
   /**
    * Chats SolidOS registered in the owner's type index (see `findSolidOsChats`), loaded four at
-   * a time. Read-only rooms: only registrations that read as a SolidOS chat are kept, and one
+   * a time. Only registrations that read as a SolidOS chat are kept, and one
    * that cannot be read is left out rather than failing the list.
    */
   async solidOsChats({ signal }: { signal?: AbortSignal | undefined } = {}): Promise<Room[]> {
@@ -1148,6 +1148,11 @@ export class ChatClient {
     result.truncated = result.truncationReasons.length > 0;
     return result;
   }
+  /** Opening a type index entry is a preview. Even a queued send must check that it is joined. */
+  private async confirmJoined(room: string, signal?: AbortSignal): Promise<void> {
+    const { rooms } = await loadRooms(abortableFetch(this.fetch, signal), this.storageUrl);
+    if (!rooms.includes(roomContainer(room))) throw new ChatModelError("read-only");
+  }
   async send(
     room: string,
     text: string,
@@ -1181,7 +1186,7 @@ export class ChatClient {
       ...(poll ? { poll } : {}),
     };
     const fetch = abortableFetch(this.at(room).fetch, signal);
-    const send = () => sendMessage(fetch, room, input);
+    const send = () => sendMessage(fetch, room, input, () => this.confirmJoined(room, signal));
     let document: Awaited<ReturnType<typeof sendMessage>>;
     try {
       document = await send();
@@ -1190,7 +1195,9 @@ export class ChatClient {
       // sendMessage re-reads the day, merging the append against the winner.
       document = await send();
     }
-    const messages = this.remember(readMessages(document.dataset));
+    const messages = this.remember(
+      readMessages(document.dataset, { solidOs: document.url.endsWith("/chat.ttl") }),
+    );
     return messages.find((message) => message.id === `${document.url}#${id}`) as Message;
   }
   async react(room: string, subject: string, emoji: string): Promise<void> {

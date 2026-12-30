@@ -1,0 +1,33 @@
+# AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
+# Captured from mashlib 3.1.2, chat-pane 4.1.0 and solid-ui 5.1.0 on CSS 7.
+<../../../index.ttl#this> <http://www.w3.org/2005/01/wf/flow#message> <#Msg1798672553096>, <#Msg1798672571644>, <#Msg1798673119304>.
+<#Msg1798672553096> <http://rdfs.org/sioc/ns#content> "Apple blossom";
+    <http://purl.org/dc/terms/created> "2026-12-30T23:15:53Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>;
+    <http://xmlns.com/foaf/0.1/maker> <../../../../profile/card#me>;
+    <https://w3id.org/security#proofValue> "a40bb8d1226d7f0519214e869d278fce0cbbb550d33070d6be8f1f74bcf67dd5ec22602c4f621f4f8f7ff3d0249aba76873939365dc020914736259b583e99d8";
+    <http://rdfs.org/sioc/ns#has_reply> <#Msg1798672553096-thread>;
+    <http://purl.org/dc/terms/isReplacedBy> <#Msg1798672589448>.
+<#Msg1798672571644> <http://rdfs.org/sioc/ns#content> "A reply from Alice";
+    <http://purl.org/dc/terms/created> "2026-12-30T23:16:11Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>;
+    <http://xmlns.com/foaf/0.1/maker> <../../../../profile/card#me>;
+    <https://w3id.org/security#proofValue> "853960e14ae20185e94e36f6584451f3189ec8a5503928d097916627de1af95756dc27504747d9a9034b301e5c79b3ab0a291258a41e2aeef7df25179f47ff0c".
+<#Msg1798673119304> <http://rdfs.org/sioc/ns#content> "Test deletion";
+    <http://purl.org/dc/terms/created> "2026-12-30T23:25:19Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>;
+    <http://xmlns.com/foaf/0.1/maker> <../../../../profile/card#me>;
+    <https://w3id.org/security#proofValue> "bb488515933c9029d8a560d802a45b8035334f6d6d4d86084399a34c30555039351b445719ca33ff5607ed3777972fc6b92ec81891f0eee020936fcdb0e645f1";
+    <http://purl.org/dc/terms/isReplacedBy> <#Msg1798673170096>.
+<#Msg1798672553096-thread> a <http://rdfs.org/sioc/ns#Thread>;
+    <http://rdfs.org/sioc/ns#has_member> <#Msg1798672571644>.
+<#Msg1798672589448> <http://rdfs.org/sioc/ns#content> "Apple blossom in spring";
+    <http://purl.org/dc/terms/created> "2026-12-30T23:16:29Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>;
+    <http://xmlns.com/foaf/0.1/maker> <../../../../profile/card#me>;
+    <https://w3id.org/security#proofValue> "3616dc5eaff1c2e4ca9ea924329466894d3b8c7c4b5f0d00b504043186023e94b28217ef2a9266bce6d8fc15cfaed0ab357f1c5745da504a732a335307250e4f";
+    <http://rdfs.org/sioc/ns#has_reply> <#Msg1798672553096-thread>.
+<#id1798672562098> a <http://schema.org/AgreeAction>;
+    <http://schema.org/agent> <../../../../profile/card#me>;
+    <http://schema.org/target> <#Msg1798672553096>.
+<#Msg1798673170096> <http://rdfs.org/sioc/ns#content> "(message deleted)";
+    <http://purl.org/dc/terms/created> "2026-12-30T23:26:10Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>;
+    <http://xmlns.com/foaf/0.1/maker> <../../../../profile/card#me>;
+    <https://w3id.org/security#proofValue> "1c39cbdcacf1d47a942d1b3c43154eda0d83ab7a7f54a17b83ee9d2e5d2c60a745b052f14a0b473b058cabdbdfe06c61df34e1e30df3626d7e2269898f436017";
+    <http://schema.org/dateDeleted> "2026-12-30T23:26:10Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>.

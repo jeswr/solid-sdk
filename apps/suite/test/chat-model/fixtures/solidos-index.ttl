@@ -1,0 +1,16 @@
+# AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
+# Captured from mashlib 3.1.2, chat-pane 4.1.0 and solid-ui 5.1.0 on CSS 7.
+@prefix dc: <http://purl.org/dc/elements/1.1/>.
+@prefix meeting: <http://www.w3.org/ns/pim/meeting#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+
+<#this> a meeting:LongChat;
+    dc:author <../profile/card#me>;
+    dc:created "2026-12-30T23:15:42Z"^^xsd:dateTime;
+    dc:title "Chat channel";
+    <http://www.w3.org/ns/ui#sharedPreferences> <#SharedPreferences>;
+    <http://www.w3.org/2005/01/wf/flow#participation> <#id1798672543109>.
+<#SharedPreferences> <http://www.w3.org/ns/solid/terms#colorizeByAuthor> "1"^^xsd:boolean.
+<#id1798672543109> <http://www.w3.org/2005/01/wf/flow#participant> <../profile/card#me>;
+    <http://www.w3.org/2002/12/cal/ical#dtstart> "2026-12-30T23:15:43Z"^^xsd:dateTime;
+    <http://www.w3.org/ns/ui#backgroundColor> "#ece8dc".

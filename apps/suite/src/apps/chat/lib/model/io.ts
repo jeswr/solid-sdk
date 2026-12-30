@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 
 import {
   extractMediaType,
@@ -11,7 +12,7 @@ import {
   SUPPORTED_RDF_MEDIA_TYPES,
 } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch, refuseRedirects } from "@jeswr/guarded-fetch";
-import type { MessageTask } from "@jeswr/solid-chat-interop";
+import { buildLongChatMessage, type MessageTask } from "@jeswr/solid-chat-interop";
 import type { DatasetCore } from "@rdfjs/types";
 import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
@@ -466,11 +467,36 @@ export async function sendMessage(
   fetch: typeof globalThis.fetch,
   room: string,
   input: SendInput,
+  confirmJoined?: () => Promise<void>,
 ): Promise<ChatDocument> {
   const base = roomContainer(room);
   // Validate the entire message before any network side effects.
   appendMessage(new Store(), room, input);
   const layout = await roomLayout(fetch, room);
+  if (layout?.solidOs && confirmJoined) {
+    if (input.poll || input.inReplyTo || input.forwarded) throw new ChatModelError("read-only");
+    await confirmJoined();
+    const url = solidOsDay(dayUrl(base, input.at));
+    const id = `${url}#${input.id}`;
+    const { document, condition } = await optionalCondition(fetch, base, url);
+    if (document.dataset.match(DataFactory.namedNode(id)).size)
+      throw new ChatModelError("duplicate", id);
+    const delta = buildLongChatMessage(id, {
+      room: layout.id,
+      content: input.content,
+      author: input.author,
+      published: input.at.toISOString(),
+      mediaType: "text/plain",
+    });
+    if ("ifNoneMatch" in condition) {
+      const folder = new URL("./", url).href;
+      await ensureDayParents(fetch, base, dayUrl(base, input.at));
+      await ensureContainer(fetch, base, folder);
+      return { url, dataset: delta, etag: await saveChat(fetch, base, url, delta, condition) };
+    }
+    const etag = await insertData(fetch, base, url, delta, condition);
+    return { url, dataset: new Store([...document.dataset, ...delta]), etag };
+  }
   const container = ownContainer(room, layout, input.author);
   if (input.poll && !layout?.memberContainers) throw new ChatModelError("read-only");
   const delta = appendMessage(new Store(), room, input, container);
