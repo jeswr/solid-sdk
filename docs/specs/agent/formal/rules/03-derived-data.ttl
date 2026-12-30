@@ -3,6 +3,7 @@
 # those of ../answerable-decision-semantics.ttl. Conditions that need facts a trace does
 # not carry are stated in rdfs:comment only.
 @prefix ans: <https://answerableagents.org/ns#>.
+@prefix under: <https://answerableagents.org/ns/applicability/>.
 @prefix rule: <https://answerableagents.org/ns/rule/>.
 @prefix check: <https://w3id.org/jeswr/awp#check/>.
 @prefix v: <https://w3id.org/jeswr/awp#verdict/>.
@@ -10,11 +11,16 @@
 @prefix r: <https://w3id.org/jeswr/awp#reason/>.
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
 
-rule:attested-for-proved a ans:CheckRule; ans:atCheck check:fitness; ans:givesVerdict v:ask-more; ans:verdictReason r:assurance-insufficient;
-    rdfs:comment "A record that states attested is offered for a request that accepts only proved. It is not admitted, and the reply names proved as what is accepted (DER-13a).".
-rule:joint-completeness-missing a ans:CheckRule; ans:outcome o:refuse; ans:replyReason r:completeness-not-established;
-    rdfs:comment "The receiver's joint policy requires a completeness claim, and a holder's reference to one is missing, names another kind, or comes from a holder that is not an accepted source for that kind (DER-14c).".
-rule:derivation-failed a ans:CheckRule; ans:atCheck check:integrity; ans:givesVerdict v:fail; ans:verdictReason r:derivation-not-verified;
+under:derived-data a ans:Applicability; rdfs:label "Derived data, draft 0.5";
+    rdfs:comment "The text of 13 November 2026 as revised. A published configuration keeps the text it names.".
+under:derived-data-attested a ans:Applicability; rdfs:label "Derived data, draft 0.5, as revised on 28 December 2026";
+    rdfs:comment "The outcome and the reason in DER-13a were added on that date without a new draft number. The document doesn't say that a configuration published before is bound by them.".
+
+rule:attested-for-proved a ans:CheckRule; ans:appliesUnder under:derived-data-attested; ans:atCheck check:fitness; ans:givesVerdict v:ask-more; ans:verdictReason r:assurance-insufficient;
+    rdfs:comment "A record that states attested is offered for a request that accepts only proved. It is not admitted, and the reply names proved as what is accepted (DER-13a). A domain profile may accept attested with a stated list of what the proof binds, and then the request does not accept only proved. The check is that of Answerable Decision Semantics.".
+rule:joint-completeness-missing a ans:CheckRule; ans:appliesUnder under:derived-data; ans:outcome o:refuse; ans:replyReason r:completeness-not-established;
+    rdfs:comment "The receiver's joint policy requires a completeness claim for the rule and purpose, and a holder's reference to one is missing, names another kind, or comes from a holder that is not an accepted source for that kind (DER-14c).".
+rule:derivation-failed a ans:CheckRule; ans:appliesUnder under:derived-data; ans:atCheck check:integrity; ans:givesVerdict v:fail; ans:verdictReason r:derivation-not-verified;
     rdfs:comment "The assurance of a derived statement does not verify by its own mechanism: digests, proof, attestations or the signature of the deriver (DER-17).".
-rule:derivation-rule-unaccepted a ans:CheckRule; ans:atCheck check:source; ans:givesVerdict v:fail; ans:verdictReason r:rule-not-accepted;
+rule:derivation-rule-unaccepted a ans:CheckRule; ans:appliesUnder under:derived-data; ans:atCheck check:source; ans:givesVerdict v:fail; ans:verdictReason r:rule-not-accepted;
     rdfs:comment "The rule of a derived statement is not one the receiver accepts for the claim (DER-18).".

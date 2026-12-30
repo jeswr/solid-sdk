@@ -3,10 +3,14 @@
 # those of ../answerable-decision-semantics.ttl. Conditions that need facts a trace does
 # not carry are stated in rdfs:comment only.
 @prefix ans: <https://answerableagents.org/ns#>.
+@prefix under: <https://answerableagents.org/ns/applicability/>.
 @prefix rule: <https://answerableagents.org/ns/rule/>.
 @prefix v: <https://w3id.org/jeswr/awp#verdict/>.
 @prefix r: <https://w3id.org/jeswr/awp#reason/>.
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
 
-rule:scheme-version-unlisted a ans:CheckRule; ans:givesVerdict v:indeterminate; ans:verdictReason r:unsupported-term;
+under:domain-schemes a ans:Applicability; rdfs:label "Shared meaning, draft 0.5, as revised on 15 December 2026";
+    rdfs:comment "SM-8 was added on that date. The draft number is unchanged, because the published profile versions are pinned to it.".
+
+rule:scheme-version-unlisted a ans:CheckRule; ans:appliesUnder under:domain-schemes; ans:givesVerdict v:indeterminate; ans:verdictReason r:unsupported-term;
     rdfs:comment "A term from a scheme version the configuration does not list. The check that meets it gives this verdict (SM-8).".
