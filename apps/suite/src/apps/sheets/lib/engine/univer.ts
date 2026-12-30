@@ -1722,6 +1722,7 @@ export const mountUniver: MountEngine = async (container, options) => {
     },
     dispose() {
       disposed = true;
+      bar.dispose();
       keyboard?.dispose();
       speaker?.dispose();
       stopDateOrder();

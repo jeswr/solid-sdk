@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /**
  * What the toolbar and menus around the grid need from the engine: how the selected cells look
@@ -79,6 +80,9 @@ export interface BarDeps {
 }
 
 export function engineBar({ injector, commands, workbook, open, filtered }: BarDeps) {
+  // An access change can retire this grid before React detaches its toolbar.
+  // Stop both the subscriptions and any reads queued by the last selection.
+  const stops = new Set<() => void>();
   const here = () => {
     const book = workbook();
     return { unitId: book.getId(), subUnitId: book.getActiveSheet().getSheetId() };
@@ -143,6 +147,9 @@ export function engineBar({ injector, commands, workbook, open, filtered }: BarD
   };
   return {
     look,
+    dispose() {
+      for (const stop of stops) stop();
+    },
     onLook(listener: () => void): () => void {
       let queued = false;
       let live = true;
@@ -161,13 +168,16 @@ export function engineBar({ injector, commands, workbook, open, filtered }: BarD
       const executed = commands.onCommandExecuted((command) => {
         if (command.type === CommandType.MUTATION || VIEW.has(command.id)) tell();
       });
-      return () => {
+      const stop = () => {
+        if (!stops.delete(stop)) return;
         live = false;
         selected.unsubscribe();
         history.unsubscribe();
         painting.unsubscribe();
         executed.dispose();
       };
+      stops.add(stop);
+      return stop;
     },
     async change(change: SheetChange): Promise<boolean> {
       if (!open()) return false;

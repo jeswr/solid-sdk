@@ -559,3 +559,20 @@ it("gives the engine's keys that this app uses or has no window for nothing to d
   expect(f.commands.hasCommand(taken[0]?.id as string)).toBe(false);
   expect(() => freeKeys(f.commands, null).dispose()).not.toThrow();
 });
+
+it("stops queued toolbar reads when an access change replaces the grid", async () => {
+  const f = start();
+  const read = vi.fn();
+  const first = f.bar.onLook(read);
+  const second = f.bar.onLook(read);
+  f.select("B3");
+  f.bar.dispose();
+  await Promise.resolve();
+  expect(read).not.toHaveBeenCalled();
+  // Components can detach after the grid has already finished.
+  first();
+  second();
+  f.select("C4");
+  await Promise.resolve();
+  expect(read).not.toHaveBeenCalled();
+});
