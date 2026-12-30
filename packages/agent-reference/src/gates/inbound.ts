@@ -260,7 +260,8 @@ export interface InboundDeps {
   readonly record: (record: { readonly type: string }) => void;
   readonly gate: GateContext;
   readonly pendingContinuity?: () => import("../trust/roots/continuity.js").Continuity | undefined;
-  readonly checkRootLookup?: () => void;
+  /** Runs before and after each lookup. It throws when the lookup may not begin. */
+  readonly checkRootLookup?: (begins: boolean) => void;
   readonly rootQuestion?: RootQuestion;
   readonly mandates?: () => Record<Iri, SavedMandate> | undefined;
   /** Labels of admitted facts, shared with this agent's outbound gate. */
@@ -974,7 +975,14 @@ export class InboundGate {
     let resolveRoot: ReturnType<typeof methodFor>;
     if (this.roots) {
       if (rate?.allowDiscovery?.() === false) return INBOUND_RATE_REFUSAL;
-      const sender = await this.roots.sender(wire, limits, this.deps.conversationScope, askAgain);
+      const sender = await this.roots
+        .sender(wire, limits, this.deps.conversationScope, askAgain)
+        .catch((error: Error & Partial<Extract<IntegrityResult, { ok: false }>>) => {
+          const { reason, detail } = error;
+          if (reason === "stopped-by-principal" && detail)
+            return { ok: false as const, reason, detail };
+          throw error;
+        });
       if (!sender.ok) return sender;
       roots = sender.answer;
       resolveRoot = methodFor(roots, roots.question.identifier, "actor");
@@ -5126,7 +5134,11 @@ export class Admission {
   failIntegrity(reason: string, detail: string, roots?: Answer): void {
     this.done.add("integrity");
     // TF-7: a lookup that could not be completed leaves the check undecided. It still refuses.
-    const undecided = reason === "lookup-failed" || roots?.result.verdict === "indeterminate";
+    // The same holds for one that a stopped agent does not begin.
+    const undecided =
+      reason === "lookup-failed" ||
+      reason === "stopped-by-principal" ||
+      roots?.result.verdict === "indeterminate";
     this.gate.verdictEvent(
       "integrity",
       undecided ? "indeterminate" : "fail",

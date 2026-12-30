@@ -1,0 +1,11 @@
+# AUTHORED-BY Claude Opus 5.6
+# How a rule names a sentence that stands outside the numbered clauses. DRAFT, NOT PUBLISHED.
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+@prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+
+ans:quotes a rdf:Property; vs:term_status "unstable"; rdfs:label "Quotes";
+    rdfs:comment "A sentence of the specification that states the rule, copied word for word, for a rule that no numbered clause states. A break of a line counts as a space. The tool checks that the sentence is still there.";
+    rdfs:domain ans:CheckRule; rdfs:range xsd:string.

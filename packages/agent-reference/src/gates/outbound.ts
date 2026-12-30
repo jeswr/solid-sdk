@@ -404,6 +404,8 @@ export interface OutboundDeps {
     | { readonly text: string; readonly fields: readonly string[]; readonly key?: string }
     | undefined;
   readonly personApproved?: (intent: ActionIntent, at?: string) => boolean;
+  /** The principal must answer this action, also when a rule's named people have approved it. */
+  readonly ownAnswerDue?: (intent: ActionIntent) => boolean;
   readonly demandedApproval?: (
     intent: ActionIntent,
     at?: string,
@@ -3631,6 +3633,12 @@ export class OutboundGate {
         outcome: "approval-required",
         reason: `principal limit: ${ownerLimitText}`,
       };
+    } else if (
+      decision.outcome === "permit" &&
+      designatedApproved &&
+      this.deps.ownAnswerDue?.(intent)
+    ) {
+      effective = { ...decision, outcome: "approval-required", reason: "approval-required" };
     } else if (
       decision.outcome === "permit" &&
       (decision.basis === "autonomous" || designatedApproved) &&

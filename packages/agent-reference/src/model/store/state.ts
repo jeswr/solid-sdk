@@ -181,6 +181,7 @@ storeModel("TrustHold", {
   verifiedKey: trustActorKey,
   question: text("trustQuestion", true),
   about: field("open", "trustQuestionAbout", true),
+  opening: text("trustQuestionOpening", true),
   resolution: field("open", "trustResolution", true),
 });
 storeModel("TrustRefusal", { value: field("boolean", "trustRefused") });
