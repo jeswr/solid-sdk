@@ -17,6 +17,7 @@ Checked: each answer of an approver, and each end of a question, has the questio
 - 2. North Bank's agent sends propose to Sam's agent: Send me these statements and I will decide (with North Bank's mandate, signed by North Bank; North Bank's offer, signed by North Bank's agent)
 - 3. Sam's agent asks Sam: May I accept North Bank's offer?
 - 4. North Bank's agent sends refuse to Sam's agent: I withdraw my offer
+- 5. Sam's agent ends the question to Sam: Close the question to Sam
 
 ## Some of what the figure leaves out
 

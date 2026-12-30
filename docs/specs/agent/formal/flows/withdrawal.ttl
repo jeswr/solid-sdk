@@ -14,7 +14,7 @@
     ans:recordedIn "mortgage-offer-withdrawn--baseline" ;
     ans:shows c:CM-7, c:CORE-E-14, c:CORE-M-12 ;
     ans:entity :sam, :sams-agent, :north-bank, :lenders-agent ;
-    ans:steps ( :apply :offer :ask :withdraw ) .
+    ans:steps ( :apply :offer :ask :withdraw :cancel-approval ) .
 
 :sam a ans:Entity ; rdfs:label "Sam" ;
     ans:role ans:Principal, ans:Approver ;
@@ -75,13 +75,21 @@
         [ ans:messagePart part:terms ; ans:drawnFrom :evidence-offer ],
         [ ans:messagePart part:provenance ] .
 :ask a ans:ApprovalRequestStep ; rdfs:label "May I accept North Bank's offer?" ;
-    ans:agent :sams-agent ; ans:approver :sam ; ans:forAction :accept .
+    ans:agent :sams-agent ; ans:approver :sam ; ans:forAction :accept ;
+    rdfs:comment "The recorded question also covers the delivery of the statements, which this flow leaves out." .
 :withdraw a ans:MessageStep ; rdfs:label "I withdraw my offer" ;
     ans:sender :lenders-agent ; ans:recipient :sams-agent ; ans:kind kind:refuse ;
     ans:signingKey :lenders-agent-key ;
     ans:names :offer ;
     ans:part [ ans:messagePart part:header ],
         [ ans:messagePart part:content ; ans:drawnFrom :evidence-offer ] .
+
+:cancel-approval a ans:ApprovalCancellationStep ; rdfs:label "Close the question to Sam" ;
+    ans:agent :sams-agent ; ans:approver :sam ; ans:forAction :accept ;
+    ans:refersTo :ask ; ans:about :withdraw ;
+    ans:recordReason <https://w3id.org/jeswr/awp#reason/status-withdrawn> ;
+    ans:statedBy c:CORE-E-14, c:CORE-C-7 ;
+    rdfs:comment "Admission of this withdrawal closes this question. A later answer to it has no approval effect." .
 
 # Sam was asked about this message. It is never sent, so it is no step of the flow.
 :accept a ans:MessageStep ; rdfs:label "I accept these terms" ;
