@@ -116,6 +116,55 @@ it("releases the payment reservation if a block lands during the final effect fl
   expect(f.effects()).toBe(1);
 });
 
+it("stops an exactly approved over-cap payment when its exception ends during the attempt save", async () => {
+  const f = await paymentFixture("pay", true);
+  onTestFinished(() => f.rt.close());
+  const expiresAt = "2026-11-13T09:00:00.001Z";
+  const original = decodeMandate(f.payer.mandateJws);
+  const exception = required(original.withApproval.permissions?.[0]);
+  const mandate = await signMandate(f.payer.ownerKey, {
+    ...original,
+    version: original.version + 1,
+    withApproval: {
+      ...original.withApproval,
+      permissions: [
+        {
+          ...exception,
+          constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand: expiresAt }],
+        },
+      ],
+    },
+  });
+  expect(await f.rt.reloadMandate(mandate)).toMatchObject({ ok: true });
+  const held = await f.pay(f.rt, "exception-save", 501);
+  const { actionDigest, conversation } = required(f.rt.pendingApprovals()[0]);
+  expect(held.pendingApproval).toBe(actionDigest);
+  const approval = await f.cast.approval(
+    "payer",
+    actionDigest,
+    conversation,
+    "approve",
+    "",
+    required(f.rt.paymentApprovalBinding(actionDigest)),
+  );
+  const key = "urn:effect:exception-save";
+  const save = f.store.save.bind(f.store);
+  let crossed = false;
+  using _saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+    save(state);
+    if (!crossed && state.effects[key]?.status === "attempting") {
+      crossed = true;
+      f.advance(expiresAt);
+    }
+  });
+  await f.rt.submitApproval(approval);
+  expect(crossed).toBe(true);
+  expect(f.effects()).toBe(0);
+  expect(f.rt.effectStates()).toContainEqual(
+    expect.objectContaining({ key, conclusion: "not-executed" }),
+  );
+});
+
 it.each([
   "none",
   "attempt",
