@@ -11,6 +11,7 @@ import type {
   OutboundMessage,
   StepResult,
 } from "@jeswr/agent-reference/runtime/agent";
+import { AgreementRetries } from "@jeswr/agent-reference/runtime/agreement-retries";
 import {
   type LedgerEntry,
   type LedgerHead,
@@ -132,8 +133,6 @@ type Evidence =
 type Committed = { rows: readonly LedgerEntry[]; settled: boolean };
 type Marker = "in-flight" | "submitted";
 type RequestScope = Omit<ApprovalRequest, "text" | "issuance" | "issuedAt" | "occurrence">;
-/** The first and the longest pause between two tries of a message that waits. */
-const retryDelay = { first: 30_000, longest: 3_600_000 };
 const proposalId = /^urn:uuid:[0-9a-f-]{36}$/;
 const reasons = new Set<string>(CORE_REASON_CODES);
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -314,8 +313,8 @@ export class Adapter {
   private readonly following = new Set<string>();
   /** The proposals that each followed message belongs to. */
   private readonly owners = new Map<string, Set<string>>();
-  /** When a message that waits may be tried again, and the pause after that try. */
-  private readonly tries = new Map<string, { next: number; delay: number }>();
+  /** The pauses between two tries of a message that waits. */
+  private readonly retries: AgreementRetries;
 
   constructor(
     private readonly options: {
@@ -340,6 +339,7 @@ export class Adapter {
   ) {
     if (recordMirror(options.runtime))
       throw new Error("The gate adapter cannot use a runtime with a record mirror");
+    this.retries = new AgreementRetries(options.runtime, options.now);
     this.statuses = join(options.stateDir, "proposals");
     this.admissions = join(options.stateDir, "admissions");
     this.presentedDir = join(options.stateDir, "presented");
@@ -853,13 +853,13 @@ export class Adapter {
     for (let message = queue.shift(); message; message = queue.shift()) {
       if (messages.length === 32) return { messages, delivery: "unresolved" };
       messages.push(message.id);
-      this.attempted(message.id);
+      this.retries.attempted(message.id);
       const opened = this.openExchange(message.id);
       try {
         const replies = await this.options.carry(this.options.runtime, message);
         if (replies === "waiting") {
           // It goes as soon as its agreement is in effect, whatever pause came before.
-          this.tries.delete(message.id);
+          this.retries.forget(message.id);
           this.closeExchange(message.id, opened);
           continue;
         }
@@ -964,31 +964,13 @@ export class Adapter {
     this.index(id, next);
   }
 
-  /** Count a try of this message, and set the pause before the next one. */
-  private attempted(id: string) {
-    const { runtime } = this.options;
-    // During a stop the engine sends nothing, so this is no try.
-    if (!runtime.holdsForAgreement || runtime.principalControl().stopped) return;
-    const last = this.tries.get(id);
-    const delay = last ? Math.min(last.delay * 2, retryDelay.longest) : retryDelay.first;
-    this.tries.set(id, { next: this.time() + delay, delay });
-  }
-
-  private time() {
-    return (this.options.now?.() ?? new Date()).getTime();
-  }
-
   /** At start-up: complete the agreement work that the last process left open. */
   private async recoverAgreements() {
     const { runtime } = this.options;
     if (!runtime.holdsForAgreement) return;
     // Tie the answers and the messages to their proposals before anything is sent.
     this.reconcile(this.pendingNotices);
-    for (const { id, state } of runtime.agreementMessages())
-      if (state === "retry") this.attempted(id);
-    const { outbound } = await runtime.recover();
-    for (const { id } of outbound) this.tries.delete(id);
-    await this.dispatch(outbound);
+    await this.dispatch(await this.retries.recover());
     await this.advanceAgreements();
   }
 
@@ -1001,79 +983,35 @@ export class Adapter {
   private async advanceAgreements() {
     const { runtime } = this.options;
     if (!runtime.holdsForAgreement) return;
-    const ready = (id: string) => this.time() >= (this.tries.get(id)?.next ?? 0);
-    // What expired ends now, whatever the pause, the peer or the principal's stop.
-    const expired = runtime.agreementMessages().filter((m) => m.state === "retry" && m.expired);
-    if (expired.length > 0) await runtime.releaseAgreementMessages(expired.map(({ id }) => id));
+    try {
+      const released = await this.retries.release();
+      if (released.outbound.length > 0 || released.pendingApproval) {
+        await this.publishApprovals();
+        await this.dispatch(released.outbound);
+      }
+    } catch (error) {
+      // The peer needs a commitment that is owed, also when other messages cannot be released.
+      // If that fails too, the next poll tries it again. The first error says what went wrong.
+      await this.dispatchOwed().catch(() => undefined);
+      throw error;
+    }
+    await this.dispatchOwed();
     // The stop is asked for again before each message, because it can come during a send.
-    const stopped = () => runtime.principalControl().stopped;
-    // Our own answer to an acceptance can wait too, for example while its recipient is blocked.
-    const answers = await runtime.releaseAnswers((id) => {
-      if (!ready(id)) return false;
-      this.attempted(id);
-      return true;
-    });
-    if (answers.outbound.length > 0 || answers.pendingApproval) {
-      await this.publishApprovals();
-      await this.dispatch(answers.outbound);
-    }
-    if (!stopped()) {
-      // Receipts go before the work they allow: a peer without the receipt refuses that work.
-      const owed = runtime.owedCommitments().map(({ id }) => id);
-      for (const id of owed) {
-        if (stopped()) break;
-        // The reply to an earlier one can have settled this one.
-        const next = ready(id) && runtime.owedCommitments().find((message) => message.id === id);
-        if (next) await this.dispatch([next]);
-      }
-      // Only the receipt of the agreement in effect counts. It settles the acceptance also after
-      // its own validity, and work that waits too long ends at its own expiry.
-      const receiptOwed = (conversation: string) =>
-        runtime
-          .owedCommitments()
-          .some(
-            ({ message }) =>
-              message.kind === "receipt" &&
-              message.conversation === conversation &&
-              message.body.activity === runtime.conversation(conversation)?.agreement,
-          );
-      const retry = runtime
-        .agreementMessages()
-        .filter(({ state, id }) => state === "retry" && ready(id))
-        .map(({ id }) => id);
-      if (retry.length > 0) {
-        for (const id of retry) this.attempted(id);
-        const { outbound } = await runtime.releaseAgreementMessages(retry);
-        for (const { id } of outbound) this.tries.delete(id);
-        // Work whose receipt is still owed stays due, and goes at a later poll.
-        const due = new Set(
-          runtime.agreementMessages().flatMap(({ state, id }) => (state === "due" ? [id] : [])),
-        );
-        await this.dispatch(
-          outbound.filter(({ id, conversation }) => !(due.has(id) && receiptOwed(conversation))),
-        );
-      }
-      while (!stopped()) {
-        // Read again each time: a reply can release more messages, or replace the agreement.
-        const next = runtime
-          .agreementMessages()
-          .find(
-            (message) =>
-              message.state === "due" && ready(message.id) && !receiptOwed(message.conversation),
-          );
-        if (next?.state !== "due") break;
-        await this.dispatch([next.message]);
-      }
-    }
-    const kept = new Set([
-      ...this.keptMessages(),
-      ...runtime.owedCommitments().map(({ id }) => id),
-      ...runtime.waitingAnswers(),
-    ]);
-    for (const id of this.tries.keys()) if (!kept.has(id)) this.tries.delete(id);
+    for (let next = this.retries.nextDue(); next; next = this.retries.nextDue())
+      await this.dispatch([next]);
+    this.retries.prune();
     if (this.following.size === 0) return;
     await this.publishApprovals();
     for (const id of [...this.following]) this.settle(id);
+  }
+
+  /** Receipts go before the work they allow: a peer without the receipt refuses that work. */
+  private async dispatchOwed() {
+    for (const { id } of this.retries.owed()) {
+      // The reply to an earlier one can have settled this one.
+      const next = this.retries.owed().find((message) => message.id === id);
+      if (next) await this.dispatch([next]);
+    }
   }
 
   /** Where a message stands now. A state that is final is kept. */
