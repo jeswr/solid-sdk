@@ -12,7 +12,7 @@
     rdfs:comment "A person claims a benefit. Their agent sends the request with a statement from each source that the office needs, and the office confirms that the claim has arrived." ;
     ans:configuration <https://answerableagents.org/ns/config/baseline/0.1> ;
     ans:recordedIn "benefit-claim--baseline" ;
-    ans:shows c:CORE-M-5, c:CORE-M-6, c:CORE-E-9 ;
+    ans:shows c:CORE-M-5, c:CORE-M-6 ;
     ans:entity :claimant, :claimants-agent, :office, :offices-agent, :employer, :landlord, :household-register ;
     ans:steps ( :claim :received ) .
 

@@ -5,6 +5,7 @@
 |---|---|
 | [threat-model.ttl](threat-model.ttl) | The [threat model of the architecture](../../07-threat-model.md): assets, boundaries, adversaries, assumptions, guarantees and threats |
 | [baseline.ttl](baseline.ttl) | The [threat model of the baseline](../../22-baseline-threat-model.md): its answer to each threat that varies with a layer |
+| [checks.ttl](checks.ttl) | What each check decides against an adversary, and the guarantees it helps to give (section 7 of the threat model) |
 | [threats.shacl.ttl](threats.shacl.ttl) | What every entry has to say |
 | [terms.ttl](terms.ttl) | The terms. They are a draft and are not published |
 

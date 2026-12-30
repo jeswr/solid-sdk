@@ -1,0 +1,49 @@
+# AUTHORED-BY Claude Opus 5.6
+# What each check decides against an adversary, and the guarantees it helps to give. The table of
+# section 7 of 07-threat-model.md is generated from this file. The checks, their order and their
+# names are in ../answerable-decision-semantics.ttl.
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix check: <https://w3id.org/jeswr/awp#check/>.
+@prefix guarantee: <https://answerableagents.org/ns/guarantee/>.
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+@prefix skos: <http://www.w3.org/2004/02/skos/core#>.
+@prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+
+ans:decidesAgainst a rdf:Property; vs:term_status "unstable"; rdfs:label "Decides against";
+    rdfs:comment "What a check decides against an adversary, in words.";
+    rdfs:domain skos:Concept; rdfs:range xsd:string.
+ans:supportsGuarantee a rdf:Property; vs:term_status "unstable"; rdfs:label "Supports guarantee";
+    rdfs:comment "A guarantee that the check helps to give. No check gives a guarantee alone: the clauses that carry it and the assumptions it rests on are at the guarantee.";
+    rdfs:domain skos:Concept; rdfs:range ans:Guarantee.
+
+check:integrity ans:decidesAgainst "The message is unchanged, signed by the key the identity profile gives, addressed to this agent and inside its time window, and its identifier has not been used for other content. This is where a replay stops (CORE-IN-2a)";
+    ans:supportsGuarantee guarantee:G-3, guarantee:G-6.
+
+check:source ans:decidesAgainst "The source is an authority for this kind of claim, subject and purpose. This is where a true signature on a claim the signer has no standing to make stops";
+    ans:supportsGuarantee guarantee:G-3.
+
+check:authority ans:decidesAgainst "The sending agent acts for whom it says, within what that principal signed, and the mandate has not been withdrawn";
+    ans:supportsGuarantee guarantee:G-3, guarantee:G-7.
+
+check:terms ans:decidesAgainst "This agent can keep the terms on the data. The labels that G-2 depends on are fixed here";
+    ans:supportsGuarantee guarantee:G-2.
+
+check:fitness ans:decidesAgainst "The claim is fresh enough, made by an accepted method, sure enough and complete enough. This is where a genuine but old statement stops";
+    ans:supportsGuarantee guarantee:G-3.
+
+check:mandate ans:decidesAgainst "The mandate names this action, object, party, amount and data; every claim it depends on is admitted; limits are not passed; an approval, where one is needed, covers this action";
+    ans:supportsGuarantee guarantee:G-1, guarantee:G-4, guarantee:G-7.
+
+check:recipient ans:decidesAgainst "The recipient is who it claims to be, is accepted for this, and is registered for the data if a register says what it may ask for";
+    ans:supportsGuarantee guarantee:G-1, guarantee:G-2.
+
+check:disclosure ans:decidesAgainst "The purpose needs each item, and no accepted form reveals less. Free text is held or stopped here";
+    ans:supportsGuarantee guarantee:G-2.
+
+check:data-terms ans:decidesAgainst "The terms on each item allow this recipient and this use";
+    ans:supportsGuarantee guarantee:G-2.
+
+check:evidence ans:decidesAgainst "What the receiver needs is attached, and the decision is in the record before the action";
+    ans:supportsGuarantee guarantee:G-5.

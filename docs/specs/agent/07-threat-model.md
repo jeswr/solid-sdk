@@ -268,6 +268,7 @@ A message gets in on three separate decisions: it is genuine, its source is one 
 is fit for the task. An action gets out on a further set. The table uses the check names of
 Answerable Decision Semantics.
 
+<!-- generated:threat-checks from docs/specs/agent/formal by tools/answerable-spec. Do not edit here. -->
 | Check | What it decides against the adversary | Guarantee |
 |---|---|---|
 | Inbound 1. Integrity | The message is unchanged, signed by the key the identity profile gives, addressed to this agent and inside its time window, and its identifier has not been used for other content. This is where a replay stops (CORE-IN-2a) | G-3, G-6 |
@@ -280,6 +281,7 @@ Answerable Decision Semantics.
 | Outbound 3. Disclosure | The purpose needs each item, and no accepted form reveals less. Free text is held or stopped here | G-2 |
 | Outbound 4. Conditions of use | The terms on each item allow this recipient and this use | G-2 |
 | Outbound 5. Accountability | What the receiver needs is attached, and the decision is in the record before the action | G-5 |
+<!-- /generated:threat-checks -->
 
 Two terms used elsewhere map onto this. To treat a claim as evidence takes all five inbound
 checks. No check ever turns received content into an instruction (CORE-D-6). To release a labeled
