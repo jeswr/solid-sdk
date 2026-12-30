@@ -234,11 +234,13 @@ reason codes cover these cases.
   of the identifier independently of the held message, and MUST verify the held message's
   proof using that independently established method. The question shows the principal the
   identifier, the verified fingerprint, the expiry, and the scope the principal is asked to
-  accept. The question MUST say in plain words that a yes accepts whoever controls that
-  identifier, for that scope and until that expiry, and that this yes does not
-  cover a later change of key which nothing signed explains: the principal is asked again where
-  TA-18 and CORE-IN-19 allow it, and otherwise the message is refused. Where the scope or any description of
-  the sender comes from the held message, the question shows it as what the sender says
+  accept. The question MUST say in plain words that a yes lets the gate check this message again
+  and, only if it then passes, record acceptance of the sender under that identifier for the
+  scope and until the expiry shown. It MUST also say that anyone who later controls the
+  identifier still needs a key the gate verifies as authorized for it, and that the gate checks a
+  later change of key under TA-18 and asks the principal again only after integrity passes and
+  TA-18 and CORE-IN-19 permit a hold. Where the scope or any description of the sender comes from
+  the held message, the question shows it as what the sender says
   (CORE-C-7). The record MUST name `source-unknown` and the question put to the principal.
 
   The gate MUST authenticate the approval as coming from the receiving principal. The approval
