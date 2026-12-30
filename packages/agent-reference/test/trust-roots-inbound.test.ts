@@ -3674,6 +3674,7 @@ describe("inbound trust roots", () => {
       "workHoldingRecord",
       "mayRepeatReply",
       "agreementMessages",
+      "collectKept",
       "answeredMessage",
       "holdsForAgreementUnder",
       "messageProgress",
@@ -3819,6 +3820,9 @@ describe("inbound trust roots", () => {
     expect(runtime.holdsForAgreement).toBe(false);
     expect(runtime.holdsForAgreementUnder(CONFIG_WEBID)).toBe(false);
     expect(runtime.agreementMessages()).toEqual([]);
+    const kept = new Set<string>();
+    expect(await runtime.collectKept(kept, async () => "done")).toBe("done");
+    expect([...kept]).toEqual([]);
     expect(runtime.owedCommitments()).toEqual([]);
     expect(runtime.waitingAnswers()).toEqual([]);
     expect(runtime.answeredMessage(f.message().id)).toBeUndefined();

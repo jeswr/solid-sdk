@@ -5,6 +5,7 @@
  * under either agreement. The engine keeps such a message, and the adapter sends it once the
  * peer's receipt settles the replacement.
  */
+import { AsyncResource } from "node:async_hooks";
 import { A2A_BINDING, a2aResponse } from "@jeswr/agent-reference/bindings/a2a";
 import { envelopeBytes, type HttpExchange } from "@jeswr/agent-reference/bindings/bytes";
 import {
@@ -19,7 +20,10 @@ import type { OutboundGate } from "@jeswr/agent-reference/gates/outbound";
 import { actionDigest } from "@jeswr/agent-reference/mechanisms/mandate";
 import { signPrincipalInstruction } from "@jeswr/agent-reference/mechanisms/statements";
 import { TrustStore } from "@jeswr/agent-reference/mechanisms/trust";
-import { CONFIG_TRANSPORT_A2A } from "@jeswr/agent-reference/profile/configurations";
+import {
+  CONFIG_ED25519,
+  CONFIG_TRANSPORT_A2A,
+} from "@jeswr/agent-reference/profile/configurations";
 import {
   AgentRuntime,
   type OutboundMessage,
@@ -91,7 +95,15 @@ const ordinary = (runtime: AgentRuntime, version: string, conversation: string) 
         configuration: CONFIG_TRANSPORT_A2A,
       });
 
-async function fixture({ ask = false, version = "0.2" }: { ask?: boolean; version?: string } = {}) {
+async function fixture({
+  ask = false,
+  version = "0.2",
+  counter = false,
+}: {
+  ask?: boolean;
+  version?: string;
+  counter?: boolean;
+} = {}) {
   const directory = mkdtempSync(join(tmpdir(), "gate-adapter-waits-"));
   const approvals = join(directory, "approvals");
   mkdirSync(approvals, { mode: 0o700 });
@@ -166,7 +178,17 @@ async function fixture({ ask = false, version = "0.2" }: { ask?: boolean; versio
   const gates = {
     configuration: { ...BASELINE, versions: { commitments: version } },
   };
-  const peer = (await cast.runtime("supplier", [handler], [], [CONFIG_TRANSPORT_A2A], { gates }))
+  const countering: OperationHandler = {
+    ...handler,
+    onProposal: (ctx) => ({
+      type: "counter",
+      terms: { ...quote, end: "2027-02-01T00:00:00Z" },
+      intent: intent(operation.id)(ctx),
+    }),
+  };
+  const configurations = [CONFIG_TRANSPORT_A2A, CONFIG_ED25519];
+  const peerHandlers = [counter ? countering : handler];
+  const peer = (await cast.runtime("supplier", peerHandlers, [], configurations, { gates }))
     .runtime;
 
   const saved = new MemoryStateStore();
@@ -192,7 +214,7 @@ async function fixture({ ask = false, version = "0.2" }: { ask?: boolean; versio
       actorKeys: [agent.actorKey],
       mandateJws: agent.mandateJws,
       representationJws: agent.representationJws,
-      accepted: [CONFIG_TRANSPORT_A2A],
+      accepted: configurations,
       trust: loaded,
       handlers: [handler],
       store: tracked.store,
@@ -742,7 +764,8 @@ test.each([
   "waits",
   "waits after an approval",
   "was released",
-] as const)("a crash before the adapter saves keeps the proposal with a step that %s", async (kind) => {
+  "is an offer",
+] as const)("after a crash before the adapter saves, the status is unknown for a step that %s", async (kind) => {
   const f = await fixture({ ask: kind === "waits after an approval" });
   if (kind === "waits after an approval") {
     const asked = await f.adapter.propose("step", { conversation: f.first.conversation });
@@ -771,7 +794,16 @@ test.each([
   const copy = join(f.directory, "copy");
   f.pin({
     custom: async (runtime) => {
-      const result = await request(runtime, conversation);
+      const result = await (kind === "is an offer"
+        ? runtime.startNegotiation({
+            peer: supplier,
+            operation,
+            terms: { ...quote, replaces: [f.digest] },
+            models: [],
+            discover: false,
+            configuration: CONFIG_TRANSPORT_A2A,
+          })
+        : request(runtime, conversation));
       cpSync(statuses, copy, { recursive: true });
       runtime.close();
       return { ...result, outbound: [] };
@@ -785,16 +817,14 @@ test.each([
   rmSync(statuses, { recursive: true });
   cpSync(copy, statuses, { recursive: true });
   await f.restart();
-  if (change) {
-    expect(await f.adapter.status(id)).toMatchObject({ outcome: "waiting" });
-    await f.deliver(change.receipt);
-  }
-  // The step went out once. What else the operation made is not known, so it is not completed.
-  expect(await f.adapter.status(id)).toMatchObject({
-    outcome: "go",
-    receipt: { conversation, delivery: "unresolved", messages: [expect.any(String)] },
-  });
-  expect(f.arrived.filter((arrival) => arrival === "invoke")).toHaveLength(1);
+  // Nothing saved says which messages the operation made, so the host does not guess.
+  const unknown = { id, outcome: "unknown", reason: "interrupted" };
+  expect(await f.adapter.status(id)).toEqual(unknown);
+  if (change) await f.deliver(change.receipt);
+  expect(await f.adapter.status(id)).toEqual(unknown);
+  // The message still went out, once.
+  const sent = kind === "is an offer" ? "propose" : "invoke";
+  expect(f.arrived.filter((arrival) => arrival === sent)).toHaveLength(1);
 });
 
 test("each waiting step keeps its own pause", async () => {
@@ -1246,33 +1276,66 @@ test("a refused approval takes no message that another caller parks", async () =
   expect(readFileSync(file, "utf8")).not.toContain("urn:uuid:parked");
 });
 
-test("a message parked beside an approved one belongs to the proposal", async () => {
+test.each([
+  "operation",
+  "approval",
+])("what another caller saves during an %s belongs to no proposal", async (when) => {
   const f = await fixture({ ask: true });
-  const asked = await f.adapter.propose("step", { conversation: f.first.conversation });
+  const others: string[] = [];
+  /** Another part of the program makes an offer that does not leave. */
+  const other = async () => {
+    const { outbound } = await f.runtime.startNegotiation({
+      peer: supplier,
+      operation,
+      terms: { ...quote, replaces: [f.digest] },
+      models: [],
+      discover: false,
+      configuration: CONFIG_TRANSPORT_A2A,
+    });
+    others.push(required(outbound[0]).id);
+  };
+  const caller = new AsyncResource("another caller");
+  f.pin({
+    custom: async (runtime) => {
+      if (when === "operation") await caller.runInAsyncScope(other);
+      return request(runtime, f.first.conversation);
+    },
+  });
+  const asked = await f.adapter.propose("custom", {});
   if (asked.outcome !== "ask-principal") throw new Error(JSON.stringify(asked));
-  await f.answer(asked.requestId);
-  const submit = f.runtime.submitApproval.bind(f.runtime);
-  vi.spyOn(f.runtime, "submitApproval").mockImplementation(async (jws) => {
-    const result = await submit(jws);
-    const parked = {
-      id: "urn:uuid:parked",
-      conversation: f.first.conversation,
-      state: "waiting" as const,
-    };
-    const messages = f.runtime.agreementMessages.bind(f.runtime);
-    vi.spyOn(f.runtime, "agreementMessages").mockImplementation(
-      () => [...messages(), parked] as ReturnType<typeof messages>,
-    );
-    const progress = f.runtime.messageProgress.bind(f.runtime);
-    vi.spyOn(f.runtime, "messageProgress").mockImplementation((id) =>
-      id === parked.id ? { state: "kept", released: false } : progress(id),
-    );
-    return result;
+  if (when === "approval") {
+    await f.answer(asked.requestId);
+    const submit = f.runtime.submitApproval.bind(f.runtime);
+    vi.spyOn(f.runtime, "submitApproval").mockImplementation(async (jws) => {
+      const result = submit(jws);
+      await caller.runInAsyncScope(other);
+      return result;
+    });
+    expect(await f.adapter.status(asked.id)).toMatchObject({
+      outcome: "go",
+      receipt: { messages: [expect.any(String)] },
+    });
+  }
+  const file = readFileSync(join(f.directory, "proposals", asked.id), "utf8");
+  expect(others).toHaveLength(1);
+  expect(file).not.toContain(others[0]);
+});
+
+test("a counteroffer that the direct carriage took is not sent again", async () => {
+  const f = await fixture({ counter: true });
+  const { outbound } = await f.runtime.startNegotiation({
+    peer: supplier,
+    operation,
+    terms: { ...quote, replaces: [f.digest] },
+    models: [],
+    discover: false,
+    configuration: CONFIG_ED25519,
   });
-  expect(await f.adapter.status(asked.id)).toMatchObject({
-    outcome: "go",
-    receipt: { delivery: "waiting" },
-  });
+  const replies = await directCarriage(f.peer)(f.runtime, required(outbound[0]));
+  expect(replies).toHaveLength(1);
+  const [counter] = f.peer.transmissions();
+  expect(counter).toMatchObject({ binding: DIRECT_BINDING, status: "sent" });
+  expect(f.peer.agreementMessages().map(({ id }) => id)).not.toContain(counter?.messageId);
 });
 
 test("what an approval leads to in the same plan belongs to the proposal", async () => {
@@ -1368,6 +1431,7 @@ test("a message under version 0.1 keeps its carriage and status on a host that a
   const f = await fixture();
   vi.spyOn(f.runtime, "holdsForAgreementUnder").mockReturnValue(false);
   vi.spyOn(f.runtime, "agreementMessages").mockReturnValue([]);
+  vi.spyOn(f.runtime, "collectKept").mockImplementation((_kept, work) => work());
   const transmit = vi.spyOn(f.runtime, "transmit");
   const proposed = await f.adapter.propose("step", { conversation: f.first.conversation });
   expect(proposed).toMatchObject({ outcome: "go", receipt: { delivery: "completed" } });

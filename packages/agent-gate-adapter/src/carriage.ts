@@ -10,7 +10,7 @@ import {
   readMcpToolList,
 } from "@jeswr/agent-reference/bindings/mcp";
 import { digestBytes } from "@jeswr/agent-reference/core/canonical";
-import type { AgentRuntime } from "@jeswr/agent-reference/runtime/agent";
+import type { AgentRuntime, OutboundMessage } from "@jeswr/agent-reference/runtime/agent";
 import type { CarriageDelivery } from "@jeswr/agent-reference/runtime/carriage-gate";
 import { type TransmitResult, wireDigest } from "@jeswr/agent-reference/runtime/transmission";
 import { carriageBytes } from "@jeswr/agent-reference/wire/carriage";
@@ -24,39 +24,56 @@ export function directCarriage(peer: AgentRuntime): Carriage {
   return async (runtime, out) => {
     if (out.toActor !== peer.identity.actor) throw new Error("No local route for recipient");
     const replies: Delivery[] = [];
-    const deliver = () =>
-      new DirectBus()
+    const deliver = async () => {
+      const answers: OutboundMessage[] = [];
+      await new DirectBus()
         .register(runtime, peer)
         .send(runtime, [out])
         .run(({ from, out: reply }) => {
           if (from !== peer) return;
-          // The host must supply its admission receipt when it receives a peer reply.
-          replies.push({ input: carriageBytes(reply.wire), binding: DIRECT_BINDING });
+          answers.push(reply);
           return "drop";
         });
+      for (const reply of answers) {
+        // The host must supply its admission receipt when it receives a peer reply.
+        const take = () =>
+          replies.push({ input: carriageBytes(reply.wire), binding: DIRECT_BINDING });
+        if (!peer.holdsForAgreementUnder(reply.message.configuration)) take();
+        // The peer has to know that its reply was taken, or it sends the reply again later.
+        else if ((await transmitDirect(peer, reply, runtime, take)).status === "duplicate") take();
+      }
+    };
     if (!runtime.holdsForAgreementUnder(out.message.configuration)) {
       await deliver();
       return replies;
     }
     // The engine checks the agreement right before the send, and records it before and after.
-    const result = await runtime.transmit(
-      {
-        messageId: out.id,
-        binding: DIRECT_BINDING,
-        externalId: peer.identity.actor,
-        wireDigest: wireDigest(out.wire),
-      },
-      {
-        idempotentResend: true,
-        async send(_outbound, lastCheck) {
-          lastCheck();
-          await deliver();
-          return { outcome: "accepted", providerRef: digestBytes(out.id) };
-        },
-      },
-    );
-    return carried(result, replies);
+    return carried(await transmitDirect(runtime, out, peer, deliver), replies);
   };
+}
+
+function transmitDirect(
+  from: AgentRuntime,
+  out: OutboundMessage,
+  to: AgentRuntime,
+  deliver: () => unknown,
+): Promise<TransmitResult> {
+  return from.transmit(
+    {
+      messageId: out.id,
+      binding: DIRECT_BINDING,
+      externalId: to.identity.actor,
+      wireDigest: wireDigest(out.wire),
+    },
+    {
+      idempotentResend: true,
+      async send(_outbound, lastCheck) {
+        lastCheck();
+        await deliver();
+        return { outcome: "accepted", providerRef: digestBytes(out.id) };
+      },
+    },
+  );
 }
 
 function carried(result: TransmitResult, replies: readonly Delivery[]) {

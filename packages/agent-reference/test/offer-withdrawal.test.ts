@@ -5941,6 +5941,56 @@ it.each([
   f.b.close();
 });
 
+it.each(
+  ["withdrawn", "lapsed", "expired", "idle", "closed as idle"].flatMap((end) =>
+    ["before the start", "before the last check"].map((moment) => [end, moment] as const),
+  ),
+)("does not send an offer that is %s %s", async (end, moment) => {
+  const terms = { ...quote, ...(end === "lapsed" && { validUntil: "2026-11-13T09:00:01.000Z" }) };
+  const f = await fixture(terms, undefined, false, true, true, { trackHandOff: true });
+  const [due] = f.a.agreementMessages();
+  if (due?.state !== "due") throw new Error("The offer is not listed as due");
+  expect(f.a.undeliveredOutbound().map(({ id }) => id)).toEqual([f.offer.id]);
+  const { ledger } = required(f.stores.get(offeror.name));
+  const change = async () => {
+    if (end === "withdrawn") await f.a.withdrawOffer(f.conversation);
+    else if (end === "expired") f.advance(400 * 24 * 3600_000);
+    else if (end === "lapsed") f.advance(1000);
+    else {
+      const engine = f.a as unknown as {
+        limits: { conversationTtlMs: number };
+        guardCapacity(): void;
+      };
+      engine.limits = { ...engine.limits, conversationTtlMs: 500 };
+      f.advance(1000);
+      if (end === "closed as idle") engine.guardCapacity();
+    }
+  };
+  let sent = 0;
+  if (moment === "before the start") await change();
+  const result = await f.a.transmit(transmitRequest(due.message), {
+    send: async (_out, lastCheck) => {
+      if (moment === "before the last check") await change();
+      lastCheck();
+      sent += 1;
+      return { outcome: "accepted", providerRef: "test" };
+    },
+  });
+  const reason = end === "withdrawn" ? "no-agreement" : "expired";
+  expect(result).toMatchObject({ status: "refused", reason });
+  expect(sent).toBe(0);
+  expect(f.a.undeliveredOutbound().map(({ kind }) => kind)).not.toContain("propose");
+  // The record says once why the offer ended, also after the next look at the list.
+  await f.a.releaseAgreementMessages([f.offer.id]);
+  expect(unsent(f.a)).toEqual([]);
+  const stops = records(ledger, "gate-decision")
+    .map(({ record }) => record)
+    .filter((row) => row.outcome === "stop" && row.reason === "expired");
+  expect(stops).toHaveLength(end === "withdrawn" ? 0 : 1);
+  f.a.close();
+  f.b.close();
+});
+
 it("advances a saved plan past a forbidden message once", async () => {
   const f = await fixture(quote, undefined, false, true, true, {
     onAgreement: planWithApproval("urn:step:never"),

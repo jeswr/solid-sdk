@@ -944,6 +944,7 @@ type TransmitStep =
       readonly status?: ReturnType<MandateStatusGate["beginSending"]>;
     };
 
+const OFFER_NOT_OPEN: [TransmissionRefusal, string] = ["no-agreement", "The offer is not open."];
 const REPLY_APPROVAL_ENDED =
   "The approval of this reply has ended, so the reply is not given again.";
 
@@ -1215,6 +1216,8 @@ export class AgentRuntime {
   /** Serial executor: every state-changing entrypoint runs one at a time, in call order. */
   private queue: Promise<void> = Promise.resolve();
   private readonly inside = new AsyncLocalStorage<true>();
+  /** Where {@link collectKept} notes what the turns of one caller keep. */
+  private readonly keepers = new AsyncLocalStorage<Set<Iri>>();
   /** Provider sends from this process that timed out but have not settled (not cancelled). */
   private readonly inFlight = new Set<Iri>();
   private closed = false;
@@ -2813,8 +2816,12 @@ export class AgentRuntime {
         this.outboundRoots?.clear();
         this.turnActive = true;
         const outboxBefore = new Set(Object.keys(this.state.outbox));
+        const keeper = this.keepers.getStore();
+        const keptBefore = new Set(keeper && this.keptMessages());
         return fn()
           .finally(() => {
+            for (const id of keeper ? this.keptMessages() : [])
+              if (!keptBefore.has(id)) keeper?.add(id);
             this.statusAnswers?.endTurn();
             this.currentApprovalActors = undefined;
             this.turnActive = false;
@@ -2861,6 +2868,23 @@ export class AgentRuntime {
   }
 
   // ---------------------------------------------------------------- public surface
+
+  /**
+   * Do this work, and add to `ids` each message that its own calls keep: for its agreement, for a
+   * binding or for a question. What other callers do meanwhile is not added.
+   */
+  collectKept<T>(ids: Set<Iri>, work: () => Promise<T>): Promise<T> {
+    return this.keepers.run(ids, work);
+  }
+
+  private keptMessages(): Iri[] {
+    return [
+      ...Object.keys(this.state.domain).flatMap(
+        (key) => /^_agreement(?:Wait|Due):(.*)$/s.exec(key)?.[1] ?? [],
+      ),
+      ...this.pendingApprovals().flatMap(({ message }) => message ?? []),
+    ];
+  }
 
   private now(): string {
     return this.clock().toISOString();
@@ -18194,7 +18218,9 @@ export class AgentRuntime {
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
       .flatMap((entry) => {
         const out = this.outboundFromEntry(entry);
-        return this.handOffRefusal(entry, out.message, "list") ? [] : [out];
+        return this.offerEnd(entry, out.message) || this.handOffRefusal(entry, out.message, "list")
+          ? []
+          : [out];
       });
   }
 
@@ -18785,8 +18811,8 @@ export class AgentRuntime {
   }
 
   /**
-   * Messages that waited for their agreement and that no binding has taken yet. The engine keeps
-   * them, so a host needs no queue of its own: after each step it transmits the `due` ones, and
+   * Messages that waited for their agreement, and offers, that no binding has taken yet. The
+   * engine keeps them, so a host needs no queue of its own: after each step it transmits the `due` ones, and
    * calls {@link recover} when one is `retry`. A message leaves the list when it is transmitted,
    * handed off, refused, or held for an approval.
    */
@@ -19147,14 +19173,24 @@ export class AgentRuntime {
     approvalCurrent?: SendApprovalCheck,
     status?: ReturnType<MandateStatusGate["beginSending"]>,
     rootCheck?: ReturnType<OutboundRoots["snapshot"]>,
+    released = false,
   ): {
     sendRefusal?: [TransmissionRefusal, string];
     agreement?: ReturnType<AgentRuntime["messageAgreementRefusal"]>;
     refusal?: ReleaseRefusal;
   } {
     const deadline = messageDeadline(message);
-    if (!instantBefore(at, deadline) && !this.repeatedCommitment(message))
-      return { sendRefusal: ["expired", `message expired at ${deadline}`] };
+    const offerEnd = this.offerEnd(entry, message);
+    if (offerEnd === "not-open") return { sendRefusal: OFFER_NOT_OPEN };
+    if (offerEnd) return { sendRefusal: ["expired", offerEnd.detail], agreement: offerEnd };
+    if (!instantBefore(at, deadline) && !this.repeatedCommitment(message)) {
+      const detail = `message expired at ${deadline}`;
+      // The gate had released this message, so its record also says why it does not go.
+      return {
+        sendRefusal: ["expired", detail],
+        ...(released && { agreement: { reason: "expired" as const, detail } }),
+      };
+    }
     const checkRelease = (unshown?: import("../gates/outbound.js").MandateStatusRefusal) => {
       const agreement = unshown ? undefined : this.messageAgreementRefusal(message);
       const refusal: ReleaseRefusal | undefined = unshown
@@ -19379,11 +19415,9 @@ export class AgentRuntime {
       // Nothing brings back a message that expired while it was due, so this comes before the
       // stop, the binding and an earlier attempt. What that attempt left uncertain stays on
       // its record.
-      const expiresAt = messageDeadline(this.outboundFromEntry(queued).message);
-      if (!instantBefore(this.now(), expiresAt))
-        return {
-          result: this.refuseTransmission(req, "expired", `message expired at ${expiresAt}`),
-        };
+      const { message } = this.outboundFromEntry(queued);
+      const ended = this.dueEnd(message);
+      if (ended) return { result: this.refuseTransmission(req, ...this.endDue(message, ended)) };
     }
     const stopped = this.stoppedTransmission(req);
     if (stopped) return { result: this.refuseTransmission(req, ...stopped) };
@@ -19656,7 +19690,7 @@ export class AgentRuntime {
       if (answered) sendRefusal = ["no-agreement", "the acceptance no longer waits for its answer"];
       const release =
         !sendRefusal && entry && message
-          ? this.refusalAtSend(entry, message, at, approvalCurrent, status, rootCheck)
+          ? this.refusalAtSend(entry, message, at, approvalCurrent, status, rootCheck, !!due)
           : undefined;
       const { agreement, refusal } = release ?? {};
       if (!sendRefusal) {
@@ -25778,8 +25812,7 @@ export class AgentRuntime {
       const { message } = this.outboundFromEntry(entry);
       const ended = this.dueEnd(message);
       if (!ended) continue;
-      // An offer that was answered, withdrawn or closed has rows of its own.
-      if (ended !== "not-open") this.outbound.refuseQueuedRelease(message, ended);
+      this.endDue(message, ended);
       delete this.state.domain[key];
       this.persist();
     }
@@ -25797,18 +25830,40 @@ export class AgentRuntime {
     message: AnyMessage,
   ): "not-open" | { reason: ReasonCode; detail: string } | undefined {
     const conv = this.state.conversations[message.conversation];
-    if (
-      message.kind === "propose" &&
-      (!conv || isTerminal(conv.phase) || conv.openProposal?.id !== message.id)
-    )
-      return "not-open";
-    if (!instantBefore(this.now(), message.expiresAt))
-      return { reason: "expired", detail: `message expired at ${message.expiresAt}` };
+    if (message.kind === "propose") {
+      if (conv?.openProposal?.id !== message.id) return "not-open";
+      if (conv.closedReason === "ttl" || this.conversationIdle(conv))
+        return { reason: "expired", detail: "The conversation was idle for too long." };
+      if (isTerminal(conv.phase)) return "not-open";
+    }
+    const deadline = messageDeadline(message);
+    if (!instantBefore(this.now(), deadline))
+      return { reason: "expired", detail: `message expired at ${deadline}` };
     if (
       message.kind === "propose" &&
       this.offerLapsed(this.offeredTerms(message.id, message.body.termsDigest))
     )
       return { reason: "expired", detail: "The offer has ended by its own terms." };
+  }
+
+  /** Record why a released message ends, if nothing else does, before its mark goes. */
+  private endDue(
+    message: AnyMessage,
+    ended: NonNullable<ReturnType<AgentRuntime["dueEnd"]>>,
+  ): [TransmissionRefusal, string] {
+    // An offer that was answered, withdrawn or closed has rows of its own.
+    if (ended === "not-open") return OFFER_NOT_OPEN;
+    this.outbound.refuseQueuedRelease(message, ended);
+    return ["expired", ended.detail];
+  }
+
+  /** {@link dueEnd} for a saved offer under 0.2, which must not go once it has ended. */
+  private offerEnd(entry: OutboxEntry, message: AnyMessage) {
+    return message.kind === "propose" &&
+      this.commitments02(entry.conversation) &&
+      this.state.outbox[entry.id] === entry
+      ? this.dueEnd(message)
+      : undefined;
   }
 
   private recordedAgreements() {

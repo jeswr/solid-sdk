@@ -103,8 +103,6 @@ type Status = {
   members?: Member[];
   /** Messages of its own that are being sent, or whose reply was not read. */
   exchanging?: string[];
-  /** Saved before the operation runs: the messages that the engine kept already. */
-  keptBefore?: string[];
 };
 type Member = {
   id: string;
@@ -115,7 +113,7 @@ type Member = {
   question?: string;
   reason?: string;
 };
-type Following = Pick<Status, "members" | "exchanging" | "keptBefore">;
+type Following = Pick<Status, "members" | "exchanging">;
 type Link = { digest: string; from?: number; heldFrom?: number };
 /**
  * What the committed record says about one hold of an approval request after `from`.
@@ -366,16 +364,12 @@ export class Adapter {
         const before = new Set(status.heldBefore);
         const held = pending.find((digest) => !before.has(digest));
         const from = held ? this.onlyHold(held, status.heldFrom ?? 0) : undefined;
-        // The operation may have made more than the engine still shows, so this proposal is
-        // followed but never reported as completed.
-        const kept = new Set(status.keptBefore);
-        const members = this.keptMessages().filter((message) => !kept.has(message));
-        const conversation =
-          (status.keptBefore && this.conversationOf(members, held)) ?? status.conversation;
-        const following: Following | undefined = status.keptBefore && {
-          members: this.withMembers(status.members, members),
-          exchanging: [...new Set([...(status.exchanging ?? []), "interrupted"])],
-        };
+        // Nothing saved says which messages the operation made, and another caller can have made
+        // those that the engine keeps. So the status names none of them, and stays unknown.
+        const following: Following | undefined = options.runtime.holdsForAgreement
+          ? { exchanging: [...new Set([...(status.exchanging ?? []), "interrupted"])] }
+          : undefined;
+        const { conversation } = status;
         if (held && from !== undefined)
           this.saveStatus(
             conversation,
@@ -435,7 +429,7 @@ export class Adapter {
     heldFrom = link?.from === undefined ? link?.heldFrom : undefined,
     following?: Following,
   ): Outcome {
-    const { members, exchanging, keptBefore } =
+    const { members, exchanging } =
       following ??
       (this.options.runtime.holdsForAgreement ? this.readStatus(result.id) : undefined) ??
       {};
@@ -448,7 +442,6 @@ export class Adapter {
       ...(heldFrom !== undefined ? { heldFrom } : {}),
       ...(members?.length ? { members } : {}),
       ...(exchanging?.length ? { exchanging } : {}),
-      ...(heldBefore && keptBefore ? { keptBefore } : {}),
     };
     writeLocal(join(this.statuses, result.id), JSON.stringify(status));
     if (link) this.awaiting.set(result.id, link);
@@ -466,10 +459,10 @@ export class Adapter {
     else this.following.delete(id);
   }
 
-  /** The messages that the engine keeps for their agreement, or until a binding takes them. */
-  private keptMessages(): string[] {
+  /** Run this work, and note in `kept` which messages the engine keeps from its own calls. */
+  private collect<T>(kept: Set<string>, work: () => Promise<T>): Promise<T> {
     const { runtime } = this.options;
-    return runtime.holdsForAgreement ? runtime.agreementMessages().map(({ id }) => id) : [];
+    return runtime.holdsForAgreement ? runtime.collectKept(kept, work) : work();
   }
 
   /** The conversation of this hold or of these kept messages, when they name only one. */
@@ -1243,30 +1236,21 @@ export class Adapter {
     }
     const { runtime } = this.options;
     const holds = !!runtime.holdsForAgreement;
-    const keptBefore = this.keptMessages();
+    const kept = new Set<string>();
     this.saveStatus(
       id,
       { id, outcome: "unknown", reason: "interrupted" },
       undefined,
       [...before],
       heldFrom,
-      holds ? { keptBefore } : {},
+      {},
     );
     /** Everything this operation made: released, kept for its agreement, or held for a question. */
     const made = (step?: StepResult): string[] => {
       if (!holds) return [];
-      const known = new Set(keptBefore);
       const outbound = step?.outbound ?? [];
       // The engine keeps messages, and names the one it holds, only under version 0.2.
-      const held = [
-        ...(step && waitsForAgreement(step) ? [step.messageId] : []),
-        ...this.keptMessages().filter((message) => !known.has(message)),
-        ...runtime
-          .pendingApprovals()
-          .flatMap(({ actionDigest, message }) =>
-            message && !before.has(actionDigest) ? [message] : [],
-          ),
-      ];
+      const held = [...(step && waitsForAgreement(step) ? [step.messageId] : []), ...kept];
       const under02 = outbound.some(({ message }) =>
         runtime.holdsForAgreementUnder(message.configuration),
       );
@@ -1274,10 +1258,12 @@ export class Adapter {
     };
     let step: StepResult;
     try {
-      step = await installed(input, id, (prior) => {
-        const status = this.readStatus(prior)?.result;
-        return status?.outcome === "go" ? status.receipt.conversation : undefined;
-      });
+      step = await this.collect(kept, () =>
+        installed(input, id, (prior) => {
+          const status = this.readStatus(prior)?.result;
+          return status?.outcome === "go" ? status.receipt.conversation : undefined;
+        }),
+      );
     } catch {
       const left = made();
       if (left.length === 0) return this.failed(id, id, before, heldFrom);
@@ -1743,7 +1729,7 @@ export class Adapter {
       .filter(([, link]) => link.digest === digest && link.from === from)
       .map(([proposal]) => proposal);
     const before = new Set(this.pendingDigests());
-    const keptBefore = new Set(this.keptMessages());
+    const kept = new Set<string>();
     const asked = runtime
       .pendingApprovals()
       .find(({ actionDigest }) => actionDigest === digest)?.message;
@@ -1753,7 +1739,7 @@ export class Adapter {
     this.mark(markerName, digest, "in-flight");
     let step: StepResult | undefined;
     try {
-      step = await runtime.submitApproval(jws);
+      step = await this.collect(kept, () => runtime.submitApproval(jws));
     } catch {
       step = undefined;
     }
@@ -1794,12 +1780,10 @@ export class Adapter {
     const questions = runtime.pendingApprovals().filter((next) => !before.has(next.actionDigest));
     const waits = waitsForAgreement(result);
     const released = waits || evidence.kind === "released";
-    // When the approval let nothing through, a message that comes up now is another caller's.
     const made = released
       ? [
           ...(waits ? [result.messageId] : []),
-          ...this.keptMessages().filter((message) => !keptBefore.has(message)),
-          ...questions.flatMap(({ message }) => (message ? [message] : [])),
+          ...kept,
           ...(evidence.kind === "released" ? result.outbound.map(({ id }) => id) : []),
         ]
       : [];

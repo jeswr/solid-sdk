@@ -302,13 +302,15 @@ The adapter's own answer to an acceptance can wait as well, because its recipien
 because sealing it failed. The same check makes and sends it when that has passed, and refuses an
 acceptance whose question to the principal has expired.
 
-An offer that was saved and never left, for example because the process stopped or the peer could
-not be reached, is sent later in the same way, until it is withdrawn or expires.
+An offer that was saved and never left, for example because the process stopped or the peer's
+tools could not be read, is sent later in the same way, until it is answered, withdrawn or has
+ended. Two offers are not: one that an earlier version of the engine saved, and one whose first
+try failed in a way that leaves open whether it arrived, such as a lost connection. Make it again.
 
 In a few rare cases the status is less exact than it could be. A proposal with several messages
 can stay `unresolved` after a restart, or when an approval leads to a second question that
-names no message. A message that another caller of the same runtime parks while an approval is
-submitted can be counted to that approval's proposal. An exchange stays `unresolved` when the
+names no message. When the process stops before the messages of a proposal are noted here, its status stays
+`unknown`, and the engine still sends them. An exchange stays `unresolved` when the
 process stops between the answer and its note here, when a final refusal names the acceptance
 only in its body, or when it comes just before a repeat. An HTTP error status ends a batch like
 a network failure. An answer that another caller of the runtime took in first can leave the
