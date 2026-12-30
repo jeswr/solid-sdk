@@ -49,6 +49,16 @@ it("maps the direct HTTP client loader to the entry without Node's network stack
   );
 });
 
+it("reads no key from a WebID document in a browser, where solid-vc would bring Node's fetch", async () => {
+  expect(browserMap.get(join(src, "trust/roots/webid-key.ts"))).toBe(
+    join(src, "trust/roots/webid-key.browser.ts"),
+  );
+  const { resolveWebIdKey } = await import("../../src/trust/roots/webid-key.browser.js");
+  await expect(
+    resolveWebIdKey("https://ada.example/card#me", "https://ada.example/card#key"),
+  ).resolves.toBeUndefined();
+});
+
 function moduleSpecifier(node: ts.Node): { expression: ts.Expression; lazy: boolean } | undefined {
   const eager = (expression: ts.Expression | undefined) =>
     expression && { expression, lazy: false };

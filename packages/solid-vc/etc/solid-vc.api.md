@@ -437,11 +437,6 @@ export function readStatusBit(credential: Credential_2, index: number): Promise<
 export function readValidCredential(dataset: DatasetCore): ValidCredentialResult;
 
 // @public
-export function readWebIdKey(webId: string, keyId: string, options: ResolveOneWebIdKeyOptions & {
-    readonly fetch: typeof globalThis.fetch;
-}): Promise<ResolvedWebIdKey | undefined>;
-
-// @public
 export interface RelatedResource {
     readonly digestMultibase?: string;
     readonly id: string;

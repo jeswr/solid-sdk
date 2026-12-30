@@ -18,7 +18,6 @@ import {
   decodeMultikey,
   encodeMultikey,
   publishVerificationMethod,
-  readWebIdKey,
   resolveWebIdKey,
 } from "../src/webid.js";
 import { ACL_READ, AGENT, expectDefined } from "./helpers.js";
@@ -202,21 +201,6 @@ describe("resolveWebIdKey (G4) — happy paths", () => {
     });
     const resolved = await resolveWebIdKey(WEBID, remoteKeyId, { fetch });
     expect(resolved?.keyType).toBe("Ed25519");
-  });
-});
-
-describe("readWebIdKey", () => {
-  it("keeps the rules of resolveWebIdKey with the caller's own fetch", async () => {
-    const kp = await generateKeyPairForSuite(KEY_ID, "Ed25519");
-    const fetch = mockFetch(await publishedDocs(kp));
-    const read = await readWebIdKey(WEBID, KEY_ID, { fetch });
-    expect(read?.keyType).toBe("Ed25519");
-    expect(read?.verificationMethod).toBe(KEY_ID);
-    expect(await readWebIdKey(WEBID, `${DOC}#other`, { fetch })).toBeUndefined();
-    const failing = async () => {
-      throw new Error("no connection");
-    };
-    expect(await readWebIdKey(WEBID, KEY_ID, { fetch: failing })).toBeUndefined();
   });
 });
 
