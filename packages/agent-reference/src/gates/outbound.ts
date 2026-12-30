@@ -286,6 +286,8 @@ export interface MandateStatusRefusal {
 
 /** Why a message that was checked earlier must not be handed over now. */
 type RefusalDetails = {
+  /** The reason in the record, where a binding gets a more general one. */
+  readonly gateReason?: string;
   readonly detail: string;
   readonly block?: Resolution;
   readonly recipient?: boolean;
@@ -1643,8 +1645,8 @@ export class OutboundGate {
   acceptedTermFailure(
     operation: Iri | undefined,
     termsDigest: unknown,
+    mandate = this.deps.mandate(),
   ): AcceptedTermFailure | undefined {
-    const mandate = this.deps.mandate();
     const digest = String(termsDigest ?? "");
     let unread: AcceptedTermFailure | undefined;
     for (const { permissions } of mandate ? [mandate.autonomous, mandate.withApproval] : [])
@@ -1683,9 +1685,14 @@ export class OutboundGate {
   }
 
   /** Why an `accept` that was released before may not leave under the mandate's limits now. */
-  acceptedTermRefusal(message: AnyMessage, operation: Iri | undefined) {
+  acceptedTermRefusal(
+    message: AnyMessage,
+    operation: Iri | undefined,
+    /** The mandate that set the limits, also when it has ended. */
+    mandate = this.deps.mandate(),
+  ) {
     if (message.kind !== "accept") return undefined;
-    const term = this.acceptedTermFailure(operation, message.body.termsDigest);
+    const term = this.acceptedTermFailure(operation, message.body.termsDigest, mandate);
     return term && { detail: term.detail, check: "mandate" as const, term };
   }
 

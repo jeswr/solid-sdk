@@ -2446,6 +2446,26 @@ describe("inbound trust roots", () => {
     expect(world.web.requests).toEqual([]);
   });
 
+  it("refuses an offer without a signed reply", async () => {
+    const world = await TrustWorld.create();
+    world.accept(acceptedRoot({ actions: [operation.id] }));
+    const f = await fixture(world);
+    const terms = { rate: { value: 6.1, unit: "percent" } };
+    const wire = await f.signed({
+      ...f.message(1),
+      kind: "propose",
+      body: { operation, terms, termsDigest: digestOf(terms), round: 1 },
+    } as AnyMessage);
+    const result = await f.runtime.receive(wire);
+    expect(result).toMatchObject({
+      disposition: "rejected",
+      reason: "unsupported-configuration",
+      outbound: [],
+    });
+    expect(result.peerReason).toBeUndefined();
+    expect(f.store.load().outbox).toEqual({});
+  });
+
   it("isolates two principals using the same dereferencer", async () => {
     const world = await TrustWorld.create();
     world.accept(direct);

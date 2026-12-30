@@ -14325,11 +14325,7 @@ export class AgentRuntime {
         decision.outcome === "deny" && failed?.reason === decision.reason ? failed : undefined;
       if (this.outboundRoots && decision.outcome === "deny")
         throw new MessageReleaseError(
-          this.result("rejected", {
-            reason: decision.reason,
-            ...(over && { peerReason: "not-authorised" as const, detail: over.detail }),
-            outbound: [],
-          }),
+          this.result("rejected", { reason: decision.reason, outbound: [] }),
         );
       if (decision.outcome === "approval-required") {
         const pending = this.park(
@@ -14361,7 +14357,12 @@ export class AgentRuntime {
       if (decision.outcome === "deny") {
         if (this.options.gates?.accessPod && intent.parameters.access !== undefined) {
           this.closeLocally(conv.id, "refused", decision.reason);
-          return { disposition: "rejected", reason: decision.reason, outbound: [] };
+          return {
+            disposition: "rejected",
+            reason: decision.reason,
+            ...(over && { peerReason: "not-authorised" as const, detail: over.detail }),
+            outbound: [],
+          };
         }
         // The peer is not told that a limit decided: that would show the owner's position.
         if (over)
@@ -18278,7 +18279,8 @@ export class AgentRuntime {
             const refusal = this.handOffRefusal(entry, out.message);
             if (!refusal) outbound.push(out);
             // A host without a hand-off list has no other attempt that would record the stop.
-            else if (refusal.term) this.outbound.refuseQueuedRelease(out.message, refusal);
+            else if (refusal.term || refusal.gateReason)
+              this.outbound.refuseQueuedRelease(out.message, refusal);
           }
           for (const id of startup) {
             const entry = this.state.outbox[id];
@@ -18741,7 +18743,21 @@ export class AgentRuntime {
         detail: "The mandate in force is not loaded, so the limits on these terms are not known.",
         check: "mandate" as const,
       };
-    return this.outbound.acceptedTermRefusal(message, operation);
+    const { mandate } = this;
+    const over = this.outbound.acceptedTermRefusal(message, operation, mandate?.mandate);
+    if (!over || !mandate) return over;
+    // A mandate that has ended sets no limits. Its end is then what stops the acceptance.
+    const withdrawn = this.isRevoked(mandate);
+    const invalid = mandateWindowFailure(mandate.mandate, this.now());
+    if (!withdrawn && !invalid) return over;
+    const reason = withdrawn ? "mandate-withdrawn" : "mandate-invalid";
+    return {
+      reason,
+      // A binding learns only that the message is not authorised.
+      gateReason: reason,
+      detail: withdrawn ? "The mandate has been withdrawn." : "The mandate is not valid now.",
+      check: "mandate" as const,
+    };
   }
 
   /** Whether the one part of a reply is the text its own approved action describes. */
@@ -21417,7 +21433,12 @@ export class AgentRuntime {
         if (
           overTerm &&
           !this.statusAnswers?.refusal(a.actionDigest) &&
-          this.designatedApprovals(waiting.intent, rule, this.now()).state === "missing"
+          // An answer that was given for other evidence does not count.
+          this.withAnswerEvidence(
+            a.actionDigest,
+            waiting.releaseBinding?.evidence,
+            () => this.designatedApprovals(waiting.intent, rule, this.now()).state === "missing",
+          )
         ) {
           this.persist();
           return this.result("pending-approval", { reason: "approval-required", outbound: [] });

@@ -30,6 +30,7 @@ import { wireDigest } from "../src/runtime/transmission.js";
 import { Cast } from "../src/scenarios/common.js";
 import { MemoryStateStore } from "../src/store/state.js";
 import { BASELINE } from "../src/suites/baseline.js";
+import { describeApprovalEvidence } from "../src/wire/approval-release.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
 
 const OFFER = { id: "urn:test:op:offer", version: "1" } as const;
@@ -114,6 +115,8 @@ async function offer(
     lenderVocabulary?: ContentVocabulary;
     /** An offer that Sam's agent admits and refuses before this one. */
     before?: JsonObject;
+    /** Sam's agent can give access to a pod with a reply. */
+    accessPod?: boolean;
     intent?: (intent: ActionIntent) => ActionIntent;
   } = {},
 ) {
@@ -184,6 +187,7 @@ async function offer(
     gates,
     ...(options.recordPolicy ? { recordPolicy: options.recordPolicy } : {}),
   });
+  if (options.accessPod) Object.assign(sam.runtime["options"].gates!, { accessPod: {} });
   const north = await cast.runtime(NORTH.name, [lender], [], [CONFIG_ED25519], { gates });
   const bus = new DirectBus().register(sam.runtime, north.runtime);
   const propose = async (offered: JsonObject) => {
@@ -595,6 +599,43 @@ describe("a mandate's limits on the terms of an offer", () => {
     expect(run.limitStops()).toEqual([stop, stop]);
   });
 
+  it.each([
+    "mandate-invalid",
+    "mandate-withdrawn",
+  ])("records %s, and no limit, for an acceptance over a limit of a mandate that has ended", async (reason) => {
+    const run = await offer(TERMS, { approval: true, waiting: true });
+    const digest = run.pending()[0]?.actionDigest as string;
+    const { runtime } = run.sam;
+    const { outbound } = await runtime.submitApproval(
+      await run.cast.approval(SAM.name, digest, run.conversation),
+    );
+    const accept = outbound.find(({ kind }) => kind === "accept");
+    if (!accept) throw new Error("an acceptance expected");
+    const expired = reason === "mandate-invalid";
+    const narrow = await run.tighter(undefined, undefined, {
+      validUntil: expired ? "2026-11-13T09:00:30.000Z" : undefined,
+    });
+    expect(await runtime.reloadMandate(narrow)).toMatchObject({ ok: true });
+    if (expired) run.advance(60_000);
+    else expect(await runtime.revokeMandate()).toMatchObject({ revoked: true });
+    expect((await runtime.recover()).outbound.filter(({ kind }) => kind === "accept")).toEqual([]);
+    expect(run.stop()).toMatchObject({ messageId: accept.id, reason });
+    const from = run.sam.ledger.entries().length;
+    const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "test" }));
+    const request = {
+      messageId: accept.id,
+      binding: "test",
+      externalId: "send-1",
+      wireDigest: wireDigest(accept.wire),
+    };
+    expect(await runtime.transmit(request, { send })).toMatchObject({ status: "refused" });
+    expect(send).not.toHaveBeenCalled();
+    expect(rowsOf(run, from)).toContainEqual(
+      expect.objectContaining({ type: "gate-check", verdict: "fail", reason }),
+    );
+    expect(run.limitStops()).toEqual([]);
+  });
+
   it("lets no queued acceptance leave while the mandate in force is not loaded", async () => {
     const run = await offer(TERMS, { approval: true, waiting: true });
     const digest = run.pending()[0]?.actionDigest as string;
@@ -757,6 +798,26 @@ describe("a mandate's limits on the terms of an offer", () => {
     );
   });
 
+  it("keeps the two reasons apart when a refused reply would have given access to a pod", async () => {
+    const run = await offer(
+      { ...TERMS, rate: { value: 6.1, unit: "percent" } },
+      {
+        accessPod: true,
+        intent: (action) => ({ ...action, parameters: { ...action.parameters, access: [] } }),
+      },
+    );
+    expect(run.accepted()).toBe(0);
+    expect(run.bus.results).toContainEqual(
+      expect.objectContaining({
+        disposition: "rejected",
+        reason: "limit-exceeded",
+        peerReason: "not-authorised",
+        detail: expect.stringContaining("rate"),
+        outbound: [],
+      }),
+    );
+  });
+
   it("asks nobody else to approve an acceptance that a new limit rules out", async () => {
     const people = ["urn:test:ada", "urn:test:ben"];
     const run = await offer(TERMS, { approval: true, people });
@@ -911,6 +972,45 @@ describe("a mandate's limits on the terms of an offer", () => {
       outbound: [],
     });
     expect(run.limitStops()).toHaveLength(1);
+  });
+
+  it("does not count an answer that was given for other evidence", async () => {
+    const [ada, ben] = ["urn:test:ada", "urn:test:ben"] as const;
+    const run = await offer(TERMS, { approval: true, people: [ada, ben] });
+    const { runtime } = run.sam;
+    const digest = run.pending()[0]?.actionDigest as string;
+    const submit = async (person: string, id: string) =>
+      runtime.submitOrganisationApproval(await signed(run, person, digest, id));
+    expect(await submit(ada, "urn:test:approval:ada")).toMatchObject({
+      reason: "approval-required",
+    });
+    // The agent proposes the same acceptance again with another statement, so the question changes.
+    const [question] = Object.values(runtime["state"].pending);
+    if (!question?.releaseBinding) throw new Error("a held acceptance expected");
+    Object.assign(question.releaseBinding, {
+      evidence: describeApprovalEvidence([
+        { role: "credential", format: "jws-compact", value: "other" },
+      ]),
+    });
+    expect(await runtime.reloadMandate(await run.tighter())).toMatchObject({ ok: true });
+    const from = run.sam.ledger.entries().length;
+    expect(await submit(ben, "urn:test:approval:ben")).toMatchObject({
+      disposition: "pending-approval",
+      reason: "approval-required",
+      outbound: [],
+    });
+    expect(run.pending()).toHaveLength(1);
+    const kinds = rowsOf(run, from).map(({ type, outcome }) => outcome ?? type);
+    expect(kinds).toContain("organisation-approval");
+    expect(kinds).not.toContain("approval-requested");
+    expect(kinds).not.toContain("ask-principal");
+    expect(run.limitStops()).toEqual([]);
+    // Ada's answer for the new statement completes the question, and then the limit decides.
+    expect(await submit(ada, "urn:test:approval:ada-again")).toMatchObject({
+      disposition: "rejected",
+      reason: "limit-exceeded",
+    });
+    expect(run.pending()).toEqual([]);
   });
 
   it.each([
