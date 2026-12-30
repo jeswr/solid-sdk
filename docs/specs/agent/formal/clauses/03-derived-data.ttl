@@ -162,8 +162,8 @@ c:DER-13a a ans:Clause;
     ans:text "A proof that binds less. Some proofs establish that the output is the rule's\n  result on some inputs, and do not establish that every input carries a valid proof from a\n  named issuer, or that the inputs are about the subject named. Such a proof is not `proved`.\n  The record MUST state the assurance `attested`, with the holder as the deriver, and MAY carry\n  the proof with a `proofBinds` list that names what it does establish: `rule`, `issuers`,\n  `subject`, `fresh`, `complete`. A record that states `proved` MUST list at least `rule`,\n  `issuers` and `subject`. The receiver treats the weaker record under DER-15: unless the\n  holder is accepted to attest derivations of this kind, the claim has the method\n  `reported-by-subject`. A domain profile MAY accept `attested` with a stated `proofBinds` for\n  a purpose. It MUST NOT count it as `proved`, and a request that accepts only `proved`\n  (DER-16) is answered by disclosing the inputs or not at all. A receiver that is offered an\n  `attested` record for such a request MUST NOT admit it. It asks for more, names `proved` as\n  what it accepts, and gives the reason `assurance-insufficient`. Under Answerable Decision\n  Semantics the reliance check gives that verdict.";
     dcterms:references c:DER-15, c:DER-16, method:reported-by-subject, assurance:attested, assurance:proved, reason:assurance-insufficient;
     ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy rule:items, awp:AssuranceShape, awp:ProofBindingShape;
-    ans:proseOnlyBecause "The graph has the bindings a proof can state, and assurance-insufficient as a reason that leads to asking for more. Which bindings a record must list, and what a request accepts, are only in the text.".
+    ans:formalisedBy rule:attested-for-proved, rule:items, awp:AssuranceShape, awp:ProofBindingShape;
+    ans:proseOnlyBecause "The graph has the bindings a proof can state, and the verdict on an attested record where only proved is accepted. Which bindings a record must list is only in the text.".
 
 c:DER-14 a ans:Clause;
     ans:clauseId "DER-14";
@@ -191,8 +191,9 @@ c:DER-14c a ans:Clause;
     ans:level level:MUST;
     ans:text "Quality comes from the attestations. For a `joint` derivation the record's\n  inputs are the attested inputs: one per holder, with the holder as issuer, the item as\n  the kind of claim, the attested method and observation time, and the commitment as the\n  reference. The receiver MUST run the trust framework check on each holder for the item and the\n  subject (DER-18), and MUST take the output's quality from these inputs under DER-20:\n  its time is the oldest attested observation time and its basis is the weakest attested\n  method. Attested currencies or units MUST all be the same, and the output states that\n  one; otherwise the derivation fails. Where the receiver's joint policy requires a\n  completeness claim for the rule and purpose, each holder's attestation MUST refer to a\n  statement of that kind. If any required reference is missing or names another kind, or\n  the holder is not an accepted source for that kind, the receiver MUST refuse with\n  `completeness-not-established`. The reference states its method and observation time,\n  and is checked as any input is: the receiver MUST refuse a reference observed before the\n  question's `notBefore`, and MUST run the reliance check for the reference's kind on its\n  method, time and any expiry, refusing with the check's reason (`stale-data` when it is\n  too old or below the floor). The receiver refuses a reference its reliance rules do not cover.\n  Joint result records omit `partial`. The output expires at the earliest expiry among\n  the attested inputs and the completeness references, and states none when none has one.\n  The receiver MUST recompute these values from the attestations and refuse a record whose\n  stated inputs, time, expiry, basis, currency or completeness differ from them.";
     dcterms:references c:DER-18, c:DER-20, assurance:joint, reason:completeness-not-established, reason:stale-data;
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "The quality of a joint result is worked out from the attestations, the receiver's policy and its reliance rules.".
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:joint-completeness-missing;
+    ans:proseOnlyBecause "The rule has the refusal for a missing statement of completeness. The quality of a joint result is worked out from the attestations, the receiver's policy and its reliance rules.".
 
 c:DER-14d a ans:Clause;
     ans:clauseId "DER-14d";
@@ -230,8 +231,9 @@ c:DER-17 a ans:Clause;
     ans:level level:informative;
     ans:text "Integrity. The message proof is verified as usual. Then the assurance is\n  verified by its own mechanism: digests compared, proof verified, attestations verified,\n  deriver's signature verified. A failure is `fail` with `derivation-not-verified`.";
     dcterms:references reason:derivation-not-verified;
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "Each kind of assurance is verified by its own mechanism, on bytes, proofs and attestations.".
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:derivation-failed;
+    ans:proseOnlyBecause "The rule has the verdict and its reason. Each kind of assurance is verified by its own mechanism, on bytes, proofs and attestations.".
 
 c:DER-18 a ans:Clause;
     ans:clauseId "DER-18";
@@ -240,8 +242,9 @@ c:DER-18 a ans:Clause;
     ans:level level:MUST;
     ans:text "Source. The sources of a derived statement are the issuers of its inputs, not\n  the deriver. The trust framework check MUST run for each input issuer, for the kind of claim read\n  from it, by the same lookup as for an original statement (CORE-IN-6), and each path is\n  kept. For `attested`, the deriver is looked up as well. The rule MUST be one the receiver\n  accepts for the claim (DER-6); otherwise `fail` with `rule-not-accepted`.";
     dcterms:references c:CORE-IN-6, c:DER-6, assurance:attested, reason:rule-not-accepted;
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "The issuers of the inputs, the path of each lookup and the rules a receiver accepts aren't in a trace.".
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:derivation-rule-unaccepted;
+    ans:proseOnlyBecause "The rule has the verdict on a rule the receiver doesn't accept. The issuers of the inputs and the path of each lookup aren't in a trace.".
 
 c:DER-19 a ans:Clause;
     ans:clauseId "DER-19";

@@ -1,0 +1,29 @@
+<!-- AUTHORED-BY Claude Opus 5.6 -->
+# The numbered clauses in RDF
+
+Each file here has the clauses of one specification document: the text, the section, the level and the
+clauses and codes it refers to. `node tools/answerable-spec/src/cli.ts --write clauses` generates these
+from the document. Three things are kept by hand: the status (`ans:formalisation`), the links to the
+rules and shapes that state the content (`ans:formalisedBy`), and the reason why part of a clause is
+only in the text (`ans:proseOnlyBecause`). The tool prints how many clauses have each status. The
+documents stay authoritative.
+
+## Decided by Claude
+
+- A clause that only names a published code isn't formalised by it. The code is in the generated
+  `dcterms:references`, and `ans:formalisedBy` names rules, gates, shapes or a closed list that the
+  clause itself sets out. Otherwise nearly every clause would count as formalised.
+- `ProseOnly` is used where a condition needs something that neither a graph of the message nor a trace
+  has, such as signed bytes, the receiver's own store or the text of a profile.
+
+## Where the text and the published RDF differ
+
+These need an editor's decision. Neither the text nor the published vocabularies are changed here.
+
+- **MW-10, MW-11, MW-13.** The clauses print `context-not-accepted`, `undefined-term` and
+  `too-many-blank-nodes` where other clauses print a reason code. They are detail strings, and the reason
+  code is `malformed`. The table in "Reading a document" and MW-13a say so, the clauses don't.
+- **DER-17.** The clause gives `derivation-not-verified` at the inbound integrity check. The registry has
+  this code in the accountability group.
+- **UNS-3.** The clause names the method `self-reported` of version 0.2 of the scheme of methods. The
+  registry has version 0.1, as the clause itself says.

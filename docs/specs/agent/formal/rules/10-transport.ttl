@@ -1,0 +1,14 @@
+# AUTHORED-BY Claude Opus 5.6
+# Check rules that the clauses of ../../10-transport.md state. DRAFT, NOT PUBLISHED: the terms are
+# those of ../answerable-decision-semantics.ttl. Conditions that need facts a trace does
+# not carry are stated in rdfs:comment only.
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix o: <https://w3id.org/jeswr/awp#gate-outcome/>.
+@prefix r: <https://w3id.org/jeswr/awp#reason/>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+rule:structured-copies-differ a ans:CheckRule; ans:outcome o:refuse; ans:replyReason r:conflicting-structured-copies;
+    rdfs:comment "A channel carried two structured copies of a message, and they differ (TR-2).".
+rule:readable-copy-differs a ans:CheckRule; ans:verdictReason r:human-parity-mismatch;
+    rdfs:comment "The readable copy does not say the same thing as the structured copy (TR-3). The clause names no check.".

@@ -25,8 +25,9 @@ c:ID-1 a ans:Clause;
     ans:level level:informative;
     ans:text "Names. The form of identifier for agents, principals and operators. A message that\n  names a party in a form the configuration does not accept is refused with\n  `unsupported-configuration`. `sender-key-mismatch` is for a name in an accepted form whose\n  key is another party's.";
     dcterms:references reason:sender-key-mismatch, reason:unsupported-configuration;
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "The forms of name that a configuration accepts are in the text of its identity profile.".
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:name-form-unaccepted, rule:name-of-other-key;
+    ans:proseOnlyBecause "The rules have the two reasons. The forms of name that a configuration accepts are in the text of its identity profile.".
 
 c:ID-2 a ans:Clause;
     ans:clauseId "ID-2";
