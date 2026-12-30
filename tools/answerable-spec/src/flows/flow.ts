@@ -7,6 +7,7 @@ import type { Store } from "n3";
 import type { Finding } from "../model.ts";
 import { ANS, RDF } from "../names.ts";
 import {
+  type Conversation,
   type Fields,
   loadConversation,
   type Memory,

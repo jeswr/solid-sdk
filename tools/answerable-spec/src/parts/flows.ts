@@ -41,7 +41,7 @@ const part: Part = {
       `${sides} sides of a conversation: each message that was released or admitted matches one transition`,
       `the conversation is the phase that one side keeps, not the rule for admitting a message. ${rules.length} rules are decided before it, and only their existence is checked`,
       `not judged: ${unadmitted} received messages that no gate admitted, and the deadlines of offers, which are not in the recording`,
-      "left out of the conversation: the rules of commitments 0.2 on the final answer and on the state of agreements, a change of an agreement, and what reports of an outcome add up to",
+      "left out of the conversation: the rules of commitments 0.2 on the final answer and on the state of agreements, a change of an agreement, a request on its own beside an offer or an agreement, and what reports of an outcome add up to",
     );
 
     for (const flow of graphOf(data).all("Flow")) {

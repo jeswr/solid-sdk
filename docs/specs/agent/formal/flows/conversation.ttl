@@ -16,6 +16,7 @@
 #     agreement at each step, on agreements that are pending and on the purpose of later messages;
 #   - a change of an agreement, under 0.1 as well as 0.2. That an open offer takes the place of an
 #     earlier one is in;
+#   - a request on its own beside an open offer or an agreement;
 #   - outcomes. A receipt is recorded with what it is about, and it changes no phase. A profile
 #     says how reports are put together or corrected;
 #   - rules on values that can be used only once, and limits on time, rounds and messages.
