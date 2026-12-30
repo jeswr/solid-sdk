@@ -2,13 +2,14 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6.2 Sol
 /** Faults an independent review found in the status answer of `mandate-signed` 0.2. */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import { ORGANISATION_APPROVAL_TYP } from "../src/gates/approvals.js";
 import { type OwnerMandate, signMandate } from "../src/mechanisms/mandate.js";
 import { signPrincipalInstruction, signStatement, TYP } from "../src/mechanisms/statements.js";
 import type { AgentRuntime } from "../src/runtime/agent.js";
 import type { MandateStatusGate } from "../src/runtime/mandate-status-gate.js";
+import { BASELINE } from "../src/suites/baseline.js";
 import { APPLY, ASK, statusFixture, type Who } from "./helpers/mandate-status.js";
 import { required } from "./helpers/runtime-controls.js";
 
@@ -1138,4 +1139,191 @@ it.each([
     disposition: "rejected",
     outbound: [],
   });
+});
+
+describe("a yes that was saved before its answer was made", () => {
+  /** The agent stops right after it saved the approval of a named approver. */
+  async function interrupted() {
+    const f = await statusFixture({ held: true, countersigned: true });
+    const sam = await f.make("sam");
+    const bank = await f.make("bank");
+    const held = await bank.receive(f.first(await f.propose(sam)).wire);
+    const conversation = required(held.conversation);
+    const { actionDigest } = required(held.pendingApproval);
+    f.advance(1000);
+    const sign = (more: object = {}) =>
+      signStatement(f.cast.get("harbour").actorKey, ORGANISATION_APPROVAL_TYP, {
+        type: "OrganisationApproval",
+        id: "urn:approval:harbour",
+        signer: "urn:party:harbour-bank",
+        actor: f.people.bank.actor,
+        actionDigest,
+        conversation,
+        issuedAt: f.now().toISOString(),
+        validUntil: new Date(f.now().getTime() + 10 * MINUTE).toISOString(),
+        ...more,
+      });
+    const signed = await sign();
+    vi.spyOn(
+      bank as unknown as { resumeApproved(): Promise<never> },
+      "resumeApproved",
+    ).mockRejectedValue(new Error("stopped"));
+    await expect(bank.submitOrganisationApproval(signed)).rejects.toThrow("stopped");
+    const { store } = f.agents.bank;
+    expect(store.load().pending[actionDigest]).toBeDefined();
+    expect(store.load().organisationApprovals[actionDigest]).toHaveLength(1);
+    return { f, sign, signed, store, actionDigest };
+  }
+
+  it("goes on when the same yes comes again", async () => {
+    const { f, signed, store, actionDigest } = await interrupted();
+    const reopened = await f.make("bank");
+    expect(kinds(await reopened.submitOrganisationApproval(signed))).toEqual(["accept"]);
+    expect(store.load().organisationApprovals[actionDigest]).toHaveLength(1);
+    const entries = f.agents.bank.ledger.entries().map(({ record }) => record.type);
+    expect(entries.filter((type) => type === "organisation-approval")).toHaveLength(1);
+    expect(entries.filter((type) => type === "approval-consumed")).toHaveLength(1);
+    expect(await reopened.submitOrganisationApproval(signed)).toMatchObject({ outbound: [] });
+  });
+
+  it("refuses another proof with the same identifier", async () => {
+    const { f, sign } = await interrupted();
+    f.advance(1000);
+    const reopened = await f.make("bank");
+    expect(await reopened.submitOrganisationApproval(await sign())).toMatchObject({
+      disposition: "rejected",
+      outbound: [],
+    });
+  });
+
+  it("needs a new yes for other evidence", async () => {
+    const { f, signed, store, actionDigest } = await interrupted();
+    const state = store.load();
+    const pending = required(state.pending[actionDigest]);
+    const evidence = [{ role: "credential", format: "jwt", valueDigest: digestOf("other") }];
+    store.save({
+      ...state,
+      pending: {
+        [actionDigest]: {
+          ...pending,
+          releaseBinding: { ...required(pending.releaseBinding), evidence },
+        },
+      },
+    } as never);
+    const reopened = await f.make("bank");
+    expect(await reopened.submitOrganisationApproval(signed)).toMatchObject({
+      disposition: "rejected",
+      outbound: [],
+    });
+  });
+});
+
+/** A question for a named approver in the bank, and that person's yes to it. */
+async function namedQuestion(
+  options: Parameters<F["make"]>[1] = {},
+  terms = {},
+  more: Parameters<typeof statusFixture>[0] = {},
+) {
+  const f = await statusFixture({ held: true, countersigned: true, ...more });
+  const sam = await f.make("sam", options);
+  const bank = await f.make("bank", options);
+  const offered = await f.propose(sam, terms);
+  expect(offered.outbound, `${offered.reason} ${offered.detail}`).toHaveLength(1);
+  const held = await bank.receive(f.first(offered).wire);
+  expect(held.disposition, `${held.reason} ${held.detail}`).toBe("pending-approval");
+  const conversation = required(held.conversation);
+  const { actionDigest } = required(held.pendingApproval);
+  f.advance(1000);
+  const signed = await signStatement(f.cast.get("harbour").actorKey, ORGANISATION_APPROVAL_TYP, {
+    type: "OrganisationApproval",
+    id: "urn:approval:harbour",
+    signer: "urn:party:harbour-bank",
+    actor: f.people.bank.actor,
+    actionDigest,
+    conversation,
+    issuedAt: f.now().toISOString(),
+    validUntil: new Date(f.now().getTime() + 10 * MINUTE).toISOString(),
+  });
+  return { f, bank, actionDigest, signed };
+}
+
+it("reads the status again for a delivery that waits for the record after an approved acceptance", async () => {
+  let turn = () => {};
+  let down = false;
+  let recovered = 0;
+  const recordMirror = {
+    maxWaitMs: MINUTE,
+    flush: async () => !down,
+    recover: async () => {
+      recovered += 1;
+      down = false;
+      withdraw(f, "sam");
+    },
+  };
+  const { f, bank, signed } = await namedQuestion(
+    { gates: { recordMirror } },
+    {},
+    { delivers: true, performs: () => turn() },
+  );
+  turn = () => {
+    down = true;
+  };
+  const done = await bank.submitOrganisationApproval(signed);
+  expect(kinds(done)).not.toContain("deliver");
+  const sent = f.agents.bank.ledger.entries().filter(({ record }) => record.type === "message-out");
+  expect(sent.map(({ record }) => record.kind)).toEqual(["accept"]);
+  expect(recovered).toBeGreaterThan(0);
+  expect(f.executed).toEqual([]);
+});
+
+it("uses no yes for a question that ends while the status is read", async () => {
+  const { f, bank, actionDigest, signed } = await namedQuestion();
+  const reader = required(bank["statusAnswers"]);
+  const read = reader.readAction.bind(reader);
+  vi.spyOn(reader, "readAction").mockImplementation(async (...args) => {
+    bank["cancelQuestion"](required(bank["state"].pending[actionDigest]), f.now().toISOString());
+    return read(...args);
+  });
+  const result = await bank.submitOrganisationApproval(signed);
+  expect(result).toMatchObject({ disposition: "rejected", outbound: [] });
+  const { pending, usedApprovals } = f.agents.bank.store.load();
+  expect(pending[actionDigest]).toBeUndefined();
+  expect(usedApprovals).toEqual({});
+});
+
+it.each([
+  ["with this answer", false],
+  ["with this answer", true],
+  ["before this answer", false],
+  ["before this answer", true],
+  ["before a restart", false],
+] as const)("refuses a named approver's yes as expired when the offer ended %s (record policy %s)", async (when, policy) => {
+  const options = {
+    gates: { configuration: { ...BASELINE, versions: { commitments: "0.2" } } },
+    ...(policy && { recordPolicy: { period: "P30D" } }),
+  };
+  const { f, bank, actionDigest, signed } = await namedQuestion(options, {
+    validUntil: "2026-11-13T09:00:20Z",
+  });
+  f.advance(20_000);
+  let runtime = bank;
+  if (when !== "with this answer") await runtime.recover();
+  if (when === "before a restart") {
+    runtime.close();
+    runtime = await f.make("bank", options);
+  }
+  for (const _ of ["once", "again"])
+    expect(await runtime.submitOrganisationApproval(signed)).toMatchObject({
+      disposition: "rejected",
+      reason: "expired",
+      outbound: [],
+    });
+  const rows = f.agents.bank.ledger.entries().map(({ record }) => record);
+  expect(rows.filter(({ type }) => type === "approval-refused")).toMatchObject([
+    { reason: "expired", id: "urn:approval:harbour", issuer: "urn:party:harbour-bank" },
+  ]);
+  expect(rows.map(({ type }) => type)).not.toContain("organisation-approval");
+  const state = f.agents.bank.store.load();
+  expect(state.pending[actionDigest]).toBeUndefined();
+  expect(state.organisationApprovals[actionDigest] ?? []).toEqual([]);
 });

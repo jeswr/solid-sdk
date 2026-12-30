@@ -76,6 +76,15 @@ export function endpointOf(value: string): URL {
 const maxReply = 8 * 1024 * 1024;
 type Exchange = (endpoint: URL, request: HttpExchange) => Promise<HttpExchange>;
 
+/** The error in an answer to our call. An answer without a result counts as one. */
+function answerError(answer: Record<string, unknown>): string | undefined {
+  const { error, result } = answer;
+  if (result !== undefined && (error ?? undefined) === undefined) return undefined;
+  const code = object(error) && Number.isInteger(error.code) ? ` (${error.code})` : "";
+  return `Peer returned an error${code}`;
+}
+
+/** `ok` is whether the HTTP status says that the exchange went well. */
 async function exchangeHttp(endpoint: URL, request: HttpExchange, lastCheck?: () => void) {
   const guardedFetch = createNodeGuardedFetch({
     maxBytes: maxReply,
@@ -89,8 +98,7 @@ async function exchangeHttp(endpoint: URL, request: HttpExchange, lastCheck?: ()
     body: Buffer.from(request.body),
     redirect: "error",
   });
-  if (!response.ok || !response.body) {
-    await response.body?.cancel();
+  if (!response.body) {
     throw new Error("Peer did not return a JSON response");
   }
   const headers: Record<string, string> = {};
@@ -98,11 +106,10 @@ async function exchangeHttp(endpoint: URL, request: HttpExchange, lastCheck?: ()
     const value = response.headers.get(name);
     if (value !== null) headers[name] = value;
   }
+  const body = new Uint8Array(await response.arrayBuffer());
   return {
-    method: request.method,
-    path: request.path,
-    headers,
-    body: new Uint8Array(await response.arrayBuffer()),
+    ok: response.ok,
+    frame: { method: request.method, path: request.path, headers, body },
   };
 }
 
@@ -132,24 +139,30 @@ export function peerCarriage(
     frame: HttpExchange,
     id: string,
     lastCheck?: () => void,
-  ): Promise<HttpExchange> {
+  ): Promise<{ frame: HttpExchange; error?: string }> {
     let reply: HttpExchange;
+    let ok = true;
     if (exchange) {
       lastCheck?.();
       reply = await exchange(endpoint, frame);
-    } else reply = await exchangeHttp(endpoint, frame, lastCheck);
+    } else ({ frame: reply, ok } = await exchangeHttp(endpoint, frame, lastCheck));
     if (reply.body.length > maxReply) throw new Error("Peer response exceeds limit");
     const result = envelopeJson(reply.body);
     if (!object(result) || result.jsonrpc !== "2.0" || result.id !== id)
       throw new Error("Peer response does not correlate to the request");
-    return reply;
+    // A peer can give its error with an HTTP status that says so. Anything else needs a good one.
+    const error = answerError(result);
+    if (!ok && !error) throw new Error("Peer did not return a JSON response");
+    return { frame: reply, error };
   }
 
   async function discover(token: ChannelToken, runtime: AgentRuntime) {
     for (const method of ["server/discover", "tools/list"] as const) {
       if (runtime.principalControl().stopped) throw new Error("The principal stopped the agent");
       const frame = mcpRequest(method, method, path, token, endpoint.href);
-      const body = envelopeJson((await request(frame, method)).body);
+      const { frame: reply, error } = await request(frame, method);
+      if (error) throw new Error(error);
+      const body = envelopeJson(reply.body);
       if (method === "server/discover") readMcpDiscovery(body);
       else readMcpToolList(body);
     }
@@ -200,16 +213,12 @@ export function peerCarriage(
             route.kind === "mcp"
               ? mcpRequest("tools/call", id, path, route.token, endpoint.href, bytes)
               : a2aRequest(bytes, id, path);
-          const reply = await request(frame, id, lastCheck);
-          // An error at this level does not show that the peer's agent got the message.
-          const answer = envelopeJson(reply.body);
-          if (
-            object(answer) &&
-            (answer.result === undefined || (answer.error ?? undefined) !== undefined)
-          ) {
+          const { frame: reply, error } = await request(frame, id, lastCheck);
+          // An error shows neither that the peer's agent got the message nor that it didn't: a
+          // gateway that has passed the message on can still answer with any of them.
+          if (error) {
             failed = true;
-            // Under version 0.1 the engine's record of the send stays as it always was.
-            if (holds) throw new Error("Peer returned an error");
+            throw new Error(error);
           }
           // Capture only an in-time transport reply. Runtime.receive owns the binding
           // decoder and gate checks. Peer text and credentials never cross the stdio API.
