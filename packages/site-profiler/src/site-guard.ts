@@ -131,7 +131,9 @@ export class SiteGuard {
       if (!frame.parentFrame()) return true;
       if (request.isNavigationRequest()) {
         // Sandboxing starts with a document, whatever the page does to the attribute later.
-        if (!this.sandboxed.get(frame)) this.sandboxed.set(frame, await this.inSandbox(frame));
+        // Another check of the frame may have ended first, so an answer never replaces a "yes".
+        const sandboxed = this.sandboxed.get(frame) || (await this.inSandbox(frame));
+        if (!this.sandboxed.get(frame)) this.sandboxed.set(frame, sandboxed);
       } else if (!hasAddress(frame) || this.sandboxed.get(frame) !== false) return false;
       return !(await this.runsApart(frame));
     } catch {

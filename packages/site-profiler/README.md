@@ -89,15 +89,18 @@ What is still open then counts as broken off, and `warnings` says that the recor
 
 Signing in may send one POST: the password form's, from its own frame to its own action. It must
 carry the username, the password and the form's hidden fields and button as the form has them, and
-nothing of the form's other buttons. It may also be JSON in which one object, outside every list,
+nothing of the form's other buttons. A form token may differ, because the page's own script may renew
+it. No request may have the password in its address, and a form whose buttons all stay disabled is not sent. It may also be JSON in which one object, outside every list,
 holds both credentials under names that say so and every hidden field. None of these names may occur
 twice, and the form's own names may hold no other value anywhere. The profiler waits up to three
 seconds for a form that a script adds, and stops when the form's target changes while it is filled in. A site that hashes the password in the page, or redirects
 the POST with 307 or 308, is therefore reported as a failed sign-in, and the error says that the
 submission was not sent on. A cookie counts as a sign-in only if the site's answer to the submission
-arrived and did not break off. After a sign-in, the request keeps a signature of the form (`signInForm`): the
+arrived and did not break off. For an event stream, which never ends, the headers are the answer, and
+so they are when the page moves on without reading the rest. After a sign-in, the request keeps a signature of the form (`signInForm`): the
 profiler tests a possible sign-in page with the session only if that page shows the same form. The
-values of hidden fields count, except form tokens, addresses and empty ones, so a form with another
+values of hidden fields count, except form tokens, empty ones and addresses under a name such as
+`next` or `return_url`, so a form with another
 value that is new on every load is never recognised again.
 Links that change state stay blocked while signing in, whatever asks for them.
 

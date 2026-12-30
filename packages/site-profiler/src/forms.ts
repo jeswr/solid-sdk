@@ -230,16 +230,22 @@ export function sampleGetUrl(form: FormInfo, word: string): string | undefined {
   return url.toString();
 }
 
+/** A word that says that a field's address is where to go after signing in. */
+const WAY_BACK =
+  /^(?:(?:return|redirect|back|next|continue|success)(?:to|ur[il]|path)?|redir|goto|dest|destination|referer|referrer|came)$/;
+
 /**
  * The signature of a sign-in form. A hidden field counts with its value, such as `op=login`. Only a
- * form token counts by name, and an empty field or an address, such as the way back, not at all.
+ * form token counts by name, and an empty field or the address of the way back not at all.
  * A form with another value that changes on every load is never recognised again.
  */
 export function signInSignature(form: FormInfo): SignInForm {
   const fields = form.fields.flatMap((f) => {
     const value = f.value ?? "";
     if (!f.hidden || isCsrfFieldName(f.name)) return [[f.name]];
-    return !value || /^(?:\/|https?:)/i.test(value) ? [] : [[f.name, value]];
+    const wayBack =
+      /^(?:\/|https?:)/i.test(value) && nameWords(f.name).some((w) => WAY_BACK.test(w));
+    return !value || wayBack ? [] : [[f.name, value]];
   });
   const names = [...new Set(fields.map((field) => JSON.stringify(field)))].sort();
   return {

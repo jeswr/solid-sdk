@@ -98,7 +98,10 @@ export async function performLogin(
     let html = await pageBody();
     const find = () => parseForms(html, page.url()).find((f) => f.hasPassword);
     if (!find() && waits(html)) {
-      const field = page.locator('form input[type="password" i]').first();
+      // The same field as `parseForms` counts: a page may enable its form a little later too.
+      const field = page
+        .locator('form input[type="password" i][name]:not([name=""]):enabled')
+        .first();
       await field.waitFor({ state: "attached", timeout: FORM_WAIT_MS }).catch(() => undefined);
       html = await pageBody();
     }
@@ -142,6 +145,7 @@ export async function performLogin(
         error: "sign-in page leaves the site",
       };
     const scope = page.locator(form.selector).first();
+    recorder.signingIn = { password: credentials.password, action: form.action };
     await scope.locator(`[name=${cssString(user)}]`).fill(credentials.username);
     await scope.locator(`[name=${cssString(pass)}]`).fill(credentials.password);
     const before = await context.cookies(loginPageUrl);
@@ -158,16 +162,38 @@ export async function performLogin(
     };
     const element = await scope.elementHandle({ timeout: 1_000 }).catch(() => null);
     if (!element) return changedForm;
-    const button = await element.$(
-      ':is(button[type="submit"], button:not([type]), input[type="submit"]):enabled',
-    );
+    // The form's own buttons, wherever they stand. One may be enabled a little after the fields.
+    const chosen = await page
+      .waitForFunction(
+        (node) => {
+          const controls = (node.getRootNode() as Document).querySelectorAll("button, input");
+          const buttons = [...controls].filter(
+            (el): el is HTMLButtonElement | HTMLInputElement =>
+              (el as HTMLButtonElement).form === node &&
+              ["submit", "image"].includes((el as HTMLButtonElement).type),
+          );
+          const enabled = buttons.filter((el) => !el.matches(":disabled"));
+          return buttons.length
+            ? (enabled.find((el) => el.type === "submit") ?? enabled[0])
+            : "none";
+        },
+        element,
+        { timeout: 1_000 },
+      )
+      .catch(() => undefined);
+    if (!chosen)
+      return {
+        ...changedForm,
+        error: "the sign-in form's button stays disabled when it is filled in",
+      };
+    const button = chosen.asElement();
     const { fixed, absent, shown } = await element.evaluate((node, clicked) => {
       const inputs = [...(node as HTMLFormElement).elements].filter(
         (el): el is HTMLInputElement =>
           // Also when it is a fieldset around it that is disabled.
           "value" in el && "name" in el && !!el.name && !el.matches(":disabled"),
       );
-      const submits = (el: HTMLInputElement) => el.type === "submit" || el.type === "image";
+      const submits = (el: HTMLInputElement) => el.type === "submit";
       return {
         fixed: inputs
           .filter((el) => el.type === "hidden" || (submits(el) && el.isSameNode(clicked)))
@@ -231,6 +257,7 @@ export async function performLogin(
     recorder.phase = prevPhase;
     recorder.loginGrant = undefined;
     await page.close();
+    recorder.signingIn = undefined;
   }
 }
 

@@ -186,7 +186,7 @@ export async function fetchVerificationEvidence(
       seen.add(key);
       try {
         const url = guardUrl(sample.url, recorder.siteOrigin);
-        if (recorder.refuses({ method: "GET", url: url.href })) continue;
+        if (recorder.refusesOwn(url.href)) continue;
         if (
           (
             await gate.authorize({

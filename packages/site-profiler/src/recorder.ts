@@ -230,6 +230,8 @@ function changesSomething(url: string): boolean {
   return isDangerousLink(query.href);
 }
 
+const isEventStream = (contentType = "") => /event-stream/i.test(contentType);
+
 function belongsTo(req: Request, page: Page): boolean {
   try {
     return req.frame().page() === page;
@@ -244,6 +246,8 @@ export class Recorder {
   flushTimeoutMs = 5_000;
   /** Set just before the password form is submitted; the first matching POST uses it up. */
   loginGrant: LoginGrant | undefined;
+  /** While signing in: the password, and the one address that may be like it, the form's own. */
+  signingIn: { password: string; action: string } | undefined;
   /** True once the site answered the sign-in submission. */
   loginAnswered = false;
   /** True when a wait for open requests ran out, so that the trace lacks answers. */
@@ -459,11 +463,41 @@ export class Recorder {
     return this.phase === "demonstration";
   }
 
+  /** Whether an address holds the password, however it is written. */
+  private carriesPassword(url: string): boolean {
+    if (!this.signingIn?.password) return false;
+    const { password, action } = this.signingIn;
+    if (url.replace(/#.*$/, "") === action.replace(/#.*$/, "")) return false;
+    const spellings = [url];
+    for (const encoding of ["utf8", "latin1"] as const) {
+      let text = url.replaceAll("+", " ");
+      // An address may hold another one, which is then encoded again.
+      for (let depth = 0; depth < 3; depth++) {
+        text = text.replace(/(?:%[0-9a-f]{2})+/gi, (bytes) =>
+          Buffer.from(bytes.replaceAll("%", ""), "hex").toString(encoding),
+        );
+        spellings.push(text);
+      }
+    }
+    return spellings.some(
+      (text) => text.includes(password) || text.includes(password.replaceAll("+", " ")),
+    );
+  }
+
+  /**
+   * Whether a request that the profiler makes itself could change something. It is never for a
+   * file that a page needs, so the whole address counts, whatever it ends with.
+   */
+  refusesOwn(url: string): boolean {
+    return isDangerousLink(url) || this.refuses({ method: "GET", url });
+  }
+
   /**
    * Whether a request could change something and must not be sent. Every request passes here with
    * its final address: the browser's, one from a redirect and one that the profiler makes itself.
    */
   refuses({ method, url }: Hop): boolean {
+    if (this.carriesPassword(url)) return true;
     if (this.writesAllowed()) return false;
     return (
       !SAFE_METHODS.has(method.toUpperCase()) ||
@@ -517,6 +551,9 @@ export class Recorder {
     const headersArrived = new WeakSet<Request>();
     context.on("response", (res) => {
       headersArrived.add(res.request());
+      // An event stream never ends, so its headers are the answer, also when it breaks off later.
+      if (this.loginRequests.has(res.request()) && isEventStream(res.headers()["content-type"]))
+        this.loginAnswered = true;
       this.track(this.onResponse(res));
     });
     context.on("requestfinished", (req) => {
@@ -565,7 +602,11 @@ export class Recorder {
     return entry.failed === true;
   }
 
-  /** Keep what the form that signed in looks like with its request, to recognise it again. */
+  /**
+   * Keep what the form that signed in looks like with its request, to recognise it again. This is
+   * what the profiler saw on the page, not what the site answered, so it stands beside an answer
+   * that broke off, such as an event stream's.
+   */
   signedInWith(form: SignInForm): void {
     for (const [req, entry] of this.entries)
       if (this.loginRequests.has(req)) entry.signInForm = form;
@@ -719,9 +760,8 @@ export class Recorder {
     if (headers["content-type"]) entry.contentType = headers["content-type"];
     if (headers.location) this.redirected(entry, headers.location);
     this.receivedCookies(entry, cookies, this.loginRequests.has(res.request()));
-    // An event stream never ends, and nothing is learned from it.
-    if (/event-stream/i.test(entry.contentType ?? "")) {
-      if (this.loginRequests.has(res.request())) this.loginAnswered = true;
+    // Nothing is learned from an event stream.
+    if (isEventStream(entry.contentType)) {
       this.settle(res.request());
       this.brokeOff(entry);
       return;
@@ -743,6 +783,9 @@ export class Recorder {
       const t = truncate(body, BODY_LIMIT);
       entry.bodySample = t.text;
       if (t.truncated) entry.bodyTruncated = true;
+      // A script that can't be read was left out.
+      if (!body && entry.resourceType === "script" && (await res.body()).byteLength)
+        entry.bodyTruncated = true;
     } catch {
       if (this.hasFailed(entry)) return;
       entry.responsePageFailure = true;
