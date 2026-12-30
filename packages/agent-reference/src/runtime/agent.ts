@@ -10840,12 +10840,13 @@ export class AgentRuntime {
         });
     }
     if (checked.ok && this.repeatedAnswer(msg)) {
-      const { answerKid, answerDocument } = this.state.recordMessages[msg.id] ?? {};
-      // Another signed document can decode to the same message, and that one was not admitted.
+      const { answerActor, answerDocument } = this.state.recordMessages[msg.id] ?? {};
+      // CORE-IN-2a compares the sender and the document, and not the proof or its key. Another
+      // signed document can decode to the same message, and that one was not admitted.
       const same =
-        !!answerKid &&
-        answerKid === signedBy?.kid &&
-        answerDocument === (admittedDocumentDigest ?? receivedWireDigest);
+        !!signedBy &&
+        answerActor === msg.from.actor &&
+        answerDocument === (admittedDocumentDigest ?? msgDigest);
       this.admission = undefined;
       this.record({ type: "duplicate", message: msg.id, interrupted: false, at });
       this.persist();
@@ -13480,7 +13481,7 @@ export class AgentRuntime {
         if (crossing) {
           this.voidAgreement(crossing, msg.id);
           if (msg.kind === "refuse" && msg.body.ref === crossing.acceptance) {
-            this.rememberAnswer(msg.id);
+            this.rememberAnswer(msg);
             conv = {
               ...conv,
               phase: "refused",
@@ -13761,7 +13762,7 @@ export class AgentRuntime {
       });
       if (refusal) return refusal;
       this.saveConversation({ ...conv, peerAcknowledgedAgreement: agreement.id });
-      this.rememberAnswer(msg.id);
+      this.rememberAnswer(msg);
       const state = this.currentAgreement(agreement.id, agreement.conversation);
       if (state?.status === "pending" && state.acceptDigest === msg.body.ref) {
         const accepted = this.state.outbox[agreement.acceptance]?.createdAt ?? agreement.formedAt;
@@ -18962,13 +18963,18 @@ export class AgentRuntime {
   /** A binding confirms it durably took these outbound messages. */
   markHandedOff(ids: readonly Iri[]): Promise<void> {
     return this.exclusive(async () => {
-      const at = this.now();
+      const handedOff = this.now();
+      const outbox = { ...this.state.outbox };
+      const domain = { ...this.state.domain };
       for (const id of ids) {
-        const e = this.state.outbox[id];
-        if (e && !e.handedOff) this.state.outbox[id] = { ...e, handedOff: at };
-        delete this.state.domain[`_agreementDue:${id}`];
+        const e = outbox[id];
+        if (e && !e.handedOff) outbox[id] = { ...e, handedOff };
+        delete domain[`_agreementDue:${id}`];
       }
-      this.persist();
+      // Work can go after a receipt that arrived, so this counts only once it is saved.
+      this.persist({ outbox, domain });
+      this.state.outbox = outbox;
+      this.state.domain = domain;
     });
   }
 
@@ -26163,15 +26169,16 @@ export class AgentRuntime {
       return agreement;
   }
 
-  private rememberAnswer(id: Iri) {
-    const record = this.state.recordMessages[id];
+  private rememberAnswer(message: AnyMessage) {
+    const record = this.state.recordMessages[message.id];
     if (!record) return;
-    const { senderKid, documentDigest, wireDigest } = this.state.seen[id] ?? {};
-    const document = documentDigest ?? wireDigest;
-    this.state.recordMessages[id] = {
+    const { senderKid, documentDigest } = this.state.seen[message.id] ?? {};
+    const { actor } = message.from;
+    this.state.recordMessages[message.id] = {
       ...record,
       acceptanceReceipt: true,
-      ...(senderKid && document && { answerKid: senderKid, answerDocument: document }),
+      ...(senderKid &&
+        actor && { answerActor: actor, answerDocument: documentDigest ?? digestOf(message) }),
     };
   }
 
@@ -26682,7 +26689,8 @@ export class AgentRuntime {
       this.pendingRateRefusals = undefined;
     }
   }
-  private persist(): void {
+  /** Save the state, with `changes` that the caller makes in it only after the save. */
+  private persist(changes?: Partial<RuntimeState>): void {
     this.assertOpen();
     this.throwIfSnapshotNotSynced();
     this.recordRateRefusals();
@@ -26694,7 +26702,7 @@ export class AgentRuntime {
             this.#implementationPending ? undefined : this.#implementation.digest,
           )
         : undefined;
-    this.saveState();
+    this.saveState(changes);
     prune?.();
   }
 

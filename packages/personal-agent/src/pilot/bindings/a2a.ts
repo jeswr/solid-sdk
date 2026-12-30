@@ -45,7 +45,10 @@ import {
   type RequestContext,
 } from "@a2a-js/sdk/server";
 import { agentCardHandler, jsonRpcHandler } from "@a2a-js/sdk/server/express";
-import { waitsForReceipt } from "@jeswr/agent-reference/runtime/agreement-retries";
+import {
+  receiptsBeforeWork,
+  waitsForReceipt,
+} from "@jeswr/agent-reference/runtime/agreement-retries";
 import express, { type NextFunction, type Request, type Response as Res } from "express";
 import { z } from "zod";
 import { type AgentHost, HostRefusal, type Json, MAX_INBOUND_BYTES } from "../host.js";
@@ -882,8 +885,10 @@ export class A2aDispatcher {
         }));
     });
     const rt = this.host.agent.rt;
-    // The receipt that settles an agreement goes before the work, also when it was made later.
-    const settling = (m: { id: string }) => rt.commitment(m.id)?.kind === "receipt";
+    // A receipt that work may wait for goes first, also when it was made later. One that has
+    // arrived already, and that the peer asked for again, keeps its place behind the work.
+    const open = new Set(receiptsBeforeWork(rt).map(({ id }) => id));
+    const settling = (m: { id: string }) => open.has(m.id);
     queue.sort((a, b) => Number(settling(b)) - Number(settling(a)));
     const delivered: Json[] = [];
     const failed: Json[] = [];

@@ -344,8 +344,8 @@ export interface RuntimeState {
       /** A verified answer to an acceptance, even after the conversation is compacted. */
       answer?: Iri;
       acceptanceReceipt?: boolean;
-      /** The key and the signed document of this answer, as they were admitted. */
-      answerKid?: string;
+      /** The verified sender of this answer, and the digest of its document without the proof. */
+      answerActor?: string;
       answerDocument?: string;
     }
   >;

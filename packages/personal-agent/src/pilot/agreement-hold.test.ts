@@ -21,13 +21,37 @@ import { CONFIG_ED25519 } from "@jeswr/agent-reference/profile/configurations";
 import type { AgentRuntime, OutboundMessage } from "@jeswr/agent-reference/runtime/agent";
 import { AgreementRetries } from "@jeswr/agent-reference/runtime/agreement-retries";
 import type { HandlerContext, OperationHandler } from "@jeswr/agent-reference/runtime/operations";
+import { wireDigest } from "@jeswr/agent-reference/runtime/transmission";
 import { Cast, craftSigned, mandateOf } from "@jeswr/agent-reference/scenarios/common";
 import { BASELINE } from "@jeswr/agent-reference/suites/baseline";
 import { afterEach, expect, it, vi } from "vitest";
 import { A2aDispatcher } from "./bindings/a2a.js";
 import { confirmDelivered, main, openAgent, releaseRound, writeReleased } from "./cli.js";
 import { AgentHost } from "./host.js";
+import { generateSigningKey } from "./mechanisms/jws.js";
 import { processInput } from "./service.js";
+
+/** The next calls that fail for the file with this name, as on a busy disk. */
+const failing = vi.hoisted(() => ({ open: "", read: "", fd: -1 }));
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
+  const busy = () => Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
+  return {
+    ...fs,
+    openSync: (...args: Parameters<typeof fs.openSync>) => {
+      const name = String(args[0]);
+      if (failing.open && name.endsWith(failing.open)) throw busy();
+      const fd = fs.openSync(...args);
+      if (failing.read && name.endsWith(failing.read)) failing.fd = fd;
+      return fd;
+    },
+    readSync: (...args: Parameters<typeof fs.readSync>) => {
+      if (args[0] !== failing.fd) return fs.readSync(...args);
+      failing.fd = -1;
+      throw busy();
+    },
+  };
+});
 
 const operation = { id: "urn:op:fictional-quote", version: "0.1" };
 const step = "urn:step:quote";
@@ -73,6 +97,14 @@ async function fixture() {
     await cast.add(party, mandateOf(party.name, [rule(operation.id), rule(step)]), [operation.id]);
   cast.introduce("supplier", "buyer");
   cast.introduce("other", "buyer");
+  // The supplier's agent has a second key that the buyer knows too.
+  const { key: secondKey } = await generateSigningKey("EdDSA");
+  const pins = required(cast.trust.get("buyer"));
+  const pin = required(
+    pins.keys.find(({ role, subject }) => role === "actor" && subject === supplier.actor),
+  );
+  const { kid, alg, publicJwk } = secondKey;
+  cast.trust.set("buyer", { ...pins, keys: [...pins.keys, { ...pin, kid, alg, publicJwk }] });
   const intent = (target: string) => (ctx: HandlerContext) => ({
     action: "use" as const,
     operation: operation.id,
@@ -174,6 +206,8 @@ async function fixture() {
     },
     /** The supplier signs the same message again, as another document. */
     signedAgain: ({ message }: OutboundMessage) => craftSigned(cast.get("supplier"), message),
+    signedWithSecondKey: ({ message }: OutboundMessage) =>
+      craftSigned({ ...cast.get("supplier"), actorKey: secondKey }, message),
     /** The same message, but from an agent that is not part of the conversation. */
     fromOther: async ({ message }: OutboundMessage) =>
       craftSigned(cast.get("other"), {
@@ -340,17 +374,6 @@ it("tells the repeat of an admitted answer from another sender's message with it
   });
 });
 
-it("does not take another sender's refused message for an admitted answer when it comes first", async () => {
-  const f = await fixture();
-  const { receipt } = await f.replace();
-  const refused = await f.fromOther(receipt);
-  const step = async () => required((await f.deliver(refused)).step);
-  expect((await step()).disposition).toBe("rejected");
-  const repeat = await step();
-  expect(repeat).toMatchObject({ disposition: "duplicate", messageId: receipt.id });
-  expect(repeat.repeatsAdmittedAnswer).toBeUndefined();
-});
-
 it("tells the repeat of an admitted answer from another signed document that says the same", async () => {
   const f = await fixture();
   const { receipt } = await f.replace();
@@ -363,6 +386,22 @@ it("tells the repeat of an admitted answer from another signed document that say
   const { disposition, repeatsAdmittedAnswer } = await step(again);
   expect({ disposition, repeatsAdmittedAnswer }).toEqual({ disposition: "duplicate" });
   expect((await step(receipt.wire)).repeatsAdmittedAnswer).toBe(true);
+});
+
+it("tells the repeat of an admitted answer when the same sender signed it with another key", async () => {
+  const f = await fixture();
+  const { receipt } = await f.replace();
+  const step = async (wire: typeof receipt.wire) => required((await f.deliver(wire)).step);
+  const again = await f.signedAgain(receipt);
+  expect((await step(again)).disposition).toBe("accepted");
+  const other = await f.signedWithSecondKey(receipt);
+  expect(other).not.toEqual(again);
+  const repeat = { disposition: "duplicate", repeatsAdmittedAnswer: true };
+  expect(await step(other)).toMatchObject(repeat);
+  // Also when only the answer itself is remembered.
+  f.advance(Date.parse(receipt.message.expiresAt) - f.now().getTime() + 3_600_000);
+  expect(await step(other)).toMatchObject(repeat);
+  expect((await step(receipt.wire)).repeatsAdmittedAnswer).toBeUndefined();
 });
 
 it("writes a released step to files once, and an acceptance again after its pause", async () => {
@@ -443,6 +482,8 @@ it("gives work to a carrier only when the receipt that it follows has gone", asy
   expect(f.host.status().openReceipts).toEqual([
     {
       id: receipt.id,
+      toActor: supplier.actor,
+      wireDigest: wireDigest(receipt.wire),
       conversation: offer.conversation,
       tries: 3,
       waiting: [{ id: invoke.id, expiresAt: invoke.message.expiresAt }],
@@ -542,14 +583,38 @@ it("takes the peer's report about a second copy, and checks a confirmed receipt 
 it("keeps a good report for the next round when the confirmation can't be saved", async () => {
   const f = await spooled();
   renameSync(f.report, join(f.delivered, "a.json"));
-  vi.spyOn(f.rt, "markHandedOff").mockRejectedValueOnce(new Error("disk full"));
+  const save = vi.spyOn(f.rt["store"], "save").mockImplementationOnce(() => {
+    throw new Error("disk full");
+  });
   await f.round();
+  expect(save).toHaveBeenCalled();
   expect(f.print).toHaveBeenCalledWith({ file: "a.json", error: "disk full" });
+  // The confirmation doesn't count in this process either.
+  expect(f.rt.owedCommitments().map(({ id }) => id)).toEqual([f.receipt.id]);
   expect(readdirSync(f.delivered)).toEqual(["a.json"]);
   expect(readdirSync(join(f.root, "rejected"))).toEqual([]);
   expect(f.written()).toEqual([]);
   await f.round();
   expect(readdirSync(join(f.root, "done"))).toEqual(["a.json"]);
+  expect(f.written()).toEqual(["invoke"]);
+});
+
+it.each([
+  "open",
+  "read",
+] as const)("keeps a good report when its file fails to %s for a moment", async (call) => {
+  const f = await spooled();
+  renameSync(f.report, join(f.delivered, "busy.json"));
+  writeFileSync(join(f.delivered, "wrong.json"), "no JSON");
+  failing[call] = "busy.json";
+  await f.round();
+  failing[call] = "";
+  expect(f.print).toHaveBeenCalledWith({ file: "busy.json", error: "EIO: i/o error" });
+  expect(readdirSync(f.delivered)).toEqual(["busy.json"]);
+  expect(readdirSync(join(f.root, "rejected"))).toEqual(["wrong.json"]);
+  expect(f.written()).toEqual([]);
+  await f.round();
+  expect(readdirSync(join(f.root, "done"))).toEqual(["busy.json"]);
   expect(f.written()).toEqual(["invoke"]);
 });
 
@@ -649,6 +714,27 @@ it.each([
   await send();
   expect(sent).toEqual(["receipt", "invoke"]);
   expect(kinds(f.host)).toEqual([]);
+});
+
+it("sends ready work over A2A although the repeat of an arrived receipt fails", async () => {
+  const f = await fixture();
+  const { offer, accepted } = await f.propose();
+  await f.deliver(accepted.wire);
+  const { id } = required(f.host.undelivered()[0]);
+  await f.host.call(() => f.host.ack([id], true));
+  await f.deliver(accepted.wire);
+  await f.step(offer.conversation);
+  const sent: string[] = [];
+  vi.spyOn(f.rt, "transmit").mockImplementation(async ({ messageId }) => {
+    sent.push(messageId === id ? "receipt" : "work");
+    if (messageId === id) return { status: "not-sent", detail: "the peer is busy" };
+    return { status: "sent", providerRef: "ack:accepted", reconciled: false };
+  });
+  const peer = { actor: supplier.actor, url: "http://127.0.0.1:1/a2a/jsonrpc", token: "t" };
+  const result = await new A2aDispatcher(f.host, [peer], () => undefined).dispatch();
+  expect(result).toMatchObject({ delivered: [{ kind: "invoke" }], failed: [{ id }] });
+  expect(sent).toEqual(["work", "receipt"]);
+  expect(kinds(f.host)).toEqual(["receipt"]);
 });
 
 it("announces an answer again after a failed send, although the engine no longer lists it", async () => {

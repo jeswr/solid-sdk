@@ -8,6 +8,7 @@
  * each message has for itself. Under version 0.1 it does nothing.
  */
 import type { AgentRuntime, OutboundMessage, StepResult } from "./agent.js";
+import { wireDigest } from "./transmission.js";
 
 /** The first and the longest pause between two tries, in milliseconds. */
 export const AGREEMENT_RETRY_DELAY = { first: 30_000, longest: 3_600_000 } as const;
@@ -35,24 +36,33 @@ function dueMessages(runtime: Pick<Runtime, "agreementMessages">): ReadonlySet<s
 }
 
 /**
+ * The receipts that the peer may not have yet and that work can wait for. An earlier agreement's
+ * receipt holds no work of the present one back, and neither does one that has arrived.
+ */
+export function receiptsBeforeWork(
+  runtime: Pick<Runtime, "owedCommitments" | "conversation">,
+): readonly OutboundMessage[] {
+  return runtime
+    .owedCommitments()
+    .filter(
+      ({ message }) =>
+        message.kind === "receipt" &&
+        message.body.activity === runtime.conversation(message.conversation)?.agreement,
+    );
+}
+
+/**
  * The conversations whose agreement in effect has a receipt that the peer may not have yet, also
  * when that receipt could not be made so far. The receipt settles the acceptance also after its
- * own validity, and work that waits too long ends at its own expiry. An earlier agreement's
- * receipt holds no work of the present one back.
+ * own validity, and work that waits too long ends at its own expiry.
  */
 function owedReceipts(
   runtime: Pick<Runtime, "owedCommitments" | "conversation" | "conversationsWithoutReceipt">,
   which: (id: string) => boolean = () => true,
 ): ReadonlySet<string> {
-  const owed = runtime
-    .owedCommitments()
-    .flatMap(({ id, message }) =>
-      message.kind === "receipt" &&
-      message.body.activity === runtime.conversation(message.conversation)?.agreement &&
-      which(id)
-        ? [message.conversation]
-        : [],
-    );
+  const owed = receiptsBeforeWork(runtime).flatMap(({ id, conversation }) =>
+    which(id) ? [conversation] : [],
+  );
   return new Set([...owed, ...runtime.conversationsWithoutReceipt()]);
 }
 
@@ -100,6 +110,9 @@ export function afterReceipts<M extends Listed>(
 /** A receipt that the peer may lack, or that could not be made yet, and the work behind it. */
 export interface OpenReceipt {
   readonly id?: string;
+  /** The peer it goes to, and the digest of its envelope, which the peer's report names. */
+  readonly toActor?: string;
+  readonly wireDigest?: string;
   readonly conversation: string;
   /** How often this process has tried to send it. */
   readonly tries: number;
@@ -223,10 +236,19 @@ export class AgreementRetries {
         own === conversation ? [{ id, expiresAt: message.expiresAt }] : [],
       );
     return [
-      ...runtime.owedCommitments().flatMap(({ id, kind, conversation }) => {
+      ...runtime.owedCommitments().flatMap(({ id, kind, conversation, toActor, wire }) => {
         if (kind !== "receipt") return [];
         const tries = this.tries.get(id)?.count ?? 0;
-        return [{ id, conversation, tries, waiting: waiting(conversation) }];
+        return [
+          {
+            id,
+            ...(toActor && { toActor }),
+            wireDigest: wireDigest(wire),
+            conversation,
+            tries,
+            waiting: waiting(conversation),
+          },
+        ];
       }),
       ...runtime
         .conversationsWithoutReceipt()

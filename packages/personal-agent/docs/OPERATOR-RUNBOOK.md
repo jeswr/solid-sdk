@@ -270,9 +270,13 @@ its `process` prints it, and its `deliver_inbound` returns it. Carry it back unc
 as you carry the envelopes. With `serve`, put it in the `delivered/` folder of this agent's spool,
 under a name of its own that ends in `.json`, because every report has the same name at first. Write
 it under a name with another ending, and rename it on the same file system once it is complete, so
-that half a file is never read. A report that doesn't fit goes to `rejected/`. Without a running service, use `awp confirm-delivered --name N --file FILE --out DIR`. With `ack_outbound`, set
-`delivered` once the peer's report says the same. This agent checks that the report is about the very
-envelope that it wrote. The report isn't signed, so whoever carries it is trusted to bring the right one.
+that half a file is never read. A report that doesn't fit goes to `rejected/`. Without a running service, use `awp confirm-delivered --name N --file FILE --out DIR`. For
+`delivered/` and `awp confirm-delivered`, this agent checks that the report is about the very envelope
+that it wrote. `ack_outbound` gets no report and can't check that. So before you call it with
+`delivered`, compare the report with the entry of the receipt under `openReceipts` yourself: the peer
+that made the report is `toActor`, `step.messageId` is `id`, and `input.wireDigest` is `wireDigest`. With two open receipts, a mix-up confirms the wrong one. A report that you
+save from `deliver_inbound` is the value of `structuredContent`, not the whole answer of the tool. The
+report isn't signed, so whoever carries it is trusted to bring the right one.
 Until then the receipt is written again after the same pauses, and by each `process` and `recover`,
 and the work after it can expire. `get_status` and `awp status` show each such receipt under
 `openReceipts`, with the work that waits for it and when that expires. `tries` there counts from the

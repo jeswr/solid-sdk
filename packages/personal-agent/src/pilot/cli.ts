@@ -588,16 +588,27 @@ export async function writeReleased(
 
 const MAX_CONFIRMATION_BYTES = 1024 * 1024;
 
+/** The file was read, or can't be a report. Any other error says nothing about the report. */
+class WrongReport extends Error {}
+
 /** Read a regular file of at most this size, and no link or device. */
 function readRegularFile(path: string, limit: number): string {
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  let fd: number;
   try {
-    if (!fstatSync(fd).isFile()) throw new Error("not a regular file");
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    // A link gives ELOOP, and a socket gives ENXIO.
+    if (["ELOOP", "ENXIO"].includes((error as NodeJS.ErrnoException).code ?? ""))
+      throw new WrongReport("not a regular file");
+    throw error;
+  }
+  try {
+    if (!fstatSync(fd).isFile()) throw new WrongReport("not a regular file");
     const buffer = Buffer.alloc(limit + 1);
     let size = 0;
     for (let read = -1; read !== 0 && size <= limit; size += read)
       read = readSync(fd, buffer, size, buffer.length - size, null);
-    if (size > limit) throw new Error("file too large");
+    if (size > limit) throw new WrongReport("file too large");
     return buffer.toString("utf8", 0, size);
   } finally {
     closeSync(fd);
@@ -609,18 +620,25 @@ function readRegularFile(path: string, limit: number): string {
  * the very envelope that is in the outbox here.
  */
 function admittedReceipt(a: OpenAgent, path: string): string {
-  const report = JSON.parse(readRegularFile(path, MAX_CONFIRMATION_BYTES)) as {
+  const text = readRegularFile(path, MAX_CONFIRMATION_BYTES);
+  let report: {
     input?: { wireDigest?: unknown };
     step?: { messageId?: unknown; disposition?: unknown; repeatsAdmittedAnswer?: unknown };
   } | null;
+  try {
+    report = JSON.parse(text);
+  } catch (error) {
+    throw new WrongReport((error as Error).message);
+  }
   const { messageId: id, disposition, repeatsAdmittedAnswer } = report?.step ?? {};
-  if (typeof id !== "string") throw new Error("this is not the peer's report about a message");
+  if (typeof id !== "string")
+    throw new WrongReport("this is not the peer's report about a message");
   if (disposition !== "accepted" && repeatsAdmittedAnswer !== true)
-    throw new Error("the peer did not accept this message");
+    throw new WrongReport("the peer did not accept this message");
   const receipt = a.rt.commitment(id);
-  if (receipt?.kind !== "receipt") throw new Error("this agent has no such receipt");
+  if (receipt?.kind !== "receipt") throw new WrongReport("this agent has no such receipt");
   if (wireDigest(receipt.wire) !== report?.input?.wireDigest)
-    throw new Error("the report is about another envelope");
+    throw new WrongReport("the report is about another envelope");
   return id;
 }
 
@@ -646,15 +664,17 @@ async function takeConfirmations(
   const from = join(spool, "delivered");
   const files = readdirSync(from).filter((file) => file.endsWith(".json"));
   for (const file of files.sort()) {
-    let id: string | undefined;
+    const move = (to: string) => renameSync(join(from, file), join(spool, to, file));
     try {
-      id = admittedReceipt(a, join(from, file));
-    } catch (error) {
-      problem(file, error);
-    }
-    try {
-      if (id !== undefined) await receiptArrived(a, id);
-      renameSync(join(from, file), join(spool, id === undefined ? "rejected" : "done", file));
+      try {
+        await receiptArrived(a, admittedReceipt(a, join(from, file)));
+      } catch (error) {
+        if (!(error instanceof WrongReport)) throw error;
+        problem(file, error);
+        move("rejected");
+        continue;
+      }
+      move("done");
     } catch (error) {
       // The file stays and is looked at again in the next round. The other files still count.
       problem(file, error);

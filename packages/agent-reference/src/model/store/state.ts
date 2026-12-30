@@ -295,7 +295,7 @@ storeModel("RecordedMessage", {
   refusalReason: text("refusalReason", true),
   answer: iri("settlementAnswer", true),
   acceptanceReceipt: field("boolean", "acceptanceReceipt", true),
-  answerKid: text("answerKid", true),
+  answerActor: text("answerActor", true),
   answerDocument: text("answerDocument", true),
 });
 storeModel(
