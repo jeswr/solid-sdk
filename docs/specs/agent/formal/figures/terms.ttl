@@ -1,0 +1,170 @@
+# AUTHORED-BY Claude Opus 5.6
+# Terms for figures, and for what a figure needs a flow to say beyond the terms in ../flows/terms.ttl.
+# DRAFT, NOT PUBLISHED: each term is "unstable" and may be renamed or removed until a maintainer
+# publishes it (MW-1).
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix c: <https://answerableagents.org/ns/clause/> .
+@prefix part: <https://answerableagents.org/ns/message-part/> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ans:Figure a owl:Class ; vs:term_status "unstable" ; rdfs:label "Figure" ;
+    rdfs:comment "A drawing of a flow, or of one message of it." .
+ans:Depiction a owl:Class ; vs:term_status "unstable" ; rdfs:label "Depiction" ;
+    rdfs:comment "How a figure shows one thing: its words, icon, color and place." .
+ans:Wording a owl:Class ; vs:term_status "unstable" ; rdfs:label "Wording" ;
+    rdfs:comment "Other words for one arrow. The arrow itself is a statement in the flow." .
+ans:Omission a owl:Class ; vs:term_status "unstable" ; rdfs:label "Omission" ;
+    rdfs:comment "A statement of the flow that a figure leaves out although it shows both ends." .
+ans:Unsettled a owl:Class ; vs:term_status "unstable" ; rdfs:label "Unsettled arrow" ;
+    rdfs:comment "An arrow for something that the specifications do not settle. It is drawn dotted." .
+ans:Vocabulary a owl:Class ; vs:term_status "unstable" ; rdfs:label "Vocabulary" ;
+    rdfs:comment "A published ontology whose words a message uses." .
+ans:Agreement a owl:Class ; vs:term_status "unstable" ; rdfs:label "Agreement" ;
+    rdfs:comment "What an accepted offer makes. It binds both parties (CM-6)." .
+ans:Proposal a owl:Class ; vs:term_status "unstable" ; rdfs:label "Proposal" ;
+    rdfs:comment "A change to a published rule that waits for a decision." .
+
+ans:invented a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Invented" ;
+    rdfs:comment "Said of a flow whose scenario is made up: a sentence for the caption." ;
+    rdfs:domain ans:Flow ;
+    rdfs:range xsd:string .
+ans:assumesProposal a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Assumes proposal" ;
+    rdfs:comment "A proposal that the flow follows in place of the published rule." ;
+    rdfs:domain ans:Flow ;
+    rdfs:range ans:Proposal .
+ans:usesWordsOf a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Uses words of" ;
+    rdfs:comment "A vocabulary that the messages of the flow use." ;
+    rdfs:domain ans:Flow ;
+    rdfs:range ans:Vocabulary .
+ans:qualifies a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Qualifies" ;
+    rdfs:comment "Says that another organization answers for a kind of statement (TF-4)." ;
+    rdfs:domain ans:Entity ;
+    rdfs:range ans:Entity .
+ans:attestedBy a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Attested by" ;
+    rdfs:comment "An identity provider that can attest that the principal approved the document: the level attested of mandate-signed." ;
+    rdfs:domain ans:Document ;
+    rdfs:range ans:Entity .
+ans:accepts a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Accepts" ;
+    rdfs:comment "An offer that a document names by the digest of its terms (CORE-M-7)." ;
+    rdfs:subPropertyOf ans:refersTo ;
+    rdfs:domain ans:Document ;
+    rdfs:range ans:Document .
+ans:identifies a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Identifies" ;
+    rdfs:comment "The party that a credential is about." ;
+    rdfs:subPropertyOf ans:refersTo ;
+    rdfs:domain ans:Document ;
+    rdfs:range ans:Entity .
+ans:givesKey a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Gives key" ;
+    rdfs:comment "The key that a credential ties to a party (TF-5)." ;
+    rdfs:subPropertyOf ans:refersTo ;
+    rdfs:domain ans:Document ;
+    rdfs:range ans:Key .
+ans:presents a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Presents" ;
+    rdfs:comment "A document whose terms an approval request shows to the approver." ;
+    rdfs:domain ans:ApprovalRequestStep ;
+    rdfs:range ans:Document .
+ans:completes a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Completes" ;
+    rdfs:comment "The agreement that this message makes." ;
+    rdfs:domain ans:MessageStep ;
+    rdfs:range ans:Agreement .
+ans:binds a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Binds" ;
+    rdfs:comment "A party to an agreement." ;
+    rdfs:domain ans:Agreement ;
+    rdfs:range ans:Entity .
+ans:drawsFlow a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Draws flow" ;
+    rdfs:comment "The flow that the figure shows." ;
+    rdfs:domain ans:Figure ;
+    rdfs:range ans:Flow .
+ans:drawsMessage a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Draws message" ;
+    rdfs:comment "The one message that the figure shows with everything that comes together in it. A figure without this property shows the steps of the flow in order." ;
+    rdfs:domain ans:Figure ;
+    rdfs:range ans:MessageStep .
+ans:demonstrates a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Demonstrates" ;
+    rdfs:comment "A clause that the figure shows." ;
+    rdfs:domain ans:Figure ;
+    rdfs:range ans:Clause .
+ans:caption a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Caption" ;
+    rdfs:comment "The first sentences of the caption. The tool adds what the colors and the dashes mean." ;
+    rdfs:domain ans:Figure ;
+    rdfs:range xsd:string .
+ans:height a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Height" ;
+    rdfs:comment "The height of the figure, where its width is 800." ;
+    rdfs:domain ans:Figure ;
+    rdfs:range xsd:integer .
+ans:depicts a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Depicts" ;
+    rdfs:comment "What the figure shows, in order." ;
+    rdfs:domain ans:Figure ;
+    rdfs:range rdf:List .
+ans:depictionOf a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Depiction of" ;
+    rdfs:comment "The thing in the flow." ;
+    rdfs:domain ans:Depiction .
+ans:icon a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Icon" ;
+    rdfs:comment "The name of an icon in tools/answerable-spec/src/figures/icons.ts." ;
+    rdfs:domain ans:Depiction ;
+    rdfs:range xsd:string .
+ans:color a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Color" ;
+    rdfs:comment "The color of everything that this entity signs. Two signers in one figure have two colors." ;
+    rdfs:domain ans:Depiction ;
+    rdfs:range xsd:string .
+ans:note a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Note" ;
+    rdfs:comment "A few words under the name." ;
+    rdfs:domain ans:Depiction ;
+    rdfs:range xsd:string .
+ans:nameBeside a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Name beside" ;
+    rdfs:comment "True when the name stands to the right of the icon and not under it." ;
+    rdfs:domain ans:Depiction ;
+    rdfs:range xsd:boolean .
+ans:identifierText a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Identifier text" ;
+    rdfs:comment "An identifier of the entity as the figure prints it. It has to be one that the flow gives." ;
+    rdfs:domain ans:Depiction ;
+    rdfs:range xsd:string .
+ans:words a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Words" ;
+    rdfs:comment "The words in a box or on an arrow. A line break starts a new line." ;
+    rdfs:range xsd:string .
+ans:atX a rdf:Property ; vs:term_status "unstable" ; rdfs:label "At x" ;
+    rdfs:comment "The place of the middle of the thing, from the left." ;
+    rdfs:domain ans:Depiction ;
+    rdfs:range xsd:integer .
+ans:atY a rdf:Property ; vs:term_status "unstable" ; rdfs:label "At y" ;
+    rdfs:comment "The place of the middle of the thing, from the top." ;
+    rdfs:domain ans:Depiction ;
+    rdfs:range xsd:integer .
+ans:boxWidth a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Box width" ;
+    rdfs:comment "The width of a document or a message." ;
+    rdfs:domain ans:Depiction ;
+    rdfs:range xsd:integer .
+ans:partText a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Part text" ;
+    rdfs:comment "The words for one part of the message." ;
+    rdfs:domain ans:Depiction .
+ans:wording a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Wording" ;
+    rdfs:comment "Other words for one arrow." ;
+    rdfs:domain ans:Figure ;
+    rdfs:range ans:Wording .
+ans:leavesOut a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Leaves out" ;
+    rdfs:comment "A statement of the flow that the figure does not draw." ;
+    rdfs:domain ans:Figure ;
+    rdfs:range ans:Omission .
+ans:unsettled a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Unsettled" ;
+    rdfs:comment "An arrow that no specification supports, with the reason for showing it." ;
+    rdfs:domain ans:Figure ;
+    rdfs:range ans:Unsettled .
+ans:ofFact a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Of fact" ;
+    rdfs:comment "The property that states what the arrow shows." ;
+    rdfs:range rdf:Property .
+ans:arrowFrom a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Arrow from" ;
+    rdfs:comment "Where the arrow starts." .
+ans:arrowTo a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Arrow to" ;
+    rdfs:comment "Where the arrow ends." .
+
+ans:Credential a ans:DocumentType ; rdfs:label "Credential" ;
+    rdfs:comment "A statement, signed by an issuer that a register or a root qualifies, that ties an identifier to a key." ;
+    ans:signedByRole ans:Source ; ans:mayTravelIn part:evidence ;
+    ans:statedBy c:TF-4, c:TF-5 .
+
+<https://answerableagents.org/ns/proposal/mandate-names-agent> a ans:Proposal ;
+    rdfs:label "The mandate names the agent by its identifier" ;
+    rdfs:comment "Proposed on 30 December 2026 and not published. The published rule (AU-3, mandate-signed) binds the mandate to the thumbprint of the agent's key." .
