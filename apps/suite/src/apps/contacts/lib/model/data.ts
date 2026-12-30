@@ -12,7 +12,7 @@ import {
   phoneIri,
 } from "@jeswr/solid-task-model/contacts";
 import type { DatasetCore, Term } from "@rdfjs/types";
-import { DatasetWrapper } from "@rdfjs/wrapper";
+import { DatasetWrapper, NamedNodeAs, NamedNodeFrom, SetFrom } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
 import { comparableTypes, type PointField, storedTypes, TYPES_OF } from "../points";
 import { MAX_ADDRESS_COMPONENT_LENGTH, MAX_STREET_LINES } from "../postal/types";
@@ -50,6 +50,29 @@ export function readPeopleIndex(book: string, dataset: DatasetCore): IndexEntry[
     entries.set(person.id, { id: person.id, name: person.name ?? "" });
   }
   return [...entries.values()];
+}
+
+/** Add or remove only this book's link. A shared index may also name the card for other books. */
+export function updatePeopleIndex(
+  dataset: DatasetCore,
+  book: string,
+  id: string,
+  name?: string,
+): void {
+  const contact = new Contact(id, dataset, DataFactory);
+  const books = SetFrom.subjectPredicate(
+    contact,
+    `${VCARD}inAddressBook`,
+    NamedNodeAs.string,
+    NamedNodeFrom.string,
+  );
+  if (name === undefined) {
+    books.delete(book);
+    if (!books.size) contact.name = undefined;
+  } else {
+    if (contact.name !== name) contact.name = name;
+    books.add(book);
+  }
 }
 
 export function readGroupsIndex(book: string, dataset: DatasetCore): IndexEntry[] {

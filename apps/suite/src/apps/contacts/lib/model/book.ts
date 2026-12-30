@@ -14,6 +14,7 @@ import {
   parseGroup,
 } from "@jeswr/solid-task-model/contacts";
 import type { DatasetCore } from "@rdfjs/types";
+import { NamedNodeAs, NamedNodeFrom, SetFrom } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
 import {
   applyContact,
@@ -22,10 +23,13 @@ import {
   contactIdentifier,
   documentUrl,
   flatContacts,
+  GROUP_CLASS,
   readGroupsIndex,
   readPeopleIndex,
   requireLosslessMigration,
   requireName,
+  updatePeopleIndex,
+  VCARD,
   validateContact,
 } from "./data";
 import {
@@ -42,10 +46,6 @@ import {
 function requireData<T>(value: T | undefined): T {
   if (value === undefined) throw new TypeError("The document is not the expected contacts type.");
   return value;
-}
-
-function removeSubject(dataset: Store, id: string): void {
-  for (const quad of dataset.match(DataFactory.namedNode(id))) dataset.delete(quad);
 }
 
 /**
@@ -99,7 +99,7 @@ export class ContactsModel {
     const doc = this.transport.url(id);
     return this.transport.read(
       doc,
-      (dataset) => requireData(parseGroup(doc, dataset)),
+      (dataset) => requireData(parseGroup(doc, dataset, { resolveMembers: true })),
       undefined,
       INDEX_LIMITS,
     );
@@ -216,11 +216,8 @@ export class ContactsModel {
       const missing = people.filter(({ url, name }) => listed.get(`${url}#this`) !== name);
       if (!missing.length) return;
       const dataset = new Store([...index.dataset]);
-      for (const { url, name } of missing) {
-        const entry = new Contact(`${url}#this`, dataset, DataFactory);
-        entry.name = name;
-        entry.inAddressBook = `${book.url}#this`;
-      }
+      for (const { url, name } of missing)
+        updatePeopleIndex(dataset, `${book.url}#this`, `${url}#this`, name);
       try {
         await this.transport.commit([indexReplacement(index, dataset)]);
         return;
@@ -239,9 +236,7 @@ export class ContactsModel {
   ): Promise<Change> {
     const people = await this.loadPeople(book);
     const index = new Store([...people.dataset]);
-    const entry = new Contact(`${url}#this`, index, DataFactory);
-    entry.name = name;
-    entry.inAddressBook = `${book.url}#this`;
+    updatePeopleIndex(index, `${book.url}#this`, `${url}#this`, name);
     return indexReplacement(people, index);
   }
 
@@ -324,8 +319,13 @@ export class ContactsModel {
     requireName(data.name);
     const doc = this.transport.url(url);
     const groups = await this.loadGroups(book);
-    const dataset = buildGroup(doc, { ...data, inAddressBook: `${book.url}#this` });
-    this.applyMembers(new ContactGroup(`${doc}#this`, dataset, DataFactory), data.members ?? []);
+    const dataset = buildGroup(doc, { name: data.name, inAddressBook: `${book.url}#this` });
+    new ContactBook(`${book.url}#this`, dataset, DataFactory).includesGroup.add(`${doc}#this`);
+    await this.applyMembers(
+      new ContactGroup(`${doc}#this`, dataset, DataFactory),
+      data.members ?? [],
+      book,
+    );
     const index = new Store([...groups.dataset]);
     new ContactBook(`${book.url}#this`, index, DataFactory).includesGroup.add(`${doc}#this`);
     const entry = new ContactGroup(`${doc}#this`, index, DataFactory).mark();
@@ -337,9 +337,21 @@ export class ContactsModel {
     return `${doc}#this`;
   }
 
-  private applyMembers(group: ContactGroup, members: readonly string[]): void {
-    const safe = members.map(contactIdentifier);
-    group.setMembers(safe);
+  private async applyMembers(
+    group: ContactGroup,
+    members: readonly string[],
+    book?: Snapshot<AddressBookData>,
+  ): Promise<void> {
+    const current = group.contactMembers;
+    const added = members.filter((id) => !current.has(id)).map(contactIdentifier);
+    const names = new Map<string, string>();
+    // Only take names for new cards from this book's index. Never follow a member's WebID.
+    const owner = book?.url ?? group.inAddressBook;
+    if (added.length && owner && isWithinPodScope(new URL("./", owner).href, group.id)) {
+      const people = await this.loadPeople(book ?? (await this.loadAddressBook(owner)));
+      for (const { id, name } of people.data) names.set(id, name);
+    }
+    group.setContactMembers(members, names);
   }
 
   async updateGroup(
@@ -352,7 +364,7 @@ export class ContactsModel {
     const dataset = new Store([...group.dataset]);
     const subject = new ContactGroup(`${group.url}#this`, dataset, DataFactory);
     subject.name = data.name;
-    this.applyMembers(subject, data.members ?? []);
+    if (data.members) await this.applyMembers(subject, data.members, book);
     const index = new Store([...groups.dataset]);
     new ContactGroup(`${group.url}#this`, index, DataFactory).name = data.name;
     await this.transport.commit([
@@ -366,7 +378,7 @@ export class ContactsModel {
     members: readonly string[],
   ): Promise<void> {
     const dataset = new Store([...group.dataset]);
-    this.applyMembers(new ContactGroup(`${group.url}#this`, dataset, DataFactory), members);
+    await this.applyMembers(new ContactGroup(`${group.url}#this`, dataset, DataFactory), members);
     await this.transport.commit([indexReplacement(group, dataset)]);
   }
 
@@ -376,10 +388,33 @@ export class ContactsModel {
   ): Promise<void> {
     const groups = await this.loadGroups(book);
     const index = new Store([...groups.dataset]);
-    new ContactBook(`${book.url}#this`, index, DataFactory).includesGroup.delete(
-      `${group.url}#this`,
-    );
-    removeSubject(index, `${group.url}#this`);
+    const id = `${group.url}#this`;
+    const bookId = `${book.url}#this`;
+    new ContactBook(bookId, index, DataFactory).includesGroup.delete(id);
+    const shared = index.match(
+      null,
+      DataFactory.namedNode(`${VCARD}includesGroup`),
+      DataFactory.namedNode(id),
+    ).size;
+    if (shared) {
+      // A second book lists this group. Detach just the first book, in both directions.
+      const remaining = new Store([...group.dataset]);
+      new ContactBook(bookId, remaining, DataFactory).includesGroup.delete(id);
+      SetFrom.subjectPredicate(
+        new ContactGroup(id, remaining, DataFactory),
+        `${VCARD}inAddressBook`,
+        NamedNodeAs.string,
+        NamedNodeFrom.string,
+      ).delete(bookId);
+      await this.transport.commit([
+        indexReplacement(groups, index),
+        indexReplacement(group, remaining),
+      ]);
+      return;
+    }
+    const entry = new ContactGroup(id, index, DataFactory);
+    entry.types.delete(GROUP_CLASS);
+    entry.name = undefined;
     await this.transport.commit([indexReplacement(groups, index), replacement(group)]);
   }
 
@@ -401,12 +436,16 @@ export class ContactsModel {
     // Remove memberships before deleting the person. Every affected group is ETag guarded.
     for (const entry of groups.data) {
       const group = await this.loadGroup(entry.id);
+      const members = group.data.members;
+      if (!members?.includes(`${person.url}#this`)) continue;
       const dataset = new Store([...group.dataset]);
-      const members = new ContactGroup(`${group.url}#this`, dataset, DataFactory).members;
-      if (members.delete(`${person.url}#this`)) changes.push(indexReplacement(group, dataset));
+      new ContactGroup(`${group.url}#this`, dataset, DataFactory).setContactMembers(
+        members.filter((id) => id !== `${person.url}#this`),
+      );
+      changes.push(indexReplacement(group, dataset));
     }
     const index = new Store([...people.dataset]);
-    removeSubject(index, `${person.url}#this`);
+    updatePeopleIndex(index, `${book.url}#this`, `${person.url}#this`);
     changes.push(indexReplacement(people, index), replacement(person));
     return changes;
   }

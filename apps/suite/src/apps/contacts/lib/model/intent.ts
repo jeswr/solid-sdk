@@ -2,11 +2,11 @@
 // AUTHORED-BY Claude Opus 5.5
 import { parseRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { serialize } from "@jeswr/rdf-serialize";
-import { Contact, type ContactData, ContactGroup } from "@jeswr/solid-task-model/contacts";
+import { Contact, type ContactData } from "@jeswr/solid-task-model/contacts";
 import { DataFactory, Store } from "n3";
 import { isomorphic } from "rdf-isomorphic";
 import type { ContactsModel } from "./book";
-import { contactData } from "./data";
+import { contactData, updatePeopleIndex } from "./data";
 import {
   ContactsWriteError,
   indexReplacement,
@@ -123,13 +123,7 @@ export function personLink(
     const entry = index.data.find((item) => item.id === id);
     if (add ? entry?.name === person.data.name : !entry) return;
     const dataset = new Store([...index.dataset]);
-    if (add) {
-      const contact = new Contact(id, dataset, DataFactory);
-      contact.name = person.data.name;
-      contact.inAddressBook = `${bookUrl}#this`;
-    } else {
-      for (const quad of dataset.match(DataFactory.namedNode(id))) dataset.delete(quad);
-    }
+    updatePeopleIndex(dataset, `${book.url}#this`, id, add ? person.data.name : undefined);
     await model.transport.commit([indexReplacement(index, dataset)]);
   });
 }
@@ -146,10 +140,10 @@ export function membership(
     const index = await model.loadGroups(book);
     if (!index.data.some((group) => group.id === `${url}#this`)) return;
     const group = await model.loadGroup(url);
-    const members = new ContactGroup(`${url}#this`, group.dataset, DataFactory).members;
-    if (members.has(id) === add) return;
+    const members = group.data.members ?? [];
+    if (members.includes(id) === add) return;
     await model.setGroupMembers(group, [
-      ...[...members].filter((member) => member !== id),
+      ...members.filter((member) => member !== id),
       ...(add ? [id] : []),
     ]);
   });
