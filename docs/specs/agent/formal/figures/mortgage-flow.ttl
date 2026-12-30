@@ -1,0 +1,115 @@
+# AUTHORED-BY Claude Opus 5.6
+# Flow: Sam's agent applies for a mortgage, and accepts the offer that comes back. Invented, and
+# the source of two figures. It follows the proposal that a mandate names the agent and not its key.
+# DRAFT, NOT PUBLISHED.
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix : <https://answerableagents.org/ns/flow/mortgage/> .
+@prefix c: <https://answerableagents.org/ns/clause/> .
+@prefix kind: <https://w3id.org/jeswr/awp#kind/> .
+@prefix part: <https://answerableagents.org/ns/message-part/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<https://answerableagents.org/ns/flow/mortgage> a ans:Flow ;
+    rdfs:label "An agent applies for a mortgage and accepts the offer" ;
+    rdfs:comment "Sam's agent looks the lender up, applies with a statement from Sam's bank, and accepts the lender's offer after Sam approves that exact offer." ;
+    ans:invented "The companies named took no part in it and may not offer these services." ;
+    ans:assumesProposal <https://answerableagents.org/ns/proposal/mandate-names-agent> ;
+    ans:configuration <https://answerableagents.org/ns/config/baseline/0.1> ;
+    ans:shows c:CORE-M-5, c:CORE-M-6, c:CORE-M-7, c:CORE-E-7, c:CM-2, c:CM-4 ;
+    ans:usesWordsOf :fibo ;
+    ans:entity :sam, :sams-agent, :lender, :lenders-agent, :bank, :identity-provider,
+        :lender-register, :bank-register, :co-borrower, :lei-root, :lei-issuer ;
+    ans:steps ( :look-up-lender :apply :look-up-bank :check-bank-key :offer :ask-sam :sam-approves :accept ) .
+
+:fibo a ans:Vocabulary ; rdfs:label "The Financial Industry Business Ontology" .
+
+# ---- Who takes part ----
+
+:sam a ans:Entity ; rdfs:label "Sam" ; ans:role ans:Principal, ans:Approver ;
+    ans:identifier <did:web:sam.example> ; ans:key :sams-key .
+:sams-agent a ans:Entity ; rdfs:label "Sam's agent" ; ans:role ans:Agent ;
+    ans:identifier <did:web:agent.example> ; ans:key :agents-key ; ans:actsFor :sam .
+:lender a ans:Entity ; rdfs:label "Rocket Mortgage" ; ans:role ans:Principal ;
+    ans:identifier <urn:nmls:3030> .
+:lenders-agent a ans:Entity ; rdfs:label "Rocket Mortgage's agent" ; ans:role ans:Agent ;
+    ans:identifier <did:web:lender.example> ; ans:key :lenders-key ; ans:actsFor :lender .
+:bank a ans:Entity ; rdfs:label "Chase" ; ans:role ans:Source ;
+    ans:identifier <urn:lei:7H6GLXDRUGQFU57RNE97>, <urn:fdic:628> ; ans:key :banks-key .
+:identity-provider a ans:Entity ; rdfs:label "iProov" ; ans:role ans:Source ;
+    ans:key :providers-key .
+:co-borrower a ans:Entity ; rdfs:label "Nadia" ; ans:role ans:Principal .
+:lender-register a ans:Entity ; rdfs:label "NMLS" ; ans:role ans:Register .
+:bank-register a ans:Entity ; rdfs:label "FDIC" ; ans:role ans:Register .
+:lei-root a ans:Entity ; rdfs:label "GLEIF" ; ans:role ans:Register ; ans:qualifies :lei-issuer .
+:lei-issuer a ans:Entity ; rdfs:label "Provenant" ; ans:role ans:Source ; ans:key :issuers-key .
+
+:sams-key a ans:Key ; rdfs:label "Sam's key" .
+:agents-key a ans:Key ; rdfs:label "Agent's key" .
+:lenders-key a ans:Key ; rdfs:label "Lender's key" .
+:banks-key a ans:Key ; rdfs:label "Chase's key" .
+:providers-key a ans:Key ; rdfs:label "iProov's key" .
+:issuers-key a ans:Key ; rdfs:label "Provenant's key" .
+
+# ---- What they sign ----
+
+:mandate a ans:Document ; rdfs:label "Mandate" ;
+    rdfs:comment "Borrow up to $400,000 at no more than 5.5 percent and $1,500 in fees. Share the balance for this mortgage only. Accept an offer only after an approval." ;
+    ans:documentType ans:Mandate ; ans:issuer :sam ; ans:signingKey :sams-key ;
+    ans:namesAgent :sams-agent ; ans:attestedBy :identity-provider .
+:lenders-mandate a ans:Document ; rdfs:label "Lender's mandate" ;
+    ans:documentType ans:Mandate ; ans:issuer :lender ; ans:signingKey :lenders-own-key ;
+    ans:namesAgent :lenders-agent .
+:lender ans:key :lenders-own-key .
+:lenders-own-key a ans:Key ; rdfs:label "Rocket Mortgage's own key" .
+:balance a ans:Document ; rdfs:label "Balance statement" ;
+    ans:documentType ans:Statement ; ans:issuer :bank ; ans:signingKey :banks-key ;
+    ans:refersTo :sam .
+:credential a ans:Document ; rdfs:label "vLEI credential" ;
+    ans:documentType ans:Credential ; ans:issuer :lei-issuer ; ans:signingKey :issuers-key ;
+    ans:identifies :bank ; ans:givesKey :banks-key .
+:offered a ans:Document ; rdfs:label "Offer" ;
+    ans:documentType ans:Offer ; ans:issuer :lenders-agent ; ans:signingKey :lenders-key .
+:approval a ans:Document ; rdfs:label "Approval" ;
+    ans:documentType ans:Approval ; ans:issuer :sam ; ans:signingKey :sams-key ;
+    ans:namesAction :accept ; ans:accepts :offered ; ans:limitedBy :mandate .
+
+:agreement a ans:Agreement ; rdfs:label "Agreement" ; ans:binds :sam, :lender .
+
+# ---- What happens ----
+
+:look-up-lender a ans:LookupStep ; rdfs:label "looks up the lender" ;
+    ans:asker :sams-agent ; ans:register :lender-register ; ans:about :lender .
+:apply a ans:MessageStep ; rdfs:label "Mortgage application" ;
+    ans:sender :sams-agent ; ans:recipient :lenders-agent ; ans:kind kind:invoke ;
+    ans:signingKey :agents-key ;
+    ans:part [ a ans:StepPart ; ans:messagePart part:header ],
+        [ a ans:StepPart ; ans:messagePart part:authority ; ans:carries :mandate ],
+        [ a ans:StepPart ; ans:messagePart part:content ],
+        [ a ans:StepPart ; ans:messagePart part:evidence ; ans:carries :balance ],
+        [ a ans:StepPart ; ans:messagePart part:terms ; ans:drawnFrom :mandate ],
+        [ a ans:StepPart ; ans:messagePart part:provenance ; ans:drawnFrom :balance ] .
+:look-up-bank a ans:LookupStep ; rdfs:label "looks up the bank" ;
+    ans:asker :lenders-agent ; ans:register :bank-register ; ans:about :bank .
+:check-bank-key a ans:LookupStep ; rdfs:label "asks for the bank's key" ;
+    ans:asker :lenders-agent ; ans:register :lei-root ; ans:about :bank ; ans:produces :credential .
+:offer a ans:MessageStep ; rdfs:label "Mortgage offer" ;
+    ans:sender :lenders-agent ; ans:recipient :sams-agent ; ans:kind kind:propose ;
+    ans:signingKey :lenders-key ;
+    ans:part [ a ans:StepPart ; ans:messagePart part:header ],
+        [ a ans:StepPart ; ans:messagePart part:authority ; ans:carries :lenders-mandate ],
+        [ a ans:StepPart ; ans:messagePart part:content ; ans:carries :offered ],
+        [ a ans:StepPart ; ans:messagePart part:terms ; ans:drawnFrom :offered ] .
+:ask-sam a ans:ApprovalRequestStep ; rdfs:label "Accept this offer?" ;
+    ans:agent :sams-agent ; ans:approver :sam ; ans:forAction :accept ; ans:presents :offered .
+:sam-approves a ans:ApprovalStep ; rdfs:label "Yes, this offer." ;
+    ans:agent :sams-agent ; ans:approver :sam ; ans:forAction :accept ;
+    ans:approved true ; ans:produces :approval .
+:accept a ans:MessageStep ; rdfs:label "Acceptance" ;
+    ans:sender :sams-agent ; ans:recipient :lenders-agent ; ans:kind kind:accept ;
+    ans:inReplyTo :offer ; ans:names :offer ; ans:signingKey :agents-key ;
+    ans:completes :agreement ;
+    ans:part [ a ans:StepPart ; ans:messagePart part:header ],
+        [ a ans:StepPart ; ans:messagePart part:authority ; ans:carries :mandate, :approval ],
+        [ a ans:StepPart ; ans:messagePart part:content ; ans:drawnFrom :offered ],
+        [ a ans:StepPart ; ans:messagePart part:terms ; ans:drawnFrom :offered ],
+        [ a ans:StepPart ; ans:messagePart part:provenance ; ans:drawnFrom :offered ] .

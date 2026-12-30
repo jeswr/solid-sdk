@@ -362,7 +362,7 @@ export function layoutScene(
     const added: Port[] = [];
     for (const side of ["left", "right", "top", "bottom"] as const) {
       const mine = own.filter((port) => port.side === side);
-      if (mine.length < 7) continue;
+      if (mine.length < 3) continue;
       const flat = side === "top" || side === "bottom";
       const along = (port: Point) => (flat ? port.x : port.y);
       const low = Math.min(...mine.map(along));
@@ -427,6 +427,10 @@ export function layoutScene(
     if (!best) continue;
     if (best.cost >= 400) problems.push(`no free place for the label "${one.label}"`);
     labels.push(best.place.box);
+    // A label on its own arrow interrupts it.
+    const { box } = best.place;
+    if (own.some(([a, b]) => crossesRect(a, b, box)))
+      written += rect({ x: box.x - 3, y: box.y - 2, w: box.w + 6, h: box.h + 4 }, 0, "ground");
     for (const [index, word] of words.entries())
       written += text(best.place.x, best.place.y + index * LEADING, word, {
         size: LABEL,

@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 /** A figure of one message: what it shows, what it may not show, and what it leaves out. */
-import { type Fact, flowFacts, names, rowId, signatureId } from "./facts.ts";
+import { flowFacts, names, rowId, signatureId } from "./facts.ts";
 import { type Fault, flowFaults, MANDATE_NAMES_AGENT } from "./flow-rules.ts";
 import { type IconName, isIcon } from "./icons.ts";
 import {
@@ -16,6 +16,7 @@ import { layoutSequence } from "./sequence.ts";
 import { isSignerColor, type Medium, type SignerColor, signerColors, svg } from "./svg.ts";
 
 export interface DrawnFigure {
+  /** A figure with a fault is not published. Its drawing helps to find a fault in the layout. */
   readonly faults: readonly Fault[];
   readonly svg?: Readonly<Record<Medium, string>>;
   readonly markdown?: string;
@@ -55,7 +56,12 @@ function looks(figure: Figure, flow: Flow, faults: Fault[]): Map<string, Look> {
   const found = new Map<string, Look>();
   for (const entity of flow.entities) {
     const one = chosen.get(entity.id);
-    const color = one?.color ?? (signers.has(entity.id) ? (free.shift() ?? "") : "grey");
+    // An agent that the figure leaves out signs in the color of the party that it acts for.
+    const usual = () =>
+      chosen.has(entity.id) || !chosen.size
+        ? (free.shift() ?? "")
+        : chosen.get(entity.actsFor ?? "")?.color;
+    const color = one?.color ?? (signers.has(entity.id) ? (usual() ?? "grey") : "grey");
     if (!isSignerColor(color))
       faults.push({
         what: `${entity.label} has the color "${color}", which the tool lacks`,
@@ -362,7 +368,7 @@ export function drawFigure(
     faults.push(
       ...picture.layout.problems.map((what) => ({ what: `layout: ${what}`, clauses: [] })),
     );
-  if (!picture || faults.length) return { faults };
+  if (!picture) return { faults };
   const description = `${picture.said.join(". ")}.`;
   const caption = captionOf(figure, flow, picture);
   const whole = { ...picture.layout, title: figure.label, description };

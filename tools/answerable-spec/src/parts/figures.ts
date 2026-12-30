@@ -25,7 +25,7 @@ const part: Part = {
       const drawn = drawFigure(figure, flows, rules, () => []);
       for (const { what, clauses } of drawn.faults)
         findings.push({ where: figure.id, what: say(what, clauses) });
-      if (!drawn.svg || !drawn.markdown) continue;
+      if (drawn.faults.length || !drawn.svg || !drawn.markdown) continue;
       const file = `${DRAWN}/${figure.name}`;
       files.push(
         { file: `${file}.svg`, text: drawn.svg.screen },
