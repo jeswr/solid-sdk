@@ -26267,14 +26267,16 @@ export class AgentRuntime {
   }
 
   private isLostWrite(error: unknown): boolean {
-    return error instanceof Error && this.lostWrites.has(error);
+    return typeof error === "object" && error !== null && this.lostWrites.has(error);
   }
 
   private writing<T>(write: () => T): T {
     try {
       return write();
-    } catch (error) {
-      if (error instanceof Error) this.lostWrites.add(error);
+    } catch (cause) {
+      // A store of the host can throw anything.
+      const error = typeof cause === "object" && cause !== null ? cause : new Error(String(cause));
+      this.lostWrites.add(error);
       throw error;
     }
   }
