@@ -2204,6 +2204,9 @@ export function createExecutor(options: ExecutorOptions): Executor {
           !pending.evidence?.revalidate.every((n) => stillReadAs(progress.observations[n])))
       )
         throw new MoneyRefusal("the session changed after the site's price was read");
+      // The approved selection too: a later answer could bring the first session back.
+      if (pending?.selection && !resumed)
+        throw new SelectionRefusal("the session changed after the approval");
       const selectionReads = new Set(
         flow ? steps.flatMap((_op, i) => selectionSources(flow, i, steps).map((s) => s.step)) : [],
       );

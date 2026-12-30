@@ -200,7 +200,8 @@ export class OnePasswordCliBackend implements SecretBackend {
       const { account: a, id } = this.#select(ref);
       const read = async () => {
         const item = (await this.#items(a)).find((item) => item.id === id);
-        if (!item) throw new VaultError("invalid");
+        // Without a version nobody can tell whether the item was edited.
+        if (item?.version === undefined) throw new VaultError("invalid");
         return { site: itemSite(item), version: item.version };
       };
       const before = await read();

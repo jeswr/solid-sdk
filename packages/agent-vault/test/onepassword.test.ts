@@ -22,6 +22,7 @@ const otpRunner =
   async (r: RunRequest) => ({ stdout: r.argv.includes("list") ? JSON.stringify([found]) : stdout });
 const item = (id = "item-a", url = SITE) => ({
   id,
+  version: 1,
   category: "LOGIN",
   urls: [{ href: url }],
   fields: [
@@ -145,6 +146,7 @@ describe("1Password CLI adapter", () => {
   it.each([
     ["site", { urls: [{ href: "https://other.test" }] }],
     ["version", { version: 2 }],
+    ["version, which is then missing,", { version: undefined }],
   ])("gives no code when the item's %s changed meanwhile", async (_name, change) => {
     let asked = false;
     const runner = async (r: RunRequest) => {
@@ -157,6 +159,12 @@ describe("1Password CLI adapter", () => {
     const b = new OnePasswordCliBackend({ accounts, runner });
     await expect(b.totp("family/item-a", SITE)).rejects.toThrow("Vault invalid");
     expect(asked).toBe(true);
+  });
+  it("gives no code for an item without a version", async () => {
+    const runner = vi.fn(otpRunner("123456", { ...item(), version: undefined }));
+    const b = new OnePasswordCliBackend({ accounts, runner });
+    await expect(b.totp("family/item-a", SITE)).rejects.toThrow("Vault invalid");
+    expect(runner.mock.calls.some(([r]) => r.argv.includes("--otp"))).toBe(false);
   });
   it("refuses cross-account refs, unexpected returned IDs and unrelated updates", async () => {
     const runner = vi.fn(async () => ({
