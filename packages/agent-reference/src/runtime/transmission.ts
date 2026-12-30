@@ -163,6 +163,7 @@ export function providerLookupResultOf(value: unknown): ProviderLookupResult | u
 }
 
 export type TransmissionRefusal =
+  | import("../trust/roots/question.js").RootReason
   | "unsupported-operation"
   | "stopped-by-principal"
   | "unknown-message"
@@ -175,6 +176,7 @@ export type TransmissionRefusal =
   | "not-authorised"
   | import("../mechanisms/mandate-status.js").MandateStatusFailure
   | "approval-required"
+  | "approval-mismatch"
   | "attempt-limit"
   /** A protected disclosure's authorisation basis no longer holds (or cannot be checked). */
   | "condition-failed";
