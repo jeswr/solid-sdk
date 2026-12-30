@@ -1,10 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 /**
- * The two public addresses of the live harness, on the default port as in production (the suite's
+ * The public addresses of the live harness, on the default port as in production (the suite's
  * request guard refuses any other). The build bakes POD in as its provider.
  */
 export const SUITE_ORIGIN = "https://suite.test";
 export const POD_ORIGIN = "https://pod.test";
+export const SOLIDOS_ORIGIN = "https://solidos.test";
 /** A plain web host, for WebIDs kept away from any pod. A test PUTs a profile; everyone reads it. */
 export const ID_ORIGIN = "https://id.test";
 /** SUITE_CSS_PODS=subdomain gives each pod its own hostname, as many public servers do. */
@@ -22,7 +24,7 @@ export const LIVE_BROWSER = (process.env.SUITE_LIVE_BROWSER || "chromium") as
 /** Firefox and WebKit cannot be told where a name points, so they reach the harness by proxy. */
 export const PROXY_PORT = LIVE_PORT + 1;
 /**
- * Chromium flags that send both addresses there. A service worker's script is fetched outside any
+ * Chromium flags that send these addresses there. A service worker's script is fetched outside any
  * page, where a context's `ignoreHTTPSErrors` does not count: without the last flag this machine's
  * own certificate is refused, no worker starts, and nothing opens without a connection.
  */

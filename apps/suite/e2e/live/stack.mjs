@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 // The live harness: the suite's PRODUCTION build and a Community Solid Server, each on its own
 // HTTPS hostname behind one TLS terminator, as they would be deployed. Nothing is stubbed: the
 // server dereferences the suite's Client Identifier Document and the browser runs real OIDC,
@@ -11,6 +12,7 @@ import { connect, createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { mashlibHost } from "./mashlib.mjs";
 import {
   ID_ORIGIN,
   LIVE_PORT,
@@ -18,11 +20,13 @@ import {
   PROXY_PORT,
   PUBLIC_ENV,
   podUrl,
+  SOLIDOS_ORIGIN,
   SUITE_ORIGIN,
 } from "./origins.ts";
 
 const app = fileURLToPath(new URL("../..", import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), "suite-live-"));
+const solidOS = mashlibHost(scratch);
 
 async function freePort() {
   const server = createNetServer();
@@ -39,7 +43,7 @@ async function freePort() {
 function certificate() {
   const key = join(scratch, "key.pem");
   const cert = join(scratch, "cert.pem");
-  const names = [SUITE_ORIGIN, POD_ORIGIN, ID_ORIGIN, podUrl("*")].map(
+  const names = [SUITE_ORIGIN, POD_ORIGIN, ID_ORIGIN, SOLIDOS_ORIGIN, podUrl("*")].map(
     (origin) => `DNS:${origin.split("/")[2]}`,
   );
   execFileSync(
@@ -125,6 +129,8 @@ const proxy = createServer(
       return void ready(response);
     if (request.headers.host === new URL(ID_ORIGIN).host)
       return void profileHost(request, response);
+    if (request.headers.host === new URL(SOLIDOS_ORIGIN).host)
+      return void solidOS(request, response);
     const target = forward(request);
     if (!target) return response.writeHead(421).end();
     const out = httpRequest(target, (answer) => {
