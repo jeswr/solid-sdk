@@ -16,7 +16,13 @@ import {
   step,
 } from "./conversation.ts";
 import { graphOf, localName, type Node, nodeOf } from "./graph.ts";
-import { recordedMessage, SETTING, type Trace, type TraceEvent } from "./traces.ts";
+import {
+  challengePurpose,
+  recordedMessage,
+  SETTING,
+  type Trace,
+  type TraceEvent,
+} from "./traces.ts";
 
 const isA = (data: Store, node: Node, type: string) =>
   data.countQuads(node.value, `${RDF}type`, ANS + type, null) > 0;
@@ -40,9 +46,25 @@ const needsOf = (challenge: Node) => ({
   id: `the needs of ${challenge.value}`,
   nonce: `the nonce of ${challenge.value}`,
 });
-/** A flow has no clock. Nothing in it expires. */
-const NOW = "2026-01-01T00:00:00Z";
-const LATER = "2026-01-02T00:00:00Z";
+/** Whether the receiver of a request wants a stronger approval of the mandate that came with it. */
+const asksForMandate = (challenge: Node) =>
+  challenge.nodes("asksToApprove").some((one) => one.optional("documentType") === "Mandate");
+/** What a gate or profile knows about the message of a step beside its body. */
+function classified(message: Node): Partial<MessageEvent> {
+  const named = message.node("names");
+  switch (message.optional("kind")) {
+    case "propose":
+      return { proposes: "terms" };
+    case "challenge":
+      return { challengeFor: asksForMandate(message) ? "mandate-approval" : "claim" };
+    case "receipt":
+      return named?.optional("kind") === "accept"
+        ? { acknowledges: { agreement: agreementOf(named), acceptance: named.value } }
+        : {};
+    default:
+      return {};
+  }
+}
 
 /** The body that a message of this step has, as far as the conversation looks at it. */
 function bodyOf(message: Node, sent: readonly Node[]): Fields {
@@ -68,13 +90,8 @@ function bodyOf(message: Node, sent: readonly Node[]): Fields {
       const own = named?.node("sender")?.value === message.node("sender")?.value;
       return { ref: named?.value, ...(own && { termsDigest }) };
     }
-    case "challenge": {
-      const kind = named?.optional("kind") === "deliver" ? "claim" : "approval";
-      return {
-        ref: named?.value,
-        needs: { ...needsOf(message), expiresAt: LATER, [kind]: "more" },
-      };
-    }
+    case "challenge":
+      return { ref: named?.value, needs: needsOf(message) };
     case "invoke": {
       const challenge = message.node("answersChallengeNeeds");
       return {
@@ -98,8 +115,12 @@ function bodyOf(message: Node, sent: readonly Node[]): Fields {
   }
 }
 
-/** Why a message cannot come now, with the text that says so. */
-function reasonOf(data: Store, broken: readonly string[]): string {
+/** Why no transition, or more than one, matches a message. This is no reason to refuse it. */
+function reasonOf(
+  data: Store,
+  { matching, broken }: { matching: readonly string[]; broken: readonly string[] },
+): string {
+  if (matching.length > 0) return `more than one transition matches: ${matching.join(", ")}`;
   if (broken.length === 0) return "the conversation has no message of this kind here";
   const guards = graphOf(data).all("Guard");
   return broken
@@ -107,7 +128,7 @@ function reasonOf(data: Store, broken: readonly string[]): string {
       const guard = guards.find((node) => localName(node.value) === name);
       const source = [...(guard?.names("statedBy") ?? []), ...(guard?.texts("statedIn") ?? [])];
       const comment = guard?.comment ?? name;
-      return `it breaks the rule "${comment}"${source.length ? ` (${source.join(", ")})` : ""}`;
+      return `phase guard did not match: "${comment}"${source.length ? ` (${source.join(", ")})` : ""}`;
     })
     .join("; ");
 }
@@ -174,10 +195,16 @@ function checkApprovals(data: Store, steps: readonly Node[]): Finding[] {
     const about = questions.filter((one) =>
       one.actions.some((action) => action.value === node.value),
     );
-    if (about.length > 0 && about.at(-1)?.ended !== "approved")
+    const relies = node
+      .nodes("reliesOn")
+      .some((one) => one.optional("documentType") === "Approval");
+    if ((relies || about.length > 0) && about.at(-1)?.ended !== "approved")
       fail("goes ahead without the approval that was asked for (CORE-E-14)");
     done.add(node.value);
   }
+  for (const question of questions)
+    if (!question.ended)
+      findings.push({ where: question.step.value, what: "stays open at the end (CORE-E-14)" });
   return findings;
 }
 
@@ -201,6 +228,14 @@ function run(
       continue;
     }
     const pair = [sender.value, recipient.value].sort().join(" ");
+    if (node.node("names") && node.node("namesAgreementFrom"))
+      fail("names a message and an agreement, and the body has one reference");
+    const shown = (node.node("names")?.nodes("part") ?? [])
+      .filter((part) => part.optional("messagePart") === "authority")
+      .flatMap((part) => part.nodes("carries"));
+    for (const wanted of node.nodes("asksToApprove"))
+      if (!shown.some((one) => one.value === wanted.value))
+        fail(`asks to approve "${wanted.label}", which the request did not carry`);
     const body = bodyOf(node, sent.get(pair) ?? []);
     const sides = [
       [sender, recipient, "sent"],
@@ -216,14 +251,14 @@ function run(
         peer: peer.value,
         ...(node.node("inReplyTo") && { inReplyTo: node.node("inReplyTo")?.value }),
         body,
-        at: NOW,
+        ...classified(node),
       };
       const memory = memories.get(key) ?? openConversation(pair);
       const result = step(model, memory, event, setting);
       if (result.ok) memories.set(key, result.memory);
       else
         fail(
-          `${self.label} cannot have ${direction} this ${event.kind} in state "${memory.state}": ${reasonOf(data, result.broken)}`,
+          `${self.label} cannot have ${direction} this ${event.kind} in state "${memory.state}": ${reasonOf(data, result)}`,
         );
     }
     sent.set(pair, [...(sent.get(pair) ?? []), node]);
@@ -235,6 +270,7 @@ function run(
 export function checkOrder(data: Store, flow: string): Finding[] {
   const model = loadConversation(data);
   const steps = nodeOf(data, flow).list("steps");
+  if (steps.length === 0) return [{ where: flow, what: "has no steps" }];
   // The operation says who owes the delivery under an agreement. A flow does not name it.
   const [first = [], second = []] = (["acceptor", "offeror"] as const).map((deliveryBy) =>
     run(data, model, steps, deliveryBy),
@@ -247,7 +283,11 @@ const text = (value: unknown) => (typeof value === "string" ? value : undefined)
 const record = (value: unknown): Fields =>
   typeof value === "object" && value !== null ? (value as Fields) : {};
 
-type Recorded = Omit<MessageEvent, "direction">;
+type Recorded = Omit<MessageEvent, "direction"> & {
+  /** The run of the gate that released it, and the digest of the action, where recorded. */
+  readonly gateRun?: number;
+  readonly actionDigest?: string;
+};
 /** The recorded messages that the steps of a flow were found in. */
 type Matched = ReadonlyMap<string, Recorded>;
 
@@ -283,24 +323,41 @@ function differences(
     text(record(header.from).onBehalfOf),
   );
   compare("the recipient", recipient?.node("identifier")?.value, text(record(header.to).actor));
-  const reply = node.node("inReplyTo");
-  compare("inReplyTo", reply && matched.get(reply.value)?.id, recorded.inReplyTo);
+  /** The recorded message of an earlier step. A step that names one that is not there is wrong. */
+  const target = (property: string) => {
+    const other = node.node(property);
+    const found = other && matched.get(other.value);
+    if (other && !found) wrong.push(`${property} names no earlier step with a recorded message`);
+    return found;
+  };
+  /** A value that the step says is there. */
+  const stated = (what: string, annotated: unknown, value: string | undefined) => {
+    if (annotated && value === undefined) wrong.push(`${what} is not in the recording`);
+    return value;
+  };
+  compare("inReplyTo", target("inReplyTo")?.id, recorded.inReplyTo);
   const { body } = recorded;
-  const [named, accepted] = [node.node("names"), node.node("namesAgreementFrom")];
+  const [named, accepted] = [target("names"), target("namesAgreementFrom")];
   compare(
     "what the body names",
-    accepted
-      ? text(matched.get(accepted.value)?.body.agreement)
-      : named && matched.get(named.value)?.id,
+    accepted ? stated("the agreement", accepted, text(accepted.body.agreement)) : named?.id,
     text(body[REFERENCE[recorded.kind] ?? "ref"]),
   );
-  const challenge = node.node("answersChallengeNeeds");
-  const needs = record(challenge && matched.get(challenge.value)?.body.needs);
+  const challenge = target("answersChallengeNeeds");
+  const needs = record(challenge?.body.needs);
   const answer = record(body.challenge);
-  compare("the needs that it answers", text(needs.id), text(answer.id));
-  compare("the nonce that it echoes", text(needs.nonce), text(answer.nonce));
+  compare(
+    "the needs that it answers",
+    stated("the identifier of the needs", challenge, text(needs.id)),
+    text(answer.id),
+  );
+  compare(
+    "the nonce that it echoes",
+    stated("the nonce of the needs", challenge, text(needs.nonce)),
+    text(answer.nonce),
+  );
+  const request = target("renewsRequest");
   const renewed = node.node("renewsRequest");
-  const request = renewed && matched.get(renewed.value);
   if (renewed && request?.id === recorded.id) wrong.push("it has the identifier of the request");
   if (renewed && !SETTING.sameValue(contentOf(request?.body ?? {}), contentOf(body)))
     wrong.push("the content differs from that of the request");
@@ -359,13 +416,26 @@ export function compareWithTrace(data: Store, flow: string, trace: Trace): Compa
           .slice(0, -1)
           .map(({ message }) => message.kind),
       );
+      if (kind === "challenge") {
+        const purpose = challengePurpose(trace, found.event);
+        if (asksForMandate(item) !== (purpose === "mandate-approval"))
+          findings.push({
+            where: item.value,
+            what: `the recorded challenge asks for: ${purpose ?? "nothing known"}`,
+          });
+      }
       findings.push(
         ...differences(item, found.event, found.message, matched).map((what) => ({
           where: item.value,
           what,
         })),
       );
-      matched.set(item.value, found.message);
+      const { gateRun, actionDigest } = found.event;
+      matched.set(item.value, {
+        ...found.message,
+        ...(gateRun !== undefined && { gateRun }),
+        ...(actionDigest !== undefined && { actionDigest }),
+      });
     }
     omitted.push(...rest.map(({ message }) => message.kind));
     return { findings, omitted, matched };
@@ -421,8 +491,12 @@ function compareApprovals(data: Store, flow: Node, trace: Trace, matched: Matche
     } else if (isA(data, node, "ApprovalStep"))
       next(
         node,
-        "answer about the same action",
-        (event) => event.kind === "principal-reply" && event.actionDigest === question?.digest,
+        "answer about the same action with this decision",
+        (event) =>
+          question?.digest !== undefined &&
+          event.kind === "principal-reply" &&
+          event.actionDigest === question.digest &&
+          event.approvalDecision === (node.flag("approved") ? "approve" : "deny"),
       );
     else if (isA(data, node, "ApprovalCancellationStep")) {
       const closed = asked.find((one) => one.step.value === node.node("refersTo")?.value);
@@ -430,15 +504,21 @@ function compareApprovals(data: Store, flow: Node, trace: Trace, matched: Matche
       next(
         node,
         "admission of what closes the question",
-        (event) => event.outcome === "admit" && event.messageId === cause?.id,
+        (event) =>
+          cause !== undefined &&
+          event.part === "inbound-gate" &&
+          event.outcome === "admit" &&
+          event.messageId === cause.id,
       );
       next(
         node,
         "such closing of the question",
         (event) =>
+          closed?.digest !== undefined &&
+          event.part === "outbound-gate" &&
           event.outcome === "stop" &&
           event.reason === node.optional("recordReason") &&
-          event.actionDigest === closed?.digest,
+          event.actionDigest === closed.digest,
       );
     } else if (question) {
       const message = matched.get(node.value);
@@ -447,13 +527,29 @@ function compareApprovals(data: Store, flow: Node, trace: Trace, matched: Matche
         "such action that went ahead",
         (event) =>
           event.kind === "decision" &&
+          event.part === "outbound-gate" &&
           event.outcome === "go" &&
-          (message ? event.messageId === message.id : event.actionDigest === question.digest),
+          event.actionDigest !== undefined &&
+          (message
+            ? event.messageId === message.id &&
+              (message.gateRun === undefined || event.gateRun === message.gateRun) &&
+              (message.actionDigest === undefined || event.actionDigest === message.actionDigest)
+            : event.actionDigest === question.digest),
       );
       if (!gone) continue;
       const digest = gone.actionDigest;
+      // The check that found the approval belongs to the run of the gate that let the action go.
       const given = trace.events.find(
-        (event) => event.reason === "approval-given" && event.actionDigest === digest,
+        (event) =>
+          event.kind === "check" &&
+          event.part === "outbound-gate" &&
+          event.agent === gone.agent &&
+          event.gateRun !== undefined &&
+          event.gateRun === gone.gateRun &&
+          event.seq < gone.seq &&
+          event.reason === "approval-given" &&
+          event.actionDigest === digest &&
+          event.rule?.id !== undefined,
       );
       question.released.push({ digest, approval: given?.rule?.id });
       if (!given)

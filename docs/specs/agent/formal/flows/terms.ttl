@@ -206,6 +206,10 @@ ans:answersChallengeNeeds a rdf:Property ; vs:term_status "unstable" ; rdfs:labe
     rdfs:comment "The retry names the needs node of this challenge step and echoes its nonce. The needs node has an identifier of its own, which is not that of the message." ;
     rdfs:domain ans:MessageStep ;
     rdfs:range ans:MessageStep .
+ans:asksToApprove a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Asks to approve" ;
+    rdfs:comment "The document for which a challenge asks a stronger approval: the mandate, where its approval is too weak. The gate that sends the challenge knows this. The needs in the message do not say it." ;
+    rdfs:domain ans:MessageStep ;
+    rdfs:range ans:Document .
 ans:renewsRequest a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Renews request" ;
     rdfs:comment "The step sends the same request content under a fresh message identifier." ;
     rdfs:domain ans:MessageStep ;
