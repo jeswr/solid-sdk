@@ -16651,6 +16651,40 @@ export class AgentRuntime {
     });
   }
 
+  /** Peers' acceptances that this side has decided on, and whose signed answer is not made yet. */
+  waitingAnswers(): Iri[] {
+    return Object.values(this.state.recordMessages).flatMap(({ settledAccept, answer }) =>
+      settledAccept && !answer ? [settledAccept] : [],
+    );
+  }
+
+  /**
+   * End the questions about acceptances that have expired, and make the answers of
+   * {@link waitingAnswers} that `ready` allows. An answer can wait because its recipient was
+   * blocked, or because sealing it failed. While the principal has stopped the agent, only the
+   * questions are ended. This does not repeat a failed handler.
+   */
+  releaseAnswers(ready: (acceptance: Iri) => boolean = () => true): Promise<StepResult> {
+    return this.exclusive(async () => {
+      const run: PlanRun = { outbound: [] };
+      if (this.hasCommitments02()) {
+        this.expireAcceptQuestions();
+        for (const offer of Object.values(this.state.recordMessages)) {
+          if (this.stopped) break;
+          if (!offer.settledAccept || offer.answer || !ready(offer.settledAccept)) continue;
+          const answer = await this.releaseAnswer(offer);
+          run.outbound.push(...answer.outbound);
+          run.pending ??= answer.pending;
+          this.persist();
+        }
+      }
+      return this.result("local", {
+        outbound: run.outbound,
+        ...(run.pending && { pendingApproval: run.pending }),
+      });
+    });
+  }
+
   /** Where this outbound message stands. The answer survives a restart. */
   messageProgress(id: Iri): MessageProgress {
     const { domain, pending, transmissions, outbox } = this.state;

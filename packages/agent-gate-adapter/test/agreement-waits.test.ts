@@ -30,6 +30,7 @@ import { Cast, craftSigned, mandateOf } from "@jeswr/agent-reference/scenarios/c
 import { MemoryLedger } from "@jeswr/agent-reference/store/ledger";
 import { MemoryStateStore } from "@jeswr/agent-reference/store/state";
 import { BASELINE } from "@jeswr/agent-reference/suites/baseline";
+import type { OwnListEntry } from "@jeswr/agent-reference/trust/resolver";
 import { carriageBytes } from "@jeswr/agent-reference/wire/carriage";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
@@ -179,10 +180,13 @@ async function fixture({ ask = false, version = "0.2" }: { ask?: boolean; versio
   /** Runs when a request leaves, before it reaches the peer. */
   let leaving: ((frame: HttpExchange) => Promise<unknown> | unknown) | undefined;
   let custom: ((runtime: AgentRuntime) => Promise<StepResult>) | undefined;
+  let ownList: OwnListEntry[] = [];
   const agent = cast.get("buyer");
   async function open() {
     const tracked = trackCheckpoint(saved);
     const loaded = await TrustStore.load(cast.trust.get("buyer"));
+    const resolver = cast.ownListResolver("buyer", loaded);
+    ownList = required((resolver as unknown as { opts: { ownList: OwnListEntry[] } }).opts.ownList);
     const runtime = await AgentRuntime.create({
       identity: { actor: buyer.actor, party: buyer.party },
       actorKeys: [agent.actorKey],
@@ -195,7 +199,7 @@ async function fixture({ ask = false, version = "0.2" }: { ask?: boolean; versio
       ledger,
       now,
       retainApprovalPrompts: true,
-      gates: { ...gates, resolver: cast.ownListResolver("buyer", loaded) },
+      gates: { ...gates, resolver },
     });
     const adapter = new Adapter({
       runtime,
@@ -224,6 +228,11 @@ async function fixture({ ask = false, version = "0.2" }: { ask?: boolean; versio
           { binding: A2A_BINDING },
         );
         arrived.push(result.kind ?? result.disposition);
+        // A peer that has nothing to say, for example to a receipt, gives an empty result.
+        if (result.kind === "receipt" && result.outbound.length === 0) {
+          const { id } = JSON.parse(Buffer.from(frame.body).toString());
+          return { ...frame, body: envelopeBytes({ jsonrpc: "2.0", id, result: {} }) };
+        }
         const reply = required(result.outbound[0]);
         answers.push(reply);
         const repeated = result.disposition === "duplicate";
@@ -317,6 +326,11 @@ async function fixture({ ask = false, version = "0.2" }: { ask?: boolean; versio
     /** From now on the answers to repeated messages arrive. */
     answerRepeats: () => {
       loseRepeats = false;
+    },
+    /** The principal blocks the supplier, or ends the block. */
+    block: (on: boolean) => {
+      if (on) ownList.push({ party: supplier.party, tasks: [], block: true });
+      else ownList.pop();
     },
     /** The supplier's signed refusal of an acceptance, in place of its receipt. */
     refuse: async (receipt: OutboundMessage) =>
@@ -1408,6 +1422,49 @@ test.each([
   );
   vi.spyOn(f.runtime, "messageProgress").mockReturnValue({ state: "absent" });
   expect(await f.adapter.status(proposed.id)).toMatchObject(expected);
+});
+
+test("an answer that its recipient's block held back goes once when the block ends", async () => {
+  const f = await fixture();
+  const { runtime } = f;
+  const offered = await runtime.startNegotiation({
+    peer: supplier,
+    operation,
+    terms: { ...quote, replaces: [f.digest] },
+    models: [],
+    discover: false,
+    configuration: CONFIG_TRANSPORT_A2A,
+  });
+  const seal = vi
+    .spyOn((runtime as unknown as { outbound: OutboundGate }).outbound, "seal")
+    .mockImplementationOnce(() => {
+      f.block(true);
+      throw new Error("signing store down");
+    });
+  const accepted = await f.peer.receive(carriageBytes(required(offered.outbound[0]).wire), {
+    binding: DIRECT_BINDING,
+  });
+  await runtime.markHandedOff(offered.outbound.map(({ id }) => id));
+  await f.deliver(required(accepted.outbound[0]));
+  seal.mockRestore();
+  expect(runtime.waitingAnswers()).toHaveLength(1);
+  const before = f.arrived.length;
+  const rows = () => f.ledger.entries().length;
+  f.advance(3_600_000);
+  await f.adapter.pollApprovals();
+  const tried = rows();
+  // The next poll comes within the pause, so it leaves no further trace.
+  await f.adapter.pollApprovals();
+  expect(rows()).toBe(tried);
+  expect(f.arrived).toHaveLength(before);
+  f.block(false);
+  f.advance(3_600_000);
+  await f.adapter.pollApprovals();
+  expect(f.arrived.slice(before)).toEqual(["receipt"]);
+  f.advance(3_600_000);
+  await f.adapter.pollApprovals();
+  expect(f.arrived).toHaveLength(before + 1);
+  expect(runtime.waitingAnswers()).toEqual([]);
 });
 
 test("a stop by the principal holds a step back, and its expiry ends it", async () => {

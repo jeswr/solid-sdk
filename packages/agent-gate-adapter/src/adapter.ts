@@ -1003,6 +1003,16 @@ export class Adapter {
     if (expired.length > 0) await runtime.releaseAgreementMessages(expired.map(({ id }) => id));
     // The stop is asked for again before each message, because it can come during a send.
     const stopped = () => runtime.principalControl().stopped;
+    // Our own answer to an acceptance can wait too, for example while its recipient is blocked.
+    const answers = await runtime.releaseAnswers((id) => {
+      if (!ready(id)) return false;
+      this.attempted(id);
+      return true;
+    });
+    if (answers.outbound.length > 0 || answers.pendingApproval) {
+      await this.publishApprovals();
+      await this.dispatch(answers.outbound);
+    }
     if (!stopped()) {
       const retry = runtime
         .agreementMessages()
@@ -1033,6 +1043,7 @@ export class Adapter {
     const kept = new Set([
       ...this.keptMessages(),
       ...runtime.owedCommitments().map(({ id }) => id),
+      ...runtime.waitingAnswers(),
     ]);
     for (const id of this.tries.keys()) if (!kept.has(id)) this.tries.delete(id);
     if (this.following.size === 0) return;

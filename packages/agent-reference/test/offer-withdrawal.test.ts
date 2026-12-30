@@ -3750,6 +3750,43 @@ it.each([
   expect((await f.b.recover()).outbound).toEqual([]);
 });
 
+it("makes a waiting answer once its recipient is no longer blocked, and only once", async () => {
+  const f = await fixture(quote, undefined, false, true);
+  const accept = await f.approveAccept();
+  const seal = vi.spyOn(f.a["outbound"], "seal").mockImplementationOnce(() => {
+    throw new Error("signing store down");
+  });
+  expect((await f.a.receive(accept.wire)).outbound).toEqual([]);
+  seal.mockRestore();
+  f.offerorList.push({ party: offeree.party, tasks: [], block: true });
+  expect((await f.a.releaseAnswers()).outbound).toEqual([]);
+  expect(f.a.waitingAnswers()).toEqual([accept.id]);
+  f.offerorList.pop();
+  expect((await f.a.releaseAnswers(() => false)).outbound).toEqual([]);
+  const { outbound } = await f.a.releaseAnswers();
+  expect(outbound.map(({ kind }) => kind)).toEqual(["receipt"]);
+  expect(f.a.waitingAnswers()).toEqual([]);
+  expect((await f.a.releaseAnswers()).outbound).toEqual([]);
+  expect((await f.b.receive(required(outbound[0]).wire)).disposition).toBe("accepted");
+  f.a.close();
+  f.b.close();
+});
+
+it("refuses an acceptance whose question expired, without new input", async () => {
+  const f = await fixture(quote, undefined, true, true);
+  const accept = await f.approveAccept();
+  Object.assign(f.a["options"].gates!, {
+    trust: { levels: ["own-list"], onUnknown: "ask-principal" },
+  });
+  expect((await f.a.receive(accept.wire)).disposition).toBe("pending-approval");
+  expect((await f.a.releaseAnswers()).outbound).toEqual([]);
+  f.advance(8 * 3600000);
+  expect((await f.a.releaseAnswers()).outbound.map(({ kind }) => kind)).toEqual(["refuse"]);
+  expect((await f.a.releaseAnswers()).outbound).toEqual([]);
+  f.a.close();
+  f.b.close();
+});
+
 it("resends a lost first acceptance after expiry until its final answer", async () => {
   const f = await fixture(quote, undefined, false, true);
   const accept = await f.approveAccept();
