@@ -1,10 +1,17 @@
 // AUTHORED-BY Claude Opus 5.6
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { load } from "js-yaml";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { plan, share, touchedPackages } from "../scripts/check-plan.mjs";
+import {
+  manifestsLockedAnew,
+  plan,
+  plannedFiles,
+  share,
+  touchedPackages,
+} from "../scripts/check-plan.mjs";
 import { suiteTests } from "../scripts/suite-tests.mjs";
 
 const repository = new URL("..", import.meta.url).pathname;
@@ -155,6 +162,142 @@ describe("the plan of a pull request", () => {
       expect(packages, file).toHaveLength(6);
       expect(left.join(), file).toContain("packages and apps that use the change through others");
     }
+  });
+
+  describe("a lock file", () => {
+    const entry = (name, version) =>
+      `      ${name}:\n        specifier: '*'\n        version: ${version}\n`;
+    const lock = (projects, { shared = "n3@2.1.1: {}", setting = "true" } = {}) =>
+      `lockfileVersion: '9.0'\n\nsettings:\n  peers: ${setting}\n\nimporters:\n\n${Object.entries(
+        projects,
+      )
+        .map(([folder, entries]) =>
+          entries.length > 0
+            ? `  ${folder}:\n    dependencies:\n${entries.join("")}`
+            : `  ${folder}: {}\n`,
+        )
+        .join("\n")}\npackages:\n\n  ${shared}\n`;
+    const n3 = entry("n3", "2.1.1");
+    const old = entry("debug", "4.3.0");
+    const link = entry("'@jeswr/a'", "link:../../packages/a");
+    const before = {
+      ".": [n3],
+      "apps/suite": [n3, entry("debug", "4.4.3")],
+      "packages/a": [],
+      "packages/b": [old],
+      "tools/check": [],
+      "tools/used": [],
+      "tools/uses": [entry("'@jeswr/used'", "link:../used")],
+    };
+    const from = lock(before);
+    const nameOf = (folder) => `@jeswr/${folder.split("/")[1]}`;
+    const given = (projects) => manifestsLockedAnew(from, lock({ ...before, ...projects }), nameOf);
+
+    it("stands for the tools that it gives something", () => {
+      expect(given({ "tools/check": [n3, link] })).toEqual(["tools/check/package.json"]);
+      expect(given({ "tools/zoo": [n3, old, link] })).toEqual(["tools/zoo/package.json"]);
+      expect(given({ "tools/uses": [n3, ...before["tools/uses"]] })).toEqual([
+        "tools/uses/package.json",
+      ]);
+    });
+
+    it("reaches everything when others use the project that it gives something", () => {
+      expect(given({ "packages/a": [n3] })).toBeUndefined();
+      expect(given({ "apps/new": [n3] })).toBeUndefined();
+      expect(given({ "tools/used": [n3] })).toBeUndefined();
+      expect(given({ ".": [n3, link] })).toBeUndefined();
+      expect(given({ "tools/check": [n3], "packages/b": [n3, old] })).toBeUndefined();
+    });
+
+    it("reaches everything when a dependency changes or goes, or is new to the workspace", () => {
+      expect(given({ "tools/uses": [] })).toBeUndefined();
+      expect(given({ "tools/uses": [entry("'@jeswr/used'", "link:../check")] })).toBeUndefined();
+      expect(given({ "tools/check": [entry("n3", "2.0.3")] })).toBeUndefined();
+      expect(given({ "tools/check": [entry("x", "link:../../fixtures/x")] })).toBeUndefined();
+      expect(given({})).toBeUndefined();
+      const { "tools/check": _, ...fewer } = before;
+      expect(manifestsLockedAnew(from, lock(fewer), nameOf)).toBeUndefined();
+    });
+
+    it("reaches everything when it could change what packages find without declaring it", () => {
+      // The first project that has a version decides, so an entry must not come before it.
+      const { "packages/b": b, ...others } = before;
+      const late = { ...others, "tools/z": b };
+      const early = { ...others, "tools/check": [old], "tools/z": b };
+      expect(manifestsLockedAnew(lock(late), lock(early), nameOf)).toBeUndefined();
+      // A new project is found by its name, also in place of an installed package.
+      const added = lock({ ...before, "tools/zoo": [n3] });
+      expect(manifestsLockedAnew(from, added, () => "n3")).toBeUndefined();
+      expect(manifestsLockedAnew(from, added, () => undefined)).toBeUndefined();
+    });
+
+    it("reaches everything when something shared differs, or it can't be read", () => {
+      const added = { ...before, "tools/check": [n3] };
+      const anew = (text) => manifestsLockedAnew(from, text, nameOf);
+      expect(anew(lock(added))).toHaveLength(1);
+      expect(anew(lock(added, { shared: "n3@2.1.2: {}" }))).toBeUndefined();
+      expect(anew(lock(added, { setting: "false" }))).toBeUndefined();
+      expect(anew("not a lock file")).toBeUndefined();
+      expect(anew(lock({ ...before, "'.'": [n3] }))).toBeUndefined();
+      for (const [text, other] of [
+        ["version: 2.1.1", "- 2.1.1"],
+        ["        version: 2.1.1\n", ""],
+        ["    dependencies:", "    dependenciesMeta:"],
+        ["    dependencies:\n", "    dependencies:\n    dependencies:\n"],
+        ["version: 2.1.1", "version: '2.1.1'"],
+        ["\npackages:\n", "\npackages:\n\nimporters:\n"],
+      ]) {
+        expect(lock(added)).toContain(text);
+        expect(anew(lock(added).replace(text, other)), other).toBeUndefined();
+      }
+      const files = ["pnpm-lock.yaml"];
+      expect(plannedFiles(files, () => [undefined, from])).toEqual(files);
+      expect(plannedFiles(files, () => [from, undefined])).toEqual(files);
+    });
+
+    it("plans what the last commit gives the real one, from the command line", () => {
+      const run = (command, args, more) =>
+        execFileSync(command, args, { cwd: repository, encoding: "utf8", ...more }).trim();
+      const folder = mkdtempSync(join(tmpdir(), "check-plan-"));
+      try {
+        const env = {
+          ...process.env,
+          GIT_INDEX_FILE: join(folder, "index"),
+          GIT_OBJECT_DIRECTORY: join(folder, "objects"),
+          GIT_ALTERNATE_OBJECT_DIRECTORIES: resolve(
+            repository,
+            run("git", ["rev-parse", "--git-common-dir"]),
+            "objects",
+          ),
+          GITHUB_OUTPUT: join(folder, "output"),
+          GITHUB_STEP_SUMMARY: join(folder, "summary"),
+        };
+        mkdirSync(env.GIT_OBJECT_DIRECTORY);
+        const git = (args, input) =>
+          run("git", ["-c", "core.splitIndex=false", ...args], { env, input });
+        // The base is HEAD without one link of a tool that nothing else uses.
+        const now = run("git", ["show", "HEAD:pnpm-lock.yaml"], { maxBuffer: 2 ** 27 });
+        const tool = /\n {2}tools\/guide-examples:\n(?:.+\n)+/.exec(now)[0];
+        const link = / {6}'@jeswr\/pod-access':\n.+\n.+link:.+\n/;
+        expect(tool).toMatch(link);
+        git(["read-tree", "HEAD"]);
+        const before = `${now.replace(tool, tool.replace(link, ""))}\n`;
+        const blob = git(["hash-object", "-w", "--stdin"], before);
+        git(["update-index", "--cacheinfo", `100644,${blob},pnpm-lock.yaml`]);
+        // CI's checkout leaves some files out, and Git would fetch them to look at them.
+        const tree = git(["write-tree", "--missing-ok"]);
+        const who = ["-c", "user.name=test", "-c", "user.email=test@example.org"];
+        const base = git([...who, "commit-tree", tree, "-m", "base"]);
+        run("node", ["scripts/check-plan.mjs"], { env: { ...env, TURBO_SCM_BASE: base } });
+        const lines = readFileSync(env.GITHUB_OUTPUT, "utf8").trim().split("\n");
+        const output = Object.fromEntries(lines.map((line) => line.split(/=(.*)/s).slice(0, 2)));
+        expect(output.packages).toContain("guide-examples");
+        expect(JSON.parse(output.packages)).toHaveLength(1);
+        expect(JSON.parse(output.unit)).toEqual([]);
+      } finally {
+        rmSync(folder, { recursive: true });
+      }
+    }, 60_000);
   });
 
   it("looks at the coverage of a new file that no test reaches", () => {

@@ -66,6 +66,8 @@ not import further packages outside the phased package plan or explicit maintain
    because dist is not committed and workspace `.d.ts` resolution needs built output. CI has two
    workflows. `checks.yml` runs on a pull request: only what the change can break, nearest first, on
    a fixed number of machines (`scripts/check-plan.mjs`; its summary says what it left out).
+   A lock file that only gives projects in `tools/` that nothing else uses some dependencies that the
+   workspace already has counts as a change to those tools. Any other change to it reaches everything.
    `gate.yml` runs everything each night and by hand. A push to `main` runs only deployments and the
    golden-data check, so a red nightly run is fixed before other work. In `gate.yml` each heavy test
    suite has its own runner and `rest` takes every other package; a package moved into a heavy shard must be
