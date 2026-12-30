@@ -647,7 +647,8 @@ it("renders the other party's terms in words or on separate lines", async () => 
   ]) {
     const f = await fixture(quote, undefined, false, true, true, { renderTerms });
     const prompt = f.b.approvalPrompt(required(f.b.pendingApprovals()[0]).actionDigest);
-    expect(prompt).toContain("Their words (untrusted)");
+    expect(prompt?.split("Their words (untrusted)")).toHaveLength(2);
+    expect(prompt).not.toContain("Terms are");
     expect(prompt).toContain(renderTerms ? "Pay 450 pounds" : "price = 450\ncurrency = GBP");
     f.a.close();
     f.b.close();
@@ -7052,6 +7053,8 @@ it.each([
   "handed off, then not sent",
   "not sent by a host without tracking",
   "refused before any attempt, at a host without tracking",
+  "refused after its hand-off",
+  "put off until its binding was ready, at a host without tracking",
 ] as const)("repeats a delivery that already went after the agreement is carried out, and not one that was %s", async (fate) => {
   const trackHandOff = !fate.endsWith("without tracking");
   const f = await fixture(quote, undefined, false, false, true, {
@@ -7085,15 +7088,18 @@ it.each([
   const waiting = required((await f.b.receive(open)).outbound[0]);
   expect([delivery.kind, waiting.kind]).toEqual(["deliver", "deliver"]);
   if (trackHandOff) await f.b.markHandedOff([delivery.id]);
-  if (fate.startsWith("handed off")) await f.b.markHandedOff([waiting.id]);
+  if (fate.startsWith("handed off") || fate === "refused after its hand-off")
+    await f.b.markHandedOff([waiting.id]);
   if (fate !== "never handed off") {
     const send = vi.fn(async () => ({ outcome: "rejected" as const, detail: "No" }));
     const refused = fate.startsWith("refused");
+    const putOff = fate.startsWith("put off");
     await f.b.transmit(transmitRequest(waiting), {
       send,
       ...(refused && { sendRefusal: "The binding does not take it." }),
+      ...(putOff && { notReady: "The binding looks up the address." }),
     });
-    expect(send).toHaveBeenCalledTimes(refused ? 0 : 1);
+    expect(send).toHaveBeenCalledTimes(refused || putOff ? 0 : 1);
   }
   const done = await f.b.receive(await from("urn:test:done", "receipt", finished(delivery)));
   expect(done.disposition).toBe("accepted");

@@ -1212,6 +1212,26 @@ it("shows the terms and the chosen slot in the question about a meeting", async 
   expect(asked).toEqual([question]);
 });
 
+it("shows the terms and the choice again while a second approval is missing", async () => {
+  const asked: string[] = [];
+  const { runtime, approve, slot } = await meetingQuestion(
+    {
+      agent: "bob",
+      emit: (event) => {
+        if (event.kind === "ask-principal") asked.push(event.chat?.text ?? "");
+      },
+    },
+    2,
+  );
+  expect((await approve()).disposition).toBe("pending-approval");
+  expect(asked).toHaveLength(2);
+  for (const text of asked) {
+    expect(text).toContain("title = meeting");
+    expect(text.split("The choice:")[1]).toContain(slot);
+  }
+  runtime.close();
+});
+
 it("refuses a calendar effect for a different offered slot than the one accepted", async () => {
   const cast = new Cast(() => new Date(at));
   const alice = { name: "alice", party: "https://alice.example/#me", actor: "urn:alice:agent" };

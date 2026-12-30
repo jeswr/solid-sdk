@@ -14070,8 +14070,7 @@ export class AgentRuntime {
     }
     if (intent) {
       if (this.statusAnswers) await this.statusAnswers.readAction(intent, conv.id);
-      if (reply.type === "accept")
-        this.answeredOffer = this.offerQuestion(conv, intent, reply.selection);
+      this.answeredOffer = this.offerQuestion(conv, intent, reply);
       let decision: ReturnType<AgentRuntime["authorise"]>;
       try {
         decision = this.authorise(
@@ -14879,15 +14878,15 @@ export class AgentRuntime {
 
   /**
    * An attempt to send it decides. Without one, and without hand-off tracking, the host sends
-   * what it is given, so a saved message has left unless its only request to send was refused.
+   * what it is given, so a saved message has left unless its request to send was put off or
+   * refused. A hand-off says only that a binding took the message.
    */
   private hasLeft(id: Iri): boolean {
     const entry = this.state.outbox[id];
     const attempt = this.state.transmissions[id];
     if (!entry) return false;
     if (attempt) return attempt.status === "sent";
-    const kept = this.options.trackHandOff || this.state.domain[`_refusedSend:${id}`];
-    return !!entry.handedOff || !kept;
+    return !entry.refusedSend && (!!entry.handedOff || !this.options.trackHandOff);
   }
 
   private requireDeliveryAgreement(conversation: Iri, body: { basis?: unknown }, sent?: Iri): void {
@@ -18944,20 +18943,25 @@ export class AgentRuntime {
     });
   }
 
+  /** Without an attempt, only this mark shows that a saved message did not leave. */
+  private markRefusedSend(req: TransmitRequest): void {
+    const entry = this.state.outbox[req.messageId];
+    if (
+      entry &&
+      !entry.refusedSend &&
+      !this.state.transmissions[req.messageId] &&
+      wireDigest(entry.wire) === req.wireDigest
+    )
+      this.state.outbox[req.messageId] = { ...entry, refusedSend: true };
+  }
+
   private refuseTransmission(
     req: TransmitRequest,
     reason: TransmissionRefusal,
     detail: string,
   ): TransmitResult {
     const due = `_agreementDue:${req.messageId}`;
-    const entry = this.state.outbox[req.messageId];
-    // Without an attempt, only this shows that the saved message did not leave.
-    if (
-      entry &&
-      !this.state.transmissions[req.messageId] &&
-      wireDigest(entry.wire) === req.wireDigest
-    )
-      this.setDomain(`_refusedSend:${req.messageId}`, true, entry.conversation);
+    this.markRefusedSend(req);
     if (reason === "pending-agreement") {
       this.setDomain(due, true, this.state.outbox[req.messageId]?.conversation);
       return { status: "waiting", reason, detail };
@@ -19024,8 +19028,10 @@ export class AgentRuntime {
           "The principal stopped the agent.",
         ),
       };
-    if (io.notReady !== undefined)
+    if (io.notReady !== undefined) {
+      this.markRefusedSend(req);
       return { result: { status: "waiting", reason: "not-ready", detail: io.notReady } };
+    }
     const rec = this.state.transmissions[req.messageId];
     if (rec && this.transmissionPayloadDiffers(rec, req)) {
       return {
@@ -19912,12 +19918,17 @@ export class AgentRuntime {
 
   // ---------------------------------------------------------------- approvals
 
-  /** The terms and the choice that an acceptance settles, for the question about its action. */
+  /**
+   * The terms and the choice that an acceptance settles, for the question about its action.
+   * Under 0.1 of the commitments, a question about an action that names its acceptance has them.
+   */
   private offerQuestion(
     conv: ConversationState,
     intent: ActionIntent,
-    selection: JsonObject | null | undefined,
+    { type, selection }: { readonly type: string; readonly selection?: object | null },
   ): string | undefined {
+    if (type !== "accept") return undefined;
+    if (intent.parameters.acceptance && !this.commitments02(conv.id)) return undefined;
     const offer = conv.openProposal;
     const terms = offer && this.getDomain(`_offer:${offer.id}`);
     if (!offer || !terms || typeof terms !== "object" || Array.isArray(terms)) return undefined;
@@ -20678,6 +20689,9 @@ export class AgentRuntime {
         this.submittedOrganisationApproval = submitted;
         let decision: AuthorisationDecision;
         try {
+          const conv = this.state.conversations[waiting.conversation];
+          if (conv && continuation.type === "reply")
+            this.answeredOffer = this.offerQuestion(conv, waiting.intent, continuation.reply);
           const plan = this.getDomain(`_start:${waiting.conversation}`) as unknown as
             | StartPlan
             | undefined;
@@ -20705,6 +20719,7 @@ export class AgentRuntime {
             true,
           );
         } finally {
+          this.answeredOffer = undefined;
           this.submittedOrganisationApproval = undefined;
         }
         if (decision.outcome !== "permit") {

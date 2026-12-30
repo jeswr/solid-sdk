@@ -1673,6 +1673,7 @@ export class OutboundGate {
       // The RDF payment document mirrors the service and compensation fields.
       const { payment: _payment, ...details } = terms ?? {};
       const shown = terms?.compensation ? details : terms;
+      const asked = this.deps.answeredOffer?.();
       const offer = `May I accept the offer from ${who}? ${shown && Object.keys(shown).length ? `Terms are ${words(shown)}.` : "No terms accompany the offer."}`;
       const limit = (rule as (OdrlRule & { limit?: PaymentLimit }) | undefined)?.limit;
       const paymentLimit =
@@ -1684,6 +1685,7 @@ export class OutboundGate {
       const send = delivery
         ? ` I would then deliver ${items.length ? listWords(items) : idWords(delivery.target, this.name)} to ${this.name(delivery.recipient)} for ${delivery.purpose ? this.name(delivery.purpose) : "the agreed purpose"}. Structured values are ${JSON.stringify(delivery.parameters.output)}.${this.referenceApproval(delivery)}`
         : "";
+      if (asked) return `${asked}\n${`${send}${paymentLimit} ${reason}`.trim()}`;
       return `${offer}${choice}${send}${paymentLimit} ${reason}`;
     }
     if (scope.action === "distribute") {
