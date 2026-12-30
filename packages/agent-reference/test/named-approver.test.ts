@@ -49,7 +49,7 @@ import {
 import { LocalDocumentResolver } from "../src/mechanisms/organizations.js";
 import { signStatement } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
-import { ActionIntentNode } from "../src/model/message-nodes.js";
+import { ActionIntentNode, MessageNode } from "../src/model/message-nodes.js";
 import { policyDataset, policyFromStore } from "../src/model/store/policy.js";
 import { recordEntryDataset } from "../src/model/store/record.js";
 import { CONFIG_ED25519, CONFIG_WEBID } from "../src/profile/configurations.js";
@@ -1846,6 +1846,58 @@ it.each([
     [fresh]: true,
   });
   f.runtime.close();
+});
+
+it("asks a fresh quorum after the prepared delivery differs from all saved answers", async () => {
+  const other = "urn:other";
+  const f = await fixture({
+    reply: true,
+    peopleRule: { ...namedRule, count: 2, people: [person, other] },
+  });
+  const answer = (id: string) => f.submit({ id: `urn:approval:${id}` });
+  const otherAnswer = (id: string) =>
+    f.submit({ id: `urn:approval:${id}`, signer: other }, f.other.actorKey);
+  const evidence: EvidenceItem = {
+    role: "representation",
+    format: "jws-compact",
+    value: f.publisher.representationJws,
+  };
+  try {
+    expect((await answer("first")).disposition).toBe("pending-approval");
+    expect((await answer("surplus")).disposition).toBe("pending-approval");
+    const toNode = MessageNode.toNode;
+    {
+      using _prepared = vi
+        .spyOn(MessageNode, "toNode")
+        .mockImplementation((message, ...args) =>
+          toNode(
+            message.kind === "deliver"
+              ? { ...message, evidence: [...(message.evidence ?? []), evidence] }
+              : message,
+            ...args,
+          ),
+        );
+      expect(await otherAnswer("other")).toMatchObject({
+        disposition: "rejected",
+        reason: "approval-mismatch",
+        outbound: [],
+      });
+    }
+    expect(await sendNote(f, [evidence])).toMatchObject({
+      disposition: "pending-approval",
+      outbound: [],
+    });
+    expect(await answer("fresh")).toMatchObject({ disposition: "pending-approval", outbound: [] });
+    const released = await otherAnswer("fresh-other");
+    expect(released).toMatchObject({ disposition: "accepted", outbound: [{ kind: "deliver" }] });
+    expect(released.outbound[0]?.message.evidence).toContainEqual(evidence);
+    expect(f.store.load().usedApprovals).toEqual({
+      "urn:approval:fresh": true,
+      "urn:approval:fresh-other": true,
+    });
+  } finally {
+    f.runtime.close();
+  }
 });
 
 it("releases changed evidence after an expired named answer and a move to autonomy", async () => {

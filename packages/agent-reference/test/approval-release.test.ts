@@ -701,9 +701,10 @@ it.each([
       expect(releases(events)).toEqual(releases(recorded.events));
     } else {
       expect(releases(events).map(({ kind }) => kind)).toEqual(["accept"]);
+      // The changed delivery waits for an answer of its own.
       expect(events.findLast(({ kind }) => kind === "decision")).toMatchObject({
-        outcome: "stop",
-        reason: "approval-mismatch",
+        outcome: "ask-principal",
+        reason: "approval-required",
       });
     }
   } finally {

@@ -159,6 +159,7 @@ import {
 } from "../domains/scheduling.js";
 import {
   checkApprovalRelease,
+  deliveryEvidenceMatches,
   deliveryValuesMatch,
   type ReleaseEvidence,
 } from "../gates/approval-release.js";
@@ -1277,6 +1278,8 @@ export class AgentRuntime {
   private savedState?: RuntimeState;
   private readonly retainedProofDigests = new WeakMap<object, string>();
   private submittedOrganisationApproval?: OrganisationApproval;
+  /** The action being decided, while a changed delivery still needs the principal's own answer. */
+  private ownAnswerDue?: string;
   private namedApprovalQuestion?: {
     digest: string;
     request: NonNullable<PendingAction["namedApproval"]>;
@@ -2488,6 +2491,7 @@ export class AgentRuntime {
         };
       },
       personApproved: (intent, at) => this.usableOwnerApproval(intent, at) !== undefined,
+      ownAnswerDue: (intent) => this.ownAnswerDue === actionDigest(intent),
       demandedApproval: (intent, at) => {
         if (!intent.recipient) return undefined;
         const needs = this.getDomain(`_challenge:${intent.conversation}`);
@@ -15044,7 +15048,12 @@ export class AgentRuntime {
       );
   }
 
-  private pairedDelivery(agreement: Agreement, acceptance: ActionIntent, plan: OutboundPlan) {
+  private pairedDelivery(
+    agreement: Agreement,
+    acceptance: ActionIntent,
+    plan: OutboundPlan,
+    suppliedEvidence: readonly EvidenceItem[] = plan.evidence ?? [],
+  ) {
     const delivery = approvalPart(acceptance, "deliver");
     if (
       !plan.intent ||
@@ -15061,7 +15070,12 @@ export class AgentRuntime {
     const profile = this.handlers.get(operationKey(agreement.operation))?.contentProfile;
     if (profile?.separateAcceptanceApproval) return;
     const answer = this.usableOwnerApproval(acceptance, this.now(), false);
-    if (answer && this.releasedAcceptance(agreement, acceptance, answer.id)) return acceptance;
+    if (
+      answer &&
+      deliveryEvidenceMatches(answer.releaseBinding, suppliedEvidence) &&
+      this.releasedAcceptance(agreement, acceptance, answer.id)
+    )
+      return acceptance;
   }
 
   private releasedAcceptance(
@@ -15124,7 +15138,7 @@ export class AgentRuntime {
     const accepted = agreement && this.state.outbox[agreement.acceptance]?.intent;
     const paired =
       m.kind === "deliver" && !reply && agreement && accepted
-        ? this.pairedDelivery(agreement, accepted, m)
+        ? this.pairedDelivery(agreement, accepted, m, suppliedEvidence)
         : undefined;
     if (
       m.kind === "deliver" &&
@@ -15316,6 +15330,7 @@ export class AgentRuntime {
     this.namedApprovalQuestion = undefined;
     this.countedApprovals.delete(actionDigest(intent));
     this.reauthorising = quiet;
+    this.ownAnswerDue = approvalIntent && !answer ? actionDigest(intent) : undefined;
     try {
       const overBudget =
         (phase === "retry" || !quiet) &&
@@ -15345,6 +15360,7 @@ export class AgentRuntime {
       throw error;
     } finally {
       this.reauthorising = false;
+      this.ownAnswerDue = undefined;
     }
     this.decisions.push(effective);
     return {
@@ -19293,7 +19309,7 @@ export class AgentRuntime {
       ...(mimeDigest === undefined ? {} : { mimeDigest }),
       attempts: prior?.attempts ?? 0,
       createdAt: prior?.createdAt ?? at,
-      ...(prior?.unsent ? { unsent: prior.unsent } : {}),
+      ...(prior?.unsent ? { unsent: prior.unsent, unsentAttempt: prior.unsentAttempt } : {}),
       ...(prior?.providerRef ? { providerRef: prior.providerRef } : {}),
       ...(prior?.conversation ? { conversation: prior.conversation } : {}),
       ...(prior?.expiresAt ? { expiresAt: prior.expiresAt } : {}),
@@ -19965,7 +19981,9 @@ export class AgentRuntime {
     const open = due && this.interruptedSends.has(req.messageId) ? "attempting" : "uncertain";
     this.noteTransmission(req, attempt.resend ? open : "not-sent", {
       detail,
-      unsent: (prior.unsent ?? 0) + 1,
+      // A time-out and its late answer can both end the same attempt.
+      unsent: (prior.unsent ?? 0) + (prior.unsentAttempt === attempt.number ? 0 : 1),
+      unsentAttempt: attempt.number,
     });
     // This attempt sent nothing. The reason for the refusal decides whether the message stays due.
     if (due && this.state.outbox[req.messageId])
@@ -23899,15 +23917,13 @@ export class AgentRuntime {
         const ids = counted();
         let same = true;
         let reported = false;
-        for (const answer of approvals) {
+        const matches = (answer: (typeof approvals)[number], relied: boolean) => {
           const { id, releaseBinding } = answer;
-          // No rule counts a named answer without a count, so its evidence decides nothing.
-          const relied = answer === ownerApproval || ids?.has(id);
-          if ((ids && !relied) || checked.has(answer)) continue;
-          const matches =
+          const same =
             !!releaseBinding &&
             checkApprovalRelease({
               ...release,
+              // No rule counts a named answer without a count, so its evidence decides nothing.
               ...(!relied && { evidence: false as const }),
               // The gate stops the document once, also when several answers differ.
               ...(reported && { sink: undefined }),
@@ -23926,18 +23942,29 @@ export class AgentRuntime {
                   ),
                 }),
             });
-          if (releaseBinding && !matches) reported = true;
-          if (!matches || (message.kind === "accept" && !terms)) {
-            // An answer for another document counts no more, so that the next request asks again.
-            if (relied && !opts.again)
+          if (releaseBinding && !same) reported = true;
+          return same && (message.kind !== "accept" || !!terms);
+        };
+        for (const answer of approvals) {
+          const relied = answer === ownerApproval || !!ids?.has(answer.id);
+          if ((ids && !relied) || checked.has(answer)) continue;
+          if (!matches(answer, relied)) same = false;
+          else if (relied) checked.add(answer);
+        }
+        if (!same && !opts.again) {
+          // An answer for another document counts no more, so that the next request asks again. One
+          // that also covers an acceptance stays: a changed delivery has its own question.
+          reported = true;
+          for (const answer of approvals)
+            if (
+              !checked.has(answer) &&
+              (answer.releaseBinding?.kind !== "accept" || message.kind === "accept") &&
+              !matches(answer, true)
+            )
               this.state.refusedApprovals = {
                 ...this.state.refusedApprovals,
-                [id]: answer.validUntil,
+                [answer.id]: answer.validUntil,
               };
-            same = false;
-            continue;
-          }
-          if (relied) checked.add(answer);
         }
         return same;
       };

@@ -78,6 +78,8 @@ export interface TransmissionRecord {
   readonly attempts: number;
   /** How many of these attempts ended before the provider call. The limit leaves them out. */
   readonly unsent?: number;
+  /** The latest attempt among them. */
+  readonly unsentAttempt?: number;
   readonly providerRef?: string;
   readonly detail?: string;
   readonly createdAt: string;

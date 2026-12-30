@@ -29,12 +29,13 @@ import type {
   Message,
 } from "../src/core/types.js";
 import { verifyCoreRecord } from "../src/engine/core-record.js";
+import { ORGANISATION_APPROVAL_TYP, type OrganisationApproval } from "../src/gates/approvals.js";
 import type { GateContext } from "../src/gates/common.js";
 import { agreementState } from "../src/mechanisms/agreement-state.js";
 import { generateSigningKey } from "../src/mechanisms/jws.js";
 import { actionDigest } from "../src/mechanisms/mandate.js";
 import { buildRecordPolicy, recordPeriods } from "../src/mechanisms/record-policy.js";
-import { signPrincipalInstruction } from "../src/mechanisms/statements.js";
+import { signPrincipalInstruction, signStatement } from "../src/mechanisms/statements.js";
 import { type PinnedKey, TrustStore } from "../src/mechanisms/trust.js";
 import { MessageNode } from "../src/model/message-nodes.js";
 import { stateDataset, stateFromRdf } from "../src/model/store/state.js";
@@ -42,7 +43,7 @@ import { alternativeWireId, CONFIG_ED25519, CONFIG_QUERY } from "../src/profile/
 import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
 import { AgentRuntime, type OutboundMessage } from "../src/runtime/agent.js";
 import { AGREEMENT_RETRY_DELAY, AgreementRetries } from "../src/runtime/agreement-retries.js";
-import type { HandlerContext, OperationHandler } from "../src/runtime/operations.js";
+import type { HandlerContext, OperationHandler, OutboundPlan } from "../src/runtime/operations.js";
 import { respondWithReplies, wireDigest } from "../src/runtime/transmission.js";
 import { Cast, craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
 import { reissue } from "../src/setup.js";
@@ -57,6 +58,7 @@ import {
 import { BASELINE, baselineRegistry } from "../src/suites/baseline.js";
 import { profileVersion } from "../src/suites/registry.js";
 import { type OwnListEntry, TrustResolver } from "../src/trust/resolver.js";
+import { describeApprovalEvidence, snapshotApprovalRelease } from "../src/wire/approval-release.js";
 import { writeAttachmentDocument } from "../src/wire/attachments.js";
 import { sign as signDocument } from "../src/wire/authenticity.js";
 import { carriageBytes } from "../src/wire/carriage.js";
@@ -109,6 +111,8 @@ async function fixture(
       | "missing-items"
       | "missing-output"
       | "autonomous";
+    deliveryEvidence?: readonly EvidenceItem[];
+    namedDelivery?: boolean;
     thirdOfferor?: boolean;
     legacyInvocation?: boolean;
     maxRetainedConversations?: number;
@@ -157,6 +161,9 @@ async function fixture(
     ...permission,
     id: "urn:rule:quote-delivery",
     action: "distribute" as const,
+    ...(options.namedDelivery && {
+      approvals: { count: 1, people: [offeror.party], distinctFromRequester: false },
+    }),
   };
   // The offeror offers on its own; the offeree's principal approves any acceptance.
   await cast.add(
@@ -357,6 +364,7 @@ async function fixture(
         intent: intent(ctx),
         ...(terms.purpose === "urn:purpose:research" && { selection: { option: "standard" } }),
         ...(delivery && delivery !== "single" && { delivery: deliveryIntent(ctx) }),
+        ...(options.deliveryEvidence && { deliveryEvidence: options.deliveryEvidence }),
       })),
     ...(delivery &&
       delivery !== "deferred" && {
@@ -3593,6 +3601,89 @@ it.each([
   expect((await reopened.submitApproval(approval)).outbound).toEqual([]);
   reopened.close();
   f.a.close();
+});
+
+it.each([
+  ["owner approval", false],
+  ["a saved named approval", true],
+] as const)("asks the owner about changed paired delivery evidence with %s", async (_, named) => {
+  const f = await fixture(undefined, undefined, false, false, true, {
+    delivery: "deferred",
+    deliveryEvidence: [],
+    namedDelivery: named,
+  });
+  try {
+    const accepted = await f.approveAccept();
+    if (accepted.message.kind !== "accept") throw new Error("Expected acceptance");
+    const agreement = accepted.message.body.agreement;
+    const plan = {
+      kind: "deliver" as const,
+      intent: f.deliveryIntent,
+      body: {
+        ref: agreement,
+        basis: { kind: "agreement", agreement },
+        operation,
+        output: { answer: "known" },
+      },
+      evidence: [
+        {
+          role: "representation",
+          format: "jws-compact",
+          value: f.cast.get(offeree.name).representationJws,
+        },
+      ],
+    } satisfies OutboundPlan;
+    const digest = actionDigest(plan.intent);
+    if (named) {
+      const key = f.cast.get(offeror.name).actorKey;
+      const answer = {
+        type: "OrganisationApproval",
+        id: "urn:test:delivery-approval",
+        signer: offeror.party,
+        actor: offeree.actor,
+        actionDigest: digest,
+        conversation: f.conversation,
+        issuedAt: f.now().toISOString(),
+        validUntil: accepted.message.expiresAt,
+      } satisfies Omit<OrganisationApproval, "kid">;
+      f.b["state"].organisationApprovals[digest] = [
+        {
+          ...answer,
+          kid: key.kid,
+          jws: await signStatement(key, ORGANISATION_APPROVAL_TYP, answer),
+          releaseBinding: {
+            ...snapshotApprovalRelease(plan.intent, { type: "message", plan }),
+            evidence: describeApprovalEvidence(plan.evidence),
+          },
+        },
+      ];
+      await f.b.checkpoint();
+    }
+
+    const held = await f.b.sendMessage(f.conversation, plan);
+    expect(held.reason).not.toBe("approval-mismatch");
+    expect(held).toMatchObject({
+      disposition: "pending-approval",
+      pendingApproval: { actionDigest: digest, intent: plan.intent },
+      outbound: [],
+    });
+    const released = await f.b.submitApproval(await f.approval());
+    expect(released).toMatchObject({
+      disposition: "accepted",
+      outbound: [
+        {
+          kind: "deliver",
+          message: { body: plan.body, evidence: expect.arrayContaining(plan.evidence) },
+        },
+      ],
+    });
+    const repeated = await f.b.receive(f.offer.wire);
+    expect(repeated.disposition).toBe("duplicate");
+    expect(repeated.outbound.find(({ kind }) => kind === "accept")?.wire).toEqual(accepted.wire);
+  } finally {
+    f.a.close();
+    f.b.close();
+  }
 });
 
 it("keeps the planned delivery of a replacement until its receipt arrives after restart", async () => {

@@ -155,9 +155,10 @@ it("a resend refused at the fence leaves the earlier attempt unresolved", async 
 });
 
 it.each([
-  false,
-  true,
-])("settles a timed-out preparation as definitely unsent (resend: %s)", async (resend) => {
+  ["first send, refused late", false, false],
+  ["resend, refused late", true, false],
+  ["resend, refused before the time-out", true, true],
+] as const)("settles a timed-out preparation as definitely unsent (%s)", async (_, resend, early) => {
   const f = await controlsFixture();
   const rt = await f.make({ effectTimeoutMs: 20 });
   const wait = deferred();
@@ -175,23 +176,33 @@ it.each([
           throw new Error("lost");
         },
       });
+    const expire = () => f.advance(Date.parse(out.message.expiresAt) - f.now().getTime());
     const result = await rt.transmit(req, {
       idempotentResend: true,
       send: async (_, lastCheck) => {
-        await wait.promise;
-        lastCheck();
+        if (early) expire();
+        else await wait.promise;
+        try {
+          lastCheck();
+        } finally {
+          // The time-out then sees the refusal before the send promise settles.
+          if (early) await wait.promise;
+        }
         return { outcome: "accepted", providerRef: "test" };
       },
     });
-    expect(result.status).toBe("uncertain");
-    f.advance(Date.parse(out.message.expiresAt) - f.now().getTime());
+    expect(result.status).toBe(early ? "refused" : "uncertain");
+    if (!early) expire();
     wait.resolve();
-    await vi.waitFor(() =>
-      expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
-        expect.objectContaining({ type: "transmission-refused", reason: "expired" }),
-      ),
+    // Let the send promise queue its late settlement before the checkpoint.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await rt.checkpoint();
+    expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+      expect.objectContaining({ type: "transmission-refused", reason: "expired" }),
     );
-    expect(rt.transmissions()).toMatchObject([{ status: resend ? "uncertain" : "not-sent" }]);
+    expect(rt.transmissions()).toMatchObject([
+      { status: resend ? "uncertain" : "not-sent", attempts: resend ? 2 : 1, unsent: 1 },
+    ]);
   } finally {
     wait.resolve();
     rt.close();

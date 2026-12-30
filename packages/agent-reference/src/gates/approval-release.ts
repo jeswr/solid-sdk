@@ -42,6 +42,17 @@ function evidenceMatches(saved: unknown, actual: ApprovalEvidence): boolean {
   );
 }
 
+/** Whether a delivery carries what was shown with its acceptance. An older answer has no list. */
+export function deliveryEvidenceMatches(
+  binding: ApprovalReleaseBinding | undefined,
+  supplied: NonNullable<MessageNode["live"]["evidence"]>,
+): boolean {
+  return (
+    binding?.deliveryEvidence === undefined ||
+    evidenceMatches(binding.deliveryEvidence, describeApprovalEvidence(supplied))
+  );
+}
+
 export function deliveryValuesMatch(
   intent: ActionIntent,
   output: unknown,
