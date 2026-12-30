@@ -50,7 +50,7 @@ test("every clause the threat models cite is defined in the family", () => {
 test("identifiers run in order without a gap", () => {
   for (const [prefix, table, count] of [
     ["ADV", adversaries, 7],
-    ["ASM", assumptions, 15],
+    ["ASM", assumptions, 16],
     ["G", guarantees, 7],
     ["TH", threats, 46],
   ])

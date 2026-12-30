@@ -114,7 +114,7 @@ marked † uses the baseline's profiles except for the one named beside it.
 | TH-41 Two records | Open | Each receipt fixes a digest with one party | Nobody compares the digests that different parties hold | None |
 | TH-42 Denial | Evidenced | Each side holds both signed messages of an agreement, and can show them without the other | Which person used the key. Until the offeror's receipt arrives, TH-46 | `mortgage-claim` † (`regulator-claim`) |
 | TH-44 The record exposes people | Open | Entries refer to messages by digest | The digests, lookup paths and keys in an entry can still point to people. Version 0.1 of the profile does not say who may read the record or when it ends (section 1). If the record is lost or blocked, the agent stops | None |
-| TH-46 An acknowledgement is withheld or lost | Open | The offeror answers an acceptance with a receipt | Until the receipt arrives, the side that accepted cannot show that its acceptance was admitted, and the offeror can still withdraw. An offeror can wait to see which it prefers | None |
+| TH-46 An acknowledgement is withheld or lost | Open | The offeror answers an acceptance with a receipt | Until the receipt arrives, the side that accepted cannot tell or show whether its acceptance was admitted. Until the offeror admits the acceptance or withdraws, it can wait to see which it prefers | None |
 <!-- /generated:configuration-people-keys-record -->
 
 ## 4. Where the baseline is weakest
