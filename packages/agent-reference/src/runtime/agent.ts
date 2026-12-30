@@ -857,6 +857,8 @@ interface ReleaseStep {
   challengedRequest?: ChallengedRequest;
   document?: MessagePacket;
   intent?: ActionIntent;
+  /** What was supplied for the action, for an answer that counts later. */
+  approvalEvidence?: ReleaseEvidence;
   force?: boolean;
   conditions?: readonly DisclosureCondition[];
   replyDigest?: string;
@@ -888,7 +890,6 @@ interface WaitingStep extends ReleaseStep {
   approved?: boolean;
   held?: HeldRelease;
   approvalIntent?: ActionIntent;
-  approvalEvidence?: ReleaseEvidence;
 }
 
 interface ImplementationStatement {
@@ -18313,6 +18314,12 @@ export class AgentRuntime {
     );
   }
 
+  /** The configuration of a saved message can be another one than the main one of this agent. */
+  private savedConfigurationInstalled(id: string): boolean {
+    const gates = this.options.gates ?? {};
+    return alternativeInstalled({ ...gates, configuration: activeConfiguration(gates, id) }, id);
+  }
+
   private readQueuedReleaseRefusal(
     entry: OutboxEntry,
     message: AnyMessage,
@@ -18320,7 +18327,7 @@ export class AgentRuntime {
     actors: ResolvedApprovalActors | null,
   ): ReleaseRefusal | undefined {
     // The saved message stays, so it can go when the adapter is installed again.
-    if (!alternativeInstalled(this.options.gates ?? {}, message.configuration))
+    if (!this.savedConfigurationInstalled(message.configuration))
       return {
         reason: "unsupported-configuration",
         check: "mandate",
@@ -18785,6 +18792,7 @@ export class AgentRuntime {
       // same approval, while that approval has not ended (CORE-IN-2a, sst-ans.180).
       ...(entry.approval && { approved: true }),
       ...(entry.intent ? { intent: entry.intent } : {}),
+      ...(entry.approvalEvidence ? { approvalEvidence: entry.approvalEvidence } : {}),
       ...(approvalIntent ? { approvalIntent } : {}),
       ...(entry.heldRelease
         ? {
@@ -19244,8 +19252,9 @@ export class AgentRuntime {
     }
     if (refusal) {
       const reason =
-        refusal.carriedItem && refusal.reason === "approval-required"
-          ? "approval-required"
+        (refusal.carriedItem && refusal.reason === "approval-required") ||
+        refusal.reason === "unsupported-configuration"
+          ? refusal.reason
           : "not-authorised";
       return { sendRefusal: [unshown?.reason ?? reason, refusal.detail], refusal };
     }
@@ -19397,13 +19406,18 @@ export class AgentRuntime {
       this.setDomain(due, true, this.state.outbox[req.messageId]?.conversation);
       return { status: "waiting", reason, detail };
     }
-    // A stop ends with a resume, and a failed lookup can pass. A call for another binding says
-    // nothing about a request that has started. Any other refusal is final.
+    // A stop ends with a resume, a failed lookup can pass and an adapter can come back. A call for
+    // another binding says nothing about a request that has started. Any other refusal is final.
     const other =
       reason === "wire-mismatch" &&
       (this.inFlight.has(req.messageId) ||
         this.state.transmissions[req.messageId]?.status === "attempting");
-    if (reason !== "stopped-by-principal" && reason !== "lookup-failed" && !other)
+    if (
+      reason !== "stopped-by-principal" &&
+      reason !== "lookup-failed" &&
+      reason !== "unsupported-configuration" &&
+      !other
+    )
       delete this.state.domain[due];
     this.record({
       type: "transmission-refused",
@@ -20417,7 +20431,7 @@ export class AgentRuntime {
       offer ? this.offeredTerms(offer.id, offer.termsDigest) : undefined,
     );
     if (releaseBinding.kind) {
-      releaseBinding.evidence = describeApprovalEvidence(this.releaseEvidence(suppliedEvidence));
+      releaseBinding.evidence = describeApprovalEvidence(suppliedEvidence);
       if (
         continuation.type === "reply" &&
         continuation.reply.type === "accept" &&
@@ -20425,7 +20439,7 @@ export class AgentRuntime {
         approvalPart(intent, "deliver")
       )
         releaseBinding.deliveryEvidence = describeApprovalEvidence(
-          this.releaseEvidence(continuation.reply.deliveryEvidence),
+          continuation.reply.deliveryEvidence,
         );
     }
     if (paymentBudget) releaseBinding.paymentBudget = paymentBudget;
@@ -22146,6 +22160,7 @@ export class AgentRuntime {
           ...(opens ? { opens } : {}),
           ...(cont.acceptorPlan ? { acceptorPlan: true } : {}),
           ...(cont.intent ? { intent: cont.intent } : {}),
+          ...(cont.approvalEvidence ? { approvalEvidence: cont.approvalEvidence } : {}),
           ...(cont.force ? { force: true } : {}),
           ...(cont.conditions ? { conditions: cont.conditions } : {}),
           ...(cont.replyDigest ? { authoredText: true, replyDigest: cont.replyDigest } : {}),
@@ -23239,9 +23254,7 @@ export class AgentRuntime {
       opts.approvalEvidence ??
       (!opts.resume && opts.intent
         ? {
-            supplied: describeApprovalEvidence(
-              this.releaseEvidence(opts.suppliedEvidence ?? proposedEvidence),
-            ),
+            supplied: describeApprovalEvidence(opts.suppliedEvidence ?? proposedEvidence),
             assembled: describeApprovalEvidence(assembledEvidence),
           }
         : undefined);
@@ -23867,7 +23880,7 @@ export class AgentRuntime {
       }
       const release = {
         message: new MessageNode(message.id, prepared.dataset),
-        evidence: opts.held || opts.again ? (false as const) : approvalEvidence,
+        evidence: approvalEvidence ?? (opts.held || opts.again ? (false as const) : undefined),
         messageDigest: preparedDigest,
         intent: ActionIntentNode.toNode(opts.intent),
         ...(terms ? { termsDigest: digestOf(terms) } : {}),
@@ -23880,12 +23893,14 @@ export class AgentRuntime {
         const ids = counted();
         return approvals.every((answer) => {
           const { id, releaseBinding } = answer;
-          // Without a count of named answers, each stored answer has to match.
-          if ((answer !== ownerApproval && ids && !ids.has(id)) || checked.has(answer)) return true;
+          // No rule counts a named answer without a count, so its evidence decides nothing.
+          const relied = answer === ownerApproval || ids?.has(id);
+          if ((ids && !relied) || checked.has(answer)) return true;
           if (
             !releaseBinding ||
             !checkApprovalRelease({
               ...release,
+              ...(!relied && { evidence: false as const }),
               binding: releaseBinding,
               ...(opts.approvalIntent &&
                 answer === ownerApproval && {
@@ -23904,7 +23919,7 @@ export class AgentRuntime {
             (message.kind === "accept" && !terms)
           )
             return false;
-          checked.add(answer);
+          if (relied) checked.add(answer);
           return true;
         });
       };
@@ -24026,6 +24041,7 @@ export class AgentRuntime {
                   acceptorPlan: opts.acceptorPlan,
                 }),
                 message,
+                ...(approvalEvidence ? { approvalEvidence } : {}),
                 ...(opts.challengedRequest ? { challengedRequest: opts.challengedRequest } : {}),
                 document: {
                   format: "awp-jsonld/0.1",
@@ -24720,6 +24736,7 @@ export class AgentRuntime {
           ? { sources: bindings.flatMap(({ sources }) => sources.map(({ at, ...asked }) => asked)) }
           : {}),
         ...(opts.intent ? { intent: opts.intent } : {}),
+        ...(firstAnswer && approvalEvidence ? { approvalEvidence } : {}),
         ...(message.evidence?.length && {
           conveyance: {
             purpose: release.intent.purpose,

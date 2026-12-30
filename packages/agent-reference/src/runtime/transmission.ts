@@ -165,6 +165,7 @@ export function providerLookupResultOf(value: unknown): ProviderLookupResult | u
 export type TransmissionRefusal =
   | import("../trust/roots/question.js").RootReason
   | "unsupported-operation"
+  | "unsupported-configuration"
   | "stopped-by-principal"
   | "unknown-message"
   | "wire-mismatch"
