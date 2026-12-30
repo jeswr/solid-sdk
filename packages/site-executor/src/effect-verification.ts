@@ -178,7 +178,10 @@ function sameConstant(a: string, b: string, datatype: string | undefined, fixed 
   const float = /#(double|float)$/.exec(range ?? "")?.[1];
   if (float) {
     const number = (text: string) => (float === "float" ? Math.fround(+text) : +text);
-    return NUMBER.test(a) && NUMBER.test(b) && number(a) === number(b);
+    // Two values that are too large would both be infinite.
+    return (
+      NUMBER.test(a) && NUMBER.test(b) && Number.isFinite(number(a)) && number(a) === number(b)
+    );
   }
   if (range ? !NUMERIC.test(range) : !PLAIN_NUMBER.test(fixed))
     return !!range && effectValueEquals(b, a, range);

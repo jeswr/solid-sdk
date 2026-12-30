@@ -802,22 +802,25 @@ review; round 21 is in the same executor file and in `site-profiler/test/review-
   sign-in operations are exempt.
 - **Payments.** The price and the payment must carry the same cookies. When they don't and nobody was
   asked yet, the price is read once more and then asked about. After the approval the payment is
-  refused. So is one whose token goes in the address, or in a field that isn't named like a plain form
+  refused, also when a cookie expires just before it is sent. A price whose redirects are always
+  sent with different cookies is refused before the question. So is one whose token goes in the address, or in a field that isn't named like a plain form
   token (`isPlainFormToken`): such a token could choose what gets paid.
 - **Signed-in writes.** They need a session header or a declared sign-in cookie at their own address:
   from the vault (`credentialCookies`), the host or the model's login routes. A cookie that a sign-in
   answer sets in this run counts only when it is declared.
 - **Selections.** A next page proves that a selection is complete only when both pages answered at the
-  address that was asked for, and the two requests differ in one field only: the page or the offset.
+  address that was asked for, and the two requests differ in one field only: the page or the offset,
+  which holds exactly the declared start and then the calculated next value.
   The write goes out in the session that the selection was read in. When they differ and nobody was
-  asked yet, the selection is read once more; after that the write is refused.
+  asked yet, the selection is read once more, also when the first page starts the session; after that
+  the write is refused.
 - **Approval ids.** An id is reserved while a run holds it and is spent once a write was allowed
   under it. It belongs to the first digest it was issued for. A gate that issues it again, for
   another request or after it was spent, gets a `gate` error.
 - **Planner limits.** `moneyFields` reads decimal, integer and double lexicals exactly (`1.0E1` is
   `10`). An amount or currency that cannot be read stops the action, and so does a structured
   amount without a value or a second one. A structured amount may be a blank node or have an IRI.
-- **Price evidence.** Every read of a paying flow bypasses caches, and a cached answer is refused
+- **Price evidence.** Every read of a paying flow, also of its tokens, bypasses caches, and a cached answer is refused
   as evidence, also when it holds no record. Every source that could state an amount or identity is
   read again when a run goes on with an approval, and each request for it, also after a redirect,
   goes out only in the session it was first read in. A gate that allows the payment at once pays on
@@ -859,6 +862,7 @@ These cases are refused or stay Uncertain on purpose:
   declares the cookie.
 - A selection behind a redirect, such as one to a canonical address, has no complete next page.
 - A text such as "Really?!" is left out of the observation.
+- A single JSON item with a field such as `redirect` that names a sign-in page counts as signed out.
 
 One case isn't detected: a plain form token that also chooses which of several open checkouts gets
 paid. It can't be told apart from any other form token.

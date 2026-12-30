@@ -185,7 +185,34 @@ it("compares the session headers as they are sent", async () => {
   expect(sent).toEqual(["b, c"]);
 });
 
-it("redacts in a later run what a sign-in set", async () => {
+it("asks again when two spellings of a header change places", async () => {
+  let entries = [
+    ["X-Account", "a"],
+    ["x-account", "b"],
+  ];
+  const gate = createApprovalGate();
+  const fetch = vi.fn<Fetch>(async () => new Response(null, { status: 204 }));
+  const executor = createExecutor({
+    model: model([post]),
+    sessions: {
+      get: async () => ({ cookies: [], headers: Object.fromEntries(entries) }),
+      update: async () => undefined,
+    },
+    gate,
+    fetch,
+  });
+  const request = action(post.actionType);
+  const { id } = (await executor.execute(request)).approval ?? { id: "" };
+  gate.approve(id);
+  entries = entries.toReversed();
+  expect((await executor.execute(request, { approvalId: id })).status).toBe("needs-approval");
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it.each([
+  "the sign-in's own answer",
+  "the page after it",
+])("redacts in a later run what a sign-in set: %s", async (where) => {
   const enter: Operation = { ...post, id: "urn:login", actionType: ENTER, inputs: [] };
   const view: Operation = {
     ...post,
@@ -207,15 +234,16 @@ it("redacts in a later run what a sign-in set", async () => {
     }),
     sessions: new InMemorySessions(),
     gate: allow,
-    fetch: async (_url, init) =>
-      init?.method === "POST"
-        ? new Response(null, {
-            status: 204,
-            headers: { "set-cookie": "who=k7m2q; Path=/; Secure" },
-          })
-        : Response.json({ name: "Example k7m2q" }),
+    fetch: async (url, init) => {
+      const headers = { "set-cookie": "who=k7m2q; Path=/; Secure" };
+      if (String(url).endsWith("/welcome")) return new Response("Welcome", { headers });
+      if (init?.method !== "POST") return Response.json({ name: "Example k7m2q" });
+      return where === "the page after it"
+        ? new Response(null, { status: 303, headers: { location: "/welcome" } })
+        : new Response(null, { status: 204, headers });
+    },
   });
-  expect((await executor.execute(action(ENTER))).status).toBe("done");
+  await executor.execute(action(ENTER));
   const read = await executor.execute(action(view.actionType));
   expect(read.status, read.error).toBe("done");
   expect(read.observations[0]?.turtle).toContain("Example");
@@ -375,6 +403,15 @@ describe("a checked update", () => {
         }),
       "uncertain",
     ],
+    [
+      "names a failure in a heading",
+      () =>
+        new Response("<h1>Validation error</h1>", {
+          status: 302,
+          headers: { location: "/welcome", "content-type": "text/html" },
+        }),
+      "uncertain",
+    ],
     ["names a learned page", redirect("/welcome", { redirect: "/portal?view=entry" }), "uncertain"],
     [
       "goes to a learned sign-in page with this address",
@@ -447,6 +484,8 @@ it.each<[string, string, string, string | undefined, boolean]>([
   ["1.0000000000000001", "1e0", "1e0", `${X}double`, false],
   ["1.00000001", "1", "1", `${X}float`, false],
   ["1.00000001", "1", "1", `${X}double`, true],
+  ["0", "2e309", "1e309", `${X}double`, false],
+  ["0", "2e39", "1e39", `${X}float`, false],
 ])("compares a fixed value by its type: %s, %s, %s (%s)", (before, after, value, type, shown) => {
   const snapshot = (text: string) => ({ values: new Map([[`${S}position`, [text]]]) });
   expect(

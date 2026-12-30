@@ -63,26 +63,36 @@ export function nextSelectionPage(
   return Number.isSafeInteger(next) ? { ...values, [p.name]: String(next) } : undefined;
 }
 
-/** Whether two requests for a list are the same but for the one field that turns the page. */
+/**
+ * Whether two requests for a list are the same but for the one field that turns the page, which
+ * holds exactly the declared start in the first request and the calculated next value in the other.
+ */
 export function differsOnlyInPage(
   first: CompiledRequest | undefined,
   next: CompiledRequest | undefined,
+  turn: { from: string | undefined; to: string | undefined },
 ): boolean {
   if (!first || !next) return false;
   const [a, b] = [first, next].map((c) => withoutTokenValues(c, c.url.href).wire) as [
     WireField[],
     WireField[],
   ];
-  const changed = a.filter((field, i) => {
+  const changed = a.flatMap((field, i) => {
     const other = b[i];
-    return field.name !== other?.name || !sameWireValue(field, other);
+    return other && field.name === other.name && sameWireValue(field, other)
+      ? []
+      : [{ field, other }];
   });
   return (
     a.length === b.length &&
     changed.length === 1 &&
     changed.every(
-      (field) =>
-        field.location === "query" && ["page", "offset"].includes(pagingKind(field.name) ?? ""),
+      ({ field, other }) =>
+        field.location === "query" &&
+        ["page", "offset"].includes(pagingKind(field.name) ?? "") &&
+        field.name === other?.name &&
+        field.value === turn.from &&
+        other.value === turn.to,
     )
   );
 }
