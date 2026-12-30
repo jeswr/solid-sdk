@@ -19,7 +19,7 @@ export const FAMILIES = [
   ...["TA", "AU", "AY", "AC", "ID", "CM"],
 ];
 
-const table = (head: string[], rows: string[][]) =>
+export const table = (head: string[], rows: string[][]) =>
   [
     `| ${head.join(" | ")} |`,
     `|${head.map(() => "---").join("|")}|`,
