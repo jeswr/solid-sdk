@@ -139,9 +139,7 @@ ans:GateShape a sh:NodeShape ;
                 [ sh:path ans:verdictRestriction ; sh:node ans:RestrictionShape ],
                 [ sh:path ans:verdictLimit ; sh:node ans:LimitShape ] .
 ans:LimitShape a sh:NodeShape ;
-    sh:property [ sh:path ans:atCheck ; sh:minCount 1 ; sh:maxCount 1 ;
-                  sh:in ( check:integrity check:conversation check:source check:authority check:terms check:fitness
-                          check:mandate check:recipient check:disclosure check:data-terms check:limits-approval check:evidence ) ],
+    sh:property [ sh:path ans:atCheck ; sh:minCount 1 ; sh:maxCount 1 ],
                 [ sh:path ans:verdict ; sh:minCount 1 ] .
 ans:OutcomeRowShape a sh:NodeShape ;
     sh:property [ sh:path skos:prefLabel ; sh:minCount 1 ; sh:maxCount 1 ],
@@ -160,7 +158,7 @@ ans:InboundGateShape a sh:NodeShape ; sh:targetNode gate:inbound ;
                   sh:in ( check:integrity check:source check:authority check:terms check:fitness ) ],
                 [ sh:path ( ans:phases [ sh:zeroOrMorePath rdf:rest ] rdf:first ans:phaseCheck ) ;
                   sh:in ( check:integrity check:conversation check:source check:authority check:terms check:fitness ) ],
-                [ sh:path ( ans:verdictRestriction ans:atCheck ) ;
+                [ sh:path ( [ sh:alternativePath ( ans:verdictRestriction ans:verdictLimit ) ] ans:atCheck ) ;
                   sh:in ( check:integrity check:conversation check:source check:authority check:terms check:fitness ) ],
                 [ sh:path ans:allowedOutcome ; sh:in ( o:admit o:ask-more o:refuse o:ask-principal ) ] .
 ans:OutboundGateShape a sh:NodeShape ; sh:targetNode gate:outbound ;
@@ -168,7 +166,7 @@ ans:OutboundGateShape a sh:NodeShape ; sh:targetNode gate:outbound ;
                   sh:in ( check:mandate check:recipient check:disclosure check:data-terms check:limits-approval check:evidence ) ],
                 [ sh:path ( ans:phases [ sh:zeroOrMorePath rdf:rest ] rdf:first ans:phaseCheck ) ;
                   sh:in ( check:mandate check:fitness check:recipient check:disclosure check:data-terms check:limits-approval check:evidence ) ],
-                [ sh:path ( ans:verdictRestriction ans:atCheck ) ;
+                [ sh:path ( [ sh:alternativePath ( ans:verdictRestriction ans:verdictLimit ) ] ans:atCheck ) ;
                   sh:in ( check:mandate check:fitness check:recipient check:disclosure check:data-terms check:limits-approval check:evidence ) ],
                 [ sh:path ans:allowedOutcome ; sh:in ( o:go o:ask-principal o:stop o:ask-more ) ] .
 

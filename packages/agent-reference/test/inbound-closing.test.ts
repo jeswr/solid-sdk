@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-25b)
 import { expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
-import { openConversation, transition } from "../src/core/conversation.js";
+import { isTerminal, openConversation, transition } from "../src/core/conversation.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { Message } from "../src/core/types.js";
 import { CONFIG_ED25519, CONFIG_PUBLIC } from "../src/profile/configurations.js";
@@ -411,9 +411,11 @@ it.each([
 });
 
 /** What a receiver does with one message that opens nothing it can use, by check list. */
+type Controls = Awaited<ReturnType<typeof controlsFixture>>;
 async function misfits(
-  message: (f: Awaited<ReturnType<typeof controlsFixture>>) => object,
-  full = false,
+  message: (f: Controls) => object,
+  held?: (f: Controls) => Partial<Parameters<typeof openConversation>[0]>,
+  prepare?: (runtime: Awaited<ReturnType<Controls["make"]>>) => void,
 ) {
   const results = [];
   for (const version of ["0.1", "0.2"]) {
@@ -427,20 +429,21 @@ async function misfits(
           onProposal: () => ({ type: "none" }),
         },
       ],
-      ...(full ? { limits: { maxOpenConversations: 1 } } : {}),
+      limits: { maxOpenConversations: 1 },
     });
-    if (full)
-      runtime["state"].conversations["urn:test:only"] = openConversation({
+    if (held) {
+      const conv = openConversation({
         id: "urn:test:only",
         role: "responder",
         peer: { actor: "urn:test:another-actor" },
         at: f.now().toISOString(),
+        ...held(f),
       });
-    const {
-      outbound,
-      detail: _,
-      ...result
-    } = await runtime.receive(await craftSigned(f.peer, { ...f.message(1), ...message(f) }));
+      runtime["state"].conversations[conv.id] = conv;
+    }
+    prepare?.(runtime);
+    const wire = await craftSigned(f.peer, { ...f.message(1), ...message(f) });
+    const { outbound, detail: _, ...result } = await runtime.receive(wire);
     // The explanation in words stays local under 0.2, as with every other refusal of this check.
     const replies = outbound.map(({ kind, message }) => [
       kind,
@@ -450,12 +453,21 @@ async function misfits(
       .events()
       .filter(({ check }) => check === "conversation")
       .map(({ verdict, reason }) => [verdict, reason]);
-    results.push({ result, replies, verdicts });
+    const open = held && !isTerminal(Object.values(runtime["state"].conversations)[0]!.phase);
+    const again = (await runtime.receive(wire)).disposition;
+    results.push({ result, replies, verdicts, open, again });
     runtime.close();
   }
   const [before, now] = results as [(typeof results)[0], (typeof results)[0]];
-  expect([now.result, now.replies]).toEqual([before.result, before.replies]);
-  return { ...now, before: before.verdicts };
+  const { verdicts, ...outcome } = before;
+  // Without a reply, the reason is only in this agent's own record. The check may find another first.
+  const reason = now.replies.length ? outcome.result.reason : now.result.reason;
+  expect(now).toEqual({
+    ...outcome,
+    result: { ...outcome.result, reason },
+    verdicts: now.verdicts,
+  });
+  return { ...now, before: verdicts };
 }
 const proposal = (round: number, terms = {}, more = {}) => ({
   kind: "propose",
@@ -489,10 +501,56 @@ it.each([
   ["an earlier offer", () => proposal(1, {}, { counters: "urn:absent" })],
   ["another digest", () => proposal(1, {}, { termsDigest: digestOf({ other: 1 }) })],
 ])("gives one verdict for a misfit when no conversation is free (%s)", async (_, message) => {
-  const { result, replies, verdicts } = await misfits(message, true);
+  const { result, replies, verdicts } = await misfits(message, () => ({}));
   expect(result).toMatchObject({ reason: "capacity" });
   expect(replies).toEqual([]);
   expect(verdicts).toEqual([["fail", "capacity"]]);
+});
+
+it("leaves an invocation under an unknown agreement to the exchange", async () => {
+  const { replies, verdicts } = await misfits((f) => ({
+    body: { ...f.message(1).body, basis: { kind: "agreement", agreement: "urn:absent" } },
+  }));
+  expect(replies).toMatchObject([["refuse", { reason: "no-agreement" }]]);
+  expect(verdicts).toEqual([["pass", "fits-conversation"]]);
+});
+
+const ongoing = (f: Controls) => ({
+  id: f.message(1).conversation,
+  peer: { actor: f.message(1).from.actor, party: f.message(1).from.onBehalfOf },
+});
+
+it("answers no misfit as if its agreement were pending", async () => {
+  // Without the check the message is only told to wait, so the two lists differ here.
+  const f = await controlsFixture();
+  const runtime = await f.make({
+    gates: { configuration: fixing("0.2"), sink: f.trace.sink("receiver") },
+  });
+  const conv = openConversation({ role: "responder", at: f.now().toISOString(), ...ongoing(f) });
+  runtime["state"].conversations[conv.id] = { ...conv, configuration: CONFIG_ED25519 };
+  Object.assign(runtime, {
+    commitments02: () => true,
+    messageAgreementRefusal: ({ kind }: { kind: string }) =>
+      kind === "invoke" ? { reason: "pending-agreement" } : undefined,
+  });
+  const result = await runtime.receive(
+    await craftSigned(f.peer, {
+      ...f.message(1),
+      body: { ...f.message(1).body, operation: { id: "urn:test:absent", version: "0.1" } },
+    }),
+  );
+  expect(result).toMatchObject({ reason: "unsupported-operation" });
+  runtime.close();
+});
+
+it("ends no conversation for a proposal that can't come next", async () => {
+  const { result, replies, verdicts, open } = await misfits(
+    () => proposal(3, {}, { counters: "urn:absent", termsDigest: digestOf({ other: 1 }) }),
+    ongoing,
+  );
+  expect(result).toMatchObject({ disposition: "rejected" });
+  expect([replies, open]).toEqual([[], true]);
+  expect(verdicts).toEqual([["fail", "terms-digest-mismatch"]]);
 });
 
 it("keeps an active conversation open past its original idle deadline", async () => {

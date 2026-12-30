@@ -11134,6 +11134,7 @@ export class AgentRuntime {
     this.inbound.checkAgain();
     const existing = this.state.conversations[msg.conversation];
     if (
+      !conversationFailure &&
       existing &&
       this.commitments02(existing.id) &&
       checked.signedBy &&
@@ -12575,6 +12576,7 @@ export class AgentRuntime {
       !next.ok &&
       next.reason !== "configuration-mismatch" &&
       next.reason !== "round-limit" &&
+      next.reason !== "no-agreement" &&
       next.detail !== CONVERSATION_MESSAGE_LIMIT
     )
       return fail("protocol-violation", next.detail);
@@ -12589,11 +12591,18 @@ export class AgentRuntime {
       !this.options.accepted.includes(msg.configuration)
     )
       return;
-    const failure = this.checkConversation(msg);
+    let failure = this.checkConversation(msg);
     // The reply to an opening needs room for its conversation. A full agent refuses for that
     // reason alone, so that the check gives one verdict.
-    if (failure && answers && !this.state.conversations[msg.conversation])
-      if (this.answersMisfit(msg, failure.reason)) this.guardCapacity();
+    if (
+      failure &&
+      answers &&
+      !this.state.conversations[msg.conversation] &&
+      this.answersMisfit(msg, failure.reason)
+    ) {
+      const problem = this.capacityProblem();
+      if (problem) failure = { reason: "capacity", detail: problem.detail };
+    }
     this.conversationVerdict(failure);
     return failure;
   }
@@ -12632,6 +12641,8 @@ export class AgentRuntime {
     const conv = current ?? this.createResponder(msg);
     // As in dispatch, the candidate is used for the reply without admitting the message.
     const candidate = this.inboundTransition(conv, msg, undefined);
+    // A message that can't come next closes no conversation that is still going on.
+    if (current && !candidate.ok) this.reject(reason, detail);
     return this.replyClose(
       candidate.ok ? candidate.state : opening ? { ...conv } : conv,
       msg,
@@ -25620,27 +25631,32 @@ export class AgentRuntime {
   }
 
   private guardCapacity(): void {
+    const problem = this.capacityProblem();
+    if (!problem) return;
+    if (problem.open) this.admission?.failConversationLimit("capacity", problem.detail);
+    this.reject("capacity", problem.detail);
+  }
+
+  /** Why there is no room for another conversation. `open` when too many have not ended. */
+  private capacityProblem(): { detail: string; open?: true } | undefined {
     // Anonymous peers have a short idle limit so they cannot pin the conversation budget.
     for (const conv of Object.values(this.state.conversations)) this.expireIfIdle(conv);
     const open = Object.values(this.state.conversations).filter((c) => !isTerminal(c.phase)).length;
-    if (open >= this.limits.maxOpenConversations) {
-      const detail = "too many open conversations";
-      this.admission?.failConversationLimit("capacity", detail);
-      this.reject("capacity", detail);
-    }
+    if (open >= this.limits.maxOpenConversations)
+      return { detail: "too many open conversations", open: true };
     // Retained history is bounded too: compact, and if protected (unresolved) state still
     // exceeds the budget, refuse new work rather than dropping anything unresolved.
     const report = this.compactNow();
     if (report.overCapacity)
-      this.reject("capacity", `retained state over capacity: ${report.overCapacity}`);
+      return { detail: `retained state over capacity: ${report.overCapacity}` };
     const retained =
       Object.keys(this.state.conversations).length + Object.keys(this.state.tasks).length;
-    if (retained >= this.retention.maxRetainedConversations) {
-      this.reject(
-        "capacity",
-        "no room for another conversation within the retention budget (unresolved state is never dropped)",
-      );
-    }
+    if (retained >= this.retention.maxRetainedConversations)
+      return {
+        detail:
+          "no room for another conversation within the retention budget (unresolved state is never dropped)",
+      };
+    return undefined;
   }
 
   private pruneSeen(now: number): void {
