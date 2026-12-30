@@ -410,7 +410,7 @@ const payment = handler(PAYMENT, "Pay for an order", {
 });
 
 const pageBase = handler(PAGE, "Publish the store page", {
-  intentForInvoke: (ctx, input) => intent(ctx, PAGE, input, "distribute"),
+  intentForInvoke: (ctx, input) => intent(ctx, PAGE, input),
   onInvoke: () => ({ type: "none" }),
 });
 const page: OperationHandler = {
@@ -749,12 +749,16 @@ export async function createWorld(
   const forMortgages = [
     permit("use", PRODUCT_SEARCH_OP.id, [productSearch], [INDEX.party], "#compare-lenders"),
     permit("use", BALANCE_OP.id, [mortgageApplication], [HARBOUR], "#read-own-balance"),
+    permit("distribute", BALANCE_OP.id, [mortgageApplication], [HARBOUR], "#show-face-check"),
     ...lenders.map(({ id, party }) =>
       permit("use", PREQUAL_OP.id, [mortgageApplication], [party], `#apply-${id.split(":")[1]}`),
     ),
   ];
   const allow = (id: string, target: string) =>
     permit("use", id, [PURPOSE], [target], `urn:errand:permission:${id}:${target}`);
+  // Passing on a signed statement in an operation needs its own rule (CORE-E-13).
+  const share = (id: string, target: string) =>
+    permit("distribute", id, [PURPOSE], [target], `urn:errand:share:${id}:${target}`);
   const freshMandate = mandateOf(
     "errand-shopping",
     testReal
@@ -882,24 +886,40 @@ export async function createWorld(
   const counterpartyRules = new Map<string, readonly ReturnType<typeof permit>[]>([
     [
       PROVIDER,
-      [allow(SETTLE, PROVIDER), ...(testReal ? shopOperations.map((op) => allow(op, SAM)) : [])],
+      [
+        allow(SETTLE, PROVIDER),
+        share(PAYMENT, SAM),
+        ...(testReal ? [...shopOperations.map((op) => allow(op, SAM)), share(INVOICE, SAM)] : []),
+      ],
     ],
-    [PAGE_PUBLISHER, [permit("distribute", PAGE, [PURPOSE], [SAM], "#show-page")]],
+    [
+      PAGE_PUBLISHER,
+      [allow(PAGE, SAM), permit("distribute", PAGE, [PURPOSE], [SAM], "#show-page")],
+    ],
     [
       INDEX.party,
       [permit("distribute", PRODUCT_SEARCH_OP.id, [productSearch], undefined, "#show-products")],
     ],
     [
       HARBOUR,
-      [permit("distribute", BALANCE_OP.id, [mortgageApplication], [SAM], "#release-balance")],
+      [
+        permit("use", BALANCE_OP.id, [mortgageApplication], [SAM], "#answer-balance"),
+        permit("distribute", BALANCE_OP.id, [mortgageApplication], [SAM], "#release-balance"),
+      ],
     ],
     [IDP, [permit("use", ATTEST, [mortgageApplication], [IDP], "#simulated-face-check")]],
-    ...stores.map(({ id }) => [id, shopOperations.map((op) => allow(op, SAM))] as const),
+    ...stores.map(
+      ({ id }) =>
+        [id, [...shopOperations.map((op) => allow(op, SAM)), share(INVOICE, SAM)]] as const,
+    ),
     ...lenders.map(
       ({ party }) =>
         [
           party,
-          [permit("use", PREQUAL_OP.id, [creditAssessment], [SAM], "#process-application")],
+          [
+            permit("use", PREQUAL_OP.id, [creditAssessment], [SAM], "#process-application"),
+            permit("distribute", PREQUAL_OP.id, [creditAssessment], [SAM], "#send-decision"),
+          ],
         ] as const,
     ),
   ]);
@@ -1644,13 +1664,16 @@ function balanceHandler(balance: () => WalletItem | undefined): OperationHandler
     },
     onInvoke(ctx) {
       const item = balance();
-      return item
-        ? handlerFor(item).onInvoke(ctx)
-        : {
-            type: "refuse",
-            reason: "missing-context",
-            detail: "No statement for the application",
-          };
+      if (!item)
+        return {
+          type: "refuse",
+          reason: "missing-context",
+          detail: "No statement for the application",
+        };
+      const reply = handlerFor(item).onInvoke(ctx);
+      if (reply.type !== "deliver" || !reply.intent) return reply;
+      // Running the operation and passing on its statement each have their own rule.
+      return { ...reply, intent: { ...reply.intent, action: "use" } };
     },
   };
 }
