@@ -183,8 +183,8 @@ c:MW-13a a ans:Clause;
     ans:text "The numbers. A configuration states its limits. One that states none has these. A\n  message over one of them is refused with the code shown.\n\n  | What is limited | Limit | Code |\n  |---|---|---|\n  | Octets of the signed document as received, attachments not counted (MW-26) | 65,536 | `bounds-exceeded` |\n  | Depth. The document is level 1, and each value inside an object or an array is one level deeper, plain values included | 16 | `bounds-exceeded` |\n  | Values in one document: every object, array and plain value | 5,000 | `bounds-exceeded` |\n  | Length of one string or one name, in UTF-16 code units | 16,384 | `bounds-exceeded` |\n  | Length of one array | 512 | `bounds-exceeded` |\n  | Items of evidence in one message | 16 | `bounds-exceeded` |\n  | Unnamed nodes in the graph (MW-13) | 64 | `malformed` |\n  | Time from `createdAt` to `expiresAt`, which is more than zero | 24 hours | `lifetime-too-long` |\n  | Allowance for a difference between clocks, on both ends of the time window | 5 minutes | `not-yet-valid` or `expired` |\n  | Messages from one key in any 60 seconds (CORE-E-12) | 64 | `bounds-exceeded` |\n\n  A receiver MAY set a lower limit on messages from one key. It SHOULD NOT set another of these\n  lower without a configuration that says so, because a sender cannot know of it. The messages\n  of a joint computation grow with the number of parties. This table does not cover them, and\n  their limits are an open question.";
     dcterms:references c:CORE-E-12, c:MW-13, c:MW-26, reason:bounds-exceeded, reason:expired, reason:lifetime-too-long, reason:malformed, reason:not-yet-valid;
     ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy rule:reading, rule:reading-context, rule:reading-graph, rule:reading-name, rule:reading-shape, rule:reading-size, rule:reading-syntax;
-    ans:proseOnlyBecause "The rules have the codes for the limits on reading. The numbers, and the limits on time and on messages from one key, are a table in the text.".
+    ans:formalisedBy rule:reading, <https://answerableagents.org/ns/table/limits>;
+    ans:proseOnlyBecause "The graph has the limits and their codes. Counting what arrived needs the bytes, and which limits a receiver may lower is only in the text.".
 
 c:MW-14 a ans:Clause;
     ans:clauseId "MW-14";
@@ -284,8 +284,9 @@ c:MW-25 a ans:Clause;
     ans:section "Layout on the wire";
     ans:level level:MUST;
     ans:text "Proofs name a key and a type. Under version 0.2 of `jws`, the header of a compact\n  JWS has exactly three members: `alg`, `kid`, which is the thumbprint of the key (RFC 7638),\n  and `typ`. In a Data Integrity proof, `verificationMethod` is `urn:awp:key:` followed by the\n  same thumbprint. The `typ` says what was signed, and a verifier MUST refuse a value other\n  than the one it expects, so that a signature made for one kind of thing is never accepted for\n  another.\n\n  | What is signed | `typ` |\n  |---|---|\n  | A message | `awp-jsonld+jws` |\n  | A statement by a third party | `awp-statement+jws` |\n  | A mandate | `awp-mandate+jws` |\n  | An approval statement | `awp-approval+jws` |\n  | A representation statement | `awp-representation+jws` |\n  | A principal's instruction to their own agent | `awp-principal-instruction+jws` |\n\n  A profile that adds a signed statement of its own names its `typ`. A statement in a format\n  defined elsewhere, such as an OpenID Federation entity statement, keeps the header of that\n  format.";
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "The header of a signature is inside its compact form, and the graph doesn't open it.".
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy <https://answerableagents.org/ns/table/signature-types>;
+    ans:proseOnlyBecause "The graph has the values of typ. The header of a signature is inside its compact form, and the graph doesn't open it.".
 
 c:MW-26 a ans:Clause;
     ans:clauseId "MW-26";

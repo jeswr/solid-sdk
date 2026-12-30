@@ -1,0 +1,21 @@
+# AUTHORED-BY Claude Opus 5.6
+# Terms for the tables of ../../05-model-and-wire.md. DRAFT, NOT PUBLISHED: each may be renamed or
+# removed until a maintainer decides to publish it (MW-1).
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+@prefix owl: <http://www.w3.org/2002/07/owl#>.
+@prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#>.
+
+ans:SpecTable a owl:Class; vs:term_status "unstable"; rdfs:label "Table of a specification";
+    rdfs:comment "A table that a specification document prints, with its rows in order.".
+ans:rows a rdf:Property; vs:term_status "unstable"; rdfs:label "Rows";
+    rdfs:comment "The entries of a table, one for each row, as a list."; rdfs:domain ans:SpecTable.
+ans:Limit a owl:Class; vs:term_status "unstable"; rdfs:label "Limit";
+    rdfs:comment "A limit on a message that applies where a configuration states none. Its ans:replyReason or ans:reasonOrder is the code of the refusal.".
+ans:limitsWhat a rdf:Property; vs:term_status "unstable"; rdfs:label "Limits what";
+    rdfs:comment "What is counted or measured, verbatim from the table."; rdfs:domain ans:Limit.
+ans:atMost a rdf:Property; vs:term_status "unstable"; rdfs:label "At most";
+    rdfs:comment "The highest value allowed: a whole number, or a duration."; rdfs:domain ans:Limit.
+ans:SignatureType a owl:Class; vs:term_status "unstable"; rdfs:label "Signature type";
+    rdfs:comment "What a signature was made for, as the typ of its header says. Its skos:notation is the value of typ.".
