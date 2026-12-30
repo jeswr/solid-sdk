@@ -16797,12 +16797,8 @@ export class AgentRuntime {
         about,
       );
     // The owner's yes is to this exact action, so the action spends it under any rule.
-    const approval = this.state.approvals[digest];
-    if (
-      approval?.decision === "approve" &&
-      this.answerEvidenceMatches(digest, approval.releaseBinding?.evidence)
-    )
-      use(approval.id, this.askingRule(digest));
+    const approval = this.savedOwnerAnswer(digest);
+    if (approval?.decision === "approve") use(approval.id, this.askingRule(digest));
     // The last check before the release says which of the others it counted, and for which rule.
     const counted = this.countedApprovals.get(digest);
     if (counted) for (const id of counted.ids) use(id, counted.about);
@@ -17927,7 +17923,7 @@ export class AgentRuntime {
     return [
       ...this.outbound.actionEnds(intent),
       this.mandate?.mandate.validUntil,
-      this.state.approvals[heldRelease ? actionDigest(heldRelease.intent) : digest]?.validUntil,
+      this.savedOwnerAnswer(heldRelease ? actionDigest(heldRelease.intent) : digest)?.validUntil,
       ...(this.state.organisationApprovals[digest] ?? []).map(({ validUntil }) => validUntil),
     ];
   }
@@ -18417,11 +18413,7 @@ export class AgentRuntime {
         check: "limits-approval",
         detail: "The offer can no longer be accepted.",
       } as const;
-    if (
-      check !== "list" &&
-      entry.approval &&
-      this.ownerAnswer(entry.approval, this.now(), true)?.decision !== "approve"
-    )
+    if (check !== "list" && entry.approval && this.entryAnswer(entry)?.decision !== "approve")
       return { detail: REPLY_APPROVAL_ENDED };
     const refusal =
       this.outbound.checkReleaseAuthorities(message, entry.authorities) ??
@@ -18448,7 +18440,7 @@ export class AgentRuntime {
           recipient: true,
           path: this.outboundRoots.current(),
         };
-      if (this.ownerAnswer(entry.approval, this.now(), true)?.decision !== "approve")
+      if (this.entryAnswer(entry)?.decision !== "approve")
         return {
           reason: "approval-required" as const,
           detail: REPLY_APPROVAL_ENDED,
@@ -18758,8 +18750,19 @@ export class AgentRuntime {
       : { reason: "not-authorised", detail: `${outcome}: ${reason}`, decided: true };
   }
 
+  /** The principal's answer that a saved message rests on, for the evidence it was given for. */
+  private entryAnswer({ approval, intent, approvalEvidence }: OutboxEntry) {
+    if (!approval) return undefined;
+    // An answer about an acceptance can also cover its delivery. Its list is then the acceptance's.
+    const own = intent && actionDigest(intent) === approval;
+    return this.withAnswerEvidence(approval, own ? approvalEvidence?.supplied : undefined, () =>
+      this.ownerAnswer(approval, this.now(), true),
+    );
+  }
+
   /** Which basis of a saved reply has ended: the mandate or the approval it was sent under. */
-  private endedBasis({ mandate, approval }: OutboxEntry) {
+  private endedBasis(entry: OutboxEntry) {
+    const { mandate, approval } = entry;
     const at = this.now();
     if (
       mandate ? this.isWithdrawn(mandate) || !instantBefore(at, mandate.validUntil) : this.mandate
@@ -18769,7 +18772,7 @@ export class AgentRuntime {
         detail: "The mandate this reply was sent under has ended, so the reply is not given again.",
         check: "mandate",
       } as const;
-    if (approval && this.ownerAnswer(approval, at, true)?.decision !== "approve")
+    if (approval && this.entryAnswer(entry)?.decision !== "approve")
       return {
         reason: "approval-required",
         detail: REPLY_APPROVAL_ENDED,
@@ -21397,8 +21400,42 @@ export class AgentRuntime {
     return this.ownerAnswer(actionDigest(intent), at, allowUsed);
   }
 
+  /**
+   * The principal's last answer about this action and, when the evidence is known, about that
+   * evidence. An answer that a later one about other evidence replaced has its own key.
+   */
+  private savedOwnerAnswer(digest: string) {
+    const last = this.state.approvals[digest];
+    if (last && this.answerEvidenceMatches(digest, last.releaseBinding?.evidence)) return last;
+    const known = this.answersFor?.digest === digest ? this.answersFor.evidence : undefined;
+    return known && this.earlierOwnerAnswers(digest, known)[0]?.[1];
+  }
+
+  private earlierOwnerAnswers(digest: string, evidence: ApprovalEvidence) {
+    return Object.entries(this.state.approvals).filter(
+      ([key, { releaseBinding }]) =>
+        key.startsWith(`${digest}#`) && evidenceMatches(releaseBinding?.evidence, evidence),
+    );
+  }
+
+  private saveOwnerAnswer(digest: string, answer: RuntimeState["approvals"][string]) {
+    const { approvals } = this.state;
+    const last = approvals[digest];
+    const evidence = answer.releaseBinding?.evidence;
+    if (evidence) {
+      for (const [key] of this.earlierOwnerAnswers(digest, evidence)) delete approvals[key];
+      // A message that was released with the earlier answer still rests on it.
+      if (
+        last?.releaseBinding?.evidence &&
+        !evidenceMatches(last.releaseBinding.evidence, evidence)
+      )
+        approvals[`${digest}#${last.id}`] = last;
+    }
+    approvals[digest] = answer;
+  }
+
   private ownerAnswer(digest: string, at: string, allowUsed: boolean) {
-    const approval = this.state.approvals[digest];
+    const approval = this.savedOwnerAnswer(digest);
     if (approval && this.inbound.roots) {
       const kid = decodeJws(approval.jws).header?.kid;
       if (
@@ -21413,8 +21450,7 @@ export class AgentRuntime {
       instantBefore(at, approval.validUntil) &&
       instantAtOrBefore(approval.issuedAt, at) &&
       !this.approvalBeforeStop(approval.issuedAt) &&
-      !this.approvalClosed(approval.id, allowUsed) &&
-      this.answerEvidenceMatches(digest, approval.releaseBinding?.evidence)
+      !this.approvalClosed(approval.id, allowUsed)
     )
       return approval;
     return undefined;
@@ -21969,7 +22005,7 @@ export class AgentRuntime {
     const pending = this.state.pending[a.actionDigest];
     if (held && !this.keepsRecordByPolicy()) return this.resumeConfigurationHold(held, a);
     if (!held)
-      this.state.approvals[a.actionDigest] = {
+      this.saveOwnerAnswer(a.actionDigest, {
         id: a.id,
         decision: a.decision,
         issuedAt: a.issuedAt,
@@ -21977,7 +22013,7 @@ export class AgentRuntime {
         jws,
         ...(a.payment ? { payment: a.payment } : {}),
         ...(pending?.releaseBinding ? { releaseBinding: copyData(pending.releaseBinding) } : {}),
-      };
+      });
     const proofDigest = digestOf(jws);
     this.state.auditApprovalProofs[proofDigest] = jws;
     this.record({
@@ -24032,7 +24068,10 @@ export class AgentRuntime {
       }
       const release = {
         message: new MessageNode(message.id, prepared.dataset),
-        evidence: approvalEvidence ?? (opts.held || opts.again ? (false as const) : undefined),
+        // A document that is given again is the one that was compared when it was made.
+        evidence: opts.again
+          ? (false as const)
+          : (approvalEvidence ?? (opts.held ? (false as const) : undefined)),
         messageDigest: preparedDigest,
         intent: ActionIntentNode.toNode(opts.intent),
         ...(terms ? { termsDigest: digestOf(terms) } : {}),
@@ -24309,7 +24348,7 @@ export class AgentRuntime {
         ends: [
           opts.again?.mandate?.validUntil,
           opts.again ? this.statusAnswers?.validUntil(statusOf) : undefined,
-          this.state.approvals[opts.again?.approval ?? ""]?.validUntil,
+          withReleaseAnswers(() => this.savedOwnerAnswer(opts.again?.approval ?? ""))?.validUntil,
           opts.approvalIntent ? ownerApproval?.validUntil : undefined,
         ],
         lapse: () => {

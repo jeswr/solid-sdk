@@ -12,13 +12,14 @@ import { transition } from "../src/core/conversation.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { JsonObject, Message } from "../src/core/types.js";
 import { ORGANISATION_APPROVAL_TYP } from "../src/gates/approvals.js";
-import { signMandate } from "../src/mechanisms/mandate.js";
+import { signApproval, signMandate } from "../src/mechanisms/mandate.js";
 import { signStatement } from "../src/mechanisms/statements.js";
 import { MessageNode } from "../src/model/message-nodes.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
 import type { AgentRuntime, AgentRuntimeOptions, OutboundMessage } from "../src/runtime/agent.js";
 import type { EffectAdapter, HandlerContext, OperationHandler } from "../src/runtime/operations.js";
+import { wireDigest } from "../src/runtime/transmission.js";
 import { craftSigned, mandateOf, signClaim } from "../src/scenarios/common.js";
 import { domainValue, FileStateStore, MemoryStateStore } from "../src/store/state.js";
 import { carriageBytes } from "../src/wire/carriage.js";
@@ -431,6 +432,91 @@ it("keeps a structured message's held document when it resumes", async () => {
   expect(await packetDocumentDigest(out.wire as MessagePacket, "jws")).toBe(digest);
   expect(out.message.inReplyTo).toBe(f.parent);
   await admitted(f.peer, out);
+});
+
+it.each([
+  "approve",
+  "deny",
+  "deny, and ends first",
+] as const)("keeps a queued delivery's own answer after a later answer (%s) about other evidence", async (later) => {
+  const f = await fixture({ hold: true });
+  const evidence = async (value: number) => [
+    {
+      role: "credential" as const,
+      format: "jws-compact" as const,
+      value: await signClaim(f.receiver.ownerKey, {
+        id: "urn:claim:structured-answer",
+        issuer: principal.party,
+        subject: principal.party,
+        claimType: "test",
+        method: "recorded-by-authority",
+        value,
+      }),
+    },
+  ];
+  const ask = async (value: number, ref: string = f.agreement) => {
+    const held = await f.runtime.sendMessage(f.conversation, {
+      kind: "deliver",
+      body: delivery(ref, f.agreement),
+      intent: {
+        action: "distribute",
+        operation: operation.id,
+        target: operation.id,
+        recipient: sender.party,
+        conversation: f.conversation,
+        parameters: {},
+      },
+      evidence: await evidence(value),
+    });
+    expect(held).toMatchObject({ disposition: "pending-approval", outbound: [] });
+    return required(held.pendingApproval).actionDigest;
+  };
+  const answer = async (digest: string, decision: "approve" | "deny", seconds = 3600) =>
+    f.runtime.submitApproval(
+      await signApproval(f.receiver.ownerKey, {
+        type: "OwnerApproval",
+        id: `urn:approval:${decision}-${seconds}`,
+        issuer: principal.party,
+        actor: principal.actor,
+        actionDigest: digest,
+        conversation: f.conversation,
+        decision,
+        issuedAt: f.now().toISOString(),
+        validUntil: new Date(f.now().getTime() + seconds * 1000).toISOString(),
+      }),
+    );
+  const digest = await ask(1);
+  const first = required((await answer(digest, "approve")).outbound[0]);
+  const invocation = required(
+    (await f.peer.invokeUnderAgreement({ conversation: f.conversation, operation, input: {} }))
+      .outbound[0],
+  );
+  await admitted(f.runtime, invocation);
+  expect(await ask(2, invocation.id)).toBe(digest);
+  const second = (await answer(digest, later === "approve" ? "approve" : "deny", 60)).outbound;
+  expect(second).toHaveLength(later === "approve" ? 1 : 0);
+
+  f.runtime.close();
+  if (later === "deny, and ends first") f.advance(61_000);
+  const reopened = await f.make();
+  for (const out of [first, ...second]) {
+    expect(
+      await reopened.transmit(
+        {
+          messageId: out.id,
+          binding: "test",
+          externalId: out.id,
+          wireDigest: wireDigest(out.wire),
+        },
+        {
+          send: async (_, lastCheck) => {
+            lastCheck();
+            return { outcome: "accepted", providerRef: out.id };
+          },
+        },
+      ),
+    ).toMatchObject({ status: "sent" });
+  }
 });
 
 it("keeps the direct HTTP outbox fallback before its history step is saved", async () => {
