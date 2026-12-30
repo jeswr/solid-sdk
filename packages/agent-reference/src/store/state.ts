@@ -417,6 +417,8 @@ export interface RuntimeState {
     string,
     {
       readonly createdAt?: string;
+      /** Made for each opening of the question. Its digest covers it. */
+      readonly opening?: string;
       digest: string;
       message: import("../core/types.js").AnyMessage;
       wire: WireMessage;

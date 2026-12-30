@@ -608,6 +608,12 @@ export interface AgentRuntimeOptions {
    * about another record holds nothing.
    */
   readonly earlierClaims?: readonly EarlierClaim[];
+  /**
+   * With trust roots: end the open questions about senders that an earlier version asked. Without
+   * it, an agent with such a question doesn't open. Nobody can answer the question any more, so
+   * the sender has to send a new message.
+   */
+  readonly endEarlierQuestions?: boolean;
   /** Keep the principal's question in the private checkpoint with the held action. */
   readonly retainApprovalPrompts?: boolean;
   /**
@@ -718,6 +724,12 @@ interface UnfinishedStop {
   readonly verification: Awaited<ReturnType<typeof verifyStatement>>["verification"];
   /** When the stop took effect. State saved by an earlier version lacks it. */
   readonly at?: string;
+}
+
+/** A stop that arrived, with what its own step or a later instruction needs to apply it. */
+interface WaitingStop {
+  readonly at: string;
+  readonly check: Awaited<ReturnType<typeof verifyStatement>>["verification"];
 }
 
 /** Whether a delivery carries what was evaluated under its identifier before (CORE-IN-2a). */
@@ -1253,6 +1265,8 @@ export class AgentRuntime {
   /** The latest gate decision, as the entries that follow from it state it (CORE-R-2). */
   private decided?: { outcome?: string; about: RowAbout };
   private readonly newId: () => string;
+  /** An identifier that only our own saved state holds. */
+  private readonly makeId: () => string;
   #implementation!: SignedImplementation;
   #implementationKey!: SigningKey;
   #implementationPending = false;
@@ -1458,6 +1472,7 @@ export class AgentRuntime {
         this.earlierRanges.push(earlierRange(claim, options.identity.actor));
     this.clock = options.now ?? (() => new Date());
     const idSource = options.newId ?? newUrn;
+    this.makeId = idSource;
     this.newId = () => this.registerIdentifier(idSource());
     for (const handler of options.handlers)
       this.registerHandler(
@@ -1475,6 +1490,11 @@ export class AgentRuntime {
       });
     for (const k of options.actorKeys ?? []) this.keysByAlg.set(k.alg, k);
     this.state = this.store.load();
+    // Before anything is written or taken back.
+    if (options.gates?.trustRoots && !options.endEarlierQuestions && this.earlierQuestions().length)
+      throw new Error(
+        "This state has an open question about a sender from an earlier version. Open it with endEarlierQuestions to end that question. The sender then has to send again.",
+      );
     this.interruptedSends = new Set(
       Object.values(this.state.transmissions ?? {})
         .filter(({ status }) => status === "attempting")
@@ -2104,9 +2124,15 @@ export class AgentRuntime {
       ...(gate.trustRoots && {
         pendingContinuity: () => this.state.rootEvidence?.pendingContinuity,
         mandates: () => this.state.rootEvidence?.mandates,
-        checkRootLookup: () => {
+        checkRootLookup: (begins) => {
           this.assertOpen();
           this.throwIfSnapshotNotSynced();
+          // A stopped agent looks nothing up for a message that comes in.
+          if (begins && this.stopped && this.inboundWindows) {
+            const detail = "The principal stopped the agent.";
+            if (this.admission) this.reject("stopped-by-principal", detail);
+            throw new RejectError("stopped-by-principal", detail);
+          }
         },
       }),
       conversationScope: (id) => {
@@ -2679,11 +2705,6 @@ export class AgentRuntime {
         )
       : options.trust;
     const rt = new AgentRuntime({ ...options, conformance, trust });
-    // Nothing is written before this.
-    if (roots && Object.values(rt.state.trustHolds).some(({ about }) => !about))
-      throw new Error(
-        "Trust roots cannot take over an open trust question of an earlier version. Stop the agent with that version first, which ends its open questions, and then open it with this one.",
-      );
     await rt.claimPrincipal();
     if (roots) {
       rt.flushContinuity();
@@ -2743,6 +2764,7 @@ export class AgentRuntime {
         rt.#implementationPending = false;
       rt.ensureRecordWritable();
     }
+    if (roots) rt.endEarlierQuestions();
     if (rt.keepsRecordByPolicy()) rt.finishInterruptedConfiguration();
     await rt.loadInitialMandate(deferRecords);
     if (roots) {
@@ -3171,11 +3193,13 @@ export class AgentRuntime {
    * Verified stops that are not fully applied: they wait for the current step to end, or their
    * own step failed. All work obeys them already. Each has the time when it arrived.
    */
-  private readonly waitingStops = new Map<PrincipalInstruction, string>();
+  private readonly waitingStops = new Map<PrincipalInstruction, WaitingStop>();
 
   /** When the first stop that still waits arrived. What came to an end later was ended by it. */
   private stopArrivedAt(): string | undefined {
-    return [...this.waitingStops.values()].sort((a, b) => Date.parse(a) - Date.parse(b))[0];
+    return [...this.waitingStops.values()]
+      .map(({ at }) => at)
+      .sort((a, b) => Date.parse(a) - Date.parse(b))[0];
   }
 
   private get stopped(): boolean {
@@ -3215,9 +3239,9 @@ export class AgentRuntime {
     const arrived = action === "stop" ? verify() : undefined;
     let waiting: PrincipalInstruction | undefined;
     const stopsNow = arrived?.then(
-      ({ instruction }) => {
+      ({ instruction, check }) => {
         waiting = instruction;
-        if (waiting) this.waitingStops.set(waiting, this.now());
+        if (waiting) this.waitingStops.set(waiting, { at: this.now(), check: check.verification });
         return !!waiting;
       },
       () => false, // The queued step below reports it.
@@ -3228,7 +3252,9 @@ export class AgentRuntime {
       const digest = check.verification.protectedObject;
       // Finish an earlier stop whose own step failed. A copy of that stop asks for no more.
       const finished = this.finishStop();
-      if (accepted && finished?.digest === digest) {
+      // A resume that went first applied this stop as well.
+      const done = waiting && !this.waitingStops.has(waiting) && this.instructionApplied(digest);
+      if (accepted && (done || finished?.digest === digest)) {
         if (waiting) this.waitingStops.delete(waiting);
         this.outbound.principalInstruction(action);
         return this.result("local", { outbound: [] });
@@ -3269,31 +3295,37 @@ export class AgentRuntime {
       }
       const { sequence, issuer } = instruction;
       const applied = { action, sequence, issuer, digest };
-      if (control.stopped) {
-        // Save the stop with what it still has to do, so that it outlives a failure to do it.
-        this.state.principalControl = control;
-        const pending: UnfinishedStop = {
-          ...applied,
-          verification: check.verification,
-          at: this.stopArrivedAt() ?? at,
-        };
-        this.setDomain(UNFINISHED_STOP_KEY, pending as unknown as Json);
-        for (const stop of stops) this.waitingStops.delete(stop);
-        this.saveState();
-        this.finishStop();
-      } else {
-        // A resume finishes this for a stop that failed before it could.
-        if (this.stopped) this.cancelApprovals(this.stopArrivedAt() ?? at);
+      if (control.stopped) this.applyStop(applied, check.verification, control, stops, at);
+      else {
+        // The newest stop that still waits comes first, as if its own step had run.
+        const last = stops.sort((a, b) => a.sequence - b.sequence).at(-1);
+        const stop = last && this.waitingStops.get(last);
+        if (last && stop)
+          this.applyStop(
+            {
+              action: "stop",
+              sequence: last.sequence,
+              issuer: last.issuer,
+              digest: stop.check.protectedObject,
+            },
+            stop.check,
+            { ...control, stopped: true, sequence: last.sequence },
+            stops,
+            at,
+          );
+        else if (this.stopped) this.cancelApprovals(at);
+        const head = this.ledger.head();
         this.recordInstruction(applied, check.verification, at);
+        const stopped = this.state.principalControl;
         this.state.principalControl = control;
         try {
           this.persist();
         } catch (error) {
           // An agent runs again only once its resume is saved.
-          this.state.principalControl = previous;
+          this.state.principalControl = stopped;
+          if (this.ledger.head().seq > head.seq) this.takeBack(head);
           throw error;
         }
-        for (const stop of stops) this.waitingStops.delete(stop);
       }
       this.outbound.principalInstruction(action);
       const run = action === "resume" ? await this.releaseWaitingAnswers() : undefined;
@@ -3306,6 +3338,31 @@ export class AgentRuntime {
     return stopsNow && this.statusAnswers
       ? this.statusAnswers.ahead(stopsNow, apply)
       : this.exclusive(apply);
+  }
+
+  /** Save the stop with what it still has to do, so that it outlives a failure to do it. */
+  private applyStop(
+    applied: Omit<UnfinishedStop, "verification" | "at">,
+    verification: UnfinishedStop["verification"],
+    control: NonNullable<RuntimeState["principalControl"]>,
+    stops: readonly PrincipalInstruction[],
+    at: string,
+  ): void {
+    this.state.principalControl = control;
+    const pending: UnfinishedStop = { ...applied, verification, at: this.stopArrivedAt() ?? at };
+    this.setDomain(UNFINISHED_STOP_KEY, pending as unknown as Json);
+    for (const stop of stops) this.waitingStops.delete(stop);
+    this.saveState();
+    this.finishStop();
+  }
+
+  private instructionApplied(digest: string): boolean {
+    return this.auditEntries().some(
+      ({ record }) =>
+        record.type === "principal-instruction" &&
+        record.outcome === "applied" &&
+        record.digest === digest,
+    );
   }
 
   private unfinishedStop(): UnfinishedStop | undefined {
@@ -3338,10 +3395,10 @@ export class AgentRuntime {
   ): void {
     // Rows that no saved state covers are dropped before the comparison.
     this.settleRecord();
-    const rows = this.auditEntries().map(({ record }) => record);
     const { digest } = applied;
+    if (this.instructionApplied(digest)) return;
+    const rows = this.auditEntries().map(({ record }) => record);
     const own = (row: LedgerRecord) => row.type === "principal-instruction";
-    if (rows.some((row) => own(row) && row.outcome === "applied" && row.digest === digest)) return;
     const last = rows.findLast(
       (row) => own(row) || (row.type === verification.type && row.protectedObject === digest),
     );
@@ -6887,7 +6944,10 @@ export class AgentRuntime {
   }
 
   /** The rows of a question that ended without an answer (CORE-C-7). */
-  private endRootQuestion(hold: TrustHold, reason: "expired" | "stopped-by-principal"): void {
+  private endRootQuestion(
+    hold: TrustHold,
+    reason: "expired" | "stopped-by-principal" | "question-ended",
+  ): void {
     const { message, digest } = hold;
     const about = this.rootQuestionAbout(hold);
     const expired = reason === "expired";
@@ -6908,15 +6968,20 @@ export class AgentRuntime {
         ...about,
       },
       digest,
-      expired ? "approval-denied" : reason,
-      expired ? "The question expired." : "The principal stopped the agent.",
-      !expired,
+      reason === "stopped-by-principal" ? reason : "approval-denied",
+      {
+        expired: "The question expired.",
+        "stopped-by-principal": "The principal stopped the agent.",
+        "question-ended": "The question was ended when the agent was opened.",
+      }[reason],
+      true,
     );
     this.dropRootQuestion(hold, reason, expired ? this.rootQuestionEnd(hold) : undefined);
   }
 
   /** Take back the rows that a failed write left after the head of the record. */
   private settleRecord(): void {
+    this.ledger.settle?.();
     this.ensureRecordWritable();
     const head = this.ledger.head();
     if ((this.ledger.entries().at(-1)?.seq ?? head.seq) > head.seq) this.takeBack(head);
@@ -6929,6 +6994,37 @@ export class AgentRuntime {
     // A stop that could not finish came first.
     this.finishStop();
     this.endRootQuestions(this.stopArrivedAt() ?? this.now());
+  }
+
+  /** The questions of an earlier version, which did not save what they were about. */
+  private earlierQuestions(): TrustHold[] {
+    return Object.values(this.state.trustHolds).filter(({ about }) => !about);
+  }
+
+  /** End them in one write. Their rows leave out the check and the rule, which nobody knows. */
+  private endEarlierQuestions(): void {
+    const holds = this.earlierQuestions();
+    if (!holds.length) return;
+    this.settleRecord();
+    const seen = this.replayTable();
+    for (const { message, wire, kid } of holds) {
+      const wireDigest = this.inbound.replayDigest(wire);
+      seen[this.replayKeys(message, true).refused] = {
+        digest: digestOf(message),
+        ...(wireDigest && { wireDigest }),
+        senderKid: kid,
+        expiresAt: message.expiresAt,
+        conversation: message.conversation,
+        disposition: "rejected",
+        responses: [],
+      };
+    }
+    const trustHolds = Object.fromEntries(
+      Object.entries(this.state.trustHolds).filter(([, { about }]) => about),
+    );
+    this.commitAlone({ ...this.state, trustHolds, seen }, () => {
+      for (const hold of holds) this.endRootQuestion(hold, "question-ended");
+    });
   }
 
   /** With trust roots, a write of its own between two messages: all of it is saved, or none. */
@@ -12339,12 +12435,12 @@ export class AgentRuntime {
   private senderReviewDigest(
     requestId: string,
     sender: Answer,
-    { createdAt, expiresAt }: Pick<TrustHold, "createdAt" | "expiresAt">,
+    { opening, expiresAt }: Pick<TrustHold, "opening" | "expiresAt">,
     { digest, documentDigest }: Pick<SeenEntry, "digest" | "documentDigest">,
   ) {
     return digestOf({
       requestId,
-      createdAt,
+      opening,
       principal: this.trust.data.owner,
       question: sender.question,
       expiresAt,
@@ -12381,14 +12477,14 @@ export class AgentRuntime {
     // A message is still accepted for a moment after its expiry. No answer could reach it then.
     if (!instantBefore(this.now(), expiresAt))
       return this.refuseUnknownSource("The time to ask the principal about the source is over.");
-    const digest = (hold: Pick<TrustHold, "createdAt" | "expiresAt">) =>
+    const digest = (hold: Pick<TrustHold, "opening" | "expiresAt">) =>
       change && !claim
         ? this.senderReviewDigest(requestId, { question, result }, hold, replay)
         : digestOf({
             requestId,
             principal: this.trust.data.owner,
             question,
-            createdAt: hold.createdAt,
+            opening: hold.opening,
             expiresAt: hold.expiresAt,
           });
     const message = digestOf(msg);
@@ -12415,19 +12511,12 @@ export class AgentRuntime {
       ? `${text} The sender names ${identifier} as issuer of claim ${claim.id ?? digestOf(claim)} (${claim.claimType})${claim.subject ? ` about ${claim.subject}` : ""} for ${purpose}. May this statement be relied on for this action only?`
       : `${text} The sender says it acts for ${party} for ${purpose}, actions ${actions.join(", ")}, claims ${claimTypes.join(", ") || "none"}. A yes accepts whoever controls ${identifier} for this scope until ${expiresAt}. An unexplained key change will be asked about again.`;
     const trace = rootTrace(result);
-    // An answer fits one opening, also when the same question opens twice in a millisecond.
-    const before = new Set([
-      ...Object.values(this.state.trustHolds).map((hold) => hold.digest),
-      ...this.auditEntries().flatMap(({ record }) =>
-        record.type === "trust-requested" ? [record.digest] : [],
-      ),
-    ]);
-    let createdAt = this.now();
-    while (before.has(digest({ createdAt, expiresAt })))
-      createdAt = new Date(Date.parse(createdAt) + 1).toISOString();
-    const asked = digest({ createdAt, expiresAt });
+    // An answer fits one opening. The time only serves for the deadline.
+    const opening = this.makeId();
+    const asked = digest({ opening, expiresAt });
     const hold: TrustHold = {
-      createdAt,
+      createdAt: this.now(),
+      opening,
       digest: asked,
       question: prompt,
       resolution: trace.resolution,
@@ -22054,9 +22143,9 @@ export class AgentRuntime {
    * or used up, and resumes nothing, even when it names another action that is waiting.
    */
   refuseApproval(jws: string, reason: ReasonCode = "approval-mismatch"): Promise<StepResult> {
-    if (this.inbound.roots && !jws) return Promise.resolve(this.unsupportedRoots());
     return this.exclusive(async () => {
       this.expireRootHolds();
+      if (this.inbound.roots && !jws) return this.unsupportedRoots();
       const verified = await this.verifyOwnerApproval(jws);
       const signed = verified.ok ? verified.approval : verified.expiredApproval;
       if (signed && this.keepsRecordByPolicy()) {
@@ -22259,9 +22348,14 @@ export class AgentRuntime {
       try {
         if (this.inbound.roots) {
           this.expireRootHolds();
+          if (!jws) return this.unsupportedRoots();
           const checked = await this.preflightApproval(jws);
-          if (!checked.ok) return this.result("rejected", { reason: checked.reason, outbound: [] });
           const verified = await this.verifyOwnerApproval(jws);
+          if (!checked.ok) {
+            const signed = verified.ok ? verified.approval : verified.expiredApproval;
+            const late = signed && this.refuseLateApproval(signed, this.answerTarget(signed));
+            return late || this.refuseSignedApproval(verified, checked.reason);
+          }
           if (!verified.ok) return this.unsupportedRoots();
           const pending = this.state.pending[verified.approval.actionDigest];
           const conv = pending && this.state.conversations[pending.conversation];

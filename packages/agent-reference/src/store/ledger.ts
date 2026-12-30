@@ -134,6 +134,8 @@ export interface EvidenceLedger {
   recoverUncommittedSuffix?(head: LedgerHead): void;
   /** Take back the rows after a head of this writer. Their writer must not have relied on them. */
   takeBack(head: LedgerHead): void;
+  /** Take back what a failed append left behind, before anything reads the record. */
+  settle?(): void;
   /** Write retention checkpoints and return the deletion to perform after saving the head. */
   preparePruning?(at: string, statement?: string): (() => void) | undefined;
   /** Keep every entry for its stated period. Turns count-based pruning off for good. */
@@ -853,7 +855,7 @@ export class FileLedger implements EvidenceLedger {
    * caller was told that the row was not written. A repeated sync proves nothing, because the
    * system can drop unwritten pages when the first one fails.
    */
-  private settle(): void {
+  settle(): void {
     if (this.unsettled) this.recoverUncommittedSuffix(this.head());
   }
 

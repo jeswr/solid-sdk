@@ -802,9 +802,11 @@ lookup releases and commits nothing, and the next lookup after reopening reads t
 A call to a provider that had begun stays `uncertain` after reopening, also when the provider was
 never reached. Reconciliation settles it, and nothing is sent twice.
 Trust roots cannot be combined with `signed-offer-acceptance` 0.2, `usage-control` 0.2 or signed
-mandate status answers yet. Creating such an agent fails before anything is written. It also fails
-with a saved trust question that an earlier version opened: stop the agent with that version, which
-ends its open questions, and then open it with this one.
+mandate status answers yet. Creating such an agent fails before anything is written.
+An open question about a sender that an earlier version asked can't be answered any more, because
+that version didn't save what it was about. Creating an agent with one fails too, unless the host
+sets `endEarlierQuestions`. The question then ends as unused, and the sender has to send a new
+message.
 A prose reply to a request that trust roots admitted works until the runtime closes. After reopening
 it is refused with `protocol-violation`, because the saved request cannot be verified again yet.
 

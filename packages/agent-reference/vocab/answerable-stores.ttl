@@ -1458,6 +1458,11 @@ awp:trustQuestionAbout a rdf:Property;
     rdfs:comment "The rule and the configuration of the decision that asked the principal about a held message.";
     rdfs:domain awp:TrustHold; rdfs:range rdfs:Resource .
 
+awp:trustQuestionOpening a rdf:Property;
+    rdfs:label "Trust question opening";
+    rdfs:comment "An identifier made each time the principal is asked about a held message.";
+    rdfs:domain awp:TrustHold; rdfs:range xsd:string .
+
 awp:configurationHoldPrompt a rdf:Property;
     rdfs:label "Held message question";
     rdfs:comment "The question that the principal was asked about the held message.";
