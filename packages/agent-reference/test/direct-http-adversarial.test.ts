@@ -118,7 +118,7 @@ describe("request framing", () => {
     {
       receive,
       endpointsFor: () => [],
-      replyWithheld: () => undefined,
+      mayRepeatReply: () => true,
       transmit: vi.fn(),
     },
     { maxEnvelopeBytes: 16 },
@@ -171,7 +171,7 @@ describe("request framing", () => {
         {
           receive,
           endpointsFor: () => [],
-          replyWithheld: () => undefined,
+          mayRepeatReply: () => true,
           transmit: vi.fn(),
         },
         { maxInProgress: 1, deadlineMs: 20 },
@@ -199,7 +199,7 @@ describe("request framing", () => {
       {
         receive,
         endpointsFor: () => [],
-        replyWithheld: () => undefined,
+        mayRepeatReply: () => true,
         transmit: vi.fn(),
       },
       { maxInProgress: 1, deadlineMs: 20 },
@@ -564,7 +564,7 @@ it.each([
     {
       receive: runtime.receive.bind(runtime),
       endpointsFor: () => [endpoint],
-      replyWithheld: runtime.replyWithheld.bind(runtime),
+      mayRepeatReply: runtime.mayRepeatReply.bind(runtime),
       transmit: runtime.transmit.bind(runtime),
     },
     { exchange },

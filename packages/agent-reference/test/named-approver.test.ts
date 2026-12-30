@@ -2925,7 +2925,7 @@ it.each([
       {
         receive: f.runtime.receive.bind(f.runtime),
         endpointsFor: () => ["https://peer.example/awp/exchange"],
-        replyWithheld: f.runtime.replyWithheld.bind(f.runtime),
+        mayRepeatReply: f.runtime.mayRepeatReply.bind(f.runtime),
         transmit: f.runtime.transmit.bind(f.runtime),
       },
       { exchange },
@@ -3359,17 +3359,12 @@ it.each([
   }
 });
 
-it.each([
-  false,
-  true,
-])("sends its approval request whatever the agent's own words say about the count (older entry: %s)", async (older) => {
+it("sends its approval request whatever the agent's own words say about the count", async () => {
   const f = await fixture({ webId: true });
   try {
     const request = required((await f.runtime.pendingNamedApprovalRequests())[0]);
     const { outbox } = f.runtime["state"];
-    const { conveyance, ...rest } = required(outbox[request.messageId]);
-    expect(conveyance).toMatchObject({ bodyClaims: [] });
-    if (older) outbox[request.messageId] = rest;
+    expect(outbox[request.messageId]?.conveyance).toMatchObject({ bodyClaims: [] });
     Object.assign(f.runtime["options"].gates as object, {
       vocabulary: { "input.count": { type: "number", claimType: "fictional" } },
     });

@@ -835,12 +835,14 @@ export class OutboundGate {
     return this.deps.withConfiguration ? this.deps.withConfiguration(configuration, run) : run();
   }
 
-  /** Record a stop, under the configuration that the message names. */
   refuseQueuedRelease(
     message: AnyMessage,
     refusal: RefusalDetails & { reason?: string; statusRule?: true },
   ): void {
-    this.underConfiguration(message, () => this.recordQueuedRefusal(message, refusal));
+    // What the body says was decided under the configuration that the message names.
+    if (refusal.bodyClaim)
+      this.underConfiguration(message, () => this.recordQueuedRefusal(message, refusal));
+    else this.recordQueuedRefusal(message, refusal);
   }
 
   private recordQueuedRefusal(
@@ -5360,66 +5362,10 @@ export class OutboundGate {
   }
 
   /**
-   * What the typed claims in the body decide for this purpose and recipient (CORE-OUT-12): why the
-   * purpose does not need them, whether the body holds data that no vocabulary types, or what the
-   * terms of each context item of these types answer.
-   */
-  private bodyClaimDecision(
-    message: AnyMessage,
-    payload: { readonly claims: readonly string[]; readonly unknown: boolean },
-    at: {
-      readonly content?: ContentProfile;
-      readonly known?: KnownContent;
-      readonly purpose?: Iri;
-      readonly recipient?: Iri;
-      readonly retentionDays?: number;
-    },
-  ) {
-    const { claims } = payload;
-    const { gate, memory } = this.deps;
-    const needs = at.purpose
-      ? { ...at.content?.purposes, ...gate.purposes }[at.purpose]
-      : undefined;
-    const need: "missing-context" | "excessive-scope" | undefined =
-      claims.length > 0 && !needs
-        ? "missing-context"
-        : claims.some((claim) => !needs?.includes(claim))
-          ? "excessive-scope"
-          : undefined;
-    const vocabulary = {
-      ...CORE_CONTENT_VOCABULARY,
-      ...gate.vocabulary,
-      ...at.content?.vocabulary,
-    };
-    const untyped =
-      !need && payload.unknown && freeStrings(message.body, vocabulary, at.known).length === 0;
-    const items: { item: ContextItem; terms: TermsVerdict; recipientBlock?: Resolution }[] = [];
-    let blocked: { terms: TermsVerdict; recipientBlock?: Resolution } | undefined;
-    if (!need && !untyped)
-      for (const item of memory.context(gate.taskId ?? message.conversation)) {
-        if (!claims.includes(item.claimType)) continue;
-        const checked = this.distributionTermsWithRecipient(item.terms, {
-          target: item.id,
-          purpose: at.purpose,
-          recipient: at.recipient,
-          retentionDays: at.retentionDays,
-        });
-        items.push({ item, ...checked });
-        const { terms } = checked;
-        if (
-          terms.verdict !== "pass" &&
-          (!blocked || termsVerdictPriority(terms) > termsVerdictPriority(blocked.terms))
-        )
-          blocked = checked;
-        if (terms.reason === "prohibited" || terms.prohibited) break;
-      }
-    return { need, untyped, items, blocked };
-  }
-
-  /**
-   * Why the body of a saved message must not leave now. `claims` names the claim types that were
-   * found in it when it was made. A version of a configuration keeps its vocabulary (CORE-L-17), so
-   * the body is not read again: only what is allowed for these types is decided again.
+   * Why the body of a saved message must not leave now (CORE-OUT-12). `claims` names the claim
+   * types that were found in it when it was made. A version of a configuration keeps its
+   * vocabulary (CORE-L-17), so the body is not read again: only what the purpose and the terms
+   * allow for these types is decided again, under the configuration that the message names.
    */
   savedBodyRefusal(
     message: AnyMessage,
@@ -5430,31 +5376,46 @@ export class OutboundGate {
       readonly retentionDays?: number;
     },
   ): ReleaseRefusal | undefined {
-    if (saved.claims.length === 0) return;
-    const { need, blocked } = this.underConfiguration(message, () =>
-      this.bodyClaimDecision(
-        message,
-        { claims: saved.claims, unknown: false },
-        { ...saved, recipient: message.to?.party ?? message.to?.actor },
-      ),
-    );
-    if (need)
+    return this.underConfiguration(message, () => {
+      const { claims, purpose, retentionDays } = saved;
+      const { gate, memory } = this.deps;
+      const needs = purpose ? { ...saved.content?.purposes, ...gate.purposes }[purpose] : undefined;
+      if (claims.some((claim) => !needs?.includes(claim)))
+        return {
+          reason: needs ? "excessive-scope" : "missing-context",
+          bodyClaim: true,
+          check: "disclosure",
+          verdict: "indeterminate",
+          detail: "The purpose no longer needs what the message says.",
+        };
+      let blocked: { terms: TermsVerdict; recipientBlock?: Resolution } | undefined;
+      for (const item of memory.context(gate.taskId ?? message.conversation)) {
+        if (!claims.includes(item.claimType)) continue;
+        const checked = this.distributionTermsWithRecipient(item.terms, {
+          target: item.id,
+          purpose,
+          recipient: message.to?.party ?? message.to?.actor,
+          retentionDays,
+        });
+        const { terms } = checked;
+        if (
+          terms.verdict !== "pass" &&
+          (!blocked || termsVerdictPriority(terms) > termsVerdictPriority(blocked.terms))
+        )
+          blocked = checked;
+        if (terms.reason === "prohibited" || terms.prohibited) break;
+      }
+      if (!blocked) return;
+      const { terms, recipientBlock } = blocked;
       return {
-        reason: need,
-        bodyClaim: true,
-        check: "disclosure",
-        verdict: "indeterminate",
-        detail: "The purpose no longer needs what the message says.",
-      };
-    if (blocked)
-      return {
-        reason: blocked.terms.reason,
+        reason: terms.reason,
         bodyClaim: true,
         check: "data-terms",
-        ...(blocked.terms.verdict === "indeterminate" && { verdict: "indeterminate" }),
-        ...(blocked.recipientBlock && { block: blocked.recipientBlock }),
+        ...(terms.verdict === "indeterminate" && { verdict: "indeterminate" as const }),
+        ...(recipientBlock && { block: recipientBlock }),
         detail: "The terms of what the message says no longer allow this release.",
       };
+    });
   }
 
   private checkMessageRelease(
@@ -6446,14 +6407,13 @@ export class OutboundGate {
     const payload = claims.payload;
     if (payload) {
       bodyClaims = payload.claims;
-      const body = this.bodyClaimDecision(message, payload, {
-        content: opts.content,
-        known,
-        purpose,
-        recipient: intent.recipient,
-        retentionDays,
-      });
-      const { need: reason } = body;
+      const needs = purpose ? purposes?.[purpose] : undefined;
+      const reason =
+        payload.claims.length > 0 && !needs
+          ? "missing-context"
+          : payload.claims.some((c) => !needs?.includes(c))
+            ? "excessive-scope"
+            : undefined;
       if (reason) {
         if (itemStop) return stopForItem(itemStop);
         if (confirmed) return stopRepeated(confirmed);
@@ -6469,7 +6429,10 @@ export class OutboundGate {
         return finish("stop", reason);
       }
       // Unknown strings go through UNS-9 below. Unknown non-string data cannot be assumed public.
-      if (body.untyped) {
+      if (
+        payload.unknown &&
+        freeStrings(body, { ...CORE_CONTENT_VOCABULARY, ...vocabulary }, known).length === 0
+      ) {
         if (itemStop) return stopForItem(itemStop);
         this.verdict(
           verdicts,
@@ -6482,7 +6445,15 @@ export class OutboundGate {
         this.decide("stop", "The untyped payload is held.", "missing-context");
         return finish("stop", "missing-context");
       }
-      for (const { item, terms, recipientBlock } of body.items) {
+      let blocked: TermsVerdict | undefined;
+      for (const item of context) {
+        if (!payload.claims.includes(item.claimType)) continue;
+        const { terms, recipientBlock } = this.distributionTermsWithRecipient(item.terms, {
+          target: item.id,
+          purpose,
+          recipient: intent.recipient,
+          retentionDays,
+        });
         const prohibited = terms.reason === "prohibited" || terms.prohibited;
         if (!itemStop || prohibited)
           this.verdict(
@@ -6496,8 +6467,13 @@ export class OutboundGate {
               ...(recipientBlock ? resolutionTrace(recipientBlock, this.deps.gate) : {}),
             },
           );
+        if (
+          terms.verdict !== "pass" &&
+          (!blocked || termsVerdictPriority(terms) > termsVerdictPriority(blocked))
+        )
+          blocked = terms;
+        if (prohibited) break;
       }
-      const blocked = body.blocked?.terms;
       if (blocked && (!itemStop || termsVerdictPriority(blocked) === prohibitionPriority))
         holdItem(
           blocked.reason,

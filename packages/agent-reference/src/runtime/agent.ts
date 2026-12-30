@@ -364,7 +364,6 @@ import {
   messageStatesTerms,
   peerConfigurationNotice,
   readingValueAllowed,
-  releaseClaims,
 } from "../profile/content.js";
 import {
   buildDescription,
@@ -10044,7 +10043,6 @@ export class AgentRuntime {
         if (steps.has(name)) return async () => target.unsupportedRoots();
         // A repeat needs a current check of the recipient, which this answer can't wait for.
         if (name === "mayRepeatReply") return () => false;
-        if (name === "replyWithheld") return async () => {};
         if (name === "receiveEmail")
           return async () => ({ ok: false, reason: "unsupported-configuration" });
         if (name === "admitStatements")
@@ -18549,23 +18547,18 @@ export class AgentRuntime {
     };
   }
 
-  /** Decide again whether the claims in the body of a saved message may go (CORE-OUT-12). */
+  /**
+   * Decide again whether the claims in the body of a saved message may go (CORE-OUT-12). An entry
+   * that names none has nothing to decide, or is of an earlier version of this agent.
+   */
   private queuedBodyRefusal(entry: OutboxEntry, message: AnyMessage): ReleaseRefusal | undefined {
-    const { purpose, retentionDays } = this.queuedConveyance(entry, message);
-    const { content, vocabulary, known } = this.releaseContent(
-      this.state.conversations[entry.conversation] ?? { id: entry.conversation },
-      message.body,
-      message.kind,
-      entry.conveyance?.contentOperation,
-    );
-    // An older entry does not name its claims. The gate itself built the input of a request for
-    // approval and of a payment, and typed it without claims.
-    const built = !!entry.namedApproval || entry.intent?.action === "pay";
-    const claims =
-      entry.conveyance?.bodyClaims ??
-      (built
-        ? []
-        : (releaseClaims([], message.kind, message.body, vocabulary, known).payload?.claims ?? []));
+    const { bodyClaims: claims, contentOperation, purpose, retentionDays } = entry.conveyance ?? {};
+    if (!claims?.length) return;
+    const operation =
+      (message.body as { operation?: OperationRef }).operation ??
+      contentOperation ??
+      this.state.conversations[entry.conversation]?.operation;
+    const content = operation && this.contentProfiles.get(operationKey(operation));
     return this.outbound.savedBodyRefusal(message, { claims, content, purpose, retentionDays });
   }
 
@@ -20291,70 +20284,28 @@ export class AgentRuntime {
 
   /** Read-only response fence for a reply whose signed bytes were already sent. */
   mayRepeatReply(messageId: Iri): boolean {
-    return !this.repeatedReplyFence(messageId);
-  }
-
-  /**
-   * The last check of a reply that is given again, right before its response is written. Nothing
-   * comes back when the reply may go. Otherwise it stays out of the response (CORE-IN-2a), and the
-   * promise ends when the gate has recorded its stop. The row waits for its turn, like the one of
-   * a first send, because another step can be in the middle of an evaluation now.
-   */
-  replyWithheld(messageId: Iri): Promise<void> | undefined {
-    const refused = this.repeatedReplyFence(messageId);
-    if (!refused) return undefined;
-    const { message, refusal } = refused;
-    if (!message || !refusal) return Promise.resolve();
-    return this.exclusive(async () => {
-      if (refusal === "stopped") this.outbound.stopForPrincipal(message.id, message.conversation);
-      else this.outbound.refuseQueuedRelease(message, refusal);
-      this.persist();
-    }).catch((error: unknown) => {
-      // A closed runtime no longer owns its record.
-      if (!this.closed) throw error;
-    });
-  }
-
-  /** Why a reply is not given again, or undefined if it may go. Not every reason is a stop. */
-  private repeatedReplyFence(messageId: Iri):
-    | {
-        readonly message?: AnyMessage;
-        readonly refusal?: "stopped" | Parameters<OutboundGate["refuseQueuedRelease"]>[1];
-      }
-    | undefined {
-    if (this.closed || this.snapshotNotSynced) return {};
+    if (this.closed || this.stopped || this.snapshotNotSynced) return false;
     const entry = this.state.outbox[messageId];
-    if (!entry) return {};
+    if (!entry) return false;
     const { message } = this.outboundFromEntry(entry);
-    if (this.stopped) return { message, refusal: "stopped" };
-    // The final answer came in, so nothing is refused.
-    if (this.answeredAcceptance(message)) return {};
     const commitment = this.repeatedCommitment(message);
-    const deadline = messageDeadline(message);
-    if (!commitment && !instantBefore(this.now(), deadline))
-      return {
-        message,
-        refusal: { reason: "expired", detail: `message expired at ${deadline}` },
-      };
-    const agreement = this.messageAgreementRefusal(message);
-    // One that waits for its agreement goes later.
-    if (agreement?.reason === "pending-agreement") return {};
-    const ended = agreement ?? (commitment ? undefined : this.endedBasis(entry));
-    if (ended) return { message, refusal: ended };
+    if (
+      this.answeredAcceptance(message) ||
+      (!commitment && !instantBefore(this.now(), messageDeadline(message))) ||
+      this.messageAgreementRefusal(message) ||
+      (!commitment && this.endedBasis(entry))
+    )
+      return false;
     const { countedApprovals } = this;
     this.countedApprovals = new Map(countedApprovals);
     try {
       // The receive turn checked the signed status and named approvers with fresh lookups.
-      return this.withConversation(entry.conversation, () => {
-        const refusal = commitment
-          ? undefined
-          : this.queuedReleaseRefusal(entry, message, "repeat");
-        if (refusal) return { message, refusal };
-        const { holds, reason } = this.disclosureHold(messageId);
-        return holds
-          ? undefined
-          : { message, refusal: { detail: reason ?? "The reply can no longer be shared." } };
-      });
+      return this.withConversation(
+        entry.conversation,
+        () =>
+          (commitment || !this.queuedReleaseRefusal(entry, message, "repeat")) &&
+          this.disclosureHold(messageId).holds,
+      );
     } finally {
       this.countedApprovals = countedApprovals;
     }
@@ -22901,7 +22852,7 @@ export class AgentRuntime {
   }
 
   private releaseContent(
-    conv: Pick<ConversationState, "id" | "operation">,
+    conv: ConversationState,
     body: object,
     kind: MessageKind,
     challenged?: OperationRef,

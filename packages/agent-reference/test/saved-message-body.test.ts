@@ -15,7 +15,8 @@ import { controlsFixture, operation, required, sender } from "./helpers/runtime-
 
 const purpose = "urn:purpose:fictional-quote";
 const score = "score";
-const otherOperation = { id: "urn:op:fictional-other", version: "0.1" };
+/** A later version of the same operation, with its own words. */
+const otherOperation = { ...operation, version: "0.2" };
 const allowed: ItemTerms = {
   policy: { id: "urn:test:terms", permissions: [{ type: "permission", action: "distribute" }] },
 };
@@ -273,23 +274,16 @@ it.each([
   expect(result.status).toBe(way === "sends" ? "sent" : "refused");
 });
 
-it.each([
-  "compacted",
-  "older",
-])("checks the body of an entry without its conversation or claims (%s)", async (entry) => {
+it("leaves an entry of an earlier version, which names no claims, as it was", async () => {
   const f = await fixture({ profile: true });
-  const [out, other] = [await f.ask(), await f.ask()];
-  const state = f.runtime["state"];
-  if (entry === "compacted")
-    for (const { conversation } of [out, other]) delete state.conversations[conversation];
-  else
-    for (const { id } of [out, other]) {
-      const { conveyance: _conveyance, ...rest } = required(state.outbox[id]);
-      state.outbox[id] = rest;
-    }
-  f.enter(prohibited, other.conversation);
+  const out = await f.ask();
+  const { outbox } = f.runtime["state"];
+  const { conveyance: _conveyance, ...rest } = required(outbox[out.id]);
+  outbox[out.id] = rest;
+  f.enter(prohibited, out.conversation);
   expect(f.runtime.disclosureHold(out.id)).toEqual({ protected: false, holds: true });
-  expect(f.runtime.disclosureHold(other.id)).toMatchObject({ holds: false });
+  expect((await transmit(f.runtime, out)).result).toMatchObject({ status: "sent" });
+  expect(f.stops()).toEqual([]);
 });
 
 const claimed = Object.fromEntries(
@@ -316,25 +310,7 @@ it.each([
   expect((await transmit(f.runtime, out)).result.status).toBe(leaves ? "sent" : "refused");
 });
 
-it.each([
-  "a request for approval",
-  "a payment",
-  "another message",
-])("reads the body of an older entry, but not what the gate itself built (%s)", async (what) => {
-  const f = await fixture();
-  const out = await f.ask();
-  f.enter(prohibited, out.conversation);
-  const state = f.runtime["state"];
-  const { conveyance: _conveyance, ...rest } = required(state.outbox[out.id]);
-  state.outbox[out.id] = {
-    ...rest,
-    ...(what === "a request for approval" && { namedApproval: { actionDigest: "sha-256:a" } }),
-    ...(what === "a payment" && { intent: { ...required(rest.intent), action: "pay" } }),
-  };
-  expect(f.runtime.disclosureHold(out.id).holds).toBe(what !== "another message");
-});
-
-it("checks the body right before a repeated reply is written, and records it once", async () => {
+it("checks the body right before a repeated reply is written", async () => {
   const f = await fixture();
   const binding = new DirectHttpBinding(f.runtime);
   const http = directHttpRequest(carriageBytes(await invocation(f)));
@@ -343,19 +319,15 @@ it("checks the body right before a repeated reply is written, and records it onc
   await vi.waitFor(() => expect(f.runtime.transmissions()).toMatchObject([{ status: "sent" }]));
   expect((await binding.handle(http)).body).toEqual(first.body);
   const receive = f.runtime.receive.bind(f.runtime);
-  let expected: object | undefined;
   vi.spyOn(f.runtime, "receive").mockImplementationOnce(async (...args) => {
     const result = await receive(...args);
-    expected = narrow["the terms of an item"](f, required(result.outbound[0]));
+    narrow["the terms of an item"](f, required(result.outbound[0]));
     return result;
   });
   const again = await binding.handle(http);
   expect(again.status).toBe(202);
   expect(again.body).toEqual(new Uint8Array());
-  expect(f.stops()).toEqual([expected]);
   expect(f.runtime.transmissions()).toMatchObject([{ status: "sent", attempts: 1 }]);
-  // The row is in the record under the configuration of the reply, and the gate run has ended.
-  expect(f.ledger.entries().filter(({ record }) => record.outcome === "stop")).toHaveLength(1);
 });
 
 it("ends like a message whose carried statement may not go", async () => {
@@ -413,7 +385,7 @@ it("uses the operation that a receipt was made for, which its body does not name
     bodyClaims: [score],
     contentOperation: operation,
   });
-  // The purpose of this other operation needs nothing.
+  // Under the other version the purpose needs nothing.
   conversations[conversation] = {
     ...required(conversations[conversation]),
     operation: otherOperation,
@@ -423,9 +395,14 @@ it("uses the operation that a receipt was made for, which its body does not name
 });
 
 it.each([
-  true,
-  false,
-])("decides and records under the configuration that the message names (conversation: %s)", async (kept) => {
+  { what: "the body", kept: true },
+  { what: "the body", kept: false },
+  { what: "a carried statement", kept: false },
+])("records $what under the configuration that decided about it (conversation: $kept)", async ({
+  what,
+  kept,
+}) => {
+  const body = what === "the body";
   // The two configurations read the same terms in another way, and name another suite for it.
   const own: Configuration = {
     ...BASELINE,
@@ -442,14 +419,27 @@ it.each([
     },
   });
   const out = await f.ask();
-  f.enter(prohibited, out.conversation);
+  if (body) f.enter(prohibited, out.conversation);
+  else
+    vi.spyOn(
+      f.runtime as unknown as { queuedCarriedItemRefusal: () => unknown },
+      "queuedCarriedItemRefusal",
+    ).mockReturnValue({
+      reason: "unsupported-term",
+      carriedItem: true,
+      check: "data-terms",
+      verdict: "indeterminate",
+      detail: "Fictional.",
+    });
   if (!kept) delete f.runtime["state"].conversations[out.conversation];
   expect((await transmit(f.runtime, out)).result.status).toBe("refused");
   expect(f.stops()).toEqual([
     { check: "data-terms", verdict: "indeterminate", reason: "unsupported-term" },
   ]);
   const row = f.trace.events().findLast(({ kind }) => kind === "check");
-  expect(row?.refs).toMatchObject([{ layer: "usage-control", suite: "odrl-rules" }]);
+  // The message names the first one. Without its conversation, other checks use the default.
+  const suite = body ? "odrl-rules" : "odrl-model-tighten";
+  expect(row?.refs).toMatchObject([{ layer: "usage-control", suite }]);
 });
 
 it("records the principal's block of the recipient's registration", async () => {

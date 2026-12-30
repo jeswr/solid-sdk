@@ -3673,7 +3673,6 @@ describe("inbound trust roots", () => {
       "agreementsHoldingRecord",
       "workHoldingRecord",
       "mayRepeatReply",
-      "replyWithheld",
       "agreementMessages",
       "answeredMessage",
       "holdsForAgreementUnder",

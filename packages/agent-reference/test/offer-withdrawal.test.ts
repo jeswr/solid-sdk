@@ -1767,7 +1767,7 @@ it("repeats an acceptance and its answer after they were sent, and no other mess
     await respondWithReplies(
       {
         transmit: (request, { idempotentResend: _resend, ...io }) => f.b.transmit(request, io),
-        replyWithheld: f.b.replyWithheld.bind(f.b),
+        mayRepeatReply: f.b.mayRepeatReply.bind(f.b),
       },
       [{ request: transmitRequest(change), reply, providerRef: "test" }],
       write,
@@ -6395,7 +6395,7 @@ it.each([
       }
       return result;
     },
-    replyWithheld: (id) => runtime.replyWithheld(id),
+    mayRepeatReply: (id) => runtime.mayRepeatReply(id),
     endpointsFor: () => [],
     transmit: (request, io) => {
       transmitted = runtime.transmit(request, {

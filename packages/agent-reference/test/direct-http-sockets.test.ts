@@ -52,7 +52,7 @@ function runtime(port?: number) {
   return {
     receive: vi.fn(async () => accepted),
     endpointsFor: () => (port === undefined ? [] : [`http://${host}:${port}${DIRECT_HTTP_PATH}`]),
-    replyWithheld: () => undefined,
+    mayRepeatReply: () => true,
     transmit: async (_request: TransmitRequest, io: TransmissionIo): Promise<TransmitResult> => {
       const result = await io.send(outbound, () => {});
       return result.outcome === "accepted"

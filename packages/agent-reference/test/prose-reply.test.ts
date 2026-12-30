@@ -680,7 +680,7 @@ it.each([
       {
         receive: runtime.receive.bind(runtime),
         endpointsFor: () => ["https://sender.example/awp/exchange"],
-        replyWithheld: runtime.replyWithheld.bind(runtime),
+        mayRepeatReply: runtime.mayRepeatReply.bind(runtime),
         transmit: runtime.transmit.bind(runtime),
       },
       { exchange, maxEnvelopeBytes: carriageBytes(out.wire).bytes.byteLength },
@@ -930,7 +930,7 @@ it.each([
     {
       receive: runtime.receive.bind(runtime),
       endpointsFor: () => ["https://sender.example/awp/exchange"],
-      replyWithheld: runtime.replyWithheld.bind(runtime),
+      mayRepeatReply: runtime.mayRepeatReply.bind(runtime),
       transmit: runtime.transmit.bind(runtime),
     },
     { exchange, maxEnvelopeBytes: carriageBytes(out.wire).bytes.byteLength },
@@ -1400,7 +1400,7 @@ it.each([
           return result;
         },
         endpointsFor: () => ["https://sender.example/awp/exchange"],
-        replyWithheld: f.runtime.replyWithheld.bind(f.runtime),
+        mayRepeatReply: f.runtime.mayRepeatReply.bind(f.runtime),
         transmit: f.runtime.transmit.bind(f.runtime),
       },
       { exchange },

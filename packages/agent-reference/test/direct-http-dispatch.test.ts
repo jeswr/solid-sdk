@@ -39,7 +39,7 @@ it("records guard refusals as not sent, permits a later send and keeps dispatche
   const binding = new DirectHttpBinding({
     receive: runtime.receive.bind(runtime),
     endpointsFor: () => [endpoint],
-    replyWithheld: runtime.replyWithheld.bind(runtime),
+    mayRepeatReply: runtime.mayRepeatReply.bind(runtime),
     transmit: runtime.transmit.bind(runtime),
   });
   try {

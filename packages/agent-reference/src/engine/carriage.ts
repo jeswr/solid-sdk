@@ -70,7 +70,7 @@ export class ScenarioDirectHttp {
       {
         receive: (input, meta) => runtime().receive(input, meta),
         endpointsFor: (actor) => runtime().endpointsFor(actor),
-        replyWithheld: (id) => runtime().replyWithheld(id),
+        mayRepeatReply: (id) => runtime().mayRepeatReply(id),
         transmit: (request, io) => runtime().transmit(request, io),
       },
       {

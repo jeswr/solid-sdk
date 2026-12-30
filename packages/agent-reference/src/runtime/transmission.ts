@@ -247,7 +247,7 @@ export interface ResponseReply<T> {
  * ended may still be written after its lastCheck; late settlement then records it as sent.
  */
 export async function respondWithReplies<T>(
-  runtime: Pick<AgentRuntime, "transmit" | "replyWithheld">,
+  runtime: Pick<AgentRuntime, "transmit" | "mayRepeatReply">,
   replies: readonly ResponseReply<T>[],
   write: (included: readonly T[]) => void,
 ): Promise<TransmitResult[]> {
@@ -301,7 +301,6 @@ export async function respondWithReplies<T>(
   let failure = slots.find((slot) => slot.error)?.error;
   const included: T[] = [];
   const accepted: typeof slots = [];
-  const withheld: Promise<void>[] = [];
   if (!failure) {
     try {
       for (const slot of slots) {
@@ -313,16 +312,11 @@ export async function respondWithReplies<T>(
           } catch (error) {
             slot.waiting.reject(error);
           }
-        } else if (slot.result?.status === "duplicate") {
-          const recorded = runtime.replyWithheld(slot.item.request.messageId);
-          if (!recorded) included.push(slot.item.reply);
-          else
-            withheld.push(
-              recorded.catch((cause) => {
-                slot.error = { cause };
-              }),
-            );
-        }
+        } else if (
+          slot.result?.status === "duplicate" &&
+          runtime.mayRepeatReply(slot.item.request.messageId)
+        )
+          included.push(slot.item.reply);
       }
       write(included);
     } catch (cause) {
@@ -335,7 +329,7 @@ export async function respondWithReplies<T>(
     for (const slot of accepted)
       slot.waiting?.resolve({ outcome: "accepted", providerRef: slot.item.providerRef });
   }
-  await Promise.all([...settlements, ...withheld]);
+  await Promise.all(settlements);
   if (failure) throw failure.cause;
   const errored = slots.find((slot) => slot.error)?.error;
   if (errored) throw errored.cause;
