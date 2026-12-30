@@ -41,8 +41,8 @@ not import further packages outside the phased package plan or explicit maintain
    (`pnpm-lock.yaml`); workspace guards reject app-local locks, non-private apps, naming drift,
    non-workspace SDK edges, `git+ssh://` and scp-style GitHub lockfile entries.
    `check:app-workspace` compares `suite.json` with manifest names and paths in both
-   directions. The package inventory also includes the concord-models, storage-conformance and
-   fetch-rdf-engine-tests tools. The counts above exclude tools and nested web projects.
+   directions. The package inventory also includes the concord-models, answerable-spec,
+   storage-conformance and fetch-rdf-engine-tests tools. The counts above exclude tools and nested web projects.
 2. **`dist/` is never committed here.** It is gitignored and built fresh. The committed-dist
    convention lives in the **mirrors** (rule 3). Biome, Vitest, and Turbo come from the root.
 3. **Mirror publishing keeps every `github:jeswr/<pkg>#<sha>` pin working.**
@@ -130,6 +130,12 @@ generated file byte-for-byte. Fixture tests are in `test/check-codegen.test.mjs`
 build). It is not part of the gate: run it after changing a package's `exports`, `files` or build
 output, and before mirror publishing. Exceptions live in the script with a reason, and one that is
 no longer needed fails the run. Fixture tests are in `test/check-publish.test.mjs`.
+
+A change to `docs/specs/agent/` or to the vocabulary of `packages/agent-reference` can make the
+text, the figures or the Lean data that `tools/answerable-spec` generates out of date.
+`pnpm --filter @jeswr/answerable-spec check` says so, and `write` updates them
+(`tools/answerable-spec/README.md`). `.github/workflows/answerable-spec.yml` runs the check and
+builds the proofs.
 
 **Code-quality gates.** `pnpm run check:rdf-discipline` and `pnpm run check:app-duplication`
 run in `lint:root`. They ratchet hand-built RDF in app source and normalized logic copied
