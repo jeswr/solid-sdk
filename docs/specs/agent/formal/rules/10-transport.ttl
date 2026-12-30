@@ -10,7 +10,8 @@
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
 
 under:transport a ans:Applicability; rdfs:label "Transport, draft 0.5";
-    rdfs:comment "The text of 13 November 2026 as revised. A transport profile states the details for its channel.".
+    ans:coversVersion <https://answerableagents.org/ns/config/baseline/0.1>;
+    rdfs:comment "TR-2 and TR-3 are the same in the text pinned for baseline/0.1 and in the current text. A transport profile states the details for its channel.".
 
 rule:structured-copies-differ a ans:CheckRule; ans:appliesUnder under:transport; ans:outcome o:refuse; ans:replyReason r:conflicting-structured-copies;
     rdfs:comment "A channel carried two structured copies of a message, and they differ (TR-2).".

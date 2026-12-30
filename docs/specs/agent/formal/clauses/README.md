@@ -28,8 +28,14 @@ These need an editor's decision. Neither the text nor the published vocabularies
   this code in the accountability group only. The group can stay: `rules/03-derived-data.ttl` adds the
   integrity check as a second place.
 - **ID-1 and DA-11 to DA-18.** The clauses use `unsupported-configuration` for a form of name and
-  `rule-not-accepted` for every refusal of a query. The registry's definitions are narrower.
+  `rule-not-accepted` for every refusal of a subject-scoped query, for a request that isn't admitted, for a
+  failed group check and for DA-18. The registry's definitions are narrower.
 
 This one isn't a difference but a planned version: UNS-3 names the method `self-reported` of version 0.2
 of the scheme of methods. It binds only where a configuration selects that version and a reliance
 profile that accepts the method. The registry has version 0.1.
+
+## Which rules are ready to use
+
+A rule in `formal/rules/` with `vs:term_status "testing"` is a draft that an independent review hasn't
+found right yet. Don't use it in a flow, a figure or a proof as if it were the specification.
