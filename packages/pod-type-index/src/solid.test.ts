@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { createSolidBackend } from "@jeswr/storage-client/solid";
@@ -1082,4 +1083,108 @@ it("propagates a parent access failure that started after the destination was ch
   const create = vi.spyOn(storage, "create");
   await expect(index.register(CLASS, LOCATION)).rejects.toMatchObject({ code: "forbidden" });
   expect(create).not.toHaveBeenCalled();
+});
+
+// mashlib 3.1.2 (solid-logic 6.2.0) keeps both links in preferences.
+describe("SolidOS preferences and the two index documents", () => {
+  const listed = `${ROOT}settings/custom-public.ttl`;
+  const card = `<#me> pim:preferencesFile <${PREF}>.`;
+  const both = `<${WEBID}> solid:publicTypeIndex <${listed}>; solid:privateTypeIndex <${IDX}>.`;
+
+  it("finds an index listed in preferences when the card has no public pointer", async () => {
+    const { index, storage } = await setup(card);
+    await put(storage, PREF, both);
+    await put(storage, listed, `<> a solid:TypeIndex, solid:ListedDocument. ${reg()}`);
+    expect(await index.findRegistrations(CLASS)).toEqual([
+      { location: LOCATION.container, source: "public" },
+    ]);
+    const read = vi.spyOn(storage, "readRdf");
+    expect(await index.find(CLASS, { sources: ["public"] })).toEqual([]);
+    expect(read.mock.calls.map(([url]) => url)).toEqual([CARD]);
+  });
+
+  it("uses the existing public document rather than making a second one", async () => {
+    const { index, storage } = await setup(card);
+    await put(storage, PREF, both);
+    await put(storage, listed, `<> a solid:TypeIndex, solid:ListedDocument. ${reg()}`);
+    const before = (await storage.readRdf(listed)).dataset;
+    const create = vi.spyOn(storage, "create");
+    const location = { instance: `${ROOT}one` };
+    await index.register(CLASS, location, { index: "public" });
+    expect(create).not.toHaveBeenCalled();
+    const after = (await storage.readRdf(listed)).dataset;
+    for (const quad of before) expect(after.has(quad)).toBe(true);
+    expect(after.size).toBe(before.size + 3);
+    await index.unregister(CLASS, location, { index: "public" });
+    expect((await storage.readRdf(listed)).dataset.size).toBe(before.size);
+  });
+
+  it("does not treat a public pointer in preferences as private via another link", async () => {
+    const { index, storage } = await setup(
+      `${card} <#me> solid:privateTypeIndex <${listed}#alias>.`,
+    );
+    await put(storage, PREF, `<${WEBID}> solid:publicTypeIndex <${listed}>.`);
+    await put(storage, listed, `<> a solid:TypeIndex. ${reg()}`);
+    const read = vi.spyOn(storage, "readRdf");
+    expect(await index.findRegistrations(CLASS, { sources: ["private"] })).toEqual([]);
+    expect(read.mock.calls.map(([url]) => url)).toEqual([CARD, PREF]);
+    expect(await index.findRegistrations(CLASS)).toEqual([
+      { location: LOCATION.container, source: "public" },
+    ]);
+  });
+
+  it("ignores an explicitly listed document reached by a private link", async () => {
+    const { index, storage } = await setup(card);
+    await put(storage, PREF, both);
+    await put(storage, IDX, `<> a solid:TypeIndex, solid:ListedDocument. ${reg()}`);
+    expect(await index.find(CLASS, { sources: ["private"] })).toEqual([]);
+  });
+
+  it.each([
+    ["one link for both indexes", card, both.replace(listed, `${IDX}#public`)],
+    ["public fallback on the card", `${card} <#me> solid:publicTypeIndex <${IDX}>.`, ""],
+    ["preferences on the card", `<#me> pim:preferencesFile <${CARD}>.`, ""],
+    ["preferences at the index", card, both.replace(IDX, PREF)],
+    ["the profile as an index", `<#me> solid:privateTypeIndex <${CARD}>.`, ""],
+    ["two private documents", `${card} <#me> solid:privateTypeIndex <${listed}>.`, both],
+    ["preferences listed publicly", `${card} <#me> solid:publicTypeIndex <${PREF}>.`, ""],
+  ])("refuses private writes with %s before creating anything", async (_, profile, prefs) => {
+    const { index, storage } = await setup(profile);
+    await put(storage, PREF, prefs);
+    const write = vi.spyOn(storage, "writeRdf");
+    const create = vi.spyOn(storage, "create");
+    await expect(index.register(CLASS, LOCATION)).rejects.toMatchObject({ code: "conflict" });
+    expect(write).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+    expect(await (await storage.read(CARD)).text()).toContain(profile);
+  });
+
+  it.each([
+    ["private", "ListedDocument", IDX],
+    ["public", "UnlistedDocument", listed],
+  ] as const)("refuses a conflicting type on the %s destination", async (visibility, type, url) => {
+    const { index, storage } = await setup(`${card} <#me> solid:publicTypeIndex <${listed}>.`);
+    await put(storage, PREF, both);
+    await put(storage, url, `<> a solid:TypeIndex, solid:${type}.`);
+    const write = vi.spyOn(storage, "writeRdf");
+    await expect(index.register(CLASS, LOCATION, { index: visibility })).rejects.toMatchObject({
+      code: "conflict",
+    });
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("will not link an existing private document as the public index", async () => {
+    const { index, storage } = await setup(card);
+    await put(
+      storage,
+      PREF,
+      `<${WEBID}> solid:privateTypeIndex <${ROOT}settings/publicTypeIndex.ttl>.`,
+    );
+    await put(storage, `${ROOT}settings/publicTypeIndex.ttl`, "<> a solid:TypeIndex.");
+    const write = vi.spyOn(storage, "writeRdf");
+    await expect(index.register(CLASS, LOCATION, { index: "public" })).rejects.toMatchObject({
+      code: "conflict",
+    });
+    expect(write).not.toHaveBeenCalled();
+  });
 });

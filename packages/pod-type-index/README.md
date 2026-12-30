@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Sonnet 5.5 -->
+<!-- AUTHORED-BY GPT-6.3 Astra (OpenAI Codex) -->
 # @jeswr/pod-type-index
 
 **Experimental — AI-agent-generated.** Discover RDF classes across Solid Type Index documents
@@ -50,9 +51,10 @@ throw `TypeError`). Excluded documents are never fetched: `['private']` does not
 `['public']` reads neither preferences nor the private index, and a Solid-only or LWS-only
 restriction that excludes the active protocol's source makes no request at all. Order is private
 documents (legacy direct profile pointers, then preferences pointers) before public; LWS keeps server order.
-The profile document is read for any Solid source; preferences only when `private` is requested.
-Fail closed: a document the profile also lists via `solid:publicTypeIndex` is `public` (fragment
-variants included), never `private`, regardless of `sources`; private-only lookups skip it.
+The profile document is read for any Solid source. Only a search that includes `private` opens
+preferences. This also finds SolidOS public links kept there when both sources are requested.
+A document listed via `solid:publicTypeIndex` in either file is public, including fragment aliases.
+Private searches skip these links and documents explicitly typed `solid:ListedDocument`.
 Within a document the order is unspecified but stable. `find`/`findAll` count at most 10,000 distinct
 locations per call, as before.
 
@@ -88,7 +90,8 @@ Missing linked indexes yield no locations; unreadable or invalid documents propa
 
 On a bare profile, registration creates `settings/privateTypeIndex.ttl`, types it as a TypeIndex
 and UnlistedDocument, links it from `settings/prefs.ttl`, then links preferences from the profile.
-Public registration creates a ListedDocument and links it directly from the profile. Existing
+New public indexes are ListedDocuments linked from the profile. A public link found only in
+preferences is reused there. It is never copied from that private file to the card. Existing
 preferences and unrelated RDF are retained. Every existing index, including a linked or default-path index, must
 declare `solid:TypeIndex` on the document URL before registration or unregistration. Missing
 type identity returns `StorageError('conflict')`. The mutation path rejects auxiliary URLs,
@@ -117,8 +120,9 @@ with `If-None-Match: *`. Edits require a strong observed ETag and `writeRdf` wit
 no wildcard overwrite is used. Conflicts re-read/reconcile at most twice. An interrupted bootstrap
 may leave an unlinked index; repeating registration reuses it. No-op changes avoid writes.
 Unregister removes only the exact class/location registration, keeps other entries and annotations,
-and refuses ambiguous multi-class or multi-location entries. If legacy profile and preferences
-private pointers identify distinct indexes, unregister rejects with `conflict` before writing.
+and refuses ambiguous multi-class or multi-location entries. Both operations reject conflicting
+profile and preferences links, shared public and private destinations and inconsistent visibility
+types with `conflict` before writing.
 It does not delete documents/links.
 
 All document and result URLs must be HTTP(S), credential-free, and inside the selected storage.

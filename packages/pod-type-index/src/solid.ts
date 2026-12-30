@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 import { isSafeAbsoluteIri } from "@jeswr/model-runtime";
 import type { RdfReadResult, ReadResult, StorageClient } from "@jeswr/storage-client";
 import { isAuxiliaryResource, StorageError } from "@jeswr/storage-client";
@@ -18,6 +19,7 @@ import {
   INDEX,
   INSTANCE,
   indexDataset,
+  LISTED,
   markIndex,
   PREFS,
   PRIVATE,
@@ -28,6 +30,7 @@ import {
   resource,
   serialize,
   TYPE,
+  UNLISTED,
 } from "./rdf.js";
 import type { FoundRegistration, TypeIndexOptions, TypeSource } from "./types.js";
 
@@ -166,13 +169,17 @@ export function solidIndex(
     const listed = new Set(links(owner, PUBLIC));
     const indexes = new Map<string, "private" | "public">();
     if (sources.has("private")) {
-      for (const url of links(owner, PRIVATE)) if (!listed.has(url)) indexes.set(url, "private");
+      const hidden = links(owner, PRIVATE);
       for (const url of links(owner, PREFS)) {
         const preferences = await read(url);
-        if (preferences)
-          for (const index of links(profileResource(preferences), PRIVATE))
-            if (!listed.has(index)) indexes.set(index, "private");
+        if (!preferences) continue;
+        const subject = profileResource(preferences);
+        // SolidOS also records public links in preferences. Check every public
+        // alias before deciding whether any of the private links can be used.
+        for (const index of links(subject, PUBLIC)) listed.add(index);
+        hidden.push(...links(subject, PRIVATE));
       }
+      for (const index of hidden) if (!listed.has(index)) indexes.set(index, "private");
     }
     if (sources.has("public")) for (const index of listed) indexes.set(index, "public");
     return { indexes };
@@ -197,6 +204,7 @@ export function solidIndex(
       throwIfAborted(callerSignal, url);
       const document = await read(url);
       if (!document) continue;
+      if (source === "private" && resource(document, url).iris(TYPE).includes(LISTED)) continue;
       for (const reg of indexDataset(document).registrations) {
         const data = registrationData(reg);
         for (const iri of data.forClass ?? []) {
@@ -377,32 +385,38 @@ export function solidIndex(
         let host = card;
         let hostOwner = owner;
         let hostFresh = false;
-        let preferencesUrl: string | undefined;
         /** Private documents that are there, and are to hold or lead to what is added. */
         const present: string[] = [];
-        // Read old private links on profiles for compatibility; new links live in preferences.
-        let url = single(links(owner, predicate, true));
-        if (remove && visibility === "private" && url) {
-          const linkedPreferences = single(links(owner, PREFS, true));
-          const preferences = linkedPreferences ? await read(linkedPreferences) : undefined;
-          // Refuse to remove from only one of two distinct private destinations.
-          if (preferences)
-            single([...new Set([url, ...links(profileResource(preferences), PRIVATE, true)])]);
-        }
-        if (!url && visibility === "private") {
-          preferencesUrl = single(links(owner, PREFS, true));
-          if (!preferencesUrl && remove) return;
-          preferencesUrl ??= new URL("settings/prefs.ttl", storage.root).href;
-          const preferences = await read(preferencesUrl);
-          if (!preferences && remove) return;
+        const direct = single(links(owner, predicate, true));
+        const linkedPrefs = single(links(owner, PREFS, true));
+        const usePrefs = visibility === "private" && !direct;
+        const preferencesUrl =
+          linkedPrefs ??
+          (usePrefs && !remove ? new URL("settings/prefs.ttl", storage.root).href : undefined);
+        if (preferencesUrl === profileUrl) throw error("conflict", profileUrl);
+        const preferences = preferencesUrl ? await read(preferencesUrl) : undefined;
+        const preferencesOwner = preferences
+          ? profileResource(preferences, owner.value)
+          : undefined;
+        const fromPrefs = preferencesOwner ? links(preferencesOwner, predicate, true) : [];
+        // A legacy card and a SolidOS preferences file can name the same document.
+        // Never update just one of two different destinations.
+        let url = single([...new Set(direct ? [direct, ...fromPrefs] : fromPrefs)]);
+        if (!url && remove) return;
+        url ??= new URL(`settings/${visibility}TypeIndex.ttl`, storage.root).href;
+        const other = visibility === "private" ? PUBLIC : PRIVATE;
+        const opposite = new Set(links(owner, other));
+        if (preferencesOwner)
+          for (const value of links(preferencesOwner, other)) opposite.add(value);
+        if (url === profileUrl || url === preferencesUrl || opposite.has(url))
+          throw error("conflict", url);
+        if (usePrefs && preferencesUrl) {
+          if (opposite.has(preferencesUrl)) throw error("conflict", preferencesUrl);
           hostFresh = preferences === undefined;
           if (preferences) present.push(preferences.url);
           host = preferences ?? emptyDocument(preferencesUrl);
           hostOwner = profileResource(host, owner.value);
-          url = single(links(hostOwner, PRIVATE, true));
         }
-        if (!url && remove) return;
-        url ??= new URL(`settings/${visibility}TypeIndex.ttl`, storage.root).href;
         const existing = await read(url);
         if (!existing && remove) return;
         if (existing) present.unshift(url);
@@ -417,7 +431,11 @@ export function solidIndex(
         }
         const document = existing ?? emptyDocument(url);
         const docSubject = resource(document, url);
-        if (existing && !docSubject.iris(TYPE).includes(INDEX)) {
+        const types = docSubject.iris(TYPE);
+        if (
+          existing &&
+          (!types.includes(INDEX) || types.includes(visibility === "private" ? LISTED : UNLISTED))
+        ) {
           throw error("conflict", url);
         }
         // Turtle writes must not collapse foreign named graphs into the default graph.
@@ -432,7 +450,9 @@ export function solidIndex(
             )
           );
         });
-        const linked = links(hostOwner, predicate, true).includes(url);
+        // Keep a preferences-only public link where it was found. Do not
+        // publish a pointer from a private document on the WebID card.
+        const linked = direct === url || fromPrefs.includes(url);
         if (publicFetch && !remove && (matching.length === 0 || !linked))
           for (const document of present.filter(unchecked)) {
             if (await openToEveryone(document, signal)) throw error("forbidden", document, "PUT");
@@ -474,7 +494,7 @@ export function solidIndex(
           pointer(hostOwner, predicate).add(url);
           await save(host, hostFresh, signal, visibility === "private");
         }
-        if (preferencesUrl && !links(owner, PREFS, true).includes(preferencesUrl)) {
+        if (preferencesUrl && !linkedPrefs) {
           pointer(owner, PREFS).add(preferencesUrl);
           await save(card, false, signal);
         }

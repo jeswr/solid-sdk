@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 import {
   assertSerializedQuads,
   assertWritableQuads,
@@ -21,6 +22,8 @@ export const CONTAINER = `${NS.SOLID}instanceContainer`;
 export const TYPE = `${NS.RDF}type`;
 export const REGISTRATION = `${NS.SOLID}TypeRegistration`;
 export const INDEX = `${NS.SOLID}TypeIndex`;
+export const LISTED = `${NS.SOLID}ListedDocument`;
+export const UNLISTED = `${NS.SOLID}UnlistedDocument`;
 
 /** Raw evidence for mutation policy, and the blank-subject gap in generated wrappers. */
 export class Resource extends TermWrapper {
@@ -142,7 +145,7 @@ export function removeRegistration(subject: Resource, container: boolean): void 
 export function markIndex(document: RdfReadResult, visibility: "public" | "private"): void {
   new entities.TypeIndex.Wrapper(document.url, document.dataset, DataFactory)
     .mark()
-    .types.add(`${NS.SOLID}${visibility === "public" ? "ListedDocument" : "UnlistedDocument"}`);
+    .types.add(visibility === "public" ? LISTED : UNLISTED);
 }
 
 export function resource(document: RdfReadResult, subject: string): Resource {
