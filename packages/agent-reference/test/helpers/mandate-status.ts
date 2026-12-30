@@ -61,6 +61,8 @@ export async function statusFixture(
     performs?: () => void;
     /** The bank's handler for a question requires the asker's representation. */
     askNeedsRepresentation?: boolean;
+    /** Anybody may ask the bank a question. */
+    publicAsk?: boolean;
     /** The answer to a question is given to the gate without a stated action. */
     unstated?: boolean;
     /** What each agent's effect finds when it is reconciled. */
@@ -259,7 +261,7 @@ export async function statusFixture(
         ...operation,
         label: "statement",
         pattern: "invoke",
-        access: "represented",
+        access: opts.publicAsk ? "public" : "represented",
         roles: ["initiator", "responder"],
         models: [],
         effects: [],

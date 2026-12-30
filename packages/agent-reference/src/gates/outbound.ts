@@ -6724,7 +6724,8 @@ export class OutboundGate {
           name: this.deps.gate.name,
           recipientAllowed: (role) => {
             const resolution = this.recipientRole(scope.recipient, role);
-            if (resolution?.outcome === "blocked") recipientBlocks.set(role, resolution);
+            if (resolution && resolution.outcome !== "accepted")
+              recipientBlocks.set(role, resolution);
             return resolution?.outcome === "accepted";
           },
         },

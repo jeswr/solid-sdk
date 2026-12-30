@@ -11216,7 +11216,8 @@ export class AgentRuntime {
       this.commitments02(existing.id) &&
       checked.signedBy &&
       existing.peer.actor === msg.from.actor &&
-      existing.peer.party === msg.from.onBehalfOf &&
+      // The answer tells the verified sender nothing new, also when its step names no principal.
+      (msg.from.onBehalfOf === undefined || existing.peer.party === msg.from.onBehalfOf) &&
       existing.configuration === msg.configuration &&
       ["invoke", "deliver", "challenge", "receipt"].includes(msg.kind) &&
       // A request for a named person's approval is about no agreement.
@@ -19390,7 +19391,10 @@ export class AgentRuntime {
       }
       passed = true;
     };
-    const unsent = () => (!passed && refused ? finishRefusal(refused) : undefined);
+    // One attempt has one result, also when the adapter answers after the timeout.
+    let last: TransmitResult | undefined;
+    const finishLast = (checked: ReturnType<typeof check>) => (last ??= finishRefusal(checked));
+    const unsent = () => (!passed && refused ? finishLast(refused) : undefined);
     // A timeout does not cancel the request: keep observing it and record its settlement.
     let settled = false;
     sending.pending = true;
@@ -19423,7 +19427,7 @@ export class AgentRuntime {
       // A closed runtime no longer owns the state: the durable record stays `attempting`
       // (unresolved) and is reconciled by the next owner.
       if (this.closed) {
-        if (sent?.outcome !== "accepted" && !passed && refused) return finishRefusal(refused);
+        if (sent?.outcome !== "accepted" && !passed && refused) return finishLast(refused);
         return {
           status: "uncertain",
           detail: "the runtime closed before the outcome was recorded",
@@ -19444,7 +19448,7 @@ export class AgentRuntime {
         this.noteSupersededResponse(req, attempt, sent);
         result = { status: "uncertain", detail: "a newer attempt replaced this one" };
       } else if (sent?.outcome !== "accepted" && fenceRefusal) {
-        result = finishRefusal(fenceRefusal);
+        result = finishLast(fenceRefusal);
       } else if (failure || !sent) {
         const detail = failure ?? "malformed provider send result";
         this.noteTransmission(req, "uncertain", { detail });

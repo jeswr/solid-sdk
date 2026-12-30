@@ -1706,6 +1706,50 @@ it.each([
   f.b.close();
 });
 
+it("records one refusal for a timed-out send whose record compaction removed", async () => {
+  const f = await pair();
+  const step = required((await f.step(f.conversation)).outbound[0]);
+  const engine = f.b as unknown as {
+    options: { effectTimeoutMs?: number };
+    stopped: boolean;
+    state: { transmissions: Record<string, unknown> };
+    exclusive(work: () => Promise<void>): Promise<void>;
+  };
+  engine.options = { ...engine.options, effectTimeoutMs: 20 };
+  let release = () => {};
+  const busy = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let checked = () => {};
+  const refused = new Promise<void>((resolve) => {
+    checked = resolve;
+  });
+  let queue: Promise<void> | undefined;
+  const send = async (_: OutboundMessage, lastCheck: () => void) => {
+    // Another turn holds the queue while the send times out and its record is removed.
+    queue = engine.exclusive(() => busy);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    delete engine.state.transmissions[step.id];
+    using _stopped = vi.spyOn(engine, "stopped", "get").mockReturnValue(true);
+    try {
+      lastCheck();
+    } finally {
+      checked();
+    }
+    return { outcome: "accepted" as const, providerRef: "ref" };
+  };
+  const sending = f.b.transmit(transmitRequest(step), { send });
+  await refused;
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  release();
+  await queue;
+  expect(await sending).toMatchObject({ status: "refused", reason: "stopped-by-principal" });
+  await engine.exclusive(async () => {});
+  expect(records(f.ledger(offeree), "transmission-refused")).toHaveLength(1);
+  f.a.close();
+  f.b.close();
+});
+
 it("refuses dispatch when a state checkpoint fails before the last check", async () => {
   const f = await pair();
   const step = required((await f.step(f.conversation)).outbound[0]);
@@ -3680,6 +3724,29 @@ it("T12 early steps consume the verified sender's rate budget", async () => {
   for (let i = 0; i < 2; i++) expect((await f.b.receive(step.wire)).reason).toBe("missing-context");
   expect((await f.b.receive(step.wire)).reason).toBe("bounds-exceeded");
   expect(required(f.stores.get(offeree.name)).store.load().seen[step.id]).toBeUndefined();
+});
+
+it("answers an early step that names no principal, and judges it again later", async () => {
+  const f = await pair();
+  const change = await f.change();
+  const receipt = required((await f.a.receive(change.wire)).outbound[0]);
+  const step = required(
+    (await f.a.invokeUnderAgreement({ conversation: change.conversation, operation, input: {} }))
+      .outbound[0],
+  );
+  const wire = await craftSigned(f.cast.get(offeror.name), {
+    ...step.message,
+    from: { actor: offeror.actor },
+  });
+  const early = await f.b.receive(wire);
+  expect(early.reason).toBe("missing-context");
+  expect(early.outbound).toMatchObject([
+    { message: { kind: "indeterminate", body: { ref: step.id, reason: "missing-context" } } },
+  ]);
+  await f.b.receive(receipt.wire);
+  expect((await f.b.receive(wire)).disposition).not.toBe("duplicate");
+  f.a.close();
+  f.b.close();
 });
 
 it("rejects a refusal after a receipt and a different late receipt", async () => {

@@ -831,3 +831,39 @@ describe("one slow place", () => {
     for (const wire of wires) expect(kinds(await bank.receive(wire))).toEqual(["accept"]);
   });
 });
+
+it.each([
+  ["public", undefined],
+  ["represented", "lookup-failed"],
+] as const)("a %s request that names nobody after a describe for a principal", async (kind, reason) => {
+  const f = await statusFixture({ publicAsk: true });
+  const bank = await f.make("bank");
+  const { actor, party } = f.people.sam;
+  const send = async (n: number, message: object) =>
+    bank.receive(
+      await craftSigned(f.cast.get("sam"), {
+        id: `urn:msg:nobody:${n}`,
+        conversation: "urn:conversation:nobody",
+        profile: PILOT_PROFILE,
+        configuration: CONFIG_ED25519,
+        from: { actor },
+        to: { actor: f.people.bank.actor, party: f.people.bank.party },
+        createdAt: f.now().toISOString(),
+        expiresAt: new Date(f.now().getTime() + 60_000).toISOString(),
+        ...message,
+      }),
+    );
+  const described = await send(1, {
+    kind: "describe",
+    from: { actor, onBehalfOf: party },
+    body: {},
+  });
+  expect(described.disposition).toBe("accepted");
+  const result = await send(2, {
+    kind: "invoke",
+    body: { operation: ASK, input: {}, basis: { kind } },
+  });
+  expect(result.reason).toBe(reason);
+  // The bank asks for its own mandate before it answers, and never for Sam's.
+  expect(f.asked.bank).not.toContainEqual(expect.stringContaining("sam"));
+});
