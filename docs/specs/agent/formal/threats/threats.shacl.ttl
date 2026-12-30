@@ -1,0 +1,90 @@
+# AUTHORED-BY Claude Opus 5.6
+# What every entry of the threat model has to say.
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix answer: <https://answerableagents.org/ns/answer/> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix shape: <https://answerableagents.org/ns/shape/threats/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+shape:Threat a sh:NodeShape ;
+    sh:targetClass ans:Threat ;
+    sh:property [ sh:path ans:id ; sh:minCount 1 ; sh:maxCount 1 ; sh:pattern "^TH-[1-9][0-9]*$" ] ,
+        [ sh:path rdfs:label ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ] ,
+        [ sh:path ans:byAdversary ; sh:minCount 1 ; sh:class ans:Adversary ;
+            sh:message "A threat names an adversary." ] ,
+        [ sh:path ans:crosses ; sh:minCount 1 ; sh:maxCount 1 ; sh:class ans:Boundary ;
+            sh:message "A threat crosses one boundary." ] ,
+        [ sh:path ans:threatens ; sh:class ans:Asset ] ,
+        [ sh:path ans:variesWith ; sh:or ( [ sh:class ans:LayerChoice ] [ sh:class ans:OtherChoice ] ) ;
+            sh:message "A threat varies with a layer, the mandate, the domain profile or the deployment." ] ,
+        [ sh:path ans:listedAs ; sh:class ans:ThreatListEntry ] ,
+        [ sh:path ans:reliesOnProfile ; sh:class ans:LayerProfile ] .
+
+# One answer, which can have parts, and what it leaves.
+shape:Answered a sh:NodeShape ;
+    sh:targetClass ans:Threat, ans:ConfiguredAnswer ;
+    sh:property [ sh:path ans:answerCases ; sh:minCount 1 ; sh:maxCount 1 ; sh:not [ sh:hasValue rdf:nil ] ;
+            sh:message "A threat has one answer." ] ,
+        [ sh:path ( ans:answerCases [ sh:zeroOrMorePath rdf:rest ] rdf:first ) ; sh:node shape:AnswerCase ;
+            sh:message "A part of the answer is incomplete. A prevented one names the assumptions while which it holds, and an assumed one the assumptions that exclude the threat." ] ,
+        [ sh:path ans:remains ; sh:minCount 1 ; sh:maxCount 1 ; sh:minLength 1 ;
+            sh:message "An answer says what remains." ] .
+
+shape:AnswerCase a sh:NodeShape ;
+    sh:property [ sh:path ans:answer ; sh:minCount 1 ; sh:maxCount 1 ; sh:class ans:Answer ] ,
+        [ sh:path ans:restsOn ; sh:class ans:Assumption ] ,
+        [ sh:path ans:holdsWhile ; sh:class ans:Assumption ] ,
+        [ sh:path ans:qualification ; sh:maxCount 1 ; sh:datatype xsd:string ] ;
+    sh:or (
+        [ sh:not [ sh:property [ sh:path ans:answer ; sh:hasValue answer:prevented ] ] ;
+          sh:property [ sh:path ans:holdsWhile ; sh:maxCount 0 ] ]
+        [ sh:property [ sh:path ans:answer ; sh:hasValue answer:prevented ] ,
+              [ sh:path ans:holdsWhile ; sh:minCount 1 ] ] ) ;
+    sh:or (
+        [ sh:not [ sh:property [ sh:path ans:answer ; sh:hasValue answer:assumed ] ] ;
+          sh:property [ sh:path ans:restsOn ; sh:maxCount 0 ] ]
+        [ sh:property [ sh:path ans:answer ; sh:hasValue answer:assumed ] ,
+              [ sh:path ans:restsOn ; sh:minCount 1 ] ] ) .
+
+# A threat that is prevented names the clause that prevents it.
+shape:Prevented a sh:NodeShape ;
+    sh:targetClass ans:Threat ;
+    sh:message "A threat that is prevented names a clause." ;
+    sh:or (
+        [ sh:not [ sh:property [
+              sh:path ( ans:answerCases [ sh:zeroOrMorePath rdf:rest ] rdf:first ans:answer ) ;
+              sh:hasValue answer:prevented ] ] ]
+        [ sh:property [ sh:path ans:reliesOnClause ; sh:minCount 1 ] ] ) .
+
+shape:PrintedOrder a sh:NodeShape ;
+    sh:targetSubjectsOf ans:printedOrder ;
+    sh:property [ sh:path ( ans:printedOrder [ sh:zeroOrMorePath rdf:rest ] rdf:first ) ;
+        sh:equals ans:reliesOnClause ;
+        sh:message "The printed order has other clauses than ans:reliesOnClause." ] .
+
+shape:Guarantee a sh:NodeShape ;
+    sh:targetClass ans:Guarantee ;
+    sh:property [ sh:path ans:id ; sh:minCount 1 ; sh:maxCount 1 ; sh:pattern "^G-[1-9][0-9]*$" ] ,
+        [ sh:path ans:statement ; sh:minCount 1 ; sh:maxCount 1 ] ,
+        [ sh:path ans:reliesOnClause ; sh:minCount 1 ; sh:message "A guarantee names a clause." ] ,
+        [ sh:path ans:restsOn ; sh:minCount 1 ; sh:class ans:Assumption ;
+            sh:message "A guarantee names an assumption." ] ,
+        [ sh:path ans:testedBy ; sh:minCount 1 ; sh:maxCount 1 ] .
+
+shape:GuaranteeInParts a sh:NodeShape ;
+    sh:targetSubjectsOf ans:guaranteePart ;
+    sh:property [ sh:path ( ans:guaranteePart ans:restsOn ) ; sh:equals ans:restsOn ;
+        sh:message "The parts rest on other assumptions than the guarantee." ] .
+
+shape:ConfiguredAnswer a sh:NodeShape ;
+    sh:targetClass ans:ConfiguredAnswer ;
+    sh:property [ sh:path ans:toThreat ; sh:minCount 1 ; sh:maxCount 1 ; sh:class ans:Threat ] ,
+        [ sh:path ans:inThreatModel ; sh:minCount 1 ; sh:maxCount 1 ; sh:class ans:ThreatModel ] ,
+        [ sh:path ans:mechanism ; sh:minCount 1 ; sh:maxCount 1 ; sh:minLength 1 ] .
+
+shape:Weakness a sh:NodeShape ;
+    sh:targetClass ans:Weakness ;
+    sh:property [ sh:path ans:concerns ; sh:minCount 1 ; sh:class ans:Threat ] ,
+        [ sh:path ans:changesTo ; sh:class ans:LayerProfile ] .
