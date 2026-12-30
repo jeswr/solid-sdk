@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 /** readSiteModel: RDF -> the typed SiteModel projection, through the generated model. */
 import { createParseScope, type ParseScope } from "@jeswr/model-runtime";
 import type { Quad } from "@rdfjs/types";
@@ -12,6 +13,7 @@ import type {
   CsrfRule,
   CsrfSource,
   CsrfTarget,
+  EffectCheck,
   EffectClass,
   Extraction,
   FieldRule,
@@ -21,7 +23,12 @@ import type {
   Operation,
   Parameter,
   Provenance,
+  ReadBack,
   RequestTemplate,
+  ResponseBinding,
+  ResponsePolicy,
+  ResponseSignature,
+  SessionCheck,
   SiteModel,
 } from "./types.js";
 import {
@@ -54,7 +61,7 @@ class Reader {
     const data = entity.parse(iri, this.dataset, { scope: this.scope });
     if (data === undefined) {
       throw new SiteModelError(
-        `<${iri}> is not a valid ${name}: it is untyped, or a required field is missing or malformed`,
+        `<${iri}> is not a valid ${name}: it is untyped, a field is missing or malformed, or its fields don't belong together`,
       );
     }
     return data as DataOf<N>;
@@ -123,33 +130,28 @@ class Reader {
 
   csrfSource(iri: string): CsrfSource {
     const s = this.node("CsrfSource", iri);
-    const need = (value: string | undefined, field: string): string => {
-      if (value === undefined) {
-        throw new SiteModelError(`CSRF source <${iri}> of kind ${s.kind} needs ${field}`);
-      }
-      return value;
-    };
+    // The generated model has checked that the fields of the kind are there (sh:xone).
     switch (s.kind) {
       case "cookie":
-        return { kind: "cookie", name: need(s.name, "schema:name") };
+        return { kind: "cookie", name: s.name as string };
       case "html":
         return {
           kind: "html",
-          urlTemplate: need(s.urlTemplate, "schema:urlTemplate"),
-          selector: need(s.selector, "sab:selector"),
-          attribute: need(s.attribute, "sab:attribute"),
+          urlTemplate: s.urlTemplate as string,
+          selector: s.selector as string,
+          attribute: s.attribute as string,
         };
       case "json":
         return {
           kind: "json",
-          urlTemplate: need(s.urlTemplate, "schema:urlTemplate"),
-          pointer: need(s.pointer, "sab:pointer"),
+          urlTemplate: s.urlTemplate as string,
+          pointer: s.pointer as string,
         };
       default:
         return {
           kind: "meta",
-          urlTemplate: need(s.urlTemplate, "schema:urlTemplate"),
-          name: need(s.name, "schema:name"),
+          urlTemplate: s.urlTemplate as string,
+          name: s.name as string,
         };
     }
   }
@@ -188,6 +190,150 @@ class Reader {
     };
   }
 
+  /** The bindings of a read; `kinds` are the ones its place in the model allows. */
+  bindings<K extends "identity" | "input" | "value">(
+    iris: readonly string[] | undefined,
+    kinds: readonly K[],
+  ): Record<string, Extract<ResponseBinding, Record<K, unknown>>> {
+    const record: Record<string, ResponseBinding> = {};
+    for (const iri of [...(iris ?? [])].sort(compare)) {
+      const { name, kind, bound } = this.node("ResponseBinding", iri);
+      if (Object.hasOwn(record, name))
+        throw new SiteModelError(`<${iri}> repeats the name "${name}"`);
+      if (!(kinds as readonly string[]).includes(kind))
+        throw new SiteModelError(`<${iri}> can't be a binding of kind ${kind} here`);
+      Object.defineProperty(record, name, {
+        value: kind === "identity" ? { identity: true } : { [kind]: bound },
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+    }
+    return record as Record<string, Extract<ResponseBinding, Record<K, unknown>>>;
+  }
+
+  signature(iri: string): ResponseSignature {
+    const { status, contentType, structure } = this.node("ResponseSignature", iri);
+    return { status, contentType, structure };
+  }
+
+  readBack(iri: string): ReadBack {
+    const data = this.node("ReadBack", iri);
+    return {
+      operation: data.operation,
+      bind: this.bindings(data.bindings, ["identity", "input", "value"]),
+      identityPattern: data.identityPattern,
+      ...(data.identityAliases?.length
+        ? { identityAliases: [...data.identityAliases].sort(compare) }
+        : {}),
+    };
+  }
+
+  sessionCheck(iri: string): SessionCheck {
+    const data = this.node("SessionCheck", iri);
+    const refusal = this.node("Refusal", data.refusal);
+    const verified = this.ordered("VerifiedRoute", refusal.verifiedRoutes).map(
+      ({ route, url, requested, via }) => ({
+        route,
+        url,
+        ...(requested === undefined ? {} : { requested }),
+        ...(via === undefined ? {} : { via }),
+      }),
+    );
+    return {
+      operation: data.operation,
+      bind: this.bindings(data.bindings, ["value"]),
+      signature: this.signature(data.signature),
+      anonymous: {
+        refusal: refusal.kind,
+        loginRoutes: [...(refusal.loginRoutes ?? [])].sort(compare),
+        ...(refusal.route === undefined ? {} : { route: refusal.route }),
+        ...(verified.length ? { verifiedRoutes: verified } : {}),
+      },
+    };
+  }
+
+  effectCheck(iri: string): EffectCheck {
+    const data = this.node("EffectCheck", iri);
+    const changes = this.ordered("InputChange", data.changes).map((change) => {
+      const { input, property, mode, prefix, suffix, scale } = change;
+      const format =
+        prefix !== undefined && suffix !== undefined && scale !== undefined
+          ? { prefix, suffix, scale }
+          : undefined;
+      return {
+        input,
+        property,
+        ...(mode === undefined ? {} : { mode }),
+        ...(format === undefined ? {} : { format }),
+      };
+    });
+    const constants = this.ordered("ConstantChange", data.constantChanges).map(
+      ({ name, sent, property }) => ({ name, value: sent, property }),
+    );
+    const scope = this.ordered("ScopeConstant", data.scopeConstants).map(
+      ({ location, name, sent }) => ({ location, name, value: sent }),
+    );
+    const notFound = data.notFound === undefined ? undefined : this.signature(data.notFound);
+    if (notFound && notFound.status !== 404 && notFound.status !== 410)
+      throw new SiteModelError(`<${data.notFound}> of a missing item needs status 404 or 410`);
+    return {
+      operation: data.operation,
+      bind: this.bindings(data.bindings, ["input", "value"]),
+      identityInput: data.identityInput,
+      identityPattern: data.identityPattern,
+      ...(data.identityAliases?.length
+        ? { identityAliases: [...data.identityAliases].sort(compare) }
+        : {}),
+      changes,
+      ...(data.displaySlug === undefined ? {} : { displaySlug: data.displaySlug }),
+      ...(notFound === undefined
+        ? {}
+        : { notFound: notFound as NonNullable<EffectCheck["notFound"]> }),
+      ...(data.sessionCheck === undefined
+        ? {}
+        : { liveness: this.sessionCheck(data.sessionCheck) }),
+      ...(scope.length ? { scopeConstants: scope } : {}),
+      ...(constants.length ? { constantChanges: constants } : {}),
+    };
+  }
+
+  success(iri: string): NonNullable<ResponsePolicy["success"]> {
+    const { format, path, attribute, expected } = this.node("SuccessMarker", iri);
+    if (format === "html")
+      return {
+        format,
+        selector: path,
+        ...(attribute === undefined ? {} : { attribute }),
+        ...(expected === undefined ? {} : { value: expected }),
+      };
+    return { format, path, value: expected as string };
+  }
+
+  responsePolicy(iri: string): ResponsePolicy {
+    const data = this.node("ResponsePolicy", iri);
+    const evidence =
+      data.inputEvidence === undefined ? undefined : this.node("InputEvidence", data.inputEvidence);
+    return {
+      createdLocationPattern: data.createdLocation,
+      ...(data.errorLocations?.length
+        ? { errorLocationPatterns: [...data.errorLocations].sort(compare) }
+        : {}),
+      ...(data.completionOnly === undefined ? {} : { completionOnly: data.completionOnly }),
+      ...(evidence === undefined
+        ? {}
+        : { inputEvidence: { input: evidence.input, property: evidence.property } }),
+      ...(data.redirectCount === undefined ? {} : { redirectCount: data.redirectCount }),
+      ...(data.finalStatus === undefined ? {} : { finalStatus: data.finalStatus }),
+      ...(data.extraction === undefined ? {} : { extraction: this.extraction(data.extraction) }),
+      ...(data.readBack === undefined ? {} : { readBack: this.readBack(data.readBack) }),
+      ...(data.effectCheck === undefined
+        ? {}
+        : { verification: this.effectCheck(data.effectCheck) }),
+      ...(data.successMarker === undefined ? {} : { success: this.success(data.successMarker) }),
+    };
+  }
+
   operation(iri: string): Operation {
     const data = this.node("Operation", iri);
     const csrf = this.csrf(data.csrf);
@@ -202,6 +348,9 @@ class Reader {
       ...(csrf === undefined ? {} : { csrf }),
       effect: effect(data.effect),
       ...(data.extraction === undefined ? {} : { extraction: this.extraction(data.extraction) }),
+      ...(data.writeResponse === undefined
+        ? {}
+        : { writeResponse: this.responsePolicy(data.writeResponse) }),
       ...(data.returnsShape === undefined ? {} : { returnsShape: data.returnsShape }),
       provenance: provenance(data),
     };

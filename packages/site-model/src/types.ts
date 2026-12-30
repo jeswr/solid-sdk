@@ -10,6 +10,10 @@
 // IRIs are absolute strings. Vocabulary: schema.org actions + EntryPoint, and the
 // provisional `sab:` namespace https://jeswr.org/ns/site-action# for the rest.
 
+import type { ResponsePolicy } from './response-policy.js';
+
+export type * from './response-policy.js';
+
 export const SAB = 'https://jeswr.org/ns/site-action#';
 export const SCHEMA = 'https://schema.org/';
 
@@ -122,6 +126,8 @@ export interface Operation {
   csrf?: CsrfRule[];
   effect: EffectClass;
   extraction?: Extraction;
+  /** Writes only: what shows that the site accepted the write, and which item it created. */
+  writeResponse?: ResponsePolicy;
   /** SHACL shape IRI the extracted graph must satisfy. */
   returnsShape?: string;
   provenance: Provenance;

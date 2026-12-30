@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 /** validateSiteModel: structural checks SHACL cannot express over the whole model. */
+import { checkResponsePolicy } from "./response-policy.js";
 import type { Flow, Operation, Parameter, SiteModel } from "./types.js";
 import { EFFECT_ORDER, effectRank } from "./vocab.js";
 
@@ -241,7 +242,8 @@ function checkFlow(
 /**
  * Structural problems of a site model: unique ids, flow steps naming real operations, binds
  * naming real parameters and earlier steps, templates using only declared variables, flow
- * effects at least their strongest step, login routes naming real operations. An empty list
+ * effects at least their strongest step, login routes naming real operations, response policies
+ * naming real reads and parameters. An empty list
  * means the model is structurally sound.
  */
 export function validateSiteModel(model: SiteModel): SiteModelProblem[] {
@@ -262,6 +264,7 @@ export function validateSiteModel(model: SiteModel): SiteModelProblem[] {
   for (const [i, flow] of model.flows.entries()) checkId(flow.id, `flows[${i}]`);
   for (const [i, op] of model.operations.entries()) {
     checkOperation(op, `operations[${i}]`, problem);
+    checkResponsePolicy(op, `operations[${i}].writeResponse`, operations, problem);
   }
   for (const [i, flow] of model.flows.entries()) {
     checkFlow(flow, `flows[${i}]`, operations, problem);

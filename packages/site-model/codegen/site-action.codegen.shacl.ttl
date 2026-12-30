@@ -1,5 +1,6 @@
 # AUTHORED-BY Claude Opus 5.5
 # AUTHORED-BY Codex GPT-6
+# AUTHORED-BY Claude Opus 5.6
 #
 # Generation INPUT (SHACL profile, L2) for @jeswr/site-model's generated model.
 #
@@ -14,16 +15,13 @@
 #   - sab:valuePath (a predicate IRI OR an RDF list) and sab:option (an RDF list) are
 #     omitted: admission has no rdf:List or sh:or projection. The facade reads and
 #     writes both through @rdfjs/wrapper.
-#   - The per-kind requirements of sab:CsrfSource (sh:xone in the normative shape)
-#     are omitted: admission has no sh:xone/sh:or. Each kind's fields are optional
-#     here and the facade enforces the discriminated union.
 #   - sh:pattern "^https?://" on string-valued URL templates and the probe URL is
 #     omitted: admission reviews that pattern only for IRI-valued fields.
 #   - The shared sabsh:LearnedActionShape (sh:node) of the normative shapes is inlined
 #     into the Operation and Flow shapes: admission projects sh:node only as a
 #     composite link.
-#   - ActionOutcome's conditional payment requiredness and currency pattern are
-#     omitted (sh:or and literal patterns). The executor enforces these on output.
+#   - The pattern of a structure hash is omitted: admission has no reviewed guard for
+#     it. validateSiteModel checks it.
 
 @prefix sab:    <https://jeswr.org/ns/site-action#> .
 @prefix schema: <https://schema.org/> .
@@ -38,8 +36,14 @@
   sh:property [ sh:path sab:target ; sh:name "target" ; sh:datatype xsd:string ; sh:minCount 1 ; sh:maxCount 1 ] ;
   sh:property [ sh:path sab:effect ; sh:name "effect" ; sh:nodeKind sh:IRI ; sh:minCount 1 ; sh:maxCount 1 ; sh:in ( sab:ReversibleWrite sab:IrreversibleWrite sab:Payment ) ] ;
   sh:property [ sh:path schema:price ; sh:name "amount" ; sh:datatype xsd:decimal ; sh:minInclusive 0 ; sh:maxCount 1 ] ;
-  sh:property [ sh:path schema:priceCurrency ; sh:name "currency" ; sh:datatype xsd:string ; sh:maxCount 1 ] ;
-  sh:property [ sh:path schema:result ; sh:name "result" ; sh:nodeKind sh:IRI ; sh:pattern "^https?://" ; sh:maxCount 1 ] .
+  sh:property [ sh:path schema:priceCurrency ; sh:name "currency" ; sh:datatype xsd:string ; sh:pattern "^[A-Z]{3}$" ; sh:maxCount 1 ] ;
+  sh:property [ sh:path schema:result ; sh:name "result" ; sh:nodeKind sh:IRI ; sh:pattern "^https?://" ; sh:maxCount 1 ] ;
+  sh:or (
+    [ sh:property [ sh:path sab:status ; sh:in ( sab:Failed sab:Uncertain ) ; sh:minCount 1 ] ]
+    [ sh:property [ sh:path sab:effect ; sh:in ( sab:ReversibleWrite sab:IrreversibleWrite ) ; sh:minCount 1 ] ]
+    [ sh:property [ sh:path schema:price ; sh:minCount 1 ] ;
+      sh:property [ sh:path schema:priceCurrency ; sh:minCount 1 ] ]
+  ) .
 
 [] a sh:NodeShape ;
   sh:targetClass sab:SiteModel ;
@@ -63,6 +67,7 @@
   sh:property [ sh:path sab:effect ; sh:name "effect" ; sh:nodeKind sh:IRI ; sh:minCount 1 ; sh:maxCount 1 ;
     sh:in ( sab:Read sab:ReversibleWrite sab:IrreversibleWrite sab:Payment ) ] ;
   sh:property [ sh:path sab:extraction ; sh:name "extraction" ; sh:nodeKind sh:IRI ; sh:maxCount 1 ] ;
+  sh:property [ sh:path sab:responsePolicy ; sh:name "writeResponse" ; sh:nodeKind sh:IRI ; sh:maxCount 1 ] ;
   sh:property [ sh:path sab:returnsShape ; sh:name "returnsShape" ; sh:nodeKind sh:IRI ; sh:maxCount 1 ] ;
   sh:property [ sh:path prov:wasDerivedFrom ; sh:name "derivedFrom" ; sh:nodeKind sh:IRI ] ;
   sh:property [ sh:path prov:generatedAtTime ; sh:name "learnedAt" ; sh:datatype xsd:dateTime ; sh:minCount 1 ; sh:maxCount 1 ] ;
@@ -141,7 +146,21 @@
   sh:property [ sh:path schema:urlTemplate ; sh:name "urlTemplate" ; sh:datatype xsd:string ; sh:maxCount 1 ] ;
   sh:property [ sh:path sab:selector ; sh:name "selector" ; sh:datatype xsd:string ; sh:maxCount 1 ] ;
   sh:property [ sh:path sab:attribute ; sh:name "attribute" ; sh:datatype xsd:string ; sh:maxCount 1 ] ;
-  sh:property [ sh:path sab:pointer ; sh:name "pointer" ; sh:datatype xsd:string ; sh:maxCount 1 ] .
+  sh:property [ sh:path sab:pointer ; sh:name "pointer" ; sh:datatype xsd:string ; sh:maxCount 1 ] ;
+  sh:xone (
+    [ sh:property [ sh:path sab:sourceKind ; sh:hasValue "cookie" ] ;
+      sh:property [ sh:path schema:name ; sh:minCount 1 ] ]
+    [ sh:property [ sh:path sab:sourceKind ; sh:hasValue "html" ] ;
+      sh:property [ sh:path schema:urlTemplate ; sh:minCount 1 ] ;
+      sh:property [ sh:path sab:selector ; sh:minCount 1 ] ;
+      sh:property [ sh:path sab:attribute ; sh:minCount 1 ] ]
+    [ sh:property [ sh:path sab:sourceKind ; sh:hasValue "json" ] ;
+      sh:property [ sh:path schema:urlTemplate ; sh:minCount 1 ] ;
+      sh:property [ sh:path sab:pointer ; sh:minCount 1 ] ]
+    [ sh:property [ sh:path sab:sourceKind ; sh:hasValue "meta" ] ;
+      sh:property [ sh:path schema:urlTemplate ; sh:minCount 1 ] ;
+      sh:property [ sh:path schema:name ; sh:minCount 1 ] ]
+  ) .
 
 [] a sh:NodeShape ;
   sh:targetClass sab:CsrfTarget ;
@@ -182,3 +201,129 @@
   sh:property [ sh:path schema:urlTemplate ; sh:name "urlTemplate" ; sh:datatype xsd:string ; sh:minCount 1 ; sh:maxCount 1 ] ;
   sh:property [ sh:path sab:tokenPointer ; sh:name "tokenPointer" ; sh:datatype xsd:string ; sh:minCount 1 ; sh:maxCount 1 ] ;
   sh:property [ sh:path sab:expiresInPointer ; sh:name "expiresInPointer" ; sh:datatype xsd:string ; sh:maxCount 1 ] .
+
+# --- Answers to writes, and session checks -----------------------------------------
+
+[] a sh:NodeShape ;
+  sh:targetClass sab:ResponsePolicy ;
+  sh:property [ sh:path sab:createdLocation ; sh:name "createdLocation" ; sh:datatype xsd:string ; sh:minCount 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path sab:errorLocation ; sh:name "errorLocations" ; sh:datatype xsd:string ] ;
+  sh:property [ sh:path sab:completionOnly ; sh:name "completionOnly" ; sh:datatype xsd:boolean ; sh:maxCount 1 ] ;
+  sh:property [ sh:path sab:inputEvidence ; sh:name "inputEvidence" ; sh:nodeKind sh:IRI ; sh:maxCount 1 ] ;
+  sh:property [ sh:path sab:redirectCount ; sh:name "redirectCount" ; sh:datatype xsd:integer ; sh:maxCount 1 ; sh:minInclusive 1 ] ;
+  sh:property [ sh:path sab:finalStatus ; sh:name "finalStatus" ; sh:datatype xsd:integer ; sh:maxCount 1 ; sh:minInclusive 200 ; sh:maxInclusive 299 ] ;
+  sh:property [ sh:path sab:extraction ; sh:name "extraction" ; sh:nodeKind sh:IRI ; sh:maxCount 1 ] ;
+  sh:property [ sh:path sab:readBack ; sh:name "readBack" ; sh:nodeKind sh:IRI ; sh:maxCount 1 ] ;
+  sh:property [ sh:path sab:effectCheck ; sh:name "effectCheck" ; sh:nodeKind sh:IRI ; sh:maxCount 1 ] ;
+  sh:property [ sh:path sab:successMarker ; sh:name "successMarker" ; sh:nodeKind sh:IRI ; sh:maxCount 1 ] .
+
+[] a sh:NodeShape ;
+  sh:targetClass sab:InputEvidence ;
+  sh:property [ sh:path sab:inputName ; sh:name "input" ; sh:datatype xsd:string ; sh:minCount 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path sab:fieldProperty ; sh:name "property" ; sh:nodeKind sh:IRI ; sh:minCount 1 ; sh:maxCount 1 ] .
+
+[] a sh:NodeShape ;
+  sh:targetClass sab:SuccessMarker ;
+  sh:property [ sh:path sab:format ; sh:name "format" ; sh:datatype xsd:string ; sh:minCount 1 ; sh:maxCount 1 ; sh:in ( "json" "html" ) ] ;
+  sh:property [ sh:path sab:selectorPath ; sh:name "path" ; sh:datatype xsd:string ; sh:minCount 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path sab:attribute ; sh:name "attribute" ; sh:datatype xsd:string ; sh:maxCount 1 ] ;
+  sh:property [ sh:path schema:value ; sh:name "expected" ; sh:datatype xsd:string ; sh:maxCount 1 ] ;
+  sh:xone (
+    [ sh:property [ sh:path sab:format ; sh:hasValue "json" ] ;
+      sh:property [ sh:path schema:value ; sh:minCount 1 ] ;
+      sh:property [ sh:path sab:attribute ; sh:maxCount 0 ] ]
+    [ sh:property [ sh:path sab:format ; sh:hasValue "html" ] ]
+  ) .
+
+[] a sh:NodeShape ;
+  sh:targetClass sab:ReadBack ;
+  sh:property [ sh:path sab:operation ; sh:name "operation" ; sh:nodeKind sh:IRI ; sh:minCount 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path sab:responseBinding ; sh:name "bindings" ; sh:nodeKind sh:IRI ] ;
+  sh:property [ sh:path sab:identityPattern ; sh:name "identityPattern" ; sh:datatype xsd:string ; sh:minCount 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path sab:identityAlias ; sh:name "identityAliases" ; sh:datatype xsd:string ] .
+
+[] a sh:NodeShape ;
+  sh:targetClass sab:ResponseBinding ;
+  sh:property [ sh:path schema:name ; sh:name "name" ; sh:datatype xsd:string ; sh:minCount 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path sab:bindingKind ; sh:name "kind" ; sh:datatype xsd:string ; sh:minCount 1 ; sh:maxCount 1 ; sh:in ( "identity" "input" "value" ) ] ;
+  sh:property [ sh:path schema:value ; sh:name "bound" ; sh:datatype xsd:string ; sh:maxCount 1 ] ;
+  sh:xone (
+    [ sh:property [ sh:path sab:bindingKind ; sh:hasValue "identity" ] ;
+      sh:property [ sh:path schema:value ; sh:maxCount 0 ] ]
+    [ sh:property [ sh:path sab:bindingKind ; sh:in ( "input" "value" ) ; sh:minCount 1 ] ;
+      sh:property [ sh:path schema:value ; sh:minCount 1 ] ]
+  ) .
+
+[] a sh:NodeShape ;
+  sh:targetClass sab:EffectCheck ;
+  sh:property [ sh:path sab:operation ; sh:name "operation" ; sh:nodeKind sh:IRI ; sh:minCount 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path sab:responseBinding ; sh:name "bindings" ; sh:nodeKind sh:IRI ] ;
+  sh:property [ sh:path sab:identityInput ; sh:name "identityInput" ; sh:datatype xsd:string ; sh:minCount 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path sab:identityPattern ; sh:name "identityPattern" ; sh:datatype xsd:string ; sh:minCount 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path sab:identityAlias ; sh:name "identityAliases" ; sh:datatype xsd:string ] ;
+  sh:property [ sh:path sab:inputChange ; sh:name "changes" ; sh:nodeKind sh:IRI ] ;
+  sh:property [ sh:path sab:constantChange ; sh:name "constantChanges" ; sh:nodeKind sh:IRI ] ;
+  sh:property [ sh:path sab:scopeConstant ; sh:name "scopeConstants" ; sh:nodeKind sh:IRI ] ;
+  sh:property [ sh:path sab:displaySlug ; sh:name "displaySlug" ; sh:datatype xsd:boolean ; sh:maxCount 1 ] ;
+  sh:property [ sh:path sab:notFoundSignature ; sh:name "notFound" ; sh:nodeKind sh:IRI ; sh:maxCount 1 ] ;
+  sh:property [ sh:path sab:sessionCheck ; sh:name "sessionCheck" ; sh:nodeKind sh:IRI ; sh:maxCount 1 ] .
+
+[] a sh:NodeShape ;
+  sh:targetClass sab:InputChange ;
+  sh:property [ sh:path sab:inputName ; sh:name "input" ; sh:datatype xsd:string ; sh:minCount 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path sab:fieldProperty ; sh:name "property" ; sh:nodeKind sh:IRI ; sh:minCount 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path sab:changeMode ; sh:name "mode" ; sh:datatype xsd:string ; sh:maxCount 1 ; sh:in ( "delta" ) ] ;
+  sh:property [ sh:path sab:numberPrefix ; sh:name "prefix" ; sh:datatype xsd:string ; sh:maxCount 1 ] ;
+  sh:property [ sh:path sab:numberSuffix ; sh:name "suffix" ; sh:datatype xsd:string ; sh:maxCount 1 ] ;
+  sh:property [ sh:path sab:numberScale ; sh:name "scale" ; sh:datatype xsd:integer ; sh:maxCount 1 ; sh:minInclusive 0 ; sh:maxInclusive 20 ] ;
+  sh:property [ sh:path schema:position ; sh:name "position" ; sh:datatype xsd:integer ; sh:maxCount 1 ; sh:minInclusive 0 ] ;
+  sh:xone (
+    [ sh:property [ sh:path sab:numberScale ; sh:minCount 1 ] ;
+      sh:property [ sh:path sab:numberPrefix ; sh:minCount 1 ] ;
+      sh:property [ sh:path sab:numberSuffix ; sh:minCount 1 ] ]
+    [ sh:property [ sh:path sab:numberScale ; sh:maxCount 0 ] ;
+      sh:property [ sh:path sab:numberPrefix ; sh:maxCount 0 ] ;
+      sh:property [ sh:path sab:numberSuffix ; sh:maxCount 0 ] ]
+  ) .
+
+[] a sh:NodeShape ;
+  sh:targetClass sab:ConstantChange ;
+  sh:property [ sh:path schema:name ; sh:name "name" ; sh:datatype xsd:string ; sh:minCount 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path schema:value ; sh:name "sent" ; sh:datatype xsd:string ; sh:minCount 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path sab:fieldProperty ; sh:name "property" ; sh:nodeKind sh:IRI ; sh:minCount 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path schema:position ; sh:name "position" ; sh:datatype xsd:integer ; sh:maxCount 1 ; sh:minInclusive 0 ] .
+
+[] a sh:NodeShape ;
+  sh:targetClass sab:ScopeConstant ;
+  sh:property [ sh:path sab:location ; sh:name "location" ; sh:datatype xsd:string ; sh:minCount 1 ; sh:maxCount 1 ; sh:in ( "query" "header" ) ] ;
+  sh:property [ sh:path schema:name ; sh:name "name" ; sh:datatype xsd:string ; sh:minCount 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path schema:value ; sh:name "sent" ; sh:datatype xsd:string ; sh:minCount 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path schema:position ; sh:name "position" ; sh:datatype xsd:integer ; sh:maxCount 1 ; sh:minInclusive 0 ] .
+
+[] a sh:NodeShape ;
+  sh:targetClass sab:ResponseSignature ;
+  sh:property [ sh:path sab:statusCode ; sh:name "status" ; sh:datatype xsd:integer ; sh:minCount 1 ; sh:maxCount 1 ; sh:minInclusive 200 ; sh:maxInclusive 599 ] ;
+  sh:property [ sh:path schema:contentType ; sh:name "contentType" ; sh:datatype xsd:string ; sh:minCount 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path sab:structureHash ; sh:name "structure" ; sh:datatype xsd:string ; sh:minCount 1 ; sh:maxCount 1 ] .
+
+[] a sh:NodeShape ;
+  sh:targetClass sab:SessionCheck ;
+  sh:property [ sh:path sab:operation ; sh:name "operation" ; sh:nodeKind sh:IRI ; sh:minCount 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path sab:responseBinding ; sh:name "bindings" ; sh:nodeKind sh:IRI ] ;
+  sh:property [ sh:path sab:signature ; sh:name "signature" ; sh:nodeKind sh:IRI ; sh:minCount 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path sab:refusal ; sh:name "refusal" ; sh:nodeKind sh:IRI ; sh:minCount 1 ; sh:maxCount 1 ] .
+
+[] a sh:NodeShape ;
+  sh:targetClass sab:Refusal ;
+  sh:property [ sh:path sab:refusalKind ; sh:name "kind" ; sh:datatype xsd:string ; sh:minCount 1 ; sh:maxCount 1 ; sh:in ( "login-redirect" "authentication-status" "login-page" "login-envelope" ) ] ;
+  sh:property [ sh:path sab:loginAddress ; sh:name "loginRoutes" ; sh:datatype xsd:string ] ;
+  sh:property [ sh:path sab:refusedTo ; sh:name "route" ; sh:datatype xsd:string ; sh:maxCount 1 ] ;
+  sh:property [ sh:path sab:verifiedRoute ; sh:name "verifiedRoutes" ; sh:nodeKind sh:IRI ] .
+
+[] a sh:NodeShape ;
+  sh:targetClass sab:VerifiedRoute ;
+  sh:property [ sh:path sab:loginAddress ; sh:name "route" ; sh:datatype xsd:string ; sh:minCount 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path schema:url ; sh:name "url" ; sh:datatype xsd:string ; sh:minCount 1 ; sh:maxCount 1 ] ;
+  sh:property [ sh:path sab:requestedUrl ; sh:name "requested" ; sh:datatype xsd:string ; sh:maxCount 1 ] ;
+  sh:property [ sh:path sab:viaUrl ; sh:name "via" ; sh:datatype xsd:string ; sh:maxCount 1 ] ;
+  sh:property [ sh:path schema:position ; sh:name "position" ; sh:datatype xsd:integer ; sh:maxCount 1 ; sh:minInclusive 0 ] .
