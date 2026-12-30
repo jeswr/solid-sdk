@@ -1411,7 +1411,34 @@ it("reports a repeat as a duplicate when the final answer comes first", async ()
   f.b.close();
 });
 
-it("ends a step that a stop of the process cut off, once it has expired", async () => {
+it("does not resend an uncertain acceptance whose final answer comes just before the send", async () => {
+  const f = await pair();
+  const change = await f.change();
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "ref" }));
+  send.mockRejectedValueOnce(new Error("connection lost"));
+  const io = { idempotentResend: true as const, send };
+  expect(await f.b.transmit(transmitRequest(change), io)).toMatchObject({ status: "uncertain" });
+  const receipt = required((await f.a.receive(change.wire)).outbound[0]);
+  const engine = f.b as unknown as { sendOutside(...args: unknown[]): Promise<unknown> };
+  const original = engine.sendOutside.bind(f.b);
+  vi.spyOn(engine, "sendOutside").mockImplementationOnce(async (...args) => {
+    await f.b.receive(receipt.wire);
+    return original(...args);
+  });
+  expect(await f.b.transmit(transmitRequest(change), io)).toMatchObject({ status: "duplicate" });
+  expect(send).toHaveBeenCalledTimes(1);
+  // What the first send left uncertain stays on its record.
+  const saved = f.b.transmissions().find(({ messageId }) => messageId === change.id);
+  expect(saved).toMatchObject({ status: "uncertain" });
+  f.a.close();
+  f.b.close();
+});
+
+it.each([
+  "nothing",
+  "a lookup",
+  "a refusal of the binding",
+] as const)("ends a step that was cut off, once it has expired (with %s)", async (extra) => {
   const f = await pair();
   const cut = required((await f.step(f.conversation)).outbound[0]);
   const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "ref" }));
@@ -1423,10 +1450,17 @@ it("ends a step that a stop of the process cut off, once it has expired", async 
   await f.b.transmit(transmitRequest(cut), { send });
   const b = await f.open(offeree);
   f.advance(Date.parse(cut.message.expiresAt) - f.now().getTime());
-  expect(await b.transmit(transmitRequest(cut), { send })).toMatchObject({
+  const lookup = vi.fn(async () => ({ outcome: "unknown" as const, detail: "no record" }));
+  const io = {
+    send,
+    ...(extra === "a lookup" ? { lookup } : {}),
+    ...(extra === "a refusal of the binding" ? { sendRefusal: "wrong endpoint" } : {}),
+  };
+  expect(await b.transmit(transmitRequest(cut), io)).toMatchObject({
     status: "refused",
     reason: "expired",
   });
+  expect(lookup).not.toHaveBeenCalled();
   expect(send).not.toHaveBeenCalled();
   f.a.close();
   b.close();

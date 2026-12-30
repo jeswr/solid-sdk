@@ -52,13 +52,14 @@ export interface Delivery {
   readonly binding: string;
 }
 /**
- * Carry one message and return the replies, `waiting` when its agreement is not in effect, or
- * `duplicate` when it was sent before and did not go out again, so that this shows no reply.
+ * Carry one message and return the replies, `waiting` when its agreement is not in effect,
+ * `duplicate` when it was sent before and did not go out again, so that this shows no reply, or
+ * `uncertain` when the peer answered this one message with an error in place of a result.
  */
 export type Carriage = (
   runtime: AgentRuntime,
   out: OutboundMessage,
-) => Promise<readonly Delivery[] | "waiting" | "duplicate">;
+) => Promise<readonly Delivery[] | "waiting" | "duplicate" | "uncertain">;
 export type Operation = (
   input: Record<string, unknown>,
   id: string,
@@ -834,6 +835,7 @@ export class Adapter {
     messages: string[] = [],
   ): Promise<Handoff> {
     const queue = [...out];
+    let delivery: Handoff["delivery"] = "completed";
     for (let message = queue.shift(); message; message = queue.shift()) {
       if (messages.length === 32) return { messages, delivery: "unresolved" };
       messages.push(message.id);
@@ -849,22 +851,36 @@ export class Adapter {
         }
         // An earlier send can still have lost its reply, so its exchange stays as it was.
         if (replies === "duplicate") continue;
-        let answered = false;
-        for (const reply of replies) {
-          const { messageId, outbound } = await this.accept(reply);
-          queue.push(...outbound);
-          if (opened.length > 0 || !messageId || !this.owners.has(message.id)) continue;
-          answered ||= this.options.runtime.answeredMessage(messageId) === message.id;
+        // The peer can be reached, so the other messages still go.
+        if (replies === "uncertain") {
+          delivery = "unresolved";
+          continue;
         }
-        // An exchange that was open before ends only with the answer to this message.
-        this.closeExchange(message.id, answered ? this.owners.get(message.id) : opened);
+        const answered = new Set<string>();
+        for (const reply of replies) {
+          const step = await this.accept(reply);
+          queue.push(...step.outbound);
+          const parent = this.answers(step);
+          if (parent) answered.add(parent);
+        }
+        this.closeExchange(message.id, opened);
+        // An exchange that was open before ends with the answer to its own message, whichever
+        // message that answer came back for.
+        for (const parent of answered) this.closeExchange(parent, this.owners.get(parent));
       } catch {
         // While the engine keeps the message, nothing of its exchange has been lost.
         if (this.kept(message.id)) this.closeExchange(message.id, opened);
         return { messages, delivery: "unresolved" };
       }
     }
-    return { messages, delivery: "completed" };
+    return { messages, delivery };
+  }
+
+  /** The message of a proposal that this admitted message answers. */
+  private answers({ messageId }: StepResult): string | undefined {
+    if (!messageId || this.owners.size === 0) return;
+    const parent = this.options.runtime.answeredMessage(messageId);
+    return parent !== undefined && this.owners.has(parent) ? parent : undefined;
   }
 
   private kept(message: string) {
@@ -1444,6 +1460,8 @@ export class Adapter {
   receive(delivery: Delivery): Promise<void> {
     return this.serial(async () => {
       const step = await this.accept(delivery);
+      const parent = this.answers(step);
+      if (parent) this.closeExchange(parent, this.owners.get(parent));
       await this.publishApprovals();
       await this.dispatch(step.outbound);
       await this.publishApprovals();

@@ -885,11 +885,42 @@ test.each([
       return { ...frame, body: envelopeBytes({ jsonrpc: "2.0", id, error }) };
     },
   );
-  await expect(carry(f.runtime, step)).rejects.toThrow("did not complete");
+  expect(await carry(f.runtime, step)).toBe("uncertain");
   expect(f.runtime.transmissions().at(-1)).toMatchObject({
     messageId: step.id,
     status: "uncertain",
   });
+});
+
+test("an error for one message does not hold back the others of its batch", async () => {
+  const f = await fixture();
+  const { options } = f.adapter as unknown as Internals;
+  const { carry } = options;
+  const failing = peerCarriage(
+    { kind: "a2a", actor: supplier.actor, endpoint },
+    async (_url, frame) => {
+      const { id } = JSON.parse(Buffer.from(frame.body).toString());
+      const error = { code: -32603, message: "Internal error" };
+      return { ...frame, body: envelopeBytes({ jsonrpc: "2.0", id, error }) };
+    },
+  );
+  let first = true;
+  options.carry = (runtime, out) => {
+    const chosen = first ? failing : carry;
+    first = false;
+    return chosen(runtime, out);
+  };
+  f.pin({
+    custom: async (runtime) => {
+      const one = await request(runtime, f.first.conversation);
+      const two = await request(runtime, f.first.conversation);
+      return { ...one, outbound: [...one.outbound, ...two.outbound] };
+    },
+  });
+  const proposed = await f.adapter.propose("custom", {});
+  expect(proposed).toMatchObject({ outcome: "go", receipt: { delivery: "unresolved" } });
+  if (proposed.outcome === "go") expect(proposed.receipt.messages).toHaveLength(2);
+  expect(f.arrived.filter((kind) => kind === "invoke")).toHaveLength(1);
 });
 
 test("a stop between the two discovery requests holds back the second", async () => {
@@ -1017,7 +1048,10 @@ test("what an approval leads to in the same plan belongs to the proposal", async
   if (outcome.outcome === "go") expect(outcome.receipt.messages).toHaveLength(2);
 });
 
-test("a step whose reply was never read is not completed, also when it comes up again", async () => {
+test.each([
+  "delivered",
+  "as the reply to another message",
+] as const)("a step is completed only once its own answer was read (%s)", async (way) => {
   const f = await fixture();
   const receive = vi
     .spyOn(f.runtime, "receive")
@@ -1052,9 +1086,14 @@ test("a step whose reply was never read is not completed, also when it comes up 
     outcome: "go",
     receipt: { delivery: "unresolved" },
   });
+  // Its own answer counts, however it comes in.
   const own = required(f.answers.find(({ message }) => message.inReplyTo === id));
-  adapter.options.carry = async () => [reply(own)];
-  await adapter.dispatch([again]);
+  if (way === "delivered") await f.deliver(own);
+  else {
+    const other = required((await request(f.runtime, f.first.conversation)).outbound[0]);
+    adapter.options.carry = async () => [reply(own)];
+    await adapter.dispatch([other]);
+  }
   expect(await f.adapter.status(proposed.id)).toMatchObject({
     outcome: "go",
     receipt: { delivery: "completed" },

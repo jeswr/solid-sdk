@@ -155,6 +155,7 @@ export function peerCarriage(
     const replies: Delivery[] = [];
     const holds = runtime.holdsForAgreementUnder(out.message.configuration);
     let notReady: string | undefined;
+    let failed = false;
     if (route.kind === "mcp" && !discovered) {
       // Learn the peer's tools first, so that nothing comes between the engine's last check and
       // the send. A message that waits for its agreement does not contact the peer.
@@ -193,8 +194,10 @@ export function peerCarriage(
           const reply = await request(frame, id);
           // An error at this level does not show that the peer's agent got the message.
           const answer = envelopeJson(reply.body);
-          if (holds && object(answer) && answer.result === undefined)
+          if (holds && object(answer) && answer.result === undefined) {
+            failed = true;
             throw new Error("Peer returned an error in place of a result");
+          }
           // Capture only an in-time transport reply. Runtime.receive owns the binding
           // decoder and gate checks. Peer text and credentials never cross the stdio API.
           replies.push({
@@ -209,6 +212,6 @@ export function peerCarriage(
         },
       },
     );
-    return carried(result, replies);
+    return failed ? "uncertain" : carried(result, replies);
   };
 }

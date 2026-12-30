@@ -298,6 +298,11 @@ engine no longer lists them.
 One case is not covered: when the process stops after an offer is saved and before it is sent,
 the offer is not sent after the restart. No agreement depends on it yet, so make it again.
 
+In three cases the status says less than it could, and never that something is done when it is
+not. A proposal with several messages can stay `unresolved` after a restart, or when an approval
+leads to a second question that names no message. A message that another caller of the same
+runtime parks while an approval is submitted can be counted to that approval's proposal.
+
 If a message cannot be sent yet, for example because a status lookup failed, the adapter
 tries again when it checks for answers. Each message has its own pause, which grows from 30
 seconds to one hour. An MCP peer's tools are read before the engine's last check, so nothing

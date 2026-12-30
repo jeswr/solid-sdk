@@ -16884,14 +16884,13 @@ export class AgentRuntime {
   private async transmitStart(req: TransmitRequest, io: TransmissionIo): Promise<TransmitStep> {
     const queued = this.state.outbox[req.messageId];
     if (
-      (this.stopped ||
-        io.notReady !== undefined ||
-        (!io.lookup && this.state.transmissions[req.messageId])) &&
       queued &&
-      this.state.domain[`_agreementDue:${req.messageId}`]
+      this.state.domain[`_agreementDue:${req.messageId}`] &&
+      !this.inFlight.has(req.messageId)
     ) {
-      // Resuming cannot bring back a message that expired during the stop. What an earlier
-      // attempt left uncertain stays on its record.
+      // Nothing brings back a message that expired while it was due, so this comes before the
+      // stop, the binding and an earlier attempt. What that attempt left uncertain stays on
+      // its record.
       const { expiresAt } = this.outboundFromEntry(queued).message;
       if (!instantBefore(this.now(), expiresAt))
         return {
@@ -17084,6 +17083,20 @@ export class AgentRuntime {
           )
         : undefined;
     if (this.stopped) return this.stopTransmissionBeforeIo(req, { number: attempt, resend });
+    if (
+      resend &&
+      message?.kind === "accept" &&
+      this.commitmentsVersion02(message.configuration) &&
+      !this.repeatedCommitment(message)
+    )
+      // The final answer came in meanwhile, so the acceptance does not go again.
+      return this.exclusive(async () => {
+        const detail = "the acceptance no longer waits for its answer";
+        this.finishUnsentTransmission(req, { number: attempt, resend }, detail);
+        delete this.state.domain[`_agreementDue:${req.messageId}`];
+        this.persist();
+        return { status: "duplicate" };
+      });
     const at = this.now();
     const namedPending =
       !!entry?.namedApproval &&
