@@ -77,13 +77,15 @@ async function mark({ store }: FormsLibrary, form: StoredForm, deleted: string) 
 export async function trashForm(
   library: FormsLibrary,
   form: StoredForm,
-  now = new Date(),
+  now?: Date,
 ): Promise<Moved & { was: Access }> {
   const was = await accessTo(library, form);
   await close(library, form);
   const gone = (stored: StoredForm) => ({ stored, access: { status: "closed" as const }, was });
   try {
-    return gone(await mark(library, form, now.toISOString()));
+    // Closing access can change the answers folder's modification time.
+    // Start retention once that work is complete, including on slow storage.
+    return gone(await mark(library, form, (now ?? new Date()).toISOString()));
   } catch (error) {
     // The change may have arrived though its reply was lost. Only a form that is certainly not in
     // the trash takes answers again.

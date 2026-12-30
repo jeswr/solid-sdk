@@ -1311,6 +1311,24 @@ async function answered() {
   return { ...library, folder, reply, body, put };
 }
 
+it("starts retention after closing the answer folder, even when access takes another second", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-08-20T12:00:00.980Z") });
+  const library = await answered();
+  const close = library.access.close;
+  vi.spyOn(library.access, "close").mockImplementationOnce(async (shape) => {
+    vi.setSystemTime(new Date("2026-08-20T12:00:01.020Z"));
+    await close(shape);
+  });
+  const entry = await olderDeletion(library);
+  vi.setSystemTime(new Date("2026-08-21T12:00:00.000Z"));
+  const kept = vi.fn();
+  await eraseForm(library, entry, kept);
+  expect(library.pod.has(library.reply)).toBe(false);
+  expect(library.pod.has(library.folder)).toBe(false);
+  expect(kept).not.toHaveBeenCalled();
+  expect(entry.model.deleted).toBe("2026-08-20T12:00:01.020Z");
+});
+
 it("removes an unchanged older answer and its empty folder without a warning", async () => {
   const library = await answered();
   const entry = await olderDeletion(library);

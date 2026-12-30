@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { Check, X } from "lucide-react";
-import { formatDay } from "@/lib/dates";
+import { formatDateTime, formatDay } from "@/lib/dates";
 import { type FieldDescriptor, offered, rightAnswers } from "../lib/questions";
 import { type Marked, marksText, type Score } from "../lib/quiz";
 
@@ -8,7 +9,19 @@ import { type Marked, marksText, type Score } from "../lib/quiz";
 export const rightText = (field: FieldDescriptor, answer: string): string =>
   field.kind === "date"
     ? formatDay(answer)
-    : (offered(field).find(({ value }) => value === answer)?.label ?? answer);
+    : field.kind === "dateTime"
+      ? formatDateTime(answer)
+      : (offered(field).find(({ value }) => value === answer)?.label ?? answer);
+
+export function RightList({ field }: { field: FieldDescriptor }) {
+  return (
+    <bdi>
+      {rightAnswers(field)
+        .map((answer) => rightText(field, answer))
+        .join(field.kind === "choice" && field.maxCount !== 1 ? " and " : " or ")}
+    </bdi>
+  );
+}
 
 /** Whether one question was answered right, in words as well as by its sign. */
 export function Mark({ marked: { field, right, got, of } }: { marked: Marked }) {
@@ -22,12 +35,7 @@ export function Mark({ marked: { field, right, got, of } }: { marked: Marked }) 
           <>
             {" "}
             <span className="fm-muted">
-              Right answer:{" "}
-              <bdi>
-                {rightAnswers(field)
-                  .map((answer) => rightText(field, answer))
-                  .join(field.kind === "choice" && field.maxCount !== 1 ? " and " : " or ")}
-              </bdi>
+              Right answer: <RightList field={field} />
             </span>
           </>
         )}

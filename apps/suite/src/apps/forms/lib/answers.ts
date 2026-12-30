@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import type { ValidationResult } from "@jeswr/shacl-forms";
-import { formatDay } from "@/lib/dates";
+import { formatDateTime, formatDay } from "@/lib/dates";
 import {
   asked,
   cellsOf,
@@ -9,6 +10,7 @@ import {
   type FormModel,
   type FormValue,
   type FormValues,
+  fromLocal,
   OTHER,
   offered,
   otherKey,
@@ -74,7 +76,8 @@ function typed(field: FieldDescriptor, text: string): FormValue {
   if (NUMBERS.test(datatype)) return Number(text);
   if (datatype.endsWith("#boolean"))
     return text === "true" ? true : text === "false" ? false : text;
-  if (datatype.endsWith("#date") || datatype.endsWith("#dateTime")) return new Date(text);
+  if (datatype.endsWith("#dateTime")) return fromLocal(text);
+  if (datatype.endsWith("#date")) return new Date(text);
   // People leave out the start of a web address.
   if (field.kind === "iri" && !/^[a-z][a-z\d+.-]*:/i.test(text)) return `https://${text}`;
   return text;
@@ -172,25 +175,27 @@ export interface Answer {
 
 const MAX_TEXT = 5_000;
 const MAX_VALUES = 50;
-const moment = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
-export const sentText = (sent: Date | undefined) => (sent ? moment.format(sent) : "Time not known");
+export const sentText = (sent: Date | undefined) =>
+  sent ? formatDateTime(sent) : "Time not known";
 
-function oneText(field: FieldDescriptor, value: FormValue): string {
+function oneText(field: FieldDescriptor, value: FormValue, full: boolean): string {
   if (value instanceof Date)
     return field.kind === "date"
       ? formatDay(value.toISOString().slice(0, 10))
-      : moment.format(value);
+      : formatDateTime(value);
   if (typeof value === "boolean") return value ? "Yes" : "No";
   if (typeof value === "object") return "";
   const text = String(value);
   const label = field.options?.find((option) => option.value === text)?.label ?? text;
-  return label.length > MAX_TEXT ? `${label.slice(0, MAX_TEXT)}…` : label;
+  return !full && label.length > MAX_TEXT ? `${label.slice(0, MAX_TEXT)}…` : label;
 }
 /** The texts of one question's answer; empty when it was skipped. */
 export function answerTexts(
   field: FieldDescriptor,
   values: FormValues,
   files?: Answer["files"],
+  /** Show the full text when reading one answer or exporting it. */
+  full = false,
 ): string[] {
   if (field.rows)
     return cellsOf(field).flatMap((cell, at) => {
@@ -201,8 +206,10 @@ export function answerTexts(
     return given(field, values).map(
       (value) => files?.get(String(value)) ?? "A file that isn't here any more",
     );
-  const own = ownWords(field, values);
-  return given(field, values).map((item) => (own && item === OTHER ? own : oneText(field, item)));
+  const own = ownWords(field, values, full);
+  return given(field, values).map((item) =>
+    own && item === OTHER ? own : oneText(field, item, full),
+  );
 }
 function given(field: FieldDescriptor, values: FormValues): FormValue[] {
   const value = Object.hasOwn(values, field.key) ? values[field.key] : undefined;
@@ -210,12 +217,16 @@ function given(field: FieldDescriptor, values: FormValues): FormValue[] {
   return (Array.isArray(value) ? value : [value]).slice(0, MAX_VALUES);
 }
 /** What someone wrote beside "Other", also when the question no longer offers that. */
-function ownWords(field: FieldDescriptor, values: FormValues): string | undefined {
+function ownWords(field: FieldDescriptor, values: FormValues, full = false): string | undefined {
   const key = otherKey(field);
   const chosen = given(field, values).includes(OTHER);
   const own = chosen && Object.hasOwn(values, key) ? values[key] : undefined;
   const text = Array.isArray(own) ? own[0] : own;
-  return typeof text === "string" && text.trim() ? text.slice(0, MAX_TEXT) : undefined;
+  return typeof text === "string" && text.trim()
+    ? full
+      ? text
+      : text.slice(0, MAX_TEXT)
+    : undefined;
 }
 
 export interface Bar {
@@ -290,7 +301,7 @@ export function summarise(form: FormModel, answers: readonly Answer[]): Summary[
       // The choices themselves, not the words written beside "Other".
       for (const { answer } of answered)
         for (const text of new Set(
-          given(field, answer.values).map((item) => oneText(field, item)),
+          given(field, answer.values).map((item) => oneText(field, item, false)),
         )) {
           const count = counts.get(text);
           if (count === undefined) other++;

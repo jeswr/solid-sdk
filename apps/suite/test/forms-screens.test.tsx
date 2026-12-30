@@ -16,12 +16,20 @@ import {
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
 import { FormsProvider } from "../src/apps/forms/components/forms-context";
 import { FormsHome } from "../src/apps/forms/components/forms-home";
+import { RightAnswer } from "../src/apps/forms/components/quiz-editor";
 import { ShareDialog } from "../src/apps/forms/components/share-dialog";
 import { openForms } from "../src/apps/forms/lib/data/open-store";
 import { eraseForm, restoreForm, trashForm } from "../src/apps/forms/lib/data/remove";
 import * as storeModule from "../src/apps/forms/lib/data/store";
 import { answersFolder, formParam } from "../src/apps/forms/lib/form-url";
-import { asked, type FormModel, literal } from "../src/apps/forms/lib/questions";
+import {
+  asked,
+  cellsOf,
+  type FormModel,
+  literal,
+  newQuestion,
+  rightAnswers,
+} from "../src/apps/forms/lib/questions";
 import { buildForm } from "../src/apps/forms/lib/templates";
 import { answersWorkbook } from "../src/apps/forms/state/answers-workbook";
 import type { PodSession } from "../src/lib/session/pod-session";
@@ -911,6 +919,94 @@ it("lists files an answer doesn't mention, shows only some pictures, and says wh
   await waitFor(() => expect(new Set(asks()).size).toBe(10));
   expect(asks()).not.toContain(taken);
   expect(screen.getByText("Which planet?").parentElement?.textContent).toContain("Not asked");
+});
+
+it("shows the author each test mark in Preview without storing an answer", async () => {
+  const { store, session, requests } = await setup();
+  const quiz = await store.create({
+    ...buildForm("https://x.example/new.ttl#form", { label: "Garden" }, [
+      ["multiline", "What helps?", { right: ["Light"], marks: 2 }],
+    ]),
+    quiz: { shown: false },
+  });
+  at.query = addressOf(quiz.url, store.formsFolder, "preview");
+  show(session);
+  const input = await screen.findByLabelText(/^What helps/);
+  requests.length = 0;
+  fireEvent.change(input, { target: { value: "Air" } });
+  const check = screen.getByRole("button", { name: "Check answers" });
+  fireEvent.click(check);
+  const heading = screen.getByRole("heading", { name: "Test result" });
+  expect(document.activeElement).toBe(heading);
+  const result = screen.getByRole("region", { name: "Your marks" });
+  expect(result.textContent).toContain("You got 0 of 2 marks");
+  expect(result.textContent).toContain("Right answer: Light");
+  expect(screen.getByText("Only you see these marks.")).toBeTruthy();
+  fireEvent.change(input, { target: { value: "Light" } });
+  expect(screen.queryByRole("heading", { name: "Test result" })).toBeNull();
+  fireEvent.click(check);
+  expect(screen.getByRole("region", { name: "Your marks" }).textContent).toContain(
+    "You got 2 of 2 marks",
+  );
+  expect(requests.filter(({ method }) => ["PUT", "POST", "PATCH"].includes(method))).toEqual([]);
+});
+
+it("offers a grid key after every row and choice has a distinct name", () => {
+  const field = {
+    ...newQuestion("1", "ticks"),
+    options: [literal(" A "), literal("B")],
+    rows: [
+      { id: "one", label: "Top" },
+      { id: "two", label: " Top " },
+    ],
+  };
+  const update = vi.fn();
+  const view = render(<RightAnswer field={field} update={update} />);
+  expect(screen.queryByRole("group", { name: "Right answers" })).toBeNull();
+  const ready = {
+    ...field,
+    rows: [
+      { id: "one", label: "Top" },
+      { id: "two", label: "Bottom" },
+    ],
+  };
+  view.rerender(<RightAnswer field={ready} update={update} />);
+  const keys = within(screen.getByRole("group", { name: "Right answers" }));
+  const top = within(keys.getByRole("group", { name: "Top" }));
+  fireEvent.click(top.getByRole("checkbox", { name: "A" }));
+  expect(cellsOf(update.mock.calls[0]?.[0]).map(rightAnswers)).toEqual([["A"], []]);
+  view.rerender(<RightAnswer field={update.mock.calls[0]?.[0]} update={update} />);
+  expect(top.getByRole("checkbox", { name: "A" }).getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(top.getByRole("checkbox", { name: "B" }));
+  expect(cellsOf(update.mock.calls[1]?.[0]).map(rightAnswers)).toEqual([["A", "B"], []]);
+  view.rerender(
+    <RightAnswer field={{ ...ready, options: [literal("B"), literal(" B")] }} update={update} />,
+  );
+  expect(screen.queryByRole("group", { name: "Right answers" })).toBeNull();
+});
+
+it("keeps typed local times and explains unfinished quiz keys beside their controls", () => {
+  const when = newQuestion("1", "dateTime");
+  const update = vi.fn();
+  const view = render(<RightAnswer field={when} update={update} />);
+  const key = () => screen.getByLabelText("Right answer") as HTMLInputElement;
+  const input = (value: string) => fireEvent.change(key(), { target: { value } });
+  input("2027-03-28T01:30");
+  view.rerender(<RightAnswer field={update.mock.calls[0]?.[0]} update={update} />);
+  expect(key().value).toBe("2027-03-28T01:30");
+  expect(key().getAttribute("aria-invalid")).toBe("true");
+  input("2027-03-28T02:30");
+  expect(update.mock.calls[1]?.[0].right).toEqual(["2027-03-28T01:30:00.000Z"]);
+  view.rerender(<RightAnswer field={update.mock.calls[1]?.[0]} update={update} />);
+  expect(key().getAttribute("aria-invalid")).toBe("false");
+  expect(key().value).toBe("2027-03-28T02:30");
+  input("");
+  expect(update.mock.calls[2]?.[0].right).toBeUndefined();
+  view.rerender(
+    <RightAnswer field={{ ...newQuestion("2", "iri"), right: ["https://"] }} update={update} />,
+  );
+  const message = document.getElementById(key().getAttribute("aria-describedby") as string);
+  expect(message?.textContent).toContain("Enter a web address");
 });
 
 it("says so when a quiz's right answers can't be read, and offers no marks to change", async () => {

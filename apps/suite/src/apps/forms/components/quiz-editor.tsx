@@ -1,6 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
+  Button,
   Input,
   Label,
   Select,
@@ -13,25 +15,74 @@ import {
 } from "@jeswr/suite-ui";
 import { useId } from "react";
 import {
+  cellsOf,
   type FieldDescriptor,
   type FormModel,
+  fromLocal,
+  keyIssue,
+  localMinute,
   MAX_MARKS,
   markable,
   offered,
   questionType,
   rightAnswers,
+  takesSeveral,
+  withAnswerKey,
   withRight,
   worthOf,
 } from "../lib/questions";
+import { GridAnswer } from "./grid-answer";
 
-/** What a question is worth, and its right answer. Choices are ticked in their own list. */
-export function RightAnswer({
-  field,
-  update,
-}: {
+type KeyProps = {
   field: FieldDescriptor;
   update: (field: FieldDescriptor) => void;
-}) {
+};
+
+function GridKey({ field, update }: KeyProps) {
+  const id = useId();
+  const cells = cellsOf(field);
+  const options = field.options?.map((option) => ({ ...option, value: option.value.trim() })) ?? [];
+  const ready = (names: string[]) => names.every(Boolean) && new Set(names).size === names.length;
+  if (
+    !ready(options.map(({ value }) => value)) ||
+    !ready((field.rows ?? []).map(({ label }) => label.trim()))
+  )
+    return (
+      <p className="fm-muted">Give each row and choice a different name to set right answers.</p>
+    );
+  const inputs = Object.fromEntries(cells.map((cell) => [cell.key, rightAnswers(cell)]));
+  return (
+    <div className="fm-field fm-grid-key">
+      <p className="fm-label" id={`${id}-title`}>
+        Right answers
+      </p>
+      <p className="fm-muted" id={`${id}-help`}>
+        {takesSeveral(field)
+          ? "People must choose all the ticked answers in a row and no others."
+          : "Any ticked answer in a row is right."}{" "}
+        Leave a row blank to skip marking it.
+      </p>
+      <GridAnswer
+        field={{ ...field, options }}
+        marking
+        inputs={inputs}
+        change={(changes) => {
+          const next = { ...inputs, ...changes };
+          const key = new Map(cells.map((cell) => [cell.path, next[cell.key] as string[]]));
+          update(withAnswerKey(field, key));
+        }}
+        id={id}
+        labelId={`${id}-title`}
+        describedBy={`${id}-help`}
+        invalid={false}
+        disabled={false}
+      />
+    </div>
+  );
+}
+
+/** What a question is worth, and its right answer. Choices are ticked in their own list. */
+export function RightAnswer({ field, update }: KeyProps) {
   const id = useId();
   const type = questionType(field);
   if (!markable(field))
@@ -43,9 +94,13 @@ export function RightAnswer({
   const right = rightAnswers(field);
   const set = (...answers: string[]) => update(withRight(field, answers.filter(Boolean)));
   const label = <Label htmlFor={`${id}-right`}>Right answer</Label>;
+  const issue = keyIssue(field);
+  const paragraph = type === "multiline";
   return (
-    <div className="fm-pair fm-key">
-      {type === "boolean" || type === "scale" ? (
+    <div className="fm-key">
+      {field.rows ? (
+        <GridKey field={field} update={update} />
+      ) : type === "boolean" || type === "scale" ? (
         <div className="fm-field">
           {label}
           <Select value={right[0] ?? ""} onValueChange={(value) => set(value)}>
@@ -60,26 +115,62 @@ export function RightAnswer({
               ))}
             </SelectContent>
           </Select>
+          {right.length > 0 && (
+            <div>
+              <Button size="sm" variant="ghost" onClick={() => set()}>
+                Clear right answer
+              </Button>
+            </div>
+          )}
         </div>
-      ) : type === "text" ? (
+      ) : type === "text" || paragraph ? (
         <div className="fm-field">
-          <Label htmlFor={`${id}-right`}>Right answers, one on each line</Label>
+          <Label htmlFor={`${id}-right`}>
+            {paragraph ? "Right answer" : "Right answers, one on each line"}
+          </Label>
           <Textarea
             dir="auto"
+            className={paragraph ? "fm-paragraph" : undefined}
             id={`${id}-right`}
-            rows={2}
+            rows={paragraph ? 4 : 2}
             aria-describedby={`${id}-help`}
             // Lines stay as they are typed. Empty ones are left out when the form is saved.
             value={right.join("\n")}
             onChange={(event) =>
               update({
                 ...field,
-                right: event.target.value ? event.target.value.split("\n") : [],
+                right: paragraph ? [event.target.value] : event.target.value.split("\n"),
               })
             }
           />
           <p id={`${id}-help`} className="fm-muted">
-            Any of them is right. Capital letters and extra spaces don't matter.
+            {paragraph
+              ? "The words must match. Capital letters, line breaks and extra spaces don't matter."
+              : "Any of them is right. Capital letters and extra spaces don't matter."}
+          </p>
+        </div>
+      ) : type === "dateTime" || type === "iri" ? (
+        <div className="fm-field">
+          {label}
+          <Input
+            id={`${id}-right`}
+            type={type === "dateTime" ? "datetime-local" : "text"}
+            {...(type === "iri" && { inputMode: "url", placeholder: "example.org" })}
+            aria-invalid={!!issue}
+            aria-describedby={`${id}-help`}
+            value={type === "dateTime" ? localMinute(right[0] ?? "") : (right[0] ?? "")}
+            onChange={(event) => {
+              const value = event.target.value;
+              if (type !== "dateTime" || !value) return set(value);
+              const instant = fromLocal(value);
+              set(Number.isFinite(instant.getTime()) ? instant.toISOString() : value);
+            }}
+          />
+          <p id={`${id}-help`} className={issue ? "fm-problem" : "fm-muted"}>
+            {issue ??
+              (type === "dateTime"
+                ? "Use your local time. People in other time zones must give the same moment."
+                : "You can leave out https://. Everything after the site name must match.")}
           </p>
         </div>
       ) : type === "choice" || type === "choices" ? (
@@ -105,14 +196,14 @@ export function RightAnswer({
         </div>
       )}
       <div className="fm-field">
-        <Label htmlFor={`${id}-marks`}>Marks</Label>
+        <Label htmlFor={`${id}-marks`}>{field.rows ? "Marks per row" : "Marks"}</Label>
         <Input
           id={`${id}-marks`}
           type="number"
           min={1}
           max={MAX_MARKS}
           step={1}
-          value={field.marks ?? 1}
+          value={field.marks ?? field.rows?.find((row) => row.marks !== undefined)?.marks ?? 1}
           onChange={(event) => {
             const marks = event.target.valueAsNumber;
             const { marks: _old, ...rest } = field;

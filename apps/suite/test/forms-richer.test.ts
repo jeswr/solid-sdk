@@ -30,20 +30,25 @@ import {
 } from "../src/apps/forms/lib/files";
 import { answersFolder, fileOwner } from "../src/apps/forms/lib/form-url";
 import {
+  cellsOf,
   changeType,
   type FieldDescriptor,
   type FormModel,
   formFrom,
   literal,
+  localMinute,
   MAX_FIELDS,
   markable,
   newQuestion,
+  OTHER,
   questionType,
   replaceQuestion,
   rightAnswers,
   shapeOf,
   storable,
   unfinished,
+  webAnswer,
+  withAnswerKey,
   withRight,
   worthOf,
 } from "../src/apps/forms/lib/questions";
@@ -259,6 +264,190 @@ const allRight = {
 };
 
 describe("quizzes", () => {
+  it("keeps a local time visible while its missing hour is corrected", () => {
+    const gap = "2027-03-28T01:30";
+    expect(localMinute(gap)).toBe(gap);
+    expect(localMinute("broken")).toBe("");
+    expect(localMinute("2027-07-14T09:15Z")).toBe("2027-07-14T10:15");
+    for (const value of [gap, "2027-02-75T11:00Z"]) {
+      const model = { ...form(["dateTime", "When?", { right: [value] }]), quiz: { shown: false } };
+      expect(unfinished(model)).toContainEqual({
+        key: "q_1",
+        message: "Choose a date and time in your time zone.",
+      });
+      expect(score(model, {})).toBeUndefined();
+    }
+  });
+  it("only marks web addresses without credentials", () => {
+    for (const link of [
+      " ",
+      "//example.org",
+      "not a link",
+      "https://",
+      "file:///foo",
+      "https://me:pass@example.org/",
+    ]) {
+      expect(webAnswer(link)).toBeUndefined();
+      if (!link.trim()) continue;
+      const model = { ...form(["iri", "Where?", { right: [link] }]), quiz: { shown: true } };
+      expect(unfinished(model)).toContainEqual({
+        key: "q_1",
+        message: "Enter a web address without a username or password.",
+      });
+      expect(score(model, { q_1: link })).toBeUndefined();
+    }
+    expect(webAnswer("EXAMPLE.org")).toBe("https://example.org/");
+  });
+  it("gives each row a mark by default and keeps a changed value when another row is ticked", async () => {
+    const { store } = await setup();
+    const make = (field: FieldDescriptor) => ({
+      ...form(),
+      fields: [field],
+      quiz: { shown: false },
+    });
+    const base = first(
+      form(grid({ options: [{ ...literal("Good"), rightIn: ["r1"] }, literal("Bad")] })),
+    );
+    const original = await store.create(make(base));
+    expect(worthOf(first(original.model))).toBe(1);
+    const adjusted = await store.save(original, {
+      ...original.model,
+      fields: [{ ...first(original.model), marks: 2.9 }],
+    });
+    const field = first(adjusted.model);
+    expect(worthOf(field)).toBe(3);
+    const both = withAnswerKey(field, new Map(cellsOf(field).map((cell) => [cell.path, ["Bad"]])));
+    expect(worthOf(both)).toBe(6);
+  });
+  it("keeps the full text of an answer written under Other when exporting", () => {
+    const model = form(["choice", "Pick", { ...choices("Red"), other: true }]);
+    const long = "x".repeat(6000);
+    expect(answersCsv(model, [answered({ q_1: OTHER, "q_1-other": long })])).toContain(long);
+  });
+  it("keeps the whole paragraph for marking and export while limiting the summary", () => {
+    const long = `${"word ".repeat(1100)}end`;
+    const model = { ...form(["multiline", "Explain", { right: [long] }]), quiz: { shown: true } };
+    const answer = answered({ q_1: long });
+    expect(answerTexts(first(model), answer.values, undefined, true)).toEqual([long]);
+    expect(answersCsv(model, [answer])).toContain(long);
+    expect(JSON.stringify(summarise(model, [answer]))).toContain("…");
+  });
+  it("removes the value of a row when it is no longer marked privately", async () => {
+    const { store } = await setup();
+    const model = {
+      ...form(
+        grid({
+          options: [{ ...literal("Bad"), rightIn: ["r1", "r2"] }, literal("Good")],
+          marks: 4,
+        }),
+      ),
+      quiz: { shown: false },
+    };
+    const made = await store.create(model);
+    const changed = await store.save(made, {
+      ...made.model,
+      fields: [
+        {
+          ...first(made.model),
+          options: [{ ...literal("Bad"), rightIn: ["r1"] }, literal("Good")],
+        },
+      ],
+    });
+    expect(cellsOf(first(changed.model)).map(({ marks }) => marks)).toEqual([4, undefined]);
+  });
+  it("requires a real local time when the clocks go forward", () => {
+    const model = form(["dateTime", "When?"]);
+    expect(problems(model, { q_1: "2027-03-28T01:30" }, validate)).toEqual({
+      q_1: "Enter a date and time.",
+    });
+  });
+  it("marks paragraphs, instants and web addresses the same before and after sending", async () => {
+    const { store, access, visitor } = await setup();
+    const input = {
+      q_1: "  WATER\n and    light ",
+      q_2: "2027-07-14T10:15",
+      q_3: "EXAMPLE.org/Grow?season=1#top",
+    };
+    const { model } = await store.create({
+      ...form(
+        ["multiline", "What helps?", { right: ["Water and\nlight"], marks: 3 }],
+        ["dateTime", "When?", { right: [new Date(input.q_2).toISOString()] }],
+        ["iri", "Instructions", { right: ["example.org/Grow?season=1#top"] }],
+      ),
+      quiz: { shown: true },
+    });
+    await access.open(model.shape, { kind: "anyone" });
+    const seen = await openForm(model.shape, visitor);
+    const values = toValues(seen.model, input);
+    expect(score(seen.model, values)).toMatchObject({ got: 5, of: 5 });
+    expect(score(model, { ...values, q_2: new Date("2027-07-14T10:16") })?.got).toBe(4);
+    for (const link of [
+      "example.org/grow?season=1#top",
+      "http://example.org/Grow?season=1#top",
+      "example.org/Grow",
+    ])
+      expect(score(model, { ...values, q_3: link })?.got).toBe(4);
+    await sendAnswer(seen.model, values, { route: seen.route, session: visitor, id: "response" });
+    const { answers } = await store.answers(model);
+    expect(scores(model, answers)?.average).toBe(5);
+    expect(answersCsv(model, answers)).toContain('"5","5"');
+  });
+
+  it.each([
+    "grid",
+    "ticks",
+  ] as const)("keeps a private key and awards marks by row in a %s", async (type) => {
+    const { store, access, visitor, as } = await setup();
+    const made = await store.create({
+      ...form([
+        type,
+        "Choose",
+        {
+          ...rows("Primary", "Secondary", "Optional"),
+          shuffle: true,
+          marks: 2,
+          options: [
+            { ...literal("Red"), rightIn: ["r1"] },
+            { ...literal("Yellow"), rightIn: ["r1", "r2"] },
+            literal("Blue"),
+          ],
+        },
+      ]),
+      quiz: { shown: false },
+    });
+    const { model } = await store.read(made.url);
+    const field = first(model);
+    expect(worthOf(field)).toBe(4);
+    const cells = cellsOf(field);
+    expect(cells.map(rightAnswers)).toEqual([["Red", "Yellow"], ["Yellow"], []]);
+    const given = {
+      "q_1-row-r1": type === "grid" ? "Red" : ["Yellow", "Red"],
+      "q_1-row-r2": "Blue",
+    };
+    expect(score(model, given)).toMatchObject({ got: 2, of: 4 });
+    expect(score(model, given)?.questions.map(({ field }) => field.label)).toEqual([
+      "Choose · Primary",
+      "Choose · Secondary",
+    ]);
+    expect(answersCsv(model, [answered(given)])).toContain('"Choose: Primary","Choose: Secondary"');
+    expect(score(model, { ...given, "q_1-row-r2": "Yellow" })?.got).toBe(4);
+    if (type === "ticks") expect(score(model, { "q_1-row-r1": ["Red"] })?.got).toBe(0);
+    expect(scores(model, [answered(given)])?.right.get("q_1-row-r1")).toBe(1);
+    await access.open(model.shape, { kind: "anyone" });
+    const publicForm = async () => (await openForm(model.shape, visitor)).model;
+    const hidden = await publicForm();
+    expect(cellsOf(first(hidden)).map(({ marks }) => marks)).toEqual([2, 2, undefined]);
+    expect(score(hidden, given)).toBeUndefined();
+    expect(await (await as()(made.url)).text()).not.toContain("acceptedAnswer");
+    const shared = await store.save(made, { ...model, quiz: { shown: true } });
+    expect(score(await publicForm(), given)).toMatchObject({ got: 2, of: 4 });
+    const privateAgain = await store.save(shared, model);
+    expect(await (await as()(made.url)).text()).not.toContain("acceptedAnswer");
+    expect(score(privateAgain.model, given)).toMatchObject({ got: 2, of: 4 });
+    const { quiz: _quiz, ...off } = model;
+    expect(cellsOf(first(storable(off))).flatMap(rightAnswers)).toEqual([]);
+  });
+
   it("add up the marks", () => {
     expect(score(form(["text", "Name"]), {})).toBeUndefined();
     expect(score({ ...form(["text", "Name"]), quiz: { shown: true } }, {})).toBeUndefined();
@@ -390,6 +579,25 @@ describe("quizzes", () => {
     expect(pod.has(key)).toBe(true);
     await store.remove(stored);
     expect(pod.has(key)).toBe(false);
+  });
+  it.each([
+    false,
+    true,
+  ])("a save only adopts the private answers it checked, including on exit (%s)", async (leaving) => {
+    const { store } = await setup();
+    const original = await store.create({
+      ...form(["multiline", "Explain", { right: ["A"] }]),
+      quiz: { shown: false },
+    });
+    const updated = await store.save(original, {
+      ...original.model,
+      fields: [withRight(first(original.model), ["B"])],
+    });
+    // Storage can give identical public documents the same version.
+    const stale = { ...original, etag: updated.etag };
+    const changed = { ...original.model, description: "Words" };
+    await expect(store.save(stale, changed, leaving)).rejects.toBeInstanceOf(FormChangedError);
+    expect(first((await store.read(original.url)).model).right).toEqual(["B"]);
   });
   it("never replace right answers that were changed somewhere else", async () => {
     const { store } = await setup();

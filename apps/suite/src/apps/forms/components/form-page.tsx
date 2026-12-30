@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Badge,
@@ -20,12 +21,14 @@ import { shortcutKeys } from "../../slides/components/shortcut-keys";
 import type { Inputs } from "../lib/answers";
 import { type ChosenFiles, newPictureName } from "../lib/files";
 import { picturesFolder } from "../lib/form-url";
-import { marksText, score } from "../lib/quiz";
+import type { FormModel } from "../lib/questions";
+import { type Score, score } from "../lib/quiz";
 import { openDraft } from "../state/autosave";
 import { AnswerForm } from "./answer-form";
 import { AnswersView, type AnswerView } from "./answers-view";
 import { Designer } from "./designer";
 import { type FormEntry, useForms, useLibrary } from "./forms-context";
+import { Marks } from "./marks";
 import type { FormPictures } from "./picture-editor";
 import { readyPicture } from "./prepare-picture";
 import { accessText, isOpen, ShareDialog } from "./share-dialog";
@@ -64,6 +67,11 @@ export function FormPage({
   const shareButton = useRef<HTMLButtonElement>(null);
   const [trying, setTrying] = useState<Inputs>({});
   const [tryingFiles] = useState<ChosenFiles>(() => new Map());
+  const [checked, setChecked] = useState<{ form: FormModel; marks: Score }>();
+  const result = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (checked) result.current?.focus();
+  }, [checked]);
   const { shape } = model;
   /** Pictures on their way to the storage, which the form doesn't name yet. */
   const adding = useRef(0);
@@ -258,23 +266,43 @@ export function FormPage({
               inputs={trying}
               chosen={tryingFiles}
               picture={(name) => store.picture({ shape }, name)}
-              change={setTrying}
+              change={(values) => {
+                setChecked(undefined);
+                setTrying(values);
+              }}
               submitLabel="Check answers"
               submit={(values) => {
                 const marks = score(model, values);
-                toast.success(
-                  marks
-                    ? `These answers would get ${marks.got} of ${marksText(marks.of)}`
-                    : "These answers could be sent",
-                  {
-                    description: model.thanks?.trim()
-                      ? `People then read: ${model.thanks.trim()}`
-                      : "People then read that their answers were sent.",
-                  },
-                );
+                if (marks) {
+                  setChecked({ form: model, marks });
+                  return;
+                }
+                toast.success("These answers could be sent", {
+                  description: model.thanks?.trim()
+                    ? `People then read: ${model.thanks.trim()}`
+                    : "People then read that their answers were sent.",
+                });
               }}
             />
           </div>
+          {checked?.form === model && (
+            <div className="fm-card">
+              <h2 ref={result} tabIndex={-1}>
+                Test result
+              </h2>
+              <p className="fm-muted">
+                {model.quiz?.shown
+                  ? "People see these marks after sending their answers."
+                  : "Only you see these marks."}
+              </p>
+              <Marks score={checked.marks} />
+              {model.thanks?.trim() && (
+                <p>
+                  People then read <q dir="auto">{model.thanks.trim()}</q>
+                </p>
+              )}
+            </div>
+          )}
         </TabsContent>
         <TabsContent value="answers" className="fm-answers">
           <AnswersView

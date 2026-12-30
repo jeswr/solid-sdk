@@ -1,12 +1,15 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { type Answer, askedOf } from "./answers";
 import {
   asked,
+  cellsOf,
   type FieldDescriptor,
   type FormModel,
   type FormValue,
   type FormValues,
   rightAnswers,
+  webAnswer,
   worthOf,
 } from "./questions";
 
@@ -16,8 +19,16 @@ const plain = (text: string) =>
 
 function same(field: FieldDescriptor, value: FormValue, right: string): boolean {
   if (typeof value === "number") return value === Number(right);
-  if (value instanceof Date) return value.toISOString().slice(0, 10) === right;
-  if (field.kind === "text") return typeof value === "string" && plain(value) === plain(right);
+  if (value instanceof Date)
+    return field.kind === "dateTime"
+      ? value.getTime() === Date.parse(right)
+      : value.toISOString().slice(0, 10) === right;
+  if (field.kind === "iri") {
+    const link = webAnswer(right);
+    return !!link && typeof value === "string" && webAnswer(value) === link;
+  }
+  if (field.kind === "text" || field.kind === "multiline")
+    return typeof value === "string" && plain(value) === plain(right);
   return String(value) === right;
 }
 
@@ -47,6 +58,19 @@ export interface Score {
   of: number;
   questions: Marked[];
 }
+
+/** Separate the question and row on screen without changing stored or exported column names. */
+export function reviewFields(field: FieldDescriptor): FieldDescriptor[] {
+  const cells = cellsOf(field);
+  const { rows } = field;
+  return rows
+    ? cells.map((cell, index) => ({
+        ...cell,
+        label: [field.label?.trim(), rows[index]?.label].filter(Boolean).join(" · "),
+      }))
+    : cells;
+}
+
 /**
  * The marks for one set of answers, or undefined when nothing in them is marked. Sections that the
  * person was never shown don't count against them.
@@ -55,7 +79,10 @@ export function score(form: FormModel, values: FormValues): Score | undefined {
   if (!form.quiz) return undefined;
   const shown = askedOf(form, values);
   const questions = asked(form)
-    .filter((field) => shown.has(field.key) && worthOf(field))
+    .flatMap((field) =>
+      reviewFields(field).filter((cell) => shown.has(field.key) || shown.has(cell.key)),
+    )
+    .filter(worthOf)
     .map((field) => mark(field, values));
   if (!questions.length) return undefined;
   const sum = (all: number[]) => all.reduce((a, b) => a + b, 0);

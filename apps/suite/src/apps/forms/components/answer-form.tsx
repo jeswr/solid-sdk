@@ -161,7 +161,13 @@ function Control({
   };
   if (type === "multiline")
     return (
-      <Textarea dir="auto" {...common} rows={4} onChange={(event) => change(event.target.value)} />
+      <Textarea
+        className="fm-paragraph"
+        dir="auto"
+        {...common}
+        rows={4}
+        onChange={(event) => change(event.target.value)}
+      />
     );
   // Numbers stay text so that a mistyped one is explained rather than silently lost.
   return (
@@ -266,7 +272,9 @@ export function AnswerForm({
       .filter(Boolean)
       .join(" ");
     // Without the right answers, which people aren't given, a question still says what it is worth.
-    const worth = form.quiz && (worthOf(field) || field.marks);
+    const worth =
+      form.quiz &&
+      (worthOf(field) || cellsOf(field).reduce((sum, cell) => sum + (cell.marks ?? 0), 0));
     const answers = (some: Inputs) => {
       change({ ...inputs, ...some });
       if (problem) {

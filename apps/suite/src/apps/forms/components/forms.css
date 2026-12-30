@@ -1,5 +1,6 @@
 /* AUTHORED-BY Codex (GPT-6.1 Sol) */
 /* AUTHORED-BY Claude Opus 5.6 */
+/* AUTHORED-BY GPT-6.3 Astra */
 .fm-page {
   width: 100%;
   max-width: 1200px;
@@ -175,6 +176,27 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-4);
+}
+.fm-key {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 7rem;
+  gap: var(--space-4);
+  padding-block-start: var(--space-4);
+  border-block-start: 1px solid var(--border);
+  min-width: 0;
+}
+.fm-key .fm-grid-key {
+  grid-column: 1 / -1;
+}
+.fm-key .fm-grid-key + .fm-field {
+  grid-column: 1 / -1;
+  grid-template-columns: auto 6rem;
+  justify-content: start;
+  align-items: center;
+}
+.fm-page .fm-paragraph {
+  min-height: 7rem;
+  line-height: 1.5;
 }
 
 /* The list */
@@ -568,7 +590,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
 }
-.fm-sent-file > button {
+.fm-page .fm-sent-file > button {
   max-width: 100%;
   height: auto;
   white-space: normal;
@@ -580,6 +602,8 @@
   align-items: start;
   gap: var(--space-2);
   font-size: var(--text-sm);
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .fm-mark > svg {
   flex: none;
@@ -588,6 +612,10 @@
 }
 .fm-mark[data-right] > svg {
   color: var(--success);
+}
+.fm-mark .fm-muted {
+  display: block;
+  margin-top: var(--space-1);
 }
 .fm-score {
   font-size: var(--text-lg);
@@ -817,6 +845,14 @@
   }
   .fm-pair {
     gap: var(--space-3);
+  }
+  .fm-key {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fm-key > .fm-field:last-child {
+    grid-template-columns: auto 6rem;
+    justify-content: start;
+    align-items: center;
   }
   .fm-card {
     padding: var(--space-4);

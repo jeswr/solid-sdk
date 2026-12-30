@@ -3,8 +3,9 @@
 // AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { answersFolder, formDocument } from "../src/apps/forms/lib/form-url";
 import { fadedIn } from "./axe-results";
-import { editSavedPod, savedSnapshot } from "./demo-storage";
+import { editSavedPod, savedPod, savedSnapshot } from "./demo-storage";
 import { capture, demo, localOnly } from "./forms-publish";
 import { historySettled } from "./history";
 
@@ -534,6 +535,219 @@ test("a grid asks for every row, and a file comes with the answer", async ({ pag
   await button(page, "Delete answer 1").click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete", exact: true }).click();
   await expect(page.getByRole("heading", { name: "No answers yet" })).toBeVisible();
+});
+
+test("a paragraph, an instant, a link and shuffled grid rows keep their marks across a reload", async ({
+  page,
+}) => {
+  await start(page, /^Blank form/);
+  const label = (name: string) => page.getByLabel(name, { exact: true });
+  await label("Form title").fill("Plant quiz");
+  await page.getByRole("switch", { name: "Mark the answers" }).press("Space");
+  await page.getByRole("switch", { name: /^Show people their marks/ }).press("Space");
+  await button(page, "Edit question 1: Untitled question").click();
+  const ask = async (name: string, type: string) => {
+    await label("Question").fill(name);
+    await pick(page, "Answer type", type);
+  };
+  await ask("What helps plants grow?", "Paragraph");
+  await label("Right answer").fill("Water and\nlight");
+  await label("Marks").fill("3");
+  await label("Right answer").evaluate((element) => element.scrollIntoView({ block: "center" }));
+  await capture(page, "quiz-paragraph");
+  const next = () => button(page, "Add question after this one").click();
+  await next();
+  await ask("When do we start?", "Date and time");
+  await label("Right answer").fill("2027-07-14T10:15");
+  await label("Right answer").evaluate((element) => element.scrollIntoView({ block: "center" }));
+  await capture(page, "quiz-moment");
+  await next();
+  await ask("Where are the notes?", "Link");
+  await label("Right answer").fill("example.org/Plants");
+  await label("Right answer").evaluate((element) => element.scrollIntoView({ block: "center" }));
+  await capture(page, "quiz-link");
+  await next();
+  await ask("Which part?", "Grid, one choice a row");
+  for (const [what, first, second] of [
+    ["Row", "Collects light", "Takes up water"],
+    ["Choice", "Leaf", "Root"],
+  ] as const) {
+    await page.getByRole("textbox", { name: `${what} 1`, exact: true }).fill(first);
+    await page.keyboard.press("Enter");
+    await page.getByRole("textbox", { name: `${what} 2`, exact: true }).fill(second);
+  }
+  await page.getByRole("switch", { name: "Shuffle columns" }).press("Space");
+  const key = page.getByRole("group", { name: "Right answers", exact: true });
+  const tick = (row: string, name: string) =>
+    key.getByRole("group", { name: row }).getByRole("checkbox", { name });
+  await tick("Collects light", "Leaf").press("Space");
+  await tick("Takes up water", "Root").press("Space");
+  await label("Marks per row").fill("2");
+  await expect(page.getByText("The questions are worth 9 in all.")).toBeVisible();
+  await saved(page);
+  await page.reload();
+  await button(page, "Edit question 4: Which part?").click();
+  await expect(tick("Takes up water", "Root")).toBeChecked();
+  await expect(label("Marks per row")).toHaveValue("2");
+  await tick("Collects light", "Leaf").press("Space");
+  await expect(tick("Collects light", "Leaf")).not.toBeChecked();
+  await page.getByRole("button", { name: /^Undo \(/ }).click();
+  await expect(tick("Collects light", "Leaf")).toBeChecked();
+  await key.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  await capture(page, "quiz-grid-key");
+  await fits(page);
+  await accessible(page);
+  await page.getByRole("tab", { name: "Preview" }).click();
+  await button(page, "Check answers").press("Enter");
+  await expect(page.getByRole("heading", { name: "Test result" })).toBeFocused();
+  const check = page.getByRole("region", { name: "Your marks" });
+  await expect(check).toContainText("You got 0 of 9 marks");
+  await check.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  await capture(page, "quiz-preview");
+  await fits(page);
+  await accessible(page);
+  await page.getByRole("tab", { name: "Questions" }).click();
+  const link = await openToAll(page);
+  await page.goto(link);
+  await page.getByRole("textbox", { name: /^What helps plants grow/ }).fill("WATER  and light");
+  await page.getByLabel(/^When do we start/).fill("2027-07-14T10:15");
+  await page
+    .getByRole("textbox", { name: /^Where are the notes/ })
+    .fill("https://EXAMPLE.org/plants");
+  await capture(page, "quiz-fill");
+  for (const row of ["Collects light", "Takes up water"]) {
+    await page.getByRole("radiogroup", { name: row }).getByRole("radio", { name: "Leaf" }).click();
+  }
+  await accessible(page);
+  await fits(page);
+  await button(page, "Send answers").click();
+  const marks = page.getByRole("region", { name: "Your marks" });
+  await expect(marks).toContainText("You got 6 of 9 marks");
+  await expect(marks).toContainText("Right answer: example.org/Plants");
+  await expect(marks).toContainText("Right answer: Root");
+  await capture(page, "quiz-result");
+  await accessible(page);
+  await fits(page);
+  await list(page);
+  await page.getByRole("link", { name: "1 answer to Plant quiz", exact: true }).click();
+  const grid = page.getByRole("region", { name: "Which part?" });
+  await expect(grid).toContainText("1 right. Right answer: Leaf");
+  await expect(grid).toContainText("0 right. Right answer: Root");
+  await grid.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  await capture(page, "quiz-grid-summary");
+  await fits(page);
+  await accessible(page);
+  await page.getByRole("tab", { name: "One by one" }).click();
+  const article = page.getByRole("article");
+  await expect(article).toContainText("6 of 9");
+  await expect(article).toContainText("Which part? · Takes up water");
+  await expect(article).toContainText("Not right · 0 of 2 marks");
+  await article.scrollIntoViewIfNeeded();
+  await capture(page, "quiz-each");
+  await fits(page);
+  await accessible(page);
+  await page.getByRole("tab", { name: "Table", exact: true }).click();
+  await expect(page.getByRole("table")).toContainText("6 of 9");
+  await expect(
+    page.getByRole("columnheader", { name: "Which part?: Takes up water" }),
+  ).toBeVisible();
+});
+
+test("a visitor in another time zone can retry a quiz and the author counts it once", async ({
+  page,
+  browser,
+}) => {
+  await start(page, /^Blank form/);
+  await page.getByLabel("Form title", { exact: true }).fill("Meeting time");
+  await page.getByRole("switch", { name: "Mark the answers" }).click();
+  await page.getByRole("switch", { name: /^Show people their marks/ }).click();
+  await button(page, "Edit question 1: Untitled question").click();
+  await page.getByLabel("Question", { exact: true }).fill("When do we meet?");
+  await pick(page, "Answer type", "Date and time");
+  const local = "2027-07-14T10:15";
+  await page.getByLabel("Right answer", { exact: true }).fill(local);
+  const instant = await page.evaluate((time) => new Date(time).getTime(), local);
+  const link = await openToAll(page);
+  const shape = new URL(link).searchParams.get("form") as string;
+  const file = formDocument(shape);
+  const folder = answersFolder(shape);
+  const pod = await savedPod(page);
+  const guest = await browser.newContext({
+    timezoneId: "Pacific/Auckland",
+    viewport: page.viewportSize(),
+  });
+  try {
+    await localOnly(guest);
+    const attempts: string[] = [];
+    // The visitor may read the one form and post to its inbox. All requests
+    // are served by the local copy, including the lost reply on the first send.
+    await guest.route(
+      (url) => url.origin === new URL(file).origin,
+      async (route) => {
+        const request = route.request();
+        const method = request.method();
+        const url = request.url();
+        expect(request.headers().authorization).toBeUndefined();
+        const headers = {
+          "access-control-allow-origin": "*",
+          "access-control-allow-headers": "content-type, slug",
+          "access-control-allow-methods": "GET, POST",
+        };
+        if (method === "OPTIONS") return route.fulfill({ status: 204, headers });
+        if (method === "GET") {
+          expect(url).toBe(file);
+          const response = await pod.fetch(file);
+          return route.fulfill({
+            status: response.status,
+            headers,
+            contentType: "text/turtle",
+            body: await response.text(),
+          });
+        }
+        expect([method, url]).toEqual(["POST", folder]);
+        const slug = request.headers().slug as string;
+        attempts.push(slug);
+        const response = await pod.fetch(folder, {
+          method: "POST",
+          headers: { "content-type": "text/turtle", slug },
+          body: request.postData(),
+        });
+        expect(response.ok).toBe(true);
+        return route.fulfill({ status: attempts.length === 1 ? 503 : 201, headers });
+      },
+    );
+    const visitor = await guest.newPage();
+    await visitor.goto(link);
+    const when = visitor.getByLabel(/^When do we meet/);
+    const there = await visitor.evaluate((time) => {
+      const date = new Date(time);
+      return new Date(time - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+    }, instant);
+    expect(there).not.toBe(local);
+    await when.fill(there);
+    await guest.setOffline(true);
+    await button(visitor, "Send answers").click();
+    await expect(visitor.getByText(/^You're offline/)).toBeVisible();
+    expect(attempts).toHaveLength(0);
+    await guest.setOffline(false);
+    await button(visitor, "Send answers").click();
+    await expect(visitor.getByText(/^We couldn't tell whether/)).toBeVisible();
+    await expect(when).toHaveValue(there);
+    await button(visitor, "Send answers").click();
+    await expect(visitor.getByRole("region", { name: "Your marks" })).toContainText(
+      "You got 1 of 1 mark",
+    );
+    expect(attempts).toHaveLength(2);
+    expect(attempts[0]).toBe(attempts[1]);
+    await editSavedPod(page, () => pod.snapshot());
+    await list(page);
+    await page.getByRole("link", { name: "1 answer to Meeting time", exact: true }).click();
+    await expect(page.getByRole("region", { name: "When do we meet?" })).toContainText(
+      "1 of 1 answered, 1 right",
+    );
+  } finally {
+    await guest.close();
+  }
 });
 
 test("a quiz adds up the marks for its author, and for people when they may see them", async ({

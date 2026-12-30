@@ -66,14 +66,27 @@ opened again in Share after a later day is chosen, and the page says so.
 
 ## Quizzes (`lib/quiz.ts`)
 
-The right answers and their marks are kept in `forms/marks/`, which nobody else can open. A copy
-goes into the form's own document only while "Show people their marks" is on, because the page that
-shows somebody their marks works them out itself: anyone who looks into such a form can find the
-answers, and the switch says so. Marks are never stored. They are worked out from the answers
-whenever they are shown, so correcting a right answer corrects everyone's marks. Long answers,
-grids, dates with a time, links and files are not marked. Questions in sections that somebody was
-never shown don't count for or against them. The answer key has a version of its own. Turning
-a quiz off or starting to show marks checks that version even if the form itself hasn't changed.
+Choose **Mark the answers**, then edit a question to set its right answer and marks. Leave a
+question or grid row without a key to leave it out. A section that someone was never shown
+doesn't count towards their total. **Preview** → **Check answers** lets you try your key
+question by question without sending anything. Correcting a key recalculates everyone's marks.
+
+- For a paragraph, enter the whole answer. It can run over several lines. As for short text,
+  capital letters, line breaks and repeated spaces don't matter. The summary limits previews.
+  **One by one**, CSV and Sheets keep the whole text.
+- Tick the right answers in each grid row. In a single-choice grid any ticked option is right.
+  In a multiple-choice grid a person must select exactly the ticked options. Each marked row
+  earns the same number of marks. Its key uses its existing question address, so rewording it
+  and shuffling the columns leave marking intact. Undo takes back one tick at a time.
+- Dates with a time use the local clock and compare the resulting instants. A missing hour when
+  the clocks change needs correcting. Links use HTTP or HTTPS, with HTTPS assumed if omitted.
+  The site name ignores case. The path, query and fragment matter. No link is visited.
+
+The form says what each question or row is worth. The right answers are kept privately under
+`forms/marks/`. Only **Show people their marks** puts them in the form as well, so the answer
+page can work out the result. Anyone who can read that form can then find the key before
+answering. The switch explains this. The key has a version of its own. Reopening the form,
+turning marking off and starting to show marks check it even when the form itself hasn't changed.
 
 ## Pictures
 
@@ -206,7 +219,8 @@ parts (an empty choice, say) are left out of what is stored and stop a form from
 
 ## Deleting (`lib/data/remove.ts`)
 
-Deleting closes the form and writes `schema:dateDeleted` in its own document. Nothing moves, so its
+Deleting closes the form, then records `schema:dateDeleted` in its own document. The retention
+period starts after closing access, which can itself change the folder's time. Nothing moves, so its
 answers keep the dates they arrived. Undo opens it again to the same people. Restore in Trash
 (`/forms?view=trash`) leaves it closed. When a write fails, the document is read again before the
 form is opened again: a form in Trash must never take answers. "Delete forever" asks first, and what

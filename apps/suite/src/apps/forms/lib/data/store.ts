@@ -1,7 +1,6 @@
 // AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
-// AUTHORED-BY GPT-6.3 Astra
 import type { DatasetCore } from "@jeswr/fetch-rdf";
 import {
   build,
@@ -20,6 +19,7 @@ import { fileName, MAX_FILE_BYTES, pictureType } from "../files";
 import { answersFolder, fileOwner, PICTURE_NAME, picturesFolder, pictureUrl } from "../form-url";
 import {
   atAddress,
+  cellsOf,
   type FormModel,
   type FormValues,
   formFrom,
@@ -28,7 +28,7 @@ import {
   rightAnswers,
   shapeOf,
   storable,
-  withRight,
+  withAnswerKey,
 } from "../questions";
 import { addEnvelope, addFileName, readEnvelope, readFileName } from "./envelope";
 import { addExtras, addRightAnswers, readRightAnswers } from "./extras";
@@ -453,6 +453,11 @@ export function createFormsStore(options: {
   /** Where a quiz keeps its right answers: the same name, in a folder that is never opened. */
   const keyUrl = (url: string) =>
     new URL(`marks/${url.slice(formsFolder.length)}`, formsFolder).href;
+  const keyGraph = (at: string, form: FormModel) => {
+    const graph = new Store();
+    addRightAnswers(graph, at, storable(form));
+    return graph;
+  };
   const readKey = async (url: string): Promise<StoredForm["key"] | "unread"> => {
     try {
       const { etag, dataset } = await storage.readRdf(keyUrl(url), {
@@ -481,7 +486,11 @@ export function createFormsStore(options: {
     }
     const found = model.quiz && (await readKey(url));
     // A form that shows people their marks holds the right answers itself.
-    if (model.quiz && found === "unread" && !model.fields.some((one) => rightAnswers(one).length))
+    if (
+      model.quiz &&
+      found === "unread" &&
+      !model.fields.flatMap(cellsOf).some((one) => rightAnswers(one).length)
+    )
       model.quiz = { ...model.quiz, unread: true };
     const key = found === "unread" ? undefined : found;
     const right =
@@ -489,7 +498,7 @@ export function createFormsStore(options: {
       readRightAnswers(
         key.graph,
         keyUrl(url),
-        model.fields.map(({ path }) => path),
+        model.fields.flatMap(cellsOf).map(({ path }) => path),
       );
     const stored: StoredForm & { source: NonNullable<StoredForm["source"]> } = {
       url,
@@ -498,7 +507,7 @@ export function createFormsStore(options: {
       ...(erasing && { erasing: true as const }),
       modified: null,
       model: right
-        ? { ...model, fields: model.fields.map((one) => withRight(one, right.get(one.path))) }
+        ? { ...model, fields: model.fields.map((one) => withAnswerKey(one, right)) }
         : model,
       // Only a document with answers for this quiz may go with it on deletion.
       ...(key && right?.size ? { key } : {}),
@@ -693,12 +702,9 @@ export function createFormsStore(options: {
       }
       return true;
     }
-    const graph = new Store();
-    addRightAnswers(graph, at, storable(model));
+    const graph = keyGraph(at, model);
     if (key && before) {
-      const original = new Store();
-      addRightAnswers(original, at, storable(before));
-      preserveProperties(key.graph, original, graph);
+      preserveProperties(key.graph, keyGraph(at, before), graph);
     }
     if (key ? same(graph, key.graph) : !graph.size) return true;
     if (key) return putOver(at, key.etag, graph, keepalive);
@@ -862,7 +868,16 @@ export function createFormsStore(options: {
         keyGone = !latest && !model.quiz;
       }
       const graph = documentOf(model);
-      preserveProperties(source.dataset, documentOf(source.model), graph);
+      // In a private quiz the public document owns each question's value, but has
+      // no answer key. Include those values when accounting for the old graph.
+      const original = source.model;
+      preserveProperties(
+        source.dataset,
+        documentOf(
+          original.quiz ? { ...original, quiz: { ...original.quiz, unread: true } } : original,
+        ),
+        graph,
+      );
       compileForm(graph, model.shape);
       const used = referencedPictures(model, graph);
       const takingOut = [...picturesOf(stored.model)].filter((name) => !used.has(name));
@@ -910,6 +925,13 @@ export function createFormsStore(options: {
         throw new FormChangedError((await readForm(url)).stored);
       const { stored: saved, dataset } = await readForm(url);
       if (!same(graph, dataset)) throw new FormChangedError(saved);
+      // A second tab may have changed only the private key, even while we
+      // were saving. Never pair its new version with the old keys in the editor.
+      if (model.quiz && !model.quiz.unread) {
+        const at = keyUrl(url);
+        if (!same(keyGraph(at, model), keyGraph(at, saved.model)))
+          throw new FormChangedError(saved);
+      }
       await back;
       for (const name of picturesOf(model)) uploads.delete(pictureUrl(model.shape, name));
       // Until the backup is complete this save can be retried. Only delete

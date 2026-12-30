@@ -178,14 +178,17 @@ function Choices({
       )}
       splice={(at, count, words) => {
         const old = options[at];
-        const kept =
-          count === 1 && words.length === 1 && old?.right ? { right: true as const } : {};
+        const kept = count === 1 && words.length === 1 ? old : undefined;
         update({
           ...field,
           options: options.toSpliced(
             at,
             count,
-            ...words.map((value) => ({ ...literal(value), ...kept })),
+            ...words.map((value) => ({
+              ...literal(value),
+              ...(kept?.right && { right: kept.right }),
+              ...(kept?.rightIn && { rightIn: kept.rightIn }),
+            })),
           ),
         });
       }}
@@ -260,7 +263,7 @@ function Rows({ rows, change }: { rows: readonly Row[]; change: (rows: Row[]) =>
             count,
             ...words.map((label, index) => ({
               // A row keeps its answers when it is reworded. A new one never gets those of an old one.
-              id: (index < count && rows[at + index]?.id) || newRowId(),
+              ...((index < count && rows[at + index]) || { id: newRowId() }),
               label,
             })),
           ),
@@ -540,7 +543,7 @@ function Question({
           {field.options && (
             <Choices
               field={field}
-              quiz={!!form.quiz && !form.quiz.unread && markable(field)}
+              quiz={!!form.quiz && !form.quiz.unread && !field.rows && markable(field)}
               update={update}
             />
           )}

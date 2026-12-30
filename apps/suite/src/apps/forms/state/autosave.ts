@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import type { Unsaved } from "@/shell/lib/unsaved";
 import {
   FormChangedError,
@@ -25,6 +26,21 @@ function placeOf(before: FormModel, after: FormModel): string | undefined {
   if (before.fields.length !== after.fields.length || before.groups.length !== after.groups.length)
     return undefined;
   const fields = after.fields.filter((field, at) => field !== before.fields[at]);
+  // Every tick is a separate action. Typing a mark or an answer key is a
+  // separate run of keystrokes from writing the question itself.
+  if (fields.length === 1) {
+    const field = fields[0] as FormModel["fields"][number];
+    const was = before.fields.find(({ key }) => key === field.key);
+    if (
+      field.options?.some(({ right, rightIn }, index) => {
+        const old = was?.options?.[index];
+        return right !== old?.right || String(rightIn) !== String(old?.rightIn);
+      })
+    )
+      return undefined;
+    if (field.marks !== was?.marks) return `marks ${field.key}`;
+    if (field.right !== was?.right) return `key ${field.key}`;
+  }
   // Rewording a choice also rewords the conditions that go by it.
   const follows = (path: string | undefined) => fields.some((field) => field.path === path);
   const places = [
@@ -78,7 +94,12 @@ export class FormDraft {
   }
   /** Whether this draft is at least as new as `stored`, so opening the form again shows it. */
   covers(stored: StoredForm): boolean {
-    return this.unsaved || this.stored.etag === stored.etag;
+    return (
+      this.unsaved ||
+      (this.stored.etag === stored.etag &&
+        this.stored.key?.etag === stored.key?.etag &&
+        this.stored.model.quiz?.unread === stored.model.quiz?.unread)
+    );
   }
   tell(onSaved: (stored: StoredForm) => void) {
     this.onSaved = onSaved;

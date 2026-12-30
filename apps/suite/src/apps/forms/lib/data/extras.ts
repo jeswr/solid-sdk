@@ -19,12 +19,14 @@ import { PICTURE_NAME } from "../form-url";
 import {
   ANSWERS,
   type Condition,
+  cellsOf,
   type FieldDescriptor,
   type FormModel,
   MAX_MARKS,
   type Picture,
   rightAnswers,
   rowPath,
+  worthOf,
 } from "../questions";
 
 const SCHEMA = "https://schema.org/";
@@ -244,7 +246,7 @@ const inOrder = <T extends { value: string }>(all: Iterable<T>) =>
 
 /** The right answers to a quiz, in whichever document may hold them. */
 export function addRightAnswers(dataset: DatasetCore, document: string, form: FormModel): void {
-  for (const field of form.fields) {
+  for (const field of form.fields.flatMap(cellsOf)) {
     const right = rightAnswers(field);
     if (!right.length) continue;
     const name = besides(document, field.path, "right");
@@ -300,7 +302,7 @@ export function addExtras(dataset: DatasetCore, form: FormModel): void {
     shown.about = about;
   };
   if (form.picture) show(topOf(form.shape), form.shape, form.picture);
-  for (const { path, label, rows, files, marks, picture, shuffle } of form.fields) {
+  for (const { path, label, rows, files, picture, shuffle } of form.fields) {
     const name = (what: "grid" | "files" | "marks" | "picture" | "choices") =>
       besides(documentOf(form.shape), path, what);
     if (rows) {
@@ -316,10 +318,17 @@ export function addExtras(dataset: DatasetCore, form: FormModel): void {
     if (picture) show(name("picture"), path, picture);
     if (shuffle) new Choices(name("choices"), dataset, DataFactory).shuffle();
     if (files) new Sample(name("files"), dataset, DataFactory).format = fileKinds[files].accept;
-    if (form.quiz && marks !== undefined) {
-      const worth = new Worth(name("marks"), dataset, DataFactory);
-      worth.marks = marks;
-      worth.question = path;
+  }
+  if (form.quiz) {
+    for (const field of form.fields.flatMap(cellsOf)) {
+      if (!rightAnswers(field).length && (!form.quiz.unread || field.marks === undefined)) continue;
+      const worth = new Worth(
+        besides(documentOf(form.shape), field.path, "marks"),
+        dataset,
+        DataFactory,
+      );
+      worth.marks = field.marks ?? worthOf(field);
+      worth.question = field.path;
     }
   }
   for (const { iri, when } of form.groups) {

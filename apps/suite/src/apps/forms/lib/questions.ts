@@ -17,10 +17,14 @@ export type { FormValue, FormValues } from "@jeswr/shacl-forms";
 export interface Row {
   id: string;
   label: string;
+  /** The value of this row in a saved quiz, even without the private key. */
+  marks?: number;
 }
 export type Choice = NonNullable<ShapeField["options"]>[number] & {
   /** In a quiz: a right answer. */
   right?: true;
+  /** Which rows accept this choice. Stays with the choice while it is reworded. */
+  rightIn?: string[];
 };
 /**
  * A picture beside a question or at the top of a form. `name` is its file in the form's own folder
@@ -114,14 +118,25 @@ export const rowKey = (field: { key: string }, id: string) => `${field.key}-row-
 /** The questions a field stores answers to: a grid has one for each of its rows. */
 export function cellsOf(field: FieldDescriptor): FieldDescriptor[] {
   const { rows, name: _name, ...cell } = field;
-  return rows
-    ? rows.map(({ id, label }) => ({
-        ...cell,
-        path: rowPath(field, id),
-        key: rowKey(field, id),
-        label: `${field.label?.trim() || "Question"}: ${label}`,
-      }))
-    : [field];
+  if (!rows) return [field];
+  const { marks, options, ...base } = cell;
+  const perRow = rows.find((row) => row.marks !== undefined)?.marks;
+  return rows.map(({ id, label, marks: saved }) => {
+    const choices = options?.map(({ rightIn, right: _right, ...choice }) =>
+      rightIn?.includes(id) ? { ...choice, right: true as const } : choice,
+    );
+    const worth = choices?.some((option: Choice) => option.right)
+      ? (marks ?? saved ?? perRow)
+      : saved;
+    return {
+      ...base,
+      path: rowPath(field, id),
+      key: rowKey(field, id),
+      label: `${field.label?.trim() || "Question"}: ${label}`,
+      ...(choices && { options: choices }),
+      ...(worth !== undefined && { marks: worth }),
+    };
+  });
 }
 /** The most questions one shape can hold, counting each row of a grid and each "Other". */
 export const MAX_FIELDS = 256;
@@ -148,7 +163,7 @@ export function shapeOf(form: FormModel): ShapeForm {
       options,
       ...field
     } = cell;
-    const choices = options?.map(({ right: _is, ...option }) => option);
+    const choices = options?.map(({ right: _is, rightIn: _rows, ...option }) => option);
     return [
       {
         ...field,
@@ -337,22 +352,46 @@ export function formFrom(dataset: DatasetCore, shape: string): FormModel {
     fields: withGrids(fieldsOf(compiled), extras.grids).map((stored) => {
       const files = stored.kind === "iri" ? extras.files.get(stored.path) : undefined;
       const marks = extras.quiz ? extras.marks.get(stored.path) : undefined;
-      const right = extras.quiz ? extras.right.get(stored.path) : undefined;
       const picture = extras.pictures.get(stored.path);
-      const field = withRight(
+      const field = withAnswerKey(
         {
           ...stored,
+          ...(stored.rows &&
+            extras.quiz && {
+              rows: stored.rows.map((row) => {
+                const value = extras.marks.get(rowPath(stored, row.id));
+                return value === undefined ? row : { ...row, marks: value };
+              }),
+            }),
           ...(stored.options && extras.shuffled?.has(stored.path) ? { shuffle: true } : {}),
           ...(files ? { files } : {}),
           ...(marks !== undefined ? { marks } : {}),
           ...(picture ? { picture } : {}),
         },
-        right,
+        extras.right,
       );
       const { label, ...wordless } = field;
       return label === newQuestion(field.path.slice(field.path.lastIndexOf("/") + 1)).key
         ? wordless
         : field;
+    }),
+  };
+}
+
+/** Use the same question paths for a public key and for the author's separate copy. */
+export function withAnswerKey(
+  field: FieldDescriptor,
+  key: ReadonlyMap<string, string[]>,
+): FieldDescriptor {
+  const { rows, options } = field;
+  if (!rows || !options) return withRight(field, key.get(field.path));
+  return {
+    ...field,
+    options: options.map(({ rightIn: _rows, ...choice }) => {
+      const rightIn = rows
+        .filter(({ id }) => key.get(rowPath(field, id))?.includes(choice.value.trim()))
+        .map(({ id }) => id);
+      return rightIn.length ? { ...choice, rightIn } : choice;
     }),
   };
 }
@@ -385,7 +424,50 @@ export const rightAnswers = (field: FieldDescriptor): string[] =>
 /** The kinds of question that can be marked by comparing an answer with the right one. */
 export function markable(field: FieldDescriptor): boolean {
   const type = questionType(field);
-  return !!type && !["multiline", "grid", "ticks", "dateTime", "iri", "file"].includes(type);
+  return !!type && type !== "file";
+}
+
+/** Use the same default as a Link answer. Paths, queries and fragments stay significant. */
+export function webAnswer(text: string): string | undefined {
+  const value = text.trim();
+  if (!value || /[\s\\]/.test(value) || value.startsWith("/")) return undefined;
+  try {
+    const url = new URL(/^[a-z][a-z\d+.-]*:/i.test(value) ? value : `https://${value}`);
+    if ((url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password)
+      return url.href;
+  } catch {
+    // An address can be unfinished while the author is typing.
+  }
+  return undefined;
+}
+
+/** A datetime-local control uses the clock of the person looking at it. */
+export function localMinute(instant: string) {
+  // Keep a local time that falls in a daylight saving gap visible for correction.
+  if (/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(instant)) return instant;
+  const date = new Date(instant);
+  if (!Number.isFinite(date.getTime())) return "";
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
+/** Refuse a missing hour rather than letting Date silently move the answer forward. */
+export function fromLocal(value: string): Date {
+  const date = new Date(value);
+  if (Number.isFinite(date.getTime()) && localMinute(date.toISOString()) === value) return date;
+  return new Date(Number.NaN);
+}
+
+export function keyIssue(field: FieldDescriptor): string | undefined {
+  const value = field.right?.[0]?.trim();
+  if (field.kind === "iri" && value && !webAnswer(value))
+    return "Enter a web address without a username or password.";
+  if (
+    field.kind === "dateTime" &&
+    value &&
+    (!/T.*(Z|[+-]\d\d:\d\d)$/.test(value) || !localMinute(value))
+  )
+    return "Choose a date and time in your time zone.";
+  return undefined;
 }
 
 /** Another answer type for the same question: its words, place and address stay. */
@@ -405,7 +487,14 @@ export function changeType(field: FieldDescriptor, type: QuestionType): FieldDes
     ...(order === undefined ? {} : { order }),
     ...(group === undefined ? {} : { group }),
     // Moving between one and several choices keeps the choices.
-    ...(next.options && options ? { options } : {}),
+    ...(next.options && options
+      ? {
+          options:
+            !!rows === !!next.rows
+              ? options
+              : options.map(({ right: _is, rightIn: _in, ...choice }) => choice),
+        }
+      : {}),
     ...(next.options && field.shuffle ? { shuffle: true } : {}),
     ...(next.options && !next.rows && other ? { other } : {}),
     ...(next.rows && rows ? { rows } : {}),
@@ -652,11 +741,14 @@ export function conditionFor(form: FormModel, iri: string): Condition | undefine
 
 /** The most one question can be worth. */
 export const MAX_MARKS = 100;
+const wholeMarks = (marks = 1) => Math.min(MAX_MARKS, Math.max(0, Math.round(marks) || 0));
 /** What a right answer earns: a whole number, and nothing while no answer is the right one. */
-export const worthOf = (field: FieldDescriptor): number =>
-  markable(field) && rightAnswers(field).some((answer) => answer.trim())
-    ? Math.min(MAX_MARKS, Math.max(0, Math.round(field.marks ?? 1) || 0))
+export function worthOf(field: FieldDescriptor): number {
+  if (field.rows) return cellsOf(field).reduce((total, cell) => total + worthOf(cell), 0);
+  return markable(field) && !keyIssue(field) && rightAnswers(field).some((answer) => answer.trim())
+    ? wholeMarks(field.marks)
     : 0;
+}
 const words = (value: string | undefined) => (value?.trim() ? value : undefined);
 const described = ({ description, ...picture }: Picture): Picture => ({
   ...picture,
@@ -714,7 +806,11 @@ export function storable(form: FormModel): FormModel {
         .filter(({ value }) => value && !seen.has(value) && seen.add(value));
       const named = new Set<string>();
       const lines = rows
-        ?.map((row) => ({ ...row, label: row.label.trim() }))
+        ?.map(({ id, label, marks: saved }) => ({
+          id,
+          label: label.trim(),
+          ...(quiz && saved !== undefined && { marks: saved }),
+        }))
         .filter((row) => row.label && !named.has(row.label) && named.add(row.label));
       const bounded = !(low !== undefined && high !== undefined && low > high);
       const number = (value: number | undefined): value is number =>
@@ -727,7 +823,8 @@ export function storable(form: FormModel): FormModel {
         ...(choices
           ? {
               options: (choices.length ? choices : [literal("Option 1")]).map((choice) => {
-                const { right: is, ...plain } = choice as Choice;
+                const { right: is, rightIn, ...plain } = choice as Choice;
+                if (lines && marked && rightIn) return { ...plain, rightIn };
                 return is && marked ? { ...plain, right: true as const } : plain;
               }),
             }
@@ -735,8 +832,8 @@ export function storable(form: FormModel): FormModel {
         ...(lines
           ? { rows: lines.length ? lines : [{ id: rows?.[0]?.id ?? newRowId(), label: "Row 1" }] }
           : {}),
-        ...(quiz && rightAnswers(field).length
-          ? { marks: worthOf(field) }
+        ...(marked && (rightAnswers(field).length || (lines && marks !== undefined))
+          ? { marks: wholeMarks(marks) }
           : quiz?.unread && marks !== undefined
             ? { marks }
             : {}),
@@ -766,6 +863,8 @@ export function unfinished(form: FormModel): { key?: string; message: string }[]
   for (const field of form.fields) {
     const say = (message: string) => issues.push({ key: field.key, message });
     if (!words(field.label)) say("Write the question.");
+    const issue = form.quiz && keyIssue(field);
+    if (issue) say(issue);
     const options = field.options?.map((option) => option.value.trim());
     if (field.other && options?.some((option) => option === OTHER))
       say("“Other” is there already. Remove the choice you wrote.");

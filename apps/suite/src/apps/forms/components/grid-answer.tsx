@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { Button, Checkbox, Label, RadioGroup, RadioGroupItem } from "@jeswr/suite-ui";
 import type { Inputs } from "../lib/answers";
@@ -21,6 +22,7 @@ export function GridAnswer({
   describedBy,
   invalid,
   disabled,
+  marking,
 }: {
   field: FieldDescriptor;
   inputs: Inputs;
@@ -31,9 +33,11 @@ export function GridAnswer({
   describedBy: string | undefined;
   invalid: boolean;
   disabled: boolean;
+  /** The author may accept several alternatives even when a person chooses one. */
+  marking?: boolean;
 }) {
   const choices = offered(field);
-  const several = takesSeveral(field);
+  const several = marking || takesSeveral(field);
   const cells = cellsOf(field);
   const given = (key: string) => (Object.hasOwn(inputs, key) ? inputs[key] : undefined);
   const answered = cells.some(({ key }) => given(key)?.length);

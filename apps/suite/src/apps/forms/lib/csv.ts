@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { type Answer, answerTexts } from "./answers";
 import { asked, cellsOf, type FormModel } from "./questions";
 import { score } from "./quiz";
@@ -49,7 +50,7 @@ export function answersCsv(
             cell(`${all?.of ?? ""}`),
           ])
         : []),
-      ...fields.map((field) => cell(answerTexts(field, values, files).join("; "))),
+      ...fields.map((field) => cell(answerTexts(field, values, files, true).join("; "))),
     ]),
   ];
   return `${rows.map((row) => row.join(",")).join("\r\n")}\r\n`;

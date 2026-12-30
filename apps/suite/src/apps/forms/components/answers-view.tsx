@@ -43,13 +43,13 @@ import {
 import { answersCsv, csvName } from "../lib/csv";
 import { type ReceivedAnswers, strongVersion, TooManyAnswersError } from "../lib/data/store";
 import { answersFolder } from "../lib/form-url";
-import { asked, cellsOf, type FormModel, rightAnswers } from "../lib/questions";
-import { type Scores, score, scores } from "../lib/quiz";
+import { asked, cellsOf, type FormModel } from "../lib/questions";
+import { reviewFields, type Scores, score, scores } from "../lib/quiz";
 import { markSeen } from "../lib/seen";
 import { answersWorkbook } from "../state/answers-workbook";
 import { FormPicture } from "./form-picture";
 import { type FormEntry, reportKept, useForms, useLibrary } from "./forms-context";
-import { Mark, rightText } from "./marks";
+import { Mark, RightList } from "./marks";
 import { SentFile } from "./sent-file";
 import { useContactNames } from "./use-contact-names";
 
@@ -317,7 +317,7 @@ export function AnswersView({
                 shape={form.shape}
                 summary={summary}
                 total={answers.length}
-                right={marks?.right.get(summary.field.key)}
+                right={marks?.right}
               />
             ))}
           </TabsContent>
@@ -449,6 +449,7 @@ function Sender({ sender }: { sender: string | undefined }) {
 
 function OneAnswer({ form, answer }: { form: FormModel; answer: Answer }) {
   const marks = score(form, answer.values);
+  const byKey = new Map(marks?.questions.map((one) => [one.field.key, one]));
   const shown = askedOf(form, answer.values);
   const named = new Set(
     form.fields.flatMap(({ files, key }) => (files ? [answer.values[key] ?? []].flat() : [])),
@@ -467,44 +468,50 @@ function OneAnswer({ form, answer }: { form: FormModel; answer: Answer }) {
           </dd>
         </div>
       )}
-      {asked(form).map((field) => {
-        const texts = answerTexts(field, answer.values, answer.files);
-        const marked = marks?.questions.find((one) => one.field === field);
-        const files = field.files
-          ? [answer.values[field.key] ?? []]
-              .flat()
-              .flatMap((value) => {
-                const name = answer.files?.get(String(value));
-                return name === undefined ? [] : [{ url: String(value), name }];
-              })
-              .slice(0, MAX_FILES)
-          : [];
-        return (
-          <div key={field.key}>
-            <dt dir="auto">{field.label ?? "Question"}</dt>
-            {files.length ? (
-              files.map(({ url, name }) => (
-                <dd key={url}>
-                  <SentFile form={form} url={url} name={name} show={pictures++ < MAX_PICTURES} />
+      {asked(form).flatMap((question) => {
+        const cells = reviewFields(question);
+        const fields = cells.some(({ key }) => byKey.has(key)) ? cells : [question];
+        return fields.map((field) => {
+          const texts = answerTexts(field, answer.values, answer.files, true);
+          const marked = byKey.get(field.key);
+          const files = field.files
+            ? [answer.values[field.key] ?? []]
+                .flat()
+                .flatMap((value) => {
+                  const name = answer.files?.get(String(value));
+                  return name === undefined ? [] : [{ url: String(value), name }];
+                })
+                .slice(0, MAX_FILES)
+            : [];
+          return (
+            <div key={field.key}>
+              <dt dir="auto">{field.label ?? "Question"}</dt>
+              {files.length ? (
+                files.map(({ url, name }) => (
+                  <dd key={url}>
+                    <SentFile form={form} url={url} name={name} show={pictures++ < MAX_PICTURES} />
+                  </dd>
+                ))
+              ) : texts.length ? (
+                texts.map((text, index) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list of what was sent
+                  <dd key={index}>
+                    <bdi>{text}</bdi>
+                  </dd>
+                ))
+              ) : (
+                <dd className="fm-muted">
+                  {shown.has(question.key) || shown.has(field.key) ? "No answer" : "Not asked"}
                 </dd>
-              ))
-            ) : texts.length ? (
-              texts.map((text, index) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list of what was sent
-                <dd key={index}>
-                  <bdi>{text}</bdi>
+              )}
+              {marked && (
+                <dd>
+                  <Mark marked={marked} />
                 </dd>
-              ))
-            ) : (
-              <dd className="fm-muted">{shown.has(field.key) ? "No answer" : "Not asked"}</dd>
-            )}
-            {marked && (
-              <dd>
-                <Mark marked={marked} />
-              </dd>
-            )}
-          </div>
-        );
+              )}
+            </div>
+          );
+        });
       })}
       {others.length > 0 && (
         <div>
@@ -610,23 +617,36 @@ function Numbers({ average, low, high }: { average: number; low: number; high: n
 
 /** How many people chose what in each row of a grid. The most chosen stands out. */
 function GridCounts({
-  summary: { choices, rows, answered },
+  summary: { field, choices, rows, answered },
+  right,
 }: {
   summary: Summary & { kind: "grid" };
+  right: Scores["right"] | undefined;
 }) {
+  const cells = cellsOf(field);
   return (
     <ul className="fm-grid-counts">
-      {rows.map(({ label, counts }) => (
-        <li key={label}>
-          <h4 className="fm-label">
-            <bdi>{label}</bdi>
-          </h4>
-          <Bars
-            bars={choices.map((choice, at) => ({ label: choice, count: counts[at] as number }))}
-            total={answered}
-          />
-        </li>
-      ))}
+      {rows.map(({ label, counts }, index) => {
+        const cell = cells[index];
+        if (!cell) return null;
+        const correct = right?.get(cell.key);
+        return (
+          <li key={cell.key}>
+            <h4 className="fm-label">
+              <bdi>{label}</bdi>
+            </h4>
+            {correct !== undefined && (
+              <p className="fm-muted">
+                {correct} right. Right answer: <RightList field={cell} />
+              </p>
+            )}
+            <Bars
+              bars={choices.map((choice, at) => ({ label: choice, count: counts[at] as number }))}
+              total={answered}
+            />
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -641,24 +661,20 @@ function SummaryCard({
   summary: Summary;
   total: number;
   /** In a quiz, how many people answered it right. */
-  right: number | undefined;
+  right: Scores["right"] | undefined;
 }) {
   const { store } = useLibrary();
   const { field, answered } = summary;
+  const correct = right?.get(field.key);
   return (
     <section className="fm-card" aria-label={field.label ?? "Question"}>
       <div>
         <h3 dir="auto">{field.label ?? "Question"}</h3>
         <p className="fm-muted">
           {answered} of {total} answered
-          {right !== undefined && (
+          {correct !== undefined && (
             <>
-              , {right} right. Right answer:{" "}
-              <bdi>
-                {rightAnswers(field)
-                  .map((answer) => rightText(field, answer))
-                  .join(", ")}
-              </bdi>
+              , {correct} right. Right answer: <RightList field={field} />
             </>
           )}
         </p>
@@ -689,7 +705,7 @@ function SummaryCard({
           )}
         </>
       ) : summary.kind === "grid" ? (
-        <GridCounts summary={summary} />
+        <GridCounts summary={summary} right={right} />
       ) : summary.kind === "numbers" ? (
         <Numbers average={summary.average} low={summary.low} high={summary.high} />
       ) : (

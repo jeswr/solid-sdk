@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FormChangedError, type StoredForm } from "../src/apps/forms/lib/data/store";
 import {
@@ -6,6 +7,7 @@ import {
   addSection,
   type FieldDescriptor,
   type FormModel,
+  literal,
   newForm,
   newQuestion,
   replaceQuestion,
@@ -37,6 +39,15 @@ function setup(
   return { draft, change, spy, saved };
 }
 
+it("reopens a saved draft when only its private answer key has changed", () => {
+  const version = (etag: string) => ({ ...at("start"), key: { etag, graph: {} as never } });
+  const draft = new FormDraft({ save: vi.fn() }, version("one"));
+  expect(draft.covers(version("one"))).toBe(true);
+  expect(draft.covers(version("two"))).toBe(false);
+  expect(draft.covers(at("start"))).toBe(false);
+  draft.change(at("editing").model);
+  expect(draft.covers(version("two"))).toBe(true);
+});
 it("saves the latest words once, a moment after the last key", async () => {
   const { draft, change, spy, saved } = setup(async (_stored, model) => at(model.label as string));
   const seen: string[] = [];
@@ -257,6 +268,60 @@ it("forgets earlier steps once another version was chosen", async () => {
   expect(draft.getState().status).toBe("changed");
   await draft.settle("theirs");
   expect(draft.getState()).toMatchObject({ model: latest.model, canUndo: false, canRedo: false });
+});
+
+it("keeps a question's words when undoing a typed right answer", () => {
+  const field = newQuestion("1", "multiline");
+  const model = { ...at("a").model, fields: [field], quiz: { shown: false } };
+  const draft = new FormDraft({ save: vi.fn() }, { ...at("a"), model });
+  const named = { ...field, label: "What helps?" };
+  draft.change({ ...model, fields: [named] });
+  for (const answer of ["L", "Li", "Light"])
+    draft.change({ ...model, fields: [{ ...named, right: [answer] }] });
+  draft.undo();
+  expect(draft.getState().model.fields).toEqual([named]);
+  draft.redo();
+  expect(draft.getState().model.fields[0]?.right).toEqual(["Light"]);
+});
+
+it("undoes each answer key tick and the number of marks separately from typing", () => {
+  const field = {
+    ...newQuestion("1", "grid"),
+    rows: [
+      { id: "a", label: "First" },
+      { id: "b", label: "Next" },
+    ],
+    options: [literal("Yes"), literal("No")],
+  };
+  const model = { ...at("a").model, fields: [field], quiz: { shown: false } };
+  const draft = new FormDraft({ save: vi.fn() }, { ...at("a"), model });
+  const change = (first: string[], second: string[], marks = 1) =>
+    draft.change({
+      ...model,
+      fields: [
+        {
+          ...field,
+          marks,
+          options: [
+            { ...literal("Yes"), rightIn: first },
+            { ...literal("No"), rightIn: second },
+          ],
+        },
+      ],
+    });
+  change(["a"], []);
+  change(["a"], ["b"]);
+  change(["a"], ["b"], 2);
+  change(["a"], ["b"], 20);
+  const now = () => draft.getState().model.fields[0];
+  draft.undo();
+  expect(now()).toMatchObject({ marks: 1, options: [{ rightIn: ["a"] }, { rightIn: ["b"] }] });
+  draft.undo();
+  expect(now()?.options?.[1]?.rightIn).toEqual([]);
+  draft.undo();
+  expect(now()).toEqual(field);
+  draft.redo();
+  expect(now()?.options?.[0]?.rightIn).toEqual(["a"]);
 });
 
 it("takes back a reworded choice in one step, with the sections that go by it", () => {
