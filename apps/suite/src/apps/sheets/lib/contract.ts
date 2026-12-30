@@ -98,6 +98,12 @@ export class WorkbookConflictError extends Error {
   }
 }
 
+/** Repeating this request as it stands will not help. Authentication, quota and
+ * connection failures can recover, and conflicts have their own merge path. */
+export function permanentWriteRefusal(status: unknown): boolean {
+  return [400, 403, 405, 413, 415, 422].some((code) => code === status);
+}
+
 /** An authoritative write succeeded; retry using this version, including unverified validators. */
 export class WorkbookPartialSaveError extends Error {
   constructor(

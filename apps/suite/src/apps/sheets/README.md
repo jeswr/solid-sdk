@@ -245,9 +245,10 @@ workbook. The grid keeps the selected sheet by ID while it exists. If it goes aw
 sheet opens. A fresh grid has its own undo history. Charts and resources from newer versions
 stay in the file even when this editor cannot display them.
 
-An explicit lack of Write on either authoritative resource opens the editor view only. A 403
-on a later save locks the grid and stops the writer, including when the device reconnects,
-the tab closes or focus returns. The writer keeps the unsaved snapshot and its original
+An explicit lack of Write on either authoritative resource opens the editor view only. A
+permanent refusal of a later save (400, 403, 405, 413, 415 or 422) locks the grid and stops
+the writer, including when the device reconnects, the tab closes or focus returns. An expired
+session, rate limit, server error or full storage can still be retried. The writer keeps the unsaved snapshot and its original
 validator apart from the revisions arriving for display. A newer read supersedes a slow
 reply. The editor never folds a reader's private cells into the live grid.
 

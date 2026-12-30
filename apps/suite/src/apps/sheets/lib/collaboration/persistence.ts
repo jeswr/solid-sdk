@@ -21,7 +21,7 @@ import type { IWorkbookData } from "@univerjs/core";
 import * as Y from "yjs";
 import { registerOpenCopy } from "@/lib/session/open-copies";
 import { THERE_FOR_MS, watchAttention } from "../attention";
-import type { Snapshot } from "../contract";
+import { permanentWriteRefusal, type Snapshot } from "../contract";
 import { SheetStorageError } from "../model/storage";
 import { holdCopy, whenCopyClosed } from "./copy-guard";
 import { earlierCopy, showUnsentEdits } from "./device-copies";
@@ -357,7 +357,7 @@ export class WorkbookCollaboration {
           error instanceof SolidStoreError &&
           error.operation === "appendUpdate" &&
           error.reason === "status" &&
-          error.status === 403
+          permanentWriteRefusal(error.status)
         )
           this.refuse(error);
         throw error;

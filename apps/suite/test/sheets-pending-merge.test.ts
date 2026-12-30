@@ -277,3 +277,76 @@ it("keeps the last edit typed while a save was waiting for a refusal", async () 
   f.entry.discard();
   f.detach();
 });
+
+it("follows a view-only file even when its layout cannot be merged with this edit", async () => {
+  const f = setup({ merge: () => undefined });
+  f.save.mockImplementationOnce(conflict);
+  const next = book("shared", '"7"', { readOnly: true });
+  f.latest.mockResolvedValueOnce(next);
+  f.entry.schedule(() => snap("local"));
+  await f.entry.flush();
+  expect(f.entry.workbook.readOnly).toBe(true);
+  expect(f.entry.workbook.snapshot).toEqual(snap("local"));
+  expect(f.entry.workbook.version.snapshotEtag).toBe('"1"');
+  expect(f.entry.sharedView).toEqual(next);
+  expect(f.entry.status).toBe("error");
+  f.entry.setOnline(true);
+  await f.entry.retry(true);
+  expect(f.save).toHaveBeenCalledOnce();
+});
+
+it("checks access again before publishing a merge requested before a refusal", async () => {
+  const f = setup();
+  f.save.mockImplementationOnce(conflict);
+  f.latest.mockImplementationOnce(async () => {
+    f.entry.setReadOnly(true);
+    return book("other", '"7"');
+  });
+  f.entry.schedule(() => snap("local"));
+  await f.entry.flush();
+  expect(f.entry.workbook.readOnly).toBe(true);
+  expect(f.entry.workbook.snapshot).toEqual(snap("local"));
+  expect(f.entry.workbook.version.snapshotEtag).toBe('"1"');
+  expect(f.save).toHaveBeenCalledOnce();
+});
+
+it("checks access when a scheduled save reaches the writer", async () => {
+  const f = setup();
+  f.entry.schedule(() => snap("local"));
+  const submitted = f.entry.flush();
+  f.entry.setReadOnly(true);
+  await submitted;
+  expect(f.save).not.toHaveBeenCalled();
+  expect(f.entry.dirty).toBe(true);
+  expect(f.entry.workbook.snapshot).toEqual(snap("local"));
+});
+
+it.each([
+  400, 403, 405, 413, 415, 422,
+])("keeps a copy and stops sending after a permanent refusal (%i)", async (status) => {
+  const f = setup();
+  f.save.mockRejectedValueOnce(
+    new Error("Save failed", { cause: Object.assign(new Error("Refused"), { status }) }),
+  );
+  f.entry.schedule(() => snap("local"));
+  await f.entry.flush();
+  expect(f.entry.workbook.readOnly).toBe(true);
+  expect(f.entry.sharedView?.snapshot).toEqual(snap("first"));
+  expect(f.entry.workbook.snapshot).toEqual(snap("local"));
+  f.entry.setOnline(true);
+  await f.entry.retry();
+  expect(f.save).toHaveBeenCalledOnce();
+});
+
+it.each([
+  401, 408, 425, 429, 503, 507,
+])("keeps retry available for a temporary failure (%i)", async (status) => {
+  const f = setup();
+  f.save.mockRejectedValueOnce(Object.assign(new Error("Try again"), { status }));
+  f.entry.schedule(() => snap("local"));
+  await f.entry.flush();
+  expect(f.entry.workbook.readOnly).toBeUndefined();
+  await f.entry.retry();
+  expect(f.save).toHaveBeenCalledTimes(2);
+  expect(f.entry.dirty).toBe(false);
+});

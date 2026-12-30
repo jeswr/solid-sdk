@@ -1922,3 +1922,28 @@ it("reads a newer file on the account's own storage without probing for write ac
   expect(calls.length).toBeGreaterThan(0);
   expect(calls.every(({ method }) => ["GET", "HEAD"].includes(method))).toBe(true);
 });
+
+it("stops log repair after an edit is too large for the server", async () => {
+  const t = transport();
+  const refused = new SolidStoreError("Limit", {
+    operation: "appendUpdate",
+    reason: "status",
+    url: container,
+    status: 413,
+  });
+  const append = vi.fn(async () => {
+    throw refused;
+  });
+  const store = new t.FakeStore();
+  store.appendUpdate = append;
+  const runtime = new WorkbookCollaboration(container, t.fetch, false, store);
+  await runtime.open(snapshot);
+  const locked = vi.fn();
+  runtime.onRefused(locked);
+  edit(runtime, "Preserve my words");
+  await expect(runtime.flush()).rejects.toBe(refused);
+  await expect(runtime.sync(true)).resolves.toBeUndefined();
+  await expect(runtime.destroy()).rejects.toBe(refused);
+  expect(append).toHaveBeenCalledOnce();
+  expect(locked).toHaveBeenCalledOnce();
+});

@@ -20,6 +20,7 @@ import type {
 } from "../contract";
 import {
   PrivateWorkbookError,
+  permanentWriteRefusal,
   WorkbookConflictError,
   WorkbookLinkError,
   WorkbookNotFoundError,
@@ -694,7 +695,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       } catch (error) {
         // The edit log has its own error type, with the same field.
         const { status } = Object(error) as { status?: unknown };
-        if (!theirs || viewer || (status !== 401 && status !== 403)) throw error;
+        if (!theirs || viewer || (status !== 401 && !permanentWriteRefusal(status))) throw error;
         // Its server never said this account may only read, and then refused the first write.
         accountAccess.set(container, "read");
         return service.collaborate?.(container, snapshot, true, separate);

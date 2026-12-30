@@ -8,6 +8,7 @@ import { keepVersion, type PrivateVersion } from "./collaboration/device-copies"
 import type { MergedSnapshot } from "./collaboration/merge";
 import {
   type OpenedWorkbook,
+  permanentWriteRefusal,
   type Snapshot,
   type SnapshotSaved,
   WorkbookConflictError,
@@ -149,11 +150,20 @@ export function createPendingSaves() {
       if (!service.latest || !service.merge) return undefined;
       const theirs = await service.latest(initial.container);
       if (dropped) return undefined;
+      // A conflict can be the first time we learn that Write is gone. The
+      // reader can take their whole file even when a merge is impossible.
+      if (opened.readOnly) throw new Error("This spreadsheet is now view only");
+      if (theirs.readOnly) {
+        keepLocal();
+        opened = { ...opened, readOnly: true };
+        viewing = theirs;
+        behind = true;
+        throw new Error("This spreadsheet is now view only");
+      }
       // Their cells reached this screen with the log, so read it again before merging.
       const snapshot = capture();
       const merged = service.merge(initial.container, seen, snapshot, theirs.snapshot);
       if (!merged) return undefined;
-      if (theirs.readOnly) keepLocal();
       adopt(theirs);
       return { snapshot, merged };
     };
@@ -172,7 +182,6 @@ export function createPendingSaves() {
           const next = attempt < MAX_REBASES ? await rebase() : undefined;
           if (!next) throw error;
           ({ snapshot, merged } = next);
-          if (opened.readOnly) throw new Error("This spreadsheet is now view only");
         }
       }
     }
@@ -186,6 +195,8 @@ export function createPendingSaves() {
       merged: MergedSnapshot | undefined,
       force: boolean,
     ) {
+      // Access can change after scheduling or while awaiting a rebase.
+      if (opened.readOnly) throw new Error("This spreadsheet is now view only");
       const snapshot = merged?.snapshot ?? shown;
       const savingTitle = title;
       const verifying = opened.version.pendingVerification;
@@ -209,7 +220,7 @@ export function createPendingSaves() {
       } catch (error) {
         if (dropped) return;
         for (let cause = error; cause instanceof Error; cause = cause.cause) {
-          if ("status" in cause && cause.status === 403 && !opened.readOnly) {
+          if ("status" in cause && permanentWriteRefusal(cause.status) && !opened.readOnly) {
             keepLocal();
             opened = { ...opened, readOnly: true };
           }
