@@ -7,12 +7,13 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { expect, it, vi } from "vitest";
 import { digestBytes, digestOf } from "../src/core/canonical.js";
-import type { ActionIntent, AnyMessage, EvidenceItem } from "../src/core/types.js";
+import type { ActionIntent, AnyMessage, EvidenceItem, JsonObject } from "../src/core/types.js";
 import { ConsumerMortgageHandler } from "../src/domains/mortgage.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import { checkApprovalRelease } from "../src/gates/approval-release.js";
 import { actionDigest } from "../src/mechanisms/mandate.js";
+import { signStatement } from "../src/mechanisms/statements.js";
 import { ActionIntentNode, MessageNode } from "../src/model/message-nodes.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
@@ -21,7 +22,7 @@ import { AgentRuntime } from "../src/runtime/agent.js";
 import type { OperationHandler } from "../src/runtime/operations.js";
 import { Cast, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
 import { runMortgage } from "../src/scenarios/mortgage.js";
-import { FileStateStore, MemoryStateStore } from "../src/store/state.js";
+import { FileStateStore, MemoryStateStore, type StateStore } from "../src/store/state.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
 import { identifiedAction, snapshotApprovalRelease } from "../src/wire/approval-release.js";
 import * as authenticity from "../src/wire/authenticity.js";
@@ -331,15 +332,7 @@ it.each([
   }
 });
 
-it.each([
-  "added item",
-  "removed item",
-  "other terms",
-  "other value",
-  "unchanged items in a different order",
-  "restart",
-  "older pending entry",
-] as const)("checks the evidence of an approved delivery (%s)", async (mode) => {
+async function approvedDeliveryFixture(store: StateStore, withSupplementary = false) {
   const cast = new Cast(() => new Date(at));
   const sender = { name: "sender", actor: "urn:test:sender-agent", party: "urn:test:sender" };
   const recipient = {
@@ -421,15 +414,67 @@ it.each([
     configuration: CONFIG_ED25519,
   });
   expect(started).toMatchObject({ disposition: "local", outbound: [{ kind: "invoke" }] });
+  const recorder = new TraceRecorder();
+  const supplementary = async (validUntil: string): Promise<EvidenceItem> => ({
+    role: "membership",
+    format: "jws-compact",
+    value: await signStatement(supplier.ownerKey, "awp-statement+jws", {
+      id: "urn:test:gate-membership",
+      issuer: sender.party,
+      subject: sender.party,
+      validUntil,
+    }),
+  });
+  const { runtime, ledger } = await cast.runtime(sender.name, [handler], [], [CONFIG_ED25519], {
+    store,
+    gates: {
+      sink: recorder.sink(sender.actor),
+      purposes: { [purpose]: ["test"] },
+      ...(withSupplementary && {
+        supplementaryEvidence: [await supplementary("2026-11-14T00:00:00Z")],
+      }),
+    },
+  });
+  return {
+    cast,
+    sender,
+    client,
+    started,
+    runtime,
+    ledger,
+    recorder,
+    credential,
+    supporting,
+    changed,
+    supplementary,
+  };
+}
+
+it.each([
+  "added item",
+  "removed item",
+  "other terms",
+  "other value",
+  "unchanged items in a different order",
+  "restart",
+  "older pending entry",
+] as const)("checks the evidence of an approved delivery (%s)", async (mode) => {
   const directory =
     mode === "restart" ? mkdtempSync(join(tmpdir(), "approved-delivery-")) : undefined;
   const file = directory && join(directory, "state.nq");
   const store = file ? new FileStateStore(file) : new MemoryStateStore();
-  const recorder = new TraceRecorder();
-  const { runtime, ledger } = await cast.runtime(sender.name, [handler], [], [CONFIG_ED25519], {
-    store,
-    gates: { sink: recorder.sink(sender.actor), purposes: { [purpose]: ["test"] } },
-  });
+  const {
+    cast,
+    sender,
+    client,
+    started,
+    runtime,
+    ledger,
+    recorder,
+    credential,
+    supporting,
+    changed,
+  } = await approvedDeliveryFixture(store);
   let replying = runtime;
   try {
     const held = await runtime.receive(started.outbound[0]!.wire);
@@ -520,6 +565,55 @@ it.each([
     replying.close();
     client.close();
     if (directory) rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  ["only gate evidence is renewed", false],
+  ["handler evidence also changes", true],
+] as const)("resumes a delivery after restart when %s", async (_, changeSupplied) => {
+  const store = new MemoryStateStore();
+  const f = await approvedDeliveryFixture(store, true);
+  let runtime = f.runtime;
+  try {
+    const held = await runtime.receive(f.started.outbound[0]!.wire);
+    expect(held).toMatchObject({ disposition: "pending-approval", outbound: [] });
+    const pending = runtime.pendingApprovals()[0]!;
+    runtime.close();
+
+    const state = store.load();
+    if (changeSupplied) {
+      // The restart uses the saved handler reply.
+      const continuation = state.pending[pending.actionDigest]!.continuation as JsonObject;
+      expect(continuation.type).toBe("reply");
+      (continuation.reply as JsonObject).evidence = [
+        { ...f.credential, value: f.changed },
+        { ...f.supporting },
+      ];
+    }
+    const renewed = await f.supplementary("2026-11-15T00:00:00Z");
+    runtime = await AgentRuntime.create({
+      ...runtime["options"],
+      store: MemoryStateStore.from(state),
+      gates: { ...runtime["options"].gates, supplementaryEvidence: [renewed] },
+    });
+    const result = await runtime.submitApproval(
+      await f.cast.approval(f.sender.name, pending.actionDigest, pending.conversation),
+    );
+    if (changeSupplied) {
+      expect(result).toMatchObject({
+        disposition: "rejected",
+        reason: "approval-mismatch",
+        outbound: [],
+      });
+      expect(f.ledger.entries().some(({ record }) => record.type === "message-out")).toBe(false);
+    } else {
+      expect(result).toMatchObject({ disposition: "accepted", outbound: [{ kind: "deliver" }] });
+      expect(result.outbound[0]?.message.evidence).toEqual([f.credential, f.supporting, renewed]);
+    }
+  } finally {
+    runtime.close();
+    f.client.close();
   }
 });
 

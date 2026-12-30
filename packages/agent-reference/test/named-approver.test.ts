@@ -17,7 +17,7 @@ import {
 import { digestBytes, digestOf } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import { validateMessage } from "../src/core/schema.js";
-import type { JsonObject } from "../src/core/types.js";
+import type { EvidenceItem, JsonObject } from "../src/core/types.js";
 import {
   buildMeetingTerms,
   CalendarHoldAdapter,
@@ -118,6 +118,7 @@ async function fixture({
   webId = false,
   invoke = false,
   reply = false,
+  manualReply = false,
   carriedReply = false,
   usage,
   trackHandOff = false,
@@ -147,6 +148,7 @@ async function fixture({
   webId?: boolean;
   invoke?: boolean;
   reply?: boolean;
+  manualReply?: boolean;
   carriedReply?: boolean;
   usage?: { current: boolean; timed?: boolean };
   trackHandOff?: boolean;
@@ -328,12 +330,15 @@ async function fixture({
           },
           requiresRepresentation: false,
           ...(reply && {
-            onInvoke: (ctx) => ({
-              type: "deliver" as const,
-              output: {},
-              intent: noteIntent(ctx, {}),
-              evidence: carried,
-            }),
+            onInvoke: (ctx) =>
+              manualReply
+                ? { type: "none" as const }
+                : {
+                    type: "deliver" as const,
+                    output: {},
+                    intent: noteIntent(ctx, {}),
+                    evidence: carried,
+                  },
           }),
           intentForInvoke: noteIntent,
         },
@@ -547,7 +552,7 @@ async function fixture({
     });
   const held = await (incoming ? runtime.receive(incoming) : invoke ? start() : propose(task));
   const pending = runtime.pendingApprovals()[0]!;
-  if (!autonomousRules.length && !usage)
+  if (!autonomousRules.length && !usage && !manualReply)
     expect(held.pendingApproval, JSON.stringify(held)).toBeDefined();
   const payload = {
     type: "OrganisationApproval",
@@ -563,6 +568,25 @@ async function fixture({
     signStatement(key, ORGANISATION_APPROVAL_TYP, { ...payload, ...change });
   const submit = async (change: Partial<typeof payload> = {}, key = reviewer.actorKey) =>
     runtime.submitOrganisationApproval(await sign(change, key));
+  const reload = async (
+    version: number,
+    withApproval: MandateRule[],
+    autonomous: MandateRule[] = [],
+  ) => {
+    const original = mandateSchema.parse(
+      decodeCompactPayload(required(publisher.mandateJws)),
+    ) as OwnerMandate;
+    expect(
+      await runtime.reloadMandate(
+        await signMandate(publisher.ownerKey, {
+          ...original,
+          version,
+          withApproval: { ...original.withApproval, permissions: withApproval },
+          autonomous: { ...original.autonomous, permissions: autonomous },
+        }),
+      ),
+    ).toMatchObject({ ok: true });
+  };
   return {
     held,
     incoming,
@@ -583,7 +607,9 @@ async function fixture({
     advance: (at: string) => {
       now = at;
     },
-    ownerApproval: () => cast.approval("publisher", pending.actionDigest, pending.conversation),
+    reload,
+    ownerApproval: (question = pending) =>
+      cast.approval("publisher", question.actionDigest, question.conversation),
     released: () => released,
     executed: () => executed,
     trace,
@@ -1754,6 +1780,28 @@ it("binds, spends and audits only the approvals that a message rests on", async 
   restored.close();
 });
 
+function sendNote(f: Awaited<ReturnType<typeof fixture>>, evidence: EvidenceItem[]) {
+  const ref = "urn:msg:note-request";
+  return f.runtime.sendMessage(conversation, {
+    kind: "deliver",
+    body: {
+      ref,
+      basis: { kind: "invocation", invocation: ref },
+      operation: { id: operation, version: "0.1" },
+      output: {},
+    },
+    intent: f.pending?.intent ?? {
+      action: "use",
+      operation,
+      target: operation,
+      recipient: f.other.identity.party,
+      conversation,
+      parameters: {},
+    },
+    evidence,
+  });
+}
+
 it.each([
   "expired",
   "current",
@@ -1765,25 +1813,10 @@ it.each([
   const expiresAt = "2026-11-13T09:01:00.000Z";
   expect((await f.submit({ validUntil: expiresAt })).disposition).toBe("pending-approval");
   if (status === "expired") f.advance(expiresAt);
-  const ref = "urn:msg:note-request";
-  const evidence = [
-    {
-      role: "representation" as const,
-      format: "jws-compact",
-      value: f.publisher.representationJws,
-    },
+  const evidence: EvidenceItem[] = [
+    { role: "representation", format: "jws-compact", value: f.publisher.representationJws },
   ];
-  const held = await f.runtime.sendMessage(conversation, {
-    kind: "deliver",
-    body: {
-      ref,
-      basis: { kind: "invocation", invocation: ref },
-      operation: { id: operation, version: "0.1" },
-      output: {},
-    },
-    intent: f.pending.intent,
-    evidence,
-  });
+  const held = await sendNote(f, evidence);
   expect(held.pendingApproval?.actionDigest).toBe(f.pending.actionDigest);
   const other = "urn:approval:other";
   const second = await f.submit({ id: other, signer: "urn:other" }, f.other.actorKey);
@@ -1802,6 +1835,114 @@ it.each([
   expect(result).toMatchObject({ disposition: "accepted", outbound: [{ kind: "deliver" }] });
   expect(result.outbound[0]?.message.evidence).toContainEqual(evidence[0]);
   expect(f.store.load().usedApprovals).toEqual({ [other]: true, [fresh]: true });
+});
+
+it("releases changed evidence after an expired named answer and a move to autonomy", async () => {
+  const f = await fixture({
+    reply: true,
+    manualReply: true,
+    peopleRule: { ...namedRule, count: 2, people: [person, "urn:other"] },
+  });
+  try {
+    const evidence: EvidenceItem = {
+      role: "representation",
+      format: "jws-compact",
+      value: f.publisher.representationJws,
+    };
+    const first = await sendNote(f, [evidence]);
+    expect(first).toMatchObject({ disposition: "pending-approval", outbound: [] });
+    const actionDigest = required(first.pendingApproval).actionDigest;
+    const expiresAt = "2026-11-13T09:01:00.000Z";
+    expect(await f.submit({ actionDigest, validUntil: expiresAt })).toMatchObject({
+      disposition: "pending-approval",
+      outbound: [],
+    });
+    f.advance(expiresAt);
+    await f.reload(2, [], [permission]);
+    const replacement = {
+      role: "authorisation" as const,
+      format: "jws-compact",
+      value: required(f.publisher.mandateJws),
+    };
+    const result = await sendNote(f, [replacement]);
+    expect(result.outbound).toMatchObject([{ kind: "deliver" }]);
+    expect(result.outbound[0]?.message.evidence).toContainEqual(replacement);
+    expect(f.store.load().usedApprovals).toEqual({});
+  } finally {
+    f.runtime.close();
+  }
+});
+
+it.each([
+  ["changed", false],
+  ["unchanged", true],
+] as const)("checks %s evidence against a named answer that counts only after the owner is asked", async (_, sameEvidence) => {
+  const other = "urn:other";
+  const paper = "urn:test:owner-paper";
+  const ownerRule = {
+    ...permission,
+    id: "urn:rule:owner-paper",
+    action: "distribute",
+    target: paper,
+  } satisfies MandateRule;
+  const named = (people: string[], count = 1) => ({
+    ...permission,
+    approvals: { ...namedRule, people, count },
+  });
+  const f = await fixture({ reply: true, rules: [named([person, other], 2), ownerRule] });
+  try {
+    const evidence: EvidenceItem[] = [
+      {
+        role: "membership",
+        format: "jws-compact",
+        value: await signStatement(f.publisher.ownerKey, "awp-statement+jws", {
+          id: paper,
+          issuer: org,
+          subject: org,
+        }),
+      },
+    ];
+    const first = await sendNote(f, evidence);
+    expect(first.pendingApproval?.actionDigest).toBe(f.pending.actionDigest);
+    expect(await f.submit()).toMatchObject({ disposition: "pending-approval", outbound: [] });
+
+    await f.reload(2, [named([other]), ownerRule]);
+    const second = await sendNote(
+      f,
+      sameEvidence
+        ? evidence
+        : [
+            ...evidence,
+            {
+              role: "representation",
+              format: "jws-compact",
+              value: f.publisher.representationJws,
+            },
+          ],
+    );
+    expect(second.pendingApproval?.actionDigest).toBe(f.pending.actionDigest);
+    const held = await f.submit({ id: "urn:approval:other", signer: other }, f.other.actorKey);
+    expect(held).toMatchObject({ disposition: "pending-approval", outbound: [] });
+    const ownerQuestion = required(f.runtime.pendingApprovals()[0]);
+    expect(ownerQuestion.actionDigest).not.toBe(f.pending.actionDigest);
+    expect(ownerQuestion.intent.parameters.messageDigest).toEqual(expect.any(String));
+
+    await f.reload(3, [named([person]), ownerRule]);
+    const result = await f.runtime.submitApproval(await f.ownerApproval(ownerQuestion));
+    if (sameEvidence) {
+      expect(result).toMatchObject({ disposition: "accepted", outbound: [{ kind: "deliver" }] });
+      const used = f.store.load().usedApprovals;
+      expect(used).toHaveProperty("urn:approval:note", true);
+      expect(used).not.toHaveProperty("urn:approval:other");
+    } else {
+      expect(result.reason).toBe("approval-mismatch");
+      expect(result.disposition).toBe("rejected");
+      expect(result.outbound).toHaveLength(0);
+      expect(Object.values(f.store.load().outbox).map(({ kind }) => kind)).not.toContain("deliver");
+    }
+  } finally {
+    f.runtime.close();
+  }
 });
 
 it.each([

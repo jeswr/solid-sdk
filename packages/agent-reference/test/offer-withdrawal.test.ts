@@ -38,9 +38,10 @@ import { signPrincipalInstruction } from "../src/mechanisms/statements.js";
 import { type PinnedKey, TrustStore } from "../src/mechanisms/trust.js";
 import { MessageNode } from "../src/model/message-nodes.js";
 import { stateDataset, stateFromRdf } from "../src/model/store/state.js";
-import { CONFIG_ED25519, CONFIG_QUERY } from "../src/profile/configurations.js";
+import { alternativeWireId, CONFIG_ED25519, CONFIG_QUERY } from "../src/profile/configurations.js";
 import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
 import { AgentRuntime, type OutboundMessage } from "../src/runtime/agent.js";
+import { AGREEMENT_RETRY_DELAY, AgreementRetries } from "../src/runtime/agreement-retries.js";
 import type { HandlerContext, OperationHandler } from "../src/runtime/operations.js";
 import { respondWithReplies, wireDigest } from "../src/runtime/transmission.js";
 import { Cast, craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
@@ -1359,6 +1360,133 @@ it("lists a step that waits until a binding has taken it, also across a restart"
   expect(b.agreementMessages()).toEqual([]);
   f.a.close();
   b.close();
+});
+
+it.each([
+  "before transmit",
+  "after preflight",
+])("retries an agreement delivery when its adapter goes missing %s", async (when) => {
+  const f = await fixture(quote, undefined, false, true, true, {
+    allowRelease: true,
+    onAgreement: () => ({ requiredOutcomes: ["peer"] }),
+    onInvoke: (ctx) => ({
+      type: "deliver",
+      output: {},
+      intent: {
+        action: "use",
+        operation: operation.id,
+        target: "urn:step:quote",
+        recipient: ctx.peer.party,
+        conversation: ctx.conversation.id,
+        parameters: {},
+      },
+    }),
+  });
+  try {
+    const accept = await f.approveAccept();
+    const receipt = required((await f.a.receive(accept.wire)).outbound[0]);
+    expect(await f.b.receive(receipt.wire)).toMatchObject({ disposition: "accepted" });
+    expect(
+      agreementState(
+        required(f.stores.get(offeree.name)).ledger.entries(),
+        f.offerDigest,
+        f.now().toISOString(),
+      ),
+    ).toMatchObject({ status: "in-effect" });
+    const invocation = required(
+      (
+        await f.a.invokeUnderAgreement({
+          conversation: f.conversation,
+          operation,
+          input: {},
+        })
+      ).outbound[0],
+    );
+    const result = await f.b.receive(invocation.wire);
+    expect(result.outbound).toMatchObject([{ kind: "deliver" }]);
+    const delivery = required(result.outbound[0]);
+    const retries = new AgreementRetries(f.b, f.now);
+    expect(retries.nextDue()?.id).toBe(delivery.id);
+
+    const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "ref" }));
+    const store = required(f.stores.get(offeree.name)).store;
+    const save = store.save.bind(store);
+    using saving = vi.spyOn(store, "save").mockImplementation((state) => {
+      save(state);
+      if (when === "after preflight" && state.transmissions[delivery.id]?.status === "attempting")
+        adapter.missing = CONFIG_ED25519;
+    });
+    if (when === "before transmit") adapter.missing = CONFIG_ED25519;
+    retries.attempted(delivery.id);
+    expect.soft(await f.b.transmit(transmitRequest(delivery), { send })).toMatchObject({
+      status: "refused",
+      reason: "unsupported-configuration",
+    });
+    expect.soft(send).not.toHaveBeenCalled();
+    expect.soft(listed(f.b)).toContainEqual({ id: delivery.id, state: "due" });
+
+    saving.mockRestore();
+    adapter.missing = undefined;
+    expect(retries.nextDue()).toBeUndefined();
+    f.advance(AGREEMENT_RETRY_DELAY.first);
+    const due = retries.nextDue();
+    expect(due?.id).toBe(delivery.id);
+    expect(await f.b.transmit(transmitRequest(required(due)), { send })).toMatchObject({
+      status: "sent",
+    });
+    expect(send).toHaveBeenCalledOnce();
+    expect(listed(f.b)).toEqual([]);
+  } finally {
+    adapter.missing = undefined;
+    f.a.close();
+    f.b.close();
+  }
+});
+
+it("sends a saved message after a restart with its configuration only in the host's list", async () => {
+  const id = "usage-control-human-approval";
+  const configuration = alternativeWireId(id);
+  const selected = {
+    ...BASELINE,
+    id,
+    pilotConfiguration: configuration,
+    layers: { ...BASELINE.layers, "usage-control": "human-approval" },
+  };
+  const f = await fixture(quote, undefined, false, false, false, { trackHandOff: true });
+  let sender = f.a;
+  try {
+    const options = sender["options"];
+    sender.close();
+    sender = await AgentRuntime.create({
+      ...options,
+      accepted: [...options.accepted, configuration],
+      gates: { ...options.gates, configuration: selected },
+    });
+    const result = await sender.startNegotiation({
+      peer: offeree,
+      operation,
+      terms: quote,
+      models: [],
+      discover: true,
+      configuration,
+    });
+    expect(result.outbound, JSON.stringify(result)).toMatchObject([
+      { kind: "describe", message: { configuration } },
+    ]);
+    const saved = required(result.outbound[0]);
+    sender.close();
+    sender = await AgentRuntime.create({
+      ...options,
+      gates: { ...options.gates, configurations: { [configuration]: selected } },
+    });
+    const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "ref" }));
+    const sent = await sender.transmit(transmitRequest(saved), { send });
+    expect(sent.status, JSON.stringify(sent)).toBe("sent");
+    expect(send).toHaveBeenCalledOnce();
+  } finally {
+    sender.close();
+    f.b.close();
+  }
 });
 
 it.each([

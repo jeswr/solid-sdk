@@ -18645,7 +18645,8 @@ export class AgentRuntime {
       refusal?.reason === "protocol-violation" ||
       refusal?.reason === "purpose-not-permitted" ||
       refusal?.reason === "expired" ||
-      refusal?.reason === "pending-agreement"
+      refusal?.reason === "pending-agreement" ||
+      refusal?.reason === "unsupported-configuration"
     )
       return { ...refusal, reason: refusal.reason };
     if (refusal)
