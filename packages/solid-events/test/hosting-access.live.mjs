@@ -4,7 +4,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readPolicyEvidence, verifyStorageOwner } from "@jeswr/pod-access/requests-solid";
-import { createHostingAccess, hostingPaths, verifyHostedOwner } from "../dist/index.js";
+import {
+  createHostingAccess,
+  EVENT_STATUS,
+  entities,
+  hostingPaths,
+  verifyHostedOwner,
+} from "../dist/index.js";
 import { first, guest, ok, owner, root, second, stranger, withCss } from "./css-hosting.mjs";
 
 const people = [owner, first, second, guest, stranger, undefined];
@@ -16,6 +22,39 @@ const put = (etag, body = "", type = "text/turtle") => ({
 const drop = (etag) => ({ method: "DELETE", headers: { "if-match": etag } });
 const tag = async (fetch, url) =>
   (await ok(await fetch(url, { method: "HEAD" }))).headers.get("etag");
+
+// The transport has accepted a PUT, but the caller times out. Deliver that
+// exact request once, including its original conditional header, after recovery.
+function delay(options, eventUrl, control) {
+  let queued;
+  const pending = [];
+  const access = createHostingAccess(
+    {
+      ...options,
+      fetch: (input, init) => {
+        if (String(input) === control && init?.method === "PUT" && pending.at(-1)?.grant) {
+          assert.equal(queued, undefined);
+          queued = { ...init, signal: undefined };
+          throw new Error("Outcome unknown");
+        }
+        return options.fetch(input, init);
+      },
+    },
+    eventUrl,
+  );
+  return {
+    access,
+    pending,
+    guard: (write) => {
+      pending.push(write);
+    },
+    async late() {
+      assert.ok(queued);
+      assert.equal(new Headers(queued.headers).get("if-match"), pending.at(-1).ifMatch);
+      assert.equal((await options.fetch(control, queued)).status, 412);
+    },
+  };
+}
 
 async function denied(as, person, url, init) {
   const response = await as(person)(url, init);
@@ -81,6 +120,10 @@ for (const model of ["wac", "acp"]) {
       const assignment = paths.assignment(id);
       const id2 = crypto.randomUUID();
       const next = paths.assignment(id2);
+      const record = `${paths.invitees}guest-${crypto.randomUUID()}.ttl`;
+      const history = `${paths.hosting}history-${crypto.randomUUID()}.ttl`;
+      const assignments = [id, id2];
+      const replies = [];
       let reserved;
       const effects = [];
       const guard = (step) => {
@@ -98,14 +141,31 @@ for (const model of ["wac", "acp"]) {
         assert.equal(verified?.eventUrl, paths.eventUrl);
         assert.ok(effects.every((step) => !step.grant && step.ifMatch === null));
       });
+      await t.test("register exactly this invitation in the private Type Index", async () => {
+        const body = await entities.Event.serialize(paths.eventUrl, {
+          name: "Dinner",
+          startDate: new Date("2028-07-12T18:00:00Z"),
+          organizer: owner,
+          eventStatus: EVENT_STATUS.scheduled,
+          guestListVisible: false,
+          visibility: "invitees",
+          publication: "draft",
+          created: new Date("2027-04-11T12:00:00Z"),
+          modified: new Date("2027-04-11T12:00:00Z"),
+        });
+        await ok(await fetch(paths.eventUrl, put(await tag(fetch, paths.eventUrl), body)));
+        await access.register(guard);
+        const index = `${root}settings/privateTypeIndex.ttl`;
+        assert.ok((await (await ok(await fetch(index))).text()).includes(paths.eventUrl));
+        for (const who of people.slice(1)) await denied(as, who, index);
+        assert.equal((await verifyHostedOwner(assignment.brief, as()))?.owner, owner);
+      });
       await t.test(
         "only the two helpers read their own briefs and write their own requests",
         async () => {
           const live = await access.grantAssignment(id, first, reserved, guard);
           const pair = await access.prepareAssignment(id2, guard);
           const live2 = await access.grantAssignment(id2, second, pair, guard);
-          const record = `${paths.invitees}guest-${crypto.randomUUID()}.ttl`;
-          const history = `${paths.hosting}history-${crypto.randomUUID()}.ttl`;
           await access.preparePrivate(record, guard);
           await access.preparePrivate(history, guard);
           for (const url of [
@@ -154,6 +214,7 @@ for (const model of ["wac", "acp"]) {
           const response = await ok(await as(guest)(paths.replies, submit));
           const raw = response.headers.get("location");
           assert.ok(raw?.startsWith(paths.replies));
+          replies.push(raw);
           const etag = await tag(fetch, raw);
           assert.equal(await access.checkPrivate(raw), etag);
           for (const who of people.slice(1)) {
@@ -202,6 +263,66 @@ for (const model of ["wac", "acp"]) {
               assert.equal((await fetch(files.request)).status, 404);
               assert.equal((await fetch(files.request + suffix)).status, 404);
             } else await checkRights({ as, fetch, suffix }, files.request);
+          }
+        },
+      );
+      await t.test(
+        "a later Read or Append cannot land over withdrawal or change another guest",
+        async () => {
+          const prior = await access.setGuestRights(
+            stranger,
+            "commenter",
+            await access.guestRights(),
+            guard,
+          );
+          for (const url of [paths.eventUrl, paths.replies]) {
+            const hold = delay(options, paths.eventUrl, url + suffix);
+            await assert.rejects(
+              hold.access.setGuestRights(
+                guest,
+                "commenter",
+                await access.guestRights(),
+                hold.guard,
+              ),
+            );
+            const withdrawn = await access.setGuestRights(
+              guest,
+              null,
+              await access.guestRights(),
+              guard,
+              hold.pending,
+            );
+            assert.deepEqual(withdrawn.guests, prior.guests);
+            await hold.late();
+            await denied(as, guest, paths.eventUrl);
+            await denied(as, guest, paths.replies, {
+              method: "POST",
+              headers: { "content-type": "text/turtle" },
+              body: "",
+            });
+            await ok(await as(stranger)(paths.eventUrl));
+            assert.deepEqual((await access.guestRights()).guests, prior.guests);
+          }
+          await access.setGuestRights(stranger, null, await access.guestRights(), guard);
+        },
+      );
+      await t.test(
+        "late helper grants lose to retirement on both files, including re-invitation",
+        async () => {
+          for (const file of ["request", "brief"]) {
+            const key = crypto.randomUUID();
+            const files = paths.assignment(key);
+            assignments.push(key);
+            const hold = delay(options, paths.eventUrl, files[file] + suffix);
+            const pair = await hold.access.prepareAssignment(key, hold.guard);
+            await assert.rejects(hold.access.grantAssignment(key, first, pair, hold.guard));
+            await access.retireAssignment(key, guard, hold.pending);
+            await hold.late();
+            await access.checkRetired(key, hold.pending);
+            for (const old of [assignment, files]) {
+              await denied(as, first, old.brief);
+              await denied(as, first, old.request, put(pair.request.etag));
+            }
           }
         },
       );
