@@ -595,10 +595,12 @@ describe("filter selection approvals", () => {
     const a = await approval(r);
     r.gate.approve(a.id);
     session("second");
+    const before = r.calls.length;
     const result = await r.executor.execute(request(), { approvalId: a.id });
     expect(result.status).toBe("refused");
     expect(result.error).toContain("session changed");
-    expect(r.calls).not.toContain("POST");
+    // Nothing is read either: an answer could bring the first session back.
+    expect(r.calls).toHaveLength(before);
   });
   it("permits executor-owned resolver reads to renew cookie metadata without consuming another approval", async () => {
     const r = rig();

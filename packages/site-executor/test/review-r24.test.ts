@@ -430,6 +430,13 @@ describe("a checked update", () => {
         ["Invalid token", "uncertain"],
         ["NotAuthorized", "uncertain"],
         ["Please log in", "uncertain"],
+        ["Access tokens expired", "uncertain"],
+        ["Sign\u2011in required", "uncertain"],
+        ["You don’t have the right permissions", "uncertain"],
+        ["Permission required", "uncertain"],
+        ["No permission", "uncertain"],
+        ["Permissions updated", "completed"],
+        ["Edit permissions", "completed"],
       ] as const
     ).map(([title, status]): [string, () => Response, string] => [
       `has the title "${title}"`,
@@ -515,6 +522,7 @@ it.each<[string, string, string, string | undefined, boolean]>([
   ["0", "2e309", "1e309", `${X}double`, false],
   ["0", "2e39", "1e39", `${X}float`, false],
   ["2e309", "1e309", "1e309", `${X}double`, false],
+  ["0,75", "1,25", "1,25", "https://example.test/types#float", true],
 ])("compares a fixed value by its type: %s, %s, %s (%s)", (before, after, value, type, shown) => {
   const snapshot = (text: string) => ({ values: new Map([[`${S}position`, [text]]]) });
   expect(
