@@ -831,7 +831,9 @@ export class A2aDispatcher {
       return;
     }
     setImmediate(() => {
-      this.dispatch().catch((error: Error) => this.log(`a2a dispatch: ${error.message}`));
+      this.#start(undefined, true).catch((error: Error) =>
+        this.log(`a2a dispatch: ${error.message}`),
+      );
     });
   }
 
@@ -843,8 +845,13 @@ export class A2aDispatcher {
 
   /** Dispatch now (or join the running dispatch). */
   dispatch(toActor?: string): Promise<Json> {
+    return this.#start(toActor, false);
+  }
+
+  /** `paced`: leave out what was tried a moment ago. The operator's own dispatch sends it all. */
+  #start(toActor: string | undefined, paced: boolean): Promise<Json> {
     if (this.#running) return this.#running;
-    const run = this.#dispatchOnce(toActor).finally(() => {
+    const run = this.#dispatchOnce(toActor, paced).finally(() => {
       this.#running = undefined;
       if (this.#again) {
         this.#again = false;
@@ -855,12 +862,13 @@ export class A2aDispatcher {
     return run;
   }
 
-  async #dispatchOnce(toActor?: string): Promise<Json> {
+  async #dispatchOnce(toActor: string | undefined, paced: boolean): Promise<Json> {
+    const { retries } = this.host.agent;
     const byActor = new Map(this.peers.map((p) => [p.actor, p]));
     const queue = await this.host.call(async () =>
       this.host
         .undelivered(toActor)
-        .filter((m) => m.toActor && byActor.has(m.toActor))
+        .filter((m) => m.toActor && byActor.has(m.toActor) && (!paced || retries.ready(m.id)))
         .map((m) => ({
           id: m.id,
           wire: m.wire,
@@ -951,6 +959,11 @@ export class A2aDispatcher {
           detail,
         });
         this.log(`a2a: ${m.id} to ${m.toActor}: ${result.status} (${detail}); kept pending`);
+        // Overtaken by a change: it goes as soon as its agreement is in effect.
+        if (!rt.holdsForAgreement) continue;
+        if (rt.agreementMessages().some(({ id, state }) => id === m.id && state === "waiting"))
+          retries.forget(m.id);
+        else retries.attempted(m.id);
       }
     }
     return { delivered, failed, binding: A2A_BINDING, notice: TRANSPORT_ACK_NOTICE };

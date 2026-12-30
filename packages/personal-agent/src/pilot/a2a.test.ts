@@ -25,6 +25,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_LIMITS } from "@jeswr/agent-reference/core/limits";
+import { BASELINE } from "@jeswr/agent-reference/suites/baseline";
 import { readJson } from "@jeswr/agent-reference/wire/document";
 import { afterEach, describe, expect, it } from "vitest";
 import { freePort } from "../test-support/free-port.js";
@@ -182,9 +183,20 @@ interface Running {
 async function host(
   env: Setup,
   name: string,
-  opts: { auto?: boolean; peers?: A2aPeer[]; fetch?: typeof fetch; deadlineMs?: number } = {},
+  opts: {
+    auto?: boolean;
+    peers?: A2aPeer[];
+    fetch?: typeof fetch;
+    deadlineMs?: number;
+    /** The version of the agreement rules, when it is not the profile's default. */
+    commitments?: string;
+  } = {},
 ): Promise<Running> {
-  const a = await openAgent(env.root, name, env.now, { extraBindings: [{ id: A2A_BINDING }] });
+  const versions = opts.commitments && { commitments: opts.commitments };
+  const a = await openAgent(env.root, name, env.now, {
+    extraBindings: [{ id: A2A_BINDING }],
+    ...(versions && { gates: { configuration: { ...BASELINE, versions } } }),
+  });
   const h = new AgentHost(a, env.now);
   await a.rt.recover();
   const logs: string[] = [];
@@ -309,6 +321,55 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
     expect(card.defaultInputModes).toEqual([A2A_ENVELOPE_MEDIA_TYPE]);
     expect(text).not.toContain(env.root);
     expect(text).not.toMatch(/"d"\s*:|private|token"/i);
+  }, 120_000);
+
+  it("runs a complete conversation under version 0.2 of the agreement rules", async (ctx) => {
+    await needs("listen")(ctx);
+    const env = await setup();
+    const alice = await host(env, "alice", { commitments: "0.2" });
+    const bob = await host(env, "bob", { commitments: "0.2" });
+    await propose(alice, "bob");
+    const done = (r: Running) =>
+      r.a.rt.conversations()[0]?.phase === "completed" && r.h.undelivered().length === 0;
+    await until(() => done(alice) && done(bob));
+    // The offer's own final answer comes before the report of the outcome.
+    expect(received(bob.a.dir).filter((m) => m.startsWith("receipt"))).toHaveLength(2);
+    expect(received(alice.a.dir).filter((m) => m.startsWith("accept"))).toHaveLength(1);
+  }, 120_000);
+
+  it("sends an acceptance again when its final answer was lost, with one effect on each side", async (ctx) => {
+    await needs("listen")(ctx);
+    const env = await setup();
+    let lost = 0;
+    // Alice's final answer never leaves, and she takes it for sent.
+    const alice = await host(env, "alice", {
+      commitments: "0.2",
+      auto: false,
+    });
+    const bob = await host(env, "bob", { commitments: "0.2" });
+    await queuedPropose(alice);
+    await alice.dispatcher?.dispatch();
+    await until(() => alice.h.undelivered().some((m) => m.kind === "receipt"));
+    await alice.h.call(() => {
+      const receipts = alice.h.undelivered().filter((m) => m.kind === "receipt");
+      lost = receipts.length;
+      return alice.h.ack(receipts.map(({ id }) => id));
+    });
+    expect(lost).toBeGreaterThan(0);
+    // Bob reports the outcome too, right after its acceptance.
+    await until(() => bob.h.undelivered().every((m) => m.kind === "accept"));
+    await bob.dispatcher?.idle();
+    const posts = alice.posts.n;
+    await bob.h.call(() => bob.h.advance());
+    await bob.dispatcher?.idle();
+    expect(alice.posts.n).toBe(posts);
+    env.clock.t += 30_000;
+    await bob.h.call(() => bob.h.advance());
+    await until(() => alice.posts.n > posts);
+    await until(() => alice.h.undelivered().some((m) => m.kind === "receipt"));
+    await alice.dispatcher?.dispatch();
+    await until(() => bob.h.undelivered().length === 0);
+    for (const r of [alice, bob]) expect(Object.keys(r.a.calendar.data.holds)).toHaveLength(1);
   }, 120_000);
 
   it("services run without owner private material: separate custody leaves no owner key in any service directory", async (ctx) => {

@@ -1,0 +1,311 @@
+// AUTHORED-BY Claude Opus 5.6
+/**
+ * Version 0.2 of the agreement rules on the pilot host: a message that waits for its agreement is
+ * kept by the engine, shown as waiting, and offered to the carriers once the agreement is in
+ * effect. An acceptance is offered again after a pause, until its final answer comes.
+ */
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { CONFIG_ED25519 } from "@jeswr/agent-reference/profile/configurations";
+import type { AgentRuntime, OutboundMessage } from "@jeswr/agent-reference/runtime/agent";
+import { AgreementRetries } from "@jeswr/agent-reference/runtime/agreement-retries";
+import type { HandlerContext, OperationHandler } from "@jeswr/agent-reference/runtime/operations";
+import { Cast, craftSigned, mandateOf } from "@jeswr/agent-reference/scenarios/common";
+import { BASELINE } from "@jeswr/agent-reference/suites/baseline";
+import { afterEach, expect, it, vi } from "vitest";
+import { main, openAgent, writeReleased } from "./cli.js";
+import { AgentHost } from "./host.js";
+
+const operation = { id: "urn:op:fictional-quote", version: "0.1" };
+const step = "urn:step:quote";
+const supplier = { name: "supplier", actor: "urn:agent:supplier", party: "urn:party:supplier" };
+const buyer = { name: "buyer", actor: "urn:agent:buyer", party: "urn:party:buyer" };
+const quote = { price: 450, currency: "GBP" };
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  for (const clean of cleanups.splice(0).reverse()) clean();
+});
+
+function required<T>(value: T | undefined): T {
+  if (value === undefined) throw new Error("Missing fixture value");
+  return value;
+}
+
+/** A buyer on the pilot host with one agreement in effect, and the supplier's own runtime. */
+async function fixture() {
+  let time = Date.parse("2026-11-13T09:00:00.000Z");
+  const now = () => new Date(time);
+  const root = mkdtempSync(join(tmpdir(), "awp-hold-"));
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  await main(
+    [
+      ["init", "--name", "alice", "--party", "https://alice.example/#me"],
+      ["--actor", "https://agents.alice.example/personal#agent", "--dir", root],
+      ["--now", now().toISOString(), "--policy-engine=solid-odrl"],
+    ].flat(),
+    { stdout: () => undefined },
+  );
+  const shell = await openAgent(root, "alice", now);
+  cleanups.push(() => shell.close());
+
+  const cast = new Cast(now);
+  const rule = (target: string) => ({
+    id: `urn:rule:${target}`,
+    type: "permission" as const,
+    action: "use" as const,
+    target,
+  });
+  for (const party of [supplier, buyer])
+    await cast.add(party, mandateOf(party.name, [rule(operation.id), rule(step)]), [operation.id]);
+  cast.introduce("supplier", "buyer");
+  const intent = (target: string) => (ctx: HandlerContext) => ({
+    action: "use" as const,
+    operation: operation.id,
+    target,
+    recipient: ctx.peer.party,
+    conversation: ctx.conversation.id,
+    parameters: {},
+  });
+  const handler: OperationHandler = {
+    description: {
+      ...operation,
+      label: "Fictional quote",
+      pattern: "negotiate",
+      access: "public",
+      roles: ["initiator", "responder"],
+      models: [],
+      effects: [],
+      outcomes: [],
+    },
+    requiresRepresentation: false,
+    contentProfile: {
+      identifiers: ["urn:activity:quote"],
+      vocabulary: {
+        "terms.price": { type: "number", values: [450] },
+        "terms.currency": { type: "code", values: ["GBP"] },
+      },
+    },
+    agreementDelivery: "offeror",
+    intentForProposal: intent(operation.id),
+    intentForInvoke: intent(step),
+    onProposal: (ctx) => ({ type: "accept", intent: intent(operation.id)(ctx) }),
+    onInvoke: () => ({
+      type: "receipt",
+      activity: "urn:activity:quote",
+      outcome: "completed",
+      final: true,
+    }),
+  };
+  const gates = { configuration: { ...BASELINE, versions: { commitments: "0.2" } } };
+  const options = { gates, trackHandOff: true };
+  const open = async (name: string) => {
+    const { runtime } = await cast.runtime(name, [handler], [], [CONFIG_ED25519], options);
+    cleanups.push(() => runtime.close());
+    return runtime;
+  };
+  const peer = await open("supplier");
+  const rt: AgentRuntime = await open("buyer");
+  const agent = { ...shell, rt, retries: new AgreementRetries(rt, now) };
+  const host = new AgentHost(agent, now);
+  const told = vi.fn();
+  host.onOutbound(told);
+
+  const deliver = (wire: OutboundMessage["wire"]) =>
+    host.call(() =>
+      host.deliver({ format: "envelope", data: JSON.stringify(wire), carrier: "test" }),
+    );
+  /** The supplier offers these terms, and the host accepts them. Returns both sides' messages. */
+  const accept = async (terms: object) => {
+    const started = await peer.startNegotiation({
+      peer: buyer,
+      operation,
+      terms: { ...terms },
+      models: [],
+      discover: false,
+      configuration: CONFIG_ED25519,
+    });
+    const offer = required(started.outbound[0]);
+    await deliver(offer.wire);
+    const accepted = required(host.undelivered().find(({ kind }) => kind === "accept"));
+    const receipt = required((await peer.receive(accepted.wire)).outbound[0]);
+    return { offer, accepted, receipt };
+  };
+  const first = await accept(quote);
+  await deliver(first.receipt.wire);
+  const digest = (first.offer.message.body as { termsDigest: string }).termsDigest;
+  return {
+    agent,
+    host,
+    rt,
+    root,
+    now,
+    told,
+    deliver,
+    replace: () => accept({ ...quote, replaces: [digest] }),
+    first: first.offer,
+    refuse: async (receipt: OutboundMessage) =>
+      craftSigned(cast.get("supplier"), {
+        ...receipt.message,
+        id: "urn:test:refuse",
+        kind: "refuse",
+        body: { ref: receipt.message.inReplyTo, reason: "approval-denied" },
+      }),
+    /** The host's own offer of a change, and the supplier's acceptance. */
+    propose: async () => {
+      const started = await rt.startNegotiation({
+        peer: supplier,
+        operation,
+        terms: { ...quote, replaces: [digest] },
+        models: [],
+        discover: false,
+        configuration: CONFIG_ED25519,
+      });
+      const offer = required(started.outbound[0]);
+      await host.call(() => host.ack([offer.id]));
+      return { offer, accepted: required((await peer.receive(offer.wire)).outbound[0]) };
+    },
+    step: (conversation: string) => {
+      return rt.sendMessage(conversation, {
+        kind: "invoke",
+        body: {
+          operation,
+          input: {},
+          basis: {
+            kind: "agreement",
+            agreement: required(rt.conversation(conversation)?.agreementDigest),
+          },
+        },
+        intent: {
+          action: "use",
+          operation: operation.id,
+          target: step,
+          recipient: supplier.party,
+          conversation,
+          parameters: {},
+        },
+      });
+    },
+    advance: (ms: number) => {
+      time += ms;
+    },
+  };
+}
+
+const kinds = (host: AgentHost) => host.undelivered().map(({ kind }) => kind);
+
+it("offers a step to the carriers only when the change before it has its final answer", async () => {
+  const f = await fixture();
+  expect(kinds(f.host)).toEqual([]);
+  const { offer, accepted, receipt } = await f.replace();
+  await f.host.call(() => f.host.ack([accepted.id]));
+  const held = await f.step(offer.conversation);
+  expect(held.outbound).toEqual([]);
+  expect(kinds(f.host)).not.toContain("invoke");
+  expect(f.host.status().waitingForAgreement).toMatchObject([{ id: expect.any(String) }]);
+  f.told.mockClear();
+  await f.deliver(receipt.wire);
+  expect(f.told).toHaveBeenCalled();
+  expect(kinds(f.host)).toEqual(["invoke"]);
+  expect(f.host.status().waitingForAgreement).toEqual([]);
+  await f.host.call(() => f.host.ack(f.host.undelivered().map(({ id }) => id)));
+  expect(kinds(f.host)).toEqual([]);
+});
+
+it("offers an acceptance again after a growing pause, until its final answer", async () => {
+  const f = await fixture();
+  const { accepted, receipt } = await f.replace();
+  await f.host.call(() => f.host.ack([accepted.id]));
+  // The peer may still miss it, so it stays listed.
+  expect(kinds(f.host)).toEqual(["accept"]);
+  const toldAfter = async (ms: number) => {
+    f.told.mockClear();
+    f.advance(ms);
+    await f.host.call(() => f.host.advance());
+    return f.told.mock.calls.length;
+  };
+  expect(await toldAfter(29_000)).toBe(0);
+  expect(await toldAfter(1_000)).toBe(1);
+  // No carrier took it, and it is not announced a second time.
+  expect(await toldAfter(5_000)).toBe(0);
+  await f.host.call(() => f.host.ack([accepted.id]));
+  expect(await toldAfter(59_000)).toBe(0);
+  expect(await toldAfter(1_000)).toBe(1);
+  await f.deliver(receipt.wire);
+  expect(kinds(f.host)).toEqual([]);
+  expect(await toldAfter(3_600_000)).toBe(0);
+});
+
+it("looks for released messages by itself, until it is told to stop", async () => {
+  const f = await fixture();
+  const { accepted } = await f.replace();
+  await f.host.call(() => f.host.ack([accepted.id]));
+  f.told.mockClear();
+  const stop = f.host.pollAgreements(() => undefined, 5);
+  f.advance(30_000);
+  await vi.waitFor(() => expect(f.told).toHaveBeenCalled());
+  stop();
+  await f.host.drain();
+  f.told.mockClear();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  expect(f.told).not.toHaveBeenCalled();
+});
+
+it("ends a waiting step when the change before it is refused", async () => {
+  const f = await fixture();
+  const { offer, accepted, receipt } = await f.replace();
+  await f.host.call(() => f.host.ack([accepted.id]));
+  await f.step(offer.conversation);
+  await f.deliver(await f.refuse(receipt));
+  expect(kinds(f.host)).toEqual([]);
+  expect(f.host.status().waitingForAgreement).toEqual([]);
+});
+
+it("releases a step under the old agreement when the change is refused", async () => {
+  const f = await fixture();
+  const { accepted, receipt } = await f.replace();
+  await f.host.call(() => f.host.ack([accepted.id]));
+  await f.step(f.first.conversation);
+  expect(kinds(f.host)).not.toContain("invoke");
+  await f.deliver(await f.refuse(receipt));
+  expect(kinds(f.host)).toEqual(["invoke"]);
+});
+
+it("offers a final answer again when the peer asks again", async () => {
+  const f = await fixture();
+  const { offer, accepted } = await f.propose();
+  await f.deliver(accepted.wire);
+  const answer = f.host.undelivered();
+  expect(answer.map(({ kind }) => kind)).toEqual(["receipt"]);
+  const ids = answer.map(({ id }) => id);
+  await f.host.call(() => f.host.ack(ids));
+  expect(kinds(f.host)).toEqual([]);
+  f.told.mockClear();
+  await f.deliver(accepted.wire);
+  expect(f.told).toHaveBeenCalled();
+  expect(f.host.undelivered().map(({ id }) => id)).toEqual(ids);
+  const listed = (await f.host.call(() => f.host.listOutbound({}))).outbound;
+  expect(listed).toMatchObject([{ id: ids[0], conversation: offer.conversation }]);
+  await f.host.call(() => f.host.ack(ids));
+  expect(kinds(f.host)).toEqual([]);
+});
+
+it("writes a released step to files once, and an acceptance again after its pause", async () => {
+  const f = await fixture();
+  const write = async (name: string) => {
+    const dir = join(f.root, name);
+    await writeReleased(f.agent, dir, f.now);
+    const files = existsSync(dir) ? readdirSync(dir) : [];
+    return files.filter((file) => file.endsWith(".envelope.json")).map((file) => file.slice(3, 9));
+  };
+  const { offer, receipt } = await f.replace();
+  await f.step(offer.conversation);
+  expect(await write("first")).toEqual(["accept"]);
+  expect(await write("soon")).toEqual([]);
+  f.advance(30_000);
+  expect(await write("later")).toEqual(["accept"]);
+  await f.deliver(receipt.wire);
+  expect(await write("settled")).toEqual(["invoke"]);
+  f.advance(3_600_000);
+  expect(await write("after")).toEqual([]);
+});

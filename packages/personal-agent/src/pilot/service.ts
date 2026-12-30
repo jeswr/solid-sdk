@@ -298,6 +298,8 @@ export async function processInput(
   settings: EmailSettings,
   threads: ThreadStore,
   now: Date,
+  /** Takes the messages behind the report's outbound items. */
+  onOutbound?: (messages: readonly OutboundMessage[]) => void,
 ): Promise<ProcessReport> {
   const at = now.toISOString();
   const digest = digestBytes(input.data);
@@ -375,6 +377,7 @@ export async function processInput(
         ...(verifyEmailParity ? { checkEmailParity: verifyEmailParity } : {}),
       })
     : undefined;
+  if (step) onOutbound?.(step.outbound);
   const inputSummary = {
     format: input.format,
     digest,

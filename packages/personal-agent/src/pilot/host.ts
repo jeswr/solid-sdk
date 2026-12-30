@@ -42,6 +42,8 @@ export const MAX_QUEUED_CALLS = 32;
 export const MAX_APPROVAL_BYTES = 16 * 1024;
 export const MAX_LIST = 50;
 export const MAX_EVIDENCE = 100;
+/** How often a running host looks for messages whose agreement took effect. */
+export const AGREEMENT_POLL_MS = 5_000;
 
 /** Outbound items as shown to the operator: signed envelope + email payload if prepared. */
 export function showOutbound(items: readonly ProcessedOutbound[]): Json[] {
@@ -96,6 +98,10 @@ export const MAX_PREPARED_CACHE = 200;
 
 export class AgentHost {
   readonly #prepared = new Map<string, ProcessedOutbound>();
+  /** The messages that the last {@link advance} found ready to go. */
+  #offered: Set<string> = new Set();
+  /** Answers that went out before and that a peer asked for again. */
+  readonly #repeats = new Map<string, OutboundMessage>();
   readonly #interfaces: HostInterface[] = [];
   readonly #listeners = new Set<() => void>();
   #chain: Promise<unknown> = Promise.resolve();
@@ -109,7 +115,6 @@ export class AgentHost {
     readonly now: () => Date,
     readonly preparedCacheLimit: number = MAX_PREPARED_CACHE,
   ) {
-    agent.rt.assertHostAgreementSupport();
     const ctx: OperationContext = {
       rt: agent.rt,
       now,
@@ -148,6 +153,63 @@ export class AgentHost {
   onOutbound(listener: () => void): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
+  }
+
+  /**
+   * Under version 0.2 of the agreement rules: release the messages whose agreement took effect,
+   * make the answers that waited, and tell the carriers when something can go. The engine keeps
+   * all of it through a restart. Call inside `call`, after a delivery and from time to time.
+   */
+  async advance(): Promise<void> {
+    const { rt, retries } = this.agent;
+    if (!rt.holdsForAgreement) return;
+    await retries.release();
+    retries.prune();
+    const before = this.#offered;
+    this.#offered = new Set(
+      this.undelivered()
+        .map(({ id }) => id)
+        .filter((id) => retries.ready(id)),
+    );
+    // Each message is announced once per try, so a poll does not repeat the carriers' other work.
+    if ([...this.#offered].some((id) => !before.has(id))) this.#notify();
+  }
+
+  /** A peer that asks again gets the same signed answer again, also when it went out before. */
+  #repeat(messages: readonly OutboundMessage[]): void {
+    const { rt } = this.agent;
+    if (!rt.holdsForAgreement) return;
+    const listed = new Set(rt.undeliveredOutbound().map(({ id }) => id));
+    for (const message of messages) {
+      if (listed.has(message.id)) continue;
+      this.#repeats.delete(message.id);
+      this.#repeats.set(message.id, message);
+    }
+    // A lost one is asked for again, so an old one can go.
+    while (this.#repeats.size > MAX_LIST)
+      this.#repeats.delete(this.#repeats.keys().next().value as string);
+  }
+
+  /** {@link advance} after a step whose result is already saved: the next round tries again. */
+  async #advanceAfterStep(): Promise<void> {
+    await this.advance().catch(() => undefined);
+  }
+
+  /** Call {@link advance} regularly until the returned function is called. */
+  pollAgreements(log: (line: string) => void, everyMs = AGREEMENT_POLL_MS): () => void {
+    if (!this.agent.rt.holdsForAgreement) return () => undefined;
+    let running = false;
+    const timer = setInterval(() => {
+      if (running) return;
+      running = true;
+      this.call(() => this.advance())
+        .catch((error: Error) => log(`agreements: ${error.message}`))
+        .finally(() => {
+          running = false;
+        });
+    }, everyMs);
+    timer.unref();
+    return () => clearInterval(timer);
   }
 
   #notify(): void {
@@ -270,7 +332,16 @@ export class AgentHost {
         .slice(-MAX_LIST)
         .map((e) => ({ key: e.key, status: e.status, conclusion: e.conclusion })),
       ...(a.role === "personal" ? { holds: a.calendar.data.holds } : {}),
-      undeliveredOutbound: a.rt.undeliveredOutbound().length,
+      undeliveredOutbound: this.undelivered().length,
+      ...(a.rt.holdsForAgreement
+        ? {
+            waitingForAgreement: a.rt
+              .agreementMessages()
+              .filter(({ state }) => state !== "due")
+              .slice(0, MAX_LIST)
+              .map(({ id, conversation }) => ({ id, conversation })),
+          }
+        : {}),
       transmissions: a.rt.transmissions().slice(-MAX_LIST),
       ...(a.domain.status ? { domain: a.domain.status() } : {}),
     };
@@ -311,9 +382,13 @@ export class AgentHost {
       { ...this.#emailSettings(), strictParity: true },
       this.agent.threads,
       this.now(),
+      (messages) => this.#repeat(messages),
     );
     this.#remember(report.outbound);
+    // The peer asked for these now, also when one of them went out before.
+    for (const { id } of report.outbound) this.agent.retries.forget(id);
     if (report.outbound.length > 0) this.#notify();
+    await this.#advanceAfterStep();
     return report;
   }
 
@@ -327,6 +402,7 @@ export class AgentHost {
       throw new Error(`approval exceeds ${MAX_APPROVAL_BYTES} bytes`);
     const step = await this.agent.rt.submitApproval(approval.trim());
     const items = await this.prepare(step.outbound);
+    await this.#advanceAfterStep();
     return { step: summariseStep(step), outbound: showOutbound(items), notice: NOT_SENT_NOTICE };
   }
 
@@ -338,7 +414,9 @@ export class AgentHost {
 
   /** Undelivered outbound messages (optionally only those addressed to one actor). */
   undelivered(toActor?: string): OutboundMessage[] {
-    const all = this.agent.rt.undeliveredOutbound() as OutboundMessage[];
+    const { rt } = this.agent;
+    const waiting = rt.undeliveredOutbound();
+    const all = rt.principalControl().stopped ? waiting : [...waiting, ...this.#repeats.values()];
     return toActor ? all.filter((m) => m.toActor === toActor) : all;
   }
 
@@ -404,10 +482,17 @@ export class AgentHost {
 
   /** Record that these outbound messages were handed to a carrier. */
   async ack(ids: readonly string[]): Promise<{ acknowledged: string[]; unknown: string[] }> {
-    const pending = new Set(this.agent.rt.undeliveredOutbound().map((m) => m.id));
+    const pending = new Set(this.undelivered().map((m) => m.id));
     const known = ids.filter((id) => pending.has(id));
     if (known.length > 0) await this.agent.rt.markHandedOff(known);
-    for (const id of known) this.#prepared.delete(id);
+    for (const id of known) {
+      this.#prepared.delete(id);
+      this.#repeats.delete(id);
+      this.#offered.delete(id);
+      // An acceptance stays listed until its final answer comes, and goes again after a pause.
+      this.agent.retries.attempted(id);
+    }
+    this.agent.retries.prune();
     return { acknowledged: known, unknown: ids.filter((id) => !pending.has(id)) };
   }
 }

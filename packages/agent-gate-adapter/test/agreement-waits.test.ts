@@ -768,7 +768,8 @@ test("each waiting step keeps its own pause", async () => {
   const release = vi.spyOn(f.runtime, "releaseAgreementMessages");
   await f.deliver(receipt);
   expect(release.mock.calls).toEqual([[[a, b]]]);
-  const { tries } = f.adapter as unknown as { tries: Map<string, { next: number }> };
+  const { tries } = (f.adapter as unknown as { retries: { tries: Map<string, { next: number }> } })
+    .retries;
   required(tries.get(required(a))).next += 3_600_000;
   release.mockClear();
   lookup.mockRestore();
@@ -986,7 +987,7 @@ test.each([
   ];
   const running = f.runtime.principalControl();
   const adapter = f.adapter as unknown as Internals & {
-    tries: Map<string, unknown>;
+    retries: { tries: Map<string, unknown> };
     advanceAgreements(): Promise<void>;
   };
   if (list === "owed") {
@@ -1001,7 +1002,9 @@ test.each([
   };
   await adapter.advanceAgreements();
   expect(sent).toHaveLength(1);
-  expect(adapter.tries.has(required(messages.find(({ id }) => id !== sent[0])).id)).toBe(false);
+  expect(adapter.retries.tries.has(required(messages.find(({ id }) => id !== sent[0])).id)).toBe(
+    false,
+  );
 });
 
 test("a new question that names no message keeps an approved proposal from being completed", async () => {

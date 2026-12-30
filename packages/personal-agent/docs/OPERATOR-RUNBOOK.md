@@ -256,6 +256,14 @@ Single-writer check (smoke step 3). The server runs with its stdin held open on 
 `scripts/pilot-integration.mjs` runs exactly this order, including a crash after commit and a
 restart.
 
+**Version 0.2 of the agreement rules.** An agent with this version keeps a message until the
+agreement before it has its final answer. `serve` then writes the message to `out/released-*/`,
+and `process` and `approve` write it to `released/` in their output folder. An acceptance is
+written again after a growing pause (30 seconds at first, one hour at most) until its final answer
+comes. Carry it again: the receiver drops a second copy. `get_status` lists the messages that
+still wait under `waitingForAgreement`, and `list_outbound` keeps an acceptance until its final
+answer, also after `ack_outbound`.
+
 ## 7a. Durable SYNTHETIC mortgage actors (consumer, lender intake, underwriter)
 
 Setup (nothing running yet). Issuer keys are generated, sign Sam's synthetic wallet, and only
