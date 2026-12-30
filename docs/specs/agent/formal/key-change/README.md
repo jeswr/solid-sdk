@@ -101,13 +101,13 @@ keys it knows of. A key that the agent never showed stays outside this.
 ## Where it changes
 
 - **14 Delegated authority:** AU-3, and in `mandate-signed` the opening, the status answer, the rule
-  for later messages and the status key.
+  for later messages and the status key. `mandate-credential` follows it.
 - **12 Identity:** ID-4 says who may change keys and how long an ended key can still be used.
   `pinned-key` says it for an agent.
 - **07 Threat model:** TH-4, TH-7, TH-11, TH-38 and ASM-15. **22:** one more gap of version 0.1.
-- **Versions.** It fits in version 0.2 of `mandate-signed` and of `pinned-key`, because the registry
-  describes neither yet. Version 0.1 of each keeps its text, and so does `baseline/0.1`, which
-  selects them.
+- **Versions.** It fits in version 0.2 of `mandate-signed`, `mandate-credential` and `pinned-key`,
+  because the registry describes none of them yet. Version 0.1 of each keeps its text. So
+  `baseline/0.1`, which selects version 0.1, does not change.
 - **Later, in changes of their own:** the engine and its recorded traces, the row on ASI03 in
   50 Requirements, the words "names another key" in CORE-IN-9, and TA-18 in the draft
   [21 Trust roots](../../21-trust-roots.md), which accepts a statement signed with an earlier key as
