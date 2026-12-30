@@ -72,7 +72,11 @@ import {
 } from "../trace/gate-subject.js";
 import { termsLinks } from "../trace/linked.js";
 import { approvalPart } from "../wire/approval-release.js";
-import { inspectEvidenceEnvelope, inspectEvidenceJws } from "../wire/evidence-jws.js";
+import {
+  inspectEvidenceEnvelope,
+  inspectEvidenceJws,
+  isProtocolPaper,
+} from "../wire/evidence-jws.js";
 import { decodeJws } from "../wire/inspect.js";
 import { documentConfiguration, isMessagePacket, packetProofInfo } from "../wire/message-packet.js";
 import { paymentDocumentIn, paymentTrace } from "../wire/payment.js";
@@ -4356,7 +4360,7 @@ export class OutboundGate {
     allowed: boolean,
   ): readonly EvidenceItem[] {
     return evidence.filter((item) => {
-      const supporting = item.role !== "credential";
+      const supporting = isProtocolPaper(item);
       const ids = this.statementIds(item);
       if (ids.length === 0 && !supporting) return false;
       const scope = IntentScopeNode.fromIntent(opening);
@@ -4421,27 +4425,30 @@ export class OutboundGate {
    * Whether the rule that let an action pass data on also covers this statement: the action names
    * the statement as its evidence, and the rule names what is passed on, such as the evidence for
    * an application, and not another statement (CORE-E-13). A proof that the agent made to answer
-   * this very request needs no such name: its record binds it to the request.
+   * a request of this recipient needs no such name: its record binds it to that request.
+   *
+   * The action stage put only the action's target to the mandate. An approval that the rule about
+   * the operation needs was asked for only where the operation is that target. In every other
+   * case the statement gets that rule's answer, so that the approval check asks.
    */
   private actionCovers(
     action: ActionIntent,
     item: EvidenceItem,
     id: string | undefined,
     scope: ConveyanceScope,
-  ) {
+  ): boolean | Conveyance {
     const named = [action.parameters.evidence].flat();
-    return (
-      id !== undefined &&
-      (named.includes(id) || this.isOwnProof(action, item)) &&
-      [action.target, action.operation].some((target) => {
-        if (named.includes(target) || this.deps.memory.facts.has(target)) return false;
-        const { answer } = this.conveyance(target, scope);
-        return answer !== "none" && answer !== "prohibited";
-      })
-    );
+    if (id === undefined || !(named.includes(id) || this.isOwnProof(action, item))) return false;
+    for (const target of new Set([action.target, action.operation])) {
+      if (named.includes(target) || this.deps.memory.facts.has(target)) continue;
+      const result = this.conveyance(target, scope);
+      if (result.answer === "none" || result.answer === "prohibited") continue;
+      return target === action.target || result.answer === "allows" || result;
+    }
+    return false;
   }
 
-  /** Whether the agent made this proof itself, for the request that the action answers. */
+  /** Whether the agent made this proof itself, for the latest such request of the recipient. */
   private isOwnProof(action: ActionIntent, item: EvidenceItem): boolean {
     if (item.format !== "derivation+jws") return false;
     const { claimType } = unverifiedEvidenceClaim(item);
@@ -4463,15 +4470,17 @@ export class OutboundGate {
     action?: ActionIntent,
   ): IterableIterator<CarriedStatement> {
     for (const item of evidence) {
-      const supporting = item.role !== "credential";
+      const supporting = isProtocolPaper(item);
       const ids = this.statementIds(item);
       for (const id of ids.length > 0 ? ids : [undefined]) {
-        const result = supporting
+        let result = supporting
           ? this.paperConveyance(id, scope)
           : this.conveyance(id, scope, targets);
         if (result.answer === "none") {
           if (supporting || (id && this.leftToPrincipal(id, item))) continue;
-          if (action && this.actionCovers(action, item, id, scope)) continue;
+          const covered = action && this.actionCovers(action, item, id, scope);
+          if (covered === true) continue;
+          if (covered) result = covered;
         }
         yield {
           ...result,
@@ -4549,13 +4558,15 @@ export class OutboundGate {
   private leftToPrincipal(id: string, item: EvidenceItem): boolean {
     const fact = this.deps.memory.facts.get(id);
     if (fact) return this.principalDecidesUse(fact);
-    if (
-      !this.deps.identity.party ||
-      !isClaimEvidence({ ...item, role: "credential" }) ||
-      profileVersion(activeConfiguration(this.deps.gate), "usage-control") !== "0.2"
-    )
+    if (!this.deps.identity.party || !isClaimEvidence({ ...item, role: "credential" }))
       return false;
-    return this.isIssuer(unverifiedEvidenceClaim(item));
+    const configuration = activeConfiguration(this.deps.gate);
+    const claim = unverifiedEvidenceClaim(item);
+    return profileVersion(configuration, "usage-control") === "0.2"
+      ? this.isIssuer(claim)
+      : configuration?.layers["usage-control"] === "human-approval" &&
+          claim.terms === undefined &&
+          claim.issuer === this.deps.identity.party;
   }
 
   /** Whether only the principal can decide the use of this item. */

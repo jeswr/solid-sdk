@@ -2,7 +2,7 @@
 /** Decode only at the wire boundary. Projection is NOT signature verification. */
 
 import { DEFAULT_LIMITS, parseBoundedJson } from "../core/limits.js";
-import type { JsonObject } from "../core/types.js";
+import type { EvidenceItem, JsonObject } from "../core/types.js";
 import { Buffer } from "../platform/index.js";
 import { assertUniqueKeys } from "./document.js";
 
@@ -85,4 +85,46 @@ export function inspectEvidenceEnvelope(
   if (!credentials.length && format !== "awp-action-intent/0.1" && !options.allowEmpty)
     throw new TypeError("Envelope contains no signed credential");
   return { payload: payload as JsonObject | import("../core/types.js").Json[], credentials };
+}
+
+/** Signed objects that show who acts for whom, or who allowed what, and that state no claim. */
+const PAPER_TYPES: ReadonlySet<unknown> = new Set([
+  "awp-mandate+jws",
+  "awp-mandate-link+jws",
+  "awp-organization-mandate+jws",
+  "awp-mandate-status+jws",
+  "awp-representation+jws",
+  "awp-approval+jws",
+  "awp-organisation-approval+jws",
+  "awp-principal-instruction+jws",
+  "awp-agreement-credential+jws",
+  "awp-subject-query-consent+jws",
+  "awp-subject-query-grant+jws",
+  "awp-query-grant+jws",
+  "awp-resource-grant+jws",
+  "awp-access-pointer+jws",
+  "awp-grant-consent+jws",
+  "awp-grant-status+jws",
+  "awp-record-proof-grant+jws",
+  "awp-status-list+jws",
+  "awp-index-receipt+jws",
+  "awp-agent-reputation+jws",
+  "entity-statement+jwt",
+]);
+
+/**
+ * Whether an item that supports an action holds protocol papers only. The type of each signed
+ * object decides, never the role that the sender gave the item: a signed claim is a statement
+ * in every role. An item that cannot be read is no paper.
+ */
+export function isProtocolPaper({ role, format, value }: EvidenceItem): boolean {
+  if (role === "credential") return false;
+  try {
+    const signed = /^\s*[[{]/.test(value)
+      ? inspectEvidenceEnvelope(value, format).credentials
+      : [value];
+    return signed.every((jws) => PAPER_TYPES.has(inspectEvidenceJws(jws).header.typ));
+  } catch {
+    return false;
+  }
 }

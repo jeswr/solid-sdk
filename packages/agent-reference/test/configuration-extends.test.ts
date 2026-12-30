@@ -227,6 +227,15 @@ it("lets a configuration permit passing on only the statements that it adds", ()
   ])
     expect(share(change), JSON.stringify(change)).toContain(outside);
   expect(share({}, "prohibitions")).toContain(outside.replace("autonomous", "prohibitions"));
+
+  // A mention of the identifier is no statement, and a statement without its own identifier has a
+  // generated one.
+  const fee = "urn:scenario:mortgage-main:fee-statement";
+  scenario.title = fee;
+  expect(share({})).toEqual([]);
+  const { identifier: _identifier, ...held } = scenario.statements[0]!;
+  scenario.statements.push({ ...held, id: "unnamed" });
+  expect(share({ target: "urn:scenario:mortgage-main:unnamed" })).toContain(outside);
 });
 
 it("lets a configuration caption the steps it adds and keep every baseline caption", () => {

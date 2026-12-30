@@ -129,23 +129,23 @@ export function identityNameDifferences(
   return problems;
 }
 
-/** The ids of the statements that the world holds or issues and that the reference never names. */
-function addedStatements(reference: Scenario, world: Scenario): Set<string> {
-  const { configurations: _configurations, ...rest } = reference;
-  const known = canonicalJson(rest);
-  const issued = [world.script, ...world.branches.map(({ change }) => change.script)]
+/** The ids of the statements that a scenario holds or issues, with the generated ones. */
+function statementIds(scenario: Scenario): Set<unknown> {
+  const issued = [scenario.script, ...scenario.branches.map(({ change }) => change.script)]
     .flatMap((script) => Object.values(script ?? {}))
     .map(object)
     .filter(({ type }) => type === "issue")
     .map(({ value }) => object(value).id);
-  const held = world.statements.map(
-    ({ id, identifier }) => identifier ?? `urn:scenario:${world.id}:${id}`,
+  const held = scenario.statements.map(
+    ({ id, identifier }) => identifier ?? `urn:scenario:${scenario.id}:${id}`,
   );
-  return new Set(
-    [...held, ...issued].filter(
-      (id): id is string => typeof id === "string" && !known.includes(JSON.stringify(id)),
-    ),
-  );
+  return new Set([...held, ...issued]);
+}
+
+/** The ids of the statements that the world holds or issues and that the reference does not. */
+function addedStatements(reference: Scenario, world: Scenario): Set<unknown> {
+  const known = statementIds(reference);
+  return new Set([...statementIds(world)].filter((id) => !known.has(id)));
 }
 
 export function configurationPolicyDifferences(

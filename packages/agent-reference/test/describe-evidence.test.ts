@@ -53,6 +53,9 @@ const neverMembership = { ...never, id: "urn:rule:never-the-membership", target:
 
 type Rules = { autonomous?: OdrlRule[]; withApproval?: OdrlRule[]; prohibitions?: OdrlRule[] };
 
+/** A paper of the protocol: it says that Alice belongs somewhere, and it is no claim. */
+const paperType = "entity-statement+jwt";
+
 async function fixture(
   rules: Rules,
   {
@@ -225,7 +228,7 @@ async function fixture(
     evidence.push({
       role: "membership",
       format: "jws-compact",
-      value: await signStatement(practiceKey, "awp-statement+jws", {
+      value: await signStatement(practiceKey, paperType, {
         id: membership,
         issuer: practice,
         subject: alice.party,
@@ -530,11 +533,10 @@ it("applies a prohibition without a target to a chain and to a paper without an 
     { paper: true },
   );
   const { value } = required(f.evidence[2]);
-  const unnamed = await signStatement(
-    await testKey("describe-evidence/practice"),
-    "awp-statement+jws",
-    { issuer: practice, subject: alice.party },
-  );
+  const unnamed = await signStatement(await testKey("describe-evidence/practice"), paperType, {
+    issuer: practice,
+    subject: alice.party,
+  });
   for (const item of [
     { role: "representation", format: "mandate-chain+jws", value: JSON.stringify([value]) },
     { role: "membership", format: "jws-compact", value: unnamed },
@@ -594,6 +596,35 @@ it("finds the rule about a paper inside a chain of papers", async () => {
   ]);
   expect(f.left.map(({ kind }) => kind)).toEqual(["describe", "description"]);
   expect(f.messages.flatMap(({ evidence }) => evidence ?? [])).toEqual([]);
+});
+
+it.each([
+  "membership",
+  "authorisation",
+  "grant",
+  "approval",
+  "representation",
+])("takes a signed claim for a statement whatever role it is sent under (%s)", async (role) => {
+  const statement = "urn:test:claim-as-paper";
+  const value = await signStatement(
+    await testKey("describe-evidence/practice"),
+    "awp-statement+jws",
+    { id: statement, issuer: practice, subject: alice.party, claimType: "record" },
+  );
+  const item = { role, format: "jws-compact", value } as EvidenceItem;
+  const f = await fixture({ autonomous: [useOperation] });
+  await f.start([item]);
+  expect(f.carrying(statement)).toEqual([]);
+
+  const chain = { ...item, format: "mandate-chain+jws", value: JSON.stringify([value]) };
+  await f.start([chain]);
+  expect(f.messages.flatMap(({ evidence }) => evidence ?? [])).toEqual([]);
+
+  const allowed = await fixture({
+    autonomous: [useOperation, { ...passOnMembership, target: statement }],
+  });
+  await allowed.start([item]);
+  expect(allowed.carrying(statement)).toContain("alice invoke");
 });
 
 it("carries a paper that supports the action only when the action needs no question", async () => {
@@ -759,6 +790,21 @@ it.each([
   await f.start(recordOnly(f), { discover: false });
   expect(f.carrying(record)).toEqual(carried);
   expect(f.questions()).toEqual([]);
+});
+
+it("asks Alice when only the rule about the operation covers a statement, and it needs her yes", async () => {
+  // The card may go without a question. Only the rule about the operation covers the record.
+  const f = await fixture(
+    { autonomous: [passOnCard], withApproval: [passOnInOperation] },
+    { action: "distribute", target: card, parameters: { evidence: [record] } },
+  );
+  await f.start(f.evidence, { discover: false });
+  expect(f.carrying(record)).toEqual([]);
+  expect(f.questions()).toHaveLength(1);
+  await f.answer("approve");
+  expect(f.carrying(record)).toEqual(["alice invoke"]);
+  expect(f.questions()).toHaveLength(1);
+  expect(f.problems()).toEqual([]);
 });
 
 it("does not let a rule about one statement cover another that the action names", async () => {
