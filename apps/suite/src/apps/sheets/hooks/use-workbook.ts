@@ -281,6 +281,7 @@ export function useWorkbook(container: string) {
     /** The edits on screen can't be saved here any more, and the edit log would undo them. */
     stranded,
     sharedView,
+    canEditAfterCopy: !!sharedView && writer.current?.canEditAfterCopy,
     copiedVersion: (key: string) =>
       setVersions((items) => items.filter((version) => version.key !== key)),
     privateVersions: version

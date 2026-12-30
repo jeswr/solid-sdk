@@ -1139,9 +1139,7 @@ export function SheetEditor({ container }: { container: string }) {
           : "viewer";
   const keeping = viewOnly === "lost" || viewOnly === "unsent";
   const resumeAfterCopy =
-    keeping &&
-    !state.needsAccount &&
-    (collaboration?.canEditAfterCopy || (state.sharedView && !state.sharedView.readOnly));
+    keeping && !state.needsAccount && (collaboration?.canEditAfterCopy || state.canEditAfterCopy);
   const shareDisabled =
     !state.workbook || state.readOnly || state.shared || sharingConnection.disabled;
   const saved =

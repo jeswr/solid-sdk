@@ -1995,3 +1995,54 @@ it("keeps an offline value when another device changed the same cell before reco
     await again.destroy();
   }
 });
+
+it("keeps the option to resume editing as published layouts arrive after checking access", async () => {
+  const here = await shared();
+  // The owner already opened the shared workbook and started its cell log.
+  const owner = await here.collaborate(here.alice.service, here.book.snapshot);
+  await owner.destroy();
+  const { service, opened } = await here.visit();
+  const writer = pendingSaves.acquire(service, opened);
+  const local = { ...opened.snapshot, charts: { version: 2, entries: [{ title: "Local chart" }] } };
+  writer.schedule(() => local);
+  here.access.writes = false;
+  await writer.flush();
+  const editor = await openEditor(here);
+  const copy = vi.spyOn(mocks.service as WorkbookService, "create");
+  try {
+    await vi.waitFor(() => expect(labelled("Check access")?.disabled).toBe(false));
+    here.access.writes = true;
+    here.writes.length = 0;
+    await click(labelled("Check access") as HTMLButtonElement);
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(labelled("Keep a copy and edit here")?.disabled).toBe(false);
+    });
+    const latest = {
+      ...opened.snapshot,
+      charts: { version: 2, entries: [{ title: "Published" }] },
+    };
+    await here.alice.pod.fetch(here.layout, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(latest),
+    });
+    await act(() => writer.refresh('"published"'));
+    expect(writer.sharedView?.snapshot.charts).toEqual(latest.charts);
+    expect(labelled("Keep a copy and edit here")?.disabled).toBe(false);
+    await click(labelled("Keep a copy and edit here") as HTMLButtonElement);
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(writer.workbook.readOnly).not.toBe(true);
+      expect(mocks.mount.mock.calls.at(-1)?.[1].readOnly).toBe(false);
+    });
+    expect(copy).toHaveBeenCalledOnce();
+    expect((await copy.mock.results[0]?.value).snapshot.charts).toEqual(local.charts);
+    expect(writer.workbook.snapshot.charts).toEqual(latest.charts);
+    expect(here.writes).toEqual([]);
+    expect(mocks.push).not.toHaveBeenCalled();
+  } finally {
+    await editor.unmount();
+    pendingSaves.drop(opened.container, service.webId);
+  }
+});

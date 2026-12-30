@@ -55,6 +55,9 @@ export function createPendingSaves() {
     // A refused save keeps its original file, validator and edit together. A later
     // read must never advance that validator or replace the value waiting for retry.
     let viewing: OpenedWorkbook | undefined;
+    // Background reads deliberately request a view-only file. Only a new
+    // open checks for Write, including once more after the copy is saved.
+    let canEditAfterCopy = false;
     let keptVersion: PrivateVersion | undefined;
     let refreshing: { revision: string | undefined } | undefined;
     let local = initial.snapshot;
@@ -278,6 +281,9 @@ export function createPendingSaves() {
       get sharedView() {
         return opened.readOnly && queue.dirty ? (viewing ?? opened) : undefined;
       },
+      get canEditAfterCopy() {
+        return canEditAfterCopy;
+      },
       get keptVersion() {
         return keptVersion;
       },
@@ -445,6 +451,7 @@ export function createPendingSaves() {
       },
       setReadOnly(readOnly = true, shared?: OpenedWorkbook) {
         if (!readOnly && !opened.readOnly) return;
+        canEditAfterCopy = !!shared && !shared.readOnly;
         if (readOnly) lock();
         if (shared) {
           viewing = shared;
@@ -473,6 +480,7 @@ export function createPendingSaves() {
       },
       reset(next: OpenedWorkbook) {
         edit = Symbol();
+        canEditAfterCopy = false;
         snapshotCurrent = false;
         viewing = undefined;
         keptVersion = undefined;
@@ -489,6 +497,7 @@ export function createPendingSaves() {
       },
       discard() {
         snapshotCurrent = false;
+        canEditAfterCopy = false;
         keptVersion = undefined;
         if (opened.readOnly && opened.account) {
           // Once the copy is safe the grid still belongs to a reader. Even
