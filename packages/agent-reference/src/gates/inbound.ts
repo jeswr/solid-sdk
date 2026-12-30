@@ -276,7 +276,7 @@ export interface InboundDeps {
   ) => { issuer: string; subject: string; consent: string; taskMatches: boolean } | undefined;
   /** The purpose this agent named on a request it sent (for data delivered in answer). */
   readonly requestPurpose?: (requestId: Iri, conversation?: Iri) => Iri | undefined;
-  readonly conversationScope?: (id: Iri) => { purpose?: Iri; operation?: Iri };
+  readonly conversationScope?: import("../trust/roots/inbound.js").ConversationScope;
   /** The verified message named by a reply or withdrawal. */
   readonly recordedMessage?: (id: Iri) => AnyMessage | undefined;
   /** The presentation in the last admitted authority-bearing message before this one. */

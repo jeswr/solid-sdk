@@ -9,7 +9,7 @@ import {
   parseBoundedJson,
 } from "../../core/limits.js";
 import { instantAtOrBefore, instantBefore, iso, validateMessage } from "../../core/schema.js";
-import type { AnyMessage, Iri, ReasonCode } from "../../core/types.js";
+import type { AnyMessage, Iri, MessageKind, ReasonCode } from "../../core/types.js";
 import type { AdmittedFact } from "../../gates/common.js";
 import { chainLinks } from "../../mechanisms/authority-chain.js";
 import { peekHeader } from "../../mechanisms/jws.js";
@@ -252,6 +252,20 @@ async function hint(
   return checked.ok ? { ...checked, kid: peekHeader(jws).kid } : checked;
 }
 
+/** What this agent has saved about an exchange, never what a message says about it. */
+export type ConversationScope = (id: Iri) => {
+  purpose?: Iri;
+  operation?: Iri;
+  peer?: { actor?: Iri; party?: Iri };
+};
+
+const CLOSING: ReadonlySet<MessageKind> = new Set([
+  "refuse",
+  "challenge",
+  "unsupported",
+  "indeterminate",
+]);
+
 export class InboundRootResolver {
   private readonly resolver: RootResolver;
   constructor(
@@ -303,7 +317,7 @@ export class InboundRootResolver {
     message: AnyMessage,
     kid: string | undefined,
     limits: PilotLimits,
-    conversation?: (id: Iri) => { purpose?: Iri; operation?: Iri },
+    conversation?: ConversationScope,
   ): Failure | { ok: true; question: RootQuestion } {
     if (message.configuration !== this.options.configuration)
       return refuse(
@@ -311,12 +325,16 @@ export class InboundRootResolver {
         "The gate requires its configured trust roots profile.",
       );
     const { actor, onBehalfOf } = message.from;
-    const represented = message.kind === "invoke" && message.body.basis.kind === "represented";
+    const scope = conversation?.(message.conversation);
+    const represented =
+      message.kind === "invoke"
+        ? message.body.basis.kind === "represented"
+        : onBehalfOf !== undefined && onBehalfOf !== actor;
     if (
       onBehalfOf !== undefined &&
       onBehalfOf !== actor &&
       !represented &&
-      !conversation?.(message.conversation).operation
+      !scope?.operation
     )
       return refuse("unsupported-configuration", "A represented request needs a mandate.");
     const party = onBehalfOf ?? actor;
@@ -331,9 +349,14 @@ export class InboundRootResolver {
       !/^[\w-]{43}$/.test(kid)
     )
       return refuse("unknown-key", "A bounded sender identifier and key fingerprint are required.");
+    const peer = scope?.peer;
+    if (peer && (peer.actor !== actor || (peer.party ?? peer.actor) !== party))
+      return refuse("unknown-key", "No key is looked up for anyone but the peer of the exchange.");
     const evidence = message.evidence ?? [];
     if (evidence.length > limits.maxEvidenceItems)
       return refuse("bounds-exceeded", "too many evidence items");
+    if (evidence.length && CLOSING.has(message.kind))
+      return refuse("unsupported-configuration", "A closing message brings no evidence.");
     let count = evidence.length;
     for (const item of evidence) {
       if (item.role === "credential" && item.format === "jws-compact") continue;
@@ -350,7 +373,6 @@ export class InboundRootResolver {
       }
       return refuse("unsupported-configuration", "This evidence needs a separate trust path.");
     }
-    const scope = conversation?.(message.conversation);
     const purpose =
       scope?.purpose ??
       (message.kind === "invoke"
@@ -392,7 +414,7 @@ export class InboundRootResolver {
     answer: Answer,
     message: AnyMessage,
     limits: PilotLimits,
-    conversation?: (id: Iri) => { purpose?: Iri; operation?: Iri },
+    conversation?: ConversationScope,
   ): boolean {
     try {
       const verified = this.question(message, answer.question.kid, limits, conversation);
@@ -405,7 +427,7 @@ export class InboundRootResolver {
   async sender(
     wire: unknown,
     limits: PilotLimits,
-    conversation?: (id: Iri) => { purpose?: Iri; operation?: Iri },
+    conversation?: ConversationScope,
     askAgain = false,
   ): Promise<Failure | { ok: true; answer: Answer }> {
     let question: RootQuestion;
