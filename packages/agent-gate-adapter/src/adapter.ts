@@ -1026,7 +1026,8 @@ export class Adapter {
         const next = ready(id) && runtime.owedCommitments().find((message) => message.id === id);
         if (next) await this.dispatch([next]);
       }
-      // Only the receipt of the agreement in effect counts, and only while it can still go.
+      // Only the receipt of the agreement in effect counts. It settles the acceptance also after
+      // its own validity, and work that waits too long ends at its own expiry.
       const receiptOwed = (conversation: string) =>
         runtime
           .owedCommitments()
@@ -1034,8 +1035,7 @@ export class Adapter {
             ({ message }) =>
               message.kind === "receipt" &&
               message.conversation === conversation &&
-              message.body.activity === runtime.conversation(conversation)?.agreement &&
-              this.time() < Date.parse(message.expiresAt),
+              message.body.activity === runtime.conversation(conversation)?.agreement,
           );
       const retry = runtime
         .agreementMessages()

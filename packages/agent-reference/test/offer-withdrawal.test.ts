@@ -1217,6 +1217,29 @@ it.each([
   f.b.close();
 });
 
+it("sends a receipt again however often its sends failed, and other messages up to the limit", async () => {
+  const f = await pair();
+  const change = await f.change();
+  const receipt = required((await f.a.receive(change.wire)).outbound[0]);
+  const send = vi.fn(async () => ({ outcome: "rejected" as const, detail: "no route" }));
+  for (let attempt = 0; attempt < 5; attempt++)
+    expect(await f.a.transmit(transmitRequest(receipt), { send })).toMatchObject({
+      status: "not-sent",
+    });
+  expect(send).toHaveBeenCalledTimes(5);
+  expect((await f.b.receive(receipt.wire)).disposition).toBe("accepted");
+  const step = required((await f.step(change.conversation)).outbound[0]);
+  send.mockClear();
+  for (let attempt = 0; attempt < 3; attempt++) await f.b.transmit(transmitRequest(step), { send });
+  expect(await f.b.transmit(transmitRequest(step), { send })).toMatchObject({
+    status: "refused",
+    reason: "attempt-limit",
+  });
+  expect(send).toHaveBeenCalledTimes(3);
+  f.a.close();
+  f.b.close();
+});
+
 it("lists a sealed step that a later change overtakes, and an expired one as ready to refuse", async () => {
   const f = await pair();
   const queued = required((await f.step(f.conversation)).outbound[0]);
