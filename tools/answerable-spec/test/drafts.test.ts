@@ -34,3 +34,21 @@ it.each([
 it("accepts a rule that isn't a draft", async () => {
   expect(await faults("<urn:x:flow> ans:appliesRule rule:reading-method-unlisted.")).toEqual([]);
 });
+
+it("counts a reviewed rule as a draft when one of its cases is a draft", async () => {
+  const reviewed = `rule:outer a ans:CheckRule; vs:term_status "unstable"; ans:orderedCases ( rule:inner ).
+    rule:inner a ans:CheckRule; vs:term_status "unstable"; ans:orderedCases ( rule:free-text-asked ).`;
+  expect(await faults(`${reviewed} <urn:x:flow> ans:appliesRule rule:outer.`)).toEqual([
+    `urn:x:flow relies with ${ANS}appliesRule on ${NS}rule/outer, which is still a draft`,
+  ]);
+});
+
+it.each([
+  ["no status", ""],
+  ["two statuses", 'vs:term_status "testing", "unstable";'],
+  ["another status", 'vs:term_status "stable";'],
+])("refuses a rule with %s", async (_, status) => {
+  expect(await faults(`rule:new a ans:CheckRule; ${status} ans:atCheck check:terms.`)).toEqual([
+    expect.stringContaining(`${NS}rule/new does not say once`),
+  ]);
+});
