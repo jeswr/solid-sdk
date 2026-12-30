@@ -200,3 +200,12 @@ table:profiles-12 a ans:SpecTable; rdfs:label "Profiles of 12-identity";
         <https://answerableagents.org/ns/profile/identity/email-endpoint>
         <https://answerableagents.org/ns/profile/identity/anonymous>
     ).
+
+table:profiles-13 a ans:SpecTable; rdfs:label "Profiles of 13-shared-meaning";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/meaning/0.5>;
+    ans:rows (
+        <https://answerableagents.org/ns/profile/meaning/fixed-vocabulary>
+        <https://answerableagents.org/ns/profile/meaning/registry-lookup>
+        <https://answerableagents.org/ns/profile/meaning/negotiated>
+        <https://answerableagents.org/ns/profile/meaning/plain-language-upgrade>
+    ).
