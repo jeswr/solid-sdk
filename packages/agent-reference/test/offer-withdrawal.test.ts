@@ -7739,3 +7739,136 @@ it.each([
   f.a.close();
   f.b.close();
 });
+
+/** The next message is verified, but this agent has no adapter for its configuration. */
+const withoutAdapter = (a: AgentRuntime) => {
+  const inbound = a["inbound"];
+  const verify = inbound.verifyIntegrity.bind(inbound);
+  vi.spyOn(inbound, "verifyIntegrity").mockImplementationOnce(async (...args) => {
+    const checked = await verify(...args);
+    if (!checked.ok || !checked.signedBy) throw new Error("Expected a signed message");
+    return {
+      ok: false,
+      reason: "unsupported-configuration",
+      detail: "The selected identity or authority adapter is not installed.",
+      message: checked.message,
+      unsupportedSender: checked.signedBy,
+    };
+  });
+};
+
+it("keeps an offer for the acceptance that waits when another one has no adapter", async () => {
+  const f = await fixture(quote, undefined, false, true);
+  const accept = await f.approveAccept();
+  const undecided = vi.spyOn(f.a["inbound"], "checkRepresentation").mockResolvedValueOnce({
+    type: "representation-assessment",
+    evaluator: offeror.actor,
+    actor: offeree.actor,
+    party: offeree.party,
+    operation: operation.id,
+    at: f.now().toISOString(),
+    outcome: "unresolved",
+    reason: "lookup-failed",
+  });
+  expect((await f.a.receive(accept.wire)).outbound[0]?.kind).toBe("indeterminate");
+  undecided.mockRestore();
+  const other = (id: string) => craftSigned(f.cast.get(offeree.name), { ...accept.message, id });
+  withoutAdapter(f.a);
+  expect((await f.a.receive(await other("urn:test:second"))).outbound[0]?.message).toMatchObject({
+    kind: "indeterminate",
+    body: { reason: "missing-context", ref: "urn:test:second" },
+  });
+  expect((await f.a.receive(accept.wire)).outbound[0]?.kind).toBe("receipt");
+  withoutAdapter(f.a);
+  expect((await f.a.receive(await other("urn:test:third"))).outbound[0]?.message).toMatchObject({
+    kind: "refuse",
+    body: { reason: "protocol-violation", ref: "urn:test:third" },
+  });
+  f.a.close();
+  f.b.close();
+});
+
+it("settles nothing while there is no room for a question about the configuration", async () => {
+  const f = await fixture(quote, undefined, false, true, true, { configurationApproval: true });
+  const accept = await f.approveAccept();
+  weaker(f);
+  const limits = f.a["limits"];
+  Object.defineProperty(f.a, "limits", {
+    configurable: true,
+    value: { ...limits, maxOpenConversations: 0 },
+  });
+  const full = await f.a.receive(accept.wire);
+  expect(full).toMatchObject({ disposition: "pending-approval", outbound: [] });
+  expect(full.pendingApproval).toBeUndefined();
+  expect(f.a["state"].recordMessages[f.offer.id]?.settledAccept).toBeUndefined();
+  Object.defineProperty(f.a, "limits", { value: limits });
+  const { actionDigest } = required((await f.a.receive(accept.wire)).pendingApproval);
+  const approved = await f.a.submitApproval(
+    await f.cast.approval(offeror.name, actionDigest, f.conversation),
+  );
+  expect(approved.outbound[0]?.kind).toBe("receipt");
+  f.a.close();
+  f.b.close();
+});
+
+it.each([
+  ["withdrawn", "conversation-closed"],
+  ["expired", "expired"],
+])("gives the real reason for a late acceptance in a weaker configuration: %s", async (state, reason) => {
+  const f = await fixture(quote, undefined, false, true, true, { configurationApproval: true });
+  const accept = await f.approveAccept();
+  weaker(f);
+  if (state === "withdrawn") await f.a.withdrawOffer(f.conversation);
+  else f.advance(Date.parse(accept.message.expiresAt) - f.now().getTime());
+  expect((await f.a.receive(accept.wire)).outbound[0]?.message).toMatchObject({
+    kind: "refuse",
+    body: { reason, ref: accept.id },
+  });
+  f.a.close();
+  f.b.close();
+});
+
+it.each([
+  "another document",
+  "a record of another message",
+  "a waiting acceptance without a document digest",
+])("does not take the same content as one delivery: %s", async (state) => {
+  const f = await fixture(quote, undefined, false, true);
+  const accept = await f.approveAccept();
+  if (!("jsonld" in accept.wire)) throw new Error("Expected RDF");
+  const spaced = {
+    ...accept.wire,
+    jsonld: JSON.stringify(JSON.parse(accept.wire.jsonld), undefined, 2),
+  };
+  const documents = vi.spyOn(
+    f.a as never as { admittedDocumentDigest(): unknown },
+    "admittedDocumentDigest",
+  );
+  if (state.startsWith("a waiting")) {
+    documents.mockResolvedValue(undefined);
+    vi.spyOn(f.a["inbound"], "checkRepresentation").mockResolvedValue({
+      type: "representation-assessment",
+      evaluator: offeror.actor,
+      actor: offeree.actor,
+      party: offeree.party,
+      operation: operation.id,
+      at: f.now().toISOString(),
+      outcome: "unresolved",
+      reason: "approval-required",
+      deciderRole: "urn:test:role",
+    });
+    expect((await f.a.receive(accept.wire)).disposition).toBe("pending-approval");
+  } else {
+    const { wire } = required((await f.a.receive(accept.wire)).outbound[0]);
+    const { recordMessages } = f.a["state"];
+    if (state === "another document") documents.mockResolvedValueOnce("sha-256:another");
+    else {
+      delete recordMessages[f.offer.id]!.settledDocument;
+      expect((await f.a.receive(spaced)).outbound[0]?.wire).toEqual(wire);
+      recordMessages[accept.id] = { ...recordMessages[accept.id]!, digest: digestOf("another") };
+    }
+  }
+  expect(await f.a.receive(spaced)).toMatchObject({ reason: "replay-conflict", outbound: [] });
+  f.a.close();
+  f.b.close();
+});

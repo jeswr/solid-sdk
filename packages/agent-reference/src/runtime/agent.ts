@@ -3501,8 +3501,8 @@ export class AgentRuntime {
     accept: Message<"accept">,
   ) {
     if (offer.settledDocument) return offer.settledDocument;
-    const proof = this.state.recordMessages[accept.id]?.jws;
-    const packet = proof && recordedPacket(proof);
+    const { jws: proof, digest } = this.state.recordMessages[accept.id] ?? {};
+    const packet = proof && digest === offer.settledDigest ? recordedPacket(proof) : undefined;
     // Without either, only the same bytes are known to be the same delivery.
     return (packet && (await this.admittedDocumentDigest(accept, packet))) || null;
   }
@@ -10781,7 +10781,15 @@ export class AgentRuntime {
       admission.failIntegrity("replay-conflict", "message id still belongs to an admitted request");
       this.reject("replay-conflict", "message id still belongs to an admitted request");
     }
-    if (seen && !sameDelivery(seen, replayIdentity)) {
+    if (
+      seen &&
+      (!sameDelivery(seen, replayIdentity) ||
+        // Without a document digest, only the same bytes are known to be the same delivery.
+        (msg.kind === "accept" &&
+          this.commitments02(msg.conversation) &&
+          !seen.documentDigest &&
+          seen.wireDigest !== receivedWireDigest))
+    ) {
       admission.failIntegrity("replay-conflict", "message id reused with different content");
       this.reject("replay-conflict", "message id reused with different content");
     }
@@ -10971,6 +10979,8 @@ export class AgentRuntime {
     }
     if (!checked.ok) {
       admission.failIntegrity(checked.reason, checked.detail);
+      const other = await this.answerOtherAcceptance(msg, admission);
+      if (other) return other;
       const settled = await this.refuseAcceptanceConfiguration(msg, admission, replayIdentity);
       if (settled) return settled;
       return this.refuseConfiguration(
@@ -10981,33 +10991,8 @@ export class AgentRuntime {
         replayIdentity,
       );
     }
-    if (ownOffer && msg.kind === "accept") {
-      const offer = this.state.recordMessages[msg.body.proposal]!;
-      const reason = offer.settledAccept
-        ? offer.refusalReason
-          ? "conversation-closed"
-          : "protocol-violation"
-        : this.acceptanceWaiting(msg)
-          ? "missing-context"
-          : undefined;
-      if (reason) {
-        admission.passIntegrity(checked);
-        admission.refuse(reason, "The offer already has an acceptance.");
-        const temporary = !this.state.conversations[msg.conversation];
-        if (temporary) this.restoreClosedOffer(msg);
-        try {
-          const answer = await this.emit(
-            msg.conversation,
-            reason === "missing-context" ? "indeterminate" : "refuse",
-            { ref: msg.id, reason },
-            { inReplyTo: msg.id, force: true, provisional: true },
-          );
-          return this.result("accepted", { reason, outbound: [answer] });
-        } finally {
-          if (temporary) delete this.state.conversations[msg.conversation];
-        }
-      }
-    }
+    const other = await this.answerOtherAcceptance(msg, admission, checked);
+    if (other) return other;
     const earlierAcceptance = ownOffer && this.retainedMessageViews.get(msg.id);
     if (earlierAcceptance && digestOf(earlierAcceptance) !== msgDigest) {
       admission.failIntegrity("replay-conflict", "message id reused with different content");
@@ -12318,6 +12303,7 @@ export class AgentRuntime {
     const allowed =
       !this.stopped &&
       instantBefore(at, msg.expiresAt) &&
+      !(msg.kind === "accept" && this.ownOffer(msg) && this.lateAcceptance(msg)) &&
       this.mandateDecision(intent, at, new Map()).outcome === "approval-required";
     if (!allowed) return this.refuseConfigurationStepDown(msg, ingress, sender.party, previous);
     if (decision?.digest === digest && decision.approve) {
@@ -12332,8 +12318,12 @@ export class AgentRuntime {
       if (
         Object.keys(holds).length >= this.limits.maxOpenConversations ||
         Object.keys(holds).length + Object.keys(refusals).length >= this.limits.maxSeenMessages
-      )
+      ) {
+        // A final answer would settle the offer. The same acceptance can be asked about later.
+        if (!ingress.settlement && msg.kind === "accept" && this.ownOffer(msg))
+          return this.result("pending-approval", { reason: "missing-context", outbound: [] });
         return this.refuseConfigurationStepDown(msg, ingress, sender.party, previous);
+      }
       const hold: ConfigurationHold = {
         intent,
         messageId: msg.id,
@@ -12396,6 +12386,47 @@ export class AgentRuntime {
     return this.result("rejected", { reason, outbound: [] });
   }
 
+  /** An offer that is settled, or whose acceptance waits for a decision, takes no other one. */
+  private async answerOtherAcceptance(
+    msg: AnyMessage,
+    admission: Admission,
+    checked?: Extract<IntegrityResult, { ok: true }>,
+  ): Promise<StepResult | undefined> {
+    if (msg.kind !== "accept" || !this.ownOffer(msg)) return;
+    const offer = this.state.recordMessages[msg.body.proposal]!;
+    const reason = offer.settledAccept
+      ? offer.refusalReason
+        ? "conversation-closed"
+        : "protocol-violation"
+      : this.acceptanceWaiting(msg)
+        ? "missing-context"
+        : undefined;
+    if (!reason) return;
+    if (checked) admission.passIntegrity(checked);
+    admission.refuse(reason, "The offer already has an acceptance.");
+    const temporary = !this.state.conversations[msg.conversation];
+    if (temporary) this.restoreClosedOffer(msg);
+    try {
+      const answer = await this.emit(
+        msg.conversation,
+        reason === "missing-context" ? "indeterminate" : "refuse",
+        { ref: msg.id, reason },
+        { inReplyTo: msg.id, force: true, provisional: true },
+      );
+      return this.result("accepted", { reason, outbound: [answer] });
+    } finally {
+      if (temporary) delete this.state.conversations[msg.conversation];
+    }
+  }
+
+  /** Why an acceptance of an own offer comes too late, whatever its configuration. */
+  private lateAcceptance(msg: Message<"accept">): ReasonCode | undefined {
+    if (!instantBefore(this.now(), msg.expiresAt) || this.offerLapsed(msg.body.proposal))
+      return "expired";
+    const conv = this.state.conversations[msg.conversation];
+    if (!conv || isTerminal(conv.phase)) return "conversation-closed";
+  }
+
   /** A verified acceptance of an own offer gets its one final answer, also for this reason. */
   private async refuseAcceptanceConfiguration(
     msg: AnyMessage,
@@ -12411,10 +12442,13 @@ export class AgentRuntime {
     // A stop decides nothing. The acceptor sends its message again until it has the answer.
     if (this.stopped && !this.state.configurationRefusals?.[digestOf(msg)])
       return this.result("pending-approval", { reason: "missing-context", outbound: [] });
-    const reason = "unsupported-configuration";
+    const late = this.lateAcceptance(msg);
+    const reason = late ?? "unsupported-configuration";
     admission.refuse(
       reason,
-      "The offered configuration is outside the receiver’s acceptance policy.",
+      late
+        ? "The acceptance came too late."
+        : "The offered configuration is outside the receiver’s acceptance policy.",
     );
     if (!this.state.conversations[msg.conversation]) this.restoreClosedOffer(msg);
     const { outbound } = await this.releaseAnswer(this.decideOffer(msg, reason, undefined, replay));
@@ -26370,9 +26404,7 @@ export class AgentRuntime {
   /** Why a release that failed ends. A row that cannot be written is no verdict (CORE-OUT-9a). */
   private failureReason(cause: unknown): string {
     if (cause instanceof MessageReleaseError && cause.result.reason) return cause.result.reason;
-    return this.isLostWrite(cause)
-      ? "record-unavailable"
-      : "execution-failed";
+    return this.isLostWrite(cause) ? "record-unavailable" : "execution-failed";
   }
 
   /**
