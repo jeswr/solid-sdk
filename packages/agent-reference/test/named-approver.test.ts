@@ -52,7 +52,11 @@ import { TrustStore } from "../src/mechanisms/trust.js";
 import { ActionIntentNode, MessageNode } from "../src/model/message-nodes.js";
 import { policyDataset, policyFromStore } from "../src/model/store/policy.js";
 import { recordEntryDataset } from "../src/model/store/record.js";
-import { CONFIG_ED25519, CONFIG_WEBID } from "../src/profile/configurations.js";
+import {
+  CONFIG_AUTHENTICITY_DI,
+  CONFIG_ED25519,
+  CONFIG_WEBID,
+} from "../src/profile/configurations.js";
 import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
 import { testKey } from "../src/reference/keys.js";
 import {
@@ -65,7 +69,7 @@ import { wireDigest } from "../src/runtime/transmission.js";
 import { Cast, craftSigned, mandateOf, signClaim } from "../src/scenarios/common.js";
 import { FictionalWebIdDirectory } from "../src/standins/webid.js";
 import { MemoryLedger } from "../src/store/ledger.js";
-import { MemoryStateStore } from "../src/store/state.js";
+import { MemoryStateStore, type WireMessage } from "../src/store/state.js";
 import { BASELINE } from "../src/suites/baseline.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
 import { recordWait, type TraceEvent } from "../src/trace/types.js";
@@ -73,6 +77,7 @@ import { TrustResolver } from "../src/trust/resolver.js";
 import { carriageBytes } from "../src/wire/carriage.js";
 import { readDocument, writeDocument } from "../src/wire/document.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
+import { isMessagePacket } from "../src/wire/message-packet.js";
 import { readNQuads, writeNQuads } from "../src/wire/store-quads.js";
 import { meetingQuestion } from "./helpers/meeting.js";
 import { required } from "./helpers/runtime-controls.js";
@@ -125,6 +130,7 @@ async function fixture({
   organization = false,
   task = conversation,
   segmentMaxEntries,
+  configuration = webId ? CONFIG_WEBID : CONFIG_ED25519,
 }: {
   peopleRule?: MandateRule["approvals"];
   actorOnly?: boolean;
@@ -155,6 +161,7 @@ async function fixture({
   organization?: boolean;
   task?: string;
   segmentMaxEntries?: number;
+  configuration?: string;
 } = {}) {
   const selected = {
     ...BASELINE,
@@ -372,7 +379,7 @@ async function fixture({
       trust: await TrustStore.load(cast.trust.get("publisher")),
       mandateJws: publisher.mandateJws,
       representationJws: publisher.representationJws,
-      accepted: [webId ? CONFIG_WEBID : CONFIG_ED25519],
+      accepted: [configuration],
       handlers,
       effects,
       ledger,
@@ -515,7 +522,7 @@ async function fixture({
         id: "urn:msg:note-request",
         conversation,
         profile: PILOT_PROFILE,
-        configuration: webId ? CONFIG_WEBID : CONFIG_ED25519,
+        configuration,
         kind: "invoke",
         from: { actor: other.identity.actor, onBehalfOf: other.identity.party },
         to: { actor: publisher.identity.actor, party: publisher.identity.party },
@@ -533,7 +540,7 @@ async function fixture({
       peer: other.identity,
       operation: { id: operation, version: "0.1" },
       conversation,
-      configuration: webId ? CONFIG_WEBID : CONFIG_ED25519,
+      configuration,
       ...(usage && {
         purpose,
         evidence: [
@@ -595,7 +602,7 @@ async function fixture({
     ledger,
     pending,
     reviewer,
-    openReviewer: async () => (await cast.runtime("reviewer", [])).runtime,
+    openReviewer: async () => (await cast.runtime("reviewer", [], [], [configuration])).runtime,
     other,
     roleKey,
     profiles,
@@ -823,6 +830,24 @@ async function sendRequest(runtime: AgentRuntime, request: NamedApprovalRequest)
   const result = await runtime.transmit(request, { send });
   return { result, send };
 }
+
+it("signs an approval request with the proof form of its configuration", async () => {
+  const f = await fixture({ configuration: CONFIG_AUTHENTICITY_DI });
+  const reviewer = await f.openReviewer();
+  const [request] = await f.runtime.pendingNamedApprovalRequests();
+  const { wire } = required(f.store.load().outbox[required(request).messageId]);
+  if (!isMessagePacket(wire)) throw new Error("the request is no signed document");
+  expect(JSON.parse(wire.jsonld).proof).toMatchObject({ cryptosuite: "eddsa-rdfc-2022" });
+  const send = async (sent: { wire: WireMessage }) => {
+    expect(await reviewer.receive(sent.wire)).toMatchObject({
+      disposition: "accepted",
+      admitted: true,
+    });
+    return { outcome: "accepted" as const, providerRef: "named-approval-test" };
+  };
+  expect((await f.runtime.transmit(required(request), { send })).status).toBe("sent");
+  expect(reviewer.pendingIncomingNamedApprovals()).toHaveLength(1);
+});
 
 it("delivers a typed approval request to the named person's runtime and releases once", async () => {
   const f = await fixture();
