@@ -15,7 +15,8 @@
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
 
 under:commitments a ans:Applicability; rdfs:label "Payments under an agreement";
-    rdfs:comment "A configuration whose commitments profile is described by the current text. A configuration that selects an earlier version keeps the text that the registry entry of that version pins (CORE-L-15). A receipt in two parts exists only under a settlement profile whose text defines it.".
+    ans:coversVersion <https://answerableagents.org/ns/profile/commitments/signed-offer-acceptance/0.1>;
+    rdfs:comment "Every configuration whose agents pay under an agreement. The pinned text of version 0.1 of signed-offer-acceptance has CM-10 to CM-13 in the same words, and CM-15 without the receipt in two parts. A receipt in two parts exists only under a settlement profile whose text defines it.".
 
 rule:payment-agreement a ans:CheckRule; ans:appliesUnder under:commitments; ans:givesVerdict v:fail;
     ans:checkVerdict [ ans:givesVerdict v:fail; ans:verdictReason r:no-agreement; rdfs:comment "The order names no agreement that the agent holds with both proofs verified and in effect." ],

@@ -15,6 +15,7 @@
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
 
 under:mandate-status a ans:Applicability; rdfs:label "Fresh status of a mandate";
+    ans:excludesVersion <https://answerableagents.org/ns/profile/authority/mandate-signed/0.1>, <https://answerableagents.org/ns/profile/authority/mandate-credential/0.1>;
     rdfs:comment "Version 0.2 of the mandate-signed profile and of the mandate-credential profile, unless a profile states a stricter rule. Version 0.1 of each keeps its pinned text, and baseline/0.1 selects version 0.1 of mandate-signed.".
 
 rule:mandate-status a ans:CheckRule; ans:appliesUnder under:mandate-status; ans:atCheck check:authority, check:mandate;
