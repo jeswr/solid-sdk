@@ -3667,6 +3667,11 @@ it.each([
       pendingApproval: { actionDigest: digest, intent: plan.intent },
       outbound: [],
     });
+    const ledger = required(f.stores.get(offeree.name)).ledger;
+    expect(records(ledger, "approval-requested").at(-1)?.record).toMatchObject({
+      actionDigest: digest,
+      issuer: offeree.party,
+    });
     const released = await f.b.submitApproval(await f.approval());
     expect(released).toMatchObject({
       disposition: "accepted",

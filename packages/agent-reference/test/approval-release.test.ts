@@ -27,6 +27,7 @@ import { TraceRecorder } from "../src/trace/recorder.js";
 import { identifiedAction, snapshotApprovalRelease } from "../src/wire/approval-release.js";
 import * as authenticity from "../src/wire/authenticity.js";
 import { type MessagePacket, packetDocumentDigest } from "../src/wire/message-packet.js";
+import { required } from "./helpers/runtime-controls.js";
 
 const at = "2026-11-13T09:00:00.000Z";
 const op = { id: "urn:test:approved-send", version: "0.1" };
@@ -569,6 +570,57 @@ it.each([
 });
 
 it.each([
+  ["without supplementary evidence", false],
+  ["with supplementary evidence", true],
+] as const)("finds the saved answer for an unchanged retry after restart %s", async (_, supplementary) => {
+  const store = new MemoryStateStore();
+  const f = await approvedDeliveryFixture(store, supplementary);
+  let runtime = f.runtime;
+  try {
+    const request = required(f.started.outbound[0]);
+    expect(await runtime.receive(request.wire)).toMatchObject({ disposition: "pending-approval" });
+    const pending = required(runtime.pendingApprovals()[0]);
+    const toNode = MessageNode.toNode;
+    {
+      using _prepared = vi
+        .spyOn(MessageNode, "toNode")
+        .mockImplementation((message, ...args) =>
+          toNode(message.kind === "deliver" ? { ...message, evidence: [] } : message, ...args),
+        );
+      expect(
+        await runtime.submitApproval(
+          await f.cast.approval(f.sender.name, pending.actionDigest, pending.conversation),
+        ),
+      ).toMatchObject({ reason: "approval-mismatch", outbound: [] });
+    }
+    expect(store.load().approvals[pending.actionDigest]?.decision).toBe("approve");
+    runtime.close();
+    runtime = await AgentRuntime.create({ ...runtime["options"], store });
+
+    expect(
+      await runtime.sendMessage(pending.conversation, {
+        kind: "deliver",
+        body: {
+          ref: request.id,
+          basis: { kind: "invocation", invocation: request.id },
+          operation: op,
+          output: { amount: 450 },
+        },
+        intent: pending.intent,
+        evidence: [f.credential, f.supporting],
+      }),
+    ).toMatchObject({ outbound: [{ kind: "deliver" }] });
+    expect(runtime.pendingApprovals()).toEqual([]);
+    expect(
+      f.ledger.entries().filter(({ record }) => record.type === "approval-requested"),
+    ).toHaveLength(1);
+  } finally {
+    runtime.close();
+    f.client.close();
+  }
+});
+
+it.each([
   ["only gate evidence is renewed", false],
   ["handler evidence also changes", true],
 ] as const)("resumes a delivery after restart when %s", async (_, changeSupplied) => {
@@ -600,8 +652,8 @@ it.each([
     );
     if (changeSupplied) {
       expect(result).toMatchObject({
-        disposition: "rejected",
-        reason: "approval-mismatch",
+        disposition: "pending-approval",
+        pendingApproval: { actionDigest: pending.actionDigest },
         outbound: [],
       });
       expect(f.ledger.entries().some(({ record }) => record.type === "message-out")).toBe(false);
@@ -631,6 +683,7 @@ it.each([
     } else {
       expect(result).toMatchObject({ disposition: "accepted", outbound: [{ kind: "deliver" }] });
       expect(result.outbound[0]?.message.evidence).toEqual([f.credential, f.supporting, renewed]);
+      expect(runtime.pendingApprovals()).toEqual([]);
     }
   } finally {
     runtime.close();

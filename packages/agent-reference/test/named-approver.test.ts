@@ -1780,9 +1780,13 @@ it("binds, spends and audits only the approvals that a message rests on", async 
   restored.close();
 });
 
-function sendNote(f: Awaited<ReturnType<typeof fixture>>, evidence: EvidenceItem[]) {
+function sendNote(
+  f: Awaited<ReturnType<typeof fixture>>,
+  evidence: EvidenceItem[],
+  runtime = f.runtime,
+) {
   const ref = "urn:msg:note-request";
-  return f.runtime.sendMessage(conversation, {
+  return runtime.sendMessage(conversation, {
     kind: "deliver",
     body: {
       ref,
@@ -1805,47 +1809,57 @@ function sendNote(f: Awaited<ReturnType<typeof fixture>>, evidence: EvidenceItem
 it.each([
   "expired",
   "current",
+  "current after restart",
 ])("checks message evidence when an earlier answer is %s", async (status) => {
+  const other = "urn:other";
   const f = await fixture({
     reply: true,
-    peopleRule: { ...namedRule, count: 2, people: [person, "urn:other"] },
+    manualReply: true,
+    peopleRule: { ...namedRule, count: 2, people: [person, other] },
   });
-  const expiresAt = "2026-11-13T09:01:00.000Z";
-  expect((await f.submit({ validUntil: expiresAt })).disposition).toBe("pending-approval");
-  if (status === "expired") f.advance(expiresAt);
-  const evidence: EvidenceItem[] = [
-    { role: "representation", format: "jws-compact", value: f.publisher.representationJws },
-  ];
-  const held = await sendNote(f, evidence);
-  expect(held.pendingApproval?.actionDigest).toBe(f.pending.actionDigest);
-  const other = "urn:approval:other";
-  const second = await f.submit({ id: other, signer: "urn:other" }, f.other.actorKey);
-  if (status === "current") {
-    expect(second).toMatchObject({
-      disposition: "rejected",
-      reason: "approval-mismatch",
-      outbound: [],
-    });
-    const retried = await sendNote(f, evidence);
-    expect(retried).toMatchObject({
-      disposition: "pending-approval",
-      pendingApproval: { actionDigest: f.pending.actionDigest },
-      outbound: [],
-    });
-    expect(f.store.load().usedApprovals).toEqual({});
-    expect(Object.keys(f.store.load().refusedApprovals ?? {})).toEqual(["urn:approval:note"]);
-  } else {
+  let runtime = f.runtime;
+  try {
+    const first = await sendNote(f, [
+      { role: "representation", format: "jws-compact", value: f.publisher.representationJws },
+    ]);
+    const { actionDigest } = required(first.pendingApproval);
+    const expiresAt = "2026-11-13T09:01:00.000Z";
+    expect((await f.submit({ actionDigest, validUntil: expiresAt })).disposition).toBe(
+      "pending-approval",
+    );
+    if (status === "expired") f.advance(expiresAt);
+    const evidence: EvidenceItem[] = [
+      { role: "authorisation", format: "jws-compact", value: required(f.publisher.mandateJws) },
+    ];
+    const held = await sendNote(f, evidence);
+    expect(held.pendingApproval?.actionDigest).toBe(actionDigest);
+    if (status === "current after restart") {
+      runtime.close();
+      runtime = await f.open(MemoryStateStore.from(f.store.snapshot()));
+    }
+    const otherId = "urn:approval:other";
+    const second = await runtime.submitOrganisationApproval(
+      await f.sign({ actionDigest, id: otherId, signer: other }, f.other.actorKey),
+    );
     expect(second.disposition).toBe("pending-approval");
+    expect(second.outbound).toHaveLength(0);
+    expect(runtime.pendingApprovals()).toMatchObject([{ actionDigest }]);
+    const questions = await runtime.pendingNamedApprovalRequests();
+    expect(questions.map(({ party }) => party)).toEqual([person]);
+    const { result: askedAgain } = await sendRequest(runtime, required(questions[0]));
+    expect(askedAgain.status).toBe("sent");
+
+    const fresh = "urn:approval:fresh";
+    const result = await runtime.submitOrganisationApproval(
+      await f.sign({ actionDigest, id: fresh }),
+    );
+    expect(result).toMatchObject({ disposition: "accepted", outbound: [{ kind: "deliver" }] });
+    expect(result.outbound[0]?.message.evidence).toContainEqual(evidence[0]);
+    expect(runtime["state"].usedApprovals).toEqual({ [otherId]: true, [fresh]: true });
+    expect(runtime["state"].refusedApprovals ?? {}).toEqual({});
+  } finally {
+    runtime.close();
   }
-  const fresh = "urn:approval:fresh";
-  const result = await f.submit({ id: fresh });
-  expect(result).toMatchObject({ disposition: "accepted", outbound: [{ kind: "deliver" }] });
-  expect(result.outbound[0]?.message.evidence).toContainEqual(evidence[0]);
-  expect(f.store.load().usedApprovals).toEqual({
-    [other]: true,
-    [fresh]: true,
-  });
-  f.runtime.close();
 });
 
 it("asks a fresh quorum after the prepared delivery differs from all saved answers", async () => {
@@ -1895,6 +1909,73 @@ it("asks a fresh quorum after the prepared delivery differs from all saved answe
       "urn:approval:fresh": true,
       "urn:approval:fresh-other": true,
     });
+  } finally {
+    f.runtime.close();
+  }
+});
+
+it("keeps a released delivery sendable after a same-action delivery fails its evidence check", async () => {
+  const other = "urn:other";
+  const quorum = { ...permission, approvals: { ...namedRule, count: 2, people: [person, other] } };
+  const f = await fixture({ reply: true, rules: [quorum], trackHandOff: true });
+  try {
+    expect((await f.submit()).disposition).toBe("pending-approval");
+    expect((await f.submit({ id: "urn:approval:spare" })).disposition).toBe("pending-approval");
+    const released = await f.submit({ id: "urn:approval:other", signer: other }, f.other.actorKey);
+    const original = required(released.outbound[0]);
+    expect(original.kind).toBe("deliver");
+    expect(f.store.load().usedApprovals).toEqual({
+      "urn:approval:note": true,
+      "urn:approval:other": true,
+    });
+
+    // The spare answer lets a second document reach the evidence comparison.
+    await f.reload(2, [{ ...permission, approvals: namedRule }]);
+    const toNode = MessageNode.toNode;
+    {
+      using _prepared = vi.spyOn(MessageNode, "toNode").mockImplementation((message, ...args) =>
+        toNode(
+          message.kind === "deliver"
+            ? {
+                ...message,
+                evidence: [
+                  ...(message.evidence ?? []),
+                  {
+                    role: "representation",
+                    format: "jws-compact",
+                    value: f.publisher.representationJws,
+                  },
+                ],
+              }
+            : message,
+          ...args,
+        ),
+      );
+      expect(await sendNote(f, [])).toMatchObject({
+        disposition: "rejected",
+        reason: "approval-mismatch",
+        outbound: [],
+      });
+    }
+    await f.reload(3, [quorum]);
+    const provider = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "original" }));
+    const result = await f.runtime.transmit(
+      {
+        messageId: original.id,
+        binding: "test",
+        externalId: original.id,
+        wireDigest: wireDigest(original.wire),
+      },
+      {
+        send: async (_, lastCheck) => {
+          lastCheck();
+          return provider();
+        },
+      },
+    );
+    expect(result).toMatchObject({ status: "sent" });
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect(f.store.load().refusedApprovals ?? {}).toEqual({});
   } finally {
     f.runtime.close();
   }
@@ -2008,7 +2089,7 @@ it.each([
         outbound: [],
       });
       expect(f.store.load().usedApprovals).toEqual({});
-      expect(Object.keys(f.store.load().refusedApprovals ?? {})).toEqual(["urn:approval:note"]);
+      expect(f.store.load().refusedApprovals ?? {}).toEqual({});
     }
   } finally {
     f.runtime.close();

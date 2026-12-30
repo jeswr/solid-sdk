@@ -33,7 +33,7 @@ export interface ReleaseEvidence {
   readonly assembled: ApprovalEvidence;
 }
 
-function evidenceMatches(saved: unknown, actual: ApprovalEvidence): boolean {
+export function evidenceMatches(saved: unknown, actual: ApprovalEvidence): boolean {
   const parsed = approvalEvidenceSchema.safeParse(saved);
   return (
     parsed.success &&

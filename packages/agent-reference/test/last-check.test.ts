@@ -1,8 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1 Sol
 import { expect, it, vi } from "vitest";
+import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { TransmissionLastCheckError, wireDigest } from "../src/runtime/transmission.js";
 import type { RuntimeState } from "../src/store/state.js";
-import { controlsFixture, required } from "./helpers/runtime-controls.js";
+import { controlsFixture, operation, required, sender } from "./helpers/runtime-controls.js";
 
 it.each([
   "throw",
@@ -38,6 +39,63 @@ it.each([
     expect(f.ledger.entries().some(({ record }) => record.type === "transmission-refused")).toBe(
       true,
     );
+  } finally {
+    rt.close();
+  }
+});
+
+it("keeps refusing an unsent attempt after its disclosure condition recovers", async () => {
+  const f = await controlsFixture();
+  let holds = true;
+  const rt = await f.make({
+    disclosureChecks: {
+      available: () => (holds ? { ok: true } : { ok: false, reason: "unavailable" }),
+    },
+  });
+  try {
+    const out = required(
+      (
+        await rt.startInvocation({
+          peer: sender,
+          operation,
+          input: {},
+          basis: { kind: "public" },
+          models: [],
+          configuration: CONFIG_ED25519,
+          discover: false,
+          conditions: [{ kind: "available", ref: {} }],
+        })
+      ).outbound[0],
+    );
+    const provider = vi.fn(() => ({ outcome: "accepted" as const, providerRef: "test" }));
+    const refusals: unknown[] = [];
+    const result = await rt.transmit(
+      { messageId: out.id, binding: "test", externalId: "test", wireDigest: wireDigest(out.wire) },
+      {
+        send: async (_, lastCheck) => {
+          holds = false;
+          try {
+            lastCheck();
+          } catch (error) {
+            refusals.push(error);
+          }
+          holds = true;
+          try {
+            lastCheck();
+          } catch (error) {
+            refusals.push(error);
+            throw error;
+          }
+          return provider();
+        },
+      },
+    );
+    expect(refusals).toHaveLength(2);
+    expect(refusals[0]).toBeInstanceOf(TransmissionLastCheckError);
+    expect(refusals[1]).toBe(refusals[0]);
+    expect(provider).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ status: "refused", reason: "condition-failed" });
+    expect(rt.transmissions()).toMatchObject([{ status: "not-sent", unsent: 1, unsentAttempt: 1 }]);
   } finally {
     rt.close();
   }
