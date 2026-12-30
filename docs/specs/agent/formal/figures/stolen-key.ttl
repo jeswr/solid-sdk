@@ -1,5 +1,5 @@
 # AUTHORED-BY Claude Opus 5.6
-# Cases of ../key-change/cases.ttl, under the published and the proposed rule.
+# Cases of ../key-change/cases.ttl, under version 0.1 and version 0.2 of the rule.
 @prefix ans: <https://answerableagents.org/ns#> .
 @prefix c: <https://answerableagents.org/ns/clause/> .
 @prefix k: <https://answerableagents.org/ns/key-change/> .
@@ -7,6 +7,6 @@
 
 <https://answerableagents.org/ns/figure/stolen-key> a ans:Figure ;
     rdfs:label "When somebody else has a key" ;
-    ans:caption "A key gets into the wrong hands, and the principal withdraws the mandate. Under the published rule a new mandate names the new key, so the thief cannot use it. Under the proposed rule a new mandate for the old identifier lets the thief in again, at a receiver that may still use an older answer about the keys. So the new mandate names a new identifier for the agent. The last case shows another cost of the proposed rule: whoever can change what the receiver is told about the keys of the agent can use its mandate." ;
+    ans:caption "A key gets into the wrong hands, and the principal withdraws the mandate. Under version 0.1 a new mandate names the new key, so the thief cannot use it. Under version 0.2 a new mandate for the old identifier lets the thief in again, at a receiver that may still use an older answer about the keys. So the new mandate names a new identifier for the agent. The last case shows another cost of version 0.2: whoever can change what the receiver is told about the keys of the agent can use its mandate." ;
     ans:drawsCases ( k:case-11 k:case-12 k:case-16 k:case-17 k:case-18 k:case-9 ) ;
     ans:demonstrates c:AU-3, c:ID-2, c:ID-4, c:ID-5 .

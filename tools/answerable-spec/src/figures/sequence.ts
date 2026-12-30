@@ -64,7 +64,7 @@ export function layoutSequence(
         .map(({ target }) => flow.steps.findIndex((one) => one.id === target) + 1)
         .filter((at) => at > 0)
         .sort((a, b) => a - b)
-        .join(" and ");
+        .join(", ");
       return [
         {
           signer: look.get(document.issuer ?? "")?.label ?? "nobody",
