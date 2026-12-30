@@ -38,4 +38,4 @@ profile that accepts the method. The registry has version 0.1.
 ## Which rules are ready to use
 
 A rule in `formal/rules/` with `vs:term_status "testing"` is a draft that an independent review hasn't
-found right yet. Don't use it in a flow, a figure or a proof as if it were the specification.
+found right yet. The part `drafts` of the tool refuses a flow, a guarantee, a threat or a figure in RDF that
