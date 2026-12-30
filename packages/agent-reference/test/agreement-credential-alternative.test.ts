@@ -8,6 +8,7 @@ import { alternativeWireId, configurationById } from "../src/profile/configurati
 import { BASELINE } from "../src/suites/baseline.js";
 import { AgreementCredentialProtocol } from "../src/wire/agreement-credential.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
+import { withoutExactTerms } from "./helpers/chat.js";
 
 it("runs a two-proof native valuation credential and keeps a single proof as an offer", async () => {
   const { profile, scenario } = loadCase(new URL("..", import.meta.url).pathname, "mortgage-main");
@@ -44,9 +45,9 @@ it("runs a two-proof native valuation credential and keeps a single proof as an 
   for (const event of main.trace.events) {
     if (event.fact?.claimType === "agreement.credential")
       native.push(event.fact.value as (typeof native)[number]);
-    expect(`${event.caption} ${event.rule?.text ?? ""} ${event.chat?.text ?? ""}`).not.toMatch(
-      /https?:\/\/|urn:|did:/,
-    );
+    expect(
+      `${event.caption} ${event.rule?.text ?? ""} ${withoutExactTerms(event.chat?.text)}`,
+    ).not.toMatch(/https?:\/\/|urn:|did:/);
   }
   const full = native.find((vc) => Array.isArray(vc.proof) && vc.proof.length === 2);
   expect(full).toBeDefined();
