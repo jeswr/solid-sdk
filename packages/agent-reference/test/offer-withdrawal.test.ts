@@ -32,7 +32,7 @@ import { verifyCoreRecord } from "../src/engine/core-record.js";
 import type { GateContext } from "../src/gates/common.js";
 import { agreementState } from "../src/mechanisms/agreement-state.js";
 import { generateSigningKey } from "../src/mechanisms/jws.js";
-import { actionDigest } from "../src/mechanisms/mandate.js";
+import { actionDigest, signMandate } from "../src/mechanisms/mandate.js";
 import { buildRecordPolicy, recordPeriods } from "../src/mechanisms/record-policy.js";
 import { signPrincipalInstruction } from "../src/mechanisms/statements.js";
 import { type PinnedKey, TrustStore } from "../src/mechanisms/trust.js";
@@ -7843,6 +7843,42 @@ it("answers an acceptance in a refused configuration with one signed refusal", a
   expect((await a.receive(accept.wire)).outbound.map((o) => o.wire)).toEqual([refusal.wire]);
   expect((await f.b.receive(refusal.wire)).disposition).toBe("accepted");
   expect(f.b.agreementsHoldingRecord()).toEqual([]);
+  a.close();
+  f.b.close();
+});
+
+it.each([
+  "at once",
+  "after a restart",
+])("refuses a configuration by reference where the mandate forbids free text, %s", async (when) => {
+  const f = await fixture(quote, undefined, false, true);
+  const accept = await f.approveAccept();
+  const agent = f.cast.get(offeror.name);
+  const mandate = required(f.a["mandate"]).mandate;
+  const prohibitions = [
+    { type: "prohibition" as const, action: "use" as const, target: operation.id },
+  ];
+  const mandateJws = await signMandate(agent.ownerKey, {
+    ...mandate,
+    version: mandate.version + 1,
+    autonomous: { ...mandate.autonomous, prohibitions },
+  });
+  f.cast.agents.set(offeror.name, { ...agent, mandateJws });
+  expect(await f.a.reloadMandate(mandateJws)).toMatchObject({ ok: true });
+  weaker(f);
+  let a = f.a;
+  if (when === "after a restart") {
+    a["releaseAnswer"] = async () => {
+      throw new Error("disk full");
+    };
+    await expect(a.receive(accept.wire)).rejects.toThrow("disk full");
+    a.close();
+    a = await f.open(offeror);
+  }
+  const { outbound } = await a.receive(accept.wire);
+  expect(outbound.map(({ message }) => message)).toMatchObject([
+    { kind: "refuse", body: { ref: accept.id, reason: "unsupported-configuration" } },
+  ]);
   a.close();
   f.b.close();
 });

@@ -12502,6 +12502,8 @@ export class AgentRuntime {
         : "The offered configuration is outside the receiver’s acceptance policy.",
     );
     if (!this.state.conversations[msg.conversation]) this.restoreClosedOffer(msg);
+    // The answer names the acceptance, and the gate has not seen its identifier yet.
+    this.gateMemory.rememberIdentifiers(msg.conversation, [msg.id]);
     const { outbound } = await this.releaseAnswer(this.decideOffer(msg, reason, undefined, replay));
     this.persist();
     return this.result("rejected", { reason, outbound });
