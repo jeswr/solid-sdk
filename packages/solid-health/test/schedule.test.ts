@@ -115,3 +115,46 @@ it("allows an archived as-needed period without any clock time or repeat", () =>
   expect(parseSchedules(buildSchedule(id, pause))).toEqual([{ id, ...pause }]);
   expect(() => buildSchedule(id, { ...pause, time: "12:00" })).toThrow();
 });
+
+// Concord 1.4.0 admits both timestamp datatypes. Simulate another writer
+// through the same generated wrapper with a different literal factory.
+function withStamp(lexical: string, datatype = "dateTimeStamp") {
+  const store = buildSchedule(id, { ...data, firstDay: new Date("2026-11-01") });
+  const factory: typeof DataFactory = {
+    ...DataFactory,
+    literal: () =>
+      DataFactory.literal(
+        lexical,
+        DataFactory.namedNode(`http://www.w3.org/2001/XMLSchema#${datatype}`),
+      ),
+  };
+  const schedule = new HealthSchedule(id, store, factory);
+  schedule.supersededAt = new Date(changed);
+  return store;
+}
+it("reads a Concord timestamp cutoff with its explicit offset and leaves the graph unchanged", () => {
+  const store = withStamp("2026-11-10T09:05:00+01:00");
+  const before = triples(store);
+  expect(before.join(" ")).toContain("dateTimeStamp");
+  expect(parseSchedules(store)).toMatchObject([{ supersededAt: new Date(changed) }]);
+  expect(triples(store)).toEqual(before);
+});
+it.each([
+  ["2026-11-10T08:05:00", "dateTime"],
+  ["2026-11-10T08:05:00", "dateTimeStamp"],
+  ["2026-02-30T08:05:00Z", "dateTimeStamp"],
+  ["2026-02-30T08:05:00Z", "dateTime"],
+  ["2026-11-10T08:05:00Z", "string"],
+])("does not interpret an unreadable cutoff as an open schedule (%s %s)", (value, datatype) => {
+  expect(parseSchedules(withStamp(value, datatype))).toEqual([]);
+});
+it("rejects multiple cutoff values instead of losing the boundary", () => {
+  const store = withStamp(changed);
+  const second = buildSchedule(id, {
+    ...data,
+    firstDay: new Date("2026-11-01"),
+    supersededAt: new Date("2026-11-12"),
+  });
+  for (const quad of second) store.add(quad);
+  expect(parseSchedules(store)).toEqual([]);
+});

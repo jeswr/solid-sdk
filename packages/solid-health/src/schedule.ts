@@ -4,7 +4,7 @@ import { isSafeAbsoluteIri, subjectIri } from "@jeswr/model-runtime";
 import { NS } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
-import { entities, type ScheduleData as GeneratedData } from "./generated/model.js";
+import model, { entities, type ScheduleData as GeneratedData } from "./generated/model.js";
 import { MAX_RECORDS, moment, parseRecords, timesHaveZone } from "./records.js";
 import { HEALTH } from "./vocab.js";
 
@@ -20,7 +20,13 @@ export interface ParsedSchedule extends GeneratedData {
   id: string;
 }
 
-const TIME_FIELDS = ["startTime", "repeatFrequency", "scheduleTimezone"];
+// Keep the field and predicate list tied to the generated profile.
+const fields = model.manifest.entities.flatMap((entity) =>
+  entity.name === entities.Schedule.name && entity.kind !== "composite" ? entity.fields : [],
+);
+const instants = fields
+  .filter(({ name }) => name === "modified" || name === "supersededAt")
+  .map(({ predicate }) => predicate);
 
 /** The profile leaves each value optional. A time says nothing without its repeat and time zone. */
 const isWhole = ({
@@ -46,20 +52,32 @@ const isWhole = ({
       (!lastDay || (!!firstDay && lastDay >= firstDay));
 
 function parseAt(id: string, dataset: DatasetCore): GeneratedData | undefined {
-  if (!isSafeAbsoluteIri(id) || !timesHaveZone(dataset, id, [`${NS.DCT}modified`]))
-    return undefined;
-  const data = entities.Schedule.parse(id, dataset);
-  if (!data || !isWhole(data)) return undefined;
-  // The model reads a value it can't take as missing, which must not pass for "only modified".
+  if (!isSafeAbsoluteIri(id) || !timesHaveZone(dataset, id, instants)) return undefined;
+  const parsed = entities.Schedule.parse(id, dataset);
+  if (!parsed) return undefined;
+  const data = { ...parsed };
   const subject = DataFactory.namedNode(id);
-  const holds = (name: string) =>
-    dataset.match(subject, DataFactory.namedNode(`${NS.SCHEMA}${name}`)).size > 0;
-  if (
-    data.time === undefined &&
-    TIME_FIELDS.some((key) => !(key === "scheduleTimezone" && data.supersededAt) && holds(key))
-  )
-    return undefined;
-  return data;
+  // Generated optional fields can disappear on a bad value or failed
+  // cardinality. A lost cutoff would make an archive look current.
+  for (const { name, predicate } of fields) {
+    const values = dataset.match(subject, DataFactory.namedNode(predicate));
+    if (values.size > 1) return undefined;
+    if (values.size === 0 || data[name as keyof GeneratedData] !== undefined) continue;
+    // Concord accepts both xsd:dateTime and its timezone-required subtype.
+    // Only the former is in the generated model. Validate the lexical form
+    // through the same runtime before interpreting the latter as an instant.
+    if (name !== "modified" && name !== "supersededAt") return undefined;
+    for (const { object } of values) {
+      if (object.termType !== "Literal" || object.datatype.value !== `${NS.XSD}dateTimeStamp`)
+        return undefined;
+      try {
+        data[name] = moment(object.value, "Schedule");
+      } catch {
+        return undefined;
+      }
+    }
+  }
+  return isWhole(data) ? data : undefined;
 }
 
 /**
