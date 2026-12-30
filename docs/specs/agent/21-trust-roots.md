@@ -4,7 +4,7 @@
 <!-- AUTHORED-BY Claude Opus 5.5 (consistency with Decision Semantics of 17 December 2026) -->
 # Trust roots (draft)
 
-Draft 0.1, 2 December 2026, revised 17 December 2026. Normative once adopted. This document states the
+Draft 0.1, 2 December 2026, revised 30 December 2026. Normative once adopted. This document states the
 proposed trust-root configuration version. Until it is adopted, the existing clauses in 01, 06, 12,
 15, 16, 16b, 19, 20 and 40 remain in force, and no existing configuration, profile id or trace
 changes.
@@ -12,6 +12,9 @@ changes.
 Revised 28 December 2026: the five decisions this draft left open and the six design gaps
 found on 16 December 2026 are now answered in clauses. The table says where. Nothing here is
 in force until the new configuration versions of TA-15 exist.
+
+Revised 30 December 2026: a statement signed with an earlier key no longer shows by itself that the
+keys of an agent changed (TA-18), because a mandate can now name the agent and not its key (AU-3).
 
 | Question | Answered in |
 |---|---|
@@ -118,7 +121,10 @@ Under this draft the same fact is an entry in the continuity record.
   an earlier method of that party that the gate had verified, that is not blocked, and that was
   still valid when the gate received the statement, or a
   current signed answer, from a register that an accepted root covers, that binds the party to
-  the new method. With such evidence the gate uses the new method and updates the record.
+  the new method. For an agent named by an identifier in a mandate, the verifier MUST establish the
+  change through the controller, an accepted register, or an independently authorized local update
+  under ID-4. An earlier message-signing key alone does not establish that change. With such
+  evidence the gate uses the new method and updates the record.
   Without it, control of the address is all that has been shown, and a person who took over the
   address would show the same. The gate MUST NOT admit content or act on the new method alone.
   Where the mandate or the domain profile lets the principal decide, the trust framework check
