@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
-// Executor-local declarations until created-location/success evidence joins the shared contract.
+// What a write's answer must show. The site model carries it as `Operation.writeResponse`.
 
 import type { Operation } from "@jeswr/site-model";
 import { type Extraction, responseIdentity, SCHEMA } from "@jeswr/site-model";

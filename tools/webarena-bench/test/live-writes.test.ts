@@ -107,7 +107,6 @@ it.skipIf(!process.env.SAB_LIVE_SITE_URL)(
           {
             model,
             trace: learned.trace,
-            writeResponses: learned.writeResponses,
             warnings: learned.warnings,
             demonstrated,
             redirects: learned.trace
@@ -181,7 +180,6 @@ it.skipIf(!process.env.SAB_LIVE_SITE_URL)(
       model,
       sessions,
       fetch: transport,
-      writeResponses: learned.writeResponses,
     });
     const item = productFixture();
     const similar = { ...productFixture(), name: `${item.name} Similar` };

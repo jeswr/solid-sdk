@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { InMemorySessions } from "../src/cookies.js";
 import { createExecutor, planToRequests } from "../src/executor.js";
 import { createApprovalGate, type Gate } from "../src/gate.js";
+import type { WriteResponsePolicy } from "../src/write-response.js";
 import {
   CSRF,
   INJECTION,
@@ -408,26 +409,56 @@ describe("flows", () => {
       `[] a schema:BuyAction ; schema:deliveryMethod "${delivery}" ; schema:object [ a schema:Product ; schema:name "${name}" ; schema:offers [ schema:price 20 ; schema:priceCurrency "gbp" ] ] .`,
     );
 
-  it("prefers the flow, gates each write by its effect and binds $step0 values into later steps", async () => {
+  const orderPolicy: WriteResponsePolicy = {
+    createdLocationPattern: "/orders/{id}",
+    extraction: {
+      format: "html",
+      itemType: `${S}Order`,
+      fields: [
+        { property: `${S}identifier`, path: ".number" },
+        { property: `${S}orderDelivery`, path: ".delivery" },
+      ],
+    },
+    inputEvidence: { input: "delivery", property: `${S}orderDelivery` },
+  };
+  const storing = (id: string, policy: WriteResponsePolicy) => {
+    const model = shopModel(shop.url);
+    const operation = model.operations.find((op) => op.id === id);
+    if (!operation) throw new Error(`no operation ${id}`);
+    operation.writeResponse = policy;
+    return model;
+  };
+
+  it("refuses a model with an invalid response policy, or with one on a read", () => {
+    const elsewhere = { ...orderPolicy, createdLocationPattern: "https://other.test/orders/{id}" };
+    for (const [id, policy] of [
+      ["urn:op:checkout", elsewhere],
+      ["urn:op:search", orderPolicy],
+    ] as const)
+      expect(() => createExecutor({ model: storing(id, policy), sessions })).toThrow();
+  });
+
+  it("lets a host's own policy replace the one in the model", async () => {
+    const executor = createExecutor({
+      model: storing("urn:op:checkout", orderPolicy),
+      sessions,
+      gate: { authorize: async () => ({ kind: "allow" }) },
+      writeResponses: { "urn:op:checkout": { createdLocationPattern: "/receipts/{id}" } },
+    });
+    expect((await executor.execute(buy())).outcome?.status).toBe("uncertain");
+    expect(shop.state.orders).toHaveLength(1);
+  });
+
+  it.each([
+    "model",
+    "host",
+  ])("prefers the flow, gates each write by its effect and binds $step0 values into later steps, with the policy from the %s", async (from) => {
     const gate = createApprovalGate();
     const executor = createExecutor({
-      model: shopModel(shop.url),
+      model: from === "model" ? storing("urn:op:checkout", orderPolicy) : shopModel(shop.url),
       sessions,
       gate,
-      writeResponses: {
-        "urn:op:checkout": {
-          createdLocationPattern: "/orders/{id}",
-          extraction: {
-            format: "html",
-            itemType: `${S}Order`,
-            fields: [
-              { property: `${S}identifier`, path: ".number" },
-              { property: `${S}orderDelivery`, path: ".delivery" },
-            ],
-          },
-          inputEvidence: { input: "delivery", property: `${S}orderDelivery` },
-        },
-      },
+      ...(from === "host" ? { writeResponses: { "urn:op:checkout": orderPolicy } } : {}),
     });
     const ask = await executor.execute(buy());
     expect(ask.status).toBe("needs-approval");

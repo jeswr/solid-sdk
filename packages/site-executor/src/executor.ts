@@ -209,7 +209,10 @@ export interface ExecutorOptions {
   maxResponseBytes?: number;
   /** Absolute deadline per execute() call, including body reads. Default 30 seconds. */
   maxExecutionMs?: number;
-  /** Trusted per-operation response declarations, stored separately from the unchanged SiteModel contract. */
+  /**
+   * Response declarations by operation, for a host that writes its own. One replaces the
+   * `writeResponse` that the model carries for the operation; nothing is merged.
+   */
   writeResponses?: Record<string, WriteResponsePolicy>;
 }
 
@@ -493,7 +496,12 @@ export function createExecutor(options: ExecutorOptions): Executor {
   const model = validatedModel(options.model);
   const { sessions } = options;
   const origin = siteOrigin(model.site);
-  const writeResponses = structuredClone(options.writeResponses ?? {});
+  const writeResponses: Record<string, WriteResponsePolicy> = structuredClone({
+    ...Object.fromEntries(
+      model.operations.flatMap((op) => (op.writeResponse ? [[op.id, op.writeResponse]] : [])),
+    ),
+    ...options.writeResponses,
+  });
   for (const [id, policy] of Object.entries(writeResponses)) {
     if (!model.operations.some((op) => op.id === id && op.effect !== "read"))
       throw new BindingError("write response policy needs a known write operation");

@@ -282,7 +282,7 @@ read test does not establish mutation coverage or a benchmark score.
 production source. It creates `SAB Test Widget <random>` with unique SKU, price 12.34 and
 quantity 5, witnesses a read-only grid filtered by its newly assigned ID, changes the price
 to 23.45, then deletes its verified row through the grid action. The profiler returns the
-learned identity read-back in `writeResponses` for script-rendered create landings.
+learned identity read-back in the operation's `writeResponse` for script-rendered create landings.
 It blocks background preference/bookmark writes. Cleanup requires exactly one complete match
 and checks the response's name, exact SKU and created ID before selecting its checkbox,
 including when saved columns hide those fields.
@@ -301,11 +301,11 @@ a similarly named neighbour with a distinct SKU. A broad name search matching bo
 before write approval. The delete Flow resolves the intended SKU and names that product in
 its approval, re-resolves on retry, deletes it, then confirms the neighbour still exists.
 The opt-in fixture configures a resolver whose concrete query scope equals the witnessed delete
-form, rather than exempting grid transport defaults. It forwards the profiler's demonstration-learned
-`writeResponses` beside the RDF model. The delete redirect uses its learned completionOnly
+form, rather than exempting grid transport defaults. The RDF model carries the response policies
+learned from the demonstrations. The delete redirect uses its learned completionOnly
 policy and emits Completed without a created identity. Subsequent complete grid reads verify
 deletion and the surviving neighbour. The resolver scope adaptation belongs only to the opt-in test. Production profiling retains
-its learned model and stores response policies in the profile JSON sidecar.
+its learned model with its response policies.
 Exactly two create POSTs, one update POST and one delete POST are required; an identical
 repeated create is blocked within the task. Grid reads check both prices and disappearance.
 Browser cleanup covers both products after execution, including failure, using only the test's
@@ -352,10 +352,9 @@ so imports whose existing IDs exceed the fresh sequence still show the created i
 SAB_LIVE_OUTPUT_DIR stores a compact forum-acceptance.json with operations and approval summaries.
 
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
-Live fixtures pass the profiler's learned `writeResponses` to the executor. They declare no
-created-location patterns. The benchmark profile JSON sidecar stores the same policy map;
-execution loads it beside the TTL model. Without that artifact, redirected writes retain
-Uncertain outcomes under the executor's existing rules.
+Live fixtures use the response policies that the profiler stored in the model. They declare no
+created-location patterns. A model profiled before the policies were stored in it has none: profile
+again, or redirected writes stay Uncertain under the executor's existing rules.
 
 The opt-in admin live files run serially because they share the sandbox account and its
 authentication state; ordinary unit tests retain file parallelism.

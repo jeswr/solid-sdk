@@ -354,10 +354,9 @@ the origin guard still confines them to their own site. Registered values of fou
 characters keep token boundaries; eight or more receive full redaction in every supported form.
 
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
-When hosting a profiler result, pass both `model` and `writeResponses` to `createTaskExecutor`.
-These demonstration-learned response policies remain a separate trusted artifact through model
-RDF round trips; model RDF alone cannot preserve them. The scripted shop host forwards the
-profiler output, without hand-written created-location patterns. Missing policies retain the
+A profiler result's `model` carries the response policies learned from demonstrations, also through
+its RDF, so a host passes only the model to `createTaskExecutor`. The scripted shop host has no
+hand-written created-location patterns. Missing policies retain the
 executor's Uncertain outcome and repeat guard.
 
 `test/fallback-review-r3.test.ts` covers numeric credential discovery before snapshots/trace,

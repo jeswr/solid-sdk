@@ -90,6 +90,7 @@ describe("profiling the test shop", () => {
     const checkout = model.operations.find((o) => o.effect === "payment");
     expect(checkout).toBeDefined();
     const policy = result.writeResponses[checkout?.id ?? ""];
+    expect(checkout?.writeResponse).toEqual(policy);
     expect(policy).toMatchObject({
       createdLocationPattern: "/orders/{id}",
       redirectCount: 1,

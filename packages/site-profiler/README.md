@@ -305,10 +305,9 @@ and warning echoes are in `test/review-r9.test.ts`.
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 ## Learned write responses
 
-`profileSite` also returns `writeResponses`, keyed by operation ID in the executor's
-`ExecutorOptions.writeResponses` shape. Pass it beside the model to `createExecutor` or
-`createTaskExecutor({ model, writeResponses, sessions })`. The host owns both trusted artifacts;
-policies never enter the planner catalogue.
+The profiler puts what it learned about a write's answer into the operation, as `writeResponse`.
+The model's RDF keeps it, so `createExecutor({ model, sessions })` needs nothing else. The result's
+`writeResponses` holds the same policies by operation ID. Policies never enter the planner catalogue.
 
 Created-identity policies are learned only from demonstration writes with a complete, witnessed redirect chain.
 The recorder links each redirect request to its actual parent; a later GET of the same URL is
@@ -322,10 +321,6 @@ identity read-back, plus matching submitted-value evidence, is mandatory for a c
 carry a witnessed `verification` read without promoting a landing URL.
 No pattern means the executor still returns Uncertain and retains its repeat guard.
 
-**Known persistence gap:** `sab:` model RDF cannot store these policies. A generated-contract
-change across site-model's ontology, shapes, codegen profile and types is needed before that
-can be supported. Until then, store `writeResponses` separately alongside the model; a model-only
-RDF round trip loses them. The benchmark host stores them in its profile JSON sidecar.
 `test/write-responses.test.ts` covers fictional recorded chains, rejected evidence, and executor
 completion/Uncertain behavior with one approved POST and repeat refusal.
 
@@ -360,10 +355,10 @@ these never promote a landing URL to a created identity.
 
 Neutral alerts (`role=alert`) and assertive live regions block created-identity promotion.
 Learned flashes never establish success. The profiler does not learn `successFlash`, and
-legacy sidecars carrying it confer no completion evidence.
+older declarations carrying it confer no completion evidence.
 
 Existing-item writes (delete, update, vote and similar) need `verification` in the trusted
-`writeResponses` sidecar. It names a learned GET, its concrete input bindings, the target
+declaration. It names a learned GET, its concrete input bindings, the target
 identity input and a witnessed resource pattern with aliases. Whole path context inputs
 can occupy slots, so parent IDs and tenant/store inputs stay bound to the write. Literal
 namespace segments stay literal. A numeric detail route may witness a following display
@@ -404,7 +399,7 @@ their Order type and can expose heading identity and deliveryMethod as submitted
 
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 When a script-rendered landing has no main-item extraction, `readBack` in the same
-`writeResponses` artifact names an already learned GET operation and its input bindings.
+declaration names an already learned GET operation and its input bindings.
 A `{ identity: true }` binding sends the newly assigned identity; `{ input: "name" }`
 binds a concrete submitted input, and `{ value: "1" }` retains a witnessed read control.
 The demonstration or its follow-up crawl must witness the read returning exactly one
@@ -413,7 +408,7 @@ to a submitted value. `readBack.identityPattern` retains the witnessed origin an
 tenant/store prefixes, replacing only the whole identity segment with `{id}`. Optional
 `identityAliases` come from that item's trusted URL claims or recorder-linked GET redirects.
 Execution requires every identity IRI to match one of those templates with the new identity;
-numeric equality alone never proves a match. Old sidecars need reprofiling to learn this evidence. A collection landing cannot use a row match to promote its URL.
+numeric equality alone never proves a match. Old declarations need reprofiling to learn this evidence. A collection landing cannot use a row match to promote its URL.
 
 After the approved write, the executor authorizes this read through the read gate and
 runs it with the current session, origin guard, budgets, extraction and redaction. Only
@@ -461,7 +456,7 @@ constant is permitted only after a read with the same method, origin, path templ
 constant, in the same session, isolated exactly the written identity and reflected all
 submitted values after the demonstrated write. Search/filter parameters may differ; other
 request context must agree and no write may intervene.
-The sidecar pins it; substitutions, input bindings and write-only scopes remain refused.
+The declaration pins it; substitutions, input bindings and write-only scopes remain refused.
 Execution repeats scope comparison after compilation and token decoration. Coverage includes
 all bound action inputs and literal form fields changed from the pre-edit form; unchanged
 carried form values are excluded. Partial coverage teaches no verification.
@@ -481,7 +476,7 @@ the profiling session and stores only bounded extraction and field/value evidenc
 executor uses the same cap for both verification reads. Oversized, prematurely ended or
 failed streams are Uncertain; partial evidence never proves completion.
 
-A private `verification.notFound` sidecar entry records the status, content type and opaque
+A private `verification.notFound` entry of the declaration records the status, content type and opaque
 JSON-envelope or HTML-document structure of a read fetched for the demonstrated deleted
 identity, in the same context. Per-profile keyed credential-context tags must agree across
 the witnessed read, write and not-found probe; missing context evidence learns no signature.
