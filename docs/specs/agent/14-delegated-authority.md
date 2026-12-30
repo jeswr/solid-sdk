@@ -23,6 +23,9 @@ number is unchanged. Version 0.1 is not affected.
 
 Revised 29 December 2026: `mandate-signed` 0.2 says what a date with no time zone means.
 
+Revised 30 December 2026: `mandate-signed` 0.2 says that a receipt is not judged by a status
+answer.
+
 Revised 30 December 2026: AU-3 ties a mandate that a principal signs to the agent's identifier, and
 not to its key. Under version 0.2 of `mandate-signed` and of `mandate-credential`, a mandate
 outlives an ordinary change of the agent's key. Version 0.1 of each is not affected (CORE-L-15).
@@ -252,6 +255,10 @@ gives `indeterminate` (`lookup-failed`).
   fails, whatever the earlier mandate says. Either way, where CORE-IN-7 asks for a mandate, it
   MUST name the established sender of the message (AU-3). A notice that only ends the exchange needs
   none (CORE-IN-9).
+- *Receipts.* A receipt, or another message with no lasting effect, is not judged by a status
+  answer: its receiver need not ask for one, and an answer that has expired since does not
+  matter. Only a verified withdrawal that the receiver has kept makes it fail, and that
+  withdrawal counts for good.
 
 **The status key.** AU-7a asks for a new answer for each action with lasting effect, and the
 principal is not always there to sign one. A passkey, for example, signs only when its owner is
