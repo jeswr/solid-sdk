@@ -88,3 +88,13 @@ shape:Weakness a sh:NodeShape ;
     sh:targetClass ans:Weakness ;
     sh:property [ sh:path ans:concerns ; sh:minCount 1 ; sh:class ans:Threat ] ,
         [ sh:path ans:changesTo ; sh:class ans:LayerProfile ] .
+
+# Section 7: each guarantee needs a check at one of the gates.
+shape:GuaranteeAtGate a sh:NodeShape ;
+    sh:targetClass ans:Guarantee ;
+    sh:property [ sh:path [ sh:inversePath ans:supportsGuarantee ] ; sh:minCount 1 ;
+        sh:message "No check says that it supports this guarantee." ] .
+shape:CheckSupport a sh:NodeShape ;
+    sh:targetSubjectsOf ans:decidesAgainst ;
+    sh:property [ sh:path ans:decidesAgainst ; sh:minCount 1 ; sh:maxCount 1 ; sh:minLength 1 ] ,
+        [ sh:path ans:supportsGuarantee ; sh:minCount 1 ; sh:class ans:Guarantee ] .
