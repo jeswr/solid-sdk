@@ -1,0 +1,105 @@
+# AUTHORED-BY Claude Opus 5.6
+# Flow: A refusal that says what would be enough. The trace mortgage-main--baseline recorded it. DRAFT, NOT PUBLISHED.
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix : <https://answerableagents.org/ns/flow/asking-for-more/> .
+@prefix part: <https://answerableagents.org/ns/message-part/> .
+@prefix kind: <https://w3id.org/jeswr/awp#kind/> .
+@prefix c: <https://answerableagents.org/ns/clause/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<https://answerableagents.org/ns/flow/asking-for-more> a ans:Flow ;
+    rdfs:label "A refusal that says what would be enough" ;
+    rdfs:comment "Sam's bank wants a stronger approval before it gives out a statement. Its agent answers with a challenge, Sam does a face check, and the agent sends the same request again." ;
+    ans:configuration <https://answerableagents.org/ns/config/baseline/0.1> ;
+    ans:recordedIn "mortgage-main--baseline" ;
+    ans:shows c:CORE-M-8, c:CORE-E-9, c:AU-5 ;
+    ans:entity :sam, :sams-agent, :harbour-bank, :banks-agent, :identity-provider ;
+    ans:steps ( :request :challenge :ask :approve :ask-again :statement ) .
+
+:sam a ans:Entity ; rdfs:label "Sam" ;
+    ans:role ans:Principal, ans:Approver ;
+    ans:identifier <https://sam.example/#me> ;
+    ans:key :sam-key .
+:sams-agent a ans:Entity ; rdfs:label "Sam's agent" ;
+    ans:role ans:Agent ;
+    ans:identifier <https://agents.hostco.example/sam#agent> ;
+    ans:key :sams-agent-key ; ans:actsFor :sam ;
+    ans:traceAgent "sams-agent" .
+:harbour-bank a ans:Entity ; rdfs:label "Sam's bank" ;
+    ans:role ans:Principal, ans:Source ;
+    ans:identifier <https://harbourbank.example/#org> ;
+    ans:key :harbour-bank-key .
+:banks-agent a ans:Entity ; rdfs:label "The bank's agent" ;
+    ans:role ans:Agent ;
+    ans:identifier <https://harbourbank.example/agents/statements#agent> ;
+    ans:key :banks-agent-key ; ans:actsFor :harbour-bank ;
+    ans:traceAgent "bank" .
+:identity-provider a ans:Entity ; rdfs:label "Sam's identity provider" ;
+    ans:role ans:Source ;
+    ans:identifier <https://id-provider.example/#org> ;
+    ans:key :identity-provider-key .
+:sam-key a ans:Key ; rdfs:label "Key of Sam" .
+:sams-agent-key a ans:Key ; rdfs:label "Key of Sam's agent" .
+:harbour-bank-key a ans:Key ; rdfs:label "Key of Sam's bank" .
+:banks-agent-key a ans:Key ; rdfs:label "Key of the bank's agent" .
+:identity-provider-key a ans:Key ; rdfs:label "Key of Sam's identity provider" .
+
+:sams-mandate a ans:Document ; rdfs:label "Sam's mandate" ;
+    rdfs:comment "Sam's agent may ask Sam's bank for a statement of the balance." ;
+    ans:documentType ans:Mandate ; ans:issuer :sam ; ans:signingKey :sam-key ;
+    ans:namesAgent :sams-agent ;
+    ans:namesKey :sams-agent-key .
+:approval a ans:Document ; rdfs:label "Sam's approval" ;
+    rdfs:comment "Yes to asking the bank for this statement." ;
+    ans:documentType ans:Approval ; ans:issuer :sam ; ans:signingKey :sam-key ;
+    ans:namesAction :ask-again ;
+    ans:limitedBy :sams-mandate .
+:attestation a ans:Document ; rdfs:label "Attestation of the face check" ;
+    rdfs:comment "In this recording the identity provider attests Sam's certified face check for the repeated request. It names the digest of that action, and the needs and nonce of the challenge." ;
+    ans:documentType ans:Statement ; ans:issuer :identity-provider ; ans:signingKey :identity-provider-key ;
+    ans:refersTo :ask-again, :challenge .
+:deposit-statement a ans:Document ; rdfs:label "Statement of savings" ;
+    rdfs:comment "The balance of Sam's account, as the bank recorded it." ;
+    ans:documentType ans:Statement ; ans:issuer :harbour-bank ; ans:signingKey :harbour-bank-key ;
+    ans:refersTo :sam .
+
+:request a ans:MessageStep ; rdfs:label "Please send a statement of the balance" ;
+    ans:sender :sams-agent ; ans:recipient :banks-agent ; ans:kind kind:invoke ;
+    ans:signingKey :sams-agent-key ;
+    ans:part [ ans:messagePart part:header ],
+        [ ans:messagePart part:authority ; ans:carries :sams-mandate ],
+        [ ans:messagePart part:content ],
+        [ ans:messagePart part:terms ] .
+:challenge a ans:MessageStep ; rdfs:label "I need an approval with a certified face check" ;
+    ans:sender :banks-agent ; ans:recipient :sams-agent ; ans:kind kind:challenge ;
+    ans:signingKey :banks-agent-key ; ans:inReplyTo :request ;
+    ans:names :request ;
+    ans:asksToApprove :sams-mandate ;
+    ans:part [ ans:messagePart part:header ],
+        [ ans:messagePart part:content ],
+        [ ans:messagePart part:provenance ] .
+:ask a ans:ApprovalRequestStep ; rdfs:label "The bank asks you to approve with a face check" ;
+    ans:agent :sams-agent ; ans:approver :sam ; ans:forAction :ask-again .
+:approve a ans:ApprovalStep ; rdfs:label "Done, ask the bank" ;
+    ans:agent :sams-agent ; ans:approver :sam ; ans:forAction :ask-again ;
+    ans:approved true ; ans:produces :approval, :attestation .
+:ask-again a ans:MessageStep ; rdfs:label "The same request, with the face check" ;
+    ans:sender :sams-agent ; ans:recipient :banks-agent ; ans:kind kind:invoke ;
+    ans:signingKey :sams-agent-key ;
+    ans:answersChallengeNeeds :challenge ; ans:renewsRequest :request ;
+    ans:reliesOn :sams-mandate, :approval ;
+    ans:part [ ans:messagePart part:header ],
+        [ ans:messagePart part:authority ; ans:carries :sams-mandate ],
+        [ ans:messagePart part:content ],
+        [ ans:messagePart part:evidence ; ans:carries :attestation ],
+        [ ans:messagePart part:terms ],
+        [ ans:messagePart part:provenance ; ans:drawnFrom :attestation ] .
+:statement a ans:MessageStep ; rdfs:label "Here is the statement" ;
+    ans:sender :banks-agent ; ans:recipient :sams-agent ; ans:kind kind:deliver ;
+    ans:signingKey :banks-agent-key ; ans:inReplyTo :ask-again ;
+    ans:names :ask-again ;
+    ans:part [ ans:messagePart part:header ],
+        [ ans:messagePart part:content ],
+        [ ans:messagePart part:evidence ; ans:carries :deposit-statement ],
+        [ ans:messagePart part:terms ; ans:drawnFrom :deposit-statement ],
+        [ ans:messagePart part:provenance ; ans:drawnFrom :deposit-statement ] .

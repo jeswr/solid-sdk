@@ -22,7 +22,7 @@ import { KeptWordsChoice, ownNotes, useRescue } from "./kept-words";
 import { LinkPopover } from "./link-popover";
 import { NoteNews } from "./note-news";
 import { NoteToolbar } from "./note-toolbar";
-import { reviewRecordingName } from "./recording-player";
+import { reviewRecordingName } from "./recording-in-note";
 import { ReminderChip } from "./reminder-picker";
 
 /** The first wait before a save that failed is tried again; each next one is twice as long. */

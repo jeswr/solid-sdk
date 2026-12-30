@@ -1,0 +1,162 @@
+# AUTHORED-BY Claude Opus 5.6
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix c: <https://answerableagents.org/ns/clause/>.
+@prefix level: <https://answerableagents.org/ns/level/>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix gate: <https://answerableagents.org/ns/checks/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix awp: <https://w3id.org/jeswr/awp#>.
+@prefix reason: <https://w3id.org/jeswr/awp#reason/>.
+@prefix result: <https://w3id.org/jeswr/awp#result/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix assurance: <https://w3id.org/jeswr/awp#assurance/>.
+@prefix method: <https://answerableagents.org/ns/method/>.
+@prefix dcterms: <http://purl.org/dc/terms/>.
+@prefix owl: <http://www.w3.org/2002/07/owl#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+c:UC-1 a ans:Clause;
+    ans:clauseId "UC-1";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/usage-control/0.5>;
+    ans:section "What a usage control profile must define";
+    ans:level level:informative;
+    ans:text "The language. The policy language, the subset of it that is supported, and the\n  exact meaning of each action and constraint in that subset. A term outside the subset is\n  `indeterminate` (`unsupported-term`), never ignored (SM-3).";
+    dcterms:references c:SM-3, reason:unsupported-term;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:terms-not-decided, ns:uses;
+    ans:proseOnlyBecause "The scheme lists the actions and the rule covers a term outside the subset. The meaning of each constraint in the subset is prose.".
+
+c:UC-2 a ans:Clause;
+    ans:clauseId "UC-2";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/usage-control/0.5>;
+    ans:section "What a usage control profile must define";
+    ans:level level:informative;
+    ans:text "Attachment. How terms are bound to the data they govern, so that neither can be\n  swapped. In the baseline the terms part names the content by digest and both are covered\n  by the message proof.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:EvidenceItemShape;
+    ans:proseOnlyBecause "The shape says which evidence items may carry terms. That terms cannot be swapped rests on the digest of the content and the message proof, which need the signed bytes.".
+
+c:UC-3 a ans:Clause;
+    ans:clauseId "UC-3";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/usage-control/0.5>;
+    ans:section "What a usage control profile must define";
+    ans:level level:informative;
+    ans:text "Staying attached. How terms stay with data in memory, and how they apply to data\n  derived from it (CORE-IN-12). A fact derived from several inputs carries the terms of all\n  of them, unless every input's terms grant the derivation lighter terms (DER-22).";
+    dcterms:references c:CORE-IN-12, c:DER-22;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:InheritedItemTermsShape, awp:ItemTermsShape;
+    ans:proseOnlyBecause "The shapes let an item in memory carry its terms and the terms of each input. That a derived fact carries them all, unless they grant lighter ones, needs the derivation.".
+
+c:UC-4 a ans:Clause;
+    ans:clauseId "UC-4";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/usage-control/0.5>;
+    ans:section "What a usage control profile must define";
+    ans:level level:informative;
+    ans:text "Decision. How a decision is reached, with at least three outcomes: permitted,\n  prohibited, and not decided. Not decided is never treated as permitted (CORE-E-8, CORE-C-3).";
+    dcterms:references c:CORE-C-3, c:CORE-E-8;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:odrl-evaluation, rule:odrl-evaluation-revised, rule:terms-evaluation, rule:terms-not-decided, rule:terms-permitted, rule:terms-prohibited;
+    ans:proseOnlyBecause "The three results and their verdicts are in the graph. How the policy language reaches one is defined by each profile.".
+
+c:UC-4a a ans:Clause;
+    ans:clauseId "UC-4a";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/usage-control/0.5>;
+    ans:section "What a usage control profile must define";
+    ans:level level:MUST-NOT;
+    ans:text "Evaluation gives a result and a reason, not an outcome. Evaluating terms is a\n  function of the terms, the action, the purpose, the recipient and the time. It returns\n  permitted, prohibited or not decided, and with not decided the specific reason:\n  `missing-context` when a fact the evaluation needs was not stated, such as the purpose;\n  `unsupported-term` when the terms use an action, a constraint, a duty or a purpose the\n  receiver does not implement or the configuration does not list (UC-1, SM-3, SM-8);\n  `indeterminate-policy` when the terms can be read and still give no answer. When more\n  than one applies, the reason is the first in this order: `unsupported-term`, then\n  `missing-context`, then `indeterminate-policy`. A purpose that was stated but is not in\n  a vocabulary version the configuration lists is `unsupported-term`, never\n  `missing-context`. A term the receiver cannot read is `unsupported-term` whether it is\n  an action, a constraint or a duty. A duty the receiver can read and cannot keep is not\n  a case of not decided: it gives `fail` with `terms-not-acceptable` (UC-4b). A matching prohibition that can\n  be read gives prohibited whatever else in the terms cannot be read. The\n  evaluation never chooses what the gate does next, and a profile MUST NOT attach a fixed\n  outcome to a result of evaluation. The specific reason MUST be kept in the verdict and\n  in the record. It MUST NOT be replaced by a more general one.";
+    dcterms:references c:SM-3, c:SM-8, c:UC-1, c:UC-4b, reason:indeterminate-policy, reason:missing-context, reason:terms-not-acceptable, reason:unsupported-term;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:action-not-established, rule:odrl-evaluation, rule:odrl-evaluation-revised, rule:purpose-not-established, rule:terms-evaluation, rule:terms-not-decided, rule:terms-prohibited;
+    ans:proseOnlyBecause "The order of the reasons is in the graph, and that a prohibition that can be read comes first. The older rule:unknown-term, which CORE-IN-10 links, does not have that exception yet. Which facts and terms lead to each reason is stated in comments, and what the record keeps is not in a trace.".
+
+c:UC-4b a ans:Clause;
+    ans:clauseId "UC-4b";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/usage-control/0.5>;
+    ans:section "What a usage control profile must define";
+    ans:level level:MUST-NOT;
+    ans:text "The gate chooses the outcome. The gate reads the result under the rules of\n  Answerable Core and, where claimed, Answerable Decision Semantics. Inbound, for a\n  message that is intact, it depends on what the terms are attached to.\n  - *Terms of the message as a whole*, such as the terms a request offers for the use of\n    what it asks for, or the terms of a statement carried by reference. Prohibited, or a\n    prohibition or duty the receiver understands and has established it cannot keep,\n    gives the verdict `fail` with `terms-not-acceptable` (CORE-IN-10). Not decided gives\n    the verdict `indeterminate` with the reason UC-4a kept; it is never changed to\n    `terms-not-acceptable`. In either case the receiver refuses the message, or, where\n    the commitments profile in force lets terms be proposed again and the limit on rounds\n    is not reached, it MAY instead ask for different terms, naming the term it cannot\n    accept or what it would need (CORE-IN-10).\n  - *Terms of an item*, a statement in the message. A result other than permitted is that\n    item's failure, recorded against the item with the reason UC-4a kept (CORE-C-1b).\n    Under Answerable Decision Semantics the outcome for the message follows its section\n    5.2. The item is withheld and stays out of memory, and by itself the failure does not\n    hold the message up (\"Other failures of an item\"). Where the item was the only\n    evidence of a kind the operation needs, the kind is not covered, and the reply is the\n    one ask for more that section 5.2 gives for that, with its reason (usually\n    `evidence-missing`); the terms reason stays in the record. An item whose terms use a\n    term the receiver cannot read is the exception: the receiver cannot keep terms it\n    cannot read, and the message is refused with `unsupported-term` (\"Failures of what the\n    message carries as a whole\" in section 5.2).\n  - *What is sent.* The specific reason is the receiver's private finding, and it is\n    always kept in the record (UC-4a). The reason code sent to the other party is that\n    same code, except where Answerable Core or the data access profile limits what a\n    refusal may reveal (CORE-X-1, DA-13). There the receiver sends the public code that\n    profile gives and keeps the specific one in the record, and the record entry names\n    both. For a subject-scoped query, or a request refused at admission under a grant,\n    that public code is `rule-not-accepted` (DA-13), for a failure of terms as for any\n    other failure. A code of its own would tell the asker which check failed. Outside\n    those refusals,\n    `rule-not-accepted`, the registry's code for a rejected derivation rule, MUST NOT be\n    sent for a failure of terms.\n\n  Outbound, not decided gives `ask-principal` when the mandate lets the principal or a\n  designated approver decide such cases, and stop otherwise (CORE-C-3). Prohibited gives\n  stop.";
+    dcterms:references c:CORE-C-1b, c:CORE-C-3, c:CORE-IN-10, c:CORE-X-1, c:DA-13, c:UC-4a, reason:evidence-missing, reason:rule-not-accepted, reason:terms-not-acceptable, reason:unsupported-term;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:blocked, rule:deletion-duty-in-agreement, rule:item-terms-unreadable, rule:items, rule:other-item, rule:precondition, rule:refer, rule:stop, rule:terms-evaluation, rule:terms-not-decided, rule:terms-of-item, rule:terms-of-message, rule:terms-of-message-renegotiated, rule:terms-prohibited, rule:terms-reply-limited, rule:uncovered;
+    ans:proseOnlyBecause "Whether terms belong to the message or to an item, whether another round is allowed and what the reply revealed are not in a trace. The outcome follows the verdict on the message after its items were processed: a configured case and a needed kind still count, and an ordinary failure that holds nothing up does not. The older decision rules read all verdicts of a run and do not say so yet.".
+
+c:UC-5 a ans:Clause;
+    ans:clauseId "UC-5";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/usage-control/0.5>;
+    ans:section "What a usage control profile must define";
+    ans:level level:informative;
+    ans:text "Who decides. Which parts of the decision are made by rules in code, which may\n  involve a model, and which need a person. Nothing a model says may make the decision more\n  permissive than the rules alone.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Whether a model took part in a decision, and made it more permissive, is internal to the agent.".
+
+c:UC-6 a ans:Clause;
+    ans:clauseId "UC-6";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/usage-control/0.5>;
+    ans:section "What a usage control profile must define";
+    ans:level level:informative;
+    ans:text "Who enforces. Where the decision is enforced: at the receiver's own gates, at the\n  place the data is stored, or both.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Where a decision is enforced is a property of the deployment.".
+
+c:UC-7 a ans:Clause;
+    ans:clauseId "UC-7";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/usage-control/0.5>;
+    ans:section "What a usage control profile must define";
+    ans:level level:informative;
+    ans:text "Duties. How obligations are expressed and discharged, such as \"delete after 90\n  days\" or \"tell me if you pass this on\", and how discharge is evidenced.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:DutyRuleShape;
+    ans:proseOnlyBecause "The shape gives the form of a duty a store keeps. How a duty is discharged and shown is defined by the profile.".
+
+c:UC-7a a ans:Clause;
+    ans:clauseId "UC-7a";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/usage-control/0.5>;
+    ans:section "What a usage control profile must define";
+    ans:level level:informative;
+    ans:text "Evidence of discharge. A duty is discharged when the holder has done what it\n  says, and two things show it. The holder's record gains an entry that names the duty,\n  each item by digest, the time, and what was done. And the holder sends the assigner a\n  signed `receipt` that names the same duty and items, when the terms carry a duty to\n  inform or the assigner asks. A duty not discharged by its time is recorded as missed,\n  and one the holder cannot discharge is recorded as that. A receipt for deletion states\n  that the holder deleted its copies and recorded doing so. It is the holder's signed\n  word, for which the holder answers (AC-6). It is not proof that no copy exists, and no\n  profile in this layer claims to give one.";
+    dcterms:references c:AC-6;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:ItemDeletionDutyRecordShape, awp:ItemsDeletedRecordShape;
+    ans:proseOnlyBecause "The shapes cover the record of a duty to delete: the duty, the items by digest, the time due and its state. Other duties, and the signed receipt to the assigner, are not covered.".
+
+c:UC-8 a ans:Clause;
+    ans:clauseId "UC-8";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/usage-control/0.5>;
+    ans:section "What a usage control profile must define";
+    ans:level level:MUST;
+    ans:text "Default terms. The terms a receiver applies when data that needs terms arrives\n  with none (CORE-IN-11). The default MUST be at least as strict as \"use for the purpose of\n  this exchange only, do not pass on\". The same floor binds the default a domain profile\n  sets (CORE-E-3). A domain default MAY be stricter. It MUST NOT permit `share`, storage\n  beyond the end of the interaction, or a purpose broader than `current-interaction`.\n  Terms that permit more apply only to an item that carries them (UC-2).";
+    dcterms:references c:CORE-E-3, c:CORE-IN-11, c:UC-2;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:default-terms, rule:domain-default, rule:restricted;
+    ans:proseOnlyBecause "The graph has the order in which the defaults apply. Three limits on a domain's default are not in it yet: no share, no storage beyond the interaction, and no purpose broader than current-interaction. That a default is at least as strict needs a comparison of two policies.".
+
+c:UC-9 a ans:Clause;
+    ans:clauseId "UC-9";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/usage-control/0.5>;
+    ans:section "What a usage control profile must define";
+    ans:level level:informative;
+    ans:text "Conflict. What happens when the supplier's terms and the receiver's own rules\n  disagree. The stricter prevails; if the receiver cannot work under the stricter, it does\n  not admit the data.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The stricter of two sets of terms needs a comparison of two policies, which the graph does not define.".
+
+c:UC-10 a ans:Clause;
+    ans:clauseId "UC-10";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/usage-control/0.5>;
+    ans:section "What a usage control profile must define";
+    ans:level level:MAY;
+    ans:text "Actions are a taxonomy. The actions a profile supports form a SKOS concept\n  scheme, mapped to the actions of the policy language. The scheme has a version, and the\n  configuration fixes it (CORE-L-16). Terms are read against that version and no other.\n  - *Prohibitions follow the hierarchy of the policy language.* A prohibition of an action\n    prohibits that action and every action narrower than it. An action with several\n    broader actions is prohibited when any one of them is, at any distance. The hierarchy\n    is ODRL's, in which every action is included in `use`. So a prohibition of `use`\n    prohibits `share`, and a permission that names `share` does not survive it.\n  - *Permissions.* A permission for an action permits the actions narrower than it that\n    the fixed version of the scheme lists, except as the next rule says. An action added\n    to the scheme later is not covered until the terms are issued again under a version\n    that lists it.\n  - *Sharing is never inherited by a permission.* The scheme marks the actions that send\n    data to a party that does not already hold it: `share`, in the collection\n    `https://answerableagents.org/ns/uses/explicit`. Such an action, and anything narrower\n    than it, is permitted only by a permission that names that action itself. A permission\n    for `use`, or for any other broader action, never permits it. This rule limits\n    permissions only. It keeps UC-8 and CORE-E-3: with no terms, and with terms that say\n    only \"use\", nothing is passed on.\n  - *Adding actions.* A domain profile, or two agents through the shared meaning profile\n    (SM-7), MAY add an action narrower than a supported one.\n  - *Actions the receiver does not know.* A permission that names an action the receiver\n    does not know permits nothing. A prohibition that names one is read as a prohibition\n    of every broader action the receiver knows, not only the nearest. When the receiver\n    cannot establish all the broader actions of an action it does not know, it cannot\n    establish what the prohibition covers: the result is not decided, never permitted. A\n    duty the receiver cannot read is a term it does not implement: the result is not\n    decided with `unsupported-term`, and the sender can cure it by writing the duty in\n    supported terms (UC-4a, UC-4b). Only a duty the receiver can read and has\n    established it cannot keep makes the terms not acceptable.\n    An action with no known broader action is `unsupported-term` (UC-1).";
+    dcterms:references c:CORE-E-3, c:CORE-L-16, c:SM-7, c:UC-1, c:UC-4a, c:UC-4b, c:UC-8, reason:unsupported-term;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:ConfigurationShape, rule:action-not-established, rule:permission-reads-down, rule:prohibition-reads-up, rule:terms-not-decided, ns:uses, <https://answerableagents.org/ns/uses/explicit>;
+    ans:proseOnlyBecause "The scheme, the collection of explicit actions and the fixed version are in the graph. The reading of terms along the hierarchy is stated in the comments of rules.".
+
+c:UC-11 a ans:Clause;
+    ans:clauseId "UC-11";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/usage-control/0.5>;
+    ans:section "What a usage control profile must define";
+    ans:level level:MUST;
+    ans:text "Purposes are a taxonomy. Purposes form a SKOS concept scheme. A domain profile\n  adds its purposes in a scheme of its own, each `skos:broader` a purpose in the common\n  scheme or another of its own, and maps each to the Data Privacy Vocabulary where a term\n  there fits. The schemes have versions, and the configuration fixes them: one version of\n  the common scheme, and one version of each domain scheme whose purposes are used under\n  it (SM-8). A purpose from a scheme version the configuration does not list is a purpose\n  the receiver does not know, whatever files it holds.\n  - A prohibition of a purpose covers that purpose and every purpose narrower than it. A\n    purpose with several broader purposes is prohibited when any one of them is, at any\n    distance. A receiver MUST check every broader purpose, not one branch.\n  - A permission for a purpose covers the purposes narrower than it that the fixed\n    versions list.\n  - A permission that names a purpose the receiver does not know covers nothing. A\n    prohibition that names one is read as covering every broader purpose the receiver\n    knows. When the receiver cannot establish all the broader purposes of a purpose, its\n    own or one the terms name, the result is not decided, never permitted. The reason is\n    `unsupported-term` when the purpose is not in a vocabulary version the configuration\n    lists (SM-8), and `missing-context` only when the purpose is listed and a broader\n    purpose it names could not be fetched or was not stated.";
+    dcterms:references c:SM-8, reason:missing-context, reason:unsupported-term;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:ConfigurationShape, ns:purposes, rule:permission-reads-down, rule:prohibition-reads-up, rule:purpose-not-established, rule:purpose-not-established-pinned, rule:terms-not-decided;
+    ans:proseOnlyBecause "The schemes are in the graph. The shape makes a configuration fix one version of the common scheme and at most one of the known mortgage scheme, and does not check that every domain scheme used is fixed. The reading of terms along the hierarchy is stated in the comments of rules.".

@@ -1,0 +1,77 @@
+# AUTHORED-BY Claude Opus 5.6
+# Check rules that the clauses of ../../20-baseline.md state. DRAFT, NOT PUBLISHED: the terms are
+# those of ../answerable-decision-semantics.ttl. Conditions that need facts a trace does
+# not carry are stated in rdfs:comment only.
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix check: <https://w3id.org/jeswr/awp#check/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix o: <https://w3id.org/jeswr/awp#gate-outcome/>.
+@prefix r: <https://w3id.org/jeswr/awp#reason/>.
+@prefix ok: <https://w3id.org/jeswr/awp#result/>.
+@prefix kind: <https://w3id.org/jeswr/awp#kind/>.
+@prefix under: <https://answerableagents.org/ns/applicability/>.
+@prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+under:configuration-memory a ans:Applicability; rdfs:label "The configuration memory, every version";
+    ans:coversVersion <https://answerableagents.org/ns/config/baseline/0.1>, <https://answerableagents.org/ns/config/entry-email/0.1>, <https://answerableagents.org/ns/config/public-read/0.1>;
+    rdfs:comment "BL-9 as the text pinned for the three configurations and the current text both have it. For a message within a conversation, the configuration in force there is compared. For an offer in a new conversation, it is the offered one.".
+under:configuration-memory-revised a ans:Applicability; rdfs:label "The revised configuration memory";
+    ans:excludesVersion <https://answerableagents.org/ns/config/baseline/0.1>, <https://answerableagents.org/ns/config/public-read/0.1>, <https://answerableagents.org/ns/config/entry-email/0.1>;
+    rdfs:comment "What the change of 28 December 2026 added to BL-9: the code for a step down, and that a representation is verified before capacity is checked. It binds a configuration published after that date. For a message within a conversation, the configuration in force there is compared. For an offer in a new conversation, it is the offered one.".
+under:baseline a ans:Applicability; rdfs:label "An offer of the baseline";
+    ans:coversVersion <https://answerableagents.org/ns/config/baseline/0.1>;
+    rdfs:comment "Every implementation that supports other configurations and is offered baseline/0.1. The offered configuration is compared, and it need not be agreed. The pinned and the current text say the same.".
+under:email a ans:Applicability; rdfs:label "The email transport";
+    ans:coversVersion <https://answerableagents.org/ns/profile/transport/email/0.1>;
+    rdfs:comment "Every configuration that selects version 0.1 of the email transport profile, such as entry-email/0.1, or a later version that keeps the rule.".
+under:reference-engine a ans:Applicability; rdfs:label "The reference engine and the pilot";
+    rdfs:comment "What the reference engine and the pilot do. It is not a requirement on every implementation.".
+
+rule:unsupported-configuration a ans:CheckRule; ans:appliesUnder under:baseline; vs:term_status "unstable";
+    ans:replyReason r:unsupported-configuration;
+    ans:givesWayTo rule:configuration-memory-full, rule:configuration-representation;
+    rdfs:comment "A receiver that supports other configurations refuses the baseline as a configuration: it does not accept it for the task in hand (BL-2). A refusal of the offer for another reason, such as capacity, a representation that does not verify or a step down within a conversation, keeps its own code (BL-9).".
+rule:accepted-configurations a ans:CheckRule; ans:appliesUnder under:baseline; vs:term_status "unstable";
+    ans:givesWayTo rule:configuration-floor-reply;
+    rdfs:comment "The refusal of rule:unsupported-configuration lists the configurations the receiver does accept (BL-2). A refusal that rests on a remembered floor lists what rule:configuration-floor-reply says instead.".
+rule:discovery-mismatch a ans:CheckRule; ans:appliesUnder under:reference-engine; vs:term_status "unstable";
+    ans:outcome o:refuse;
+    ans:replyReason r:unsupported-configuration;
+    rdfs:comment "The configuration that selection gives differs from the one used for discovery. This is what the reference engine and the pilot do (BL-8).".
+rule:configuration-step-down a ans:CheckRule; ans:appliesUnder under:configuration-memory; vs:term_status "unstable";
+    ans:outcome o:refuse;
+    rdfs:comment "Within a conversation, a message under a configuration weaker than one under which the two parties have already exchanged messages is not accepted (BL-9). The pinned text of baseline/0.1 names no code for it.".
+rule:configuration-floor a ans:CheckRule; ans:appliesUnder under:configuration-memory-revised; vs:term_status "unstable";
+    ans:atCheck check:integrity;
+    ans:givesVerdict v:fail;
+    ans:verdictReason r:configuration-mismatch;
+    rdfs:comment "A message is refused because its configuration is weaker than the one in force in the conversation, or unordered with it: this is the check and the code of that refusal (BL-9). The rule does not say that each message under an unordered configuration is refused. The ban on a weaker one is rule:configuration-step-down.".
+rule:configuration-floor-reply a ans:CheckRule; ans:appliesUnder under:configuration-memory; vs:term_status "unstable";
+    rdfs:comment "A refusal based on a remembered floor: the reply lists only accepted configurations that meet the floor, without the refused offer. This holds for every such refusal, also one under BL-2. An explicitly empty list closes the conversation and offers no alternative (BL-9).".
+rule:configuration-memory a ans:CheckRule; ans:appliesUnder under:configuration-memory; vs:term_status "unstable";
+    ans:givesWayTo rule:configuration-memory-full, rule:configuration-representation;
+    rdfs:comment "An offer in a new conversation needs the principal's approval in two cases. The party has a known floor, from an active entry or a retained eviction, and the offer is weaker than it or unordered with it. Or a retained eviction gives an unknown floor, and the offer comes from a key bound to that party. A party with neither an active entry nor a retained eviction has no floor, and this rule asks nothing. An approval covers the offered message and does not lower the floor, and time alone never expires an entry. An unbound key is rule:configuration-memory-unbound (BL-9).".
+rule:configuration-memory-full a ans:CheckRule; ans:appliesUnder under:configuration-memory; vs:term_status "unstable";
+    ans:outcome o:refuse;
+    ans:replyReason r:capacity;
+    ans:givesWayTo rule:configuration-representation;
+    rdfs:comment "A new verified party needs an entry, the memory is full, and no eviction is possible: no entry is older than the replay window, which is the maximum message lifetime plus two clock-skew allowances, or the cap on evictions prevents the one that is needed. An eviction takes only the least recently seen entry older than that window. The refusal comes before configuration approval is requested. For a signer whose key is not bound to a party, and whose representation would update the memory, this is checked for the represented party. Under the revised text a representation that does not verify is refused for that reason first. When a held offer meets this check on replay, the hold and the unused approval stay available for a retry while they are valid (BL-9).".
+rule:configuration-representation a ans:CheckRule; ans:appliesUnder under:configuration-memory-revised; vs:term_status "unstable";
+    ans:outcome o:refuse;
+    rdfs:comment "An unbound signer's representation would update the configuration memory and does not verify: the offer is refused for that reason, whatever the memory holds, and capacity is not checked (BL-9).".
+rule:configuration-memory-unbound a ans:CheckRule; ans:appliesUnder under:configuration-memory; vs:term_status "unstable";
+    ans:givesWayTo rule:configuration-memory-full, rule:configuration-representation;
+    rdfs:comment "A new conversation starts through a verified key that is not bound to a party, and the host accepts a configuration declared stronger than the offer: the offer needs approval, even if the key claims to act for a party with a remembered floor (BL-9).".
+rule:mail-without-structure a ans:CheckRule; ans:appliesUnder under:email; vs:term_status "unstable";
+    ans:atCheck check:integrity;
+    ans:givesVerdict v:fail;
+    ans:verdictReason r:no-structured-content;
+    rdfs:comment "Mail with no structured part, where a signed message is required (BL-11 and the email transport profile). Ordinary mail that no signed message is required for is not judged by this rule.".
+rule:mail-signature-first a ans:CheckRule; ans:appliesUnder under:email; vs:term_status "unstable";
+    ans:atCheck check:integrity;
+    ans:givesVerdict v:fail;
+    ans:verdictReason r:bad-signature;
+    rdfs:comment "The readable copy, footer included, is compared after the signature is verified, so an invalid signature gives bad-signature even when the footer was also altered (BL-11, TR-3).".
