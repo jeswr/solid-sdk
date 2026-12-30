@@ -1,6 +1,6 @@
 // AUTHORED-BY GPT-6.3 Astra
 import type { CodedConcept, Subject } from "./types";
-import { array, date, id, record, requireValid, text } from "./validation";
+import { array, date, id, markdown, record, requireValid, text } from "./validation";
 
 export const CLINICAL = "http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical";
 export const VERIFICATION = "http://terminology.hl7.org/CodeSystem/allergyintolerance-verification";
@@ -12,7 +12,7 @@ export interface AllergyResource {
   subject?: never;
   code: { text: string };
   clinicalStatus?: CodedConcept;
-  verificationStatus?: CodedConcept;
+  verificationStatus?: CodedConcept & { text?: string };
   type?: "allergy" | "intolerance";
   onsetDateTime?: string;
   recordedDate?: string;
@@ -41,17 +41,31 @@ function single(value: unknown) {
   check(items.length === 1);
   return items[0];
 }
-function status(value: unknown, system: string, allowed: string[]): CodedConcept {
-  const coding = single(record(value, ["coding"], [], invalid).coding);
+function status(
+  value: unknown,
+  system: string,
+  allowed: string[],
+): CodedConcept & { text?: string } {
+  const concept = record(value, ["coding"], system === VERIFICATION ? ["text"] : [], invalid);
+  const coding = single(concept.coding);
   const item = record(coding, ["system", "code"], ["display"], invalid);
   check(item.system === system && allowed.includes(item.code as string));
-  return { coding: [{ system, code: item.code as string }] };
+  check(item.display === undefined || text(item.display));
+  check(concept.text === undefined || text(concept.text));
+  return {
+    coding: [{ system, code: item.code as string }],
+    ...(concept.text ? { text: concept.text as string } : {}),
+  };
 }
-export function allergyResource(value: unknown, patient: Subject): AllergyResource {
+export function allergyResource(
+  value: unknown,
+  patient: Subject,
+  mode: "build" | "check" | "restore" = "restore",
+): AllergyResource {
   const item = record(
     value,
     ["id", "resourceType", "code"],
-    [...allergyKeys, "note", "onsetDateTime", "patient"],
+    [...allergyKeys, "note", "onsetDateTime", ...(mode === "build" ? [] : ["patient"])],
     invalid,
   );
   check(item.resourceType === "AllergyIntolerance" && id(item.id));
@@ -75,10 +89,17 @@ export function allergyResource(value: unknown, patient: Subject): AllergyResour
     result.verificationStatus = status(item.verificationStatus, VERIFICATION, [
       "confirmed",
       "unconfirmed",
-      "presumed",
+      ...(mode === "restore" ? ["presumed"] : []),
       "refuted",
       "entered-in-error",
     ]);
+  // R4 ait-1/ait-2. Earlier Health backups allowed missing status and
+  // retained clinicalStatus on withdrawn entries. Recover them for review
+  // without admitting those combinations to the writer or strict checker.
+  if (mode !== "restore")
+    check(
+      (result.verificationStatus?.coding[0].code === "entered-in-error") === !result.clinicalStatus,
+    );
   for (const key of ["onsetDateTime", "recordedDate"] as const)
     if (item[key] !== undefined) {
       check(date(item[key]));
@@ -89,7 +110,11 @@ export function allergyResource(value: unknown, patient: Subject): AllergyResour
     check(text(display));
     result.asserter = { display: display as string };
   }
-  if (item.note !== undefined) result.note = [words(single(item.note))];
+  if (item.note !== undefined) {
+    const note = words(single(item.note));
+    check(markdown(note.text));
+    result.note = [note];
+  }
   if (item.reaction !== undefined) {
     const { manifestation, severity } = record(
       single(item.reaction),

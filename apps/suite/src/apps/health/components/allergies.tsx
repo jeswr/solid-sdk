@@ -190,6 +190,7 @@ function AllergySheet({
             <Input type="date" max={diaryDay(clock)} required={statement} {...field("date")} />
             {!statement && (
               <>
+                {draft.reportedBy && <p>Reported by {draft.reportedBy}</p>}
                 <label htmlFor="hlt-allergy-confirmedBy">Who confirmed it?</label>
                 <Input {...field("confirmedBy")} />
                 <label htmlFor="hlt-allergy-verification">Verification</label>

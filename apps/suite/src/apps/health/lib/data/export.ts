@@ -54,6 +54,12 @@ export interface ExportCounts {
   doses: number;
 }
 
+export class AllergyStatusRequired extends Error {
+  constructor(name: string) {
+    super(`Check the allergy status for ${name} in Medicines before downloading a file.`);
+  }
+}
+
 export const SIMPLE = {
   heartRate: { metric: "heartRate", unit: "/min" },
   steps: { metric: "steps", unit: "{steps}" },
@@ -374,6 +380,8 @@ export async function exportHealth(
       store.loadWorkouts(),
       loadAllergies(store),
     ]);
+  const unknown = allergies.find((item) => item.status === "unknown");
+  if (unknown) throw new AllergyStatusRequired(unknown.name);
   const entries = new Map(loaded.map((entry) => [entry.iri, entry]));
   for (const entry of options.unsaved)
     if (entry.at >= range.start && entry.at < range.end) entries.set(entry.iri, entry);

@@ -16,6 +16,9 @@ const coding = (system: string, code: string) => ({
   coding: [{ system, code }] as [{ system: string; code: string }],
 });
 const unspecified = "Reaction not recorded";
+const presumed = "Presumed (unconfirmed)";
+const verifier = "Confirmed by ";
+const unverifiedName = "Name on record · ";
 // A severity with no description still needs a manifestation in R4. Quote
 // that exact placeholder if it was the person's own reaction text.
 const reserved = /^(?:Reported: )*Reaction not recorded$/u;
@@ -33,13 +36,24 @@ export function allergyFile(entry: AllergyDraft, index: number): AllergyInput {
       clinicalStatus: coding(CLINICAL, "active"),
       verificationStatus: coding(VERIFICATION, "unconfirmed"),
     };
+  const qualifier = [
+    verification === "presumed" ? presumed : "",
+    confirmedBy.trim()
+      ? (verification === "confirmed" ? verifier : unverifiedName) + confirmedBy
+      : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
   return {
     ...base,
     ...(kind === "unsure" ? {} : { type: kind }),
     ...(date ? { onsetDateTime: date } : {}),
     ...(status === "unknown" ? {} : { clinicalStatus: coding(CLINICAL, status) }),
-    verificationStatus: coding(VERIFICATION, verification),
-    ...(confirmedBy.trim() ? { asserter: { display: confirmedBy } } : {}),
+    verificationStatus: {
+      ...coding(VERIFICATION, verification === "presumed" ? "unconfirmed" : verification),
+      ...(qualifier ? { text: qualifier } : {}),
+    },
+    ...(entry.reportedBy ? { asserter: { display: entry.reportedBy } } : {}),
     ...(reaction.trim() || severity
       ? {
           reaction: [
@@ -62,7 +76,12 @@ export function allergyFile(entry: AllergyDraft, index: number): AllergyInput {
   };
 }
 export function allergyDraft(resource: AllergyResource): AllergyDraft | undefined {
-  const verification = resource.verificationStatus?.coding[0].code ?? "unconfirmed";
+  const code = resource.verificationStatus?.coding[0].code ?? "unconfirmed";
+  const description = resource.verificationStatus?.text ?? "";
+  const verification =
+    code === "unconfirmed" && (description === presumed || description.startsWith(`${presumed}\n`))
+      ? "presumed"
+      : code;
   if (verification === "entered-in-error" || verification === "refuted") return;
   const name = resource.code.text;
   if (statementName(name)) {
@@ -74,6 +93,7 @@ export function allergyDraft(resource: AllergyResource): AllergyDraft | undefine
       resource.clinicalStatus?.coding[0].code !== "active" ||
       !resource.verificationStatus ||
       verification === "presumed" ||
+      description ||
       resource.type ||
       resource.onsetDateTime ||
       resource.reaction ||
@@ -83,6 +103,8 @@ export function allergyDraft(resource: AllergyResource): AllergyDraft | undefine
       return;
     return { ...blankAllergy, name, kind: "none", date: resource.recordedDate.slice(0, 10) };
   }
+  const label = verification === "confirmed" ? verifier : unverifiedName;
+  const who = description.replace(`${presumed}\n`, "");
   const reaction = resource.reaction?.[0];
   const words = reaction?.manifestation[0].text;
   return {
@@ -92,7 +114,8 @@ export function allergyDraft(resource: AllergyResource): AllergyDraft | undefine
     verification,
     date: resource.onsetDateTime?.slice(0, 10) ?? "",
     note: resource.note?.[0].text ?? "",
-    confirmedBy: resource.asserter?.display ?? "",
+    confirmedBy: who.startsWith(label) ? who.slice(label.length) : "",
+    ...(resource.asserter ? { reportedBy: resource.asserter.display } : {}),
     reaction:
       words && reserved.test(words)
         ? words === unspecified

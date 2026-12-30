@@ -17,6 +17,8 @@ export interface AllergyDraft {
   severity: string;
   date: string;
   confirmedBy: string;
+  /** The source of a report can be different from the person who verified it. */
+  reportedBy?: string;
   status: string;
   verification: string;
   note: string;
@@ -126,6 +128,7 @@ function parsedAllergy(
     reaction: data.reactionText ?? "",
     severity: data.reactionSeverity ?? "",
     confirmedBy: data.confirmedBy ?? "",
+    ...(details.source ? { reportedBy: details.source } : {}),
     status: data.clinicalStatus ?? "unknown",
     verification,
   };
@@ -217,7 +220,11 @@ export function allergyText(item: AllergyDraft, notes = false) {
     item.reaction,
     item.severity,
     item.date,
-    item.confirmedBy && `Confirmed by ${item.confirmedBy}`,
+    item.reportedBy && `Reported by ${item.reportedBy}`,
+    item.confirmedBy &&
+      (item.verification === "confirmed"
+        ? `Confirmed by ${item.confirmedBy}`
+        : `Name on record · ${item.confirmedBy}`),
     notes && item.note,
   ]
     .filter(Boolean)
@@ -249,6 +256,7 @@ async function confirmAttempt(
       : { ...draft, name: draft.name.trim() };
   if (
     !stored ||
+    stored.reportedBy !== desired.reportedBy ||
     (Object.keys(blankAllergy) as (keyof AllergyDraft)[]).some(
       (key) => stored[key] !== desired[key],
     )
@@ -286,6 +294,7 @@ export async function saveAllergy(
     const details = new Details(iri, document, DataFactory);
     details.name = draft.name.trim();
     details.note = draft.note;
+    if (draft.reportedBy !== undefined) details.source = draft.reportedBy;
     Object.assign(new HealthAllergy.Wrapper(iri, document, DataFactory).mark(), {
       allergyKind: draft.kind,
       clinicalStatus: draft.status,

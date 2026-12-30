@@ -131,6 +131,13 @@ function observation(input: Record<string, unknown>, resourceId: string): Observ
 
 /** Return fresh validated JSON for this exporter's subset; not a FHIR profile validator. */
 export function assertFhirBundle(input: unknown): FhirBundle {
+  return checkedBundle(input, false);
+}
+/** The import preview can recover older Health files and flag uncertainties. */
+export function readHealthBackup(input: unknown): FhirBundle {
+  return checkedBundle(input, true);
+}
+function checkedBundle(input: unknown, restoring: boolean): FhirBundle {
   const value = fields(input, ["resourceType", "type", "timestamp"], ["entry"]);
   valid(
     value.resourceType === "Bundle" && value.type === "collection" && date(value.timestamp, false),
@@ -254,7 +261,11 @@ export function assertFhirBundle(input: unknown): FhirBundle {
         effectiveDateTime,
       };
     } else if (resource.resourceType === "AllergyIntolerance") {
-      materialized = allergyResource(resource, subject(resource.patient));
+      materialized = allergyResource(
+        resource,
+        subject(resource.patient),
+        restoring ? "restore" : "check",
+      );
     } else if (resource.resourceType === "Immunization") {
       const immunization = fields(resource, [
         "resourceType",

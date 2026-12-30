@@ -8,6 +8,7 @@ import { useId, useMemo, useState } from "react";
 import { IncompleteAllergies } from "../lib/data/allergies";
 import { presetStart } from "../lib/data/appointment";
 import {
+  AllergyStatusRequired,
   civilToday,
   EARLIEST_EXPORT_DATE,
   type ExportCounts,
@@ -74,7 +75,8 @@ export function ExportView() {
       setIncludeAllergyNotes(false);
       setPhase("done");
     } catch (cause) {
-      if (cause instanceof IncompleteAllergies)
+      if (cause instanceof AllergyStatusRequired) fail(cause.message);
+      else if (cause instanceof IncompleteAllergies)
         fail("Couldn't read every allergy. Check the list in Medicines. No file was made.");
       else if (cause instanceof FhirExportError && cause.code === "TOO_MANY_RECORDS")
         fail("That's too many readings for one file. Choose a shorter date range.", RANGE_ERROR);

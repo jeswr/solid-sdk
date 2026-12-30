@@ -666,3 +666,98 @@ describe("restoring an older allergy list", () => {
     expect(await loadAllergies(store)).toHaveLength(2);
   });
 });
+
+describe("FHIR R4 allergy constraints", () => {
+  const options = { clock: () => new Date("2026-12-01"), uuid: () => crypto.randomUUID() };
+  const blank = { observations: [], medications: [], conditions: [] };
+  it("does not give a caller's allergy to a different patient or read past the combined limit", async () => {
+    const { buildFhirBundle, MAX_FHIR_RECORDS } = await import("../src/apps/health/lib/fhir");
+    const { allergyFile } = await import("../src/apps/health/lib/data/allergy-file");
+    const mine = {
+      ...allergyFile(sample, 0),
+      patient: { reference: "https://example.org/Patient/a" },
+    };
+    expect
+      .soft(() =>
+        buildFhirBundle(
+          { ...blank, allergies: [mine] },
+          { ...options, patientReference: "https://example.org/Patient/b" },
+        ),
+      )
+      .toThrow();
+    expect
+      .soft(() =>
+        buildFhirBundle(
+          { ...blank, observations: new Array(MAX_FHIR_RECORDS), allergies: new Array(1) },
+          options,
+        ),
+      )
+      .toThrow(/Too many/);
+  });
+  it("requires clinical status except on an entry made in error and preserves uncertainty in old backups", async () => {
+    const { buildFhirBundle, assertFhirBundle } = await import("../src/apps/health/lib/fhir");
+    const { previewHealthFile } = await import("../src/apps/health/lib/data/fhir-import");
+    const { allergyFile } = await import("../src/apps/health/lib/data/allergy-file");
+    const value = allergyFile(sample, 0);
+    const data = buildFhirBundle({ ...blank, allergies: [value] }, options);
+    const copy = JSON.parse(JSON.stringify(data));
+    const resource = copy.entry[0].resource;
+    resource.verificationStatus.coding[0].code = "entered-in-error";
+    expect.soft(() => assertFhirBundle(copy)).toThrow();
+    expect.soft(previewHealthFile(JSON.stringify(copy)).allergies).toBeUndefined();
+    delete resource.clinicalStatus;
+    expect(assertFhirBundle(copy).entry).toHaveLength(1);
+    resource.verificationStatus.coding[0].code = "confirmed";
+    expect.soft(() => assertFhirBundle(copy)).toThrow();
+    expect.soft(previewHealthFile(JSON.stringify(copy)).allergies?.[0]?.status).toBe("unknown");
+    delete value.clinicalStatus;
+    expect.soft(() => buildFhirBundle({ ...blank, allergies: [value] }, options)).toThrow();
+    const presumed = allergyFile({ ...sample, verification: "presumed" }, 0);
+    expect.soft(presumed.verificationStatus?.coding[0].code).toEqual("unconfirmed");
+    const other = JSON.parse(JSON.stringify(data));
+    other.entry[0].resource.verificationStatus.coding[0].code = "presumed";
+    expect.soft(() => assertFhirBundle(other)).toThrow();
+    expect(previewHealthFile(JSON.stringify(other)).allergies?.[0]?.verification).toBe("presumed");
+  });
+  it("keeps a reporter distinct from a verifier in the file, the record and the appointment", async () => {
+    const { allergyDraft, allergyFile } = await import("../src/apps/health/lib/data/allergy-file");
+    const { allergySummary } = await import("../src/apps/health/lib/data/allergies");
+    const { allergyResource } = await import("../src/apps/health/lib/fhir/allergy");
+    const patient = { display: "Patient not supplied" as const };
+    const resource = allergyResource(
+      allergyFile({ ...sample, verification: "unconfirmed", confirmedBy: "" }, 0),
+      patient,
+    );
+    resource.asserter = { display: "Patient" };
+    const draft = allergyDraft(resource) as AllergyDraft;
+    expect.soft(draft).toMatchObject({ reportedBy: "Patient", confirmedBy: "" });
+    expect.soft(allergySummary(draft)).not.toContain("Confirmed by Patient");
+    expect.soft(allergySummary(draft)).toContain("Reported by Patient");
+    const store = setup();
+    await saveAllergy(store, "one", draft);
+    const original = (await loadAllergies(store))[0] as Allergy;
+    expect.soft(original).toMatchObject({ reportedBy: "Patient", verification: "unconfirmed" });
+    const updated = { ...original, confirmedBy: "Clinic", verification: "confirmed" };
+    await saveAllergy(store, "one", updated, original);
+    const file = allergyFile((await loadAllergies(store))[0] as Allergy, 0);
+    expect.soft(file.asserter?.display).toBe("Patient");
+    expect(allergyDraft(allergyResource(file, patient))).toMatchObject({
+      reportedBy: "Patient",
+      confirmedBy: "Clinic",
+    });
+  });
+});
+
+it("names the record to review when an unknown clinical status prevents export", async () => {
+  const { exportHealth } = await import("../src/apps/health/lib/data/export");
+  const store = setup();
+  await saveAllergy(store, "one", { ...sample, status: "unknown" });
+  const end = new Date("2026-11-10");
+  await expect(
+    exportHealth(
+      store,
+      { start: new Date("2026-01-02"), end },
+      { clock: () => end, uuid: () => crypto.randomUUID(), unsaved: [] },
+    ),
+  ).rejects.toThrow(/status.*Example/i);
+});

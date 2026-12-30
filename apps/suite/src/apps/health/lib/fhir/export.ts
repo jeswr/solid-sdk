@@ -110,7 +110,8 @@ export function buildFhirBundle(input: HealthRecords, options: FhirExportOptions
     ["observations", "medications", "conditions"],
     ["administrations", "immunizations", "allergies"],
   );
-  const allergies = array(data.allergies ?? [], "INVALID_INPUT");
+  const reported = Object.hasOwn(data, "allergies") ? data.allergies : [];
+  const allergyCount = arrayLength(reported, "INVALID_INPUT");
   const given = Object.hasOwn(data, "administrations") ? data.administrations : [];
   const vaccines = Object.hasOwn(data, "immunizations") ? data.immunizations : [];
   const observationCount = arrayLength(data.observations, "INVALID_INPUT");
@@ -124,7 +125,7 @@ export function buildFhirBundle(input: HealthRecords, options: FhirExportOptions
       conditionCount +
       administrationCount +
       immunizationCount +
-      allergies.length,
+      allergyCount,
   );
   const injected = record(options, ["uuid", "clock"], ["patientReference"], "INVALID_OPTIONS");
   const { uuid: generateUuid, clock } = injected;
@@ -144,6 +145,7 @@ export function buildFhirBundle(input: HealthRecords, options: FhirExportOptions
   const conditions = array(data.conditions, "INVALID_INPUT", conditionCount);
   const administrations = array(given, "INVALID_INPUT", administrationCount);
   const immunizations = array(vaccines, "INVALID_INPUT", immunizationCount);
+  const allergies = array(reported, "INVALID_INPUT", allergyCount);
   const resources: FhirResource[] = [];
   for (const value of observations) resources.push(observation(value, patientUrl));
   for (const item of medications) {
@@ -227,7 +229,8 @@ export function buildFhirBundle(input: HealthRecords, options: FhirExportOptions
       occurrenceDateTime: value.occurrence,
     });
   }
-  for (const entry of allergies) resources.push(allergyResource(entry, subject(patientUrl)));
+  for (const entry of allergies)
+    resources.push(allergyResource(entry, subject(patientUrl), "build"));
   const ids = new Set<string>();
   for (const resource of resources) {
     const key = `${resource.resourceType}/${resource.id}`;

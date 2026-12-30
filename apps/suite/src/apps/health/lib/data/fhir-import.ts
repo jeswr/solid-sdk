@@ -2,13 +2,13 @@
 import { mapConcurrent } from "@/lib/parallel";
 import { fingerprint } from "../browser/chunks";
 import { localZone } from "../diary-time";
-import {
-  assertFhirBundle,
-  type FhirResource,
-  type MedicationStatementResource,
-  type ObservationInput,
-  type ObservationResource,
+import type {
+  FhirResource,
+  MedicationStatementResource,
+  ObservationInput,
+  ObservationResource,
 } from "../fhir";
+import { readHealthBackup } from "../fhir/check";
 import { METRIC_CODES } from "../fhir/codes";
 import { FHIR_DAYS, readTiming } from "../fhir/timing";
 import { validateSchedule } from "../medication";
@@ -315,7 +315,7 @@ export function previewHealthFile(json: string): HealthFile {
         }
       }
     }
-  const bundle = assertFhirBundle(raw);
+  const bundle = readHealthBackup(raw);
   const plan: HealthFile = {
     readings: [],
     records: [],
