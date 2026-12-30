@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { DataFactory } from "n3";
-import { caseRow, judge, KeyChange, type Rule } from "../key-change/cases.ts";
+import { caseRow, evidenceFaults, judge, KeyChange, type Rule } from "../key-change/cases.ts";
 import type { Finding, Part } from "../model.ts";
 import { FORMAL, SPECS } from "../names.ts";
 
@@ -31,15 +31,14 @@ const part: Part = {
         !proofs.includes(`\ntheorem ${c.theorem} `)
       )
         findings.push({ where: c.value, what: `${PROOFS} has no theorem ${c.theorem}` });
-      if (c.sent > c.received || c.received > c.decided)
-        findings.push({ where: c.value, what: "its times are not in order" });
+      for (const what of evidenceFaults(c)) findings.push({ where: c.value, what });
     }
     const document = inOneLine(context.read(AUTHORITY));
     for (const rule of rules)
       if (!rule.proposed && !document.includes(rule.statement))
         findings.push({ where: rule.value, what: `${AUTHORITY} does not say so` });
     const table = [
-      "| Case | What happens | Published rule | Proposed rule | Theorem |",
+      "| Case | What happens | Published rule | Proposed rule | Related Lean statement |",
       "|---|---|---|---|---|",
       ...cases.map(caseRow),
     ].join("\n");

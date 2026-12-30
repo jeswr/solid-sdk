@@ -14,6 +14,13 @@ assumed to work: the `key` of a message is the key that really signed it. The pr
 about running code. They are only as good as the match between the definitions below and the text
 of `12-identity.md` and `14-delegated-authority.md`.
 
+**What the model leaves out.** Each of the two predicates below compares only how a mandate is tied to
+its agent. They take for granted a well-formed mandate for the version in use, a proof that verified,
+evidence about keys that may be used for this decision, and an authenticated status answer for this
+very mandate. Issuer, scope, delegation, the message's own dates, replay and approvals are not
+modelled. All of those checks remain necessary. That a mandate counts from its start until just
+before its end is this model's reading.
+
 Nothing here is published wording. The proposed rule changes what a specification requires, so it
 waits for the maintainer.
 -/
@@ -65,11 +72,9 @@ structure Mandate where
   start : Time
   stop : Time
 
-/-- A status answer about one mandate. `stopped` is new in the proposal: keys of the agent that
-the mandate no longer covers. -/
+/-- What an authenticated status answer about one mandate says. -/
 structure Status where
   withdrawn : Bool
-  stopped : List Key
 
 /-- Inbound integrity (CORE-IN-1, ID-5): the key belonged to the stated sender at first receipt. -/
 def integrity (v : View) (m : Msg) : Prop := v.gives m.key m.sender m.received
@@ -82,9 +87,9 @@ def inForce (M : Mandate) (s : Status) (now : Time) : Prop :=
 def acceptsByKey (v : View) (M : Mandate) (s : Status) (m : Msg) (now : Time) : Prop :=
   integrity v m ∧ inForce M s now ∧ M.agent = m.sender ∧ M.agentKey = m.key
 
-/-- The proposed rule: the mandate names the sender, and its status does not stop the key. -/
+/-- The proposed rule: the mandate names the sender. -/
 def acceptsByName (v : View) (M : Mandate) (s : Status) (m : Msg) (now : Time) : Prop :=
-  integrity v m ∧ inForce M s now ∧ M.agent = m.sender ∧ m.key ∉ s.stopped
+  integrity v m ∧ inForce M s now ∧ M.agent = m.sender
 
 instance (v : View) (m : Msg) : Decidable (integrity v m) := by
   unfold integrity; infer_instance
@@ -95,8 +100,8 @@ instance (v : View) (M : Mandate) (s : Status) (m : Msg) (t : Time) :
 instance (v : View) (M : Mandate) (s : Status) (m : Msg) (t : Time) :
     Decidable (acceptsByName v M s m t) := by unfold acceptsByName; infer_instance
 
-/-- Nothing withdrawn and no key stopped. -/
-def clear : Status := ⟨false, []⟩
+/-- The mandate is not withdrawn. -/
+def clear : Status := ⟨false⟩
 
 /-- `agent` has `old` until `change`, and `new` from that instant. -/
 def rotated (agent : Name) (old new : Key) (start change stop : Time) : View :=
@@ -113,17 +118,17 @@ def exMandate : Mandate := ⟨1, 10, 0, 100⟩
 
 /-! ## 1. An ordinary change of key -/
 
-/-- **Proposed rule: the mandate still works.** At every moment of the mandate there is a key with
-which the agent's message is accepted, before, at and after the change. -/
+/-- **Proposed rule: the mandate still works.** For every time of receipt inside the mandate, the view
+of a changed key, with nothing blocked, gives a key with which the agent's message is accepted. -/
 theorem name_survives_change
     (M : Mandate) (old new : Key) (change : Time) (t : Time) (h₁ : M.start ≤ t) (h₂ : t < M.stop) :
-    ∃ key, ∀ signed, acceptsByName (rotated M.agent old new M.start change M.stop) M clear
-      ⟨M.agent, key, M.agent, signed, t⟩ t := by
+    ∃ key, ∀ signed, signed ≤ t → acceptsByName
+      (rotated M.agent old new M.start change M.stop) M clear ⟨M.agent, key, M.agent, signed, t⟩ t := by
   by_cases h : t < change
-  · exact ⟨old, fun _ => ⟨⟨by simp [rotated], _, List.mem_cons_self, rfl, rfl, h₁, h⟩,
-      ⟨h₁, h₂, rfl⟩, rfl, by simp [clear]⟩⟩
-  · exact ⟨new, fun _ => ⟨⟨by simp [rotated], _, List.mem_cons_of_mem _ List.mem_cons_self,
-      rfl, rfl, Nat.le_of_not_lt h, h₂⟩, ⟨h₁, h₂, rfl⟩, rfl, by simp [clear]⟩⟩
+  · exact ⟨old, fun _ _ => ⟨⟨by simp [rotated], _, List.mem_cons_self, rfl, rfl, h₁, h⟩,
+      ⟨h₁, h₂, rfl⟩, rfl⟩⟩
+  · exact ⟨new, fun _ _ => ⟨⟨by simp [rotated], _, List.mem_cons_of_mem _ List.mem_cons_self,
+      rfl, rfl, Nat.le_of_not_lt h, h₂⟩, ⟨h₁, h₂, rfl⟩, rfl⟩⟩
 
 /-- **Published rule: the mandate is dead from the change on.** No message received from then on is
 accepted, whichever key signed it and whatever the status says. -/
@@ -157,23 +162,26 @@ theorem late_old_key_refused
   · exact absurd hstop (Nat.not_lt.mpr hm)
   · exact hne (hkey.symm.trans hk.symm)
 
-/-- First received before the change and decided after it, for example because a person was asked:
-the key is judged at first receipt, so the message is still accepted. -/
+/-- First received before the change and decided after it, for example because a person was asked. The
+key is judged at first receipt, so an ordinary change does not undo the binding. When the message is
+taken up again every other check runs again too, and only the status is in this model. -/
 theorem held_across_change
     (M : Mandate) (old new : Key) (change now : Time) (m : Msg)
     (hs : m.sender = M.agent) (hk : m.key = old)
-    (h₁ : M.start ≤ m.received) (h₂ : m.received < change) (h₃ : m.received ≤ now)
+    (h₁ : M.start ≤ m.received) (h₂ : m.received < change) (h₃ : change ≤ now)
     (h₄ : now < M.stop) :
     acceptsByName (rotated M.agent old new M.start change M.stop) M clear m now :=
   ⟨⟨by simp [rotated], _, List.mem_cons_self, hk.symm, hs.symm, h₁, h₂⟩,
-    ⟨Nat.le_trans h₁ h₃, h₄, rfl⟩, hs.symm, by simp [clear]⟩
+    ⟨Nat.le_trans h₁ (Nat.le_trans (Nat.le_of_lt h₂) h₃), h₄, rfl⟩, hs.symm⟩
 
-/-- The late message is refused, the same request signed with the new key is accepted, and the
-message that arrived in time is accepted when it is decided later. -/
+/-- The late message is refused. A new message signed with the new key is accepted. The message that
+arrived in time is accepted when it is decided later, and refused when the mandate was withdrawn
+while it was held. -/
 theorem late_witness :
     ¬ acceptsByName exView exMandate clear ⟨1, 10, 1, 49, 51⟩ 51 ∧
     acceptsByName exView exMandate clear ⟨1, 11, 1, 52, 52⟩ 52 ∧
-    acceptsByName exView exMandate clear ⟨1, 10, 1, 49, 49⟩ 60 := by decide
+    acceptsByName exView exMandate clear ⟨1, 10, 1, 49, 49⟩ 60 ∧
+    ¬ acceptsByName exView exMandate ⟨true⟩ ⟨1, 10, 1, 49, 49⟩ 60 := by decide
 
 /-! ## 3. A copied mandate -/
 
@@ -184,18 +192,19 @@ abbrev Custody := Name → Key → Time → Prop
 def Msg.genuine (c : Custody) (m : Msg) : Prop :=
   c m.signer m.key m.signed ∧ m.signed ≤ m.received
 
-/-- **What the identity profile has to provide for one name (ASM-15).** Whenever the view gives a
-key for the name, nobody else could sign with that key up to then. -/
+/-- **What has to hold for one name (ASM-15).** Whenever the view gives a key for the name, nobody
+else could sign with that key up to then. This is more than correct entries: a key that is rightly
+the agent's and that somebody else can also use breaks it. -/
 def OnlyOwnKeys (v : View) (c : Custody) (n : Name) : Prop :=
   ∀ key t, v.gives key n t → ∀ who s, s ≤ t → c who key s → who = n
 
 /-- **Proposed rule: a copied mandate is useless to anybody else**, as long as the identity profile
-gives only the agent's own keys for the agent. -/
+gives only the agent's own keys for the agent, and nobody else can use one of them. -/
 theorem copied_mandate_useless
     (v : View) (c : Custody) (M : Mandate) (s : Status) (m : Msg) (now : Time)
     (hview : OnlyOwnKeys v c M.agent) (hgen : m.genuine c)
     (h : acceptsByName v M s m now) : m.signer = M.agent := by
-  obtain ⟨hint, _, hname, _⟩ := h
+  obtain ⟨hint, _, hname⟩ := h
   exact hview m.key m.received (hname ▸ hint) m.signer m.signed hgen.2 hgen.1
 
 /-- **Published rule: the same, from less.** It needs only that nobody else can use the one key that
@@ -212,7 +221,7 @@ def exCustody : Custody := fun who key _ =>
   (who = 1 ∧ (key = 10 ∨ key = 11)) ∨ (who = 2 ∧ key = 20)
 
 /-- The hypotheses of both theorems can be met by a run in which a message is accepted. The other
-agent, which shows the same mandate, is refused under its own name and under the agent's. -/
+agent, which shows the same mandate, is refused by both rules under its own name and the agent's. -/
 theorem copied_witness :
     OnlyOwnKeys exView exCustody exMandate.agent ∧
     (∀ who t, exCustody who exMandate.agentKey t → who = exMandate.agent) ∧
@@ -221,9 +230,11 @@ theorem copied_witness :
     acceptsByKey exView exMandate clear ⟨1, 10, 1, 40, 40⟩ 40 ∧
     Msg.genuine exCustody ⟨2, 20, 2, 40, 40⟩ ∧
     ¬ acceptsByName exView exMandate clear ⟨2, 20, 2, 40, 40⟩ 40 ∧
-    ¬ acceptsByName exView exMandate clear ⟨1, 20, 2, 40, 40⟩ 40 := by
+    ¬ acceptsByName exView exMandate clear ⟨1, 20, 2, 40, 40⟩ 40 ∧
+    ¬ acceptsByKey exView exMandate clear ⟨2, 20, 2, 40, 40⟩ 40 ∧
+    ¬ acceptsByKey exView exMandate clear ⟨1, 20, 2, 40, 40⟩ 40 := by
   refine ⟨?_, ?_, by simp [Msg.genuine, exCustody], by decide, by decide,
-    by simp [Msg.genuine, exCustody], by decide, by decide⟩
+    by simp [Msg.genuine, exCustody], by decide, by decide, by decide, by decide⟩
   · rintro key t ⟨_, e, he, hk, hn, _, _⟩ who s _ hc
     simp only [exView, List.mem_cons, List.not_mem_nil, or_false] at he
     rcases hc with ⟨hw, _⟩ | ⟨_, hk'⟩
@@ -249,6 +260,19 @@ theorem wrong_key_lets_another_in :
     ¬ acceptsByKey wrongView exMandate clear ⟨1, 20, 2, 40, 40⟩ 40 :=
   ⟨by simp [Msg.genuine, exCustody], by decide, by decide⟩
 
+/-- As before, and a third party can also use the agent's new key (11), which every entry rightly
+gives to the agent. A service that hosts two agents could be such a party. -/
+def sharedCustody : Custody := fun who key t => exCustody who key t ∨ (who = 3 ∧ key = 11)
+
+/-- **A shared key, as a counterexample.** Nothing in the view is wrong, and the third party uses the
+mandate under the proposed rule. The published rule exposes the mandate only to whoever can use the
+one key it names. -/
+theorem shared_key_lets_another_in :
+    Msg.genuine sharedCustody ⟨1, 11, 3, 60, 60⟩ ∧
+    acceptsByName exView exMandate clear ⟨1, 11, 3, 60, 60⟩ 60 ∧
+    ¬ acceptsByKey exView exMandate clear ⟨1, 11, 3, 60, 60⟩ 60 :=
+  ⟨by simp [Msg.genuine, sharedCustody], by decide, by decide⟩
+
 /-- **The comparison of names is needed.** With integrity and the dates alone, the other agent uses
 the copied mandate under its own name. -/
 theorem dropping_the_name_lets_another_in :
@@ -256,107 +280,160 @@ theorem dropping_the_name_lets_another_in :
 
 /-! ## 4. A stolen key -/
 
-/-- **Neither rule stops a thief by itself.** Until somebody acts, the stolen key 10 is accepted. -/
+/-- As before, and from 25 on a thief (3) can use the agent's old key (10). -/
+def theftCustody : Custody := fun who key t => exCustody who key t ∨ (who = 3 ∧ key = 10 ∧ 25 ≤ t)
+
+/-- **Neither rule stops a thief by itself.** Until somebody acts, both accept what the thief signs. -/
 theorem stolen_key_works_at_first :
-    acceptsByName exView exMandate clear ⟨1, 10, 2, 40, 40⟩ 40 ∧
-    acceptsByKey exView exMandate clear ⟨1, 10, 2, 40, 40⟩ 40 := by decide
+    Msg.genuine theftCustody ⟨1, 10, 3, 40, 40⟩ ∧
+    acceptsByName exView exMandate clear ⟨1, 10, 3, 40, 40⟩ 40 ∧
+    acceptsByKey exView exMandate clear ⟨1, 10, 3, 40, 40⟩ 40 :=
+  ⟨by simp [Msg.genuine, theftCustody], by decide, by decide⟩
 
 /-- **Way 1, a block.** A receiver that has blocked the key accepts nothing signed with it, also
 when the message arrived before the block. -/
 theorem blocked_key_refused (v : View) (m : Msg) (h : m.key ∈ v.blocked) : ¬ integrity v m :=
   fun hi => hi.1 h
 
-/-- **Way 2, the mandate's status.** A key that the status answer stops is refused under this
-mandate, whatever the receiver's view of the agent's keys says. -/
-theorem stopped_key_refused (v : View) (M : Mandate) (s : Status) (m : Msg) (now : Time)
-    (h : m.key ∈ s.stopped) : ¬ acceptsByName v M s m now :=
-  fun ha => ha.2.2.2 h
-
-/-- Stopping one key leaves the mandate in force for the agent's other keys. -/
-theorem other_keys_unaffected (v : View) (M : Mandate) (s : Status) (m : Msg) (now : Time)
-    (bad : Key) (hne : m.key ≠ bad) (h : acceptsByName v M s m now) :
-    acceptsByName v M ⟨s.withdrawn, bad :: s.stopped⟩ m now := by
-  obtain ⟨h₁, h₂, h₃, h₄⟩ := h
-  exact ⟨h₁, h₂, h₃, by simp [hne, h₄]⟩
-
-/-- A stopped key can only take away: whatever is accepted with it stopped was accepted without. -/
-theorem stopping_only_narrows (v : View) (M : Mandate) (s : Status) (m : Msg) (now : Time)
-    (keys : List Key) (h : acceptsByName v M ⟨s.withdrawn, keys ++ s.stopped⟩ m now) :
-    acceptsByName v M s m now := by
-  obtain ⟨h₁, h₂, h₃, h₄⟩ := h
-  exact ⟨h₁, h₂, h₃, fun hk => h₄ (List.mem_append_right _ hk)⟩
-
-/-- The status place over time, for one mandate. -/
+/-- What the status place of one mandate says over time. -/
 abbrev Place := Time → Status
 
-/-- **How soon, by the status.** For an action with lasting effect the answer is made at or after
-receipt (AU-7a). So once the place says from `at_` on that the key is stopped, no message received
-from then on is accepted with that key. -/
-theorem stopped_at_once (v : View) (M : Mandate) (place : Place) (bad : Key) (at_ : Time)
-    (hplace : ∀ t, at_ ≤ t → bad ∈ (place t).stopped)
-    (m : Msg) (made now : Time) (hkey : m.key = bad) (hrec : at_ ≤ m.received)
-    (hfresh : m.received ≤ made) : ¬ acceptsByName v M (place made) m now :=
-  stopped_key_refused v M _ m now (hkey ▸ hplace made (Nat.le_trans hrec hfresh))
+/-- **Way 2, the withdrawal.** For an action with lasting effect the answer is made at or after
+receipt (AU-7a). Once the place says from `from_` on that the mandate is withdrawn, neither rule
+accepts a message received from then on, whichever key signed it. -/
+theorem withdrawn_refused (v : View) (M : Mandate) (place : Place) (from_ : Time)
+    (hplace : ∀ t, from_ ≤ t → (place t).withdrawn = true)
+    (m : Msg) (made now : Time) (hrec : from_ ≤ m.received) (hfresh : m.received ≤ made) :
+    ¬ acceptsByName v M (place made) m now ∧ ¬ acceptsByKey v M (place made) m now := by
+  have h := hplace made (Nat.le_trans hrec hfresh)
+  constructor <;> rintro ⟨_, ⟨_, _, hs⟩, _⟩ <;> rw [h] at hs <;> exact absurd hs (by decide)
+
+/-- A place that says from 42 on that the mandate is withdrawn. -/
+def exPlace : Place := fun t => ⟨decide (42 ≤ t)⟩
+
+/-- The hypotheses can be met. A receiver whose answer was made at 41, just before the withdrawal, may
+still decide at 43: a fresh answer is not knowledge of what happened since. -/
+theorem withdrawn_witness :
+    (∀ t, 42 ≤ t → (exPlace t).withdrawn = true) ∧
+    acceptsByName exView exMandate (exPlace 41) ⟨1, 10, 3, 40, 40⟩ 43 ∧
+    ¬ acceptsByName exView exMandate (exPlace 42) ⟨1, 10, 3, 42, 42⟩ 43 :=
+  ⟨fun t h => by simp [exPlace, h], by decide, by decide⟩
 
 /-- The identity source over time: what a register, or a document, says at each moment. -/
 abbrev Source := Time → View
 
-/-- **Way 3, the identity source, and how soon.** A receiver uses an answer fetched at `fetched` for
-at most `reuse`. If the source, asked from `ended` on, no longer gives the key to the agent for any
-time from `ended` on, the key is refused for every message received at or after `ended + reuse`. -/
-theorem ended_after_reuse (src : Source) (M : Mandate) (s : Status) (bad : Key) (ended reuse : Time)
-    (hsrc : ∀ t, ended ≤ t → ∀ u, ended ≤ u → ¬ (src t).gives bad M.agent u)
-    (m : Msg) (fetched now : Time) (hkey : m.key = bad)
-    (hrec : ended + reuse ≤ m.received) (hreuse : m.received ≤ fetched + reuse) :
-    ¬ acceptsByName (src fetched) M s m now := by
-  rintro ⟨hint, _, hname, _⟩
-  have hf : ended ≤ fetched := Nat.le_of_add_le_add_right (Nat.le_trans hrec hreuse)
-  exact hsrc fetched hf m.received (Nat.le_trans (Nat.le_add_right _ _) hrec) (hkey ▸ hname ▸ hint)
+/-- An answer fetched at `f` may be used at `now` while it has not expired, and only as long as the
+receiver has fetched no later one. `fetches` are all the times at which this receiver asked. -/
+def Usable (reuse : Time) (fetches : List Time) (f now : Time) : Prop :=
+  f ∈ fetches ∧ f ≤ now ∧ now < f + reuse ∧ ∀ g ∈ fetches, g ≤ now → g ≤ f
 
-/-- A source that ends key 10 for the agent at 30 and gives it key 11 instead. -/
+instance (r : Time) (l : List Time) (f t : Time) : Decidable (Usable r l f t) := by
+  unfold Usable; infer_instance
+
+/-- The source, asked from `ended` on, gives the key to the name for no time from `ended` on. -/
+def EndedAt (src : Source) (key : Key) (name : Name) (ended : Time) : Prop :=
+  ∀ t, ended ≤ t → ∀ u, ended ≤ u → ¬ (src t).gives key name u
+
+/-- An answer from after the end refuses every message first received after the end. -/
+theorem newer_answer_refuses (src : Source) (M : Mandate) (s : Status) (bad : Key) (ended : Time)
+    (hsrc : EndedAt src bad M.agent ended) (m : Msg) (f now : Time) (hkey : m.key = bad)
+    (hrec : ended ≤ m.received) (hf : ended ≤ f) : ¬ acceptsByName (src f) M s m now := by
+  rintro ⟨hint, _, hname⟩
+  exact hsrc f hf m.received hrec (hkey ▸ hname ▸ hint)
+
+/-- **Way 3, the end of the key: at the latest after the time of reuse.** -/
+theorem ended_after_reuse (src : Source) (M : Mandate) (s : Status) (bad : Key)
+    (ended reuse : Time) (fetches : List Time) (hsrc : EndedAt src bad M.agent ended)
+    (m : Msg) (f now : Time) (hkey : m.key = bad) (hrec : ended ≤ m.received)
+    (huse : Usable reuse fetches f now) (hnow : ended + reuse ≤ now) :
+    ¬ acceptsByName (src f) M s m now :=
+  newer_answer_refuses src M s bad ended hsrc m f now hkey hrec
+    (Nat.le_of_add_le_add_right (Nat.le_of_lt (Nat.lt_of_le_of_lt hnow huse.2.2.1)))
+
+/-- **A receiver that has learned of the end does not wait.** Once it has asked at or after the end,
+an older answer that has not expired is no longer usable (CORE-S-2). -/
+theorem ended_once_learned (src : Source) (M : Mandate) (s : Status) (bad : Key)
+    (ended reuse : Time) (fetches : List Time) (hsrc : EndedAt src bad M.agent ended)
+    (m : Msg) (f g now : Time) (hkey : m.key = bad) (hrec : ended ≤ m.received)
+    (huse : Usable reuse fetches f now) (hg : g ∈ fetches) (hlearned : ended ≤ g) (hgn : g ≤ now) :
+    ¬ acceptsByName (src f) M s m now :=
+  newer_answer_refuses src M s bad ended hsrc m f now hkey hrec
+    (Nat.le_trans hlearned (huse.2.2.2 g hg hgn))
+
+/-- A source that ends key 10 for the agent at 30 and gives it key 11 from then on. Nothing in it is
+blocked, so every refusal below comes from the end of the key. -/
 def exSource : Source := fun t =>
-  if t < 30 then ⟨[⟨10, 1, 0, 100⟩], []⟩ else ⟨[⟨10, 1, 0, 30⟩, ⟨11, 1, 30, 100⟩], [10]⟩
+  if t < 30 then ⟨[⟨10, 1, 0, 100⟩], []⟩ else ⟨[⟨10, 1, 0, 30⟩, ⟨11, 1, 30, 100⟩], []⟩
 
-/-- **The bound is exact.** With a reuse of 20, the stolen key is accepted at 49 on an answer from
-29, and not at 50. The status way refuses it at 30 already, on the same old answer about keys, while
-the agent goes on under the same mandate with its new key. -/
-theorem how_soon_witness :
-    acceptsByName (exSource 29) exMandate clear ⟨1, 10, 2, 49, 49⟩ 49 ∧
-    (∀ t, 30 ≤ t → ¬ (exSource t).gives 10 1 50) ∧
-    ¬ acceptsByName (exSource 30) exMandate clear ⟨1, 10, 2, 50, 50⟩ 50 ∧
-    ¬ acceptsByName (exSource 29) exMandate ⟨false, [10]⟩ ⟨1, 10, 2, 30, 30⟩ 30 ∧
-    acceptsByName (exSource 30) exMandate ⟨false, [10]⟩ ⟨1, 11, 1, 31, 31⟩ 31 := by
-  refine ⟨by decide, ?_, by decide, by decide, by decide⟩
-  intro t ht hg
-  simp only [exSource, Nat.not_lt.mpr ht, if_false] at hg
-  exact hg.1 (by decide)
+theorem exSource_ended : EndedAt exSource 10 1 30 := by
+  rintro t ht u hu ⟨_, e, he, hk, _, _, hstop⟩
+  simp only [exSource, Nat.not_lt.mpr ht, if_false, List.mem_cons, List.not_mem_nil, or_false] at he
+  rcases he with rfl | rfl
+  · exact absurd hstop (Nat.not_lt.mpr hu)
+  · exact absurd hk (by decide)
 
-/-- **Withdrawing and signing again is not enough.** The old mandate is withdrawn and a new one is
-signed for the same agent (key 11 under the published rule). A receiver that still holds the old
-answer about keys lets the thief use the new mandate under the proposed rule, and not under the
-published one. When the new mandate's status stops the key, the thief is refused. -/
-theorem new_mandate_after_theft :
-    let fresh : Mandate := ⟨1, 11, 35, 100⟩
-    ¬ acceptsByName (exSource 29) exMandate ⟨true, []⟩ ⟨1, 10, 2, 40, 40⟩ 40 ∧
-    acceptsByName (exSource 29) fresh clear ⟨1, 10, 2, 40, 40⟩ 40 ∧
-    ¬ acceptsByKey (exSource 29) fresh clear ⟨1, 10, 2, 40, 40⟩ 40 ∧
-    ¬ acceptsByName (exSource 29) fresh ⟨false, [10]⟩ ⟨1, 10, 2, 40, 40⟩ 40 := by decide
+/-- **An example of the times.** With a reuse of 20, a receiver that asked at 29 and not since accepts
+the thief at 48. If it asked again at 35, the old answer is not usable at 36 and the thief is
+refused, while the agent goes on with its new key under the same mandate. -/
+theorem how_soon_example :
+    Msg.genuine theftCustody ⟨1, 10, 3, 48, 48⟩ ∧
+    Usable 20 [29] 29 48 ∧ acceptsByName (exSource 29) exMandate clear ⟨1, 10, 3, 48, 48⟩ 48 ∧
+    ¬ Usable 20 [29, 35] 29 36 ∧ Usable 20 [29, 35] 35 36 ∧
+    ¬ acceptsByName (exSource 35) exMandate clear ⟨1, 10, 3, 36, 36⟩ 36 ∧
+    acceptsByName (exSource 35) exMandate clear ⟨1, 11, 1, 36, 36⟩ 36 :=
+  ⟨by simp [Msg.genuine, theftCustody], by decide, by decide, by decide, by decide, by decide,
+    by decide⟩
+
+/-- A mandate signed after the theft. It names the new key, for the published rule. -/
+def secondMandate : Mandate := ⟨1, 11, 35, 100⟩
+
+/-- **A new mandate too early.** The first mandate is withdrawn, and both rules refuse the thief. A
+second one for the same agent lets the thief in under the proposed rule at every receiver that may
+still use an answer from before the end. The published rule refuses, because the second mandate names
+the new key. -/
+theorem new_mandate_too_early :
+    Msg.genuine theftCustody ⟨1, 10, 3, 40, 40⟩ ∧ Usable 20 [29] 29 40 ∧
+    ¬ acceptsByName (exSource 29) exMandate ⟨true⟩ ⟨1, 10, 3, 40, 40⟩ 40 ∧
+    ¬ acceptsByKey (exSource 29) exMandate ⟨true⟩ ⟨1, 10, 3, 40, 40⟩ 40 ∧
+    acceptsByName (exSource 29) secondMandate clear ⟨1, 10, 3, 40, 40⟩ 40 ∧
+    ¬ acceptsByKey (exSource 29) secondMandate clear ⟨1, 10, 3, 40, 40⟩ 40 :=
+  ⟨by simp [Msg.genuine, theftCustody], by decide, by decide, by decide, by decide, by decide⟩
+
+/-- **A new mandate after the wait.** If it is made available at or after `ended + reuse`, a message
+signed with the ended key is refused at every receiver: nobody has a usable answer from before. -/
+theorem new_mandate_after_wait (src : Source) (M : Mandate) (s : Status) (bad : Key)
+    (ended reuse : Time) (fetches : List Time) (hsrc : EndedAt src bad M.agent ended)
+    (hwait : ended + reuse ≤ M.start) (m : Msg) (f now : Time) (hkey : m.key = bad)
+    (hrec : M.start ≤ m.received) (hnow : m.received ≤ now) (huse : Usable reuse fetches f now) :
+    ¬ acceptsByName (src f) M s m now :=
+  have h := Nat.le_trans hwait hrec
+  ended_after_reuse src M s bad ended reuse fetches hsrc m f now hkey
+    (Nat.le_trans (Nat.le_add_right _ _) h) huse (Nat.le_trans h hnow)
+
+/-- Its hypotheses can be met, and the agent's new key works under such a mandate. -/
+theorem after_wait_witness :
+    EndedAt exSource 10 1 30 ∧ Usable 20 [29, 51] 51 55 ∧
+    acceptsByName (exSource 51) ⟨1, 11, 50, 100⟩ clear ⟨1, 11, 1, 55, 55⟩ 55 ∧
+    ¬ acceptsByName (exSource 51) ⟨1, 11, 50, 100⟩ clear ⟨1, 10, 3, 55, 55⟩ 55 :=
+  ⟨exSource_ended, by decide, by decide, by decide⟩
 
 /-! ## 5. Who may change the keys behind the identifier -/
 
-/-- A request to add an entry: who asks for it, and with which of the agent's keys, if any. -/
+/-- A request to add an entry, made at `time`. `byController` says that the controller of the name was
+established in some way of its own, which the model takes for granted. `withKey` is a key whose
+signature on the request verified. The model has additions only, no replacements or removals. -/
 structure Change where
   entry : Entry
   byController : Bool
   withKey : Option Key
+  time : Time
 
 /-- Proposed (ID-4): only the controller of the name adds a key. A key of the agent is not enough. -/
 def controllerOnly (_ : View) (ch : Change) : Bool := ch.byController
 
-/-- The alternative: a key that the name already has may bring in the next one. -/
+/-- The alternative: a key that the name has at that time may bring in the next one. -/
 def keyIsEnough (v : View) (ch : Change) : Bool :=
-  ch.byController || ch.withKey.any fun k => v.entries.any fun e =>
-    e.key == k && e.name == ch.entry.name && !v.blocked.contains k
+  ch.byController || ch.withKey.any fun k => decide (v.gives k ch.entry.name ch.time)
 
 def step (rule : View → Change → Bool) (v : View) (ch : Change) : View :=
   if rule v ch then { v with entries := ch.entry :: v.entries } else v
@@ -378,14 +455,15 @@ theorem only_controller_adds (v : View) (changes : List Change) (e : Entry)
       · exact .inl h
     · exact .inr ⟨c, List.mem_cons_of_mem _ hc, hb⟩
 
-/-- **With `keyIsEnough` a theft outlives the stolen key.** The thief uses key 10 to add key 20.
-Key 10 is then blocked, and the thief still uses the mandate. With `controllerOnly` it does not. -/
+/-- **With `keyIsEnough` a theft outlives the stolen key.** At 40, while key 10 is valid, the thief uses
+it to add a key of their own (31). Key 10 is then blocked, and the thief still uses the mandate. With
+`controllerOnly` they do not. -/
 theorem stolen_key_brings_in_another :
     let v : View := ⟨[⟨10, 1, 0, 100⟩], []⟩
-    let theft : Change := ⟨⟨20, 1, 0, 100⟩, false, some 10⟩
+    let theft : Change := ⟨⟨31, 1, 40, 100⟩, false, some 10, 40⟩
     let block (w : View) : View := { w with blocked := [10] }
-    acceptsByName (block (step keyIsEnough v theft)) exMandate clear ⟨1, 20, 2, 60, 60⟩ 60 ∧
-    ¬ acceptsByName (block (step controllerOnly v theft)) exMandate clear ⟨1, 20, 2, 60, 60⟩ 60 := by
+    acceptsByName (block (step keyIsEnough v theft)) exMandate clear ⟨1, 31, 3, 60, 60⟩ 60 ∧
+    ¬ acceptsByName (block (step controllerOnly v theft)) exMandate clear ⟨1, 31, 3, 60, 60⟩ 60 := by
   decide
 
 /-! ## 6. The status key is never a key of the agent -/
@@ -405,7 +483,8 @@ instance (v : View) (n : Name) (k : Key) (t : Time) : Decidable (statusKeyNotCur
   unfold statusKeyNotCurrent; infer_instance
 
 /-- **The agent cannot answer for its own mandate**, if the receiver knows every key that the agent
-can sign with. A key that the agent never showed is outside this. -/
+can sign with. That is a strong hypothesis. In practice the comparison finds only the reuse of a key
+that the receiver knows, so the status key also has to be kept where the agent cannot use it. -/
 theorem agent_cannot_sign_status (v : View) (c : Custody) (agent : Name) (statusKey : Key)
     (hknown : ∀ key t, c agent key t → ∃ e ∈ v.entries, e.name = agent ∧ e.key = key)
     (h : statusKeyApart v agent statusKey) (t : Time) : ¬ c agent statusKey t := by
