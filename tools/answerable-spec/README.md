@@ -51,6 +51,31 @@ vocabularies `answerable`, `answerable-registries` and `answerable-profiles`. Th
 Terms that several areas share are declared in [`formal/terms.ttl`](../../docs/specs/agent/formal/terms.ttl).
 An area declares its own terms in its own folder.
 
+## The check rules
+
+A clause that says which verdict or reason a check gives has that part as an `ans:CheckRule` in
+`formal/rules/<document>.ttl`, written by hand, and links to it with `ans:formalisedBy`. A condition
+that needs facts a trace does not carry stands in the rule's comment. The part
+[`rules`](src/parts/rules.ts) refuses a rule that no clause links to, and a rule that gives a reason
+code none of its clauses prints. It lists the codes that stand only in the text.
+
+- **Order.** `ans:orderedCases` means that the first case that applies wins. Use it only for an order
+  that a clause gives.
+- **Choice.** A default and an allowed alternative are two rules.
+- **Record and reply.** A reason that stays in the record is `ans:recordReason`. `ans:replyReason` is
+  for what is sent.
+- **Two rules at once.** `ans:givesWayTo` stands on the rule that is used only where none of the
+  named ones holds. A comment in the other rule isn't enough. The part refuses a circle.
+- **No order.** `ans:noOrderWith` stands between two rules that can both hold, on both of them,
+  where no document says which one counts.
+- **Review.** A rule with `vs:term_status "testing"` waits for its independent review. The part
+  [`drafts`](src/parts/drafts.ts) lets only clauses and other rules name it. Code that draws or
+  exports a rule has to refuse it too.
+- **Versions.** Every rule says with `ans:appliesUnder` which text, profile version or configuration
+  it holds for, and the part refuses a rule that does not. `ans:coversVersion` and
+  `ans:excludesVersion` name published versions, so that a tool can decide them against what a
+  configuration selects. When neither decides, the answer is unknown, and never yes.
+
 ## The proofs
 
 The part `lean` writes the decision rules and the published configurations as Lean data into
