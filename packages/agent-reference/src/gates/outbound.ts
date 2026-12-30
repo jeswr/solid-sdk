@@ -255,7 +255,9 @@ interface MessageAction {
   /** Whether the people a rule names have approved exactly this action. */
   readonly intentApprovedBy?: (rule: ApprovalsRule) => boolean;
   readonly operation?: Iri;
-  readonly opening?: ActionIntent;
+  readonly opening?: Pick<ActionIntent, "operation" | "purpose" | "target">;
+  /** An approval of this exact message. */
+  readonly approved?: boolean;
 }
 
 type PrincipalUseVerdict = Omit<TermsVerdict, "verdict"> & {
@@ -280,6 +282,7 @@ type RefusalDetails = {
   readonly block?: Resolution;
   readonly recipient?: boolean;
   readonly check?: "mandate" | "limits-approval";
+  readonly carriedItem?: true;
   /** The path that decided it under trust roots. */
   readonly path?: FactRefusal["path"];
 };
@@ -4126,7 +4129,8 @@ export class OutboundGate {
     if (!fact?.terms) {
       if (
         claim.terms &&
-        digestOf(termsForForwarding(claim.terms as ItemTerms, "")) !== digestOf(claim.terms)
+        digestOf(termsForForwarding(claim.terms as unknown as ItemTerms, "")) !==
+          digestOf(claim.terms)
       )
         throw new TypeError("Missing admission time.");
       return undefined;
@@ -4179,7 +4183,11 @@ export class OutboundGate {
     return { terms: verdict, recipientBlock };
   }
 
-  private recipientRole(party: string | undefined, role: string): Resolution | undefined {
+  private recipientRole(
+    party: string | undefined,
+    role: string,
+    record = true,
+  ): Resolution | undefined {
     if (!party) return undefined;
     if (this.deps.roots) {
       const result = this.deps.roots.resolveRecipient(party, undefined, role);
@@ -4199,7 +4207,7 @@ export class OutboundGate {
       registeredRole: true,
       at: this.deps.now(),
     });
-    this.relyOnResolution(resolution);
+    if (record) this.relyOnResolution(resolution);
     return resolution;
   }
 
@@ -4223,7 +4231,12 @@ export class OutboundGate {
   }
 
   /** Data terms: do the terms on each item allow this use and this recipient? */
-  private modelTerms(rules: TermsVerdict, intent: ActionIntent, item: string): TermsVerdict {
+  private modelTerms(
+    rules: TermsVerdict,
+    intent: ActionIntent,
+    item: string,
+    record: boolean,
+  ): TermsVerdict {
     if (this.deps.gate.configuration?.layers["usage-control"] !== "odrl-model-tighten")
       return rules;
     if (rules.verdict !== "pass") return rules;
@@ -4248,7 +4261,7 @@ export class OutboundGate {
       at: this.deps.now(),
     });
     const reviewed = tightenUsage(rules, input, model);
-    if (reviewed.opinion)
+    if (record && reviewed.opinion)
       this.emit({
         part: "record",
         kind: "record",
@@ -4451,6 +4464,201 @@ export class OutboundGate {
     return conveyed;
   }
 
+  carriedItemDecision(
+    message: AnyMessage,
+    opts: MessageAction,
+    purpose: Iri | undefined,
+    saved?: { readonly retentionDays?: number; readonly relayed?: boolean },
+  ) {
+    const conveyed = this.conveyedItems(message, opts, purpose);
+    const ruled = conveyed.filter(({ answer }) => answer === "approval");
+    let kept: CarriedStatement | undefined;
+    for (const item of conveyed) {
+      const { answer } = item;
+      if (
+        answer === "allows" ||
+        (message.kind !== "describe" && (answer === "none" || answer === "approval"))
+      )
+        continue;
+      if (!kept || termsPriority(conveyanceReason(item)) > termsPriority(conveyanceReason(kept)))
+        kept = item;
+      if (answer === "prohibited") break;
+    }
+    return {
+      conveyed,
+      ruled,
+      kept,
+      reason: kept
+        ? conveyanceReason(kept)
+        : ((saved && this.carriedTermsRefusal(message, opts, purpose, ruled[0], saved)) ??
+          (ruled.length > 0 && !opts.approved ? "approval-required" : undefined)),
+    };
+  }
+
+  private carriedTermsRefusal(
+    message: AnyMessage,
+    opts: MessageAction,
+    purpose: Iri | undefined,
+    ruled: CarriedStatement | undefined,
+    { retentionDays, relayed }: { readonly retentionDays?: number; readonly relayed?: boolean },
+  ): string | undefined {
+    const current = profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2";
+    const operation = this.messageReleaseOperation(message, opts);
+    const intent: ActionIntent = {
+      action: "distribute",
+      operation,
+      target: ruled?.target ?? opts.intent?.target ?? operation,
+      recipient: message.to?.party ?? message.to?.actor,
+      purpose,
+      conversation: message.conversation,
+      parameters: {},
+    };
+    for (const evidence of message.evidence ?? []) {
+      if (!isClaimEvidence(evidence) && evidence.format !== "origin-hosted") continue;
+      try {
+        const claim = this.carriedClaim(evidence);
+        if (relayed && message.content?.some(({ digest }) => digest === claim.contentDigest))
+          continue;
+        const id = String(claim.id ?? digestOf(claim));
+        const fact = this.deps.memory.facts.get(id);
+        const own = current && this.isIssuer(claim);
+        if (fact?.digest && fact.digest !== digestOf(claim)) return "evidence-invalid";
+        if (current && isClaimEvidence(evidence) && !this.holderTermsMatch(evidence, claim))
+          return "terms-not-acceptable";
+        const terms = this.carriedClaimTerms(evidence, claim, fact, intent, current);
+        if (
+          (terms?.verdict === "indeterminate" && !current) ||
+          ((terms?.reason === "prohibited" || terms?.prohibited) && (fact || current))
+        )
+          return terms.reason ?? "indeterminate-policy";
+        if (!fact && !own) {
+          if (claim.issuer !== this.deps.identity.party) return "evidence-invalid";
+          continue;
+        }
+        const { blocked } = this.carriedCredentialTerms(
+          undefined,
+          message.id,
+          intent,
+          opts,
+          fact ?? this.issuerFact(claim),
+          retentionDays,
+          current,
+        );
+        if (blocked) return blocked;
+      } catch {
+        return "evidence-invalid";
+      }
+    }
+  }
+
+  private carriedClaim(evidence: EvidenceItem) {
+    const hosted =
+      evidence.format === "origin-hosted"
+        ? this.deps.gate.originHosted?.claim(evidence.value)
+        : undefined;
+    return hosted
+      ? (hosted.live as ReturnType<typeof unverifiedEvidenceClaim>)
+      : unverifiedEvidenceClaim(evidence);
+  }
+
+  private issuerFact(claim: ReturnType<typeof unverifiedEvidenceClaim>): AdmittedFact {
+    return {
+      id: String(claim.id ?? digestOf(claim)),
+      label: String(claim.claimType),
+      source: String(claim.issuer),
+      claimType: String(claim.claimType),
+      statement: claim,
+    };
+  }
+
+  private holderTermsMatch(
+    evidence: EvidenceItem,
+    claim: ReturnType<typeof unverifiedEvidenceClaim>,
+  ) {
+    try {
+      return digestOf(this.holderTerms(claim) ?? null) === digestOf(evidence.terms ?? null);
+    } catch {
+      return false;
+    }
+  }
+
+  private carriedClaimTerms(
+    evidence: EvidenceItem,
+    claim: ReturnType<typeof unverifiedEvidenceClaim>,
+    fact: AdmittedFact | undefined,
+    intent: ActionIntent,
+    current: boolean,
+  ) {
+    if (!claim.terms || (current && this.isIssuer(claim))) return;
+    return evaluateItemTerms(
+      claim.terms as unknown as ItemTerms,
+      {
+        admittedAt: fact?.admittedAt,
+        forwarding: !isClaimEvidence(evidence),
+        name: this.deps.gate.name,
+        agent: this.deps.identity.actor,
+        party: this.deps.identity.party,
+        knownParty: this.knownParty,
+        action: "distribute",
+        target: String(claim.id ?? digestOf(claim)),
+        purpose: intent.purpose,
+        recipient: intent.recipient,
+        at: this.deps.now(),
+      },
+      undefined,
+      activeConfiguration(this.deps.gate),
+    );
+  }
+
+  private carriedCredentialTerms(
+    verdicts: CheckVerdict[] | undefined,
+    subject: string,
+    intent: ActionIntent,
+    opts: MessageAction,
+    fact: AdmittedFact,
+    retentionDays: number | undefined,
+    current: boolean,
+  ) {
+    const release = {
+      fact,
+      carried: new Set([fact.id]),
+      approved:
+        opts.approved === true ||
+        (current &&
+          opts.intent?.action === "distribute" &&
+          Array.isArray(opts.intent.parameters.evidence) &&
+          opts.intent.parameters.evidence.includes(fact.id) &&
+          (opts.intentApproved === true ||
+            (!!opts.intentApprovedBy && this.canApproveTerms(opts.intent, opts.intentApprovedBy)))),
+      asked: false,
+      prohibited: false,
+    };
+    const blocked = this.dataTerms(
+      verdicts,
+      subject,
+      {
+        ...intent,
+        action: "distribute",
+        parameters: {
+          evidence: [fact.id],
+          ...(retentionDays === undefined ? {} : { retentionDays }),
+        },
+      },
+      release,
+    );
+    return { blocked, asked: release.asked, prohibited: release.prohibited };
+  }
+
+  private messageReleaseOperation(message: AnyMessage, opts: MessageAction): Iri {
+    return (
+      opts.operation ??
+      (message.kind === "deliver" &&
+      profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2"
+        ? message.body.operation.id
+        : "urn:awp:send-message")
+    );
+  }
+
   /** The statements in these items that the mandate decides about, each with its answer. */
   private *carriedStatements(
     evidence: readonly EvidenceItem[],
@@ -4651,7 +4859,7 @@ export class OutboundGate {
   }
 
   private dataTerms(
-    verdicts: CheckVerdict[],
+    verdicts: CheckVerdict[] | undefined,
     subject: string,
     intent: ActionIntent,
     release?: {
@@ -4712,46 +4920,50 @@ export class OutboundGate {
         screened = checked;
     }
     if (screened) {
-      this.verdict(verdicts, subject, "data-terms", screened.verdict, screened.text, {
-        reason: screened.reason,
-      });
+      if (verdicts)
+        this.verdict(verdicts, subject, "data-terms", screened.verdict, screened.text, {
+          reason: screened.reason,
+        });
       return screened.reason ?? "unsupported-term";
     }
     if (issuerTerms !== undefined) {
       // An issuer releasing its own statement: the terms it attaches travel with it.
-      this.verdict(
-        verdicts,
-        subject,
-        "data-terms",
-        "pass",
-        `${this.owner}'s own terms go with it: ${issuerTerms}`,
-        typeof p.termsId === "string" ? { rule: { id: p.termsId, text: issuerTerms } } : {},
-      );
+      if (verdicts)
+        this.verdict(
+          verdicts,
+          subject,
+          "data-terms",
+          "pass",
+          `${this.owner}'s own terms go with it: ${issuerTerms}`,
+          typeof p.termsId === "string" ? { rule: { id: p.termsId, text: issuerTerms } } : {},
+        );
       return undefined;
     }
     if (scope.action !== "distribute" || !Array.isArray(p.evidence)) {
-      this.verdict(
-        verdicts,
-        subject,
-        "data-terms",
-        "not-applicable",
-        "This action passes on no personal data.",
-        {
-          reason: NOT_APPLICABLE.noPersonalData,
-        },
-      );
+      if (verdicts)
+        this.verdict(
+          verdicts,
+          subject,
+          "data-terms",
+          "not-applicable",
+          "This action passes on no personal data.",
+          {
+            reason: NOT_APPLICABLE.noPersonalData,
+          },
+        );
       return undefined;
     }
     if (p.evidence.length === 0 && typeof p.recordFrom === "number") {
       // Brief 31 item 4: a range record release that discloses no fact still records the
       // check. Whole-record releases keep their recorded rows (fee-dispute is unchanged).
-      this.verdict(verdicts, subject, "data-terms", "not-applicable", "Nothing is disclosed.", {
-        reason: NOT_APPLICABLE.noData,
-      });
+      if (verdicts)
+        this.verdict(verdicts, subject, "data-terms", "not-applicable", "Nothing is disclosed.", {
+          reason: NOT_APPLICABLE.noData,
+        });
       return undefined;
     }
     let blocked: string | undefined;
-    const access = this.deps.gate.accessPod && p.access !== undefined;
+    const access = verdicts && this.deps.gate.accessPod && p.access !== undefined;
     const requests = access ? accessRequests.safeParse(p.access).data : undefined;
     const ruledItems: {
       id: string;
@@ -4788,7 +5000,7 @@ export class OutboundGate {
                 : {}),
               at,
               recipientAllowed: (role) => {
-                const resolution = this.recipientRole(scope.recipient, role);
+                const resolution = this.recipientRole(scope.recipient, role, !!verdicts);
                 if (resolution?.outcome === "blocked") recipientBlock = resolution;
                 return resolution?.outcome === "accepted";
               },
@@ -4809,7 +5021,7 @@ export class OutboundGate {
           ? this.principalUse(fact, scope, release.approved)
           : undefined;
       const t: PrincipalUseVerdict =
-        own ?? (allRulesPermit ? this.modelTerms(rules, intent, id) : rules);
+        own ?? (allRulesPermit ? this.modelTerms(rules, intent, id, !!verdicts) : rules);
       let verdict = t.verdict;
       let text = t.text;
       let reason = t.reason;
@@ -4841,7 +5053,11 @@ export class OutboundGate {
         verdict = release?.approved ? "pass" : "ask-principal";
       }
       if (verdict === "pass" && terms?.recipientMustBe && scope.recipient) {
-        const resolution = this.recipientRole(scope.recipient, terms.recipientMustBe.task);
+        const resolution = this.recipientRole(
+          scope.recipient,
+          terms.recipientMustBe.task,
+          !!verdicts,
+        );
         if (resolution?.outcome !== "accepted") {
           if (resolution?.outcome === "blocked") recipientBlock = resolution;
           verdict = "fail";
@@ -4878,6 +5094,7 @@ export class OutboundGate {
           if (release) release.prohibited = rules.prohibited || failure === "prohibited";
         }
       }
+      if (!verdicts) continue;
       const { resolution, linkedInputs: trustInputs } = recipientBlock
         ? resolutionTrace(recipientBlock, this.deps.gate)
         : {};
@@ -5202,14 +5419,8 @@ export class OutboundGate {
         ? opts.intent.parameters.retentionDays
         : this.deps.conversationRetentionDays?.(envelope.conversationId);
     const free = freeMessageStrings(message, vocabulary, known);
-    const conveyed = this.conveyedItems(message, opts, purpose);
-    const ruled = conveyed.filter(({ answer }) => answer === "approval");
-    const operation =
-      opts.operation ??
-      (message.kind === "deliver" &&
-      profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2"
-        ? message.body.operation.id
-        : "urn:awp:send-message");
+    const { conveyed, ruled, kept } = this.carriedItemDecision(message, opts, purpose);
+    const operation = this.messageReleaseOperation(message, opts);
     const intent: ActionIntent = {
       action: "distribute",
       operation,
@@ -5272,20 +5483,6 @@ export class OutboundGate {
       this.decide("stop", "The message carries a statement that may not go.", reason);
       return finish("stop", reason);
     };
-    // Whatever its kind, a message carries no statement that the mandate keeps back (CORE-E-5,
-    // CORE-OUT-2). A `describe` waits for nobody, so it carries only what a rule allows outright.
-    let kept: CarriedStatement | undefined;
-    for (const item of conveyed) {
-      const { answer } = item;
-      if (
-        answer === "allows" ||
-        (envelope.messageKind !== "describe" && (answer === "none" || answer === "approval"))
-      )
-        continue;
-      if (!kept || termsPriority(conveyanceReason(item)) > termsPriority(conveyanceReason(kept)))
-        kept = item;
-      if (answer === "prohibited") break;
-    }
     if (opts.yesNeeded && kept?.answer === "prohibited") return stopCarried(kept);
     let releaseRule: MandateRule | undefined;
     const releaseAllowed =
@@ -5901,13 +6098,7 @@ export class OutboundGate {
       }
       if (!isClaimEvidence(evidence) && evidence.format !== "origin-hosted") continue;
       try {
-        const originClaim =
-          evidence.format === "origin-hosted"
-            ? this.deps.gate.originHosted?.claim(evidence.value)
-            : undefined;
-        const claim = originClaim
-          ? (originClaim.live as JsonObject)
-          : unverifiedEvidenceClaim(evidence);
+        const claim = this.carriedClaim(evidence);
         const current =
           profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2";
         const own = current && this.isIssuer(claim);
@@ -5965,43 +6156,17 @@ export class OutboundGate {
           );
           continue;
         }
-        if (current && isClaimEvidence(evidence)) {
-          let matches = false;
-          try {
-            matches =
-              digestOf(this.holderTerms(claim) ?? null) === digestOf(evidence.terms ?? null);
-          } catch {
-            // The holder cannot state the limit in absolute time.
-          }
-          if (!matches) {
-            const text = "The message does not carry the required holder terms.";
-            this.verdict(verdicts, digest, "data-terms", "fail", text, {
-              reason: "terms-not-acceptable",
-            });
-            this.decide("stop", text, "terms-not-acceptable");
-            return finish("stop", "terms-not-acceptable");
-          }
+        if (current && isClaimEvidence(evidence) && !this.holderTermsMatch(evidence, claim)) {
+          const text = "The message does not carry the required holder terms.";
+          this.verdict(verdicts, digest, "data-terms", "fail", text, {
+            reason: "terms-not-acceptable",
+          });
+          this.decide("stop", text, "terms-not-acceptable");
+          return finish("stop", "terms-not-acceptable");
         }
         let attachedProhibition: TermsVerdict | undefined;
-        if (claim.terms && !own) {
-          const checked = evaluateItemTerms(
-            claim.terms as unknown as ItemTerms,
-            {
-              admittedAt: fact?.admittedAt,
-              forwarding: !isClaimEvidence(evidence),
-              name: this.deps.gate.name,
-              agent: this.deps.identity.actor,
-              party: this.deps.identity.party,
-              knownParty: this.knownParty,
-              action: "distribute",
-              target: String(claim.id ?? digestOf(claim)),
-              purpose,
-              recipient: intent.recipient,
-              at: this.deps.now(),
-            },
-            undefined,
-            activeConfiguration(this.deps.gate),
-          );
+        const checked = this.carriedClaimTerms(evidence, claim, fact, intent, current);
+        if (checked) {
           if (
             current &&
             fact &&
@@ -6099,56 +6264,26 @@ export class OutboundGate {
             );
             continue;
           }
-          const carried = fact ?? {
-            id: String(claim.id ?? digestOf(claim)),
-            label: String(claim.claimType),
-            source: String(claim.issuer),
-            claimType: String(claim.claimType),
-            statement: claim,
-          };
-          const release: {
-            approved: boolean;
-            asked?: boolean;
-            prohibited?: boolean;
-            carried: ReadonlySet<string>;
-            fact: AdmittedFact;
-          } = {
-            fact: carried,
-            carried: new Set([carried.id]),
-            approved:
-              opts.approved === true ||
-              (current &&
-                !!opts.intent &&
-                opts.intent.action === "distribute" &&
-                Array.isArray(opts.intent.parameters.evidence) &&
-                opts.intent.parameters.evidence.includes(carried.id) &&
-                (opts.intentApproved === true ||
-                  (!!opts.intentApprovedBy &&
-                    this.canApproveTerms(opts.intent, opts.intentApprovedBy)))),
-          };
-          const blocked = this.dataTerms(
+          const carried = fact ?? this.issuerFact(claim);
+          const { blocked, asked, prohibited } = this.carriedCredentialTerms(
             verdicts,
             digest,
-            {
-              ...intent,
-              action: "distribute",
-              parameters: {
-                evidence: [carried.id],
-                ...(retentionDays === undefined ? {} : { retentionDays }),
-              },
-            },
-            release,
+            intent,
+            opts,
+            carried,
+            retentionDays,
+            current,
           );
-          if (release.asked) {
+          if (asked) {
             undecided.set(carried.id, carried.label);
             askReason ??= "approval-required";
           } else if (blocked) {
             holdItem(
               blocked,
               () => this.decide("stop", "The actual credential's terms prohibit release.", blocked),
-              release.prohibited ? prohibitionPriority : termsPriority(blocked),
+              prohibited ? prohibitionPriority : termsPriority(blocked),
             );
-            if (release.prohibited) break;
+            if (prohibited) break;
           }
         }
         if (!current && stopForAttachedProhibition()) break;

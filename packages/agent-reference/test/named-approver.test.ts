@@ -1495,6 +1495,61 @@ it.each([
   }
 });
 
+it("counts only this attempt's used answers when a named rule takes over during a retry save", async () => {
+  const autonomousAt = "2026-11-13T09:00:00.001Z";
+  const reviewedAt = "2026-11-13T09:00:00.002Z";
+  const f = await fixture({
+    uncertain: true,
+    autonomousRules: [
+      {
+        ...permission,
+        constraints: [
+          { leftOperand: "dateTime", operator: "gteq", rightOperand: autonomousAt },
+          { leftOperand: "dateTime", operator: "lt", rightOperand: reviewedAt },
+        ],
+      },
+    ],
+    rules: [
+      {
+        ...permission,
+        approvals: namedRule,
+        constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand: autonomousAt }],
+      },
+      {
+        ...permission,
+        id: "urn:rule:review-retry",
+        approvals: namedRule,
+        constraints: [{ leftOperand: "dateTime", operator: "gteq", rightOperand: reviewedAt }],
+      },
+    ],
+  });
+  try {
+    await f.submit();
+    expect(f.released()).toBe(1);
+    expect(f.store.load().usedApprovals).toMatchObject({ "urn:approval:note": true });
+    f.advance(autonomousAt);
+    const save = f.store.save.bind(f.store);
+    let crossed = false;
+    using _saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+      save(state);
+      const effect = state.effects[`${conversation}:effect`];
+      if (!crossed && effect?.status === "attempting" && effect.attempts === 2) {
+        crossed = true;
+        f.advance(reviewedAt);
+      }
+    });
+    await f.runtime.recover();
+    expect(crossed).toBe(true);
+    expect(f.released()).toBe(1);
+    expect(f.runtime.effectStates()).toMatchObject([{ attempts: 2, conclusion: "not-executed" }]);
+    expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+      expect.objectContaining({ type: "outcome", reason: "approval-denied" }),
+    );
+  } finally {
+    f.runtime.close();
+  }
+});
+
 it("stops an effect when the principal's approval becomes required during the attempt save", async () => {
   const changeAt = "2026-11-13T09:00:00.001Z";
   const f = await fixture({

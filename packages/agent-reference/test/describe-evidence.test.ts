@@ -1,11 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { OdrlRule } from "@jeswr/solid-odrl";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { ActionIntent, AnyMessage, EvidenceItem, MessageKind } from "../src/core/types.js";
 import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { ORGANISATION_APPROVAL_TYP } from "../src/gates/approvals.js";
 import type { OutboundMessage } from "../src/index.js";
-import type { OwnerMandate } from "../src/mechanisms/mandate.js";
+import { type OwnerMandate, signMandate } from "../src/mechanisms/mandate.js";
 import { unverifiedEvidenceClaim } from "../src/mechanisms/selective.js";
 import { signStatement } from "../src/mechanisms/statements.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
@@ -13,6 +13,7 @@ import type { ContentProfile } from "../src/profile/content.js";
 import { testKey } from "../src/reference/keys.js";
 import type { AgentRuntime, StepResult } from "../src/runtime/agent.js";
 import type { HandlerContext, HandlerReply, OperationHandler } from "../src/runtime/operations.js";
+import { wireDigest } from "../src/runtime/transmission.js";
 import { Cast, permit } from "../src/scenarios/common.js";
 import type { OutboxEntry } from "../src/store/state.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
@@ -611,8 +612,8 @@ it("carries a paper that supports the action only when the action needs no quest
 
 const asksAlice = { autonomous: [useOperation], withApproval: [passOnRecord] };
 
-async function askAlice(f: Awaited<ReturnType<typeof fixture>>) {
-  const step = await f.receptionist.startInvocation({
+function clinicInvocation(f: Awaited<ReturnType<typeof fixture>>) {
+  return f.receptionist.startInvocation({
     peer: alice,
     operation: op,
     models: [model],
@@ -622,6 +623,10 @@ async function askAlice(f: Awaited<ReturnType<typeof fixture>>) {
     basis: { kind: "represented" },
     purpose,
   });
+}
+
+async function askAlice(f: Awaited<ReturnType<typeof fixture>>) {
+  const step = await clinicInvocation(f);
   await f.deliver(f.receptionist, step.outbound);
 }
 
@@ -762,6 +767,104 @@ const gateRows = (f: Awaited<ReturnType<typeof fixture>>, reason: string) =>
     .entries()
     .map(({ record: row }) => row)
     .filter((row) => row.gate === "outbound-gate" && row.reason === reason);
+
+it.each([
+  ["prohibited", true, false],
+  ["prohibited", false, true],
+  ["approval-required", true, true],
+  ["approval-required", false, false],
+  ["permitted", true, false],
+  ["permitted", false, true],
+  ["approved", false, true],
+] as const)("checks a saved attachment when it is %s under the renewed mandate (intent: %s, at dispatch: %s)", async (rule, withIntent, atDispatch) => {
+  const needsApproval = rule === "approval-required" || rule === "approved";
+  const f = await fixture(
+    rule === "approved"
+      ? asksAlice
+      : {
+          autonomous: [useOperation, passOnRecord],
+        },
+    {
+      reply: ({ conversation, peer }) => ({
+        type: "deliver",
+        output: {},
+        evidence: recordOnly(f),
+        ...(withIntent && {
+          intent: {
+            action: "use" as const,
+            operation: op.id,
+            target: op.id,
+            recipient: peer.party,
+            conversation: conversation.id,
+            purpose,
+            parameters: {},
+          },
+        }),
+      }),
+    },
+  );
+  const runtime = f.patient;
+  const request = required((await clinicInvocation(f)).outbound[0]);
+  const received = await runtime.receive(request.wire);
+  if (rule === "approved") {
+    const pending = required(runtime.pendingApprovals()[0]);
+    await runtime.submitApproval(
+      await f.cast.approval(alice.name, pending.actionDigest, pending.conversation),
+    );
+  } else expect(received.outbound).toMatchObject([{ kind: "deliver" }]);
+  const entry = required(
+    Object.values(runtime["store"].load().outbox).find(({ kind }) => kind === "deliver"),
+  );
+  expect(!!entry.intent).toBe(withIntent);
+  if (rule === "approved") expect(entry.approval).toBeDefined();
+  const { mandate } = required(runtime["mandate"]);
+  const renewal = await signMandate(f.cast.get(alice.name).ownerKey, {
+    ...mandate,
+    version: mandate.version + 1,
+    autonomous: {
+      ...mandate.autonomous,
+      permissions: [useOperation, ...(rule === "permitted" ? [passOnRecord] : [])],
+      prohibitions: rule === "prohibited" ? [never] : [],
+    },
+    withApproval: {
+      ...mandate.withApproval,
+      permissions: needsApproval ? [passOnRecord] : [],
+    },
+  });
+  const renew = async () =>
+    expect(await runtime.reloadMandate(renewal)).toMatchObject({ ok: true });
+  if (!atDispatch) await renew();
+  const sent = vi.fn();
+  const firstRow = runtime["ledger"].entries().length;
+  const result = await runtime.transmit(
+    {
+      messageId: entry.id,
+      binding: "test",
+      externalId: "saved-reply",
+      wireDigest: wireDigest(entry.wire),
+    },
+    {
+      async send(_, lastCheck) {
+        if (atDispatch) await renew();
+        lastCheck();
+        sent();
+        return { outcome: "accepted", providerRef: "sent" };
+      },
+    },
+  );
+  const allowed = rule === "permitted" || rule === "approved";
+  expect.soft(sent).toHaveBeenCalledTimes(allowed ? 1 : 0);
+  expect.soft(result.status).toBe(allowed ? "sent" : "refused");
+  const refusals = runtime["ledger"]
+    .entries()
+    .slice(firstRow)
+    .map(({ record: row }) => row)
+    .filter(
+      (row) =>
+        row.gate === "outbound-gate" && row.type === "gate-decision" && row.outcome === "stop",
+    );
+  expect(refusals).toMatchObject(allowed ? [] : [{ reason: rule }]);
+});
 
 it("records the rule that lets a reply carry a statement", async () => {
   const rules = { autonomous: [{ ...passOnCard, id: "urn:rule:card" }] };
