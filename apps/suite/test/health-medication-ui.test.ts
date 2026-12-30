@@ -1095,3 +1095,47 @@ it("keeps readable warnings alongside a failed allergy read and retries without 
   expect(panel()?.textContent).not.toContain("Couldn't read");
   expect(panel()?.textContent).not.toContain("No known allergies");
 });
+
+it("keeps an allergy draft after a write refusal and combines edits only on request", async () => {
+  let deny = true;
+  const { store, session } = await setup(async (input, init, next) => {
+    if (deny && String(input).includes("allergy-milk.ttl") && init?.method === "PUT") {
+      deny = false;
+      return new Response(null, { status: 403 });
+    }
+    return next(input, init);
+  });
+  const { saveAllergy, loadAllergies, blankAllergy } = await import(
+    "../src/apps/health/lib/data/allergies"
+  );
+  const record = { ...blankAllergy, name: "Milk", reaction: "Rash" };
+  await saveAllergy(store, "milk", record);
+  const view = await mount(
+    h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
+  );
+  await eventually(() => expect(view.host.textContent).toContain("Rash"));
+  await click(view.host.querySelector(".hlt-allergy button") as HTMLButtonElement);
+  await fill("#hlt-allergy-name", "Milk powder");
+  await submit();
+  await eventually(() =>
+    expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain(
+      "access",
+    ),
+  );
+  const old = (await loadAllergies(store))[0];
+  await saveAllergy(store, "milk", { ...record, reaction: "Hives" }, old);
+  await submit();
+  await eventually(() =>
+    expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain(
+      "changed elsewhere",
+    ),
+  );
+  expect((document.querySelector("#hlt-allergy-name") as HTMLInputElement).value).toEqual(
+    "Milk powder",
+  );
+  expect((await loadAllergies(store))[0]?.name).toEqual("Milk");
+  await click(button("Review my changes"));
+  await submit();
+  await eventually(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+  expect(await loadAllergies(store)).toMatchObject([{ name: "Milk powder", reaction: "Hives" }]);
+});

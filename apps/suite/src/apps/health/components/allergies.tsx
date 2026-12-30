@@ -10,6 +10,7 @@ import {
   allergySummary,
   blankAllergy,
   currentAllergies,
+  IncompleteAllergies,
   loadAllergies,
   matchAllergy,
   noneName,
@@ -19,6 +20,7 @@ import {
   statementName,
 } from "../lib/data/allergies";
 import { diaryDay } from "../lib/diary-time";
+import { HealthPrivacyError } from "../lib/model/privacy";
 import { useHealth, useHealthResource } from "../state/health-context";
 import { HealthForm } from "./health-form";
 import { HealthSheet, useFinish } from "./health-sheet";
@@ -56,7 +58,23 @@ export function AllergyMatch({ name }: { name: string }) {
 }
 
 type Restore = () => Promise<void>;
-type Editor = { old?: Allergy; statement: boolean };
+type Editor = { old?: Allergy; statement: boolean; earlier?: boolean };
+type Removed = { item: Allergy; undo: Restore; error?: string };
+const statusOf = (error: unknown) =>
+  error && typeof error === "object" && "status" in error ? error.status : undefined;
+class StatementConflict extends Error {}
+function writeFailure(error: unknown) {
+  if (error instanceof HealthPrivacyError) return error.message;
+  if (error instanceof IncompleteAllergies)
+    return "Check your allergy list before making a statement.";
+  if (error instanceof StatementConflict) return "An allergy or intolerance is already recorded.";
+  if (statusOf(error) === 403 || statusOf(error) === 401)
+    return "You don't have access to make this change.";
+  if (statusOf(error) === 412) return "The record changed elsewhere. Your change wasn't applied.";
+  if (error instanceof TypeError && error.message === "This file contains other data")
+    return "This file also holds other data. It can't be deleted here.";
+  return "Couldn't confirm this change. Check your connection and try again.";
+}
 function AllergySheet({
   editor,
   onClose,
@@ -64,11 +82,15 @@ function AllergySheet({
 }: {
   editor: Editor;
   onClose(): void;
-  onDelete(undo: Restore): void;
+  onDelete(change: Removed): void;
 }) {
-  const { old, statement } = editor;
+  const { statement, earlier } = editor;
+  const [old, base] = useState(editor.old);
+  const [latest, compare] = useState<Allergy>();
+  const [missing, deleted] = useState(false);
+  const readOnly = old && (!old.etag || !/^"[^"\r\n]*"$/.test(old.etag));
   const { store, mutate, clock } = useHealth();
-  const [id] = useState(() => old?.id ?? crypto.randomUUID());
+  const [id, setId] = useState(() => old?.id ?? crypto.randomUUID());
   const [draft, set] = useState<AllergyDraft>(
     () =>
       old ??
@@ -90,7 +112,20 @@ function AllergySheet({
       ask(false);
     },
   });
+  function review() {
+    if (!old || !latest) return;
+    const merged = { ...latest };
+    for (const key of Object.keys(blankAllergy) as (keyof AllergyDraft)[]) {
+      if (old[key] !== draft[key]) Object.assign(merged, { [key]: draft[key] });
+    }
+    set(merged);
+    base(latest);
+    compare(undefined);
+    fail("Your edits are on the latest version. Check each field before saving.");
+  }
   async function send(remove = false) {
+    if (readOnly || latest || missing || saving || (!remove && earlier)) return;
+    ask(false);
     if (!remove && !statement && statementName(draft.name)) {
       fail("Enter a substance here. Use a dated statement to record no known allergies.");
       return;
@@ -98,12 +133,16 @@ function AllergySheet({
     busy(true);
     fail("");
     try {
-      if (remove && old) onDelete(await mutate(() => removeAllergy(store, old), undefined, true));
+      if (remove && old)
+        onDelete({
+          item: old,
+          undo: await mutate(() => removeAllergy(store, old), undefined, true),
+        });
       else
         await mutate(
           async () => {
             if (statement && (await loadAllergies(store)).some((entry) => entry.kind !== "none")) {
-              throw new Error("statement conflict");
+              throw new StatementConflict();
             }
             await saveAllergy(store, id, draft, old);
           },
@@ -112,24 +151,29 @@ function AllergySheet({
         );
       finish();
     } catch (error) {
+      if (old && statusOf(error) === 412) {
+        const list = await readAllergies(store).catch(() => null);
+        const current = list?.items.find((item) => item.id === id);
+        if (current && (current.kind === "none") === statement) compare(current);
+        if (list && !list.incomplete && !current) deleted(true);
+      } else if (old && statusOf(error) === 404) deleted(true);
+      fail(`${writeFailure(error)} Your entries are still here.`);
       busy(false);
-      if (error instanceof Error && error.message === "statement conflict") {
-        fail(
-          "An allergy or intolerance is already recorded. Check your list before making a statement.",
-        );
-        return;
-      }
-      fail(
-        "Couldn't save this change. Check your connection or reopen the latest record. Your entries are still here.",
-      );
     }
   }
   return (
     <HealthSheet
       title={
-        statement ? noneName : old ? "Edit allergy or intolerance" : "Add allergy or intolerance"
+        earlier
+          ? "Earlier statement"
+          : statement
+            ? noneName
+            : old
+              ? "Edit allergy or intolerance"
+              : "Add allergy or intolerance"
       }
       onClose={onClose}
+      returnTo="hlt-add-allergy"
       unsaved={changed}
     >
       {(close) => (
@@ -140,60 +184,110 @@ function AllergySheet({
             void send();
           }}
         >
-          {statement ? (
-            <p>On this date I had no known allergies.</p>
-          ) : (
-            <>
-              <label htmlFor="hlt-allergy-name">Allergy or intolerance to</label>
-              <Input required pattern=".*\S.*" {...field("name")} />
-              <label htmlFor="hlt-allergy-kind">Kind</label>
-              <select {...field("kind")}>
-                <option value="unsure">Not sure</option>
-                <option value="allergy">Allergy</option>
-                <option value="intolerance">Intolerance</option>
-              </select>
-              <label htmlFor="hlt-allergy-reaction">Reaction</label>
-              <Textarea {...field("reaction")} />
-              <label htmlFor="hlt-allergy-severity">How serious was it?</label>
-              <select {...field("severity")}>
-                <option value="">Not sure</option>
-                <option value="mild">Mild</option>
-                <option value="moderate">Moderate</option>
-                <option value="severe">Severe</option>
-              </select>
-            </>
+          {readOnly && (
+            <p role="alert">
+              Your pod did not supply a version for safe editing. This record is read-only.
+            </p>
           )}
-          <label htmlFor="hlt-allergy-date">{statement ? "Statement date" : "First noticed"}</label>
-          <Input type="date" max={diaryDay(clock)} required={statement} {...field("date")} />
-          {!statement && (
-            <>
-              <label htmlFor="hlt-allergy-confirmedBy">Who confirmed it?</label>
-              <Input {...field("confirmedBy")} />
-              <label htmlFor="hlt-allergy-verification">Verification</label>
-              <select {...field("verification")}>
-                <option value="unconfirmed">Unconfirmed</option>
-                <option value="presumed">Presumed</option>
-                <option value="confirmed">Confirmed</option>
-              </select>
-              <label htmlFor="hlt-allergy-status">Status</label>
-              <select {...field("status")}>
-                <option value="active">Still active</option>
-                <option value="inactive">No longer active</option>
-                <option value="resolved">Resolved</option>
-                {draft.status === "unknown" && <option value="unknown">Unknown</option>}
-              </select>
-              <label htmlFor="hlt-allergy-note">Notes</label>
-              <Textarea {...field("note")} />
-            </>
-          )}
+          <fieldset className="hlt-form-fields" disabled={!!readOnly || earlier || saving}>
+            {statement ? (
+              <p>On this date I had no known allergies.</p>
+            ) : (
+              <>
+                <label htmlFor="hlt-allergy-name">Allergy or intolerance to</label>
+                <Input required pattern=".*\S.*" {...field("name")} />
+                <label htmlFor="hlt-allergy-kind">Kind</label>
+                <select {...field("kind")}>
+                  <option value="unsure">Not sure</option>
+                  <option value="allergy">Allergy</option>
+                  <option value="intolerance">Intolerance</option>
+                </select>
+                <label htmlFor="hlt-allergy-reaction">Reaction</label>
+                <Textarea {...field("reaction")} />
+                <label htmlFor="hlt-allergy-severity">How serious was it?</label>
+                <select {...field("severity")}>
+                  <option value="">Not sure</option>
+                  <option value="mild">Mild</option>
+                  <option value="moderate">Moderate</option>
+                  <option value="severe">Severe</option>
+                </select>
+              </>
+            )}
+            <label htmlFor="hlt-allergy-date">
+              {statement ? "Statement date" : "First noticed"}
+            </label>
+            <Input type="date" max={diaryDay(clock)} required={statement} {...field("date")} />
+            {!statement && (
+              <>
+                <label htmlFor="hlt-allergy-confirmedBy">Who confirmed it?</label>
+                <Input {...field("confirmedBy")} />
+                <label htmlFor="hlt-allergy-verification">Verification</label>
+                <select {...field("verification")}>
+                  <option value="unconfirmed">Unconfirmed</option>
+                  <option value="presumed">Presumed</option>
+                  <option value="confirmed">Confirmed</option>
+                </select>
+                <label htmlFor="hlt-allergy-status">Status</label>
+                <select {...field("status")}>
+                  <option value="active">Still active</option>
+                  <option value="inactive">No longer active</option>
+                  <option value="resolved">Resolved</option>
+                  {draft.status === "unknown" && <option value="unknown">Unknown</option>}
+                </select>
+                <label htmlFor="hlt-allergy-note">Notes</label>
+                <Textarea {...field("note")} />
+              </>
+            )}
+          </fieldset>
           {error && <p role="alert">{error}</p>}
-          {confirm && <p role="alert">Delete the record for {old?.name}?</p>}
+          {latest && (
+            <div className="hlt-info-note">
+              <p>Latest version on your pod</p>
+              <p>{allergySummary(latest, true)}</p>
+              <p>
+                Review keeps what you typed and updates the fields you left alone. Nothing is saved
+                yet.
+              </p>
+              <Button type="button" variant="outline" onClick={review}>
+                Review my changes
+              </Button>
+            </div>
+          )}
+          {missing && (
+            <div>
+              <p>This record was removed elsewhere. You can keep your entries as a new record.</p>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setId(crypto.randomUUID());
+                  base(undefined);
+                  deleted(false);
+                  dirty(true);
+                  fail("Check your entries before saving a new record.");
+                }}
+              >
+                Review as a new record
+              </Button>
+            </div>
+          )}
+          {confirm && (
+            <p role="alert">
+              Delete the saved record for {old?.name} from your pod
+              {changed ? " and discard your unsaved edits" : ""}? You can undo the deletion until
+              you leave this page.
+            </p>
+          )}
           <div className="hlt-form-actions">
-            {old && (
+            {old && !readOnly && !latest && !missing && (
               <Button
                 type="button"
                 variant={confirm ? "destructive" : "ghost"}
-                onClick={() => (confirm ? void send(true) : ask(true))}
+                onClick={() => {
+                  fail("");
+                  if (confirm) void send(true);
+                  else ask(true);
+                }}
               >
                 {confirm ? "Yes, delete" : "Delete"}
               </Button>
@@ -201,9 +295,11 @@ function AllergySheet({
             <Button type="button" variant="outline" onClick={close}>
               Cancel
             </Button>
-            <Button type="submit">
-              {saving ? "Saving…" : statement ? "Save statement" : "Save allergy"}
-            </Button>
+            {!readOnly && !earlier && !missing && !latest && (
+              <Button type="submit">
+                {saving ? "Saving…" : statement ? "Save statement" : "Save allergy"}
+              </Button>
+            )}
           </div>
         </HealthForm>
       )}
@@ -215,7 +311,7 @@ export function Allergies() {
   const state = useAllergies();
   const { invalidate, mutate, saving } = useHealth();
   const [editor, edit] = useState<Editor>();
-  const [undo, restore] = useState<Restore>();
+  const [removed, restore] = useState<Removed[]>([]);
   const all = state.items;
   const list = currentAllergies(all);
   const earlier = all.filter((item) => item.kind === "none" && !list.includes(item));
@@ -259,7 +355,7 @@ export function Allergies() {
                   <button
                     type="button"
                     className="hlt-text-button"
-                    onClick={() => edit({ old: item, statement: true })}
+                    onClick={() => edit({ old: item, statement: true, earlier: true })}
                   >
                     Statement from {item.date}
                   </button>
@@ -268,7 +364,12 @@ export function Allergies() {
             </details>
           )}
           <div className="hlt-allergy-actions">
-            <Button variant="outline" size="sm" onClick={() => edit({ statement: false })}>
+            <Button
+              id="hlt-add-allergy"
+              variant="outline"
+              size="sm"
+              onClick={() => edit({ statement: false })}
+            >
               Add allergy
             </Button>
             {!state.incomplete && list.length === 0 && (
@@ -279,28 +380,43 @@ export function Allergies() {
           </div>
         </>
       )}
-      {undo && (
-        <div role="status">
-          Record deleted.{" "}
+      {removed.map((change) => (
+        <div role="status" key={change.item.id}>
+          <span id={`hlt-removed-${change.item.id}`}>
+            {change.item.kind === "none" ? `Statement from ${change.item.date}` : change.item.name}{" "}
+            deleted.
+          </span>{" "}
           <Button
             variant="outline"
+            aria-describedby={`hlt-removed-${change.item.id}`}
             disabled={!!saving}
             onClick={() =>
-              void mutate(undo, "Record restored").then(
-                () => restore(undefined),
-                () => {},
+              void mutate(change.undo, "Record restored", true).then(
+                () => restore((previous) => previous.filter((entry) => entry !== change)),
+                (error: unknown) =>
+                  restore((previous) =>
+                    previous.map((entry) =>
+                      entry === change ? { ...entry, error: writeFailure(error) } : entry,
+                    ),
+                  ),
               )
             }
           >
             Undo
           </Button>
+          {change.error && <p role="alert">{change.error}</p>}
         </div>
-      )}
+      ))}
       {editor && (
         <AllergySheet
           editor={editor}
           onClose={() => edit(undefined)}
-          onDelete={(fn) => restore(() => fn)}
+          onDelete={(change) =>
+            restore((previous) => [
+              ...previous.filter((entry) => entry.item.id !== change.item.id),
+              change,
+            ])
+          }
         />
       )}
     </section>

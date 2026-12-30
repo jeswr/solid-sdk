@@ -123,3 +123,67 @@ test("Download your data includes the private allergy document", async ({ page }
   expect(body).toContain("Sample ingredient");
   expect(body).toContain("Example reaction");
 });
+
+test("an allergy edited in two tabs keeps both drafts for review", async ({ page, context }) => {
+  const sheet = page.getByRole("dialog");
+  const list = page.getByRole("region", { name: "Allergies and intolerances" });
+  await list.getByRole("button", { name: "Add allergy" }).press("Enter");
+  await sheet.getByLabel("Allergy or intolerance to").fill("Penicillin");
+  await sheet.getByLabel("Reaction").fill("Rash");
+  await sheet.getByRole("button", { name: "Save allergy" }).press("Enter");
+  const pill = list.getByRole("button", { name: /Penicillin ·/ });
+  await pill.press("Enter");
+  await sheet.getByLabel("Notes").fill("My own draft");
+  const second = await context.newPage();
+  await second.clock.setFixedTime(new Date("2026-11-01T12:00:00Z"));
+  await ready(second, "/health/medications", "Medicines");
+  await second.getByRole("button", { name: /Penicillin ·/ }).press("Enter");
+  const other = second.getByRole("dialog");
+  await other.getByLabel("Reaction").fill("Hives");
+  await other.getByRole("button", { name: "Save allergy" }).press("Enter");
+  await expect(other).toBeHidden();
+  await sheet.getByRole("button", { name: "Save allergy" }).press("Enter");
+  await expect(sheet.getByRole("alert")).toContainText("changed elsewhere");
+  await expect(sheet.getByLabel("Notes")).toHaveValue("My own draft");
+  await expect(sheet).toContainText("Hives");
+  await sheet.getByRole("button", { name: "Review my changes" }).press("Enter");
+  await expect(sheet.getByLabel("Reaction")).toHaveValue("Hives");
+  await expect(sheet.getByLabel("Notes")).toHaveValue("My own draft");
+  await sheet.getByRole("button", { name: "Save allergy" }).press("Enter");
+  await expect(sheet).toBeHidden();
+  await ready(second, "/health/medications", "Medicines");
+  await expect(second.getByRole("button", { name: /Penicillin ·/ })).toContainText("My own draft");
+  await expect(pill).toContainText("Hives");
+  await second.close();
+  await accessible(page);
+});
+
+test("two deletions have separate Undo buttons and the question mentions unsaved changes", async ({
+  page,
+}) => {
+  const list = page.getByRole("region", { name: "Allergies and intolerances" });
+  const sheet = page.getByRole("dialog");
+  for (const name of ["Milk", "Penicillin"]) {
+    await list.getByRole("button", { name: "Add allergy" }).press("Enter");
+    await sheet.getByLabel("Allergy or intolerance to").fill(name);
+    await sheet.getByRole("button", { name: "Save allergy" }).press("Enter");
+    await list.getByRole("button", { name: new RegExp(`${name} ·`) }).press("Enter");
+    await sheet.getByLabel("Reaction").fill("Pending change");
+    await sheet.getByRole("button", { name: "Delete", exact: true }).press("Enter");
+    await expect.soft(sheet.getByRole("alert")).toContainText("unsaved");
+    await sheet.getByRole("button", { name: "Yes, delete" }).press("Enter");
+    await expect(sheet).toBeHidden();
+  }
+  const undo = list.getByRole("button", { name: "Undo", exact: true });
+  await expect(undo).toHaveCount(2);
+  for (const name of ["Milk", "Penicillin"]) {
+    await list
+      .getByRole("status")
+      .filter({ hasText: name })
+      .getByRole("button", { name: "Undo" })
+      .press("Enter");
+    await expect(list.getByRole("button", { name: new RegExp(`${name} ·`) })).toBeVisible();
+  }
+  await expect(undo).toHaveCount(0);
+  await accessible(page);
+});
