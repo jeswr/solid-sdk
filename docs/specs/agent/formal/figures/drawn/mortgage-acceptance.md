@@ -9,7 +9,7 @@
 
 **Configuration.** None that is published. The flow uses these profiles together, which is proposed: <https://answerableagents.org/ns/profile/authenticity/selective-disclosure>, <https://answerableagents.org/ns/profile/authority/mandate-credential>.
 
-Checked: one approval for one action, from the approver who was asked, before the action (CORE-E-7); the kind of each message is known (CORE-M-7); the sender of an offer signed it (CM-2); the acceptance carries a mandate, and the approval where one was asked for (CM-4). Not checked: the digests, the expiry, that it is used once, and that the mandate lets this approver approve (CORE-E-7); that the digest of the terms is right (CORE-M-7); the terms in full, the offeree and the deadline (CM-2); that the terms are the ones offered (CM-4); CM-6, CM-9 as a whole. [All checks](checks.md).
+Checked: an approval of the actions that were asked about, from the approver who was asked, before them; that it covers one action, or an acceptance with its delivery; that each of these messages relies on it (CORE-E-7); the kind of each message is known (CORE-M-7); the sender of an offer signed it (CM-2); the acceptance carries a mandate, and the approval where one was asked for (CM-4). Not checked: the digests, the expiry, that it is used once, and that the mandate lets this approver approve (CORE-E-7); that the digest of the terms is right (CORE-M-7); the terms in full, the offeree and the deadline (CM-2); that the terms are the ones offered (CM-4); CM-6, CM-9 as a whole. [All checks](checks.md).
 
 ## The figure in words
 

@@ -86,6 +86,7 @@
     ans:sender :sams-agent ; ans:recipient :banks-agent ; ans:kind kind:invoke ;
     ans:signingKey :sams-agent-key ;
     ans:names :challenge ;
+    ans:reliesOn :sams-mandate, :approval ;
     ans:part [ ans:messagePart part:header ],
         [ ans:messagePart part:authority ; ans:carries :sams-mandate ],
         [ ans:messagePart part:content ],
