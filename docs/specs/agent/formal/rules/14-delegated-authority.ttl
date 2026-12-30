@@ -12,15 +12,16 @@
 @prefix ok: <https://w3id.org/jeswr/awp#result/>.
 @prefix kind: <https://w3id.org/jeswr/awp#kind/>.
 @prefix under: <https://answerableagents.org/ns/applicability/>.
+@prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#>.
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
 
 under:mandate-status a ans:Applicability; rdfs:label "Fresh status of a mandate";
     ans:excludesVersion <https://answerableagents.org/ns/profile/authority/mandate-signed/0.1>, <https://answerableagents.org/ns/profile/authority/mandate-credential/0.1>;
     rdfs:comment "Version 0.2 of the mandate-signed profile and of the mandate-credential profile, unless a profile states a stricter rule. Version 0.1 of each keeps its pinned text, and baseline/0.1 selects version 0.1 of mandate-signed.".
 
-rule:mandate-status a ans:CheckRule; ans:appliesUnder under:mandate-status; ans:atCheck check:authority, check:mandate;
+rule:mandate-status a ans:CheckRule; ans:appliesUnder under:mandate-status; vs:term_status "testing"; ans:atCheck check:authority, check:mandate;
     rdfs:comment "What a mandate's status gives when a check needs it (AU-7a). For an action with lasting effect the answer is one made at or after the time the checker began to decide the action, or resumed it after a hold, and the action is decided before the answer expires. For anything else an answer may be used again until its expiry, the end of the mandate or the end of the conversation it was fetched in, whichever is first. When an action is held, the status is fetched again when the action resumes. The cases rule:mandate-status-unusable and rule:mandate-status-withdrawn exclude one another, because an answer that cannot be used shows no status.".
-rule:mandate-status-unusable a ans:CheckRule; ans:appliesUnder under:mandate-status; ans:givesVerdict v:indeterminate; ans:verdictReason r:lookup-failed;
+rule:mandate-status-unusable a ans:CheckRule; ans:appliesUnder under:mandate-status; vs:term_status "testing"; ans:givesVerdict v:indeterminate; ans:verdictReason r:lookup-failed;
     rdfs:comment "The status cannot be fetched or verified when a fresh answer is needed, or the answer states no expiry, or its expiry has passed. Never a pass.".
-rule:mandate-status-withdrawn a ans:CheckRule; ans:appliesUnder under:mandate-status; ans:givesVerdict v:fail; ans:verdictReason r:mandate-withdrawn;
+rule:mandate-status-withdrawn a ans:CheckRule; ans:appliesUnder under:mandate-status; vs:term_status "testing"; ans:givesVerdict v:fail; ans:verdictReason r:mandate-withdrawn;
     rdfs:comment "The status is withdrawn, or is suspended, for as long as the suspension lasts.".
