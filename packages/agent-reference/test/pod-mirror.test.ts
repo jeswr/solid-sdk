@@ -228,6 +228,43 @@ it("stops appending rows when the mirror checkpoint cannot be synced", async () 
 });
 
 it.each([
+  201, 412,
+])("stops a running mirror flush after the first PUT returns %s", async (status) => {
+  const f = await controlsFixture();
+  const key = await testKey("interrupted-mirror");
+  const storage = new FictionalSolidStorage(
+    "https://mirror.example",
+    "https://mirror.example/#provider",
+    key,
+    () => "2026-11-13T09:00:00Z",
+  );
+  const mirror = new PodRecordMirror(storage, sender.actor, sender.party, key, key, () => f.ledger);
+  const runtime = await f.make({ gates: { recordMirror: { flush: mirror.flush.bind(mirror) } } });
+  const failure = new SnapshotNotSyncedError(new Error("Directory sync failed"));
+  const save = f.store.save.bind(f.store);
+  const request = vi.fn(async () => {
+    using _saving = vi.spyOn(f.store, "save").mockImplementationOnce((state) => {
+      save(state);
+      throw failure;
+    });
+    await expect(runtime.checkpoint()).rejects.toBe(failure);
+    return new Response(null, { status });
+  });
+  using _client = vi.spyOn(storage, "client").mockReturnValue(request);
+  try {
+    for (const type of ["first", "second"]) runtime.recordBindingEvent({ type, binding: "test" });
+    expect(await required(runtime["options"].gates?.recordMirror).flush()).toBe(false);
+    expect(request).toHaveBeenCalledOnce();
+    expect(request.mock.calls[0]).toEqual([
+      expect.any(String),
+      expect.objectContaining({ method: "PUT" }),
+    ]);
+  } finally {
+    runtime.close();
+  }
+});
+
+it.each([
   false,
   true,
 ])("commits the outbox and release record together when the final mirror check returns %s", async (available) => {

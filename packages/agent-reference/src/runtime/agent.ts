@@ -1188,11 +1188,16 @@ export class AgentRuntime {
   private readonly presentationSink?: import("../trace/recorder.js").TraceSink;
   private readonly releasing = new Map<Iri, RecordWork>();
   private readonly executingEffects = new Map<string, number>();
-  private releasePublication?: { id: Iri; recorded: boolean; trace: (() => void)[] };
+  private releasePublication?: {
+    id: Iri;
+    recorded: boolean;
+    trace: (() => void)[];
+    answering?: RuntimeState["recordMessages"][string];
+  };
   /** Trace events of rows that are written together, until the last of them is written. */
   private writtenTogether?: (() => void)[];
-  /** The error of the last row that could not be written. */
-  private lostWrite?: unknown;
+  /** The errors of the writes that failed. A later one must not hide an earlier one. */
+  private readonly lostWrites = new WeakSet<object>();
   private snapshotNotSynced?: SnapshotNotSyncedError;
   /** The latest gate decision, as the entries that follow from it state it (CORE-R-2). */
   private decided?: { outcome?: string; about: RowAbout };
@@ -1615,6 +1620,15 @@ export class AgentRuntime {
         const { decided } = this;
         const { usedApprovals, ledgerAuditHead } = this.state;
         this.state.usedApprovals = { ...usedApprovals };
+        const publishingStep = this.publishingStep;
+        const before = publication && {
+          agreements: { ...this.state.agreements },
+          domain: { ...this.state.domain },
+          duties: { ...this.state.duties, work: { ...this.state.duties.work } },
+          effects: { ...this.state.effects },
+          outbox: { ...this.state.outbox },
+          seen: { ...this.state.seen },
+        };
         const trace: (() => void)[] = [];
         this.writtenTogether = trace;
         try {
@@ -1626,6 +1640,11 @@ export class AgentRuntime {
           recordChecks[part] = checks;
           waited = wait;
           if (publication) publication.recorded = !!recorded;
+          if (before) {
+            Object.assign(this.state, before);
+            this.publishingStep = publishingStep;
+            if (publication?.answering) delete publication.answering.answer;
+          }
           this.decided = decided;
           this.state.usedApprovals = usedApprovals;
           this.state.ledgerAuditHead = ledgerAuditHead;
@@ -1894,7 +1913,7 @@ export class AgentRuntime {
       flush: async () => {
         this.assertOpen();
         this.saveRecordHead();
-        return mirror.flush();
+        return mirror.flush(this.throwIfSnapshotNotSynced);
       },
       ...(mirror.recover
         ? {
@@ -2680,7 +2699,10 @@ export class AgentRuntime {
     for (const agreement of Object.values(rt.state.agreements)) {
       if (!agreement.terms.compensation) continue;
       try {
-        rt.paymentOffers.set(agreement.termsDigest, await readPaymentOffer(agreement.terms));
+        rt.paymentOffers.set(
+          agreement.termsDigest,
+          await readPaymentOffer(agreement.terms, agreement.acceptor.onBehalfOf),
+        );
       } catch {
         /* Without its admitted RDF offer this record cannot authorize a payment. */
       }
@@ -3791,7 +3813,7 @@ export class AgentRuntime {
         await this.runPlannedEffect(conv.id, effect, agreement.id, run.outbound);
       }
     } catch (error) {
-      if (error === this.lostWrite || error instanceof RecordRecovered) throw error;
+      if (this.isLostWrite(error) || error instanceof RecordRecovered) throw error;
       if (!(error instanceof MessageReleaseError))
         this.recordAcceptanceFailure(subject, conversation, "execution-failed");
       this.persist();
@@ -3830,7 +3852,7 @@ export class AgentRuntime {
       this.throwIfSnapshotNotSynced();
       // Signing and sealing can fail before the gate has a release result. The
       // checkpoint already holds the decision, including the original refusal code.
-      if (error === this.lostWrite || error instanceof RecordRecovered || (!saved && offer.answer))
+      if (this.isLostWrite(error) || error instanceof RecordRecovered || (!saved && offer.answer))
         throw error;
       return [];
     }
@@ -4390,9 +4412,11 @@ export class AgentRuntime {
 
   private queueSettlementMessage(wire: WireMessage, decision?: ConfigurationDecision) {
     const admitted = this.settlementIngress.then(async () => {
+      this.throwIfSnapshotNotSynced();
       const evaluation: { refused?: () => void } = {};
       try {
         const result = await this.admitSettlementMessageInner(wire, decision, evaluation);
+        this.throwIfSnapshotNotSynced();
         // Preflight handles size refusals itself and defers flood counts to the next checkpoint.
         if (
           "disposition" in result &&
@@ -11523,7 +11547,7 @@ export class AgentRuntime {
         !(error instanceof RejectError) &&
         (reconsidering || (ownOffer && this.state.conversations[msg.conversation])) &&
         !this.settlement(msg.id) &&
-        error !== this.lostWrite &&
+        !this.isLostWrite(error) &&
         !(error instanceof RecordRecovered)
       ) {
         if (!(error instanceof MessageReleaseError))
@@ -13568,7 +13592,7 @@ export class AgentRuntime {
     }
     if (msg.body.terms.compensation) {
       try {
-        paymentOffer = await readPaymentOffer(msg.body.terms);
+        paymentOffer = await readPaymentOffer(msg.body.terms, msg.to?.party ?? this.identity.party);
       } catch {
         return this.replyClose(
           conv,
@@ -17495,7 +17519,7 @@ export class AgentRuntime {
     } catch (error) {
       if (
         !this.commitments02(conversation) ||
-        error === this.lostWrite ||
+        this.isLostWrite(error) ||
         error instanceof RecordRecovered
       )
         throw error;
@@ -20214,7 +20238,7 @@ export class AgentRuntime {
 
   /** Read-only response fence for a reply whose signed bytes were already sent. */
   mayRepeatReply(messageId: Iri): boolean {
-    if (this.closed || this.stopped) return false;
+    if (this.closed || this.stopped || this.snapshotNotSynced) return false;
     const entry = this.state.outbox[messageId];
     if (!entry) return false;
     const { message } = this.outboundFromEntry(entry);
@@ -22189,7 +22213,7 @@ export class AgentRuntime {
       } catch (error) {
         if (
           !durable ||
-          error === this.lostWrite ||
+          this.isLostWrite(error) ||
           error instanceof RecordRecovered ||
           this.state.outbox[message.id] ||
           (error instanceof MessageReleaseError && error.result.pendingApproval)
@@ -23187,7 +23211,10 @@ export class AgentRuntime {
         vocabulary[`${path}.digest`] = { type: "code", values: [reference.digest] };
     }
     if (kind === "propose" && proposedTerms?.compensation) {
-      const offer = await readPaymentOffer(proposedTerms);
+      const offer = await readPaymentOffer(
+        proposedTerms,
+        opts.resume ? opts.resume.to?.party : conv.peer.party,
+      );
       this.paymentOffers.set(String((body as JsonObject).termsDigest), offer);
       const classifyOffer = (value: unknown, path: string): void => {
         if (Array.isArray(value)) {
@@ -24429,10 +24456,15 @@ export class AgentRuntime {
     ) => {
       refuseRelease(releaseRefusal(entry) ?? release.basisRefusal());
       const out = this.outboundFromEntry(entry, message);
+      const offer =
+        message.inReplyTo && (message.kind === "receipt" || message.kind === "refuse")
+          ? this.settlement(message.inReplyTo)
+          : undefined;
       const publication: NonNullable<AgentRuntime["releasePublication"]> = {
         id: entry.id,
         recorded: false,
         trace: [],
+        ...(offer && !offer.answer && { answering: offer }),
       };
       // The message can go out from here, so this is the last part of the final write.
       const commit = () => {
@@ -24501,13 +24533,10 @@ export class AgentRuntime {
             this.markEffectReceiptSent(message.body.activity, message.body.final);
         }
         Object.assign(this.state.seen, linked);
-        if (message.inReplyTo && (message.kind === "receipt" || message.kind === "refuse")) {
-          const offer = this.settlement(message.inReplyTo);
-          if (offer && !offer.answer) {
-            offer.answer = message.id;
-            this.persist();
-            saved = true;
-          }
+        if (publication.answering) {
+          publication.answering.answer = message.id;
+          this.writing(() => this.persist());
+          saved = true;
         }
         if (this.commitments02(message.conversation) && message.kind === "accept") {
           const agreement = this.formAcceptedOffer(conv, message);
@@ -24517,17 +24546,12 @@ export class AgentRuntime {
               { agreement } as unknown as Json,
               conv.id,
             );
-          this.persist();
+          this.writing(() => this.persist());
           saved = true;
         }
         if (saved || opts.provisional || !this.inbound.roots) return;
         // With trust roots the host may close this runtime from its trace, so save first.
-        try {
-          this.saveState();
-        } catch (error) {
-          if (answered && seen) this.state.seen[answered] = seen;
-          throw error;
-        }
+        this.saveState();
       };
       this.releasePublication = publication;
       try {
@@ -25839,7 +25863,7 @@ export class AgentRuntime {
           }
         }
       } catch (error) {
-        if (error === this.lostWrite || error instanceof RecordRecovered) throw error;
+        if (this.isLostWrite(error) || error instanceof RecordRecovered) throw error;
         const reason = error instanceof RejectError ? error.reason : this.failureReason(error);
         if (
           !(
@@ -26621,11 +26645,17 @@ export class AgentRuntime {
     });
   }
 
+  private isLostWrite(error: unknown): boolean {
+    return typeof error === "object" && error !== null && this.lostWrites.has(error);
+  }
+
   private writing<T>(write: () => T): T {
     try {
       return write();
-    } catch (error) {
-      this.lostWrite = error;
+    } catch (cause) {
+      // A store of the host can throw anything.
+      const error = typeof cause === "object" && cause !== null ? cause : new Error(String(cause));
+      this.lostWrites.add(error);
       throw error;
     }
   }
@@ -26633,7 +26663,7 @@ export class AgentRuntime {
   /** Why a release that failed ends. A row that cannot be written is no verdict (CORE-OUT-9a). */
   private failureReason(cause: unknown): string {
     if (cause instanceof MessageReleaseError && cause.result.reason) return cause.result.reason;
-    return cause !== undefined && cause === this.lostWrite
+    return this.isLostWrite(cause)
       ? "record-unavailable"
       : "execution-failed";
   }
