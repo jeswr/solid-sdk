@@ -24,3 +24,7 @@ ans:excludesVersion a rdf:Property; vs:term_status "unstable"; rdfs:label "Exclu
 ans:givesWayTo a rdf:Property; vs:term_status "unstable"; rdfs:label "Gives way to";
     rdfs:comment "This rule is used only where none of the named rules holds for the case. A named rule whose applicability does not hold for the run does not count. Where it is unknown whether a named rule holds, it is unknown whether this one is used. No rule gives way to itself, directly or through others.";
     rdfs:domain ans:CheckRule; rdfs:range ans:CheckRule.
+ans:noOrderWith a rdf:Property, owl:SymmetricProperty; vs:term_status "unstable"; rdfs:label "No order with";
+    rdfs:comment "Both rules can hold for one case, and no document says which one counts. A figure or a proof must not choose one.";
+    rdfs:domain ans:CheckRule; rdfs:range ans:CheckRule.
+ans:CheckRule skos:scopeNote "A rule with vs:term_status testing has not passed its independent review. Clauses and other rules may link to it, and nothing else may use it.".

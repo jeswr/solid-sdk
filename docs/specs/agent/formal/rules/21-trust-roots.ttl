@@ -12,6 +12,7 @@
 @prefix ok: <https://w3id.org/jeswr/awp#result/>.
 @prefix kind: <https://w3id.org/jeswr/awp#kind/>.
 @prefix under: <https://answerableagents.org/ns/applicability/>.
+@prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#>.
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
 
 under:trust-roots a ans:Applicability; rdfs:label "Configurations that adopt Trust roots";
@@ -27,24 +28,25 @@ rule:resolution-denied a ans:CheckRule; ans:appliesUnder under:trust-roots;
         [ ans:givesVerdict v:fail; ans:verdictReason r:prohibited; rdfs:comment "A current policy veto. It needs no answer from a register." ];
     rdfs:comment "An authenticated answer denies the requested authority or shows it was withdrawn, or a current policy of the receiver vetoes it. A denial, a block or a withdrawal from a later route counts also when an earlier route is down (TA-7, TA-9, TA-10).".
 rule:resolution-conflict a ans:CheckRule; ans:appliesUnder under:trust-roots;
+    ans:noOrderWith rule:resolution-denied;
     ans:givesVerdict v:indeterminate;
     ans:verdictReason r:indeterminate-policy;
     rdfs:comment "Conflicting authenticated answers remain unresolved under the profile's order of routes (TA-10).".
-rule:resolution-unavailable a ans:CheckRule; ans:appliesUnder under:trust-roots;
+rule:resolution-unavailable a ans:CheckRule; ans:appliesUnder under:trust-roots; vs:term_status "testing";
     ans:givesVerdict v:indeterminate;
     ans:verdictReason r:lookup-failed;
     ans:givesWayTo rule:resolution-denied, rule:resolution-conflict;
     rdfs:comment "A required lookup is unavailable, or a bound or an address rule prevents it (TA-1, TA-19), and nothing usable remains. The verdict is on the check that needed the lookup, which can be integrity (TA-20). When a route cannot be reached, a positive answer of a route after it in the profile's order is not accepted, while a denial, a block or a withdrawal from it still counts (TA-10). A current entry of the route that is down may be reused only if the domain profile permits it and the bindings of TA-6 and the limits of TA-7 are met (TA-8). Reaching a bound on fetches does not stop the gate from using a method it already holds for the party (TA-19).".
-rule:resolution-key a ans:CheckRule; ans:appliesUnder under:trust-roots;
+rule:resolution-key a ans:CheckRule; ans:appliesUnder under:trust-roots; vs:term_status "testing";
     ans:givesVerdict v:fail;
     ans:verdictReason r:unknown-key;
     ans:givesWayTo rule:resolution-unavailable, rule:resolution-conflict, rule:resolution-key-mismatch;
     rdfs:comment "The gate has followed the identity path and determined that it does not establish the requested key. A required lookup that is unavailable is no such determination, and neither is an authenticated answer that contradicts the claimed signer (TA-9).".
-rule:resolution-key-mismatch a ans:CheckRule; ans:appliesUnder under:trust-roots;
+rule:resolution-key-mismatch a ans:CheckRule; ans:appliesUnder under:trust-roots; vs:term_status "testing";
     ans:givesVerdict v:fail;
     ans:verdictReason r:sender-key-mismatch;
     rdfs:comment "The authenticated identity binding contradicts the claimed signer, or a root shows another key than the one its entry names (TA-2, TA-9).".
-rule:resolution-evidence-invalid a ans:CheckRule; ans:appliesUnder under:trust-roots;
+rule:resolution-evidence-invalid a ans:CheckRule; ans:appliesUnder under:trust-roots; vs:term_status "testing";
     ans:givesVerdict v:fail;
     ans:verdictReason r:evidence-invalid;
     rdfs:comment "The evidence of a delegation or of authority is invalid, whether or not a key was established (TA-9). For an invalid key binding that neither leaves the key unestablished nor contradicts the claimed signer, TA-9 names no code, and these rules leave that open.".
@@ -61,7 +63,7 @@ rule:key-change a ans:CheckRule; ans:appliesUnder under:trust-roots;
     rdfs:comment "Resolution gives a method for a known party and role that the continuity record does not hold (TA-18). The three cases exclude one another: rule:key-change-shown needs authenticated evidence of the change, and the other two apply without it. Without it the gate admits no content and takes no action on the new method alone. When the continuity record no longer holds the party, the party is a first contact again.".
 rule:key-change-shown a ans:CheckRule; ans:appliesUnder under:trust-roots;
     rdfs:comment "Authenticated evidence explains the change: a statement signed with an earlier method of the party that was verified, is not blocked and was still valid on receipt, or a current signed answer, from a register that an accepted root covers, that binds the party to the new method. The new method is used and the record updated.".
-rule:key-change-asked a ans:CheckRule; ans:appliesUnder under:trust-roots;
+rule:key-change-asked a ans:CheckRule; ans:appliesUnder under:trust-roots; vs:term_status "testing";
     ans:atCheck check:source, check:recipient;
     ans:givesVerdict v:ask-principal;
     ans:verdictReason r:source-unknown;
@@ -71,9 +73,9 @@ rule:key-change-refused a ans:CheckRule; ans:appliesUnder under:trust-roots;
     ans:givesVerdict v:fail;
     ans:verdictReason r:source-unknown;
     rdfs:comment "No such evidence, and nobody may decide. For a message the verdict is on the source check, for an action on the recipient check.".
-rule:first-contact-approval a ans:CheckRule; ans:appliesUnder under:trust-roots;
+rule:first-contact-approval a ans:CheckRule; ans:appliesUnder under:trust-roots; vs:term_status "testing";
     rdfs:comment "The approval is authenticated as the receiving principal's and binds that principal, the sender's actor and party, the digest of the held message, the verified fingerprint, the expiry and the exact scope shown, which names the purposes and the kinds of claim or action. It permits a provisional direct-party root with the approved scope and expiry for the exact retry only. The verified fingerprint is evidence only for this approval and retry. The retry is a new gate run that resolves the method afresh under the current rules, confirms every binding of the approval, checks that it has not expired and runs every check again from the start. Authority that the domain profile requires of a regulated party is still established through its framework. When all of that passes, the decision of the retry, the use of the approval and the new root are committed in one atomic operation. A retry that fails consumes nothing and adds no root (TA-11).".
-rule:first-contact-expired a ans:CheckRule; ans:appliesUnder under:trust-roots;
+rule:first-contact-expired a ans:CheckRule; ans:appliesUnder under:trust-roots; vs:term_status "testing";
     ans:outcome o:refuse;
     ans:recordReason r:expired;
     rdfs:comment "A held message whose time window has closed when its retry starts (TA-11). The reply carries expired where the rules for replies permit it. For a subject-scoped query they do not (DA-13).".

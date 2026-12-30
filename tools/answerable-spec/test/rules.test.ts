@@ -69,4 +69,30 @@ describe("the check rules", () => {
     );
     expect(findings?.map(({ where }) => where.split("/").at(-1))).toEqual(["trust-roots"]);
   });
+
+  it("are refused when a pair without an order has one", async () => {
+    const { findings } = await changed(
+      "ans:noOrderWith rule:resolution-denied;",
+      "ans:noOrderWith rule:resolution-denied; ans:givesWayTo rule:resolution-denied;",
+    );
+    expect(findings?.map(({ where }) => where.split("/").at(-1))).toEqual(["resolution-conflict"]);
+  });
+
+  it("are refused in another graph while they wait for their review", async () => {
+    const flow = `${FORMAL}/flows/test.ttl`;
+    const { findings } = await part.run(
+      openContext(undefined, {
+        [flow]: `<https://example.org/step> <https://example.org/uses>
+          <https://answerableagents.org/ns/rule/resolution>, <https://answerableagents.org/ns/rule/under-test> .`,
+        [`${FORMAL}/rules/test.ttl`]: `<https://answerableagents.org/ns/rule/under-test>
+          <http://www.w3.org/2003/06/sw-vocab-status/ns#term_status> "testing" .`,
+      }),
+    );
+    expect(findings).toEqual([
+      {
+        where: flow,
+        what: "uses https://answerableagents.org/ns/rule/under-test, which has not passed its review",
+      },
+    ]);
+  });
 });

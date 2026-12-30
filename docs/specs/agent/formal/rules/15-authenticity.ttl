@@ -12,13 +12,14 @@
 @prefix ok: <https://w3id.org/jeswr/awp#result/>.
 @prefix kind: <https://w3id.org/jeswr/awp#kind/>.
 @prefix under: <https://answerableagents.org/ns/applicability/>.
+@prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#>.
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
 
 under:unsigned-kinds a ans:Applicability; rdfs:label "Kinds that may travel without a proof";
     ans:coversVersion <https://answerableagents.org/ns/config/baseline/0.1>, <https://answerableagents.org/ns/config/public-read/0.1>, <https://answerableagents.org/ns/config/entry-email/0.1>;
     rdfs:comment "Every configuration, with the kinds it lists as able to travel without a proof. public-read/0.1 lists two and baseline/0.1 lists none (BL-14). The registry version that public-read/0.1 pins has no code unsigned-public-request, so the recording rule of CORE-E-1a cannot be met under it.".
 
-rule:unlisted-unsigned a ans:CheckRule; ans:appliesUnder under:unsigned-kinds;
+rule:unlisted-unsigned a ans:CheckRule; ans:appliesUnder under:unsigned-kinds; vs:term_status "testing";
     ans:atCheck check:integrity;
     ans:givesVerdict v:fail;
     ans:verdictReason r:unsigned-not-allowed;

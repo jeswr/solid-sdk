@@ -66,6 +66,11 @@ code none of its clauses prints. It lists the codes that stand only in the text.
   for what is sent.
 - **Two rules at once.** `ans:givesWayTo` stands on the rule that is used only where none of the
   named ones holds. A comment in the other rule isn't enough. The part refuses a circle.
+- **No order.** `ans:noOrderWith` stands between two rules that can both hold, where no document says
+  which one counts.
+- **Review.** A rule with `vs:term_status "testing"` waits for its independent review. The part
+  refuses it in every graph but the rules and the clauses. Code that draws or exports a rule calls
+  `isTesting` from [`src/rules/testing.ts`](src/rules/testing.ts) and refuses it too.
 - **Versions.** Every rule says with `ans:appliesUnder` which text, profile version or configuration
   it holds for, and the part refuses a rule that does not. `ans:coversVersion` and
   `ans:excludesVersion` name published versions, so that a tool can decide them against what a
