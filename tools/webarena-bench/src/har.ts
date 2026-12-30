@@ -59,7 +59,7 @@ function jsonSecrets(value: unknown, isSecret: IsSecret): unknown {
   if (value && typeof value === "object")
     return Object.fromEntries(
       Object.entries(value).map(([k, v]) => [
-        isSecret("", k) ? redacted : k,
+        k,
         isSecret(k, v) ? redacted : jsonSecrets(v, isSecret),
       ]),
     );
@@ -74,10 +74,10 @@ function bodyText(text: string, mime: string, isSecret: IsSecret): string {
     }
   }
   if (mime.includes("application/x-www-form-urlencoded")) {
-    const params = new URLSearchParams(text);
-    for (const key of new Set(params.keys()))
-      if (params.getAll(key).some((value) => isSecret(key, value))) params.set(key, redacted);
-    return params.toString();
+    // Pair by pair, so that another value of the same field stays.
+    return new URLSearchParams(
+      [...new URLSearchParams(text)].map(([key, v]) => [key, isSecret(key, v) ? redacted : v]),
+    ).toString();
   }
   if (mime.includes("multipart/form-data"))
     return text.replace(
@@ -85,17 +85,9 @@ function bodyText(text: string, mime: string, isSecret: IsSecret): string {
       (whole, prefix: string, key: string, value: string) =>
         isSecret(key, value) ? `${prefix}${redacted}` : whole,
     );
-  // HTML must retain its DOM/text evidence; strip only credential-bearing attribute values.
+  // HTML must retain its DOM/text evidence; strip only credential-bearing input values.
   // Control types follow the shared HTML classifier (type="PASSWORD", unquoted values).
-  return text.replace(/<[a-z](?:"[^"]*"|'[^']*'|[^'">])*>|<[a-z][^>]*>/gi, (whole) => {
-    const tag = whole.replace(
-      /(\s[^\s"'<>/=]+\s*=\s*)("[^"]*"|'[^']*'|[^\s"'=<>`]+)/g,
-      (attribute, name: string, quoted: string) =>
-        isSecret("", quoted.replace(/^(["'])([\s\S]*)\1$/, "$2"))
-          ? `${name}"${redacted}"`
-          : attribute,
-    );
-    if (!/^<(?:input|meta)\b/i.test(tag)) return tag;
+  return text.replace(/<(?:input|meta)\b[^>]*>/gi, (tag) => {
     const el = parseHtmlTag(tag);
     const name = el ? (htmlAttribute(el, "name") ?? "") : "";
     const value = el ? htmlAttribute(el, el.name === "meta" ? "content" : "value") : undefined;
@@ -116,7 +108,10 @@ function safeUrl(value: string, isSecret: IsSecret): string {
         isSecret(key, v) ? redacted : v,
       ]),
     ).toString();
-  if (url.hash && isSecret("", url.hash.slice(1))) url.hash = redacted;
+  // A fragment can hold fields too, as after a sign-in.
+  const hash = new URLSearchParams(url.hash.slice(1).split("?").at(-1));
+  if (isSecret("", url.hash.slice(1)) || [...hash].some(([key, v]) => isSecret(key, v)))
+    url.hash = redacted;
   url.pathname = url.pathname
     .split("/")
     .map((part) => (part && isSecret("", part) ? redacted : part))

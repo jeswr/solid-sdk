@@ -242,7 +242,7 @@ see only that the click reached the component.
 A write counts as completed only when the site says so: a JSON success flag or state, a 201,
 a new notice or heading of success, or a page after the redirect that shows the new values.
 A page whose form still holds one of the values, or offers it as an option, is no such sign, because
-it can wait for a confirmation.
+it can wait for a confirmation. A value of one or two characters counts only in a field of its own name.
 Without a sign the receipt is Uncertain, the write is not learned, and it stays blocked.
 Sites that confirm a change in another way or in another language therefore end as Uncertain.
 Requests go through `@jeswr/guarded-fetch`. A site must use HTTPS on a public address, unless it

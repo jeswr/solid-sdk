@@ -139,7 +139,7 @@ describe("the benchmark harness", () => {
     const recorder = captureHar(async (input) => {
       const { pathname } = new URL(new Request(input).url);
       if (pathname !== "/broken")
-        return html('<a href="/next?abc123=1" title=xabc123>Robin</a><p>Welcome</p>');
+        return html('<meta name="entry" content="abc123"><b>Robin</b><p>Welcome</p>');
       return new Response(new ReadableStream({ start: (c) => c.error(new Error("cut")) }), {
         status: 302,
         headers: {
@@ -150,8 +150,16 @@ describe("the benchmark harness", () => {
     });
     await expect(recorder.transport("https://shop.test/broken")).rejects.toThrow();
     await recorder.transport("https://shop.test/next?abc123=1#abc123");
+    await recorder.transport("https://shop.test/tags", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: "tag=sale&tag=abc123",
+    });
+    await recorder.transport("https://shop.test/next#state=1&access_token=other77");
     const saved = JSON.stringify(recorder.har());
     expect(saved).not.toContain("abc123");
+    expect(saved).not.toContain("other77");
+    expect(saved).toContain("tag=sale&tag=%5Bredacted%5D");
     expect(saved).toContain("Robin");
     expect(saved).toContain("/next");
   });

@@ -184,7 +184,9 @@ password, token and CSRF fields in JSON, forms, multipart, URLs and HTML input/m
 Known password/session/header secrets of at least eight characters are also removed from
 echoed string values. A field whose value is a configured login password is redacted
 whatever its name and the password's length. Other short values are removed
-structurally rather than globally replacing common characters. Unrecognized secrets in arbitrary site text are not guaranteed to be
+structurally rather than globally replacing common characters. A field, header or address part that
+happens to contain a short cookie value is redacted as well, so the log can lose ordinary text.
+Unrecognized secrets in arbitrary site text are not guaranteed to be
 detected. Files/directories are created with 0600/0700 permissions.
 
 **`mage-messages` cookie values are preserved**: five shopping wishlist evaluators match

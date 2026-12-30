@@ -48,7 +48,7 @@ import {
   type LiveControl,
   protectedAXNode,
 } from "./credentials.js";
-import { answerVerdict, pageVerdict, type Verdict } from "./evidence.js";
+import { answerVerdict, type Field, pageVerdict, type Verdict } from "./evidence.js";
 import { browserWrite } from "./fingerprint.js";
 import { type Send, type SiteAnswer, siteSender } from "./http.js";
 import { knownWrites } from "./known.js";
@@ -152,7 +152,7 @@ interface SentWrite {
   write: CommittedWrite;
   entry: RecordedRequest | undefined;
   step: number;
-  values: string[];
+  values: Field[];
   redirected: boolean;
   verdict: Verdict;
 }
@@ -853,7 +853,7 @@ export class BrowserDriver {
   }
 
   /** What a person entered or chose, for comparison with the page that follows. */
-  private visibleValues(url: URL, raw: string, contentType = ""): string[] {
+  private visibleValues(url: URL, raw: string, contentType = ""): Field[] {
     const hidden = new Set(
       this.forms.flatMap((f) =>
         f.fields.filter((field) => field.hidden).map((field) => field.name),
@@ -867,7 +867,7 @@ export class BrowserDriver {
     return fields.flatMap(([name, value]) =>
       hidden.has(name) || isCredentialKey(name) || isPasswordLikeControl({ name })
         ? []
-        : [String(value)],
+        : [[name, String(value)] as Field],
     );
   }
 

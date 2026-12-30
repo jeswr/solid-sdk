@@ -96,29 +96,35 @@ const textOf = (node: Node): string =>
     .replace(/\s+/g, " ")
     .trim();
 
+/** The name of a form field, and its value. */
+export type Field = [name: string, value: string];
+
 function notices(html: string): {
   notices: Set<string>;
   headings: Set<string>;
   page: string;
   values: Set<string>;
-  controls: Set<string>;
+  controls: Field[];
 } {
   const doc = parseHtml(html);
   const texts = (selector: string) => new Set(selectAll(doc, selector).map(textOf).filter(Boolean));
   const values = selectAll(doc, "p, td, dd, li, span, strong, b, address").map(textOf);
   // Each option counts, chosen or not: a script can choose one without a mark in the HTML.
-  const controls = selectAll(doc, "input, option, textarea").map((el) =>
-    (el.name === "textarea"
-      ? textOf(el)
-      : (el.attribs.value ?? (el.name === "option" ? textOf(el) : ""))
-    ).trim(),
-  );
+  const controls = [
+    ...selectAll(doc, "input, textarea").map((el) => ({ el, name: el.attribs.name })),
+    ...selectAll(doc, "select").flatMap((select) =>
+      selectAll(select, "option").map((el) => ({ el, name: select.attribs.name })),
+    ),
+  ].map(({ el, name = "" }): Field => {
+    const text = el.name === "input" ? "" : textOf(el);
+    return [name, (el.name === "textarea" ? text : (el.attribs.value ?? text)).trim()];
+  });
   return {
     notices: texts(NOTICE),
     headings: texts(HEADING),
     page: textOf(doc as unknown as Node),
     values: new Set(values),
-    controls: new Set(controls),
+    controls,
   };
 }
 
@@ -129,7 +135,7 @@ function notices(html: string): {
 export function pageVerdict(
   before: string,
   after: string,
-  sent: readonly string[],
+  sent: readonly Field[],
   redirected: boolean,
 ): Verdict {
   if (responsePageError(after, "text/html", false)) return "failed";
@@ -145,11 +151,18 @@ export function pageVerdict(
     (now.page !== old.page && now.page.length <= 80 && saysSuccess(now.page, SUCCESS_HEADING))
   )
     return "succeeded";
-  const values = sent.map((value) => value.trim()).filter((value) => value.length >= 3);
+  // A form that holds a value again can still be waiting for the person to confirm it. Many forms
+  // hold a short value such as "2", so that one counts only in a control of its own name.
+  const held = sent.some(([name, value]) =>
+    now.controls.some(
+      ([control, holds]) =>
+        value.trim() !== "" && holds === value.trim() && (holds.length >= 3 || control === name),
+    ),
+  );
+  const values = sent.map(([, value]) => value.trim()).filter((value) => value.length >= 3);
   return redirected &&
     values.length > 0 &&
-    // A form that holds a value again can still be waiting for the person to confirm it.
-    !values.some((value) => now.controls.has(value)) &&
+    !held &&
     values.every((value) => now.values.has(value)) &&
     values.some((value) => !old.values.has(value))
     ? "succeeded"

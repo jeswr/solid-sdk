@@ -757,6 +757,10 @@ describe("what a site says of a write", () => {
       "<select><optgroup disabled><option>Sam</option></optgroup><option>Robin</option></select>",
       "unknown",
     ],
+    ['<select name="quantity"><option>1</option><option>2</option></select>', "unknown"],
+    ['<input name="quantity" value="2">', "unknown"],
+    ['<select name="page"><option>1</option><option>2</option></select>', "succeeded"],
+    ['<datalist><option value="Robin"></option></datalist>', "succeeded"],
     ["<select><option>Robin</option></select>", "unknown"],
     ["<select><option>Sam</option><option selected>Robin</option></select>", "unknown"],
     ['<select><option value="Robin" selected>R</option></select>', "unknown"],
@@ -765,7 +769,17 @@ describe("what a site says of a write", () => {
     ['<select><option disabled value="Robin">R</option><option>Sam</option></select>', "unknown"],
   ])("takes no value as proof that a form still holds or offers: %s", (control, verdict) => {
     const after = `<p>New name</p><strong>Robin</strong><form>${control}</form>`;
-    expect(pageVerdict("<p>Old name</p>", after, ["Robin"], true)).toBe(verdict);
+    expect(
+      pageVerdict(
+        "<p>Old name</p>",
+        after,
+        [
+          ["name", "Robin"],
+          ["quantity", "2"],
+        ],
+        true,
+      ),
+    ).toBe(verdict);
   });
   it("takes nothing that the page already said", () => {
     const page = '<h1>Edit</h1><div role="status">Saved</div>';
