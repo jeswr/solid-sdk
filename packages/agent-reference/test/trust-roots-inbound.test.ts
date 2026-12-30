@@ -3678,6 +3678,7 @@ describe("inbound trust roots", () => {
       "holdsForAgreementUnder",
       "messageProgress",
       "owedCommitments",
+      "waitingAnswers",
     ] as const;
     const unsupported = [
       "reloadMandate",
@@ -3762,6 +3763,7 @@ describe("inbound trust roots", () => {
       "removeExpiredRecord",
       "checkedOutbound",
       "releaseAgreementMessages",
+      "releaseAnswers",
     ] as const;
     expect(runtime.conversations()).toEqual([]);
     expect(runtime.pendingApprovals()).toEqual([]);
@@ -3818,6 +3820,7 @@ describe("inbound trust roots", () => {
     expect(runtime.holdsForAgreementUnder(CONFIG_WEBID)).toBe(false);
     expect(runtime.agreementMessages()).toEqual([]);
     expect(runtime.owedCommitments()).toEqual([]);
+    expect(runtime.waitingAnswers()).toEqual([]);
     expect(runtime.answeredMessage(f.message().id)).toBeUndefined();
     expect(runtime.messageProgress(f.message().id)).toEqual({ state: "absent" });
   });
