@@ -1,0 +1,361 @@
+# AUTHORED-BY Claude Opus 5.6
+# Generated from ../../03-derived-data.md:
+# pnpm --filter @jeswr/answerable-spec write
+# Only the formalisation status, its links and its reason are kept by hand.
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix c: <https://answerableagents.org/ns/clause/>.
+@prefix level: <https://answerableagents.org/ns/level/>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix gate: <https://answerableagents.org/ns/checks/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix awp: <https://w3id.org/jeswr/awp#>.
+@prefix reason: <https://w3id.org/jeswr/awp#reason/>.
+@prefix result: <https://w3id.org/jeswr/awp#result/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix assurance: <https://w3id.org/jeswr/awp#assurance/>.
+@prefix method: <https://answerableagents.org/ns/method/>.
+@prefix dcterms: <http://purl.org/dc/terms/>.
+@prefix owl: <http://www.w3.org/2002/07/owl#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+<https://answerableagents.org/ns/spec/derived-data> a dcterms:Standard;
+    rdfs:label "Derived data and inference";
+    dcterms:hasVersion <https://answerableagents.org/ns/spec/derived-data/0.5>.
+
+<https://answerableagents.org/ns/spec/derived-data/0.5> a dcterms:Standard;
+    rdfs:label "Derived data and inference, draft 0.5";
+    dcterms:isVersionOf <https://answerableagents.org/ns/spec/derived-data>;
+    owl:versionInfo "0.5";
+    rdfs:seeAlso <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/03-derived-data.md>.
+
+c:DER-1 a ans:Clause;
+    ans:clauseId "DER-1";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "3. What a rule must be";
+    ans:level level:MUST;
+    ans:text "Named and fixed. A rule MUST have an identifier and a digest of its text. A\n  derivation names both. A receiver MUST NOT accept a derivation under a rule whose text it\n  cannot obtain and match to the digest.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "A rule has no shape of its own yet, and matching a rule to its digest needs its text.".
+
+c:DER-2 a ans:Clause;
+    ans:clauseId "DER-2";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "3. What a rule must be";
+    ans:level level:MUST;
+    ans:text "Deterministic. The same inputs and parameters MUST give the same output.\n  Anything that would vary, such as the current time or a threshold, is a named parameter\n  bound in the derivation record. Output is put in canonical form before its digest is\n  taken.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "That a rule gives the same output each time is a property of running it.".
+
+c:DER-3 a ans:Clause;
+    ans:clauseId "DER-3";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "3. What a rule must be";
+    ans:level level:MUST;
+    ans:text "Declared inputs and outputs. A rule MUST declare the kinds of claim it reads\n  and the kinds of claim it can produce. A rule can produce only what it declares.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "A rule has no shape of its own yet, so the kinds it reads and produces aren't in the graph.".
+
+c:DER-4 a ans:Clause;
+    ans:clauseId "DER-4";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "3. What a rule must be";
+    ans:level level:MUST;
+    ans:text "Declared needs. A rule MUST declare whether it needs complete inputs\n  (section 7), and the units, period and rounding of what it produces. The declaration is\n  one of three: always, never, or for a negative result only (DER-24).";
+    dcterms:references c:DER-24;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "A rule has no shape of its own yet, so its declared needs aren't in the graph.".
+
+c:DER-5 a ans:Clause;
+    ans:clauseId "DER-5";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "3. What a rule must be";
+    ans:level level:MAY;
+    ans:text "Language. The reference rule language is SPARQL 1.1 `CONSTRUCT` restricted to:\n  basic graph patterns, `FILTER`, `BIND` with arithmetic and comparison, `OPTIONAL`,\n  `UNION`, and the aggregates `SUM`, `COUNT`, `MIN`, `MAX` and `AVG`. No federated\n  `SERVICE`, no random or time functions, no property paths of unbounded length. `ASK` is\n  the special case that produces one true or false claim. A profile MAY define another rule\n  language if it meets DER-1 to DER-4.";
+    dcterms:references c:DER-1, c:DER-2, c:DER-3, c:DER-4;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The subset of SPARQL is a condition on the syntax of a rule's text.".
+
+c:DER-6 a ans:Clause;
+    ans:clauseId "DER-6";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "3. What a rule must be";
+    ans:level level:informative;
+    ans:text "Who vouches for a rule. A rule answers a question. Whether it is the right\n  question is a matter of meaning, so rules are published in a domain profile, next to the\n  vocabulary they read and write. A receiver accepts a rule when its domain profile lists it for\n  the kind of claim needed, or when the receiver wrote the rule itself.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Whether a rule asks the right question, and whether a receiver accepts it, depends on the domain profile and the receiver.".
+
+c:DER-7 a ans:Clause;
+    ans:clauseId "DER-7";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "4. The derivation record";
+    ans:level level:MUST;
+    ans:text "The record MUST be covered by the message proof (CORE-M-1), and the content\n  item MUST refer to it (CORE-M-5).";
+    dcterms:references c:CORE-M-1, c:CORE-M-5;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "What the message proof covers depends on the signed bytes, and the reference from a content item to its record has no shape.".
+
+c:DER-8 a ans:Clause;
+    ans:clauseId "DER-8";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "4. The derivation record";
+    ans:level level:informative;
+    ans:text "The record is written with PROV-O: the output `wasGeneratedBy` an activity that\n  `used` each input, with the rule as its plan and the deriver as its agent. No new\n  provenance vocabulary is defined. The\n  [reliance document](16b-reliance.md#how-provenance-and-quality-are-written) gives the full\n  mapping. The five ways of assuring a derivation are the concept scheme\n  `https://answerableagents.org/ns/assurances`.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ns:assurances;
+    ans:proseOnlyBecause "The scheme lists the five ways of assuring a derivation. The PROV-O form of the record has no shape.".
+
+c:DER-9 a ans:Clause;
+    ans:clauseId "DER-9";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "4. The derivation record";
+    ans:level level:MAY;
+    ans:text "Chains. An input MAY itself be a derived statement. Its record then travels\n  with it, so the receiver sees the whole chain down to original statements. A profile sets a\n  maximum depth; the default is 3.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The depth of a chain needs every record in it, and the maximum is set by a profile.".
+
+c:DER-10 a ans:Clause;
+    ans:clauseId "DER-10";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "5. Assurance";
+    ans:level level:MUST;
+    ans:text "A derivation record MUST state exactly one assurance, or `joint` together with\n  `proved` when a joint computation also yields a proof.";
+    dcterms:references assurance:joint, assurance:proved;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ns:assurances;
+    ans:proseOnlyBecause "The scheme lists the values. That a record states exactly one, or joint with proved, has no shape.".
+
+c:DER-11 a ans:Clause;
+    ans:clauseId "DER-11";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "5. Assurance";
+    ans:level level:informative;
+    ans:text "`by-source`. When the source for every input is the deriver, the output is an\n  original statement of a narrower claim. This is what a query to a bank, a register or a\n  payroll provider returns. The source learns the rule and that it was asked.";
+    dcterms:references assurance:by-source;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Whether the deriver is the source of every input needs the issuers of the inputs.".
+
+c:DER-12 a ans:Clause;
+    ans:clauseId "DER-12";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "5. Assurance";
+    ans:level level:MUST;
+    ans:text "`recomputed`. The inputs are attached. The receiver MUST verify each input as\n  an original statement, run the rule, and compare digests. This discloses everything and\n  assures the most. It is also what a query to an index returns: rows that are original\n  statements, with the index as the route they came by.";
+    dcterms:references assurance:recomputed;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Recomputing needs the inputs, the text of the rule and the digests.".
+
+c:DER-13 a ans:Clause;
+    ans:clauseId "DER-13";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "5. Assurance";
+    ans:level level:MUST;
+    ans:text "`proved`. The proof MUST establish that the output is the rule's result on\n  inputs that carry valid proofs from the issuers named, bound to the subject named, and\n  that each input's terms permit the derivation (DER-22). The receiver MUST verify the proof\n  against the rule digest in the record. Showing some claims of a statement and\n  withholding others is the simplest case: the rule is a projection.";
+    dcterms:references c:DER-22, assurance:proved;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "What a proof establishes depends on its verifier, the issuers' proofs and the terms of the inputs.".
+
+c:DER-13a a ans:Clause;
+    ans:clauseId "DER-13a";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "5. Assurance";
+    ans:level level:MUST;
+    ans:text "A proof that binds less. Some proofs establish that the output is the rule's\n  result on some inputs, and do not establish that every input carries a valid proof from a\n  named issuer, or that the inputs are about the subject named. Such a proof is not `proved`.\n  The record MUST state the assurance `attested`, with the holder as the deriver, and MAY carry\n  the proof with a `proofBinds` list that names what it does establish: `rule`, `issuers`,\n  `subject`, `fresh`, `complete`. A record that states `proved` MUST list at least `rule`,\n  `issuers` and `subject`. The receiver treats the weaker record under DER-15: unless the\n  holder is accepted to attest derivations of this kind, the claim has the method\n  `reported-by-subject`. A domain profile MAY accept `attested` with a stated `proofBinds` for\n  a purpose. It MUST NOT count it as `proved`, and a request that accepts only `proved`\n  (DER-16) is answered by disclosing the inputs or not at all. A receiver that is offered an\n  `attested` record for such a request MUST NOT admit it. It asks for more, names `proved` as\n  what it accepts, and gives the reason `assurance-insufficient`. Under Answerable Decision\n  Semantics the reliance check gives that verdict.";
+    dcterms:references c:DER-15, c:DER-16, method:reported-by-subject, assurance:attested, assurance:proved, reason:assurance-insufficient;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:items, awp:AssuranceShape, awp:ProofBindingShape;
+    ans:proseOnlyBecause "The graph has the bindings a proof can state, and assurance-insufficient as a reason that leads to asking for more. Which bindings a record must list, and what a request accepts, are only in the text.".
+
+c:DER-14 a ans:Clause;
+    ans:clauseId "DER-14";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "5. Assurance";
+    ans:level level:MUST;
+    ans:text "`joint`. Each holder MUST sign an input attestation as the data access\n  layer defines (DA-9). The record names the computing parties and the assumption, and\n  carries the attestations and the question. The receiver MUST verify every attestation:\n  its signature, that its signer is the roster party it names, that it names this session\n  and this question, and that its commitment digest matches that party's commitment in\n  the verified computation. The receiver MUST treat a missing or failing attestation as a\n  failed derivation, never as a smaller total.";
+    dcterms:references c:DA-9, assurance:joint;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Verifying the attestations needs the roster, the session, the question and the commitments of the computation.".
+
+c:DER-14b a ans:Clause;
+    ans:clauseId "DER-14b";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "5. Assurance";
+    ans:level level:MUST;
+    ans:text "Who counts toward a minimum. Where a rule or a domain profile sets a minimum\n  number of contributors, only a party whose verified attestation commits at least one input\n  counts. A party that only computes, or attests no inputs, does not, whatever role the roster\n  gives it. Some methods cannot prove that a party committed at least one input. For those,\n  this rule applies instead: the receiver and every contributor count the parties that the\n  method does not prove to be empty-handed. If that count is below the minimum, the receiver\n  refuses the result and a contributor refuses before it contributes. The record MUST say that\n  the count is an upper bound. A profile MAY refuse such a method for any rule that sets a\n  minimum.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Counting the contributors needs the attestations, the roster and what the method proves.".
+
+c:DER-14c a ans:Clause;
+    ans:clauseId "DER-14c";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "5. Assurance";
+    ans:level level:MUST;
+    ans:text "Quality comes from the attestations. For a `joint` derivation the record's\n  inputs are the attested inputs: one per holder, with the holder as issuer, the item as\n  the kind of claim, the attested method and observation time, and the commitment as the\n  reference. The receiver MUST run the trust framework check on each holder for the item and the\n  subject (DER-18), and MUST take the output's quality from these inputs under DER-20:\n  its time is the oldest attested observation time and its basis is the weakest attested\n  method. Attested currencies or units MUST all be the same, and the output states that\n  one; otherwise the derivation fails. Where the receiver's joint policy requires a\n  completeness claim for the rule and purpose, each holder's attestation MUST refer to a\n  statement of that kind. If any required reference is missing or names another kind, or\n  the holder is not an accepted source for that kind, the receiver MUST refuse with\n  `completeness-not-established`. The reference states its method and observation time,\n  and is checked as any input is: the receiver MUST refuse a reference observed before the\n  question's `notBefore`, and MUST run the reliance check for the reference's kind on its\n  method, time and any expiry, refusing with the check's reason (`stale-data` when it is\n  too old or below the floor). The receiver refuses a reference its reliance rules do not cover.\n  Joint result records omit `partial`. The output expires at the earliest expiry among\n  the attested inputs and the completeness references, and states none when none has one.\n  The receiver MUST recompute these values from the attestations and refuse a record whose\n  stated inputs, time, expiry, basis, currency or completeness differ from them.";
+    dcterms:references c:DER-18, c:DER-20, assurance:joint, reason:completeness-not-established, reason:stale-data;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The quality of a joint result is worked out from the attestations, the receiver's policy and its reliance rules.".
+
+c:DER-14d a ans:Clause;
+    ans:clauseId "DER-14d";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "5. Assurance";
+    ans:level level:MUST;
+    ans:text "The question travels with the result. A `joint` derivation record MUST\n  carry the signed question. The output's subject is the question's subject. The\n  receiver MUST check that the question in the record is the one it fixed for the\n  session, and that the output is stated about that subject; otherwise\n  `derivation-not-verified`.";
+    dcterms:references assurance:joint, reason:derivation-not-verified;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Comparing the question in the record with the one the receiver fixed needs the state of the session.".
+
+c:DER-15 a ans:Clause;
+    ans:clauseId "DER-15";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "5. Assurance";
+    ans:level level:MUST;
+    ans:text "`attested`. A deriver's signature shows only that the deriver says so. The\n  receiver MUST establish, under the trust framework, that the deriver is accepted to\n  attest derivations of this kind for this purpose. Hardware attestation of the deriver's\n  environment is a way to earn that acceptance; it is not a sixth kind of assurance. An\n  agent attesting its own derivation to a party that has no reason to accept it gives a\n  claim with the method `reported-by-subject`.";
+    dcterms:references method:reported-by-subject, assurance:attested;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Whether a deriver is accepted for a kind and a purpose is decided by the receiver's trust framework.".
+
+c:DER-16 a ans:Clause;
+    ans:clauseId "DER-16";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "5. Assurance";
+    ans:level level:SHOULD;
+    ans:text "Stating what is needed. A request for data SHOULD state the claim needed, the\n  rules it accepts and the assurances it accepts, instead of naming documents. A request\n  that names only documents leaves the sender nothing less to offer.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Whether a request names a claim or only documents depends on the domain profile's vocabulary.".
+
+c:DER-17 a ans:Clause;
+    ans:clauseId "DER-17";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "Inbound";
+    ans:level level:informative;
+    ans:text "Integrity. The message proof is verified as usual. Then the assurance is\n  verified by its own mechanism: digests compared, proof verified, attestations verified,\n  deriver's signature verified. A failure is `fail` with `derivation-not-verified`.";
+    dcterms:references reason:derivation-not-verified;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Each kind of assurance is verified by its own mechanism, on bytes, proofs and attestations.".
+
+c:DER-18 a ans:Clause;
+    ans:clauseId "DER-18";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "Inbound";
+    ans:level level:MUST;
+    ans:text "Source. The sources of a derived statement are the issuers of its inputs, not\n  the deriver. The trust framework check MUST run for each input issuer, for the kind of claim read\n  from it, by the same lookup as for an original statement (CORE-IN-6), and each path is\n  kept. For `attested`, the deriver is looked up as well. The rule MUST be one the receiver\n  accepts for the claim (DER-6); otherwise `fail` with `rule-not-accepted`.";
+    dcterms:references c:CORE-IN-6, c:DER-6, assurance:attested, reason:rule-not-accepted;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The issuers of the inputs, the path of each lookup and the rules a receiver accepts aren't in a trace.".
+
+c:DER-19 a ans:Clause;
+    ans:clauseId "DER-19";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "Inbound";
+    ans:level level:informative;
+    ans:text "Terms. The terms of a derived statement are worked out from the terms of its\n  inputs (DER-22) and stated in the terms part. The receiver reads them as any other terms.";
+    dcterms:references c:DER-22;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Working out the terms of a derived statement needs the terms of every input.".
+
+c:DER-20 a ans:Clause;
+    ans:clauseId "DER-20";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "Inbound";
+    ans:level level:informative;
+    ans:text "Reliance. A derived claim has the method `derived`, and takes its quality from\n  its inputs, weakest first:\n  - its time is the time of its oldest input;\n  - its basis is the lowest-ranked method among its inputs, in the receiver's reliance order, so a\n    total of self-reported figures is still self-reported;\n  - when a needed statement of completeness is missing, DER-14c governs joint results.\n    Other derived claims are marked `partial`, and the domain profile says whether the task accepts that.\n  Assurance does not raise quality. A proof makes a claim checkable, not better founded.";
+    dcterms:references c:DER-14c, method:derived;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The oldest input, the weakest method in the receiver's order and a missing completeness statement need the inputs.".
+
+c:DER-21 a ans:Clause;
+    ans:clauseId "DER-21";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "Outbound";
+    ans:level level:MUST;
+    ans:text "Disclosure. The disclosure check (CORE-OUT-4) chooses among the ways the\n  recipient accepts: which rule, which assurance, by value or by reference. It MUST prefer\n  the one in which the fewest parties learn the least. In general: `joint` and `proved`\n  before `by-source`, `by-source` before `attested`, and all of these before `recomputed`\n  and before sending the statements themselves. When the rule was supplied by the other\n  party, the gate MUST check the rule's declared outputs against the mandate, run it, and\n  check the actual output as well. A rule whose outputs are not bounded by its declaration\n  is refused.";
+    dcterms:references c:CORE-OUT-4, assurance:attested, assurance:by-source, assurance:joint, assurance:proved, assurance:recomputed;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:least;
+    ans:proseOnlyBecause "The rule has the preference for a derived statement that shows the fewest parties the least. The order between assurances and the check of a rule's outputs are only in the text.".
+
+c:DER-22 a ans:Clause;
+    ans:clauseId "DER-22";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "Outbound";
+    ans:level level:MUST;
+    ans:text "Conditions of use. Unless an input's terms say otherwise, a derived statement\n  carries every prohibition and every duty of every input, the permissions common to all of\n  them, the narrowest purpose and the shortest retention. An input's terms MAY grant a\n  derivation: under a named rule or class of rule, the output may carry stated, lighter\n  terms. In ODRL these are the `derive`, `aggregate` and `anonymize` actions with\n  constraints. Lighter terms apply only when every input grants them. Where the receiver\n  cannot see the inputs' terms, the assurance MUST cover them: inside the proof for\n  `proved`, in each holder's attestation for `joint`, and by the source's own signature for\n  `by-source`.";
+    dcterms:references assurance:by-source, assurance:joint, assurance:proved;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Combining the terms of the inputs needs those terms and the policy language.".
+
+c:DER-23 a ans:Clause;
+    ans:clauseId "DER-23";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "Outbound";
+    ans:level level:informative;
+    ans:text "Evidence. The record entry for the action holds the derivation record and,\n  on the sender's side, references to the inputs themselves. The sender keeps the inputs\n  for as long as their terms allow, so that a derivation can be opened later (section 9).";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:record, awp:DerivationRecordShape;
+    ans:proseOnlyBecause "The graph has writing the decision to the record, and a record entry for a derivation. How long the sender keeps the inputs depends on their terms.".
+
+c:DER-24 a ans:Clause;
+    ans:clauseId "DER-24";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "7. What a derivation cannot show";
+    ans:level level:informative;
+    ans:text "Presence is shown; absence and totality are not. A rule that only matches\n  patterns that are present, such as \"there is a payslip above this amount\", gives two\n  kinds of result, and they differ. A true result, or a row that matched, is sound on any\n  subset of the truth: the input that matched is its witness, and more inputs cannot take\n  it away. A false result, or no row, says only that nothing among the inputs supplied\n  matched. Over the whole population it is a statement of absence, and it is sound only if\n  the inputs are complete. A rule that counts, sums, takes a minimum or tests that\n  something is absent is sound only if its inputs are complete, whatever its result. A\n  holder who leaves out a loan account gets a better total. So a rule of the first kind\n  declares, under DER-4, that it needs complete inputs for a negative result only. A\n  negative result without a statement of completeness (DER-25) is `partial`, and its\n  record says \"over the inputs supplied\". A positive result is not marked `partial` for\n  want of one.";
+    dcterms:references c:DER-25, c:DER-4;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Whether a result needs complete inputs depends on the form of the rule and on the result.".
+
+c:DER-25 a ans:Clause;
+    ans:clauseId "DER-25";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "7. What a derivation cannot show";
+    ans:level level:MUST;
+    ans:text "Completeness is a claim. Where a rule needs complete inputs, completeness\n  MUST itself be a claim made by a party in a position to know: \"these are all the accounts\n  this customer holds here, as of this date\", signed by the bank; \"this person has no other\n  employer on record\", signed by the tax authority. It is checked by the trust framework check like\n  any other claim. When it is missing, DER-14c governs joint results. Other results are\n  `partial` (DER-20), and their records say \"over the inputs supplied\".";
+    dcterms:references c:DER-14c, c:DER-20;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Who can make a statement of completeness depends on the trust framework and the domain profile.".
+
+c:DER-26 a ans:Clause;
+    ans:clauseId "DER-26";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "7. What a derivation cannot show";
+    ans:level level:MUST;
+    ans:text "One subject. Every input MUST be bound to the same subject, or the rule MUST\n  state how subjects relate. A total over two people's accounts is not one person's\n  deposit.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Comparing the subjects needs every input and the text of the rule.".
+
+c:DER-27 a ans:Clause;
+    ans:clauseId "DER-27";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "7. What a derivation cannot show";
+    ans:level level:MUST;
+    ans:text "Asking twice. Two derived answers can reveal a value neither reveals alone.\n  The outbound gate MUST record each derivation it releases about a subject to a recipient,\n  and a domain profile MAY cap how many it releases under related rules. This is a known limit,\n  not a solved problem (section 11).";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "What two answers reveal together needs the history of releases and the domain profile's cap.".
+
+c:DER-28 a ans:Clause;
+    ans:clauseId "DER-28";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "8. Meaning is derivation too";
+    ans:level level:MUST-NOT;
+    ans:text "An agent MUST NOT rewrite a claim into another vocabulary silently. Either the\n  original claim travels with the mapping named, or the translated claim travels with a\n  derivation record.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "That a claim was rewritten shows only when the original is compared with what was sent.".
+
+c:DER-29 a ans:Clause;
+    ans:clauseId "DER-29";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "9. Opening a derivation";
+    ans:level level:MUST;
+    ans:text "A party that conveyed a derived statement MUST be able to show, to a forum\n  that the accountability layer recognises, the inputs it used, for as long as it relies on\n  the result or is bound by an agreement made on it. The commitments in the record make\n  that showing checkable: the forum can see that the inputs shown are the inputs used.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The duty lasts beyond the exchange, and it depends on the forum and the agreement.".
+
+c:DER-30 a ans:Clause;
+    ans:clauseId "DER-30";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/derived-data/0.5>;
+    ans:section "9. Opening a derivation";
+    ans:level level:informative;
+    ans:text "Opening is a disclosure. It passes the outbound checks, with the forum as the\n  recipient and the dispute as the purpose.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy gate:outbound, rule:outgoing;
+    ans:proseOnlyBecause "The graph has the checks that every message that leaves passes. The forum as recipient and the dispute as purpose are only in the text.".
