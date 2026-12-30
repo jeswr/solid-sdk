@@ -36,6 +36,9 @@ export {
   RequestControlDocumentError,
   RequestTargetMissingError,
 } from "./errors.js";
+// AUTHORED-BY GPT-6.3 Astra
+export type { PolicyEvidence, PolicyEvidenceOptions, StorageOwner } from "./evidence.js";
+export { readPolicyEvidence, verifyStorageOwner } from "./evidence.js";
 export {
   MAX_MEMBERS,
   MAX_NOTIFICATION_BYTES,
