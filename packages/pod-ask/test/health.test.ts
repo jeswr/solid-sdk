@@ -734,3 +734,44 @@ describe("how dates and times are written", () => {
     expect(wordsLocale("not a locale!")).toBe("en-GB");
   });
 });
+
+// AUTHORED-BY GPT-6.3 Astra
+describe("allergy questions use the Health list when present", () => {
+  const milk = make("health", "Milk", {
+    also: { type: "allergy", status: "active" },
+    text: "Milk · allergy · active · Itching · unconfirmed",
+  });
+  const other = make("health", "Shellfish", { also: { type: "allergy", status: "resolved" } });
+  const old = make("health", "No known allergies", {
+    also: { type: "allergy statement", status: "historical" },
+  });
+  const statement = make("health", "No known allergies", {
+    also: { type: "allergy statement", status: "stated" },
+    text: "No known allergies · stated 2024-03-12",
+  });
+  it.each([
+    "Am I allergic to anything?",
+    "What are my allergies?",
+    "What intolerances do I have?",
+  ])("%s", (question) => {
+    const a = ask(question, [...healthPod, milk, other, old, statement]);
+    expect(a.text).toContain("Milk · allergy · active · Itching · unconfirmed");
+    expect(a.text).toContain("Shellfish");
+    expect(a.text).not.toMatch(/no known allergies|no list of allergies/i);
+    expect(a.sources.map((s) => s.url)).toEqual([milk.url, other.url]);
+    expect(a.unchecked).toBeUndefined();
+  });
+  it("quotes the dated statement on its own and never uses an obsolete one", () => {
+    expect(ask("Do I have any allergies?", [statement, old]).text).toContain("stated 2024-03-12");
+    expect(ask("Do I have any allergies?", [milk, old]).sources.map((s) => s.url)).toEqual([
+      milk.url,
+    ]);
+  });
+  it("does not diagnose or mistake someone else's allergy for the owner's", () => {
+    const answer = ask("Am I allergic to milk?", [milk, other]);
+    expect(answer.text).toContain("Itching");
+    expect(answer.text).not.toContain("Shellfish");
+    expect(answer.text).not.toContain("You are allergic");
+    expect(ask("Is Bob allergic to anything?", [milk, ...pod]).text).not.toContain("Milk");
+  });
+});

@@ -435,3 +435,42 @@ it("marks superseded statements as history and keeps private allergy notes in He
   expect(list.find((item) => item.title === "Milk")?.text).toContain("unconfirmed");
   expect(JSON.stringify(list)).not.toContain("Only for me");
 });
+
+it("answers an allergy question with the recorded reaction even alongside a condition and old statement", async () => {
+  const { saveAllergy, blankAllergy } = await import("../../src/apps/health/lib/data/allergies");
+  const session = await sessionOver();
+  const store = createHealthDataStore(session.fetch, session.storageUrl, session.webId);
+  await saveAllergy(store, "none", { ...blankAllergy, kind: "none", date: "2024-02-29" });
+  await saveAllergy(store, "pen", {
+    ...blankAllergy,
+    name: "Penicillin",
+    kind: "allergy",
+    reaction: "Hives",
+    note: "Private notes",
+  });
+  await saveRecord(
+    store,
+    session.webId,
+    "conditions",
+    "condition",
+    {
+      name: "My condition",
+      dose: "",
+      note: "",
+      date: "2025-01-02",
+      frequency: "none",
+      times: ["08:00"],
+      timeZone,
+    },
+    { create: true },
+    now,
+  );
+  const answer = answerQuestion("What are my allergies?", await itemsOf(session), {
+    now,
+    timeZone,
+    owner: "Alice Wilder",
+  });
+  expect(answer.text).toContain("Penicillin");
+  expect(answer.text).toContain("Hives");
+  expect(answer.text).not.toMatch(/Private notes|No known allergies|no list of allergies/i);
+});

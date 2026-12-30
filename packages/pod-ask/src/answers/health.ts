@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /**
  * What Health has: medications, conditions, immunisations, readings and workouts. An answer says
@@ -23,7 +24,14 @@ import {
 import { isStop, normalise, stem, stemmed, words } from "../words.js";
 import { type Answerer, type Context, during, inPeriod, typed } from "./common.js";
 
-type Type = "medication" | "condition" | "immunisation" | "reading" | "workout";
+type Type =
+  | "allergy"
+  | "allergy statement"
+  | "medication"
+  | "condition"
+  | "immunisation"
+  | "reading"
+  | "workout";
 const ofType = ({ corpus }: Context, type: Type) =>
   corpus.entries.filter(
     ({ item }) => item.kind === "health" && fact(item, "type")?.value.toLowerCase() === type,
@@ -611,6 +619,10 @@ export const medicines: Answerer = (asked) => {
   );
 };
 
+const ALLERGY = /\b(?:allerg(?:y|ies|ic)|intoleran(?:ce|ces|t))\b/u;
+const ALLERGY_WORDS = stemmed(
+  "allergy allergies allergic intolerance intolerances intolerant any anything",
+);
 const CONDITION =
   /\b(?:(?:medical |health )?conditions?|diagnos\w*|illness(?:es)?|health (?:problems?|issues?)|medical problems?)\b/gu;
 const CONDITION_WORDS = stemmed(
@@ -619,6 +631,33 @@ const CONDITION_WORDS = stemmed(
 export const conditions: Answerer = (context) => {
   const { corpus, reading, claims } = context;
   const { full } = reading;
+  // A dated absence often has the word "allergies" in its title. A named
+  // allergy usually doesn't. Prefer the records to a text match on that title.
+  if (ALLERGY.test(full) && OWN.test(full) && !ELSEWHERE.test(full)) {
+    const records = ofType(context, "allergy");
+    const entries = records.length
+      ? records
+      : ofType(context, "allergy statement").filter(
+          ({ item }) => fact(item, "status")?.value === "stated",
+        );
+    if (entries.length) {
+      const { terms, called } = named(context, entries, ALLERGY_WORDS);
+      const chosen = called.length ? called : entries;
+      claims.says(
+        /\b(?:allerg(?:y|ies|ic)|intoleran(?:ce|ces|t)|what|any|anything|have|do|am|to)\b/gu,
+      );
+      found(context, terms, called);
+      return result(
+        "list",
+        `Health records ${listed(
+          chosen.map(({ item }) => quote(clean(item.text || item.title, 240))),
+          8,
+        )}.`,
+        chosen,
+        "Allergies and intolerances in Health",
+      );
+    }
+  }
   const all = ofType(context, "condition");
   if (
     !all.length ||
