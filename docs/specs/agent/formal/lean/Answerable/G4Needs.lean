@@ -27,6 +27,28 @@ theorem not_vacuous : follows world {} good = true ∧ AllBut [] world good
   ⟨by decide, allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide),
     _, 8, List.suffix_refl _⟩
 
+/-- A request that shows three payments, and the approval of all of them. -/
+def batchRequest : Request :=
+  { actions := [pay, { pay with amount := 9 }, { pay with amount := 8 }], unvouched := [] }
+def batch : Approval Action := { approval with covers := batchRequest.actions }
+
+/-- Accepting offer 3, and delivering what it needs. The principal may approve both. -/
+def acceptance : Action := { pay with kind := .accept 3 }
+def delivery : Action := { pay with kind := .deliver 3 }
+def trade : Mandate :=
+  { mandate with grants := [{ grantPay with kind := .accept 3 }, { grantPay with kind := .deliver 3 }] }
+def bothRequest : Request := { actions := [acceptance, delivery], unvouched := [] }
+def both : Approval Action := { approval with covers := bothRequest.actions }
+
+/-- One yes to an acceptance and its delivery: both go out, in that order. -/
+theorem pair_not_vacuous :
+    let run := runOf (given trade ++ asked both bothRequest ++ goes (paid 1 trade both acceptance)
+      ++ goes (paid 2 trade both delivery))
+    follows world {} run = true ∧ AllBut [] world run
+      ∧ ∃ h t, Occurs run h ⟨t, .act (paid 2 trade both delivery) true⟩ :=
+  ⟨by decide, allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide),
+    _, 9, List.suffix_refl _⟩
+
 /-- Shorthand: the last event of the run is an action that isn't exactly approved. -/
 theorem breaks {R : Rules} {but : List Asm} (env : Env Action) (t : Time) (x : Act Action)
     (h : Run Action) (m : Mandate) (ap : Approval Action) (hb : x.basis = .approved m ap)
@@ -43,7 +65,7 @@ theorem not_shown {env : Env Action} {h : Run Action} {t : Time} {m : Mandate} {
       | .ask p r b => !(decide (p = ap.approver) && decide (b = ap.covers)
           && decide (r.actions.map env.digest = ap.covers) && decide (a ∈ r.actions))
       | _ => true) = true) : ¬ ExactlyApproved env h t m ap a := by
-  rintro ⟨_, ⟨t₁, _, _, _, r, g, o, k, _, i, e⟩, _, _⟩
+  rintro ⟨_, ⟨t₁, _, _, _, r, g, o, k, _, i, e, _⟩, _, _, _⟩
   have := List.all_eq_true.1 n _ (o.sub k)
   simp [i, e] at this
 
@@ -52,7 +74,7 @@ theorem not_signed {env : Env Action} {h : Run Action} {t : Time} {m : Mandate}
     (n : h.all (fun e => match e.ev with
       | .sign p _ s => !(decide (p = ap.approver) && decide (s = .approval ap))
       | _ => true) = true) : ¬ ExactlyApproved env h t m ap a := by
-  rintro ⟨_, ⟨_, _, _, _, _, _, o, _⟩, _, _⟩
+  rintro ⟨_, ⟨_, _, _, _, _, _, o, _⟩, _, _, _⟩
   simpa using List.all_eq_true.1 n _ o.mem
 
 /-- A stranger signs with their own key and says they are the principal. -/
@@ -112,6 +134,31 @@ theorem needs_builtFromAction : Breaks G4 { builtFromAction := false } [] :=
     mandate approval rfl (by decide)
     (allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide))
     (not_shown (by decide))
+
+/-- One request with three payments, and one yes. -/
+theorem needs_oneOrPair : Breaks G4 { oneOrPair := false } [] :=
+  breaks world 7 (paid 1 mandate batch)
+    (runOf (given mandate ++ asked batch batchRequest ++ [.decide (paid 1 mandate batch)])) mandate
+    batch rfl (by decide)
+    (allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide))
+    fun ⟨_, ⟨_, _, _, _, r, _, _, _, _, _, e, p⟩, _, _, _⟩ => by
+      have e : r.actions = batchRequest.actions := by simpa [world, batch] using e
+      rw [e] at p; exact absurd p (by decide)
+
+/-- What the offer needs goes out before the offer is accepted, or after the offer was withdrawn. -/
+theorem needs_pairOrder : Breaks G4 { pairOrder := false } [] :=
+  breaks world 7 (paid 1 trade both delivery)
+    (runOf (given trade ++ asked both bothRequest ++ [.decide (paid 1 trade both delivery)])) trade
+    both rfl (by decide)
+    (allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide))
+    (fun e => by
+      obtain ⟨⟨t', y, _, hy, _⟩, _⟩ := e.inOrder 3 rfl (by decide)
+      simp [runOf, given, asked] at hy)
+
+theorem delivery_lapses :
+    follows world {} (runOf (given trade ++ asked both bothRequest
+      ++ goes (paid 1 trade both acceptance) ++ [.offerEnded 3]
+      ++ goes (paid 2 trade both delivery))) = false := by decide
 
 /-! ## Each assumption is needed -/
 

@@ -24,7 +24,7 @@ proof:G-1 a ans:ProofResult ;
     ans:theorem "Answerable.g1_authorized_actions_only" ;
     ans:satisfiedBy "Answerable.G1Needs.not_vacuous" ;
     ans:underPremise premise:follows, premise:Mediated, premise:StateKept, premise:ClockTrue, premise:DevicesHonest, premise:Unforgeable, premise:DigestExact, premise:KeysAreParties ;
-    ans:usesRule "keyLookup", "mandateVerified", "mandateWindow", "named", "prohibited", "limits", "withdrawn", "bareRead", "endAccess", "approver", "exact", "approvalExpiry", "once", "builtFromAction" ;
+    ans:usesRule "keyLookup", "mandateVerified", "mandateWindow", "named", "prohibited", "limits", "withdrawn", "bareRead", "endAccess", "approver", "exact", "approvalExpiry", "once", "builtFromAction", "oneOrPair", "pairOrder" ;
     ans:leavesOut "Grants and prohibitions are taken as exact lists with every field filled in: no hierarchy of actions, no conditions on data, no rate or task limits, no roles, no sub-mandates. That a public read has no effect and carries nothing in its address is not checked. Nor is who asked for access to end, or what else that action carries" .
 
 proof:G-2-items a ans:ProofResult ;
@@ -73,19 +73,19 @@ proof:G-3-support a ans:ProofResult ;
     ans:theorem "Answerable.g3_support" ;
     ans:satisfiedBy "Answerable.G3Needs.support_not_vacuous" ;
     ans:underPremise premise:follows, premise:Mediated, premise:StateKept, premise:ClockTrue, premise:DevicesHonest, premise:Unforgeable, premise:DigestExact, premise:KeysAreParties ;
-    ans:usesRule "keyLookup", "accepted", "keepTerms", "fresh", "support", "endAccess", "named", "approver", "exact", "approvalExpiry", "once", "builtFromAction" ;
+    ans:usesRule "keyLookup", "accepted", "keepTerms", "fresh", "support", "endAccess", "named", "approver", "exact", "approvalExpiry", "once", "builtFromAction", "oneOrPair", "pairOrder" ;
     ans:leavesOut "Which claims an action needs: an action that lists none passes. The subject of a claim, whether its terms permit the use, how it was made, how complete it is, and precedence between sources. That a statement which a person relied on had arrived, and that the request that listed it is the one that was approved" .
 
 proof:G-4 a ans:ProofResult ;
     ans:resultFor guarantee:G-4 ;
     ans:ofStatement "The first two sentences" ;
     ans:proofStatus status:proved ;
-    ans:shows "An action that goes out as approved is one of the actions in a request that the gate made for the approver, whom the mandate lets approve it. Before signing, the device of the approver had shown them that request. The signed digests are those of the actions in it. The approval has not expired, and was not used for the same action before" ;
+    ans:shows "An action that goes out as approved is one of the actions in a request that the gate made for the approver, whom the mandate lets approve it. Before signing, the device of the approver had shown them that request. The signed digests are those of the actions in it, which are this one alone, or accepting an offer and delivering what it needs. The approval has not expired, and was not used for the same action before. Under an approval for both, the delivery goes out after the acceptance, and not once the gate has learned that the offer or the agreement ended" ;
     ans:theorem "Answerable.g4_exact_approval" ;
     ans:satisfiedBy "Answerable.G4Needs.not_vacuous" ;
     ans:underPremise premise:follows, premise:StateKept, premise:ClockTrue, premise:DevicesHonest, premise:Unforgeable, premise:DigestExact, premise:KeysAreParties ;
-    ans:usesRule "keyLookup", "named", "approver", "exact", "approvalExpiry", "once", "builtFromAction" ;
-    ans:leavesOut "That one approval covers one action, or an acceptance and its delivery in that order: here a request can list any number of actions. That the gate wrote what was shown, with the rule that asks for an approval, and that the core wrote none of it. When an approval lapses early, roles of approvers, a choice from a closed list, the task-budget exception, and the acceptance of the key of a new sender" .
+    ans:usesRule "keyLookup", "named", "approver", "exact", "approvalExpiry", "once", "builtFromAction", "oneOrPair", "pairOrder" ;
+    ans:leavesOut "That the gate wrote what was shown, with the rule that asks for an approval, and that the core wrote none of it. What ends an offer validly, roles of approvers, a choice from a closed list, the task-budget exception, and the acceptance of the key of a new sender" .
 
 proof:G-5-first a ans:ProofResult ;
     ans:resultFor <https://answerableagents.org/ns/guarantee/G-5/1> ;

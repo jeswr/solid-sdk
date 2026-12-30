@@ -40,6 +40,8 @@ example : (Configurations.rulesOf Generated.baseline_0_1).mandateVerified = true
 example : (Configurations.rulesOf Generated.baseline_0_1).mandateWindow = true := rfl
 example : (Configurations.rulesOf Generated.baseline_0_1).named = true := rfl
 example : (Configurations.rulesOf Generated.baseline_0_1).once = true := rfl
+example : (Configurations.rulesOf Generated.baseline_0_1).oneOrPair = true := rfl
+example : (Configurations.rulesOf Generated.baseline_0_1).pairOrder = true := rfl
 example : (Configurations.rulesOf Generated.baseline_0_1).prohibited = true := rfl
 example : (Configurations.rulesOf Generated.baseline_0_1).recipient = true := rfl
 example : (Configurations.rulesOf Generated.baseline_0_1).recordFirst = true := rfl
@@ -63,6 +65,8 @@ example : (Configurations.rulesOf Generated.entryEmail_0_1).mandateVerified = tr
 example : (Configurations.rulesOf Generated.entryEmail_0_1).mandateWindow = true := rfl
 example : (Configurations.rulesOf Generated.entryEmail_0_1).named = true := rfl
 example : (Configurations.rulesOf Generated.entryEmail_0_1).once = true := rfl
+example : (Configurations.rulesOf Generated.entryEmail_0_1).oneOrPair = true := rfl
+example : (Configurations.rulesOf Generated.entryEmail_0_1).pairOrder = true := rfl
 example : (Configurations.rulesOf Generated.entryEmail_0_1).prohibited = true := rfl
 example : (Configurations.rulesOf Generated.entryEmail_0_1).recordFirst = true := rfl
 example : (Configurations.rulesOf Generated.entryEmail_0_1).stop = true := rfl
@@ -81,6 +85,8 @@ example : (Configurations.rulesOf Generated.publicRead_0_1).keyLookup = true := 
 example : (Configurations.rulesOf Generated.publicRead_0_1).labeled = true := rfl
 example : (Configurations.rulesOf Generated.publicRead_0_1).named = true := rfl
 example : (Configurations.rulesOf Generated.publicRead_0_1).once = true := rfl
+example : (Configurations.rulesOf Generated.publicRead_0_1).oneOrPair = true := rfl
+example : (Configurations.rulesOf Generated.publicRead_0_1).pairOrder = true := rfl
 example : (Configurations.rulesOf Generated.publicRead_0_1).recordFirst = true := rfl
 example : (Configurations.rulesOf Generated.publicRead_0_1).stop = true := rfl
 example : (Configurations.rulesOf Generated.publicRead_0_1).support = true := rfl
@@ -120,12 +126,12 @@ is_theorem Answerable.g7_withdrawal
 theorem_premises Answerable.Commitments.receipt_settles [] rules [] others 2
 theorem_premises Answerable.Configurations.asker_only_reads [Mediated, OnlyAsks, follows] rules [] others 1
 theorem_premises Answerable.TH4.unpinned_key_refused [] rules [keyLookup] others 2
-theorem_premises Answerable.g1_authorized_actions_only [ClockTrue, DevicesHonest, DigestExact, KeysAreParties, Mediated, StateKept, Unforgeable, follows] rules [approvalExpiry, approver, bareRead, builtFromAction, endAccess, exact, keyLookup, limits, mandateVerified, mandateWindow, named, once, prohibited, withdrawn] others 0
+theorem_premises Answerable.g1_authorized_actions_only [ClockTrue, DevicesHonest, DigestExact, KeysAreParties, Mediated, StateKept, Unforgeable, follows] rules [approvalExpiry, approver, bareRead, builtFromAction, endAccess, exact, keyLookup, limits, mandateVerified, mandateWindow, named, once, oneOrPair, pairOrder, prohibited, withdrawn] others 0
 theorem_premises Answerable.g2_items [Mediated, StateKept, follows] rules [attach, bareRead, derive_, endAccess, itemTerms, recipient] others 0
 theorem_premises Answerable.g2_text [Mediated, MediatedIn, StateKept, follows] rules [bareRead, context, derive_, endAccess] others 0
 theorem_premises Answerable.g3_content [KeysAreParties, MediatedIn, Unforgeable, follows] rules [accepted, admittedOnly, keepTerms, keyLookup, labeled] others 0
-theorem_premises Answerable.g3_support [ClockTrue, DevicesHonest, DigestExact, KeysAreParties, Mediated, StateKept, Unforgeable, follows] rules [accepted, approvalExpiry, approver, builtFromAction, endAccess, exact, fresh, keepTerms, keyLookup, named, once, support] others 0
-theorem_premises Answerable.g4_exact_approval [ClockTrue, DevicesHonest, DigestExact, KeysAreParties, StateKept, Unforgeable, follows] rules [approvalExpiry, approver, builtFromAction, exact, keyLookup, named, once] others 0
+theorem_premises Answerable.g3_support [ClockTrue, DevicesHonest, DigestExact, KeysAreParties, Mediated, StateKept, Unforgeable, follows] rules [accepted, approvalExpiry, approver, builtFromAction, endAccess, exact, fresh, keepTerms, keyLookup, named, once, oneOrPair, pairOrder, support] others 0
+theorem_premises Answerable.g4_exact_approval [ClockTrue, DevicesHonest, DigestExact, KeysAreParties, StateKept, Unforgeable, follows] rules [approvalExpiry, approver, builtFromAction, exact, keyLookup, named, once, oneOrPair, pairOrder] others 0
 theorem_premises Answerable.g5_change_detected [Collisionless] rules [] others 2
 theorem_premises Answerable.g5_recorded_first [Mediated, follows] rules [recordFirst] others 0
 theorem_premises Answerable.g5_stays_recorded [Mediated, RecordKept, follows] rules [recordFirst] others 1

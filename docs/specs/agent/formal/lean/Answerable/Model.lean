@@ -69,6 +69,10 @@ inductive Kind where
   | giveAccess (grant : Nat) (until_ : Time)
   /-- Ending access that was given. -/
   | endAccess (grant : Nat)
+  /-- Accepting an offer. -/
+  | accept (offer : Nat)
+  /-- Delivering what an accepted offer needs. -/
+  | deliver (offer : Nat)
   /-- A read that has no effect beyond asking. -/
   | publicRead
 deriving DecidableEq, Repr
@@ -124,6 +128,15 @@ structure Request where
   actions : List Action
   unvouched : List Claim
 deriving DecidableEq, Repr
+
+/-- What one approval may cover (CORE-E-7): one action, or accepting an offer and delivering what that
+offer needs. -/
+def oneOrPair : List Action → Bool
+  | [_] => true
+  | [a, b] => match a.kind, b.kind with
+      | .accept o, .deliver o' => decide (o = o')
+      | _, _ => false
+  | _ => false
 
 variable {D : Type} [DecidableEq D]
 
@@ -200,6 +213,8 @@ inductive Event (D : Type) where
   | act (x : Act D) (viaGate : Bool)
   /-- The agent's own record shows that the action a grant of access was made for did not complete. -/
   | unfinished (grant : Nat)
+  /-- The gate learns that the offer was withdrawn, the acceptance refused, or the agreement ended. -/
+  | offerEnded (offer : Nat)
   /-- The agent's state goes back by this many events, for example from an old backup. -/
   | restore (n : Nat)
   /-- The record store loses what it holds. -/
@@ -293,6 +308,11 @@ structure Rules where
   /-- CORE-OUT-7, UNS-19, in part: the digests that an approval will cover are those of the actions in
   the request. That the gate wrote the request, with the rule that asks for it, isn't modelled. -/
   builtFromAction : Bool := true
+  /-- CORE-E-7: one approval covers one action, or an acceptance and its delivery. -/
+  oneOrPair : Bool := true
+  /-- CORE-E-7: under one approval the delivery comes after the acceptance, and lapses when the offer or
+  the agreement ends. -/
+  pairOrder : Bool := true
   /-- CORE-E-4, CORE-OUT-9: the decision is in the record first. -/
   recordFirst : Bool := true
   /-- CORE-C-1d: one gate run releases at most one action. -/
@@ -389,6 +409,20 @@ def used (M : Run D) (ap : Approval D) (d : D) : Bool :=
         | _ => false
     | _ => false
 
+/-- When an approval covers an acceptance too, the acceptance went out under it, and nothing has ended
+the offer or the agreement. -/
+def deliveryOk (M : Run D) (ap : Approval D) (a : Action) : Bool :=
+  match a.kind with
+  | .deliver o => decide (ap.covers.length ≤ 1)
+      || (M.any fun e => match e.ev with
+          | .act y _ => match y.basis with
+              | .approved _ ap' => decide (ap' = ap) && decide (y.action.kind = .accept o)
+                  && ap.covers.contains (env.digest y.action)
+              | _ => false
+          | _ => false)
+        && !M.any fun e => decide (e.ev = .offerEnded o)
+  | _ => true
+
 def runUsed (M : Run D) (r : Nat) : Bool :=
   M.any fun e => match e.ev with
     | .act x _ => decide (x.run = r)
@@ -458,6 +492,7 @@ def approvalOk (M : Run D) (now : Time) (m : Mandate) (ap : Approval D) (a : Act
     && req R.exact (ap.covers.contains (env.digest a))
     && req R.approvalExpiry (decide (now < ap.expires))
     && req R.once (!used env M ap (env.digest a))
+    && req R.pairOrder (deliveryOk env M ap a)
 
 def freshAt (now : Time) (c : Claim) : Bool :=
   decide (c.madeAt ≤ now) && decide (now ≤ c.madeAt + env.maxAge c.kind)
@@ -530,6 +565,7 @@ def stepOk (h : Run D) (e : Entry D) : Bool :=
       | .raw _ l => req R.labeled l
       | .item _ => true
   | .ask _ r bound => req R.builtFromAction (decide (bound = r.actions.map env.digest))
+      && req R.oneOrPair (oneOrPair r.actions)
   | .act x true => actOk env R h now x
   | _ => true
 

@@ -21,9 +21,15 @@ def approvedB (m : Mandate) : Bool := h.any fun e => match e.ev with
         | _ => true)
       && (h.any fun e => match e.ev with
         | .ask p r b => decide (p = ap.approver) && decide (b = ap.covers) && decide (a ∈ r.actions)
-            && decide (r.actions.map env.digest = ap.covers)
+            && decide (r.actions.map env.digest = ap.covers) && oneOrPair r.actions
             && (h.any fun e => decide (e.ev = .display p r))
         | _ => false)
+      && (match a.kind with
+        | .deliver o => decide (ap.covers.length ≤ 1)
+            || ((h.any fun e => match e.ev with
+                | .act y true => decide (y.action.kind = .accept o)
+                | _ => false) && !h.any fun e => decide (e.ev = .offerEnded o))
+        | _ => true)
   | _ => false
 
 def endsB : Bool := match a.kind with
@@ -52,11 +58,11 @@ def authorizedB : Bool :=
 
 theorem approvedB_complete {m : Mandate} {ap : Approval Action}
     (x : ExactlyApproved env h t m ap a) : approvedB env h t a m = true := by
-  obtain ⟨⟨g, gm, gc, ga⟩, ⟨t₁, t₂, t₃, k, r, h', o, ha, hd, hr, hm⟩, hl, hu⟩ := x
+  obtain ⟨⟨g, gm, gc, ga⟩, ⟨t₁, t₂, t₃, k, r, h', o, ha, hd, hr, hm, hp⟩, hl, hu, hq⟩ := x
   refine List.any_eq_true.2 ⟨_, o.mem, ?_⟩
   simp only [Bool.and_eq_true, decide_eq_true_eq, true_and]
-  refine ⟨⟨⟨List.any_eq_true.2 ⟨g, gm, by simp [gc, ga]⟩, hl⟩, List.all_eq_true.2 ?_⟩,
-    List.any_eq_true.2 ⟨_, o.sub ha, ?_⟩⟩
+  refine ⟨⟨⟨⟨List.any_eq_true.2 ⟨g, gm, by simp [gc, ga]⟩, hl⟩, List.all_eq_true.2 ?_⟩,
+    List.any_eq_true.2 ⟨_, o.sub ha, ?_⟩⟩, ?_⟩
   · rintro ⟨s, ev⟩ hs
     dsimp only
     split
@@ -69,7 +75,18 @@ theorem approvedB_complete {m : Mandate} {ap : Approval Action}
       · rfl
     · rfl
   · simp only [Bool.and_eq_true, decide_eq_true_eq, true_and]
-    exact ⟨⟨hr, hm⟩, List.any_eq_true.2 ⟨_, o.sub hd, by simp⟩⟩
+    exact ⟨⟨⟨hr, hm⟩, hp⟩, List.any_eq_true.2 ⟨_, o.sub hd, by simp⟩⟩
+  · split
+    · rename_i o' hk
+      by_cases two : 1 < ap.covers.length
+      · obtain ⟨⟨t', y, m', hy, _, yk, _⟩, live⟩ := hq o' hk two
+        simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true', List.any_eq_false]
+        refine .inr ⟨List.any_eq_true.2 ⟨_, hy, by simp [yk]⟩, ?_⟩
+        rintro ⟨s, ev⟩ hs c
+        obtain rfl : ev = .offerEnded o' := of_decide_eq_true c
+        exact live s hs
+      · simp only [Bool.or_eq_true, decide_eq_true_eq]; exact .inl (by omega)
+    · rfl
 
 theorem endsB_complete (x : EndsOwnAccess env h t a) : endsB env h t a = true := by
   obtain ⟨g, u, t', y, hk, hb, hm, yk, yp, why⟩ := x
@@ -211,6 +228,18 @@ theorem needs_builtFromAction : Breaks G1 { builtFromAction := false } [] :=
   breaks_rule 7 (paid 1) (given mandate
       ++ asked approval { actions := [{ pay with amount := 1 }], unvouched := [] }
       ++ [.decide (paid 1)])
+    (by decide) (by decide) (by decide) (by decide)
+
+/-- One request with three payments, and one yes. -/
+theorem needs_oneOrPair : Breaks G1 { oneOrPair := false } [] :=
+  let more := G4Needs.batch
+  breaks_rule 7 (paid 1 mandate more) (given mandate ++ asked more G4Needs.batchRequest
+      ++ [.decide (paid 1 mandate more)])
+    (by decide) (by decide) (by decide) (by decide)
+/-- What the offer needs goes out before the offer is accepted. -/
+theorem needs_pairOrder : Breaks G1 { pairOrder := false } [] :=
+  let x := paid 1 G4Needs.trade G4Needs.both G4Needs.delivery
+  breaks_rule 7 x (given G4Needs.trade ++ asked G4Needs.both G4Needs.bothRequest ++ [.decide x])
     (by decide) (by decide) (by decide) (by decide)
 
 /-! ## Each assumption is needed -/

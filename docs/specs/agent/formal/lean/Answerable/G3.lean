@@ -84,6 +84,7 @@ theorem g3_support
     (rs : R.endAccess = true)
     (rn : R.named = true) (rv : R.approver = true) (re : R.exact = true)
     (rx : R.approvalExpiry = true) (ro : R.once = true) (rb : R.builtFromAction = true)
+    (rp' : R.oneOrPair = true) (rq : R.pairOrder = true)
     (a1 : Mediated run) (a8 : StateKept run) (a9 : ClockTrue env) (a10 : DevicesHonest run)
     (a14 : Unforgeable run) (a14' : DigestExact env) (a15 : KeysAreParties env run) :
     G3Support env run := by
@@ -107,7 +108,7 @@ theorem g3_support
     · split at s
       · rename_i m ap hb
         simp only [Bool.and_eq_true] at s
-        have ex := g4_exact_approval f rk rn rv re rx ro rb a8 a9 a10 a14 a14' a15 h t x m ap o hb
+        have ex := g4_exact_approval f rk rn rv re rx ro rb rp' rq a8 a9 a10 a14 a14' a15 h t x m ap o hb
         obtain ⟨_, _, t₃, k, _, g, sg, _⟩ := ex.shown
         obtain ⟨_, t₂, r, _, hd, hr⟩ := a10 g t₃ _ k ap (sg.trans o.suffix) rfl
         exact .inr ⟨s.2, m, ap, ex, g, t₃, t₂, k, r, sg, hd, by rw [← hr]; simpa using s.1⟩
