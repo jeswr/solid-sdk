@@ -244,6 +244,23 @@ function fail(reason: ReasonCode, detail: string): TransitionResult {
   return { ok: false, reason, detail };
 }
 
+export const WITHDRAWAL_MISFIT =
+  "a withdrawal must name the sender's own open offer and its terms digest";
+
+/** Whether a withdrawal names the open offer of its own side, with the digest of its terms. */
+export function withdrawsOpenOffer(
+  { phase, openProposal: open }: ConversationState,
+  { ref, termsDigest }: { ref: Iri; termsDigest?: string },
+  by: Side,
+): boolean {
+  return (
+    (phase === "negotiating" || phase === "awaiting-approval") &&
+    open?.id === ref &&
+    open.by === by &&
+    open.termsDigest === termsDigest
+  );
+}
+
 export const CONVERSATION_MESSAGE_LIMIT = "message limit for conversation reached";
 
 /** Apply one event. Pure and deterministic. */
@@ -289,20 +306,8 @@ export function transition(
     state.agreement !== undefined &&
     event.withdrawalAgreement?.offer === message.body.ref &&
     event.withdrawalAgreement.termsDigest === message.body.termsDigest;
-  if (withdrawal && !crossing) {
-    const open = state.openProposal;
-    if (
-      (state.phase !== "negotiating" && state.phase !== "awaiting-approval") ||
-      !open ||
-      open.id !== message.body.ref ||
-      open.by !== by ||
-      open.termsDigest !== message.body.termsDigest
-    )
-      return fail(
-        "protocol-violation",
-        "a withdrawal must name the sender's own open offer and its terms digest",
-      );
-  }
+  if (withdrawal && !crossing && !withdrawsOpenOffer(state, message.body, by))
+    return fail("protocol-violation", WITHDRAWAL_MISFIT);
   const binding =
     direction === "out" && message.kind === "challenge" ? event.challengedRequest : undefined;
   if (

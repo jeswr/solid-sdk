@@ -2725,9 +2725,11 @@ it.each([
   { first: "accept", delayed: false },
   { first: "withdrawal", delayed: false },
   { first: "withdrawal", delayed: true },
-] as const)("voids a crossing agreement (first: $first, delayed past deadline: $delayed)", async ({
+  { first: "withdrawal", delayed: true, check: true },
+] as const)("voids a crossing agreement (first: $first, delayed past deadline: $delayed, conversation check: $check)", async ({
   first,
   delayed,
+  check,
 }) => {
   const f = await fixture(
     delayed ? { price: 450, currency: "GBP", validUntil: "2026-11-13T09:00:20Z" } : undefined,
@@ -2801,6 +2803,7 @@ it.each([
       });
     }
     const b = await f.open(offeree);
+    if (check) useConversationCheck(b);
     try {
       expect(b.pendingApprovals()).toHaveLength(1);
       const deliverAccept = () => f.a.receive(accept.wire);
@@ -5187,7 +5190,7 @@ it("closes on the first refusal and refuses a corrected acceptance without recor
   expect((await f.a.receive(bad)).outbound[0]?.wire).toEqual(first.wire);
 });
 
-it("answers a competing acceptance provisionally while a representation is undecided", async () => {
+it("takes another acceptance when the run of the first has ended without a decision", async () => {
   const f = await fixture(quote, undefined, false, true);
   const accept = await f.approveAccept();
   const check = vi.spyOn(f.a["inbound"], "checkRepresentation").mockResolvedValueOnce({
@@ -5202,20 +5205,41 @@ it("answers a competing acceptance provisionally while a representation is undec
   });
   expect((await f.a.receive(accept.wire)).outbound[0]?.message.kind).toBe("indeterminate");
   check.mockRestore();
+  // Nobody is deciding about the first one, so it holds nothing back.
   const competing = await craftSigned(f.cast.get(offeree.name), {
     ...accept.message,
     id: "urn:test:waiting",
   });
-  const before = required(f.stores.get(offeror.name)).store.load();
-  expect((await f.a.receive(competing)).outbound[0]?.message).toMatchObject({
-    kind: "indeterminate",
-    body: { reason: "missing-context", ref: "urn:test:waiting" },
+  expect((await f.a.receive(competing)).outbound[0]?.message.kind).toBe("receipt");
+  expect((await f.a.receive(accept.wire)).outbound[0]?.message).toMatchObject({
+    kind: "refuse",
+    body: { ref: accept.id, reason: "protocol-violation" },
   });
-  const after = required(f.stores.get(offeror.name)).store.load();
-  expect(after.seen).toEqual(before.seen);
-  expect(after.outbox).toEqual(before.outbox);
-  expect(after.recordMessages).toEqual(before.recordMessages);
-  expect((await f.a.receive(accept.wire)).outbound[0]?.message.kind).toBe("receipt");
+});
+
+it("takes another acceptance after a stop closed the question about the first", async () => {
+  const f = await waitingAcceptance();
+  const instruction = (action: "stop" | "resume", sequence: number) =>
+    signPrincipalInstruction(f.cast.get(offeror.name).ownerKey, {
+      type: "PrincipalInstruction",
+      actor: offeror.actor,
+      issuer: offeror.party,
+      action,
+      sequence,
+      issuedAt: f.now().toISOString(),
+      validUntil: new Date(f.now().getTime() + 3600000).toISOString(),
+    });
+  await f.a.stop(await instruction("stop", 1));
+  await f.a.resume(await instruction("resume", 2));
+  f.settle();
+  // The first one is still kept, but its question has ended.
+  expect(f.a["retainedMessageViews"].get(f.accept.id)).toBeDefined();
+  expect(f.a["state"].seen[f.accept.id]?.disposition).toBe("approval-dropped");
+  const competing = await craftSigned(f.cast.get(offeree.name), {
+    ...f.accept.message,
+    id: "urn:test:waiting",
+  });
+  expect((await f.a.receive(competing)).outbound[0]?.message.kind).toBe("receipt");
 });
 
 it.each([
@@ -6342,6 +6366,64 @@ it.each([
     expect(use).toHaveBeenCalledOnce();
     expect(await f.a.submitApproval(answer)).toMatchObject({ disposition: "accepted" });
     expect(f.answers()).toMatchObject([{ decision: "approve" }]);
+  } finally {
+    f.a.close();
+    f.b.close();
+  }
+});
+
+it.each([
+  false,
+  true,
+])("writes one use of an answer about a configuration, also after a write that failed (record policy %s)", async (policy) => {
+  const f = await configurationQuestion(policy);
+  try {
+    const { ledger } = required(f.stores.get(offeror.name));
+    const append = ledger.append.bind(ledger);
+    using _failing = vi.spyOn(ledger, "append").mockImplementation((record, at) => {
+      const entry = append(record, at);
+      if (record.type === "approval-consumed" && records(ledger, "approval-consumed").length === 1)
+        throw new Error("unavailable");
+      return entry;
+    });
+    await expect(f.a.submitApproval(await f.decide("approve"))).rejects.toThrow("unavailable");
+    _failing.mockRestore();
+    // The owner signs the same answer once more, under the same identifier.
+    f.advance(1000);
+    expect(await f.a.submitApproval(await f.decide("approve"))).toMatchObject({
+      disposition: "accepted",
+    });
+    expect(f.answers()).toMatchObject([{ decision: "approve" }]);
+    expect(records(ledger, "approval-consumed")).toHaveLength(1);
+    expect(Object.values(f.a["state"].usedApprovals)).toEqual([true]);
+  } finally {
+    f.a.close();
+    f.b.close();
+  }
+});
+
+it.each([
+  false,
+  true,
+])("takes no other decision under the identifier of a recorded answer (record policy %s)", async (policy) => {
+  const f = await configurationQuestion(policy);
+  try {
+    using _use = vi
+      .spyOn(f.a as unknown as { recordApprovalUse(): void }, "recordApprovalUse")
+      .mockImplementationOnce(() => {
+        throw new Error("unavailable");
+      });
+    await expect(f.a.submitApproval(await f.decide("approve"))).rejects.toThrow("unavailable");
+    expect(await f.a.submitApproval(await f.decide("deny"))).toMatchObject({
+      disposition: "rejected",
+      reason: "approval-denied",
+    });
+    expect(f.answers()).toMatchObject([{ decision: "approve" }]);
+    expect(f.a["state"].usedApprovals).toEqual({});
+    expect(f.a.pendingApprovals()).toHaveLength(1);
+    expect(await f.a.submitApproval(await f.decide("approve"))).toMatchObject({
+      disposition: "accepted",
+    });
   } finally {
     f.a.close();
     f.b.close();

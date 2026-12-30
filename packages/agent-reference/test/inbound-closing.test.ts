@@ -604,6 +604,78 @@ const ongoing = (f: Controls) => ({
   peer: { actor: f.message(1).from.actor, party: f.message(1).from.onBehalfOf },
 });
 
+it.each([
+  ["another digest", {}, { termsDigest: digestOf({ other: 1 }) }],
+  ["an offer that was replaced", {}, { ref: "urn:test:earlier-offer" }],
+  ["an offer of the ended exchange", {}, {}],
+  ["no digest", { reason: "conversation-closed" }, { termsDigest: undefined }],
+] as const)("says of a withdrawal with %s after the end what is wrong with it", async (_, more, body) => {
+  const { reason } = { reason: "protocol-violation", ...more };
+  const offer = { id: "urn:test:offer", by: "peer", termsDigest: digestOf({}) } as const;
+  const { result, replies, verdicts, open } = await misfits(
+    () => ({
+      kind: "refuse",
+      body: { ref: offer.id, reason: "not-authorised", termsDigest: offer.termsDigest, ...body },
+    }),
+    ongoing,
+    (runtime) => {
+      const [conv] = Object.values(runtime["state"].conversations);
+      runtime["state"].conversations[conv!.id] = {
+        ...conv!,
+        phase: "refused",
+        openProposal: { ...offer, round: 1 },
+      };
+    },
+  );
+  expect(result).toMatchObject({ disposition: "rejected", reason });
+  expect(replies).toEqual([]);
+  expect(verdicts).toEqual([["fail", reason]]);
+  expect(open).toBe(false);
+});
+
+it.each([
+  ["our operation and basis", {}, ["pass", "fits-conversation"]],
+  [
+    "another operation",
+    { operation: { id: "urn:test:other", version: "0.1" } },
+    ["fail", "protocol-violation"],
+  ],
+  [
+    "another basis",
+    { basis: { kind: "agreement", agreement: digestOf({}) } },
+    ["fail", "protocol-violation"],
+  ],
+] as const)("checks a delivery with %s without a handler for it", async (_, body, verdict) => {
+  const request = "urn:test:request";
+  const { verdicts } = await misfits(
+    (f) => ({
+      kind: "deliver",
+      inReplyTo: request,
+      body: {
+        ref: request,
+        operation,
+        basis: { kind: "invocation", invocation: request },
+        output: {},
+        ...body,
+      },
+    }),
+    (f) => ({ ...ongoing(f), role: "initiator" }),
+    (runtime) => {
+      const [conv] = Object.values(runtime["state"].conversations);
+      runtime["handlers"].clear();
+      runtime["state"].conversations[conv!.id] = {
+        ...conv!,
+        phase: "invoked",
+        operation,
+        invocation: request,
+        requests: { [request]: { operation, basis: { kind: "public" }, by: "self" } },
+        history: [{ id: request, kind: "invoke", direction: "out", phaseAfter: "invoked" }],
+      };
+    },
+  );
+  expect(verdicts).toEqual([verdict]);
+});
+
 it("answers no misfit as if its agreement were pending", async () => {
   // Without the check the message is only told to wait, so the two lists differ here.
   const f = await controlsFixture();

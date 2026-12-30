@@ -97,6 +97,8 @@ import {
   isTerminal,
   openConversation,
   transition,
+  WITHDRAWAL_MISFIT,
+  withdrawsOpenOffer,
 } from "../core/conversation.js";
 import {
   MAX_DUPLICATE_MESSAGES,
@@ -12786,6 +12788,12 @@ export class AgentRuntime {
       fit?.ok &&
       fit.withdrawalAgreement?.offer === msg.body.ref &&
       fit.withdrawalAgreement?.termsDigest === msg.body.termsDigest;
+    // An invalid withdrawal is told so, also in an exchange that has ended (Commitments §4).
+    if (prior && msg.kind === "refuse" && withdrawn !== undefined) {
+      if (fit && !fit.ok) return fail("protocol-violation", fit.detail);
+      if (!crossing && !withdrawsOpenOffer(prior, msg.body, "peer"))
+        return fail("protocol-violation", WITHDRAWAL_MISFIT);
+    }
     if (
       prior &&
       !crossing &&
@@ -12799,6 +12807,8 @@ export class AgentRuntime {
     const handler = operation && this.handlers.get(operationKey(operation));
     if (
       operation &&
+      // A delivery answers our own request, whether or not we offer its operation.
+      msg.kind !== "deliver" &&
       (!handler ||
         (msg.kind === "invoke" && !handler.onInvoke) ||
         (msg.kind === "propose" &&
@@ -16955,6 +16965,12 @@ export class AgentRuntime {
       ...(appliedRule ? { appliedRule } : {}),
       ...(appliedRuleId ? { appliedRuleId } : {}),
     };
+  }
+
+  /** The latest row of this type about this approval. */
+  private findRow(type: "approval" | "approval-consumed", id: Iri) {
+    return this.ledger.entries().findLast(({ record }) => record.type === type && record.id === id)
+      ?.record;
   }
 
   private recordApprovalUse(
@@ -21940,7 +21956,8 @@ export class AgentRuntime {
     // The answer and its use are written together.
     const consume = () => {
       recordAnswer();
-      if (approval.decision === "approve")
+      // The row of its use can be there too, without the state that belongs to it.
+      if (approval.decision === "approve" && !this.findRow("approval-consumed", approval.id))
         this.recordApprovalUse(
           approval.id,
           approval.actionDigest,
@@ -22150,18 +22167,25 @@ export class AgentRuntime {
       return refused;
     }
     const { approval: a, held, conv } = check;
+    // A write that failed half way can have left the row, and then the answer comes again.
+    const answered = held && this.findRow("approval", a.id);
+    if (
+      answered &&
+      (answered.issuer !== a.issuer ||
+        answered.actionDigest !== a.actionDigest ||
+        (answered.conversation ?? a.conversation) !== a.conversation ||
+        answered.decision !== a.decision)
+    )
+      return this.refuseSignedApproval(
+        verified,
+        "approval-denied",
+        "another answer was recorded under this identifier",
+      );
     const pending = this.state.pending[a.actionDigest];
     const recordAnswer = () => {
       const proofDigest = digestOf(jws);
       this.state.auditApprovalProofs[proofDigest] = jws;
-      // A write that failed half way can have left the row, and the answer comes again.
-      if (
-        held &&
-        this.ledger
-          .entries()
-          .some(({ record }) => record.type === "approval" && record.proofDigest === proofDigest)
-      )
-        return;
+      if (answered) return;
       this.record({
         type: "approval",
         ...this.inConversation(held?.intent.conversation ?? conv?.id),
@@ -26575,6 +26599,7 @@ export class AgentRuntime {
     };
   }
 
+  /** Whether a decision on another acceptance of the same offer is still pending. */
   private acceptanceWaiting(msg: Message<"accept">) {
     const other = (held: AnyMessage) =>
       held.kind === "accept" && held.body.proposal === msg.body.proposal && held.id !== msg.id;
@@ -26585,7 +26610,10 @@ export class AgentRuntime {
         return !!held && other(held);
       }) ||
       [...this.retainedMessageViews.values()].some(
-        (held) => other(held) && this.state.recordMessages[held.id]?.direction === "in",
+        (held) =>
+          other(held) &&
+          this.state.recordMessages[held.id]?.direction === "in" &&
+          this.state.seen[held.id]?.disposition === "pending-approval",
       )
     );
   }
