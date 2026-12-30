@@ -612,6 +612,7 @@ export interface GateContext {
       principal: string,
       kid: string,
       operation: string,
+      recheck?: boolean,
     ) => Promise<
       | "representation-invalid"
       | "representation-out-of-scope"
@@ -632,6 +633,7 @@ export interface GateContext {
       party: string,
       kid: string,
       operation: string,
+      recheck?: boolean,
     ) => Promise<import("../mechanisms/mandate-status.js").MandateStatusFailure | undefined>;
   };
   readonly mandateCredential?: {
@@ -641,6 +643,7 @@ export interface GateContext {
       actor: string,
       party: string,
       kid: string,
+      recheck?: boolean,
     ) => Promise<import("../mechanisms/mandate-status.js").MandateStatusFailure | undefined>;
   };
   /**

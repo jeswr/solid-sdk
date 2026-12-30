@@ -326,6 +326,10 @@ it("runs the five inbound checks before refusing a genuinely provider-signed mis
   expect(failed).toBeGreaterThan(0);
   const refusal = required(trace.events[failed]);
   expect(refusal.contextReason).toBe("evidence-invalid");
+  const reply = trace.events
+    .slice(failed)
+    .find((e) => e.kind === "message-out" && e.packet?.kind === "refuse");
+  expect(reply?.packet?.layers.content.raw).toMatchObject({ reason: "evidence-invalid" });
   expect(outlineOf({ events: [refusal] })[0]?.reason).toBe("evidence-invalid");
   const before = trace.events
     .slice(0, failed)

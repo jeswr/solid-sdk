@@ -97,7 +97,7 @@
     }
   ],
   "generated": {
-    "commit": "6e9848dab96f6d6792cb27199cca944b56975bfa",
+    "commit": "1dceaf42ea6c261a4aeeb878634a7eb47d13542c",
     "core": "scripted",
     "statement": "sha-256:4d7ab8635ff27a21b64486ee1f432b67b2373581fe425be42465ab64553f839e"
   },
@@ -591,7 +591,7 @@
       "caption": "The propose message goes to North Bank’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:55d8fdc0c4fb0a6f0a49122edd8c281170f794da93570944c2523d4483806d9f"
+        "sha-256:a7fb27335405b676351c024537e5967f2fd5a7582ebc6188062b136e2358e8e1"
       ]
     },
     {
@@ -1294,7 +1294,7 @@
       "caption": "The accept message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:73e72d88d9a77a9175576483b9acf0bc52c4e5e65c825eec3cbbc95132af32c0"
+        "sha-256:3ba65a5a44147335b2a8c93b635e906ba7fb555db48ce0b8c7d980ee691eff6f"
       ]
     },
     {
@@ -1700,7 +1700,7 @@
       "caption": "The invoke message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:2d67007d3cecbe78feb57ad9a2dace89ab42049a6bf2ce9258d5bd7d1834e202"
+        "sha-256:aead7f6e2ea7a77584ba2d8f8b8661785f8cdaa084927c55618c770ee3877874"
       ]
     },
     {
@@ -2453,7 +2453,7 @@
       "caption": "The invoke message goes to North Bank’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:96a0a808413b72f0733504ee5b80061e76e2479fd771b4716b98fe2d96b97235"
+        "sha-256:214fc41e3301ca7764711df8ab1010770926103120aa880dda5cf9da7ef2a3a8"
       ]
     },
     {
@@ -3557,7 +3557,7 @@
       "caption": "The gate holds the action and asks Sam.",
       "gateRun": 3,
       "linked": [
-        "sha-256:86379cee5cee618b9f0a739fcdb68cffbf27b8e810f98a8e941e0e4000e66850"
+        "sha-256:530fe18a554fbcb2dc31396913653a5dc4032155d42bc7f8ff9a03f8a824bdcf"
       ]
     },
     {
@@ -3856,7 +3856,7 @@
       "caption": "The action goes: share Sam's contact data statement with The independent fictional ombudsman.",
       "gateRun": 4,
       "linked": [
-        "sha-256:4b7bb38ad23c16c55611ac331420e342dff21cace21315505b4649dc6a359c99"
+        "sha-256:021e4f8761e952c7464ed90626daebb577ab6f7236107cb0bb4819bb07e0c3e8"
       ]
     },
     {
@@ -4256,7 +4256,7 @@
       "caption": "The gate holds the action and asks North Bank.",
       "gateRun": 3,
       "linked": [
-        "sha-256:894e9fc3e331d72bb7ebd9f0d4a9bed51ca650bb234d6892aeb9fc1293d27cf4"
+        "sha-256:98f6791ecff6eaddb1756761925f28503b1443effab67a06d82a1330121c1294"
       ]
     },
     {
@@ -4555,7 +4555,7 @@
       "caption": "The action goes: share Sam's contact data statement with The independent fictional ombudsman.",
       "gateRun": 4,
       "linked": [
-        "sha-256:c89bfff1c3ad23b92b62ab4f780939e426625527cf039e3c8f9f40a6dcd0617f"
+        "sha-256:c4770867d57de6bed911baa3766d66ce2e0a5b291c6fd61dca440043b8d44613"
       ]
     },
     {
@@ -4656,7 +4656,7 @@
         }
       ],
       "linked": [
-        "sha-256:59a49f6054e8c8f1eb9612ebde6b996f12de7b16868a54d119ab19f7029a053c"
+        "sha-256:9dc0ee4594b245d45fd7d9afc52afe9a8e884b6782a268b1088292e13c775c2c"
       ]
     },
     {

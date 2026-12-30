@@ -8,10 +8,12 @@ import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 import { expect, it, onTestFinished, vi } from "vitest";
+import { digestOf } from "../src/core/canonical.js";
 import type { JsonObject } from "../src/core/types.js";
 import { unverifiedEvidenceClaim } from "../src/mechanisms/selective.js";
 import { signStatement } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
+import { stateDataset, stateFromRdf } from "../src/model/store/state.js";
 import { CONFIG_ED25519, CONFIG_EMAIL, CONFIG_PUBLIC } from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
 import type { OperationHandler } from "../src/runtime/operations.js";
@@ -73,7 +75,7 @@ function restrictedAppointment(usePurpose?: string): JsonObject {
   };
 }
 
-async function fixture(describeFor?: OperationHandler["describeFor"]) {
+async function fixture(describeFor?: OperationHandler["describeFor"], reviewChallenge = false) {
   const directory = mkdtempSync(join(tmpdir(), "awp-admitted-precedence-"));
   let close = () => {};
   onTestFinished(() => {
@@ -86,7 +88,10 @@ async function fixture(describeFor?: OperationHandler["describeFor"]) {
     mandate: mandateOf(
       "assessment",
       [operation.id, erasure.id].map((target) => ({ type: "permission", action: "use", target })),
-      [permit("distribute", "urn:op:email", [purpose], [mailbox])],
+      [
+        permit("distribute", "urn:op:email", [purpose], [mailbox]),
+        ...(reviewChallenge ? [permit("distribute", operation.id, [purpose])] : []),
+      ],
     ),
     representationOperations: [operation.id, erasure.id],
     validityDays: 60,
@@ -131,7 +136,14 @@ async function fixture(describeFor?: OperationHandler["describeFor"]) {
       handlers: [
         {
           ...f.handler,
+          description: { ...f.handler.description, pattern: "negotiate" },
           describeFor,
+          agreementDelivery: "offeror",
+          intentForProposal: (ctx) => required(f.handler.intentForInvoke?.(ctx, {})),
+          onProposal: (ctx) => ({
+            type: "accept",
+            intent: required(f.handler.intentForInvoke?.(ctx, {})),
+          }),
           onInvoke: (_context, { input }) =>
             input.refuse ? { type: "refuse", reason: "not-authorised" } : { type: "none" },
         },
@@ -178,8 +190,110 @@ async function fixture(describeFor?: OperationHandler["describeFor"]) {
   let { runtime, ledger } = await open();
   let sequence = 0;
   const admittedReceipts = new Set<string>();
+  const credentials = (claims: readonly JsonObject[]) =>
+    Promise.all(
+      claims.map(async (statement) => ({
+        role: "credential",
+        format: "jws-compact",
+        value: await signClaim(key, statement),
+      })),
+    );
 
+  const openAgreement = async () => {
+    const opening = f.message(++sequence);
+    const terms = { purpose };
+    const offer = await runtime.receive(
+      await craftSigned(f.peer, {
+        ...opening,
+        from: { actor: sender.actor },
+        kind: "propose",
+        body: { operation, terms, termsDigest: digestOf(terms), round: 1 },
+      }),
+    );
+    const ref = required(offer.outbound[0]).id;
+    const before = required(runtime.conversation(opening.conversation));
+    expect(before.phase).toBe("agreed");
+    const agreement = required(before.agreement);
+    return { conversation: opening.conversation, ref, agreement, before };
+  };
+  const sendDelivery = async (
+    conversation: string,
+    ref: string,
+    claims: readonly JsonObject[],
+    agreed = true,
+  ) =>
+    runtime.receive(
+      await craftSigned(f.peer, {
+        ...f.message(++sequence),
+        conversation,
+        from: { actor: sender.actor },
+        kind: "deliver",
+        body: {
+          ref,
+          operation,
+          output: {},
+          basis: agreed
+            ? { kind: "agreement", agreement: ref }
+            : { kind: "invocation", invocation: ref },
+        },
+        evidence: await credentials(claims),
+      }),
+    );
+  const decision = () =>
+    f.trace.events().findLast((e) => e.part === "inbound-gate" && e.kind === "decision");
   return {
+    openAgreement,
+    sendDelivery,
+    decision,
+    async invoke(conversation: string, challenge?: { id: string; nonce: string }) {
+      const message = f.message(++sequence);
+      return runtime.receive(
+        await craftSigned(f.peer, {
+          ...message,
+          conversation,
+          from: { actor: sender.actor },
+          body: {
+            ...message.body,
+            purpose,
+            input: { refuse: false },
+            ...(challenge && { challenge }),
+          },
+        }),
+      );
+    },
+    async standaloneDelivery(claims: readonly JsonObject[]) {
+      const start = await f.start(runtime);
+      const invoke = required(start.outbound[0]);
+      return sendDelivery(invoke.conversation, invoke.id, claims, false);
+    },
+    async notice(kind: "receipt" | "refuse", claims: JsonObject[]) {
+      const { conversation, ref, agreement, before } = await openAgreement();
+      const result = await runtime.receive(
+        await craftSigned(f.peer, {
+          ...f.message(++sequence),
+          from: { actor: sender.actor },
+          conversation,
+          inReplyTo: ref,
+          kind,
+          body:
+            kind === "receipt"
+              ? { ref: agreement, activity: agreement, outcome: "completed", final: false }
+              : { ref, reason: "not-authorised" },
+          evidence: await credentials(claims),
+        }),
+      );
+      expect(result).toMatchObject({
+        disposition: "rejected",
+        reason: "completeness-not-established",
+        outbound: [],
+      });
+      expect(runtime.conversation(conversation)).toEqual(before);
+      expect(decision()).toMatchObject({
+        outcome: "refuse",
+        reason: "completeness-not-established",
+      });
+      expect(runtime.pendingApprovals()).toEqual([]);
+    },
     async deliver(
       claim: JsonObject | JsonObject[],
       {
@@ -196,13 +310,7 @@ async function fixture(describeFor?: OperationHandler["describeFor"]) {
     ) {
       const message = f.message(++sequence);
       const receipt = `urn:test:assessment-receipt:${sequence}`;
-      const evidence = await Promise.all(
-        (Array.isArray(claim) ? claim : [claim]).map(async (statement) => ({
-          role: "credential",
-          format: "jws-compact",
-          value: await signClaim(key, statement),
-        })),
-      );
+      const evidence = await credentials(Array.isArray(claim) ? claim : [claim]);
       const wire = await craftSigned(f.peer, {
         ...message,
         from: { actor: f.peer.identity.actor },
@@ -226,6 +334,7 @@ async function fixture(describeFor?: OperationHandler["describeFor"]) {
         });
         // The inbound challenge's diagnostic text is held by the outbound gate.
         expect(result.reason).toBe("context-not-clear");
+        if (reviewChallenge) return { message, approval: required(result.pendingApproval) };
       } else {
         expect(result.reason).toBe(refusal);
       }
@@ -266,6 +375,10 @@ async function fixture(describeFor?: OperationHandler["describeFor"]) {
       );
     },
     sent,
+    async approve(digest: string, conversation: string) {
+      return runtime.submitApproval(await f.cast.approval(principal.name, digest, conversation));
+    },
+    conversation: (id: string) => runtime.conversation(id),
     advance: f.advance,
     emailDecision: () => f.trace.events().findLast((event) => event.kind === "decision"),
     recall(includeSuperseded = false) {
@@ -517,6 +630,150 @@ it("supersedes a refused revision without marking the earlier confirmed revision
   await f.restart();
   expect(f.recall(true)).toEqual(expect.arrayContaining(expected));
   expect(f.coreFacts()).toEqual([winner]);
+});
+
+it.each([
+  "receipt",
+  "refuse",
+] as const)("silently rejects a %s with conflicting assessments", async (kind) => {
+  const f = await fixture();
+  await f.notice(kind, [statement(weaker, 11, "first"), statement(stronger, 11, "second")]);
+});
+
+const conflicts = [statement(weaker, 11, "first"), statement(stronger, 11, "second")] as const;
+
+it("refuses a delivery without a replacement path", async () => {
+  const f = await fixture(undefined, true);
+  const result = await f.standaloneDelivery(conflicts);
+  expect(f.decision()).toMatchObject({ outcome: "refuse", reason: "completeness-not-established" });
+  expect(result.outbound.map((m) => m.kind)).toEqual(["refuse"]);
+});
+
+it("refuses a held challenge after a newer invocation is admitted", async () => {
+  const f = await fixture(undefined, true);
+  await f.deliver(conflicts[0]);
+  const { message, approval } = required(await f.deliver(conflicts[1], { refusal: "tie" }));
+  const { conversation } = message;
+  expect(await f.invoke(conversation)).toMatchObject({ admitted: true });
+  const before = structuredClone(f.conversation(conversation));
+  await f.restart();
+  expect(await f.approve(approval.actionDigest, conversation)).toMatchObject({
+    disposition: "rejected",
+    reason: "protocol-violation",
+    outbound: [],
+  });
+  expect(f.conversation(conversation)).toEqual(before);
+});
+
+it("refuses a held challenge once the agreement delivery has arrived", async () => {
+  const f = await fixture(undefined, true);
+  const { conversation, agreement } = await f.openAgreement();
+  const held = await f.sendDelivery(conversation, agreement, conflicts);
+  const approval = required(held.pendingApproval);
+  expect(
+    await f.sendDelivery(conversation, agreement, [statement(stronger, 12, "updated")]),
+  ).toMatchObject({ admitted: true });
+  const before = structuredClone(f.conversation(conversation));
+  expect(await f.approve(approval.actionDigest, conversation)).toMatchObject({
+    disposition: "rejected",
+    reason: "protocol-violation",
+    outbound: [],
+  });
+  expect(f.conversation(conversation)).toEqual(before);
+});
+
+it.each([
+  "live",
+  "restarted",
+])("opens a replacement window for a held agreement delivery (%s)", async (mode) => {
+  const f = await fixture(undefined, true);
+  const { conversation, agreement, before } = await f.openAgreement();
+  const held = await f.sendDelivery(conversation, agreement, conflicts);
+  const delivery = "urn:msg:catalogue:2";
+  const approval = required(held.pendingApproval);
+  expect(f.conversation(conversation)).toEqual(before);
+  if (mode === "restarted")
+    await f.restart((state) => {
+      const restored = stateFromRdf(stateDataset(state));
+      expect(restored.pending[approval.actionDigest]?.continuation).toMatchObject({
+        challengedRequest: {
+          kind: "deliver",
+          agreement,
+          ref: delivery,
+          operation,
+          purpose,
+          expected: { phase: "agreed", agreement },
+        },
+      });
+    });
+  const result = await f.approve(approval.actionDigest, conversation);
+  const challenge = required(result.outbound[0]).message;
+  if (challenge.kind !== "challenge") throw new Error("Expected challenge");
+  expect(challenge.body.ref).toBe(delivery);
+  const after = required(f.conversation(conversation));
+  expect(after.history).toEqual([
+    ...before.history,
+    { direction: "out", kind: "challenge", id: challenge.id, phaseAfter: "agreed" },
+  ]);
+  expect(after.requests?.[agreement]).toMatchObject({
+    replacementUntil: challenge.body.needs.expiresAt,
+    replacementChallenge: challenge.id,
+  });
+  expect(after.requests?.[agreement]?.delivery).toBeUndefined();
+  if (mode === "restarted") await f.restart();
+  expect(
+    await f.sendDelivery(conversation, agreement, [statement(stronger, 12, "updated")]),
+  ).toMatchObject({ admitted: true });
+  expect(f.conversation(conversation)?.requests?.[agreement]?.delivered).toBe(true);
+});
+
+it.each([
+  "live",
+  "restarted",
+])("releases the exact challenge for an opening request (%s)", async (mode) => {
+  const f = await fixture(undefined, true);
+  await f.deliver(statement(weaker, 11, "first"));
+  const { message, approval } = required(
+    await f.deliver(statement(stronger, 11, "second"), { refusal: "tie" }),
+  );
+  const { conversation } = message;
+  const requestDigest = digestOf({ ...message.body, purpose, input: { refuse: false } });
+  const before = { phase: "open", history: [], messageCount: 0 };
+  expect(f.conversation(conversation)).toMatchObject(before);
+  if (mode === "restarted") {
+    await f.restart((state) => {
+      const restored = stateFromRdf(stateDataset(state));
+      expect(restored.pending[approval.actionDigest]?.continuation).toMatchObject({
+        challengedRequest: {
+          kind: "invoke",
+          ref: message.id,
+          requestDigest,
+          purpose,
+          operation,
+          expected: { phase: "open" },
+        },
+      });
+    });
+  }
+  const result = await f.approve(approval.actionDigest, conversation);
+  expect(result.outbound).toHaveLength(1);
+  expect(result.outbound[0]?.message).toMatchObject({
+    kind: "challenge",
+    body: { ref: message.id },
+  });
+  expect(f.conversation(conversation)).toMatchObject({
+    phase: "challenged",
+    challenge: { ref: message.id, requestDigest, purpose },
+    operation,
+    history: [{ direction: "out", kind: "challenge", id: result.outbound[0]?.id }],
+    messageCount: 1,
+  });
+  const after = required(f.conversation(conversation));
+  expect(after.invocation).toBeUndefined();
+  expect(after.requests?.[message.id]).toBeUndefined();
+  if (mode === "restarted") await f.restart();
+  const { id, nonce } = required(after.challenge);
+  expect(await f.invoke(conversation, { id, nonce })).toMatchObject({ admitted: true });
 });
 
 it("recalls an earlier confirmed statement after a refused tie live and after restart", async () => {

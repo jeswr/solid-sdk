@@ -177,6 +177,17 @@ export function compactState(
       if (t && (t.status === "sent" || t.status === "not-sent")) delete state.transmissions[id];
     }
   }
+  // One-shot replies can have an attempt without ever entering the outbox.
+  for (const [id, t] of Object.entries(state.transmissions)) {
+    if (state.outbox[id]) continue;
+    if (
+      (t.conversation && remove.has(t.conversation)) ||
+      (t.expiresAt &&
+        !instantBefore(at, t.expiresAt) &&
+        now - Date.parse(t.updatedAt) > policy.closedRetentionMs)
+    )
+      delete state.transmissions[id];
+  }
   for (const [id, a] of Object.entries(state.agreements)) {
     if (remove.has(a.conversation)) {
       delete state.agreements[id];

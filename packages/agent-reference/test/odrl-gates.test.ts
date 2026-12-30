@@ -278,6 +278,25 @@ it("asks only for an undecided own item under a mandate that allows approval", a
   });
 });
 
+it("keeps an undecided prohibition on the principal's own item out of approval", async () => {
+  const terms: ItemTerms = {
+    policy: {
+      ...policy,
+      prohibitions: [
+        {
+          type: "prohibition",
+          action: "distribute",
+          constraints: [{ leftOperand: "count", operator: "lteq", rightOperand: 2 }],
+        },
+      ],
+    },
+  };
+  expect(await release(current, principal.party, terms)).toMatchObject({
+    outcome: "stop",
+    decision: { reason: "missing-context" },
+  });
+});
+
 it("stops a signed elapsed limit from starting over, but allows an absolute limit", async () => {
   const incompatible: ItemTerms = {
     policy: {
@@ -392,9 +411,10 @@ it("keeps a matching prohibition ahead of an unreadable duty and refuses unsuppo
     verdict: "fail",
     reason: "terms-not-acceptable",
   });
+  // UC-4a makes a readable prohibition decisive under either profile.
   expect(evaluateItemTerms(terms, need)).toMatchObject({
-    verdict: "indeterminate",
-    reason: "unsupported-term",
+    verdict: "fail",
+    reason: "prohibited",
   });
   expect(
     evaluateItemTerms({ policy }, { ...need, purpose: "urn:test:unknown" }, undefined, current),
@@ -750,9 +770,13 @@ it("refuses a reference with the specific reason for undecided terms", async () 
     value: 42,
     terms: signedTerms,
   };
-  inbound["authorityByConversation"].set(conv.id, {
-    id: "urn:test:representation",
-    party: sender.party,
+  const pinned = required(rt["trust"].keysFor(sender.actor, "actor", at)[0]);
+  Object.assign(inbound["deps"], {
+    earlierRepresentation: () => ({
+      role: "representation",
+      format: "jws-compact",
+      value: f.peer.representationJws,
+    }),
   });
   const read = await inbound.admitStatements([{ jws: await signClaim(f.peer.ownerKey, claim) }], {
     task: "credit",
@@ -762,6 +786,8 @@ it("refuses a reference with the specific reason for undecided terms", async () 
     reference: {
       pointer: { ...pointer, terms: referenceTerms(signedTerms, pointer.terms.grant) },
       conversation: conv.id,
+      state: required(rt["state"].conversations[conv.id]),
+      delivery: { message, pinned },
       expired: false,
       status: 200,
       receiptValid: true,

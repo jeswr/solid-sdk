@@ -454,6 +454,8 @@ describe.skipIf(!installed)("real Noir query proofs (requires the optional archi
       limits: { ...DEFAULT_LIMITS, ...DERIVATION_LIMITS },
       now: () => at,
       record: () => {},
+      // The proof fixture has no conversation record or representation.
+      requiresRepresentation: () => false,
       agreementTerms: () => undefined,
       gate: {
         ...verifierRegistry([system]),

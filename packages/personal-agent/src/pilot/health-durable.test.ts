@@ -76,6 +76,7 @@ async function provision() {
   ] as const)
     init[p.name] = await cli([
       "init",
+      "--default-lifetime-days=365",
       "--name",
       p.name,
       "--role",
@@ -90,7 +91,7 @@ async function provision() {
       owners,
       ...common,
     ]);
-  init["cv-auth"] = await cli([
+  const authorization = [
     "init",
     "--name",
     "cv-auth",
@@ -103,14 +104,16 @@ async function provision() {
     "--owner-name",
     "cedarvalley",
     ...common,
-  ]);
+  ];
+  await expect(cli(authorization)).rejects.toThrow(/--default-lifetime-days/);
+  init["cv-auth"] = await cli([...authorization, "--default-lifetime-days=365"]);
   const issuerCard = join(root, "token-issuer.json");
   writeFileSync(
     issuerCard,
     JSON.stringify(await cli(["issuer-card", "--name", "cv-auth", ...common])),
   );
-  for (const r of [CV_FHIR, CV_ARCHIVE])
-    init[r.name] = await cli([
+  for (const r of [CV_FHIR, CV_ARCHIVE]) {
+    const resource = [
       "init",
       "--name",
       r.name,
@@ -129,7 +132,14 @@ async function provision() {
       "--owner-name",
       "cedarvalley",
       ...common,
-    ]);
+    ];
+    await expect(cli(resource)).rejects.toThrow(/--default-lifetime-days/);
+    init[r.name] = await cli([...resource, "--default-lifetime-days=365"]);
+    const { trust } = await readAgent(root, r.name);
+    expect(trust.keys.find((key) => key.role === "issuer")?.validUntil).toBe(
+      "2027-10-19T08:00:00.000Z",
+    );
+  }
   for (const n of [...PATIENTS.map((p) => p.name), ...SERVICES])
     writeFileSync(
       join(root, `${n}.card.json`),
@@ -144,6 +154,7 @@ async function provision() {
       join(root, `${peer}.card.json`),
       `--party-kid=${String(init[peer]?.partyKid)}`,
       `--actor-kid=${String(init[peer]?.actorKid)}`,
+      "--default-lifetime-days=365",
       ...common,
     ]);
   for (const p of PATIENTS)
