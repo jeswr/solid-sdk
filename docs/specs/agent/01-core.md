@@ -168,6 +168,7 @@ The common set is the concept scheme `https://answerableagents.org/ns/message-ki
 receiver that does not implement a kind answers `unsupported-kind`. It does not fall back to
 a broader kind, because a kind says what the message does.
 
+<!-- generated:message-kinds from docs/specs/agent/formal by tools/answerable-spec. Do not edit here. -->
 | Kind | Meaning |
 |---|---|
 | `describe` | Ask a party to describe itself: the configurations and operations it supports |
@@ -181,6 +182,7 @@ a broader kind, because a kind says what the message does.
 | `receipt` | State what was received or done |
 | `unsupported` | The request used something the receiver does not implement |
 | `indeterminate` | The receiver could not decide, and says why |
+<!-- /generated:message-kinds -->
 
 - **CORE-M-7.** An `accept` MUST identify the exact terms it accepts by digest. Acceptance of
   terms that have since changed is not acceptance.

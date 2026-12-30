@@ -19,7 +19,7 @@ export interface Table {
  * document prints it.
  */
 export function foundationTables(data: Store): Table[] {
-  const { values, one, list, code, label } = reader(data);
+  const { values, one, optional, list, code, label } = reader(data);
   const row = (cells: string[]) => `| ${cells.join(" | ")} |`;
 
   const checkRows = ["Inbound", "Outbound"].flatMap((side) =>
@@ -48,6 +48,14 @@ export function foundationTables(data: Store): Table[] {
   };
   const members = (scheme: string) =>
     data.getSubjects(`${SKOS}topConceptOf`, `${NS}${scheme}`, null).map((term) => term.value);
+  /** A definition in the registry ends with a full stop and sets no code in backticks. */
+  const meaning = (kind: string) => {
+    const published = one(kind, `${SKOS}definition`).replace(/\.$/, "");
+    const printed = optional(kind, `${ANS}printedMeaning`) ?? published;
+    if (printed.replaceAll("`", "") !== published)
+      throw new Error(`${kind} prints another meaning than its definition`);
+    return printed;
+  };
 
   return [
     {
@@ -70,13 +78,11 @@ export function foundationTables(data: Store): Table[] {
     },
     {
       name: "kinds of message",
+      id: "message-kinds",
       file: `${SPECS}/01-core.md`,
       header: "| Kind | Meaning |",
-      // A definition in the registry ends with a full stop and sets no code in backticks.
-      rows: members("message-kinds").map((kind) =>
-        row([code(kind), one(kind, `${SKOS}definition`).replace(/\.$/, "")]),
-      ),
-      ordered: false,
+      rows: inOrder("message-kinds").map((kind) => row([code(kind), meaning(kind)])),
+      ordered: true,
     },
   ];
 }
