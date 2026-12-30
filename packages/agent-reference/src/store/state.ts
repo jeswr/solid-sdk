@@ -117,6 +117,8 @@ export interface OutboxEntry {
    * under the mandate). Provider transmission re-authorises exactly this intent.
    */
   readonly intent?: ActionIntent;
+  /** The evidence supplied for this action, for an answer that counts when the reply goes again. */
+  readonly approvalEvidence?: import("../gates/approval-release.js").ReleaseEvidence;
   /** The scope and action approvals used to decide what the message carries. */
   readonly conveyance?: {
     readonly purpose?: Iri;
