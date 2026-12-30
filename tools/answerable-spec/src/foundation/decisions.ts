@@ -8,7 +8,7 @@ import { reader } from "./read.ts";
 const DECISIONS = `${SPECS}/06-decision-semantics.md`;
 
 /** The numbered checks of one gate, in the order in which it runs them. */
-function checkTable(data: Store, gate: "inbound"): Block {
+function checkTable(data: Store, gate: string): Block {
   const { one, list, values } = reader(data);
   const rows = list(`${NS}checks/${gate}`, `${ANS}checkOrder`)
     .filter((check) => values(check, `${ANS}secondPartOf`).length === 0)
@@ -21,4 +21,7 @@ function checkTable(data: Store, gate: "inbound"): Block {
 }
 
 /** The tables of Answerable Decision Semantics that the graphs give. */
-export const decisionTables = (data: Store): Block[] => [checkTable(data, "inbound")];
+export const decisionTables = (data: Store): Block[] => [
+  checkTable(data, "inbound"),
+  checkTable(data, "outbound"),
+];

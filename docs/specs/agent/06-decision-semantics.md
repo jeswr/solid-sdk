@@ -594,6 +594,7 @@ CORE-IN-20 and CORE-IN-21 are read together, and with RL-8 of the
 An **action** is anything that has an effect outside the agent: sending a message, calling a
 tool, changing who can read something, making a payment, accepting an offer.
 
+<!-- generated:outbound-checks from docs/specs/agent/formal by tools/answerable-spec. Do not edit here. -->
 | # | Check | Question |
 |---|---|---|
 | 1 | Mandate | Does the principal's mandate allow this action, for this purpose, with this party, and is it within the spending, rate and step limits? |
@@ -601,6 +602,7 @@ tool, changing who can read something, making a payment, accepting an offer.
 | 3 | Disclosure | Is this the least data that does the job? |
 | 4 | Conditions of use | Do the terms on every item being sent allow this use and this recipient, and are the right terms attached for the receiver? |
 | 5 | Accountability | Is everything the receiver will need to check attached, and is the decision written to the record? |
+<!-- /generated:outbound-checks -->
 
 The mandate check runs in two parts. Its first part, at row 1, asks whether the mandate
 allows the action. Its second part applies the limits in CORE-OUT-6 and runs after the
