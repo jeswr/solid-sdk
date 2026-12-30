@@ -7,9 +7,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/docs/specs/agent/**",
-        "$TURBO_ROOT$/packages/agent-reference/src/core/**",
         "$TURBO_ROOT$/packages/agent-reference/src/formal/**",
-        "$TURBO_ROOT$/packages/agent-reference/src/profile/**",
         "$TURBO_ROOT$/packages/agent-reference/traces/*.json",
         "$TURBO_ROOT$/packages/agent-reference/vocab/**"
       ]

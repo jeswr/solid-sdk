@@ -13,7 +13,7 @@
   "scripts": {
     "check": "node src/cli.ts --check",
     "write": "node src/cli.ts --write",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.engine.json",
+    "typecheck": "tsc -p tsconfig.json",
     "lint": "biome check .",
     "test": "vitest run"
   },
@@ -26,6 +26,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.1",
+    "@jeswr/agent-reference": "workspace:*",
     "@types/n3": "^1.26.1",
     "@types/node": "^25.9.2",
     "typescript": "^6.0.3",
