@@ -1678,3 +1678,44 @@ solidTest(
     );
   },
 );
+
+solidTest(
+  "repeats a separately approved delivery by reference when the request arrives again",
+  async () => {
+    let request: OutboundMessage | undefined;
+    let runtime: AgentRuntime | undefined;
+    await run(
+      ({ step, queued, runtimes }) => {
+        separateApprovals(runtimes);
+        if (step.id === "terms-arrive") request = queued.find((out) => out.kind === "propose");
+        if (step.id !== "consent") return;
+        runtime = runtimes.get("sam-agent")!;
+        for (const gate of [runtime["options"].gates, runtime["outbound"]["deps"].gate])
+          Object.assign(gate!, { personDecisions: [{ action: "distribute" }] });
+      },
+      { stopAfter: "consent" },
+    );
+    const agent = runtime!;
+    const { actionDigest, conversation } = agent.pendingApprovals()[0]!;
+    const at = agent["now"]();
+    const released = await agent.submitApproval(
+      await signApproval(await testKey("engine/sam-agent/owner"), {
+        type: "OwnerApproval",
+        id: "urn:approval:repeated-delivery",
+        issuer: agent.identity.party!,
+        actor: agent.identity.actor,
+        conversation,
+        actionDigest,
+        decision: "approve",
+        issuedAt: at,
+        validUntil: new Date(Date.parse(at) + 3_600_000).toISOString(),
+      }),
+    );
+    const first = released.outbound.find((out) => out.kind === "deliver")!;
+    pointerOf(first);
+    const result = await agent.receive(request!.wire);
+    expect(result).toMatchObject({ disposition: "duplicate" });
+    expect(result.reason).toBeUndefined();
+    expect(result.outbound.filter((out) => out.kind === "deliver")).toEqual([first]);
+  },
+);
