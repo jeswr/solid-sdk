@@ -9,7 +9,6 @@ import { inspect } from "../src/run.ts";
 
 const OVERVIEW = `${SPECS}/00-overview.md`;
 const CORE = `${SPECS}/01-core.md`;
-const SEMANTICS = `${SPECS}/06-decision-semantics.md`;
 const LAYERS = `${FORMAL}/overview/checks-and-layers.ttl`;
 const RULES = `${FORMAL}/rules/06-decision-semantics.ttl`;
 
@@ -20,11 +19,8 @@ async function faults(part: typeof rules, path?: string, before = "", after = ""
     expect(text).toContain(before);
     changes[path] = text.replace(before, after);
   }
-  const { findings, drift } = await inspect([part], openContext(undefined, changes));
-  return [
-    ...findings.map(({ where, what }) => `${where} ${what}`),
-    ...[...drift.keys()].map((file) => `${file} is out of date`),
-  ];
+  const { findings } = await inspect([part], openContext(undefined, changes));
+  return findings.map(({ where, what }) => `${where} ${what}`);
 }
 
 describe("the tables of the overview and of Answerable Core", () => {
@@ -37,7 +33,6 @@ describe("the tables of the overview and of Answerable Core", () => {
     ["a layer of a check in the text", OVERVIEW, "Identity, authenticity, transport", "Identity"],
     ["a layer of a check in the RDF", LAYERS, "layer:meaning layer:reliance", "layer:reliance"],
     ["the order of the checks", OVERVIEW, second, ""],
-    ["the question of a check", SEMANTICS, "Is this the least data that does the job?", "Is it?"],
     ["the question of a layer", CORE, "What was agreed, and is it binding?", "What was agreed?"],
     ["the name of a layer", CORE, "| `usage-control` |", "| `usage` |"],
     ["the meaning of a kind", CORE, "| Decline, with a reason code |", "| Decline |"],
@@ -53,14 +48,14 @@ describe("the tables of the overview and of Answerable Core", () => {
       'skos:notation "receipt"',
       'skos:notation "receipts"',
     ],
-  ])("a change of %s is noticed", async (_, path, before, after) => {
+  ])("a change of %s is a finding", async (_, path, before, after) => {
     expect((await faults(foundation, path, before, after)).length).toBeGreaterThan(0);
   });
 
-  it("rows of a written table in another order are out of date", async () => {
+  it("rows in another order are a finding", async () => {
     const third = "| Inbound 3. Mandate | Identity, delegated authority, trust framework |\n";
     expect(await faults(foundation, OVERVIEW, second + third, third + second)).toEqual([
-      `${OVERVIEW} is out of date`,
+      `${OVERVIEW}, table of checks and layers has its rows in another order than the RDF`,
     ]);
   });
 });

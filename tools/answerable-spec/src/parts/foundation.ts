@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
-import { foundationTables, printedRows, printTable, type Table } from "../foundation/tables.ts";
-import type { Block, Finding, Part } from "../model.ts";
+import { foundationTables, printedRows, type Table } from "../foundation/tables.ts";
+import type { Finding, Part } from "../model.ts";
 
 /** Code in a cell after the first can stand in backticks in the text and not in the registry. */
 const plain = (row: string) => {
@@ -17,25 +17,22 @@ function compare({ name, file, ...table }: Table, markdown: string): Finding[] {
     ...printed.filter((row) => !rows.includes(row)).map((row) => `is not in RDF: ${row}`),
   ];
   if (!findings.length && printed.length !== rows.length) findings.push("prints a row twice");
+  if (!findings.length && table.ordered && printed.join("\n") !== rows.join("\n"))
+    findings.push("has its rows in another order than the RDF");
   return findings.map((what) => ({ where, what }));
 }
 
 /**
- * Tables of the overview, of Answerable Core and of Answerable Decision Semantics. A table is written
- * when RDF gives all of it, and otherwise compared.
+ * Tables of the overview and of Answerable Core. Open pull requests change both documents, so the
+ * tables are compared and not written.
  */
 const part: Part = {
   name: "foundation",
   run(context) {
     const tables = foundationTables(context.data);
-    const blocks = tables.flatMap((table): Block[] =>
-      table.block ? [{ file: table.file, id: table.block, text: printTable(table) }] : [],
-    );
-    const compared = tables.filter(({ block }) => !block);
     return {
-      findings: compared.flatMap((table) => compare(table, context.read(table.file))),
-      blocks,
-      notes: [`${blocks.length} tables written, ${compared.length} tables compared`],
+      findings: tables.flatMap((table) => compare(table, context.read(table.file))),
+      notes: [`${tables.length} tables of the overview and of Answerable Core`],
     };
   },
 };
