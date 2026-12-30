@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 // The suite's production build against a real Solid server, over HTTPS (e2e/live/stack.mjs):
 //   pnpm build:live && pnpm test:e2e:live
 // SUITE_LIVE_BROWSER=firefox or webkit runs them in that browser.
@@ -14,12 +15,24 @@ import {
 import base from "./playwright.config";
 
 const ACP = /^acp/.test(process.env.SUITE_CSS_ACCESS ?? "");
+// Run SolidOS once across the three default nightly shards. Pull requests that touch this
+// harness also run those shards. SolidOS writes WAC rules and these journeys use path pods.
+const solidOS =
+  process.env.GITHUB_EVENT_NAME !== "pull_request" &&
+  LIVE_BROWSER === "chromium" &&
+  process.env.SUITE_E2E_PHONE !== "1" &&
+  process.env.SUITE_CSS_PODS !== "subdomain" &&
+  process.env.SUITE_CSS_VERSION !== "8" &&
+  !ACP;
 
 export default defineConfig({
   ...base,
   testDir: "./e2e/live",
-  // Each writes the access rules that only one kind of server reads.
-  testIgnore: ACP ? ["**/privacy.spec.ts"] : ["**/chat-access.spec.ts"],
+  testIgnore: [
+    // Each writes the access rules that only one kind of server reads.
+    ACP ? "**/privacy.spec.ts" : "**/chat-access.spec.ts",
+    ...(solidOS ? [] : ["**/solidos.spec.ts"]),
+  ],
   outputDir: "../../artifacts/playwright/live",
   // Each worker is a different person with their own pod, so files never share data.
   // Many journeys are of two people, so a third worker means up to six pages, the pod server and

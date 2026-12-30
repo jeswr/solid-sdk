@@ -8,6 +8,7 @@ const browse = `${SOLIDOS_ORIGIN}/browse.html`;
 
 // mashlib/src/globals.ts exposes solid-logic's public session. Never copy credentials out.
 type SolidOSWindow = typeof window & {
+  panes: { runDataBrowser: (uri: string) => void };
   SolidLogic: { authSession: { info: { webId: string }; authFetch: typeof fetch } };
 };
 
@@ -20,7 +21,10 @@ export async function signInToSolidOS(page: Page, person: Person) {
   );
   const response = await page.goto(browse, { timeout: 45_000 });
   expect(response?.status(), "Could not load mashlib").toBe(200);
-  await page.getByRole("button", { name: "Log In", exact: true }).click();
+  // browse.html's fixed address bar can overlap the account button during layout.
+  const login = page.getByRole("button", { name: "Log In", exact: true });
+  await expect(login).toBeVisible();
+  await login.press("Enter");
   await page.getByRole("combobox", { name: "Solid Identity Provider" }).fill(`${POD_ORIGIN}/`);
   await page.getByRole("button", { name: "Login", exact: true }).click();
   await page.waitForURL((url) => url.origin === POD_ORIGIN);
@@ -45,6 +49,17 @@ export async function openInSolidOS(page: Page, address: string) {
   await page.goto(`${browse}?uri=${encodeURIComponent(address)}`);
   await page.locator("solid-ui-account solid-ui-avatar").waitFor();
   return waitForPane(page.locator("#OutlineView .paneView"), address);
+}
+
+/** The name editor lives in the main browser's Profile heading, outside the profile pane. */
+export async function openProfileInSolidOS(page: Page, webId: string) {
+  await page.goto(browse);
+  await page.locator("solid-ui-account solid-ui-avatar").waitFor();
+  // Use mashlib's entry point with a WebID. databrowser.html defaults to previewing itself.
+  await page.evaluate((id) => (window as SolidOSWindow).panes.runDataBrowser(id), webId);
+  await page.locator("solid-panes-header solid-ui-avatar").click();
+  await page.getByRole("menuitem", { name: "Profile", exact: true }).click();
+  await waitForPane(page.locator("#OutlineView .paneView"), webId);
 }
 
 /** Use folder-pane's Add menu. These three panes each create a folder with an index. */

@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY GPT-6.3 Astra -->
+<!-- AUTHORED-BY GPT-6.3 Astra (OpenAI Codex) -->
 # Solid Suite
 
 The Next.js application is `@jeswr/app-suite`. Use Node 24 and the root pnpm workspace.
@@ -178,7 +179,7 @@ Home or Insights), asking about it, two people sharing and working together, and
 
 ```sh
 pnpm run build:live      # a production build whose own provider is the local server
-pnpm run test:e2e:live   # starts the servers, runs the journeys, stops them
+pnpm run test:e2e:live --trace off   # starts the servers, runs the journeys, stops them
 ```
 
 A page fails its test on an uncaught error, or when its owner's own pod answers 401 or 403.
@@ -200,8 +201,8 @@ as Share in a menu, the journey takes that way under `PHONE` (`e2e/live/people.t
 storages on one WebID, a WebID away from its pod, a profile that does not name its storage, several
 identity providers, and type indexes made by another app.
 
-Three variables choose the server. Pull requests run every journey on the default and the account
-set-ups with ACP; the nightly gate runs every journey on all five combinations below.
+Three variables choose the server. Pull requests that change the live harness run the default
+shards. The nightly gate also runs the other combinations below.
 
 | Variable | Values |
 | --- | --- |
@@ -218,6 +219,20 @@ Node Solid Server is not in the list: no suite app can sign in there
 (`scripts/sign-in-live/README.md` says why).
 
 Asking for access is on by default. `NEXT_PUBLIC_SUITE_CAPS='{"accessRequests":false}'` turns it off.
+
+### SolidOS
+
+After `pnpm run build:live`, run `pnpm run test:e2e:live e2e/live/solidos.spec.ts --trace off`.
+The Suite and SolidOS sign in separately to the same new pod. The journeys check contacts,
+tasks, chat and the profile name in both apps and read the saved triples back from the server.
+They run on desktop Chromium with the default CSS 7 path pods and WAC, locally and in the
+nightly and manual live shards. Pull requests leave them out.
+
+The stack serves mashlib 3.1.2 at `https://solidos.test`. Only the first SolidOS request
+needs the npm archive. The stack checks its SHA-512 digest even on a cache hit, keeps it
+as `suite-mashlib-3.1.2.tgz` in the system temporary folder and extracts `dist` with `tar`.
+To run offline set `SUITE_MASHLIB_DIST` to a local copy of that release's `dist` folder
+containing `browse.html`. Set it when starting the stack if reusing one.
 
 ### Journeys on a hosted service
 
