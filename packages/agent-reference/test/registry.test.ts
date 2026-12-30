@@ -73,6 +73,10 @@ describe("suite registry", () => {
     expect(() => r.configure(next)).toThrow(/needs .*reason-codes\/0\.2/);
     expect(r.check(next)).toMatchObject([{ layer: "vocabularies", problem: "constraint" }]);
     next.vocabularies.push(`${vocab}/reason-codes/0.2`);
+    // `capacity` is in the list of codes that profiles add, so that one is fixed too.
+    expect(() => r.configure(next)).toThrow(/needs .*reason-codes\/reference\/0\.1/);
+    const reference = `${vocab}/reason-codes/reference/0.1`;
+    next.vocabularies.push(reference);
     // A version that this engine does not have would leave the check off without a word.
     for (const other of [
       "checks/0.2",
@@ -96,9 +100,9 @@ describe("suite registry", () => {
           vocabularies: [...next.vocabularies, `${vocab}/reason-codes/${other}`],
         }),
       ).toHaveLength(1);
-    // The codes that profiles add are another list, which every published configuration fixes.
-    const reference = `${vocab}/reason-codes/reference/0.1`;
-    expect(r.check({ ...next, vocabularies: [...next.vocabularies, reference] })).toEqual([]);
+    expect(r.check(next)).toEqual([]);
+    for (const other of [reference, `${vocab}/reason-codes/reference/0.2`])
+      expect(r.check({ ...next, vocabularies: [...next.vocabularies, other] })).toHaveLength(1);
     // One version of the core codes under the first list of checks too.
     const first = [`${vocab}/checks/0.1`, `${vocab}/reason-codes/0.1`, reference];
     expect(r.check({ ...next, vocabularies: first })).toEqual([]);

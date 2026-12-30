@@ -1,0 +1,35 @@
+{
+  "$comment": "AUTHORED-BY Claude Opus 5.6",
+  "name": "@jeswr/answerable-spec",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Generates and checks the Answerable specifications' text, figures and Lean data from their RDF.",
+  "type": "module",
+  "sideEffects": false,
+  "securityCritical": false,
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "check": "node src/cli.ts --check",
+    "write": "node src/cli.ts --write",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "biome check .",
+    "test": "vitest run"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@jeswr/fetch-rdf": "workspace:*",
+    "@rdfjs/wrapper": "^0.34.0",
+    "n3": "^2.1.0",
+    "rdf-validate-shacl": "^0.6.5"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.5.1",
+    "@jeswr/agent-reference": "workspace:*",
+    "@types/n3": "^1.26.1",
+    "@types/node": "^25.9.2",
+    "typescript": "^6.0.3",
+    "vitest": "^4.1.12"
+  }
+}

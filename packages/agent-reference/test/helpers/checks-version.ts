@@ -9,9 +9,12 @@ export const fixingChecks = (
 ): Configuration => ({
   ...configuration,
   vocabularies: [
-    ...(configuration.vocabularies ?? []).filter((id) => !/\/(checks|reason-codes)\/\d/.test(id)),
+    ...(configuration.vocabularies ?? []).filter(
+      (id) => !/\/(checks|reason-codes|reference)\/\d/.test(id),
+    ),
     ...["checks", "reason-codes"].map(
       (list) => `https://answerableagents.org/ns/vocab/${list}/${version}`,
     ),
+    "https://answerableagents.org/ns/vocab/reason-codes/reference/0.1",
   ],
 });

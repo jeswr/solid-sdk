@@ -4100,3 +4100,16 @@ describe("inbound trust roots", () => {
     expect(await legacy()).toBe(before);
   });
 });
+
+it("keeps the configuration that was checked when the host changes its own object", async () => {
+  using create = vi.spyOn(AgentRuntime, "create");
+  const f = await fixture(await TrustWorld.create());
+  try {
+    const own = required(create.mock.calls.at(-1)?.[0].gates?.trustRoots);
+    const used = required(f.runtime["options"].gates?.trustRoots);
+    Object.assign(own, { configuration: "urn:test:another" });
+    expect(used).toMatchObject({ configuration: CONFIG_ED25519, dereferencer: own.dereferencer });
+  } finally {
+    f.runtime.close();
+  }
+});

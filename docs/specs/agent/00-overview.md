@@ -46,8 +46,9 @@ action, and what its **record** must show. It does not say how the agent decides
 undecided question never permits anything.
 
 Answerable Decision Semantics defines a standard engine that establishes those things. It
-is a separate and optional specification. In it, every message that arrives passes five
-**inbound checks**, in order: integrity, trust framework, mandate, conditions of use,
+is a separate and optional specification. In it, a message that arrives gets
+**inbound checks**. Integrity comes first, and every message whose checks go on after it gets
+four more, in order: trust framework, mandate, conditions of use,
 reliance. Every action the agent proposes passes five **outbound checks**, in order:
 mandate, recipient, disclosure, conditions of use, accountability. The outbound mandate check
 covers spending, rate and other limits. When an action is held for **step-up

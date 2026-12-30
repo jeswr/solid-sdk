@@ -89,11 +89,6 @@ export interface SeenEntry {
   readonly disposition: string;
   /** Outbound message ids produced for this inbound message (recorded as they are made). */
   readonly responses: readonly Iri[];
-  /** Why it was refused, saved before the answer to it was sent. */
-  readonly refusal?: {
-    readonly reason: import("../core/types.js").ReasonCode;
-    readonly detail: string;
-  };
   readonly conversation?: Iri;
 }
 
@@ -122,6 +117,8 @@ export interface OutboxEntry {
    * under the mandate). Provider transmission re-authorises exactly this intent.
    */
   readonly intent?: ActionIntent;
+  /** The evidence supplied for this action, for an answer that counts when the reply goes again. */
+  readonly approvalEvidence?: import("../gates/approval-release.js").ReleaseEvidence;
   /** The scope and action approvals used to decide what the message carries. */
   readonly conveyance?: {
     readonly purpose?: Iri;

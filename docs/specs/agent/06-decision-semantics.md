@@ -311,33 +311,36 @@ the operation it names and the digest of terms it gives. It does not judge what 
 says about the world. It stands beside the five questions of the table and is recorded under
 the check id `conversation`.
 
-- *Pass.* The message opens a conversation, or it belongs to one that its sender is a party to
-  and that is still open. It is of a kind that can come next, and the message it refers to
-  exists (when it names one). The operation it names is one the receiver offers, and a digest of terms it gives is
-  the digest of those terms. A public request opens a conversation. The answer
-  that settles an acceptance fits also after the conversation has ended.
-- *Fail.* Anything else gives `fail`, and the outcome is refuse. When the receiver has no room
-  for the conversation that the message, or the refusal of it, would open, the code is
-  `capacity`, whatever else is wrong. Otherwise it is the first of these that applies: `protocol-violation` when the sender is not a party to the conversation or it
-  does not exist, `conversation-closed` when it has ended, `unsupported-operation` when the
-  receiver does not offer the operation, `terms-digest-mismatch` when the digest is not that of
-  the terms, `no-agreement` when it is a request under an agreement that this conversation does
-  not have, and `protocol-violation` for any other misfit. The commitments profile in force
-  can name another code for a case of its own, such as `expired` for an acceptance that comes
-  after the offer's time, and it says when a withdrawal still fits. The record gives
-  the same code for a conversation of others as for one that does not exist. The sender can
-  still learn something: a signed opening under a free identifier gets a reply, and one under an
-  identifier in use gets none. An identifier should therefore be one that nobody can guess.
-- *Not part of it.* A kind or a configuration that the receiver does not support, a step down
-  (BL-9) and the limit on rounds keep the codes and the checks they had. A request for the
-  approval of a named person goes to that person's inbox, so it passes whatever has become of
-  the conversation that it names. The limit on the number of messages in a conversation is part
-  of the check and gives `protocol-violation`.
-- *Replies.* The check decides the code of a refusal and not whether there is one. A message
-  that got no reply without the check gets none with it. Two replies differ from version 0.1 of
-  the list. A message with more than one fault gets the code of the finding. An `accept` that
-  does not fit while another one waits for a decision gets a `refuse` and not an
-  `indeterminate`. The check gives the refusal a finding to rest on (CORE-E-9).
+- *Pass.* The message fits when it may come next in the exchange: it opens one, or its sender is
+  a party to one that is still open, its kind can follow, what it refers to is known, the
+  receiver offers the operation it names, and a digest of terms it gives is the digest of those
+  terms. Three messages fit whatever has become of the conversation: the final answer to an
+  acceptance, a withdrawal where the commitments profile allows it, and a request for the
+  approval of a named person, which goes to that person's inbox.
+- *Fail.* Anything else gives `fail`, and the outcome is refuse. The code is the first of these
+  that applies:
+  1. `capacity`, when the receiver has no room for the conversation that this message would open;
+  2. `protocol-violation`, when the sender is not a party to the conversation, or it does not
+     exist;
+  3. `conversation-closed`, when it has ended;
+  4. `unsupported-operation`, when the receiver does not offer the operation;
+  5. `terms-digest-mismatch`, when the digest is not that of the terms;
+  6. `no-agreement`, when it is a request under an agreement that this conversation does not
+     have;
+  7. `protocol-violation`, for any other misfit.
+
+  The commitments profile in force can name another code for a case of its own, and that code
+  then comes first.
+- *Indeterminate.* One case gives `indeterminate` with `missing-context`: an `accept` of an offer
+  while another `accept` of it waits for a decision.
+- *An identifier in use.* The record gives the same code for a conversation of another peer as
+  for one that doesn't exist. An identifier should be one that nobody can guess, because the
+  sender of an opening can still tell the two apart when one gets a reply and the other gets
+  none.
+- *Not part of it.* Integrity, a repeat of a message, a kind or configuration that isn't
+  supported, a step down (BL-9) and the limit on rounds have their own rules, and most of them
+  end the run before this check.
+- *Replies.* This check doesn't decide whether a refusal is sent. The rules for replies do.
 - *From when.* Version 0.2 of the list of checks (`https://answerableagents.org/ns/checks`) adds
   `conversation`, and version 0.2 of the reason codes adds its pass code, `fits-conversation`. A
   configuration that fixes version 0.2 of the list of checks therefore also fixes exactly one
@@ -934,7 +937,10 @@ configuration published after them (CORE-L-15).
 - The reference engine runs the check under a configuration that fixes version 0.2 of the list
   of checks. It does not start such a configuration together with trust roots, and it takes no
   message under one on its settlement path.
-- Section 5.2 also gives `no-agreement` and `capacity` as codes of this check, and says which two
-  replies differ: that for a message with more than one fault, and that for an `accept` that does
-  not fit while another one waits.
+- Section 5.2 also gives `no-agreement` and `capacity` as codes of this check, and
+  `indeterminate` with `missing-context` for a second `accept` while the first one waits.
+- Among the differences from version 0.1 of the list are the code for a message with more than one
+  fault, and a request for the approval of a named person, which goes to that person's inbox
+  whatever has become of the conversation. Under both versions, the first answer to a second
+  `accept` now comes back in the same exchange over Direct HTTP.
 - CORE-IN-2a points to the one refusal that need not be kept.

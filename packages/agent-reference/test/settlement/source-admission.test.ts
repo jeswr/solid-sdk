@@ -201,6 +201,9 @@ it.each([
     expect(recorder.events().filter(({ kind }) => kind === "decision")).toMatchObject([
       { outcome: "refuse", reason: "unsupported-configuration" },
     ]);
+    // It saves nothing either, so the ordinary way still judges the message itself.
+    expect(runtime["state"].seen).toEqual({});
+    expect((await runtime.receive(wire)).disposition).not.toBe("duplicate");
     runtime.close();
     return;
   }

@@ -630,16 +630,17 @@ describe("profiles and configurations in RDF", () => {
     expect(report.conforms).toBe(true);
   });
 
-  it("accepts version 0.2 of the checks only with version 0.2 of the reason codes", async () => {
+  it("accepts version 0.2 of the checks only with version 0.2 of the reason codes and its own list", async () => {
     const list = (name: string, version: string) => `<${NS}vocab/${name}/${version}>`;
-    const fixing = (reasons: string) =>
+    const fixing = (reasons: string, reference = list("reason-codes/reference", "0.1")) =>
       configuration(
-        `; ans:vocabulary ${list("checks", "0.2")} ; ans:selects ${ten}, <${NS}profile/identity/pinned-key/0.1>`,
+        `; ans:vocabulary ${[list("checks", "0.2"), reference].filter(Boolean).join(", ")} ; ans:selects ${ten}, <${NS}profile/identity/pinned-key/0.1>`,
         Test,
         Fixed.replace(list("reason-codes", "0.1"), list("reason-codes", reasons)),
       );
     expect((await validate(fixing("0.2"))).conforms).toBe(true);
     expect((await validate(fixing("0.1"))).conforms).toBe(false);
+    expect((await validate(fixing("0.2", ""))).conforms).toBe(false);
   });
 
   it("refuses a configuration with a layer unresolved", async () => {

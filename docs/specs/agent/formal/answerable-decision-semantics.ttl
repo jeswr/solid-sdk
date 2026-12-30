@@ -262,8 +262,8 @@ gate:inbound a ans:Gate ;
     ans:allowedVerdict v:pass, v:fail, v:ask-more, v:ask-principal, v:indeterminate, v:not-applicable ;
     ans:verdictRestriction [ ans:verdict v:ask-principal ; ans:atCheck check:source, check:authority ;
         ans:allowedBy c:CORE-IN-19, c:CORE-IN-22 ; ans:endsRun true ] ;
-    # Section 5.2 gives the check conversation pass and fail only.
-    ans:verdictLimit [ ans:atCheck check:conversation ; ans:verdict v:pass, v:fail ] ;
+    # Section 5.2 gives the check conversation pass, fail and, in one case, indeterminate.
+    ans:verdictLimit [ ans:atCheck check:conversation ; ans:verdict v:pass, v:fail, v:indeterminate ] ;
     ans:allowedOutcome o:admit, o:ask-more, o:refuse, o:ask-principal ;
     ans:outcomeRow
         [ skos:prefLabel "Admit" ; ans:outcome o:admit ; ans:hold false ; ans:allowedBy c:CORE-C-2 ],
@@ -501,7 +501,7 @@ r:expired ans:appliesToCheck check:conversation .
 r:unsupported-term ans:appliesToCheck check:terms, check:fitness .
 r:round-limit ans:appliesToCheck check:limits-approval .
 r:mandate-invalid ans:appliesToCheck check:mandate .
-r:missing-context ans:appliesToCheck check:fitness .
+r:missing-context ans:appliesToCheck check:fitness, check:conversation .
 r:assurance-insufficient ans:appliesToCheck check:fitness .
 r:representation-out-of-scope ans:appliesToCheck check:source, check:fitness .
 r:source-unknown ans:appliesToCheck check:fitness .

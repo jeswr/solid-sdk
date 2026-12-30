@@ -139,6 +139,10 @@ const CHECKS_LIST = listNames("checks");
 /** The core codes only. `reason-codes/reference` is the separate list that profiles add to. */
 const REASONS_LIST = listNames("reason-codes(?!/reference([/@#:]|$))");
 
+const PROFILE_REASONS = "https://answerableagents.org/ns/vocab/reason-codes/reference/0.1";
+/** The list of codes that profiles add. */
+const PROFILE_REASONS_LIST = listNames("reason-codes/reference");
+
 /** Decision Semantics 5.2: why these versions of the checks and the reason codes can't be fixed. */
 export function checksProblem({
   vocabularies = [],
@@ -153,6 +157,13 @@ export function checksProblem({
     !(reasons.length === 1 && reasons[0] === REASONS_WITH_CONVERSATION)
   )
     return `${CHECKS_WITH_CONVERSATION} needs ${REASONS_WITH_CONVERSATION} and no other version`;
+  // The check can give `capacity`, which is in the list of codes that profiles add.
+  const added = vocabularies.filter((id) => PROFILE_REASONS_LIST.test(id));
+  if (
+    lists.includes(CHECKS_WITH_CONVERSATION) &&
+    !(added.length === 1 && added[0] === PROFILE_REASONS)
+  )
+    return `${CHECKS_WITH_CONVERSATION} needs ${PROFILE_REASONS} and no other version`;
   if (reasons.length > 1) return "a configuration fixes one version of the core reason codes";
   return undefined;
 }

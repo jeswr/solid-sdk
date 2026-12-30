@@ -67,7 +67,12 @@ describe("CF-7 gate runs", () => {
     const closed = check("conversation", "fail", "conversation-closed");
     const refused = { ...decision("fail"), reason: "conversation-closed" };
     expect(checkOutline([first, closed, refused], model)).toEqual([]);
-    // Section 5.2: integrity comes first, and a failure is a refusal. There are no other verdicts.
+    // Section 5.2: a second acceptance while the first one waits.
+    const waits = check("conversation", "indeterminate", "missing-context");
+    expect(
+      checkOutline([first, waits, { ...decision("fail"), reason: "missing-context" }], model),
+    ).toEqual([]);
+    // Integrity comes first, and a failure is a refusal. There are no other verdicts.
     expect(checkOutline([closed, refused], model)).toMatchObject([
       { kind: "missing-check", detail: "integrity" },
     ]);
@@ -75,7 +80,7 @@ describe("CF-7 gate runs", () => {
     expect(checkOutline([first, closed, more], model)).toMatchObject([
       { kind: "outcome-conflict" },
     ]);
-    for (const verdict of ["ask-more", "indeterminate", "not-applicable"] as const)
+    for (const verdict of ["ask-more", "not-applicable"] as const)
       expect(
         checkOutline([first, { ...closed, verdict }, refused], model).map(({ kind }) => kind),
       ).toContain("verdict-check");

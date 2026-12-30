@@ -126,8 +126,7 @@ offeror answers the `accept` with a `receipt` so that the acceptor knows it arri
   `conversation-closed` where none was. That refusal touches neither the agreement nor its
   exchange, and the offeror need not keep it, because the settled offer always gives the same
   reason. While one `accept` waits for a decision, another gets `indeterminate` with
-  `missing-context`. Where the list of checks has `conversation`, this holds for an `accept` that
-  fits. One that does not fit is refused with the code of that check, and this refusal is kept.
+  `missing-context`.
   A question to the principal about an `accept` that is declined, or that ends
   with no answer, ends in a `refuse`.
 - An answer that cannot go out yet waits and does not change. A stop by the principal, a blocked

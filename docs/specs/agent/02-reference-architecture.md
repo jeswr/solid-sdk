@@ -53,7 +53,7 @@ There are four active parts and four stores.
 | Part | What it does | What it must never do |
 |---|---|---|
 | Principal | The person or organization the agent acts for. Signs the mandate, sets limits and can stop the agent | |
-| Inbound gate | Ordinary code. Runs the integrity check on everything that arrives, and on a new message that passes it the other four numbered inbound checks and, from version 0.2 of the list of checks, `conversation`. Admits, asks for more, or refuses | Pass anything to the core or to memory that it did not admit |
+| Inbound gate | Ordinary code. Runs the integrity check on a message that arrives, and on every message whose checks go on after it the other four numbered inbound checks and, from version 0.2 of the list of checks, `conversation`. Admits, asks for more, or refuses | Pass anything to the core or to memory that it did not admit |
 | Core | Whatever does the thinking: a language model, a planner, a fixed program. Sees admitted, labeled data. Proposes actions | Hold a key, send a message, write to memory, or change a rule |
 | Outbound gate | Ordinary code. Runs the five outbound checks on every proposed action. Lets it go, holds it for step-up authorization, or stops it. Sends approval requests to the approver the mandate authorizes. Signs what goes | Let anything out that it did not check |
 
@@ -291,7 +291,7 @@ protected, which another party cannot observe, so they are now recommendations. 
 Answerable Core requires is the result: every action meets its obligations whatever proposed
 it (CORE-E-5), and content that was not admitted has no effect (CORE-E-2).
 
-In this design an agent runs the inbound checks on every message before its core sees the
+In this design an agent runs the inbound checks on a message before its core sees the
 content, and the outbound checks on every action its core proposes before anything leaves.
 The checks are run by ordinary code outside the core.
 
