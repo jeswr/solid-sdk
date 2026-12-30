@@ -946,9 +946,13 @@ type DiscoveredSender = PinnedKey & { readonly backing?: readonly AnswerInUse[] 
 
 /** Thrown by `exclusive` when a handler/adapter calls back into its own runtime. */
 /** The offer that a `refuse` withdraws, or undefined for any other message (CM-7). */
-function withdrawnOffer(kind: MessageKind, body: unknown): Iri | undefined {
+function withdrawnOffer(
+  kind: MessageKind,
+  body: unknown,
+): { ref: Iri; termsDigest: string } | undefined {
   const { ref, termsDigest } = body as JsonObject;
-  return kind === "refuse" && termsDigest !== undefined ? String(ref) : undefined;
+  if (kind !== "refuse" || termsDigest === undefined) return undefined;
+  return { ref: String(ref), termsDigest: String(termsDigest) };
 }
 
 /** Whether a message may start a conversation the receiver does not have yet. */
@@ -10683,6 +10687,7 @@ export class AgentRuntime {
       this.reject(checked.reason, checked.detail, checked.extra ?? {});
     }
     const msg = checked.message!;
+    if (checked.ok) this.expirePlanQuestions(msg.conversation);
     const signedBy = checked.ok ? checked.signedBy : checked.unsupportedSender;
     if (meta.directHttp) {
       if (!signedBy) {
@@ -10738,12 +10743,14 @@ export class AgentRuntime {
     };
     // Check for a live replay entry before refusing the profile or mutating replay state.
     const now = Date.parse(at);
-    if (this.sentMessageId(msg.id) || (msg.kind === "propose" && this.conflictingOffer(msg))) {
+    const seen = this.liveMessageReplay(msg, !!signedBy, now);
+    if (
+      this.sentMessageId(msg.id) ||
+      (!seen && msg.kind === "propose" && this.conflictingOffer(msg))
+    ) {
       admission.failIntegrity("replay-conflict", "message id reused with different content");
       this.reject("replay-conflict", "message id reused with different content");
     }
-    if (checked.ok) this.expirePlanQuestions(msg.conversation);
-    const seen = this.liveMessageReplay(msg, !!signedBy, now);
     const priorReply = this.replyAdmission(msg.id);
     const replyConversation = priorReply && this.state.conversations[priorReply.conversation];
     if (
@@ -23756,10 +23763,8 @@ export class AgentRuntime {
       throw new MessageReleaseError(
         this.result("rejected", { reason: recipientIdentityFailure, outbound: [] }),
       );
-    const withdrawn = withdrawnOffer(kind, body);
-    const withdrawalDigest = message.kind === "refuse" ? message.body.termsDigest : undefined;
-    const withdrawalTerms = () =>
-      withdrawn && withdrawalDigest ? this.offeredTerms(withdrawn, withdrawalDigest) : undefined;
+    const withdrawn = withdrawnOffer(message.kind, message.body);
+    const withdrawalTerms = () => withdrawn && this.offeredTerms(withdrawn.ref, withdrawn.termsDigest);
     // The staged message may have moved the conversation on. Its own action is judged in the
     // conversation as it was before: an acceptance has no saved agreement yet.
     const heldAction = opts.authoredText ? opts.held : undefined;
@@ -24378,7 +24383,12 @@ export class AgentRuntime {
       }
       const rememberOffer = () => {
         if (kind === "propose")
-          this.setDomain(offerKey, (body as JsonObject).terms as Json, conversationId);
+          // A copy, because the caller can still change its own object.
+          this.setDomain(
+            offerKey,
+            structuredClone((body as JsonObject).terms) as Json,
+            conversationId,
+          );
       };
       if (!relayed) rememberOffer();
       const entry: OutboxEntry = {
