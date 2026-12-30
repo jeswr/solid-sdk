@@ -472,43 +472,41 @@ describe("a figure is refused", () => {
   });
 
   describe("an approval of an acceptance and its delivery", () => {
-    const Offer = `${FORMAL}/flows/offer-and-acceptance.ttl`;
-    const both = (extra: readonly (readonly [string, string])[] = []) => {
-      let text = openContext().read(Offer);
-      const changes = [
-        ["ans:namesAction :accept", "ans:namesAction :accept, :send-evidence"],
-        ["ans:forAction :accept", "ans:forAction :accept, :send-evidence"],
-        [":send-evidence a ans:MessageStep ;", Relies],
-        ...extra,
-      ] as const;
-      for (const [before, now] of changes) {
-        expect(text).toContain(before);
-        text = text.replaceAll(before, () => now);
-      }
-      const { data } = openContext(undefined, { [Offer]: text });
+    const offer = `${FORMAL}/flows/offer-and-acceptance.ttl`;
+    // Whatever the flow says today, both the question and the approval are for the two actions.
+    const both = (before = "", now = "") => {
+      const text = openContext()
+        .read(offer)
+        .replace(/ans:reliesOn :sams-mandate, :approval ;/g, "")
+        .replace(/ans:(namesAction|forAction) :accept\b(?!,)/g, "ans:$1 :accept, :send-evidence")
+        .replace(":send-evidence a ans:MessageStep ;", relies);
+      expect(text).toContain(before);
+      const { data } = openContext(undefined, {
+        [offer]: text.replaceAll(before || relies, () => now || relies),
+      });
       const flow = readFlows(data).get("https://answerableagents.org/ns/flow/offer-and-acceptance");
       return flowFaults(flow as Flow, readRules(data)).map((one) => one.what);
     };
-    const Relies = ":send-evidence a ans:MessageStep ; ans:reliesOn :approval ;";
+    const relies = ":send-evidence a ans:MessageStep ; ans:reliesOn :approval ;";
 
     it("may cover both", () => {
       expect(both()).toEqual([]);
     });
 
     it("covers no other two actions", () => {
-      expect(both([["ans:kind kind:deliver", "ans:kind kind:inform"]]).join()).toContain(
+      expect(both("ans:kind kind:deliver", "ans:kind kind:inform").join()).toContain(
         "only accepting an offer and delivering what it needs go together",
       );
     });
 
     it("covers a delivery only after the acceptance", () => {
-      expect(both([[":accept :send-evidence", ":send-evidence :accept"]]).join()).toContain(
+      expect(both(":accept :send-evidence", ":send-evidence :accept").join()).toContain(
         "covers a delivery that comes before its acceptance",
       );
     });
 
     it("is what the delivery relies on", () => {
-      expect(both([[Relies, ":send-evidence a ans:MessageStep ;"]]).join()).toContain(
+      expect(both(relies, ":send-evidence a ans:MessageStep ;").join()).toContain(
         "needed an approval and does not rely on it",
       );
     });
@@ -521,7 +519,7 @@ describe("a figure is refused", () => {
     const path = `${FORMAL}/flows/withdrawal.ttl`;
     const text = openContext()
       .read(path)
-      .replace(/:withdraw \) \./, ":withdraw :end ) .");
+      .replace(/:withdraw( :cancel-approval)? \) \./, ":withdraw :end ) .");
     const { data } = openContext(undefined, {
       [path]: `${text}\n:end a ans:ApprovalCancellationStep ; rdfs:label "Never mind" ;
         ans:agent :sams-agent ; ans:approver :sam ; ans:forAction :accept ; ans:refersTo ${closes} ; ans:about :withdraw .`,
