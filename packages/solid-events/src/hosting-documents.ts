@@ -82,6 +82,7 @@ export async function putHostingFile(
     body,
   }).catch(() => undefined);
   if (response) responseAt(url, response);
+  if (kind === "log" && response?.status === 412) throw new HostingConflict();
   const actual = await getHostingFile(fetch, url, kind);
   if (!graph.equals(actual.dataset)) {
     if (response?.status === 412 || actual.etag !== expected) throw new HostingConflict();
