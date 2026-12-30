@@ -978,8 +978,8 @@ c:CORE-IN-16 a ans:Clause;
     ans:clauseId "CORE-IN-16";
     dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
     ans:section "5.2 Inbound checks";
-    ans:level level:informative;
-    ans:text "Only admitted content reaches the core, and it reaches the core labeled\n  with its source, terms and quality.";
+    ans:level level:MAY;
+    ans:text "Content reaches the core only through the inbound gate, in one of two ways.\n  Admitted content is labeled with its source, terms and quality. Unstructured content that is\n  not admitted as evidence, such as a page from an unknown site (CORE-E-5), MAY reach the core\n  only labeled as unstructured (UNS-2). It supports no action and is not kept as a fact\n  (CORE-E-2).";
     ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "Core exposure and the labels attached to data are absent from CF-7.".
 

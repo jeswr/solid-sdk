@@ -721,9 +721,8 @@ dealing with other principals.
    free text is not among them, and the property for approvals compares digests only. Stating
    them, with G-6 and G-7 and the assumptions, over the formal model of the checks would let them
    be proved for the design and tested on an implementation.
-10. **What may reach the core.** CORE-IN-16 says that only admitted content reaches the core.
-    CORE-E-5 and UNS-9a expect a page from an unknown site to reach it. One document should say
-    what standing such a page has.
+10. **What may reach the core.** Settled on 30 December 2026: CORE-IN-16 now says that a page from
+    an unknown site may reach the core labeled as unstructured, and that it supports no action.
 11. **Limits the other side can read.** Whether a receiver needs to see a limit in a mandate, or
     only that the action in front of it is within the limit.
 
