@@ -1139,3 +1139,115 @@ it("keeps an allergy draft after a write refusal and combines edits only on requ
   await eventually(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
   expect(await loadAllergies(store)).toMatchObject([{ name: "Milk powder", reaction: "Hives" }]);
 });
+
+it("rechecks the exact name when saving and pauses for a newly recorded allergy", async () => {
+  const { store, session } = await setup();
+  const { saveAllergy, blankAllergy } = await import("../src/apps/health/lib/data/allergies");
+  const view = await mount(
+    h(HealthProvider, {
+      session: { ...session, subscribe: () => () => {} },
+      children: h(RecordsView, { kind: "medications" }),
+    }),
+  );
+  await eventually(() => expect(view.host.textContent).toContain("No allergy information"));
+  await click(button("Add medicine", view.host));
+  await fill("#hlt-record-name", "milk   powder");
+  await eventually(() => expect(document.body.textContent).not.toContain("Checking allergy"));
+  await saveAllergy(store, "milk", {
+    ...blankAllergy,
+    name: "Milk powder",
+    kind: "allergy",
+    reaction: "Hives",
+    note: "Private",
+  });
+  await submit();
+  const form = () => document.querySelector('[role="dialog"]');
+  await eventually(() => expect(form()?.textContent).toContain("Review the new allergy"));
+  expect(form()?.textContent).toContain("Hives");
+  expect(form()?.textContent).not.toContain("Private");
+  expect(await loadRecords(store, "medications")).toHaveLength(0);
+  await submit();
+  await eventually(() => expect(form()).toBeNull());
+  expect(await loadRecords(store, "medications")).toHaveLength(1);
+});
+
+it("warns for every same-name reaction including uncertain status in summary and detail", async () => {
+  const { store, session, add } = await setup();
+  const { saveAllergy, blankAllergy } = await import("../src/apps/health/lib/data/allergies");
+  await saveAllergy(store, "a", {
+    ...blankAllergy,
+    name: "Example pill",
+    kind: "allergy",
+    reaction: "Rash",
+  });
+  await saveAllergy(store, "b", {
+    ...blankAllergy,
+    name: "Example pill",
+    kind: "intolerance",
+    reaction: "Upset",
+    status: "unknown",
+    note: "Only me",
+  });
+  await saveAllergy(store, "c", {
+    ...blankAllergy,
+    name: "Example pill",
+    reaction: "Historical",
+    status: "resolved",
+  });
+  await add("medications", "one");
+  const today = await mount(h(HealthProvider, { session, children: h(MedicationToday) }));
+  await eventually(() => expect(today.host.textContent).toContain("Rash"));
+  expect(today.host.textContent).toContain("Upset");
+  expect(today.host.textContent).not.toMatch(/Historical|Only me/);
+  await today.unmount();
+  const view = await mount(
+    h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
+  );
+  await eventually(() =>
+    expect(view.host.querySelector(".hlt-record")?.textContent).toContain(
+      "matches your active allergy",
+    ),
+  );
+  await click(button("Example pill", view.host));
+  await eventually(() =>
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Rash"),
+  );
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("status unknown");
+});
+
+it("makes a failed check explicit before a save and a retry preserves the name", async () => {
+  let refuse = false;
+  const { store, session } = await setup(async (input, init, next) => {
+    if (refuse && String(input).includes("allergy-pen.ttl"))
+      return new Response(null, { status: 403 });
+    return next(input, init);
+  });
+  const { saveAllergy, blankAllergy } = await import("../src/apps/health/lib/data/allergies");
+  await saveAllergy(store, "pen", {
+    ...blankAllergy,
+    name: "Penicillin",
+    kind: "allergy",
+    reaction: "Rash",
+  });
+  const view = await mount(
+    h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
+  );
+  await eventually(() => expect(view.host.textContent).toContain("Penicillin"));
+  await click(button("Add medicine", view.host));
+  await fill("#hlt-record-name", "Penicillin");
+  await eventually(() => expect(document.body.textContent).toContain("matches your active"));
+  refuse = true;
+  await submit();
+  const sheet = () => document.querySelector('[role="dialog"]');
+  await eventually(() => expect(sheet()?.textContent).toContain("Save without check"));
+  expect(sheet()?.textContent).toContain("Rash");
+  expect(await loadRecords(store, "medications")).toHaveLength(0);
+  refuse = false;
+  await click(button("Check again", sheet() as HTMLElement));
+  await eventually(() => expect(sheet()?.textContent).not.toContain("Save without check"));
+  expect((document.querySelector("#hlt-record-name") as HTMLInputElement).value).toEqual(
+    "Penicillin",
+  );
+  await submit();
+  await eventually(() => expect(sheet()).toBeNull());
+});

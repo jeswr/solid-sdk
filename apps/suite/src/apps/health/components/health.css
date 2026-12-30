@@ -2087,3 +2087,14 @@ section > .hlt-records {
   text-align: start;
   padding-block: var(--space-2);
 }
+/* AUTHORED-BY GPT-6.3 Astra */
+.hlt-warning {
+  border-inline-start: 3px solid var(--destructive);
+  padding-inline-start: var(--space-3);
+  color: var(--foreground);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.hlt-warning .hlt-text-button {
+  padding-block: var(--space-2);
+}

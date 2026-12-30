@@ -141,3 +141,38 @@ it("explains a bad file, caps file size, and reports an unconfirmed save with a 
   expect(await loadRecords(store, "conditions")).toHaveLength(1);
   await unmount();
 });
+
+it("checks medicine names against the file and the pod before importing", async () => {
+  const { show, store } = await healthUi("https://fhir-allergy.test/");
+  const { saveAllergy, blankAllergy } = await import("../src/apps/health/lib/data/allergies");
+  const { allergyFile } = await import("../src/apps/health/lib/data/allergy-file");
+  await saveAllergy(store, "existing", {
+    ...blankAllergy,
+    name: "Milk",
+    kind: "intolerance",
+    reaction: "Sick",
+    note: "Private",
+  });
+  const { host } = await show(h(ImportView));
+  await says(host, "Apple Health");
+  const json = serialiseFhirBundle(
+    {
+      allergies: [
+        allergyFile({ ...blankAllergy, name: "Penicillin", kind: "allergy", reaction: "Hives" }, 0),
+      ],
+      medications: ["Penicillin", "Milk"].map((name, i) => ({
+        id: `m${i}`,
+        name,
+        dosageText: "Daily at 09:00 (UTC)",
+        start: "2026-11-01",
+      })),
+      conditions: [],
+      observations: [],
+    },
+    { clock: () => new Date(), uuid: () => crypto.randomUUID() },
+  );
+  await choose(new File([json], "health.json"));
+  await says(host, "matches your active allergy");
+  await says(host, "matches your active intolerance");
+  expect(host.textContent).not.toContain("Private");
+});

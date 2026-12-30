@@ -7,6 +7,7 @@ import { ChevronRight, Plus } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { encodeRef } from "@/lib/refs";
+import { allergyWarnings } from "../lib/data/allergies";
 import { adherence, dosesToday, isCurrent } from "../lib/data/doses";
 import {
   type ClinicalKind,
@@ -18,6 +19,7 @@ import { dateText, momentLabel, timeLabel } from "../lib/format";
 import { useDoses } from "../state/doses";
 import { useHealth, useRecords } from "../state/health-context";
 import { Allergies } from "./allergies";
+import { type AllergyState, useAllergies } from "./allergy-check";
 import { asNeeded, lastTaken, takenText } from "./as-needed";
 import { DoseReview } from "./dose-row";
 import { HealthSheet } from "./health-sheet";
@@ -34,6 +36,7 @@ const cardId = (iri: string) => `hlt-record-${encodeRef(iri)}`;
 interface CardText {
   detail: string;
   lines: string[];
+  warnings?: string[];
 }
 function RecordCard({
   record,
@@ -51,12 +54,20 @@ function RecordCard({
           <button
             type="button"
             id={cardId(record.iri)}
+            aria-describedby={text.warnings?.length ? `${cardId(record.iri)}-allergy` : undefined}
             className="hlt-plain-button hlt-stretched"
             onClick={onOpen}
           >
             {record.name}
           </button>
         </h2>
+        {!!text.warnings?.length && (
+          <div className="hlt-warning" id={`${cardId(record.iri)}-allergy`}>
+            {text.warnings.map((message) => (
+              <p key={message}>{message}</p>
+            ))}
+          </div>
+        )}
         {text.detail && <p>{text.detail}</p>}
         {text.lines.map((line) => (
           <p key={line} className="hlt-muted hlt-small">
@@ -116,15 +127,18 @@ export function RecordsView({ kind }: { kind: ClinicalKind }) {
 }
 function Medications({ state }: { state: ReturnType<typeof useRecords> }) {
   const doses = useDoses(state);
-  return <Records kind="medications" state={state} doses={doses} />;
+  const allergies = useAllergies();
+  return <Records kind="medications" state={state} doses={doses} allergies={allergies} />;
 }
 function Records({
   kind,
   state,
   doses,
+  allergies,
 }: {
   kind: ClinicalKind;
   state: ReturnType<typeof useRecords>;
+  allergies?: AllergyState;
   doses?: ReturnType<typeof useDoses> | undefined;
 }) {
   const { invalidate, clock } = useHealth();
@@ -167,6 +181,7 @@ function Records({
       ? adherenceText(adherence(record, doses?.doses ?? [], clock), clock)
       : null;
     return {
+      warnings: allergyWarnings(allergies?.items ?? [], [record.name]),
       detail: [record.dose, scheduleText(record)].filter(Boolean).join(" · "),
       lines: current
         ? [
@@ -215,7 +230,7 @@ function Records({
           <span>Add {singular}</span>
         </Button>
       </header>
-      {doses && <Allergies />}
+      {allergies && <Allergies state={allergies} />}
       {doses && state.status !== "loading" && <DoseReview entries={doses.review} now={clock} />}
       {state.status === "loading" ? (
         <LoadingSkeleton preset="list" label={`Loading ${title.toLowerCase()}`} />
@@ -265,6 +280,7 @@ function Records({
         (doses ? (
           <MedicationDetail
             record={selected}
+            allergies={allergies}
             doses={doses}
             returnTo={cardId(selected.iri)}
             onEdit={() => setOpen({ mode: "edit", record: selected })}

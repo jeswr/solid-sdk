@@ -409,3 +409,49 @@ describe("when the allergy list is only partly readable", () => {
     expect((await loadAllergies(store))[0]?.name).toBe("Drug");
   });
 });
+
+it("writes no medicine from a file if its accompanying allergy cannot be saved", async () => {
+  const { saveHealthFile } = await import("../src/apps/health/lib/data/fhir-import");
+  const { loadRecords } = await import("../src/apps/health/lib/data/records");
+  const store = setup();
+  await store.initialize();
+  const deny = {
+    ...store,
+    write: ((path, ...args) => {
+      if (path.includes("allergy-")) throw new Error("Denied");
+      return store.write(path, ...args);
+    }) as typeof store.write,
+  };
+  await expect(
+    saveHealthFile(
+      deny,
+      root,
+      {
+        allergies: [sample],
+        readings: [],
+        workouts: 0,
+        doses: 0,
+        unsupported: 0,
+        conflictingMedicines: [],
+        records: [
+          {
+            kind: "medications",
+            id: "pill",
+            draft: {
+              name: sample.name,
+              dose: "",
+              note: "",
+              date: "2026-11-01",
+              frequency: "daily",
+              times: ["08:00"],
+              timeZone: "UTC",
+            },
+          },
+        ],
+      },
+      () => {},
+      new AbortController().signal,
+    ),
+  ).rejects.toThrow("Denied");
+  expect(await loadRecords(store, "medications")).toEqual([]);
+});

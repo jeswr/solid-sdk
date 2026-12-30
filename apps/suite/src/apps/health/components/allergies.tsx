@@ -2,17 +2,15 @@
 "use client";
 
 import { Button, Input, Textarea } from "@jeswr/suite-ui";
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import {
   type Allergy,
   type AllergyDraft,
-  type AllergyList,
   allergySummary,
   blankAllergy,
   currentAllergies,
   IncompleteAllergies,
   loadAllergies,
-  matchAllergy,
   noneName,
   readAllergies,
   removeAllergy,
@@ -21,41 +19,10 @@ import {
 } from "../lib/data/allergies";
 import { diaryDay } from "../lib/diary-time";
 import { HealthPrivacyError } from "../lib/model/privacy";
-import { useHealth, useHealthResource } from "../state/health-context";
+import { useHealth } from "../state/health-context";
+import type { AllergyState } from "./allergy-check";
 import { HealthForm } from "./health-form";
 import { HealthSheet, useFinish } from "./health-sheet";
-
-const empty = (data: AllergyList) => !data.items.length;
-export function useAllergies() {
-  const { store } = useHealth();
-  const state = useHealthResource(
-    useCallback(() => readAllergies(store), [store]),
-    empty,
-  );
-  const loaded = state.status === "ready" || state.status === "empty" ? state.data : null;
-  return {
-    loading: state.status === "loading",
-    items: loaded?.items ?? [],
-    incomplete: loaded?.incomplete ?? state.status === "error",
-  };
-}
-
-export function AllergyMatch({ name }: { name: string }) {
-  const state = useAllergies();
-  const match = matchAllergy(state.items, name);
-  return (
-    <div role="status">
-      {state.loading && <p>Checking allergy names…</p>}
-      {state.incomplete && <p>Couldn't check your whole allergy list.</p>}
-      {match && (
-        <p className="hlt-info-note">
-          This name matches your active {match.kind === "unsure" ? "record" : match.kind} for{" "}
-          {match.name}. Check the name. You can still save this medicine.
-        </p>
-      )}
-    </div>
-  );
-}
 
 type Restore = () => Promise<void>;
 type Editor = { old?: Allergy; statement: boolean; earlier?: boolean };
@@ -307,8 +274,7 @@ function AllergySheet({
   );
 }
 
-export function Allergies() {
-  const state = useAllergies();
+export function Allergies({ state }: { state: AllergyState }) {
   const { invalidate, mutate, saving } = useHealth();
   const [editor, edit] = useState<Editor>();
   const [removed, restore] = useState<Removed[]>([]);

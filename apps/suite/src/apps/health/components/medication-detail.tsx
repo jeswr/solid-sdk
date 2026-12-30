@@ -4,6 +4,7 @@
 import { Button } from "@jeswr/suite-ui";
 import { type MouseEvent, useState } from "react";
 import { dateLocale } from "@/lib/dates";
+import { allergyWarnings } from "../lib/data/allergies";
 import {
   adherence,
   asNeededDoses,
@@ -19,6 +20,7 @@ import { clockLabel, dateText, momentLabel, shortDay, timeLabel } from "../lib/f
 import { ruleLabel, ruleText } from "../lib/medication/calendar-rule";
 import type { useDoses } from "../state/doses";
 import { useHealth } from "../state/health-context";
+import { AllergyNotice, type AllergyState } from "./allergy-check";
 import { active, lastTaken, takenText } from "./as-needed";
 import { DoseReview, usePress } from "./dose-row";
 import { HealthSheet } from "./health-sheet";
@@ -62,11 +64,13 @@ export function adherenceText(
 export function MedicationDetail({
   record,
   doses,
+  allergies,
   returnTo,
   onEdit,
   onClose,
 }: {
   record: ClinicalRecord;
+  allergies?: AllergyState | undefined;
   doses: ReturnType<typeof useDoses>;
   returnTo?: string | undefined;
   onEdit(): void;
@@ -122,6 +126,9 @@ export function MedicationDetail({
       returnTo={returnTo}
       onClose={onClose}
     >
+      {allergies && (
+        <AllergyNotice {...allergies} warnings={allergyWarnings(allergies.items, [record.name])} />
+      )}
       <dl className="hlt-facts">
         {record.date && (
           <div>

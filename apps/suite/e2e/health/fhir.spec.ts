@@ -109,3 +109,56 @@ test("restore Health’s own FHIR download, check medicines, then import again w
   await ready(page, "/health", "Summary");
   await expect(page.getByTestId("health-card-weight")).toContainText("kg");
 });
+
+test("the medicine import preview includes matching reactions and keeps notes in Health", async ({
+  page,
+}) => {
+  await seedDemoSession(page);
+  await resetHealthDemo(page);
+  await emptyHealth(page);
+  await ready(page, "/health/import", "Import");
+  const json = serialiseFhirBundle(
+    {
+      medications: [
+        { id: "med", name: "Penicillin", dosageText: "Daily at 08:00 (UTC)", start: "2026-11-01" },
+      ],
+      allergies: [
+        {
+          id: "allergy",
+          resourceType: "AllergyIntolerance",
+          code: { text: "Penicillin" },
+          type: "allergy",
+          clinicalStatus: {
+            coding: [
+              {
+                system: "http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical",
+                code: "active",
+              },
+            ],
+          },
+          reaction: [{ manifestation: [{ text: "Rash" }], severity: "severe" }],
+        },
+      ],
+      observations: [],
+      conditions: [],
+    },
+    { clock: () => new Date(), uuid: () => crypto.randomUUID() },
+  );
+  const card = page.getByRole("region", { name: "Health FHIR file" });
+  await card.getByLabel("Choose a Health FHIR file").setInputFiles({
+    name: "medicines.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(json),
+  });
+  await expect(card).toContainText("Penicillin matches your active allergy. Rash · severe");
+  await card
+    .getByRole("checkbox", { name: "Include these medicines and dose times" })
+    .press("Space");
+  await card.getByRole("button", { name: "Import 2 items" }).press("Enter");
+  await expect(card).toContainText("Added 2 items");
+  await ready(page, "/health", "Summary");
+  await expect(page.getByRole("region", { name: "Medicines", exact: true })).toContainText(
+    "Rash · severe",
+  );
+  await accessible(page);
+});

@@ -14,6 +14,7 @@ import {
 } from "../lib/data/fhir-import";
 import { dateText } from "../lib/format";
 import { useHealth } from "../state/health-context";
+import { useMedicineCheck } from "./allergy-check";
 import { Outcome } from "./import-progress";
 
 const numberOf = (n: number, noun: string) => `${n.toLocaleString()} ${noun}${n === 1 ? "" : "s"}`;
@@ -128,6 +129,11 @@ export function FhirImport() {
   useEffect(() => () => active.current?.abort(), []);
   const busy = phase === "saving" || phase === "stopping";
   const hasMedicines = file?.records.some((item) => item.kind === "medications");
+  const check = useMedicineCheck(
+    file?.records.filter((item) => item.kind === "medications").map((item) => item.draft.name) ??
+      [],
+    file?.allergies,
+  );
   const selected = useMemo(
     () => file?.records.filter((item) => item.kind !== "medications" || includeMedicines) ?? [],
     [file, includeMedicines],
@@ -138,6 +144,7 @@ export function FhirImport() {
     : "";
   const choose = async (next?: File) => {
     if (!next || busy) return;
+    check.reset();
     setProgress(initial);
     setIncludeMedicines(false);
     setFile(null);
@@ -166,6 +173,10 @@ export function FhirImport() {
     setError("");
     setPhase("saving");
     try {
+      if (includeMedicines && !(await check.check())) {
+        setPhase("preview");
+        return;
+      }
       await mutate(
         () =>
           saveHealthFile(
@@ -228,6 +239,7 @@ export function FhirImport() {
           <Preview file={file} />
           {hasMedicines && (
             <>
+              {check.notice}
               <p>
                 Logged doses aren’t restored. Check the medicines, times and doses before adding
                 them to your summary.
@@ -244,6 +256,7 @@ export function FhirImport() {
               </label>
             </>
           )}
+          {includeMedicines && check.message}
           {busy ? (
             <>
               <Outcome>
@@ -271,7 +284,11 @@ export function FhirImport() {
                 </Outcome>
               )}
               <Button disabled={count === 0} onClick={save}>
-                {phase === "error" ? "Retry import" : `Import ${numberOf(count, "item")}`}
+                {phase === "error"
+                  ? "Retry import"
+                  : check.unverified && includeMedicines
+                    ? "Import without check"
+                    : `Import ${numberOf(count, "item")}`}
               </Button>
             </>
           )}

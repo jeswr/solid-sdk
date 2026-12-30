@@ -188,6 +188,24 @@ export function matchAllergy(list: readonly Allergy[], name: string) {
     (entry) => entry.kind !== "none" && entry.status === "active" && key(entry.name) === key(name),
   );
 }
+/** This is a literal name comparison. Never infer ingredients or clinical significance. */
+export function allergyWarnings(list: readonly AllergyDraft[], names: readonly string[]) {
+  const selected = new Set(names.map(key));
+  const warnings = new Set<string>();
+  for (const entry of list) {
+    if (
+      entry.kind === "none" ||
+      !selected.has(key(entry.name)) ||
+      (entry.status !== "active" && entry.status !== "unknown")
+    )
+      continue;
+    const label = entry.kind === "unsure" ? "allergy or intolerance" : entry.kind;
+    const description = entry.status === "active" ? `active ${label}` : `${label} (status unknown)`;
+    const detail = [entry.reaction, entry.severity, entry.verification].filter(Boolean).join(" · ");
+    warnings.add(`${entry.name} matches your ${description}. ${detail}`);
+  }
+  return [...warnings];
+}
 export function allergyText(item: AllergyDraft, notes = false) {
   if (item.kind === "none") return `${noneName} · stated ${item.date}`;
   return [

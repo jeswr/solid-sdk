@@ -457,24 +457,8 @@ export async function saveHealthFile(
     total.full += saved.full;
     progress({ ...total });
   }
-  for (const kind of new Set(plan.records.map((item) => item.kind))) {
-    signal.throwIfAborted();
-    const existing = await loadRecords(store, kind);
-    const ids = new Set(existing.map((item) => item.id));
-    const names = new Set(existing.map(recordKey));
-    for (const { draft } of plan.records.filter((item) => item.kind === kind)) {
-      const key = recordKey(draft);
-      const id = `fhir-${await fingerprint(key)}`;
-      signal.throwIfAborted();
-      if (ids.has(id) || names.has(key)) total.kept++;
-      else {
-        await saveRecord(store, owner, kind, id, draft, { create: true }, new Date());
-        names.add(key);
-        total.added++;
-      }
-      progress({ ...total });
-    }
-  }
+  // An interrupted restore must never leave a medicine installed ahead
+  // of a warning supplied in the very same file.
   if (plan.allergies) {
     // A second reaction need not have a different onset date. Re-import must also
     // recognise a previously restored record that the person subsequently edited.
@@ -502,6 +486,24 @@ export async function saveHealthFile(
       else {
         await saveAllergy(store, id, item);
         keys.add(key);
+        total.added++;
+      }
+      progress({ ...total });
+    }
+  }
+  for (const kind of new Set(plan.records.map((item) => item.kind))) {
+    signal.throwIfAborted();
+    const existing = await loadRecords(store, kind);
+    const ids = new Set(existing.map((item) => item.id));
+    const names = new Set(existing.map(recordKey));
+    for (const { draft } of plan.records.filter((item) => item.kind === kind)) {
+      const key = recordKey(draft);
+      const id = `fhir-${await fingerprint(key)}`;
+      signal.throwIfAborted();
+      if (ids.has(id) || names.has(key)) total.kept++;
+      else {
+        await saveRecord(store, owner, kind, id, draft, { create: true }, new Date());
+        names.add(key);
         total.added++;
       }
       progress({ ...total });

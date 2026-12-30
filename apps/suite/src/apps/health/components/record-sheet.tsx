@@ -25,7 +25,7 @@ import { clockLabel } from "../lib/format";
 import { DAYS } from "../lib/medication/calendar-rule";
 import { HealthPrivacyError } from "../lib/model/privacy";
 import { useHealth } from "../state/health-context";
-import { AllergyMatch } from "./allergies";
+import { useMedicineCheck } from "./allergy-check";
 import { HealthForm } from "./health-form";
 import { HealthSheet, useFinish } from "./health-sheet";
 
@@ -154,6 +154,7 @@ export function RecordSheet({
       note: "",
     },
   });
+  const check = useMedicineCheck(kind === "medications" ? [form.watch("name")] : []);
   const frequency = form.watch("frequency");
   const weekdays = form.watch("weekdays") ?? [];
   const timed = frequency !== "none" && frequency !== "other";
@@ -219,6 +220,10 @@ export function RecordSheet({
             setError("");
             setWriting(true);
             try {
+              if (kind === "medications" && !(await check.check())) {
+                setWriting(false);
+                return;
+              }
               await save(kind, values, record, operation);
               finish();
             } catch (cause) {
@@ -234,13 +239,26 @@ export function RecordSheet({
           }, showTime)}
         >
           <label htmlFor="hlt-record-name">{kind === "immunisations" ? "Vaccine" : "Name"}</label>
-          <Input id="hlt-record-name" {...described("name", "hlt-record-name")} />
+          <Input
+            id="hlt-record-name"
+            {...described("name", "hlt-record-name")}
+            aria-describedby={
+              kind === "medications"
+                ? "hlt-record-name-error hlt-allergy-name-check"
+                : "hlt-record-name-error"
+            }
+          />
           <p id="hlt-record-name-error" role="alert">
             {fieldError("name")}
           </p>
           {kind === "medications" && (
             <>
-              <AllergyMatch name={form.watch("name")} />
+              <div id="hlt-allergy-name-check">
+                {check.notice}
+                <p className="hlt-muted hlt-small">
+                  Checks exact allergy names only. Ingredients aren't checked.
+                </p>
+              </div>
               <label htmlFor="hlt-dose">Dose</label>
               <Input id="hlt-dose" placeholder="1 tablet" {...described("dose", "hlt-dose")} />
               <p id="hlt-dose-error" role="alert">
@@ -445,6 +463,7 @@ export function RecordSheet({
           <p id="hlt-record-note-error" role="alert">
             {fieldError("note")}
           </p>
+          {check.message}
           {error && <p role="alert">{error}</p>}
           <div className="hlt-form-actions">
             {record && canDelete(store, record) && (
@@ -487,7 +506,11 @@ export function RecordSheet({
               Cancel
             </Button>
             <Button type="submit" disabled={form.formState.isSubmitting || deleting}>
-              {form.formState.isSubmitting ? "Saving…" : "Save record"}
+              {form.formState.isSubmitting
+                ? "Saving…"
+                : check.unverified
+                  ? "Save without check"
+                  : "Save record"}
             </Button>
           </div>
         </HealthForm>

@@ -5,12 +5,14 @@ import { ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
 import { CircleAlert } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { allergyWarnings } from "../lib/data/allergies";
 import { isCurrent, summaryDoses } from "../lib/data/doses";
 import { followsSchedule, nextDose } from "../lib/data/records";
 import { shift } from "../lib/diary-time";
 import { momentLabel } from "../lib/format";
 import { useDoses } from "../state/doses";
 import { useHealth, useRecords } from "../state/health-context";
+import { AllergyNotice, useAllergies } from "./allergy-check";
 import { AsNeededRow, active, asNeeded } from "./as-needed";
 import { DoseReview, DoseRow } from "./dose-row";
 import { scheduleText, UNKNOWN_TIME } from "./medication-detail";
@@ -36,6 +38,7 @@ export function MedicationToday() {
   const { clock, invalidate } = useHealth();
   const records = useRecords("medications");
   const doses = useDoses(records);
+  const allergies = useAllergies();
   const [receipt, setReceipt] = useState<{ statement: string; time: number }>();
   const midnight = shift(clock, 0);
   const failed = records.status === "error" || doses.status === "error";
@@ -77,6 +80,17 @@ export function MedicationToday() {
           {records.status === "empty" ? "Add a medicine" : "All medicines"}
         </Link>
       </div>
+      {records.status === "ready" && (
+        <AllergyNotice
+          {...allergies}
+          warnings={allergyWarnings(allergies.items, [
+            ...records.data
+              .filter((record) => isCurrent(record, clock))
+              .map((record) => record.name),
+            ...today.map((entry) => entry.record.name),
+          ])}
+        />
+      )}
       {!failed && !loading && <DoseReview entries={doses.review} now={clock} />}
       {failed ? (
         <ErrorState error="unreachable" actions={{ retry: invalidate }}>

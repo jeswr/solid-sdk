@@ -187,3 +187,40 @@ test("two deletions have separate Undo buttons and the question mentions unsaved
   await expect(undo).toHaveCount(0);
   await accessible(page);
 });
+
+test("a refused allergy check requires a decision and preserves a known warning", async ({
+  page,
+}) => {
+  const sheet = page.getByRole("dialog");
+  await page.getByRole("button", { name: "Add allergy", exact: true }).press("Enter");
+  await sheet.getByLabel("Allergy or intolerance to").fill("Penicillin");
+  await sheet.getByLabel("Reaction").fill("Hives");
+  await sheet.getByRole("button", { name: "Save allergy" }).press("Enter");
+  await expect(sheet).toBeHidden();
+  await page.getByRole("button", { name: "Add medicine", exact: true }).press("Enter");
+  await sheet.getByLabel("Name", { exact: true }).fill("penicillin");
+  await expect(sheet).toContainText("Hives");
+  await page.evaluate(() => {
+    const pod = Reflect.get(window, "__suiteDemoPod") as { fetch: typeof fetch };
+    const original = pod.fetch;
+    pod.fetch = (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      return url.includes("/health/records/allergy-") && (init?.method ?? "GET") === "GET"
+        ? Promise.resolve(new Response(null, { status: 403 }))
+        : original(input, init);
+    };
+  });
+  await sheet.getByRole("button", { name: "Save record" }).press("Enter");
+  const warning = sheet.getByRole("alert").filter({ hasText: "incomplete" });
+  await expect(warning).toContainText("Hives");
+  await expect(sheet.getByLabel("Name", { exact: true })).toHaveValue("penicillin");
+  await sheet.getByRole("button", { name: "Save without check" }).press("Enter");
+  await expect(sheet).toBeHidden();
+  await ready(page, "/health", "Summary");
+  const summary = page.getByRole("region", { name: "Medicines", exact: true });
+  await expect(summary).toContainText("Hives");
+  await ready(page, "/health/medications", "Medicines");
+  await page.getByRole("button", { name: "penicillin", exact: true }).press("Enter");
+  await expect(sheet).toContainText("Hives");
+  await accessible(page);
+});
