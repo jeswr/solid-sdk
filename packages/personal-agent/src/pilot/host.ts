@@ -14,7 +14,7 @@
  * new call is accepted (atomically), at most MAX_QUEUED_CALLS may wait, and `drain()` waits for
  * the accepted ones.
  */
-import { afterReceipts } from "@jeswr/agent-reference/runtime/agreement-retries";
+import { afterReceipts, waitsForReceipt } from "@jeswr/agent-reference/runtime/agreement-retries";
 import { MAX_DOCUMENT_CARRIAGE_BYTES } from "./bindings/message-packet.js";
 import type { OpenAgent } from "./cli.js";
 import { PILOT_PROFILE_VERSION } from "./profile/vocabulary.js";
@@ -361,6 +361,7 @@ export class AgentHost {
               .filter(({ state }) => state !== "due")
               .slice(0, MAX_LIST)
               .map(({ id, conversation }) => ({ id, conversation })),
+            openReceipts: a.retries.openReceipts().slice(0, MAX_LIST),
           }
         : {}),
       transmissions: a.rt.transmissions().slice(-MAX_LIST),
@@ -443,7 +444,7 @@ export class AgentHost {
 
   /** Byte-aware page of undelivered outbound items (see `list_outbound`). */
   async listOutbound(args: { cursor?: string; limit?: number }): Promise<Json> {
-    const all = afterReceipts(this.agent.rt, this.undelivered());
+    const all = afterReceipts(this.agent.rt, this.undelivered(), this.now());
     let start = 0;
     if (args.cursor) {
       const at = all.findIndex((m) => m.id === args.cursor);
@@ -501,19 +502,44 @@ export class AgentHost {
     };
   }
 
-  /** Record that these outbound messages were handed to a carrier. */
-  async ack(ids: readonly string[]): Promise<{ acknowledged: string[]; unknown: string[] }> {
-    const pending = new Set(this.undelivered().map((m) => m.id));
-    const known = ids.filter((id) => pending.has(id));
-    if (known.length > 0) await this.agent.rt.markHandedOff(known);
+  /**
+   * Record that these outbound messages were handed to a carrier. The receipt that settles an
+   * agreement stays listed until the peer has accepted it (`delivered`), because the work after it
+   * depends on that. Work that waits for such a receipt can't be handed over yet.
+   */
+  async ack(
+    ids: readonly string[],
+    delivered = false,
+  ): Promise<{ acknowledged: string[]; unknown: string[]; waiting?: string[] }> {
+    const { rt, retries } = this.agent;
+    const pending = new Map(this.undelivered().map((m) => [m.id, m]));
+    const waits = waitsForReceipt(rt);
+    const owed = new Set(delivered ? [] : rt.owedCommitments().map(({ id }) => id));
+    const known: string[] = [];
+    const waiting: string[] = [];
+    for (const id of ids) {
+      const message = pending.get(id);
+      if (!message) continue;
+      if (waits(message)) waiting.push(id);
+      else if (owed.has(id) && rt.commitmentKind(id) === "receipt") {
+        waiting.push(id);
+        retries.attempted(id);
+        this.#offered.delete(id);
+      } else known.push(id);
+    }
+    if (known.length > 0) await rt.markHandedOff(known);
     for (const id of known) {
       this.#prepared.delete(id);
       this.#repeats.delete(id);
       this.#offered.delete(id);
       // An acceptance stays listed until its final answer comes, and goes again after a pause.
-      this.agent.retries.attempted(id);
+      retries.attempted(id);
     }
     this.#prune();
-    return { acknowledged: known, unknown: ids.filter((id) => !pending.has(id)) };
+    return {
+      acknowledged: known,
+      unknown: ids.filter((id) => !pending.has(id)),
+      ...(waiting.length > 0 && { waiting }),
+    };
   }
 }

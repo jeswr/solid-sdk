@@ -45,6 +45,7 @@ import {
   type RequestContext,
 } from "@a2a-js/sdk/server";
 import { agentCardHandler, jsonRpcHandler } from "@a2a-js/sdk/server/express";
+import { waitsForReceipt } from "@jeswr/agent-reference/runtime/agreement-retries";
 import express, { type NextFunction, type Request, type Response as Res } from "express";
 import { z } from "zod";
 import { type AgentHost, HostRefusal, type Json, MAX_INBOUND_BYTES } from "../host.js";
@@ -351,10 +352,7 @@ class EnvelopeCarrier implements AgentExecutor {
       const step = report.step;
       // The peer sends its work once it knows that this side has admitted the receipt, so the
       // repeat of an admitted one says that it was accepted. A plain `duplicate` leaves it open.
-      const admitted =
-        step?.disposition === "duplicate" &&
-        !!step.messageId &&
-        this.host.agent.rt.admittedAnswer(step.messageId);
+      const admitted = step?.disposition === "duplicate" && step.repeatsAdmittedAnswer;
       return reply({
         disposition: admitted ? "accepted" : (step?.disposition ?? "rejected"),
         ...(step?.reason
@@ -884,11 +882,14 @@ export class A2aDispatcher {
         }));
     });
     const rt = this.host.agent.rt;
+    // The receipt that settles an agreement goes before the work, also when it was made later.
+    const settling = (m: { id: string }) => rt.commitmentKind(m.id) === "receipt";
+    queue.sort((a, b) => Number(settling(b)) - Number(settling(a)));
     const delivered: Json[] = [];
     const failed: Json[] = [];
     const held = new Set<string>();
     for (const m of queue) {
-      if (held.has(m.conversation)) {
+      if (held.has(m.conversation) || waitsForReceipt(rt)(m)) {
         failed.push({ id: m.id, kind: m.kind, toActor: m.toActor, status: "held" });
         continue;
       }
@@ -897,7 +898,7 @@ export class A2aDispatcher {
       let outcome: SendOutcome | undefined;
       let result: TransmitResult;
       // A receipt that the peer did not admit has not settled the agreement there.
-      const settles = rt.settlesAgreement(m.id);
+      const settles = rt.commitmentKind(m.id) === "receipt";
       try {
         result = await rt.transmit(
           {
@@ -938,7 +939,7 @@ export class A2aDispatcher {
         // providerRef = "<ack message id>:<peer disposition>" (recorded with the transmission).
         const [ackMessageId, peerDisposition] = (result.providerRef ?? "").split(":");
         await this.host.call(async () => {
-          await this.host.ack([m.id]);
+          await this.host.ack([m.id], true);
           rt.recordBindingEvent({
             type: "binding-delivery",
             binding: A2A_BINDING,

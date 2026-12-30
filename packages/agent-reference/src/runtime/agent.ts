@@ -800,6 +800,8 @@ export interface StepResult {
   readonly detail?: string;
   /** This inbound message, or with `pending-agreement` the outbound message that waits. */
   readonly messageId?: Iri;
+  /** This is the repeat of a final answer to an own acceptance that was admitted before. */
+  readonly repeatsAdmittedAnswer?: true;
   /** Admission digest of this inbound message, for a subsequent ReplyPlan. */
   readonly messageDigest?: string;
   readonly kind?: MessageKind;
@@ -9960,8 +9962,7 @@ export class AgentRuntime {
       "messageProgress",
       "owedCommitments",
       "waitingAnswers",
-      "settlesAgreement",
-      "admittedAnswer",
+      "commitmentKind",
       "conversationsWithoutReceipt",
     ] satisfies (keyof AgentRuntime)[]);
     // These entry points already report refusals as step results.
@@ -10844,6 +10845,7 @@ export class AgentRuntime {
       this.persist();
       return this.result("duplicate", {
         messageId: msg.id,
+        repeatsAdmittedAnswer: true,
         kind: msg.kind,
         conversation: msg.conversation,
         outbound: [],
@@ -18847,17 +18849,16 @@ export class AgentRuntime {
     });
   }
 
-  /** Whether this message to send is the receipt that settles an agreement, also when it went before. */
-  settlesAgreement(id: Iri): boolean {
+  /**
+   * Which commitment this message to send is, if the protocol asks for it again: an acceptance
+   * without its final answer, or such an answer, also when it went before.
+   */
+  commitmentKind(id: Iri): "accept" | "receipt" | "refuse" | undefined {
     const entry = this.state.outbox[id];
-    return (
-      entry?.kind === "receipt" && this.repeatedCommitment(this.outboundFromEntry(entry).message)
-    );
-  }
-
-  /** Whether this message came in and was admitted as the final answer to an own acceptance. */
-  admittedAnswer(id: Iri): boolean {
-    return !!this.state.recordMessages[id]?.acceptanceReceipt;
+    const message = entry && this.outboundFromEntry(entry).message;
+    if (message?.kind !== "accept" && message?.kind !== "receipt" && message?.kind !== "refuse")
+      return;
+    return this.repeatedCommitment(message) ? message.kind : undefined;
   }
 
   /**

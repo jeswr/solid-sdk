@@ -21,6 +21,8 @@ type Runtime = Pick<
   | "owedCommitments"
   | "waitingAnswers"
   | "conversationsWithoutReceipt"
+  | "commitmentKind"
+  | "holdsForAgreementUnder"
   | "conversation"
   | "releaseAnswers"
   | "recover"
@@ -34,8 +36,9 @@ function dueMessages(runtime: Pick<Runtime, "agreementMessages">): ReadonlySet<s
 
 /**
  * The conversations whose agreement in effect has a receipt that the peer may not have yet, also
- * when that receipt could not be made so far. The receipt settles the acceptance also after its own validity, and work that waits too long ends
- * at its own expiry. An earlier agreement's receipt holds no work of the present one back.
+ * when that receipt could not be made so far. The receipt settles the acceptance also after its
+ * own validity, and work that waits too long ends at its own expiry. An earlier agreement's
+ * receipt holds no work of the present one back.
  */
 function owedReceipts(
   runtime: Pick<Runtime, "owedCommitments" | "conversation" | "conversationsWithoutReceipt">,
@@ -53,30 +56,58 @@ function owedReceipts(
   return new Set([...owed, ...runtime.conversationsWithoutReceipt()]);
 }
 
-/**
- * These messages without the work whose receipt has not gone yet, for a carrier that takes a list
- * and may deliver only a part of it. That work stays due, and can go once its receipt has gone.
- */
-export function afterReceipts<M extends { id: string; conversation: string }>(
-  runtime: Pick<
-    Runtime,
-    | "holdsForAgreement"
-    | "agreementMessages"
-    | "owedCommitments"
-    | "conversation"
-    | "conversationsWithoutReceipt"
-  >,
-  messages: readonly M[],
-): M[] {
-  if (!runtime.holdsForAgreement) return [...messages];
+type HoldRuntime = Pick<
+  Runtime,
+  | "holdsForAgreement"
+  | "holdsForAgreementUnder"
+  | "agreementMessages"
+  | "owedCommitments"
+  | "commitmentKind"
+  | "conversation"
+  | "conversationsWithoutReceipt"
+>;
+type Listed = Pick<OutboundMessage, "id" | "conversation" | "message">;
+
+/** The work among these messages that has to wait, because the peer may lack its receipt. */
+export function waitsForReceipt(
+  runtime: HoldRuntime,
+): (message: Pick<Listed, "id" | "conversation">) => boolean {
+  if (!runtime.holdsForAgreement) return () => false;
   const owed = owedReceipts(runtime);
-  if (owed.size === 0) return [...messages];
+  if (owed.size === 0) return () => false;
   const due = dueMessages(runtime);
-  return messages.filter(({ id, conversation }) => !(due.has(id) && owed.has(conversation)));
+  return ({ id, conversation }) => due.has(id) && owed.has(conversation);
+}
+
+/**
+ * These messages without the work whose receipt has not arrived yet, for a carrier that takes a
+ * list and may deliver only a part of it. That work stays due, and can go after its receipt. What
+ * expired while it waited is left out too; only a commitment goes after its own expiry.
+ */
+export function afterReceipts<M extends Listed>(
+  runtime: HoldRuntime,
+  messages: readonly M[],
+  now: Date,
+): M[] {
+  const waits = waitsForReceipt(runtime);
+  const expired = ({ id, message }: M) =>
+    Date.parse(message.expiresAt) <= now.getTime() &&
+    runtime.holdsForAgreementUnder(message.configuration) &&
+    !runtime.commitmentKind(id);
+  return messages.filter((message) => !waits(message) && !expired(message));
+}
+
+/** A receipt that the peer may lack, or that could not be made yet, and the work behind it. */
+export interface OpenReceipt {
+  readonly id?: string;
+  readonly conversation: string;
+  /** How often this process has tried to send it. */
+  readonly tries: number;
+  readonly waiting: readonly { readonly id: string; readonly expiresAt: string }[];
 }
 
 export class AgreementRetries {
-  private readonly tries = new Map<string, { next: number; delay: number }>();
+  private readonly tries = new Map<string, { next: number; delay: number; count: number }>();
 
   constructor(
     private readonly runtime: Runtime,
@@ -110,7 +141,8 @@ export class AgreementRetries {
     const delay = last
       ? Math.min(last.delay * 2, AGREEMENT_RETRY_DELAY.longest)
       : AGREEMENT_RETRY_DELAY.first;
-    this.tries.set(id, { next: this.now().getTime() + delay, delay });
+    const count = (last?.count ?? 0) + 1;
+    this.tries.set(id, { next: this.now().getTime() + delay, delay, count });
   }
 
   /** This message goes as soon as it can, whatever pause came before. */
@@ -156,7 +188,7 @@ export class AgreementRetries {
     const pendingApproval = answers.pendingApproval ?? steps.pendingApproval;
     // Work whose receipt is still owed stays due, and goes after it.
     return {
-      outbound: [...answers.outbound, ...afterReceipts(runtime, steps.outbound)],
+      outbound: [...answers.outbound, ...afterReceipts(runtime, steps.outbound, this.now())],
       ...(pendingApproval && { pendingApproval }),
     };
   }
@@ -176,6 +208,30 @@ export class AgreementRetries {
           message.state === "due" && this.ready(message.id) && !owed.has(message.conversation),
       );
     return next?.state === "due" ? next.message : undefined;
+  }
+
+  /** What an operator has to know: each receipt that has not arrived, and what waits for it. */
+  openReceipts(): readonly OpenReceipt[] {
+    const { runtime } = this;
+    if (!runtime.holdsForAgreement) return [];
+    const waits = waitsForReceipt(runtime);
+    const work = runtime
+      .agreementMessages()
+      .flatMap((m) => (m.state === "due" && waits(m) ? [m.message] : []));
+    const waiting = (conversation: string) =>
+      work.flatMap(({ id, conversation: own, message }) =>
+        own === conversation ? [{ id, expiresAt: message.expiresAt }] : [],
+      );
+    return [
+      ...runtime.owedCommitments().flatMap(({ id, kind, conversation }) => {
+        if (kind !== "receipt") return [];
+        const tries = this.tries.get(id)?.count ?? 0;
+        return [{ id, conversation, tries, waiting: waiting(conversation) }];
+      }),
+      ...runtime
+        .conversationsWithoutReceipt()
+        .map((conversation) => ({ conversation, tries: 0, waiting: waiting(conversation) })),
+    ];
   }
 
   /** The commitments to send again now. The reply to one can settle another. */

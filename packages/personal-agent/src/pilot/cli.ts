@@ -12,10 +12,15 @@
  * `.awp-runtime/`, git-ignored).
  */
 import {
+  closeSync,
+  constants,
   existsSync,
+  fstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
+  readSync,
   realpathSync,
   renameSync,
   statSync,
@@ -67,6 +72,7 @@ import { CONFIG_ED25519, CONFIG_P256 } from "./profile/configurations.js";
 import { type RoleInstance, roleById } from "./roles/index.js";
 import { AgentRuntime, type AgentRuntimeOptions, type OutboundMessage } from "./runtime/agent.js";
 import type { EffectAdapter } from "./runtime/operations.js";
+import { wireDigest } from "./runtime/transmission.js";
 import {
   type InputFormat,
   NOT_SENT_NOTICE,
@@ -154,9 +160,10 @@ Operation (writes reviewed outbound files to --out; sends nothing):
                                               sign (owner key) and submit in one local process
   reconcile --name N --out DIR                (alias: recover) settle uncertain effects,
                                               re-emit outbound items not yet handed off
-  confirm-delivered --name N --id ID --out DIR
-                                              the carrier delivered this receipt; writes the work
-                                              that waited for it (agreement rules 0.2)
+  confirm-delivered --name N --file FILE --out DIR
+                                              the peer accepted the receipt of this .review.json;
+                                              writes the work that waited for it (agreement
+                                              rules 0.2)
   revoke-mandate --name N                     persisted; survives restart
   status    --name N
   verify-ledger --name N
@@ -510,7 +517,8 @@ function writeOutbound(outDir: string, items: readonly ProcessedOutbound[]): str
       `${String(i + 1).padStart(2, "0")}-${item.kind}-${safeName(item.id)}`,
     );
     // A protected disclosure whose basis does not hold now is not written (review file only).
-    if (!item.withheld) {
+    const written = !item.withheld;
+    if (written) {
       writeFileSync(`${stem}.envelope.json`, JSON.stringify(item.envelope, null, 2));
       files.push(`${stem}.envelope.json`);
     }
@@ -529,6 +537,8 @@ function writeOutbound(outDir: string, items: readonly ProcessedOutbound[]): str
           to: item.email?.to,
           status: item.status,
           ...(item.withheld ? { withheld: item.withheld } : {}),
+          // Only with this can the file confirm that a receipt was delivered.
+          ...(written ? { envelopeDigest: wireDigest(item.envelope) } : {}),
           checks: item.checks,
         },
         null,
@@ -553,9 +563,10 @@ async function writeAndHandOff(
   if (items.length === 0) return files;
   // The work after a receipt needs that receipt first, and a written file does not show that it
   // arrived. So such a receipt stays open until the supervisor confirms it.
-  await a.rt.markHandedOff(
-    items.filter((i) => i.status !== "blocked" && !a.rt.settlesAgreement(i.id)).map((i) => i.id),
+  const written = items.filter(
+    (i) => i.status !== "blocked" && a.rt.commitmentKind(i.id) !== "receipt",
   );
+  await a.rt.markHandedOff(written.map((i) => i.id));
   // What stays open is written again after a pause: an acceptance until its final answer comes,
   // and the receipt for one until it is confirmed.
   for (const { id } of items) a.retries.attempted(id);
@@ -574,38 +585,99 @@ export async function writeReleased(
 ): Promise<string[]> {
   if (!a.rt.holdsForAgreement) return [];
   await a.retries.release();
-  const ready = afterReceipts(a.rt, a.retries.sendable(a.rt.undeliveredOutbound()));
+  const ready = afterReceipts(a.rt, a.retries.sendable(a.rt.undeliveredOutbound()), now());
   return writePending(a, outDir, ready, now);
 }
 
-/** The carrier delivered this receipt, so the work that follows it can go. */
-export async function confirmDelivered(a: OpenAgent, id: string): Promise<void> {
-  if (!a.rt.settlesAgreement(id)) throw new Error("no receipt with this id waits for delivery");
-  await a.rt.markHandedOff([id]);
-  a.retries.prune();
+const MAX_CONFIRMATION_BYTES = 1024 * 1024;
+
+/** Read a regular file of at most this size, and no link or device. */
+function readRegularFile(path: string, limit: number): string {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error("not a regular file");
+    const buffer = Buffer.alloc(limit + 1);
+    let size = 0;
+    for (let read = -1; read !== 0 && size <= limit; size += read)
+      read = readSync(fd, buffer, size, buffer.length - size, null);
+    if (size > limit) throw new Error("file too large");
+    return buffer.toString("utf8", 0, size);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * The peer accepted the receipt that this review file is about, so the work after it can go. The
+ * file has to be the one written beside the envelope: one that was never written or was withheld
+ * has no digest that matches.
+ */
+export async function confirmDelivered(a: OpenAgent, path: string): Promise<string> {
+  const review = JSON.parse(readRegularFile(path, MAX_CONFIRMATION_BYTES)) as {
+    id?: unknown;
+    envelopeDigest?: unknown;
+  } | null;
+  const { id, envelopeDigest } = review ?? {};
+  if (typeof id !== "string" || typeof envelopeDigest !== "string")
+    throw new Error("this is not the review file of a written message");
+  if (a.rt.commitmentKind(id) !== "receipt")
+    throw new Error("no receipt with this id waits for delivery");
+  const owed = a.rt.owedCommitments().find((message) => message.id === id);
+  // Without an entry it was confirmed before.
+  if (owed) {
+    if (wireDigest(owed.wire) !== envelopeDigest)
+      throw new Error("the review file is about another envelope");
+    await a.rt.markHandedOff([id]);
+    a.retries.prune();
+  }
+  return id;
 }
 
 /** Take the review files that the supervisor moved to `delivered/`, one for each receipt. */
-export async function takeConfirmations(
+async function takeConfirmations(
   a: OpenAgent,
   spool: string,
-  refused: (file: string, error: string) => void,
+  problem: (file: string, error: unknown) => void,
 ): Promise<void> {
   const from = join(spool, "delivered");
   const files = readdirSync(from).filter((file) => file.endsWith(".review.json"));
-  for (const file of files.sort().slice(0, 50)) {
-    const path = join(from, file);
+  for (const file of files.sort()) {
     let to = "rejected";
     try {
-      if (statSync(path).size > 1024 * 1024) throw new Error("confirmation too large");
-      const { id } = JSON.parse(readFileSync(path, "utf8")) as { id?: unknown };
-      if (typeof id !== "string") throw new Error("the confirmation names no message");
-      await confirmDelivered(a, id);
+      await confirmDelivered(a, join(from, file));
       to = "done";
     } catch (error) {
-      refused(file, (error as Error).message);
+      problem(file, error);
     }
-    renameSync(path, join(spool, to, file));
+    try {
+      renameSync(join(from, file), join(spool, to, file));
+    } catch (error) {
+      // It is looked at again in the next round. The other files still count.
+      problem(file, error);
+    }
+  }
+}
+
+/** What `serve` does in each round after the files that came in. */
+export async function releaseRound(
+  a: OpenAgent,
+  spool: string,
+  now: () => Date,
+  print: (line: Record<string, unknown>) => void,
+): Promise<void> {
+  try {
+    await takeConfirmations(a, spool, (file, error) =>
+      print({ file, error: (error as Error).message }),
+    );
+  } catch (error) {
+    print({ error: (error as Error).message });
+  }
+  try {
+    const released = await writeReleased(a, join(spool, "out", `released-${Date.now()}`), now);
+    if (released.length > 0) print({ released: released.length });
+  } catch (error) {
+    // The engine keeps the messages, so the next round tries them again.
+    print({ error: (error as Error).message });
   }
 }
 
@@ -709,6 +781,7 @@ async function runCommand(
       duration: { type: "string" },
       title: { type: "string" },
       input: { type: "string" },
+      file: { type: "string" },
       format: { type: "string" },
       out: { type: "string" },
       "lenient-parity": { type: "boolean" },
@@ -998,6 +1071,7 @@ async function runCommand(
           effects: a.rt
             .effectStates()
             .map((e) => ({ key: e.key, status: e.status, conclusion: e.conclusion })),
+          ...(a.rt.holdsForAgreement ? { openReceipts: a.retries.openReceipts() } : {}),
           role: a.role,
           ...(a.role === "personal" ? { holds: a.calendar.data.holds } : {}),
           ...(a.domain.status ? { domain: a.domain.status() } : {}),
@@ -1488,9 +1562,9 @@ async function runCommand(
     case "confirm-delivered": {
       const a = await openAgent(root, need(o, "name"), now);
       try {
-        await confirmDelivered(a, need(o, "id"));
+        const confirmed = await confirmDelivered(a, resolve(need(o, "file")));
         const files = await writeReleased(a, need(o, "out"), now);
-        print({ confirmed: need(o, "id"), files, notice: NOT_SENT_NOTICE });
+        print({ confirmed, files, notice: NOT_SENT_NOTICE });
         return 0;
       } finally {
         a.close();
@@ -1734,16 +1808,7 @@ async function serve(
         );
         if (stopping) break;
       }
-      try {
-        await takeConfirmations(a, spool, (file, error) =>
-          io.stdout(`${JSON.stringify({ file, error })}\n`),
-        );
-        const released = await writeReleased(a, join(spool, "out", `released-${Date.now()}`), now);
-        if (released.length > 0) io.stdout(`${JSON.stringify({ released: released.length })}\n`);
-      } catch (error) {
-        // The engine keeps the messages, so the next round tries them again.
-        io.stdout(`${JSON.stringify({ error: (error as Error).message })}\n`);
-      }
+      await releaseRound(a, spool, now, (line) => io.stdout(`${JSON.stringify(line)}\n`));
       if (!once && !stopping) {
         await new Promise<void>((r) => {
           const timer = setTimeout(r, Math.max(100, intervalMs));
