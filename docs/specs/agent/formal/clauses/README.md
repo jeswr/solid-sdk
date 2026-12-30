@@ -35,9 +35,8 @@ These need an editor's decision. Neither the text nor the published vocabularies
 - **CORE-C-7 and CORE-E-14.** CORE-E-14 judges the time window of a held message when the answer
   arrives, and CORE-C-7 when the new gate run starts. `rules/06-decision-semantics.ttl` follows CORE-C-7.
 - **CORE-IN-2a.** A value to be used once fails on any second use, and an identical retry gets no verdict.
-  The clause doesn't
-  say which holds when both apply. The rules read it this way: a retry that isn't evaluated again
-  doesn't use the value again.
+  The clause doesn't say which holds when both apply. The rules read it this way: a retry that isn't
+  evaluated again doesn't use the value again.
 - **Section 4 of document 06.** The row of CORE-E-1 covers CORE-IN-2a and the row of CORE-E-2 names RL-8.
   `answerable-decision-semantics.ttl` leaves both out of `ans:carriedBy`.
 

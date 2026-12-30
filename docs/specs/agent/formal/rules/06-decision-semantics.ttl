@@ -73,7 +73,7 @@ rule:held-action-offer-withdrawn a ans:CheckRule; vs:term_status "unstable"; ans
 
 # ---- Section 5.2. Deliveries of an identifier that was seen before (CORE-IN-2a) ----
 # All three come after the proof, the audience and the time window: see rule:delivery-order.
-rule:identical-retry a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-IN-2a;
+rule:identical-retry a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-IN-2a;
     rdfs:comment "The delivery has passed the applicable stages of “Reading a document,” including the root shape check. Its proof verifies, or it is a public request that satisfies CORE-M-13 and the conditions of CORE-E-1a that precede replay. The audience and time window hold, the replay key has been seen, and the digest is the same. This rule excludes the fresh evaluation governed by rule:pending-step-at-resolution. Otherwise the inbound gate gives no verdict or outcome, evaluates nothing again and repeats no effect. rule:retry-reply governs an ordinary stored reply. rule:accept-final-answer governs the stored final answer due under signed-offer-acceptance 0.2.".
 rule:retry-reply a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-IN-2a, c:CORE-OUT-12;
     rdfs:comment "The receiver may resend the reply it gave on the original evaluation of an ordinary identical retry, unchanged and under the same identifier. If that evaluation is unfinished or held, there is no reply from it to resend yet. A resend is a new outbound gate run under CORE-OUT-12 and rule:outgoing. Send only when the agent is running, the mandate under which the reply was sent is still in force, and the applicable outbound checks allow dispatch. Record the gate run. If it stops, send nothing and record the reason. Where rule:accept-final-answer applies, it decides which answer is due.".
@@ -83,10 +83,10 @@ rule:conflicting-reuse a ans:CheckRule; vs:term_status "unstable"; ans:appliesUn
     ans:verdictReason r:replay-conflict;
     ans:outcome o:refuse;
     rdfs:comment "The message has passed the applicable reading stages in “Reading a document,” including the root shape check. The proof verifies, or the message is a public request that meets CORE-M-13 and the conditions of CORE-E-1a that come before replay. The audience and the time window hold, the replay key has been seen, and the digest differs. The first message, its outcome and its reply stand.".
-rule:single-use-value a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-IN-2a;
+rule:single-use-value a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-IN-2a;
     ans:givesVerdict v:fail;
     ans:verdictReason r:replay-conflict;
-    rdfs:comment "A second use of a value that a profile issues to be used once, such as a nonce in a challenge or the key of a payment order. This is not about the identifier of a message. An identical retry that is not evaluated again does not use the value again. Check for second use when evaluating a message that presents the value for use. It names no check, because the profile says where the value is judged.".
+    rdfs:comment "A value that a profile issues for one use is presented for a second use, such as a challenge nonce. For a payment-order key, apply rule:payment-once, including its CM-15 exception. A message identifier is governed by the delivery replay rules. An identical retry that receives no new evaluation does not use the value again. The profile identifies the check for the value.".
 
 # ---- Section 5.2. The mandate check on a notice, and the two holds of a message ----
 rule:notice-without-authority a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-29-december; ans:clause c:CORE-IN-9, c:CORE-E-1;
