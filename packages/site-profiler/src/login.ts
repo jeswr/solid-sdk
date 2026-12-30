@@ -172,13 +172,13 @@ export async function performLogin(
               (el as HTMLButtonElement).form === node &&
               ["submit", "image"].includes((el as HTMLButtonElement).type),
           );
-          if (!buttons.length) return "none";
           // Nobody can click another one, and an image sends coordinates that nothing here checks.
           return buttons.find(
             (el) =>
               el.type === "submit" &&
               !el.matches(":disabled") &&
-              el.getClientRects().length > 0 &&
+              el.getBoundingClientRect().width > 0 &&
+              el.getBoundingClientRect().height > 0 &&
               getComputedStyle(el).visibility === "visible",
           );
         },
@@ -186,12 +186,25 @@ export async function performLogin(
         { timeout: 1_000 },
       )
       .catch(() => undefined);
-    if (!chosen)
+    // A form without any button is sent as a script would send it, once it had time to get one.
+    const buttonless =
+      !chosen &&
+      (await element
+        .evaluate((node) => {
+          const controls = (node.getRootNode() as Document).querySelectorAll("button, input");
+          return ![...controls].some(
+            (el) =>
+              (el as HTMLButtonElement).form === node &&
+              ["submit", "image"].includes((el as HTMLButtonElement).type),
+          );
+        })
+        .catch(() => false));
+    if (!chosen && !buttonless)
       return {
         ...changedForm,
         error: "the sign-in form has no visible, enabled button to send it with",
       };
-    const button = chosen.asElement();
+    const button = chosen?.asElement() ?? null;
     const { fixed, absent, shown } = await element.evaluate((node, clicked) => {
       const inputs = [...(node as HTMLFormElement).elements].filter(
         (el): el is HTMLInputElement =>
@@ -204,7 +217,10 @@ export async function performLogin(
           .filter((el) => el.type === "hidden" || (submits(el) && el.isSameNode(clicked)))
           .map(({ name, value }) => ({ name, value })),
         absent: inputs.filter((el) => submits(el) && !el.isSameNode(clicked)).map((el) => el.name),
-        shown: node.outerHTML,
+        // Controls elsewhere on the page belong to the form too.
+        shown: [node, ...inputs.filter((el) => !node.contains(el))]
+          .map((el) => (el as Element).outerHTML)
+          .join(""),
       };
     }, button);
     // What the form is now counts: a script may have changed it since the page was read.

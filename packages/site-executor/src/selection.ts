@@ -64,13 +64,13 @@ export function nextSelectionPage(
 }
 
 /**
- * Whether two requests for a list are the same but for the one field that turns the page, which
- * holds exactly the declared start in the first request and the calculated next value in the other.
+ * Whether two requests for a list are the same but for the declared field that turns the page. It
+ * occurs once in each, with the declared start in the first and the calculated next value in the other.
  */
 export function differsOnlyInPage(
   first: CompiledRequest | undefined,
   next: CompiledRequest | undefined,
-  turn: { from: string | undefined; to: string | undefined },
+  turn: { name: string; from: string | undefined; to: string | undefined },
 ): boolean {
   if (!first || !next) return false;
   const [a, b] = [first, next].map((c) => withoutTokenValues(c, c.url.href).wire) as [
@@ -83,13 +83,18 @@ export function differsOnlyInPage(
       ? []
       : [{ field, other }];
   });
+  const turns = (field: WireField) =>
+    field.location === "query" &&
+    field.name === decodeURIComponent(turn.name) &&
+    ["page", "offset"].includes(pagingKind(field.name) ?? "");
   return (
     a.length === b.length &&
+    a.filter(turns).length === 1 &&
+    b.filter(turns).length === 1 &&
     changed.length === 1 &&
     changed.every(
       ({ field, other }) =>
-        field.location === "query" &&
-        ["page", "offset"].includes(pagingKind(field.name) ?? "") &&
+        turns(field) &&
         field.name === other?.name &&
         field.value === turn.from &&
         other.value === turn.to,

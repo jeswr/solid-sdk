@@ -167,3 +167,16 @@ describe("forms", () => {
     expect(parseForms('<form action="http://[bad"></form>', "https://shop.test/")).toEqual([]);
   });
 });
+
+it("reads the controls that name a form from outside it", () => {
+  const [a, b] = parseForms(
+    `<input type="hidden" form="a" name="csrf_token" value="one"><form id="a" action="/a"><input name="x">
+     <input form="b" name="y"></form><form id="b" action="/b"></form><form id="a" action="/c"></form>
+     <input form="gone" name="z">`,
+    "https://shop.test/",
+  );
+  expect(a?.fields.map((f) => f.name)).toEqual(["csrf_token", "x"]);
+  expect(b?.fields.map((f) => f.name)).toEqual(["y"]);
+  const [rule] = a ? formCsrfRules(a, "https://shop.test/") : [];
+  expect(rule?.source).toMatchObject({ selector: 'input[form="a"][name="csrf_token"]' });
+});

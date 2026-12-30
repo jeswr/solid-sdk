@@ -190,6 +190,38 @@ describe("the approved session", () => {
     expect(transport).not.toHaveBeenCalled();
   });
 
+  it("does not send an approved write as a visitor's when its cookie expires", async () => {
+    const start = Date.now();
+    let sent = 0;
+    for (let at = 1; at <= 40; at++) {
+      let looks = Number.NEGATIVE_INFINITY;
+      const sessions = new InMemorySessions();
+      sessions.set(O, undefined, {
+        cookies: [cookie("session", "fixture-secret-one", { expires: start / 1000 + 60 })],
+      });
+      const gate = createApprovalGate();
+      const transport = vi.fn<Fetch>(async () => new Response(null, { status: 204 }));
+      const executor = createExecutor({
+        model: model([post]),
+        sessions,
+        gate,
+        fetch: transport,
+        now: () => new Date(++looks >= at ? start + 120_000 : start),
+      });
+      const { id } = must((await executor.execute(create)).approval);
+      gate.approve(id);
+      looks = 0;
+      await executor.execute(create, { approvalId: id });
+      for (const [, init] of transport.mock.calls) {
+        sent++;
+        expect(new Headers(init?.headers).get("cookie"), `after look ${at}`).toBe(
+          "session=fixture-secret-one",
+        );
+      }
+    }
+    expect(sent).toBeGreaterThan(0);
+  });
+
   it("does not send a signed-in write to an address that gets no credentials", async () => {
     const f = writer(
       { ...post, session: "signed-in" },
@@ -991,6 +1023,8 @@ function checkout(
     /** What is known about the payment's answer. */
     policy?: WriteResponsePolicy;
     now?: () => Date;
+    /** Decides without a person; the flow then runs through at once. */
+    gate?: Gate;
   } = {},
 ) {
   const read: Operation = {
@@ -1052,7 +1086,7 @@ function checkout(
   };
   const gate = createApprovalGate();
   const request = parseActionRequest(`@prefix schema: <${S}>. [] a schema:BuyAction.`);
-  const run = async (quote: () => Response, second = quote) => {
+  const run = async (quote: () => Response, second = quote, ready = () => {}) => {
     const answers: Record<string, (() => Response) | undefined> = {
       "/quote": quote,
       "/quote-two": second,
@@ -1069,12 +1103,15 @@ function checkout(
     const executor = createExecutor({
       model: model([...reads, pay, prepare, ...(options.more ?? [])], { flows: [flow] }),
       sessions,
-      gate,
+      gate: options.gate ?? gate,
       ...(options.now ? { now: options.now } : {}),
       ...(options.policy ? { writeResponses: { [pay.id]: options.policy } } : {}),
       fetch: transport,
     });
-    const first = must((await executor.execute(request)).approval);
+    ready();
+    const result = await executor.execute(request);
+    if (options.gate) return { executor, transport, total: result, sessions };
+    const first = must(result.approval);
     gate.approve(first.id);
     const total = await executor.execute(request, { approvalId: first.id });
     return { executor, transport, total, sessions };
@@ -1361,6 +1398,34 @@ describe("payment evidence", () => {
     expect(result.status).toBe("refused");
     expect(run.transport.mock.calls.map(([url]) => String(url))).toContain(`${O}/products/104`);
     expect(run.transport.mock.calls.some(([url]) => String(url).endsWith("/pay"))).toBe(false);
+  });
+
+  it("pays without a question only in the session of the total", async () => {
+    const start = Date.now();
+    let paid = 0;
+    for (let at = 1; at <= 60; at++) {
+      let looks = Number.NEGATIVE_INFINITY;
+      const f = checkout({
+        cookies: [cookie("acct", "first", { expires: start / 1000 + 60 })],
+        now: () => new Date(++looks >= at ? start + 120_000 : start),
+        gate: { authorize: async () => ({ kind: "allow" }) },
+      });
+      const { transport } = await f.run(
+        () => Response.json({ items: [order] }),
+        undefined,
+        () => {
+          looks = 0;
+        },
+      );
+      const sent = (path: string) =>
+        transport.mock.calls
+          .filter(([url]) => String(url).endsWith(path))
+          .map(([, init]) => new Headers(init?.headers).get("cookie"));
+      if (!sent("/pay").length) continue;
+      paid++;
+      expect(sent("/pay"), `after look ${at}`).toEqual([sent("/quote").at(-1)]);
+    }
+    expect(paid).toBeGreaterThan(0);
   });
 
   it("sends no payment without a cookie that expires at the last moment", async () => {

@@ -106,6 +106,8 @@ export interface RecordedRequest {
 
 /** A field of an HTML form. */
 export interface FormField {
+  /** The form's id, for a control that stands outside the form and names it. */
+  owner?: string;
   name: string;
   /** input type, or 'select' / 'textarea'. */
   type: string;
