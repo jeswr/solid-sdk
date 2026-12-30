@@ -23,6 +23,7 @@ import { type Dereference, LookupNotMade, type NotMade } from "./dereference.js"
 import { type AcceptedRoot, isRootIdentifier } from "./entry.js";
 import type {
   AuthorityAnswer,
+  ReplyProof,
   RootQuestion,
   RootReason,
   RootStep,
@@ -47,6 +48,8 @@ export interface LookupContext {
   readonly answers: Pick<SignedAnswers, "ends">;
   /** Replies served by the issuer for this party, after verification. */
   readonly served: (issuer: Iri, digests: readonly Digest[]) => void;
+  /** Each reply that verified, for the evidence kept with an item (TA-13). */
+  readonly proofs?: Map<Digest, ReplyProof>;
   /** The signed words of a register, as soon as they are verified. The lookup may never end. */
   readonly heard?: (words: readonly SignedAnswer[]) => void;
   readonly routes: Observation[];
@@ -347,7 +350,18 @@ function subjectAnswers(reply: Reply, received: ReplyScope, at: string): SignedA
 export async function verifyRegisterChain(
   root: AcceptedRoot,
   question: RootQuestion,
-  { policy, profile, dereference, at, answers, served, heard, routes, methods }: LookupContext,
+  {
+    policy,
+    profile,
+    dereference,
+    at,
+    answers,
+    served,
+    proofs,
+    heard,
+    routes,
+    methods,
+  }: LookupContext,
   { path, news }: Walk,
 ): Promise<Route> {
   const backing: AnswerInUse[] = [];
@@ -457,6 +471,11 @@ export async function verifyRegisterChain(
         return invalid();
       }
       const replies = read.filter((reply): reply is Reply => typeof reply !== "string");
+      for (const { evidence, signedBy } of replies) {
+        const key = keys.find(({ kid }) => kid === signedBy);
+        const statement = signed.find((one) => one.evidence === evidence);
+        if (key && statement) proofs?.set(evidence, { ...statement, key });
+      }
       served(
         asked,
         signed.map(({ evidence }) => evidence),

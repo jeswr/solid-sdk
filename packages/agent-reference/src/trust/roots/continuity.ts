@@ -74,6 +74,15 @@ const canExplain = (
   (validFrom === undefined || instantAtOrBefore(validFrom, at)) &&
   (validUntil === undefined || instantBefore(at, validUntil));
 
+/** The keys on record for this party and role, as a question about a change shows them. */
+export const knownKeys = (
+  record: Continuity,
+  found: KeyIdentity,
+  profile: RootProfile,
+  at: string,
+): UnexplainedChange["known"] =>
+  forRole(record, found, profile, at).map(({ kid, lastVerified }) => ({ kid, lastVerified }));
+
 /** Whether the current record still calls for an explanation of the verified key. */
 export function needsExplanation(
   record: Continuity,

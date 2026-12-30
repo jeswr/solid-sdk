@@ -14,6 +14,7 @@ import { gateRunProblems } from "../src/engine/gate-runs.js";
 import type { GateContext } from "../src/gates/common.js";
 import { claimSchema } from "../src/gates/inbound.js";
 import { type SigningKey, signCompact } from "../src/mechanisms/jws.js";
+import { signApproval } from "../src/mechanisms/mandate.js";
 import { LocalDocumentResolver } from "../src/mechanisms/organizations.js";
 import { unverifiedEvidenceClaim } from "../src/mechanisms/selective.js";
 import { TYP } from "../src/mechanisms/statements.js";
@@ -29,6 +30,7 @@ import { Cast, mandateOf } from "../src/scenarios/common.js";
 import {
   acceptedRoot,
   CLAIM,
+  later,
   PURPOSE,
   robinRoot,
   START,
@@ -52,7 +54,8 @@ import { TraceRecorder } from "../src/trace/recorder.js";
 import { outlineOf } from "../src/trace/types.js";
 import type { Continuity } from "../src/trust/roots/continuity.js";
 import { LookupNotMade } from "../src/trust/roots/dereference.js";
-import { InboundRootResolver } from "../src/trust/roots/inbound.js";
+import { InboundRootResolver, type PathEvidence } from "../src/trust/roots/inbound.js";
+import { admitRegisterReply } from "../src/wire/federation.js";
 import { writeMessagePacket } from "../src/wire/message-packet.js";
 import { RecordedMessageRestore } from "../src/wire/recorded-message.js";
 import { deferred } from "./helpers/deferred.js";
@@ -329,6 +332,67 @@ describe("retained issuer answers", () => {
     await expect(pending).rejects.toThrow("closed");
     expect(f.store.revision).toBe(revision);
     expect(f.onInvoke).not.toHaveBeenCalled();
+  });
+
+  it("keeps the evidence under each item, so that it can be checked after a rotation (TA-13)", async () => {
+    const f = await setup();
+    const claim = await f.claim();
+    const rows = () =>
+      f.ledger.entries().flatMap(({ record }) => (record.type === "path-evidence" ? [record] : []));
+    expect(await f.send(1, claim)).toMatchObject({ admitted: true });
+    const messageIn = required(f.ledger.entries().find((e) => e.record.type === "message-in"));
+    expect(rows()).toMatchObject([
+      { itemKind: "message-in", item: messageIn.record.digest },
+      { itemKind: "statement", item: digestOf(claim.value) },
+    ]);
+    for (const row of rows()) {
+      expect(row).toMatchObject({
+        at: f.world.at,
+        principal: principal.party,
+        configuration: CONFIG_ED25519,
+        root: f.world.settings.store.roots[0],
+        path: { verdict: "pass", identity: { method: { publicJwk: expect.anything() } } },
+      });
+      // Each signed step of the path can be verified again, with the key that is kept beside it.
+      const { path, replies } = row as unknown as PathEvidence;
+      const signed = path.authority.path.filter(({ kind }) => kind === "reply");
+      expect(signed.length).toBeGreaterThan(0);
+      expect(replies.map(({ evidence }) => evidence)).toEqual(signed.map((s) => s.evidence));
+      for (const { jwt, key, evidence } of replies) {
+        expect(digestBytes(jwt)).toBe(evidence);
+        expect(await admitRegisterReply(jwt, [key], String(row.at))).toMatchObject({
+          kid: key.kid,
+        });
+      }
+    }
+    // A statement that is shown again is judged on a new path. A saved one that isn't shown is not.
+    expect(await f.send(2, claim)).toMatchObject({ admitted: true });
+    expect(
+      rows()
+        .slice(2)
+        .map(({ itemKind }) => itemKind),
+    ).toEqual(["message-in", "statement"]);
+    expect(await f.send(3)).toMatchObject({ admitted: true });
+    expect(
+      rows()
+        .slice(4)
+        .map(({ itemKind }) => itemKind),
+    ).toEqual(["message-in"]);
+    expect(rows().every(({ conversation, messageId }) => conversation && messageId)).toBe(true);
+  });
+
+  it.each([
+    "signed",
+    "document",
+  ] as const)("reads a %s message again after a restart, without a lookup", async (form) => {
+    const f = await setup();
+    const { messageId } = await f.runtime.receive(await f[form](f.message()));
+    const id = required(messageId);
+    const before = required(f.runtime["retainedMessageViews"].get(id));
+    const requests = f.world.web.requests.length;
+    const next = await f.make();
+    expect(digestOf(required(next["retainedMessageViews"].get(id)))).toBe(digestOf(before));
+    expect(f.world.web.requests).toHaveLength(requests);
   });
 
   it("saves a path end seen before close, and takes back what the evaluation wrote", async () => {
@@ -2814,7 +2878,10 @@ describe("inbound trust roots", () => {
     expect(state.conversations).toEqual({});
     expect(state.domain["_purpose:" + f.message().conversation]).toBeUndefined();
     expect(state.recordMessages).toEqual({});
-    expect(Object.keys(state.seen)).toEqual([JSON.stringify([WEB.robin, f.message().id])]);
+    // Another try can find what this lookup could not.
+    expect(Object.keys(state.seen)).toEqual(
+      blocked ? [JSON.stringify([WEB.robin, f.message().id])] : [],
+    );
     expect(f.ledger.entries().some((e) => e.record.type === "message-in")).toBe(false);
     for (const events of [f.events(), f.ledger.entries().map((e) => e.record)]) {
       const checks = events.filter((e) => e.check);
@@ -3211,6 +3278,54 @@ describe("inbound trust roots", () => {
         expect.objectContaining({ role: "issuer", kid: world.key("bank").kid }),
       ]),
     );
+  });
+
+  it("remembers the issuer's key and not the sender's when a yes ends in ask-more", async () => {
+    const world = await TrustWorld.create();
+    world.accept(acceptedRoot({ actions: [operation.id] }));
+    const old = world.key("other");
+    world.set({
+      domain: { principalDecides: true },
+      continuity: [
+        {
+          identifier: WEB.bank,
+          role: "actor",
+          kid: old.kid,
+          alg: old.alg,
+          publicJwk: old.publicJwk,
+          lastVerified: START,
+        },
+      ],
+    });
+    const f = await fixture(world, false, principal, world.web, undefined, {
+      actionClaims: [{ action: operation.id, claims: [CLAIM] }],
+    });
+    const stale = await f.claim(
+      world.key("bank"),
+      WEB.bank,
+      "2026-12-01T09:00:00.000Z",
+      "urn:claim:stale",
+    );
+    await f.runtime.receive(await f.signed(f.message(1, from, [await f.claim(), stale])));
+    const [id, hold] = required(Object.entries(f.runtime.pendingTrustRequests())[0]);
+    const yes = await signApproval(f.ownerKey, {
+      type: "OwnerApproval",
+      id: "urn:approval:changed",
+      issuer: principal.party,
+      actor: principal.actor,
+      conversation: hold.message.conversation,
+      actionDigest: hold.digest,
+      decision: "approve",
+      issuedAt: START,
+      validUntil: later(START, 300),
+    });
+    expect(await f.runtime.submitTrustDecision(id, yes)).toMatchObject({ reason: "stale-data" });
+    expect(f.events().findLast((e) => e.outcome)?.outcome).toBe("ask-more");
+    const known = world.settings.continuity.map(({ role, kid }) => [role, kid]);
+    expect(known).toContainEqual(["issuer", world.key("bank").kid]);
+    expect(known.filter(([role]) => role === "actor")).toEqual([["actor", old.kid]]);
+    expect(f.store.load()).toMatchObject({ trustHolds: {}, usedApprovals: {} });
+    expect(gateRunProblems(f.events())).toEqual([]);
   });
 
   it("closes an ask-more evaluation on a late veto without keeping the fit claim", async () => {
@@ -3644,6 +3759,9 @@ describe("inbound trust roots", () => {
       "startInvocation",
       "pendingTrustRequests",
       "principalControl",
+      "stop",
+      "resume",
+      "submitTrustDecision",
       "mandateStatus",
       "activeMandateDigest",
       "recordHead",
@@ -3682,8 +3800,6 @@ describe("inbound trust roots", () => {
     ] as const;
     const unsupported = [
       "reloadMandate",
-      "stop",
-      "resume",
       "revokeMandate",
       "description",
       "installHandler",
@@ -3712,7 +3828,6 @@ describe("inbound trust roots", () => {
       "storeInEvidencePod",
       "readByReference",
       "withdrawAccess",
-      "submitTrustDecision",
       "issueDerivationRequest",
       "protocolStatement",
       "signJointInputAttestation",

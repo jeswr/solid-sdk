@@ -9,7 +9,7 @@ import {
   parseBoundedJson,
 } from "../../core/limits.js";
 import { instantAtOrBefore, instantBefore, iso, validateMessage } from "../../core/schema.js";
-import type { AnyMessage, Iri, ReasonCode } from "../../core/types.js";
+import type { AnyMessage, Iri, MessageKind, ReasonCode } from "../../core/types.js";
 import type { AdmittedFact } from "../../gates/common.js";
 import { chainLinks } from "../../mechanisms/authority-chain.js";
 import { peekHeader } from "../../mechanisms/jws.js";
@@ -26,8 +26,8 @@ import {
 } from "../../wire/message-packet.js";
 import { vetoOf } from "../material.js";
 import type { Continuity } from "./continuity.js";
-import { isRootIdentifier, ROOT_KINDS, rootSchema } from "./entry.js";
-import type { RootQuestion, RootResolution } from "./question.js";
+import { type AcceptedRoot, isRootIdentifier, ROOT_KINDS, rootSchema } from "./entry.js";
+import type { ReplyProof, RootQuestion, RootResolution } from "./question.js";
 import { type RetainedPath, RootResolver, type RootResolverOptions } from "./resolver.js";
 
 export interface InboundRoots extends Omit<RootResolverOptions, "now"> {
@@ -44,6 +44,13 @@ export interface Answer {
   readonly until?: string;
   readonly freshThrough?: string;
   readonly support?: readonly Answer[];
+}
+
+export interface PathEvidence {
+  readonly question: RootQuestion;
+  readonly path: RootResolution;
+  readonly root: AcceptedRoot;
+  readonly replies: readonly ReplyProof[];
 }
 
 export function proofExpired(
@@ -252,6 +259,18 @@ async function hint(
   return checked.ok ? { ...checked, kid: peekHeader(jws).kid } : checked;
 }
 
+/** What this agent has saved about an exchange, never what a message says about it. */
+export type ConversationScope = (message: AnyMessage) => {
+  purpose?: Iri;
+  operation?: Iri;
+  peer?: { actor?: Iri; party?: Iri };
+  /** The message answers nothing that this agent sent in the exchange. */
+  unasked?: boolean;
+};
+
+/** What only ends an exchange, for which nobody needs a mandate (CORE-E-1, CORE-IN-9). */
+const CLOSING: ReadonlySet<MessageKind> = new Set(["refuse", "unsupported", "indeterminate"]);
+
 export class InboundRootResolver {
   private readonly resolver: RootResolver;
   constructor(
@@ -303,7 +322,7 @@ export class InboundRootResolver {
     message: AnyMessage,
     kid: string | undefined,
     limits: PilotLimits,
-    conversation?: (id: Iri) => { purpose?: Iri; operation?: Iri },
+    conversation?: ConversationScope,
   ): Failure | { ok: true; question: RootQuestion } {
     if (message.configuration !== this.options.configuration)
       return refuse(
@@ -311,13 +330,12 @@ export class InboundRootResolver {
         "The gate requires its configured trust roots profile.",
       );
     const { actor, onBehalfOf } = message.from;
-    const represented = message.kind === "invoke" && message.body.basis.kind === "represented";
-    if (
-      onBehalfOf !== undefined &&
-      onBehalfOf !== actor &&
-      !represented &&
-      !conversation?.(message.conversation).operation
-    )
+    const scope = conversation?.(message);
+    const represented =
+      message.kind === "invoke"
+        ? message.body.basis.kind === "represented"
+        : onBehalfOf !== undefined && onBehalfOf !== actor;
+    if (onBehalfOf !== undefined && onBehalfOf !== actor && !represented && !scope?.operation)
       return refuse("unsupported-configuration", "A represented request needs a mandate.");
     const party = onBehalfOf ?? actor;
     if (
@@ -331,11 +349,22 @@ export class InboundRootResolver {
       !/^[\w-]{43}$/.test(kid)
     )
       return refuse("unknown-key", "A bounded sender identifier and key fingerprint are required.");
+    const peer = scope?.peer;
+    // An exchange opened with an actor only is bound to the party that its first answer proves.
+    if (peer && (peer.actor !== actor || (peer.party !== undefined && peer.party !== party)))
+      return refuse("unknown-key", "No key is looked up for anyone but the peer of the exchange.");
+    if (scope?.unasked)
+      return refuse("protocol-violation", "The message answers nothing that was asked here.");
     const evidence = message.evidence ?? [];
     if (evidence.length > limits.maxEvidenceItems)
       return refuse("bounds-exceeded", "too many evidence items");
+    const closing = CLOSING.has(message.kind);
     let count = evidence.length;
     for (const item of evidence) {
+      // Its mandate is not read, and a statement would make it more than a closing notice.
+      if (closing && item.role === "representation") continue;
+      if (closing)
+        return refuse("unsupported-configuration", "A closing message brings no statements.");
       if (item.role === "credential" && item.format === "jws-compact") continue;
       if (represented && item.role === "representation") {
         if (item.format === "jws-compact" || item.format === "organization-mandate+jws") continue;
@@ -350,7 +379,6 @@ export class InboundRootResolver {
       }
       return refuse("unsupported-configuration", "This evidence needs a separate trust path.");
     }
-    const scope = conversation?.(message.conversation);
     const purpose =
       scope?.purpose ??
       (message.kind === "invoke"
@@ -358,7 +386,11 @@ export class InboundRootResolver {
         : message.kind === "propose"
           ? message.body.terms.purpose
           : undefined);
-    const operation = "operation" in message.body ? message.body.operation.id : scope?.operation;
+    const named = "operation" in message.body ? message.body.operation.id : undefined;
+    const asks = message.kind === "invoke" || message.kind === "propose";
+    if (peer && named && !asks && named !== scope?.operation)
+      return refuse("protocol-violation", "The message names another operation than its request.");
+    const operation = named ?? scope?.operation;
     if (scope?.purpose && message.kind === "invoke" && message.body.purpose !== scope.purpose)
       return refuse("purpose-not-permitted", "The request changed the conversation purpose.");
     if (typeof purpose !== "string" || !purpose || (!operation && !evidence.length))
@@ -392,7 +424,7 @@ export class InboundRootResolver {
     answer: Answer,
     message: AnyMessage,
     limits: PilotLimits,
-    conversation?: (id: Iri) => { purpose?: Iri; operation?: Iri },
+    conversation?: ConversationScope,
   ): boolean {
     try {
       const verified = this.question(message, answer.question.kid, limits, conversation);
@@ -405,7 +437,8 @@ export class InboundRootResolver {
   async sender(
     wire: unknown,
     limits: PilotLimits,
-    conversation?: (id: Iri) => { purpose?: Iri; operation?: Iri },
+    conversation?: ConversationScope,
+    askAgain = false,
   ): Promise<Failure | { ok: true; answer: Answer }> {
     let question: RootQuestion;
     try {
@@ -420,8 +453,13 @@ export class InboundRootResolver {
         "Invalid envelope or statement hint.",
       );
     }
-    const result = await this.lookup(() => this.resolver.resolveForIntegrity(question));
+    const result = await this.lookup(() => this.resolver.resolveForIntegrity(question, askAgain));
     return { ok: true, answer: { question, result: this.resolver.current(question, result) } };
+  }
+
+  /** The principal accepted this sender's changed key, for this evaluation only (TA-18). */
+  approveChange({ question, result }: Answer): Answer {
+    return { question, result: this.resolver.approveChange(question, result) };
   }
 
   async issuer(question: RootQuestion, sender: Iri): Promise<Answer> {
@@ -486,6 +524,19 @@ export class InboundRootResolver {
     return validIssuerAnswer(bound, question.actions.length > 0) ? bound : undefined;
   }
 
+  /**
+   * What the record keeps to check an item again after its keys have changed (TA-13): each path
+   * with its method, the principal's acceptance of its root, and the signed replies on it. A web
+   * document has no signature to check, so its digest and the method found in it stand for it.
+   */
+  evidence({ question, result, support }: Answer): readonly PathEvidence[] | undefined {
+    const kept = this.resolver.evidence(question, result);
+    const others = support?.map((path) => this.evidence(path));
+    if (!kept || others?.some((path) => !path)) return;
+    const { attempted: _attempted, ...path } = result;
+    return [{ question, path, ...kept }, ...(others ?? []).flatMap((path) => path ?? [])];
+  }
+
   get hasUnsavedEnds() {
     return this.resolver.hasUnsavedEnds;
   }
@@ -543,9 +594,12 @@ export class InboundRootResolver {
     return current;
   }
 
-  admission(answers: readonly Answer[]): { failure: Answer } | { continuity: Continuity } {
+  admission(
+    answers: readonly Answer[],
+    admitted = true,
+  ): { failure: Answer } | { continuity: Continuity } {
     const paths = answers.flatMap((answer) => [answer, ...(answer.support ?? [])]);
-    const { failure, continuity } = this.resolver.admission(paths);
+    const { failure, continuity } = this.resolver.admission(paths, admitted);
     if (!failure)
       for (const path of paths) {
         if (proofExpired(this.now(), path))

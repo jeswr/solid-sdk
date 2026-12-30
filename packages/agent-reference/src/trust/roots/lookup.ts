@@ -14,6 +14,7 @@ import type {
   AuthorityAnswer,
   IdentityAnswer,
   Looked,
+  ReplyProof,
   RootQuestion,
   RootResolution,
 } from "./question.js";
@@ -117,6 +118,8 @@ export async function lookUp(
 export interface Found extends Looked {
   /** The exact acceptance that supplied the route, including its scope and approval. */
   readonly entry?: AcceptedRoot;
+  /** The signed replies on the path (TA-13). */
+  readonly proofs?: readonly ReplyProof[];
   /** The keys whose change the principal may have to hear about. */
   readonly keys: readonly { readonly key: FoundKey; readonly explained: boolean }[];
 }
