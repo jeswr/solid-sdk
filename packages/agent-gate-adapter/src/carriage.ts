@@ -203,9 +203,10 @@ export function peerCarriage(
           const reply = await request(frame, id, lastCheck);
           // An error at this level does not show that the peer's agent got the message.
           const answer = envelopeJson(reply.body);
-          if (holds && object(answer) && answer.result === undefined) {
+          if (object(answer) && answer.result === undefined) {
             failed = true;
-            throw new Error("Peer returned an error in place of a result");
+            // Under version 0.1 the engine's record of the send stays as it always was.
+            if (holds) throw new Error("Peer returned an error in place of a result");
           }
           // Capture only an in-time transport reply. Runtime.receive owns the binding
           // decoder and gate checks. Peer text and credentials never cross the stdio API.

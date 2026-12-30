@@ -1640,6 +1640,17 @@ it("finds a cut-off step again after a second restart when the last check held i
   third.close();
 });
 
+it("does not report a due step as kept once its message is gone", async () => {
+  const f = await pair();
+  const step = required((await f.step(f.conversation)).outbound[0]);
+  expect(f.b.messageProgress(step.id)).toEqual({ state: "kept", released: true });
+  const engine = f.b as unknown as { state: { outbox: Record<string, unknown> } };
+  delete engine.state.outbox[step.id];
+  expect(f.b.messageProgress(step.id).state).not.toBe("kept");
+  f.a.close();
+  f.b.close();
+});
+
 it("does not repeat an uncertain step, and repeats one that a stop of the process cut off", async () => {
   const f = await pair();
   const lost = required((await f.step(f.conversation)).outbound[0]);

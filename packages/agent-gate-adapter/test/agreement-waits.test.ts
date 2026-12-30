@@ -1081,6 +1081,26 @@ test.each([
   expect(await receive.mock.results[0]?.value).toMatchObject({ reason: "no-structured-content" });
 });
 
+test("an error in place of a result leaves the delivery unresolved under version 0.1 too", async () => {
+  const f = await fixture({ version: "0.1" });
+  const { options } = f.adapter as unknown as Internals;
+  options.carry = peerCarriage(
+    { kind: "a2a", actor: supplier.actor, endpoint },
+    async (_url, frame) => {
+      const { id } = JSON.parse(Buffer.from(frame.body).toString());
+      const error = { code: -32603, message: "Internal error" };
+      return { ...frame, body: envelopeBytes({ jsonrpc: "2.0", id, error }) };
+    },
+  );
+  f.pin({ custom: (runtime) => ordinary(runtime, "0.1", f.first.conversation) });
+  expect(await f.adapter.propose("custom", {})).toMatchObject({
+    outcome: "go",
+    receipt: { delivery: "unresolved" },
+  });
+  // The engine's record is as before.
+  expect(f.runtime.transmissions().at(-1)).toMatchObject({ status: "sent" });
+});
+
 test("another caller's question that names no message does not make an approval unknown", async () => {
   const f = await fixture({ ask: true });
   const asked = await f.adapter.propose("step", { conversation: f.first.conversation });

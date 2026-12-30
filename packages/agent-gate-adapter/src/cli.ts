@@ -37,7 +37,7 @@ import {
 } from "./setup.js";
 
 const usage = `answerable-adapter --dir DIR init --owner-dir DIR --actor IRI --owner IRI
-answerable-adapter --dir DIR pin CARD --party-thumbprint KID --actor-thumbprint KID [--default-lifetime-days DAYS]
+answerable-adapter --dir DIR pin CARD --party-thumbprint=KID --actor-thumbprint=KID [--default-lifetime-days DAYS]
 answerable-adapter --dir DIR mandate MANDATE.jws
 answerable-adapter --dir DIR status
 answerable-adapter --dir DIR serve --approvals DIR --peer IRI --endpoint URL --binding a2a|mcp [--channel-token FILE] [--wallet FILE] [--allow-onward IRI]`;

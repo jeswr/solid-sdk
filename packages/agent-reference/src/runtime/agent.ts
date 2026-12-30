@@ -16655,7 +16655,7 @@ export class AgentRuntime {
   messageProgress(id: Iri): MessageProgress {
     const { domain, pending, transmissions, outbox } = this.state;
     if (domain[`_agreementWait:${id}`]) return { state: "kept", released: false };
-    if (domain[`_agreementDue:${id}`]) return { state: "kept", released: true };
+    if (domain[`_agreementDue:${id}`] && outbox[id]) return { state: "kept", released: true };
     for (const { actionDigest: digest, continuation } of Object.values(pending)) {
       const { type, message } = continuation as { type?: string; message?: { id: Iri } };
       if (type === "release-message" && message?.id === id)
