@@ -93,6 +93,8 @@ kind:accept ans:requiresPart part:header, part:content, part:terms, part:provena
     ans:optionalField awp:selection ;
     ans:answers kind:propose ;
     ans:statedBy c:CORE-M-7, c:CM-4 .
+# The ordinary refusal or withdrawal. The optional reply after a failed integrity check carries only a
+# reason (CORE-E-9), and is not described here.
 kind:refuse ans:requiresPart part:header, part:content ;
     ans:optionalPart part:provenance, part:authority ;
     ans:requiresField awp:ref, awp:reason ;
