@@ -4327,6 +4327,45 @@ it("saves the end of an expired performance question, although no answer waits",
   f.b.close();
 });
 
+it("keeps the conversation and a held step open after a receipt that names other terms", async () => {
+  const f = await fixture(quote, undefined, false, true, false, {
+    askStep: true,
+    onAgreement: (ctx, agreement, side) => {
+      const plan = planWithApproval()(ctx, agreement, side);
+      if (side !== "offeror" || plan instanceof Promise) return { requiredOutcomes: ["self"] };
+      const [asks, allowed] = plan.messages ?? [];
+      return {
+        requiredOutcomes: ["peer"],
+        messages: [required(allowed), required(asks)],
+        effects: [],
+      };
+    },
+  });
+  const accept = await f.approveAccept();
+  const accepted = await f.a.receive(accept.wire);
+  const invoke = required(accepted.outbound.find(({ kind }) => kind === "invoke"));
+  const report = (id: string, ref: string) =>
+    craftSigned(f.cast.get(offeree.name), {
+      ...accept.message,
+      id,
+      kind: "receipt",
+      inReplyTo: invoke.id,
+      body: { ref, activity: "urn:test:activity", outcome: "completed", final: true },
+    } as Message<"receipt">);
+  const wrong = await f.a.receive(await report("urn:test:wrong", digestOf("other terms")));
+  expect(wrong).toMatchObject({ disposition: "rejected", reason: "receipt-mismatch" });
+  expect(f.a.conversation(f.conversation)?.phase).toBe("agreed");
+  expect(f.a.pendingApprovals()).toHaveLength(1);
+  // The same report about the agreed terms completes it, and ends the held step.
+  expect((await f.a.receive(await report("urn:test:right", f.offerDigest))).disposition).toBe(
+    "accepted",
+  );
+  expect(f.a.conversation(f.conversation)?.phase).toBe("completed");
+  expect(f.a.pendingApprovals()).toEqual([]);
+  f.a.close();
+  f.b.close();
+});
+
 const holdRoutes = ["trust", "configuration", "named", "context"] as const;
 const endings = [
   "grant",
