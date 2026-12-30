@@ -1406,3 +1406,39 @@ it("honours deletion of a final validation rule while preserving an unfamiliar r
     engine.dispose();
   }
 });
+
+it.each([
+  { sheetOrder: null },
+  { sheetOrder: [] },
+  { sheetOrder: ["data", "data"] },
+  { sheetOrder: [12] },
+  { sheetOrder: ["absent"] },
+  { sheetOrder: ["constructor"] },
+  { sheets: null },
+  { sheets: [] },
+  { sheets: "data" },
+  { sheets: { data: null } },
+  { sheets: { data: [] } },
+  { sheets: { data: "data" } },
+  { resources: {} },
+  { resources: [null] },
+  { resources: [3] },
+  { resources: [[]] },
+  { resources: [{ data: "opaque" }] },
+  { sheets: { data: { cellData: { 0: null } } } },
+])("keeps the last usable grid while a new layout cannot be read (%#)", async (fields) => {
+  const engine = await mount();
+  try {
+    engine.setReadOnly(true);
+    const good = engine.snapshot();
+    const count = mock.api.disposeUnit.mock.calls.length;
+    expect(() => engine.adopt?.({ ...initial(), ...fields } as Snapshot, '"next"')).toThrow();
+    expect(mock.api.disposeUnit).toHaveBeenCalledTimes(count);
+    expect(engine.snapshot()).toEqual(good);
+    expect(engine.activeSheet().name).toBe("Data");
+    engine.adopt?.(initial(), '"valid"');
+    expect(engine.activeSheet().name).toBe("Data");
+  } finally {
+    engine.dispose();
+  }
+});

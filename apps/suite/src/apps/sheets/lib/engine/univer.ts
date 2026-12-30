@@ -220,6 +220,29 @@ interface StructuralMutation {
   phase: "begin" | "end";
 }
 
+/** A remote layout replaces a working grid. Check the references it needs
+ * before touching the current selection, resources or collaboration state. */
+function checkLayout({ sheetOrder, sheets, resources }: Snapshot) {
+  const record = (value: unknown): value is Snapshot =>
+    !!value && typeof value === "object" && !Array.isArray(value);
+  if (
+    !Array.isArray(sheetOrder) ||
+    !sheetOrder.length ||
+    new Set(sheetOrder).size !== sheetOrder.length ||
+    !record(sheets) ||
+    sheetOrder.some(
+      (id) => typeof id !== "string" || !Object.hasOwn(sheets, id) || !record(sheets[id]),
+    ) ||
+    (resources !== undefined &&
+      (!Array.isArray(resources) ||
+        resources.some((item) => !record(item) || typeof item.name !== "string")))
+  )
+    throw new TypeError("Couldn't read the new sheet layout");
+}
+
+const prepareGrid = (data: Snapshot) =>
+  forgetSpillResults(withoutProtection(sanitizeWorkbookLinks(data)) as Partial<IWorkbookData>);
+
 export const mountUniver: MountEngine = async (container, options) => {
   const pivots: PivotLayouts = new Map();
   let speaker: ReturnType<typeof createSpeaker> | undefined;
@@ -291,12 +314,11 @@ export const mountUniver: MountEngine = async (container, options) => {
   // Univer serialises the resources of installed plugins only. Carry other
   // resources through unchanged, starting from the sanitised input on every load.
   let originalResources: IWorkbookData["resources"];
-  const createGrid = (data: Snapshot) => {
-    const clean = withoutProtection(sanitizeWorkbookLinks(data)) as Partial<IWorkbookData>;
+  const createGrid = (clean: Partial<IWorkbookData>) => {
     originalResources = clean.resources;
-    return univerAPI.createWorkbook(forgetSpillResults(clean));
+    return univerAPI.createWorkbook(clean);
   };
-  let workbook = createGrid(options.snapshot);
+  let workbook = createGrid(prepareGrid(options.snapshot));
   // A workbook that names no language would write its months and weekdays in Chinese. Engines
   // without number formats have no such setting.
   workbook.setNumfmtLocal?.("en");
@@ -1164,6 +1186,7 @@ export const mountUniver: MountEngine = async (container, options) => {
   let completion: { dispose(): void } | undefined;
   const load = (data: Snapshot, newerSnapshot = true, revision?: string) => {
     assertSnapshot(data);
+    const clean = prepareGrid(data);
     loading = true;
     charts = data.charts;
     personal = undefined;
@@ -1176,7 +1199,7 @@ export const mountUniver: MountEngine = async (container, options) => {
     try {
       univerAPI.disposeUnit(workbook.getId());
       pivots.clear();
-      workbook = createGrid(data);
+      workbook = createGrid(clean);
       setEditable();
       anchors.load(data);
       if (newerSnapshot) {
@@ -1524,6 +1547,7 @@ export const mountUniver: MountEngine = async (container, options) => {
       return () => typingListeners.delete(listener);
     },
     adopt(data, revision) {
+      checkLayout(data);
       const id = workbook.getActiveSheet().getSheetId();
       const range = workbook.getActiveSheet().getActiveRange()?.getA1Notation();
       const scroll = workbook.getScrollStateBySheetId(id);
