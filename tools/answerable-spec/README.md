@@ -64,5 +64,9 @@ code none of its clauses prints. It lists the codes that stand only in the text.
 - **Choice.** A default and an allowed alternative are two rules.
 - **Record and reply.** A reason that stays in the record is `ans:recordReason`. `ans:replyReason` is
   for what is sent.
+- **Two rules at once.** `ans:givesWayTo` stands on the rule that is used only where none of the
+  named ones holds. A comment in the other rule isn't enough. The part refuses a circle.
 - **Versions.** Every rule says with `ans:appliesUnder` which text, profile version or configuration
-  it holds for, and the part refuses a rule that does not.
+  it holds for, and the part refuses a rule that does not. `ans:coversVersion` and
+  `ans:excludesVersion` name published versions, so that a tool can decide them against what a
+  configuration selects. When neither decides, the answer is unknown, and never yes.

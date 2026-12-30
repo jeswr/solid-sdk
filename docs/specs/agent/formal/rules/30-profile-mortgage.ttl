@@ -14,16 +14,17 @@
 @prefix under: <https://answerableagents.org/ns/applicability/>.
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
 
-under:mortgage-scenarios a ans:Applicability; rdfs:label "The mortgage scenarios";
-    rdfs:comment "The scenarios of the mortgage domain profile, under the configurations of MG-4.".
+under:mortgage-out-of-limit a ans:Applicability; rdfs:label "The run mortgage-out-of-limit";
+    rdfs:comment "The proposed acceptance in the run mortgage-out-of-limit, under baseline-mortgage/0.1 (MG-5, MG-10). That configuration has no published description yet. The runs of this name under baseline/0.1 were made before MG-8 and are the retention exception of MG-9.".
 under:mortgage-under-baseline a ans:Applicability; rdfs:label "A mortgage purpose under the baseline";
+    ans:coversVersion <https://answerableagents.org/ns/config/baseline/0.1>;
     rdfs:comment "A receiver under baseline/0.1, which lists no version of the mortgage purposes.".
 
 rule:mortgage-purpose-unlisted a ans:CheckRule; ans:appliesUnder under:mortgage-under-baseline;
     ans:givesVerdict v:indeterminate;
     ans:verdictReason r:unsupported-term;
     rdfs:comment "A receiver under baseline/0.1 meets a mortgage purpose: the check that meets it gives this verdict (MG-5).".
-rule:mortgage-rate-limit a ans:CheckRule; ans:appliesUnder under:mortgage-scenarios;
+rule:mortgage-rate-limit a ans:CheckRule; ans:appliesUnder under:mortgage-out-of-limit;
     ans:atCheck check:limits-approval;
     ans:givesVerdict v:fail;
     ans:verdictReason r:limit-exceeded;

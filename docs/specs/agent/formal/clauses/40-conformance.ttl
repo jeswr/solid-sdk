@@ -168,7 +168,7 @@ c:CF-18 a ans:Clause;
     dcterms:references c:CF-9, c:CORE-C-1c, c:DA-17;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:comparison;
-    ans:proseOnlyBecause "Only the list of fields is taken from the rule. Its kinds of event are those of CF-7 and not those of this clause: the common projection takes the shared check events alone, and an added segment takes all of its events, record included. The choice of segments, the checks that the changed layer feeds, the shared start of a branch and the comparison for Answerable Core alone are not in the graph.".
+    ans:proseOnlyBecause "The outline of an added segment has the six fields of the rule, and the common projection has the same without the kind. The kinds of event are not those of the rule: the common projection takes the shared check events alone, and an added segment takes all of its events, record included. The choice of segments, the checks that the changed layer feeds, the shared start of a branch and the comparison for Answerable Core alone are not in the graph.".
 
 c:CF-10 a ans:Clause;
     ans:clauseId "CF-10";

@@ -41,4 +41,32 @@ describe("the check rules", () => {
     );
     expect(findings?.map(({ where }) => where.split("/").at(-1))).toEqual(["resolution-conflict"]);
   });
+
+  it("are refused when two of them give way to each other", async () => {
+    const { findings } = await changed(
+      "rule:resolution-denied a ans:CheckRule;",
+      "rule:resolution-denied ans:givesWayTo rule:resolution-unavailable.\nrule:resolution-denied a ans:CheckRule;",
+    );
+    expect(findings?.map(({ where, what }) => `${where.split("/").at(-1)} ${what}`).sort()).toEqual(
+      ["resolution-denied gives way to itself", "resolution-unavailable gives way to itself"],
+    );
+  });
+
+  it("are refused when they give way to something that is not a rule", async () => {
+    const { findings } = await changed(
+      "ans:givesWayTo rule:resolution-denied,",
+      "ans:givesWayTo rule:resolution-lost,",
+    );
+    expect(findings?.map(({ what }) => what)).toEqual([
+      "gives way to https://answerableagents.org/ns/rule/resolution-lost, which is not a check rule",
+    ]);
+  });
+
+  it("are refused when a version is both covered and excluded", async () => {
+    const { findings } = await changed(
+      "ans:excludesVersion ",
+      "ans:coversVersion <https://answerableagents.org/ns/config/baseline/0.1>; ans:excludesVersion ",
+    );
+    expect(findings?.map(({ where }) => where.split("/").at(-1))).toEqual(["trust-roots"]);
+  });
 });

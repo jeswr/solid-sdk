@@ -172,7 +172,7 @@ c:AC-15 a ans:Clause;
     ans:text "Activation entries are shown. A subject that shows a range MUST show every\n  activation entry in it in full, and MAY withhold the content of other entries that the\n  case does not concern, leaving their seals. A range therefore shows each point between the\n  two receipts at which the statement in force changed. An activation entry whose content is\n  withheld does not bring a statement into force. A verifier cannot tell a withheld\n  activation that repeats the statement already in force from any other withheld entry, so\n  a range shows changes of statement, not every activation.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy awp:WithheldRecordEntryShape;
-    ans:proseOnlyBecause "The shape requires the seal of an entry that is withheld and leaves out its content and its type. That every activation was disclosed is not checked: an activation that was withheld cannot be seen in the range that was shown, as the clause says.".
+    ans:proseOnlyBecause "The shape requires the seal of an entry that is withheld and leaves out its content and its type. That every activation was disclosed, and that a withheld entry is one the case does not concern, are not checked: an activation that was withheld cannot be seen in the range that was shown. That a hidden activation does not bring a statement into force is prose.".
 
 c:AC-16 a ans:Clause;
     ans:clauseId "AC-16";
