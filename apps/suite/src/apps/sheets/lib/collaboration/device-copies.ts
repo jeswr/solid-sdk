@@ -6,6 +6,8 @@
  */
 import type { Doc } from "yjs";
 import type { SuiteAccount } from "@/shell/session/types";
+import type { Snapshot } from "../contract";
+import { assertSnapshot } from "../model/snapshot";
 import { forgetWorkbook, openedWorkbooks } from "../opened-shared";
 import { holdCopy, whenCopyClosed } from "./copy-guard";
 import { knownWorkbookStores, workbookInstances, workbookMirrorName } from "./mirror-name";
@@ -92,6 +94,101 @@ const inspect = async <T>(
     doc.destroy();
   }
 };
+
+// Tab names, charts and other file-only edits have no Yjs updates. Keep each
+// refused file under its own immutable key in the account's existing registry.
+// Unknown custom keys already prevent older tabs and sign-out from deleting it.
+const VERSION = "privateVersion/1/";
+
+export interface PrivateVersion {
+  key: string;
+  title: string;
+  savedAt: number;
+  snapshot: Snapshot;
+  saved: Promise<boolean>;
+}
+
+async function registry<T>(
+  webId: string,
+  workbook: string,
+  visit: (database: IDBDatabase) => Promise<T>,
+) {
+  const name = workbookMirrorName(webId, workbook);
+  const release = await holdCopy(name);
+  try {
+    return await inspect(name, async (mirror) => visit(await mirror._db));
+  } finally {
+    release();
+  }
+}
+
+export function keepVersion(webId: string, workbook: string, title: string, snapshot: Snapshot) {
+  const key = VERSION + crypto.randomUUID();
+  const savedAt = Date.now();
+  const saved = registry(webId, workbook, async (db) => {
+    const text = JSON.stringify({ title, snapshot, savedAt });
+    return new Promise<boolean>((resolve, reject) => {
+      const tx = db.transaction("custom", "readwrite");
+      tx.objectStore("custom").add(text, key);
+      tx.oncomplete = () => resolve(true);
+      tx.onabort = () => reject(tx.error);
+    });
+  }).catch(() => false);
+  return { key, title, savedAt, snapshot, saved };
+}
+
+export async function privateVersions(webId: string, workbook: string): Promise<PrivateVersion[]> {
+  if ((await databases())?.includes(workbookMirrorName(webId, workbook)) === false) return [];
+  return registry(
+    webId,
+    workbook,
+    async (db) =>
+      new Promise<PrivateVersion[]>((resolve, reject) => {
+        const versions: PrivateVersion[] = [];
+        const tx = db.transaction("custom", "readonly");
+        const entries = tx.objectStore("custom").openCursor();
+        entries.onsuccess = () => {
+          const cursor = entries.result;
+          if (!cursor) return;
+          const { key } = cursor;
+          if (typeof key === "string" && key.startsWith(VERSION)) {
+            try {
+              const { title, savedAt, snapshot } = JSON.parse(cursor.value);
+              assertSnapshot(snapshot);
+              if (typeof title === "string" && Number.isSafeInteger(savedAt))
+                versions.push({ key, title, savedAt, snapshot, saved: Promise.resolve(true) });
+            } catch {
+              // One damaged version must not hide the rest or be cleared.
+            }
+          }
+          cursor.continue();
+        };
+        tx.oncomplete = () => resolve(versions.sort((a, b) => b.savedAt - a.savedAt));
+        tx.onabort = () => reject(tx.error);
+      }),
+  ).catch(() => []);
+}
+
+/** A later edit in this or another tab has its own key. Compare before removing even this one. */
+export async function copiedVersion(webId: string, workbook: string, version: PrivateVersion) {
+  if (!(await version.saved)) return;
+  const { key, title, snapshot, savedAt } = version;
+  await registry(
+    webId,
+    workbook,
+    async (db) =>
+      new Promise<void>((resolve, reject) => {
+        const tx = db.transaction("custom", "readwrite");
+        const store = tx.objectStore("custom");
+        const read = store.get(key);
+        read.onsuccess = () => {
+          if (read.result === JSON.stringify({ title, snapshot, savedAt })) store.delete(key);
+        };
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+      }),
+  );
+}
 
 /** Read each superseded workbook on its own. Its rows have no identity in the current one. */
 export async function earlierCopy(webId: string, workbook: string, instanceId: string) {

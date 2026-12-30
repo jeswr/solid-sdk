@@ -4,6 +4,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { Unsaved } from "@/shell/lib/unsaved";
 import { createAutosave } from "./autosave";
+import { keepVersion, type PrivateVersion } from "./collaboration/device-copies";
 import type { MergedSnapshot } from "./collaboration/merge";
 import {
   type OpenedWorkbook,
@@ -52,6 +53,7 @@ export function createPendingSaves() {
     // A refused save keeps its original file, validator and edit together. A later
     // read must never advance that validator or replace the value waiting for retry.
     let viewing: OpenedWorkbook | undefined;
+    let keptVersion: PrivateVersion | undefined;
     let refreshing: { revision: string | undefined } | undefined;
     let local = initial.snapshot;
     let read = () => local;
@@ -68,6 +70,8 @@ export function createPendingSaves() {
     const keepLocal = () => {
       capture();
       read = () => local;
+      if (opened.account && service.webId)
+        keptVersion = keepVersion(service.webId, initial.container, title, local);
     };
     const savedListeners = new Set<SnapshotSaved>();
     const acknowledge = (snapshot: Snapshot, revision: string) => {
@@ -149,6 +153,7 @@ export function createPendingSaves() {
       const snapshot = capture();
       const merged = service.merge(initial.container, seen, snapshot, theirs.snapshot);
       if (!merged) return undefined;
+      if (theirs.readOnly) keepLocal();
       adopt(theirs);
       return { snapshot, merged };
     };
@@ -256,6 +261,9 @@ export function createPendingSaves() {
       /** The shared grid can advance while the original edit stays in the queue. */
       get sharedView() {
         return opened.readOnly && queue.dirty ? (viewing ?? opened) : undefined;
+      },
+      get keptVersion() {
+        return keptVersion;
       },
       get status() {
         return queue.status;
@@ -430,6 +438,7 @@ export function createPendingSaves() {
         edit = Symbol();
         snapshotCurrent = false;
         viewing = undefined;
+        keptVersion = undefined;
         opened = next;
         seen = next.snapshot;
         behind = false;
@@ -442,6 +451,7 @@ export function createPendingSaves() {
       },
       discard() {
         snapshotCurrent = false;
+        keptVersion = undefined;
         queue.reset();
         releaseIdle();
       },

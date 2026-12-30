@@ -9,8 +9,11 @@ import { applyUpdate, Doc, encodeStateAsUpdate } from "yjs";
 import {
   clearCopiedEdits,
   clearSentCopy,
+  copiedVersion,
   earlierCopy,
   forgetOthersWorkbooks,
+  keepVersion,
+  privateVersions,
   showUnsentEdits,
 } from "../src/apps/sheets/lib/collaboration/device-copies";
 import {
@@ -33,6 +36,7 @@ import type {
   WorkbookService,
 } from "../src/apps/sheets/lib/contract";
 import { openedWorkbooks, rememberWorkbook } from "../src/apps/sheets/lib/opened-shared";
+import { pendingSaves } from "../src/apps/sheets/lib/pending-saves";
 import { createWorkbookService } from "../src/apps/sheets/lib/workbook";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { settleCopies } from "../src/lib/session/device-databases";
@@ -905,6 +909,144 @@ it("keeps a refused cell out of the shared grid and available in a copy", async 
   } finally {
     await editor.unmount();
   }
+});
+
+it("keeps each tab's file separately and clears only the version that was copied", async () => {
+  const { book } = await shared();
+  const account = BOB.webId;
+  const first = keepVersion(account, book.container, "First", book.snapshot);
+  await first.saved;
+  const next = keepVersion(account, book.container, "Next", {
+    ...book.snapshot,
+    charts: { version: 3 },
+  });
+  expect(await next.saved).toBe(true);
+  expect(await privateVersions("https://elsewhere.example/#me", book.container)).toEqual([]);
+  expect(await privateVersions(account, `${book.container}else/`)).toEqual([]);
+  const here = () => privateVersions(account, book.container);
+  expect((await here()).map(({ title }) => title)).toEqual(["Next", "First"]);
+  expect(await clearSentCopy(account, book.container)).toBe(false);
+  await copiedVersion(account, book.container, { ...first, title: "Changed" });
+  expect(await here()).toHaveLength(2);
+  await copiedVersion(account, book.container, first);
+  expect((await here()).map(({ title }) => title)).toEqual(["Next"]);
+  const registry = await openLocalMirror(workbookMirrorName(account, book.container), new Doc());
+  try {
+    await registry.set("privateVersion/1/bad", "{");
+    await registry.set("privateVersion/1/partial", JSON.stringify({ snapshot: book.snapshot }));
+    await registry.set(
+      "privateVersion/1/unknown",
+      JSON.stringify({ snapshot: book.snapshot, title: "Held" }),
+    );
+    await registry.set("privateVersion/2/future", "kept");
+    await registry.set("activeMirror", "elsewhere");
+    expect((await here()).map(({ title }) => title)).toEqual(["Next"]);
+    await copiedVersion(account, book.container, next);
+    expect(await here()).toEqual([]);
+    expect(await registry.get("privateVersion/2/future")).toBe("kept");
+    expect(await registry.get("privateVersion/1/bad")).toBe("{");
+  } finally {
+    await registry.destroy();
+  }
+});
+
+it("lets a person keep the in-memory file when storage is unavailable", async () => {
+  const { book } = await shared();
+  vi.stubGlobal("indexedDB", undefined);
+  const version = keepVersion(BOB.webId, book.container, "Still here", book.snapshot);
+  expect(await version.saved).toBe(false);
+  expect(version.snapshot).toEqual(book.snapshot);
+  await copiedVersion(BOB.webId, book.container, version);
+  expect(await privateVersions(BOB.webId, book.container)).toEqual([]);
+});
+
+it.each([
+  "store",
+  "read",
+  "clear",
+])("keeps the file when device storage interrupts %s", async (where) => {
+  const { book } = await shared();
+  const name = workbookMirrorName(BOB.webId, book.container);
+  const registry = await openLocalMirror(name, new Doc());
+  const kept = keepVersion(BOB.webId, book.container, "First", book.snapshot);
+  expect(await kept.saved).toBe(true);
+  const prototype = Object.getPrototypeOf(await registry._db) as IDBDatabase;
+  const transaction = prototype.transaction;
+  const spy = vi.spyOn(prototype, "transaction").mockImplementation(function (
+    this: IDBDatabase,
+    ...args
+  ) {
+    const tx = transaction.apply(this, args);
+    if (
+      this.name === name &&
+      args[0] === "custom" &&
+      args[1] === (where === "read" ? "readonly" : "readwrite")
+    )
+      queueMicrotask(() => tx.abort());
+    return tx;
+  });
+  try {
+    if (where === "read") expect(await privateVersions(BOB.webId, book.container)).toEqual([]);
+    else if (where === "clear")
+      await expect(copiedVersion(BOB.webId, book.container, kept)).rejects.toBeNull();
+    else
+      expect(await keepVersion(BOB.webId, book.container, "Later", book.snapshot).saved).toBe(
+        false,
+      );
+  } finally {
+    spy.mockRestore();
+    await registry.destroy();
+  }
+  expect((await privateVersions(BOB.webId, book.container)).map(({ title }) => title)).toEqual([
+    "First",
+  ]);
+});
+
+it.each([
+  true,
+  false,
+])("keeps the layout as edited when the workbook file is refused, including after a reload (%s)", async (reload) => {
+  const here = await shared();
+  const { service, opened } = await here.visit();
+  const local = structuredClone(opened.snapshot);
+  const sheet = (local.sheets as Record<string, Snapshot>).data as Snapshot;
+  sheet.name = "This tab stayed here";
+  local.charts = { version: 2, entries: [{ title: "Held chart" }] };
+  const writer = pendingSaves.acquire(service, opened);
+  here.access.writes = false;
+  writer.schedule(() => local);
+  await writer.flush();
+  expect(writer.workbook.readOnly).toBe(true);
+  if (reload) {
+    await writer.keptVersion?.saved;
+    pendingSaves.drop(opened.container, service.webId);
+    await forgetOthersWorkbooks(BOB);
+  }
+  const editor = await openEditor(here);
+  try {
+    expect(mocks.mount.mock.calls[0]?.[1].snapshot.sheets).toMatchObject({
+      data: { name: "Data" },
+    });
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(labelled("Keep my changes as a copy")?.disabled).toBe(false);
+    });
+    await click(labelled("Keep my changes as a copy") as HTMLButtonElement);
+    await act(() => vi.waitFor(() => expect(mocks.push).toHaveBeenCalledOnce()));
+    const address = decodeURIComponent(
+      String(mocks.push.mock.calls[0]?.[0]).slice("/sheets/".length),
+    );
+    const copied = await service.open(address);
+    expect(copied.snapshot.sheets).toMatchObject({ data: { name: "This tab stayed here" } });
+    expect(copied.snapshot.charts).toEqual(local.charts);
+    expect((await here.visit()).opened.snapshot.charts).toBeUndefined();
+  } finally {
+    await editor.unmount();
+    pendingSaves.drop(opened.container, service.webId);
+  }
+  const next = await openEditor(here);
+  expect(labelled("Keep my changes as a copy")).toBeUndefined();
+  await next.unmount();
 });
 
 it("keeps listening while a second tab holds a copy and never replays changes from that tab", async () => {

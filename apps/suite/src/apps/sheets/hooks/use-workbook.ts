@@ -5,6 +5,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { type PrivateVersion, privateVersions } from "../lib/collaboration/device-copies";
 import { loadOfflineCopy, saveOfflineCopy } from "../lib/collaboration/offline-copy";
 import type { OpenedWorkbook, Snapshot, SnapshotSaved } from "../lib/contract";
 import { PrivateWorkbookError, WorkbookLinkError, WorkbookNotFoundError } from "../lib/contract";
@@ -20,6 +21,7 @@ export function useWorkbook(container: string) {
   const [attempt, setAttempt] = useState(0);
   // Set while the workbook shown is this device's last stored copy, not the pod's.
   const [offlineCopy, setOfflineCopy] = useState<Date>();
+  const [versions, setVersions] = useState<PrivateVersion[]>([]);
   const writer = useRef<ReturnType<typeof pendingSaves.acquire> | undefined>(undefined);
   const [behind, setBehind] = useState(false);
   // Edits from an earlier visit that can no longer be saved: only this screen has them.
@@ -42,6 +44,7 @@ export function useWorkbook(container: string) {
     setWorkbook(null);
     setError(undefined);
     setOfflineCopy(undefined);
+    setVersions([]);
     pendingSaves.connect(window, () => navigator.onLine);
     setBehind(false);
     setStranded(false);
@@ -58,13 +61,18 @@ export function useWorkbook(container: string) {
       update();
     };
     void open().then(
-      (opened) => {
+      async (opened) => {
         if (!live) return;
         // Follow public revisions in isolation, without touching any account's
         // writer or the edits it holds for the same workbook.
         if (!own && !opened.account) {
           attach(createPendingSaves().acquire(service, opened));
           return;
+        }
+        if (!own && webId) {
+          const kept = await privateVersions(webId, container);
+          if (!live) return;
+          setVersions(kept);
         }
         const pending = pendingSaves.get(container, webId);
         // Pause before rebinding a writer. Resume only through the session which
@@ -173,6 +181,7 @@ export function useWorkbook(container: string) {
     }
   };
   const { grantShared } = service;
+  const version = writer.current?.keptVersion;
   return {
     workbook,
     readOnly: workbook?.readOnly === true,
@@ -223,6 +232,9 @@ export function useWorkbook(container: string) {
     /** The edits on screen can't be saved here any more, and the edit log would undo them. */
     stranded,
     sharedView: !own && !stranded ? writer.current?.sharedView : undefined,
+    privateVersions: version
+      ? [version, ...versions.filter((saved) => saved.key !== version.key)]
+      : versions,
     /** The owner's pod refused this account's first write: the workbook is view only. */
     refuse: () => writer.current?.setReadOnly(true),
     /** Someone else's save is on the pod but not on screen: call `catchUp` when it suits. */

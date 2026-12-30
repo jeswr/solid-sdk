@@ -62,6 +62,7 @@ import { useWorkbook } from "../hooks/use-workbook";
 import { formatAge } from "../lib/age";
 import { answerSource } from "../lib/answer-source";
 import type { SaveStatus } from "../lib/autosave";
+import { copiedVersion, type PrivateVersion } from "../lib/collaboration/device-copies";
 import type { WorkbookCollaboration } from "../lib/collaboration/persistence";
 import {
   PrivateWorkbookError,
@@ -789,6 +790,21 @@ export function SheetEditor({ container }: { container: string }) {
       );
       await saveFile(`${title}.zip`, [new Uint8Array(data)], "application/zip");
     });
+  const versions = state.privateVersions ?? [];
+  const privateVersion = state.readOnly && !unsent ? versions[0] : undefined;
+  const otherVersions = privateVersion ? versions.slice(1) : versions;
+  const [onlyHere, setOnlyHere] = useState(false);
+  const last = versions[0];
+  useEffect(() => {
+    let live = true;
+    setOnlyHere(false);
+    void last?.saved.then((saved) => {
+      if (live) setOnlyHere(!saved);
+    });
+    return () => {
+      live = false;
+    };
+  }, [last]);
   const forCopy = (grid: Snapshot) => collaboration?.snapshotForCopy?.(grid) ?? grid;
   const downloadExcel = () =>
     action(async () => {
@@ -898,19 +914,24 @@ export function SheetEditor({ container }: { container: string }) {
         </SheetsLoadError>
       </AppFrame>
     );
-  const saveCopy = (name: string, leaving = false, resume = false) =>
+  const saveCopy = (name: string, leaving = false, resume = false, version?: PrivateVersion) =>
     action(async () => {
       if (!engine.current) return;
       const current = engine.current;
-      const snapshot = forCopy(current.snapshot());
+      const held = version ?? (leaving ? privateVersion : undefined);
+      const snapshot = held?.snapshot ?? forCopy(current.snapshot());
       const finish = leaving ? state.discardAfterCopy() : undefined;
       const copying = service.create({ title: name, snapshot, copy: true });
       // Capture the local state before awaiting the pod. Later edits need their own copy.
       const release =
-        leaving && (state.shared || unsent) && state.readOnly
+        !held && leaving && (state.shared || unsent) && state.readOnly
           ? service.dropUnsent?.(container, copying).catch(() => false)
           : undefined;
       const copy = await copying;
+      if (held && account)
+        await copiedVersion(account, container, held).catch(() =>
+          toast.info("Copy saved. The original version is still on this device."),
+        );
       const cleared = await release;
       if (engine.current !== current) return;
       if (cleared === false) {
@@ -1020,7 +1041,7 @@ export function SheetEditor({ container }: { container: string }) {
     ...dataTools.insert,
   ];
   const viewOnly: ViewOnlyReason =
-    state.readOnly && (state.isUnsaved() || unsent)
+    state.readOnly && (state.isUnsaved() || unsent || privateVersion)
       ? state.openWithAccount
         ? "unsent"
         : "lost"
@@ -1284,12 +1305,13 @@ export function SheetEditor({ container }: { container: string }) {
         <SheetsAccessNotice
           offline={offline}
           readOnly={state.readOnly}
-          reason={resumeAfterCopy ? "returning" : viewOnly}
+          reason={resumeAfterCopy ? "returning" : privateVersion ? "version" : viewOnly}
           offlineCopy={state.offlineCopy}
           from={
             state.shared && state.workbook ? { host: new URL(container).host, owner } : undefined
           }
         >
+          {onlyHere && <p>Only this tab has your changes. Keep a copy before you close it.</p>}
           {viewOnly !== "own" && (
             <div className="sht-access-actions">
               {(viewOnly === "maybe-editor" || viewOnly === "unsent") && (
@@ -1315,7 +1337,10 @@ export function SheetEditor({ container }: { container: string }) {
                 variant="outline"
                 disabled={busy || !chartEngine}
                 onClick={() =>
-                  void saveCopy(keeping ? `${title} (my copy)` : `${title} (copy)`, keeping)
+                  void saveCopy(
+                    keeping ? `${privateVersion?.title ?? title} (my copy)` : `${title} (copy)`,
+                    keeping,
+                  )
                 }
               >
                 {keeping ? "Keep my changes as a copy" : "Make a copy"}
@@ -1324,13 +1349,76 @@ export function SheetEditor({ container }: { container: string }) {
                 size="sm"
                 variant="outline"
                 disabled={busy || !chartEngine}
-                onClick={() => void downloadExcel()}
+                onClick={() =>
+                  privateVersion
+                    ? void action(() =>
+                        downloadAsExcel(privateVersion.title, privateVersion.snapshot),
+                      )
+                    : void downloadExcel()
+                }
               >
                 Download
               </Button>
             </div>
           )}
         </SheetsAccessNotice>
+        {otherVersions.length > 0 && (
+          <div className="sht-access-notice">
+            <p role="status">This device has an unsaved version of the spreadsheet.</p>
+            <Dialog>
+              <DialogTrigger asChild>
+                <Button size="sm" variant="outline">
+                  View unsaved versions
+                </Button>
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Unsaved versions on this device</DialogTitle>
+                  <DialogDescription>
+                    Each version keeps the sheets and charts as you left them. Saving a copy leaves
+                    the shared spreadsheet unchanged.
+                  </DialogDescription>
+                </DialogHeader>
+                <ul className="max-h-[50dvh] space-y-4 overflow-y-auto">
+                  {otherVersions.map((item) => (
+                    <li key={item.key} className="space-y-2">
+                      <p className="break-words">
+                        <bdi>{item.title}</bdi>
+                      </p>
+                      <p>
+                        {new Date(item.savedAt).toLocaleString("en-GB", {
+                          dateStyle: "medium",
+                          timeStyle: "short",
+                        })}
+                      </p>
+                      <div className="sht-access-actions">
+                        <Button
+                          size="sm"
+                          disabled={busy || offline || !chartEngine}
+                          onClick={() =>
+                            void saveCopy(`${item.title} (my copy)`, false, false, item)
+                          }
+                        >
+                          Save as a copy
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busy}
+                          onClick={() =>
+                            void action(() => downloadAsExcel(item.title, item.snapshot))
+                          }
+                        >
+                          Download
+                        </Button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </DialogContent>
+            </Dialog>
+          </div>
+        )}
         {earlier &&
           earlier.webId === account &&
           earlier.webId === templateSession?.webId &&
