@@ -1,7 +1,10 @@
 // AUTHORED-BY GPT-6.3 Astra
+import { parseRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch } from "@jeswr/guarded-fetch";
+import { containedResources } from "@jeswr/ldp-container";
 import { ACP, checkOwnerOnly, createOwnerOnlySweep } from "@jeswr/pod-access";
 import {
+  LDP,
   type PolicyEvidence,
   publicHttpsUrl,
   publicTransport,
@@ -323,6 +326,67 @@ function transport({ storageRoot, fetch }: EventsRepositoryOptions): typeof glob
   };
 }
 
+// All snapshots are bounded before buffering or cloning. A request file may be
+// arbitrarily large. Never read it while revoking its writer.
+async function turtleBody(response: Response, limit: number) {
+  requireAccess(
+    response.status === 200 &&
+      /^text\/turtle\s*(;|$)/i.test(response.headers.get("content-type") ?? ""),
+  );
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+  let length = 0;
+  let text = "";
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return text + decoder.decode();
+      length += value.byteLength;
+      requireAccess(length <= limit, "Hosted file is too large");
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    await reader.cancel();
+  }
+}
+
+async function emptyFile(io: typeof fetch, proof: Pick<HostedFile, "url" | "etag">) {
+  const response = await io(proof.url);
+  requireAccess(
+    response.headers.get("etag") === proof.etag && !(await turtleBody(response, 1024)).trim(),
+    "Expected the same empty file",
+  );
+}
+
+// A skipped, non-canonical or paged member is not proof of an empty folder.
+async function list(io: typeof fetch, url: string, allowed: ReadonlySet<string>) {
+  const response = await io(url);
+  const etag = strong(response.headers.get("etag"));
+  requireAccess(
+    !response.headers.has("content-range") && !/\bnext\b/i.test(response.headers.get("link") ?? ""),
+  );
+  const raw = await turtleBody(response, 2 * 1024 * 1024);
+  const dataset = await parseRdf(raw, "text/turtle", { baseIRI: url, maxQuads: 50_000 });
+  const members = containedResources(dataset, url);
+  let count = 0;
+  for (const q of dataset) {
+    if (q.predicate.value !== LDP.contains) continue;
+    requireAccess(q.subject.value === url && q.graph.termType === "DefaultGraph");
+    count++;
+  }
+  requireAccess(count === members.length && count <= 2048);
+  const present = new Set<string>();
+  for (const member of members) {
+    requireAccess(
+      member.termType === "NamedNode" && allowed.has(member.id),
+      "Another file is in the hosted event folder",
+    );
+    present.add(member.id);
+  }
+  return { present, etag };
+}
+
 // Share duplicate HEADs and control reads only inside one read-only observation.
 // Never carry a response over a write, an account check or a separate decision.
 function readSet(io: typeof fetch): typeof fetch {
@@ -331,7 +395,10 @@ function readSet(io: typeof fetch): typeof fetch {
     const key = `${init?.method ?? "GET"} ${String(input)}`;
     let answer = answers.get(key);
     if (!answer) {
-      answer = io(input, init);
+      answer = io(input, init).then(async (response) => {
+        if (init?.method === "HEAD" || !response.ok) return response;
+        return new Response(await turtleBody(response, 1_048_576), { headers: response.headers });
+      });
       answers.set(key, answer);
     }
     return (await answer).clone();
@@ -465,7 +532,7 @@ async function observation(
     for (let folder = parent(url); folder !== storageRoot; folder = parent(folder))
       await privateResource(folder);
   }
-  return { model, evidence, privateResource, parents };
+  return { model, evidence, privateResource, parents, fetch };
 }
 type Observation = Awaited<ReturnType<typeof observation>>;
 
@@ -500,15 +567,21 @@ export function createHostingAccess(
 
   // A create-only PUT reserves an empty name. Prove inheritance before the
   // reservation and again before installing an independent manager-only policy.
-  async function reserve(url: string, guard: HostingGuard, sharedParent = false) {
+  async function reserve(url: string, guard: HostingGuard, resume = false) {
     const view = await inspect();
     await view.parents(url);
     const head = await io(url, { method: "HEAD" });
-    if (sharedParent && head.ok) return view.privateResource(url);
-    requireAccess(head.status === 404, "That name is already in use or unavailable");
     const control = url + suffixFor(view.model);
-    requireAccess((await io(control)).status === 404, "That name already has access rules");
-    await changeFile(io, guard, { target: url, url, method: "PUT", ifMatch: null });
+    if (resume && head.ok) {
+      const actual = await view.privateResource(url);
+      if (actual.policyEtag) return actual;
+      if (url.endsWith("/")) await list(io, url, new Set());
+      else await emptyFile(io, actual);
+    } else {
+      requireAccess(head.status === 404, "That name is already in use or unavailable");
+      requireAccess((await io(control)).status === 404, "That name already has access rules");
+      await changeFile(io, guard, { target: url, url, method: "PUT", ifMatch: null });
+    }
     const current = await inspect();
     await current.parents(url);
     const inherited = await current.privateResource(url);
@@ -519,7 +592,7 @@ export function createHostingAccess(
       kind: url.endsWith("/") ? ("folder" as const) : ("resource" as const),
       fetch: conditional(io, effect, guard),
     };
-    const expected = await readGrants(url, roles);
+    const expected = await readGrants(url, { ...roles, fetch: current.fetch });
     const result = await setGrants([url], [named(owner, "manager")], {
       ...roles,
       expected,
@@ -532,13 +605,45 @@ export function createHostingAccess(
     requireAccess(proof.policyEtag && !proof.sealed && !proof.securing);
     return proof;
   }
+  // A response may have been lost at any create. Only finish the exact prefix
+  // of this reservation, with no guests, assignments or replies. If both files
+  // exist, return their current versions for the caller to compare with its log.
   async function prepareEvent(guard: HostingGuard) {
     await reserve(parent(paths.base), guard, true);
     await reserve(paths.base, guard, true);
-    for (const url of [paths.folder, paths.hosting, paths.invitees, paths.replies])
-      await reserve(url, guard);
-    const invitation = ownFile(await reserve(eventUrl, guard));
-    const log = ownFile(await reserve(paths.log, guard));
+    const ordered = [
+      paths.folder,
+      paths.hosting,
+      paths.invitees,
+      paths.replies,
+      eventUrl,
+      paths.log,
+    ];
+    const existing = new Set<string>();
+    if ((await io(paths.folder, { method: "HEAD" })).ok) {
+      const view = await inspect();
+      await view.parents(paths.folder);
+      existing.add(paths.folder);
+      for (const folder of [paths.folder, paths.hosting, paths.invitees, paths.replies]) {
+        if (!existing.has(folder)) continue;
+        const proof = await view.privateResource(folder);
+        const children = new Set(ordered.filter((entry) => parent(entry) === folder));
+        const { present, etag } = await list(io, folder, children);
+        requireAccess(proof.etag === etag);
+        for (const entry of present) existing.add(entry);
+      }
+      requireAccess(
+        ordered.slice(0, existing.size).every((url) => existing.has(url)),
+        "Couldn't confirm the unfinished draft",
+      );
+      if (existing.has(eventUrl) && !existing.has(paths.log))
+        await emptyFile(io, await view.privateResource(eventUrl));
+    }
+    for (const url of ordered) await reserve(url, guard, existing.has(url));
+    const final = await inspect();
+    await final.parents(paths.log);
+    const invitation = ownFile(await final.privateResource(eventUrl));
+    const log = ownFile(await final.privateResource(paths.log));
     return { invitation, log };
   }
   async function preparePrivate(url: string, guard: HostingGuard) {

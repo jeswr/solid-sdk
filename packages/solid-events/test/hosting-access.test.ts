@@ -446,3 +446,54 @@ describe.each(models)("%s private reservations", (model) => {
     expect(pod.writes).toEqual([]);
   });
 });
+
+describe.each(models)("%s interrupted setup", (model) => {
+  it("reopens after each lost create or policy response without replaying a write or reporting an empty policy as complete", async () => {
+    for (let lost = 1; lost <= 16; lost++) {
+      const pod = await hostingPod(model);
+      pod.hooks.after = ({ method }) => {
+        if (method === "PUT" && pod.writes.length === lost) throw new Error("Response lost");
+      };
+      await expect(pod.access.prepareEvent(pod.guard)).rejects.toThrow();
+      expect(pod.writes).toHaveLength(lost);
+      pod.hooks.after = undefined;
+      const fresh = createHostingAccess(pod.config, pod.paths.eventUrl);
+      const done = await fresh.prepareEvent(pod.guard);
+      expect(pod.writes).toHaveLength(16);
+      expect(new Set(pod.writes.map(({ url }) => url)).size).toBe(16);
+      expect(done.invitation.policyEtag).toBe(pod.get(pod.paths.eventUrl + pod.suffix).etag);
+      expect(done.log.policyEtag).toBe(pod.get(pod.paths.log + pod.suffix).etag);
+    }
+  }, 120000);
+
+  it("returns the current private reservation for reconciliation and never rewrites a non-empty draft or log", async () => {
+    const pod = await hostingPod(model);
+    const { paths, access, guard } = pod;
+    await access.prepareEvent(guard);
+    const invitation = pod.put(paths.eventUrl, "My existing draft");
+    const log = pod.put(paths.log, "My current log");
+    pod.reset();
+    const again = await access.prepareEvent(guard);
+    expect([again.invitation.etag, again.log.etag]).toEqual([invitation, log]);
+    expect(pod.writes).toHaveLength(0);
+    expect(pod.get(paths.eventUrl).body).toBe("My existing draft");
+    expect(pod.get(paths.log).body).toBe("My current log");
+    pod.remove(paths.log);
+    await expect(access.prepareEvent(guard)).rejects.toThrow();
+    expect(pod.writes).toHaveLength(0);
+  });
+
+  it("refuses foreign children before repairing a partial draft or widening any access", async () => {
+    const pod = await hostingPod(model);
+    const { paths, access, guard } = pod;
+    for (const url of [`${storageRoot}hosted/`, paths.base, paths.folder, paths.replies]) {
+      pod.put(url);
+      await pod.policy(url);
+    }
+    const foreign = `${paths.replies}unknown`;
+    pod.put(foreign, "Keep");
+    await expect(access.prepareEvent(guard)).rejects.toThrow();
+    expect(pod.writes).toEqual([]);
+    expect(pod.get(foreign).body).toBe("Keep");
+  });
+});
