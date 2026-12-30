@@ -113,6 +113,13 @@ LWS access grants and requests (`createAccessClient`) and the LWS role layer (`.
 discovery, envelope encoding, revocation, role projection, reserved or non-canonical targets,
 agent classes, request listing caps or approval binding.
 
+<!-- AUTHORED-BY GPT-6.3 Astra -->
+The read-only `./requests-solid` checks are `verifyStorageOwner` (guarded public HTTPS only,
+server-established boundary, exact profile storage) and `readPolicyEvidence` (strong
+resource and policy validators, strict WAC or explicitly trusted CSS ACP through the
+origin, raw modes and seal state). See “Read-only evidence” in README. The caller checks
+the exact expected rights, including members. Keep these checks separate from approval.
+
 Share notifications (`notify`, `notifier`, `ShareDelivery` outcomes): read [request and notification details](references/requests-and-notifications.md) first.
 `./requests-solid` `request()` is the only request sender: session `fetch` only inside the targets'
 described pim:Storage root (a discovered inbox only for its `solid:owner`), else `publicFetch` or `no-inbox`; Location only inside the inbox; `readGrantsWithReceipts` annotates only rows whose current role matches a live receipt.

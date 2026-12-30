@@ -1495,6 +1495,31 @@ These operations are not transactional: concurrent ancestor changes and races be
 last access check and deletion cannot be made atomic through the public APIs. No retries
 are automatic. Native moves retain the existing storage backend path unchanged.
 
+### Read-only evidence for individual Solid resources
+
+<!-- AUTHORED-BY GPT-6.3 Astra -->
+Use `verifyStorageOwner(file, { publicFetch, signal })` from `@jeswr/pod-access/requests-solid`
+before offering to open a link with an account. Pass a guarded, unauthenticated transport
+(with DNS checks in Node). The function uses only public HTTPS, refuses redirects, and
+returns `{ storageRoot, owner }` or `undefined` on uncertainty. It checks the nearest
+server-established storage and the exact WebID's `pim:storage`. If the server omits an
+owner it checks that storage's conventional CSS profile. Compare both values to the
+expected addresses. This does not authenticate a document or a person.
+
+In a trusted session use `readPolicyEvidence(url, { fetch, storageRoot, owner, model, acpDialect, signal })`
+from the same entry point. Its GET and HEAD requests require canonical addresses and strong
+resource and policy validators. It accepts a narrow Turtle subset at a single advertised
+`.acl` or `.acr`. For ACP pass `acpDialect: "css"` only from trusted deployment configuration.
+Its ancestor walk requires read access through the origin root, even above a path-based
+storage. WAC stops at the nearest existing policy. Ambiguous links, unknown rules, shared
+Control, self-management by others and shared defaults refuse the check.
+
+The result adds `etag`, `control`, `policyEtag` (null on verified absence), `model`,
+`sources`, `sealed` and `securing` to the raw modes. Compare the complete resource and
+member rights to the intended audience. A seal alone proves no such match. Use the
+opaque version only for the same role walk with kind `resource`. Recheck after every
+change. Neither reader writes, approves a request or changes existing role behaviour.
+
 ### Solid access requests
 
 <!-- AUTHORED-BY Claude Opus 5.5 -->

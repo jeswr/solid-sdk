@@ -175,7 +175,8 @@ describe("public storage owner evidence", () => {
       Object.defineProperty(new Response(null), "url", { value: root }),
       Object.defineProperty(new Response(null), "redirected", { value: true }),
       new Response(null, { status: 206 }),
-      new Response(" ".repeat(300000)),
+      new Response(null),
+      new Response(" ".repeat(300000), { headers: { "content-type": "text/turtle" } }),
     ]) {
       const pod = publicPod();
       const answer = await verifyStorageOwner(file, {
@@ -471,5 +472,78 @@ describe("strict control documents", () => {
         );
       await expect(pod.read(), threat).rejects.toThrow();
     }
+  });
+});
+
+describe("uncertain evidence", () => {
+  it("rejects an LWS identity even if there is also a Solid-looking access link", async () => {
+    const pod = await evidenceFixture("wac");
+    pod.heads.set(file, {
+      etag: '"e"',
+      link: `<${file}.acl>; rel=acl, <https://www.w3.org/ns/lws#StorageRoot>; rel=type`,
+    });
+    await expect(pod.read()).rejects.toThrow();
+  });
+  it("never skips an ACP ancestor when the role and strict link parsers disagree", async () => {
+    const pod = await evidenceFixture("acp");
+    pod.heads.set(folder, { etag: '"e"', link: `<${folder}.acr>; rel=ACL` });
+    pod.put(`${folder}.acr`, await fixture("acp", folder, [manager, selection()], true));
+    await expect(pod.read()).rejects.toThrow();
+  });
+  it("refuses to treat a client selector as a named WebID", async () => {
+    const pod = await evidenceFixture("acp");
+    pod.put(
+      `${file}.acr`,
+      await fixture("acp", file, [manager, selection("viewer", { type: "app", id: bob })]),
+    );
+    await expect(pod.read()).rejects.toThrow();
+  });
+  it("refuses a conflicting or foreign seal and a role response without Turtle", async () => {
+    const pod = await evidenceFixture("wac");
+    const control = `${file}.acl`;
+    await pod.change(file, (s) => sealDataset(s, control, bob));
+    await expect(pod.read()).rejects.toThrow();
+    pod.put(control, await fixture("wac", file));
+    await pod.change(file, (s) => {
+      sealDataset(s, control, owner);
+      markSecuring(s, control, owner);
+    });
+    await expect(pod.read()).rejects.toThrow();
+    pod.intercept((url) => (url === control ? new Response(null) : undefined));
+    await expect(pod.read()).rejects.toThrow();
+  });
+  it("does not infer permission from an inaccessible policy or a 404 chain", async () => {
+    const pod = await evidenceFixture("wac");
+    pod.docs.clear();
+    await expect(pod.read()).rejects.toThrow();
+    pod.intercept((url) =>
+      url === `${file}.acl` ? new Response(null, { status: 403 }) : undefined,
+    );
+    await expect(pod.read()).rejects.toThrow();
+  });
+  it("pins the dialect even when the link's extension is right", async () => {
+    const pod = await evidenceFixture("wac");
+    pod.heads.set(file, { etag: '"e"', link: `<${file}.acl>; rel="${ACP}accessControl"` });
+    await expect(pod.read()).rejects.toThrow();
+    expect(pod.calls).toHaveLength(1);
+  });
+  it("passes the live session signal to every read and checks it again before returning", async () => {
+    const pod = await evidenceFixture("wac");
+    const controller = new AbortController();
+    pod.intercept((url, init) => {
+      expect(init.signal).toBe(controller.signal);
+      if (url === `${file}.acl`) controller.abort();
+      return undefined;
+    });
+    await expect(
+      readPolicyEvidence(file, { ...pod.options, signal: controller.signal }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+  });
+  it("refuses a description claiming both storage models", async () => {
+    const pod = publicPod();
+    properties(DataFactory.namedNode(storageRoot), pod.description)
+      .values(`${RDF}type`)
+      .add("https://www.w3.org/ns/lws#Storage");
+    expect(await pod.verify()).toBeUndefined();
   });
 });

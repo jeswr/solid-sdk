@@ -226,3 +226,7 @@ export async function acpRecords(
   }
   throw new Error("The access records folder ACL kept changing");
 }
+
+// AUTHORED-BY GPT-6.3 Astra
+// Also check inherited controls and ACR-self management in the evidence reader.
+export { verify as verifyAcpDocument };
