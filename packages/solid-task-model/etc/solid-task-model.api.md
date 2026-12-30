@@ -172,6 +172,7 @@ export interface ContactData {
 
 // @public
 export class ContactGroup extends TermWrapper {
+    get contactMembers(): Set<string>;
     get id(): string;
     get inAddressBook(): string | undefined;
     set inAddressBook(value: string | undefined);
@@ -180,6 +181,7 @@ export class ContactGroup extends TermWrapper {
     get members(): Set<string>;
     get name(): string | undefined;
     set name(value: string | undefined);
+    setContactMembers(ids: readonly string[], names?: ReadonlyMap<string, string>): void;
     setMembers(members: string[]): void;
     get types(): Set<string>;
 }
@@ -236,7 +238,9 @@ export function parseAddressBook(bookDocUrl: string, dataset: DatasetCore): Addr
 export function parseAddressBookTtl(bookDocUrl: string, body: string, contentType?: string | null): Promise<AddressBookData | undefined>;
 
 // @public
-export function parseGroup(groupDocUrl: string, dataset: DatasetCore): ContactGroupData | undefined;
+export function parseGroup(groupDocUrl: string, dataset: DatasetCore, options?: {
+    resolveMembers?: boolean;
+}): ContactGroupData | undefined;
 
 // @public
 export function parseGroupTtl(groupDocUrl: string, body: string, contentType?: string | null): Promise<ContactGroupData | undefined>;

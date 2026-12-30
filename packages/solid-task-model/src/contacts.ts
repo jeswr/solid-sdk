@@ -388,6 +388,7 @@ const WEBSITE = [VCARD_URL, VCARD_HAS_URL];
 const ORGANIZATION_WEBSITE = [schema("url"), ...WEBSITE];
 // contacts-pane 4.1.0 webidControl.ts:166 and solid-logic 6.2.0 contactsDirectory.ts:70.
 const SOLIDOS_WEB_ID = vcard("WebID");
+const OWL_SAME_AS = "http://www.w3.org/2002/07/owl#sameAs";
 const isWebAddress = (value: string) =>
   isRdfHttpIri(value) && httpIriOrUndefined(value) !== undefined;
 
@@ -952,15 +953,23 @@ export class ContactGroup extends TermWrapper {
     OptionalAs.object(this, VCARD_FN, value, LiteralFrom.string);
   }
 
-  /** `vcard:inAddressBook` — the owning address book IRI. */
+  /** The book, given directly or by SolidOS's reverse `vcard:includesGroup` link. */
   get inAddressBook(): string | undefined {
-    return OptionalFrom.subjectPredicate(this, VCARD_IN_ADDRESS_BOOK, NamedNodeAs.string);
+    const direct = OptionalFrom.subjectPredicate(this, VCARD_IN_ADDRESS_BOOK, NamedNodeAs.string);
+    if (direct) return direct;
+    for (const { subject } of this.dataset.match(
+      null,
+      this.factory.namedNode(VCARD_INCLUDES_GROUP),
+      this.factory.namedNode(this.id),
+    ))
+      if (subject.termType === "NamedNode") return subject.value;
+    return undefined;
   }
   set inAddressBook(value: string | undefined) {
     OptionalAs.object(this, VCARD_IN_ADDRESS_BOOK, value, NamedNodeFrom.string);
   }
 
-  /** `vcard:hasMember` — the member contact IRIs (live set). */
+  /** Raw `vcard:hasMember` IRIs (live set), including the WebIDs used by `acl:agentGroup`. */
   get members(): Set<string> {
     return SetFrom.subjectPredicate(
       this,
@@ -968,6 +977,94 @@ export class ContactGroup extends TermWrapper {
       NamedNodeAs.string,
       NamedNodeFrom.string,
     );
+  }
+
+  // contacts-pane contactLogic.ts:196–213. A member named in this document is
+  // already a card. Otherwise SolidOS may have linked that WebID to several cards.
+  private cardsByWebId(): Map<string, string[]> {
+    const linked = new Map<string, string[]>();
+    const members = this.members;
+    const fn = this.factory.namedNode(VCARD_FN);
+    for (const { subject, object } of this.dataset.match(
+      null,
+      this.factory.namedNode(OWL_SAME_AS),
+    )) {
+      if (
+        subject.termType !== "NamedNode" ||
+        object.termType !== "NamedNode" ||
+        !members.has(subject.value) ||
+        this.dataset.match(subject, fn).size
+      )
+        continue;
+      const ids = linked.get(subject.value) ?? [];
+      ids.push(object.value);
+      linked.set(subject.value, ids);
+    }
+    return linked;
+  }
+
+  /** Contact IDs for display, including direct members without an alias. Never use for access checks. */
+  get contactMembers(): Set<string> {
+    const linked = this.cardsByWebId();
+    const ids = new Set<string>();
+    for (const member of this.members) for (const id of linked.get(member) ?? [member]) ids.add(id);
+    return ids;
+  }
+
+  /**
+   * Edit a list of cards. Keep existing WebID memberships and their aliases while in use.
+   * A new card joins as itself. Looking up its WebID here could grant access to other resources.
+   */
+  setContactMembers(ids: readonly string[], names?: ReadonlyMap<string, string>): void {
+    const wanted = new Set(ids);
+    const added = new Set(wanted);
+    const removed = new Set<string>();
+    const members = this.members;
+    const linked = this.cardsByWebId();
+    const hasMember = this.factory.namedNode(VCARD_HAS_MEMBER);
+    const shared = new Set<string>();
+    for (const [member, cards] of linked) {
+      if (this.dataset.match(null, hasMember, this.factory.namedNode(member)).size < 2) continue;
+      const keep = cards.filter((id) => wanted.has(id));
+      if (keep.length && keep.length < cards.length)
+        throw new Error("This WebID also links these cards to another group in this file.");
+      shared.add(member);
+    }
+    for (const member of [...members]) {
+      const aliases = linked.get(member);
+      const cards = aliases ?? [member];
+      for (const card of cards) {
+        added.delete(card);
+        if (wanted.has(card)) continue;
+        removed.add(card);
+        if (aliases && !shared.has(member)) {
+          const webId = new TermWrapper(member, this.dataset, this.factory);
+          SetFrom.subjectPredicate(
+            webId,
+            OWL_SAME_AS,
+            NamedNodeAs.string,
+            NamedNodeFrom.string,
+          ).delete(card);
+        }
+      }
+      if (!cards.some((card) => wanted.has(card))) members.delete(member);
+    }
+    for (const id of removed) {
+      const card = this.factory.namedNode(id);
+      if (
+        this.dataset.match(null, hasMember, card).size ||
+        this.dataset.match(null, this.factory.namedNode(OWL_SAME_AS), card).size
+      )
+        continue;
+      const contact = new Contact(card, this.dataset, this.factory);
+      if (!contact.isIndividual && !contact.isOrganization) contact.name = undefined;
+    }
+    for (const id of added) {
+      if (!isHttpIri(id)) continue;
+      members.add(id);
+      const name = names?.get(id);
+      if (name) new Contact(id, this.dataset, this.factory).name = name;
+    }
   }
 
   /**
@@ -1172,15 +1269,17 @@ export async function parsePersonTtl(
 
 /**
  * Parse a contact group out of a dataset, or `undefined` if the subject
- * (`${groupDocUrl}#this`) is not a `vcard:Group`.
+ * (`${groupDocUrl}#this`) is not a `vcard:Group`. Pass `resolveMembers` to show cards in
+ * the contacts list. The default returns the actual members, as required by access checks.
  */
 export function parseGroup(
   groupDocUrl: string,
   dataset: DatasetCore,
+  options?: { resolveMembers?: boolean },
 ): ContactGroupData | undefined {
   const group = new ContactGroup(groupSubject(groupDocUrl), dataset, DataFactory);
   if (!group.isGroup) return undefined;
-  const members = [...group.members];
+  const members = [...(options?.resolveMembers ? group.contactMembers : group.members)];
   const data: ContactGroupData = { name: group.name ?? "" };
   if (group.inAddressBook !== undefined) data.inAddressBook = group.inAddressBook;
   if (members.length > 0) data.members = members;

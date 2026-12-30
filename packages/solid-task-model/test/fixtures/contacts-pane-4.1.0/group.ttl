@@ -1,0 +1,9 @@
+# AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
+# Captured from contacts-pane 4.1.0 in mashlib 3.1.2 on CSS 7.
+<../index.ttl#this> <http://www.w3.org/2006/vcard/ns#includesGroup> <#this>.
+<#this> a <http://www.w3.org/2006/vcard/ns#Group>;
+    <http://www.w3.org/2006/vcard/ns#fn> "Garden team";
+    <http://www.w3.org/2006/vcard/ns#hasMember> <../Person/68bb6f9d-74b3-4c85-bef0-d8314e266010/index.ttl#this>, <../../../bob/profile/card#me>.
+<../Person/68bb6f9d-74b3-4c85-bef0-d8314e266010/index.ttl#this> <http://www.w3.org/2006/vcard/ns#fn> "Elm Works".
+<../Person/5c777398-0e19-481a-92de-ee06751dedbc/index.ttl#this> <http://www.w3.org/2006/vcard/ns#fn> "Mira Dale".
+<../../../bob/profile/card#me> <http://www.w3.org/2002/07/owl#sameAs> <../Person/5c777398-0e19-481a-92de-ee06751dedbc/index.ttl#this>.

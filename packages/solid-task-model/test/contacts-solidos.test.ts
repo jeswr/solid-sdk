@@ -1,11 +1,14 @@
 // AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 import { readFileSync } from "node:fs";
 import { parseRdf } from "@jeswr/fetch-rdf";
+import { NamedNodeAs, NamedNodeFrom, SetFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
 import { describe, expect, it } from "vitest";
 import {
   buildPerson,
   Contact,
+  ContactGroup,
+  parseGroup,
   parsePerson,
   parsePersonTtl,
   personSubject,
@@ -92,4 +95,111 @@ describe("contacts-pane 4.1.0", () => {
     const turtle = await serializePerson(person, { name: "Mira", webId: bob }, { solidOS: true });
     expect((await parsePersonTtl(person, turtle))?.webId).toBe(bob);
   });
+});
+
+const garden = `${book}Group/Garden_team.ttl`;
+const mira = personSubject(person);
+const elm = personSubject(org);
+const sameAs = "http://www.w3.org/2002/07/owl#sameAs";
+
+describe("contacts-pane 4.1.0 group documents", () => {
+  it("distinguishes the contacts on screen from the members used by acl:agentGroup", async () => {
+    const graph = await captured("group", garden);
+    const group = new ContactGroup(`${garden}#this`, graph, DataFactory);
+    expect(parseGroup(garden, graph)).toEqual({
+      name: "Garden team",
+      inAddressBook: `${book}index.ttl#this`,
+      members: [elm, bob],
+    });
+    expect(parseGroup(garden, graph, { resolveMembers: true })?.members).toEqual([elm, mira]);
+    expect(group.contactMembers).toEqual(new Set([elm, mira]));
+    expect([...group.members]).toEqual([elm, bob]);
+    const before = [...graph];
+    group.setContactMembers([elm, mira]);
+    expect([...graph]).toEqual(before);
+  });
+
+  it("keeps a shared WebID until its last card is removed, and leaves other facts alone", async () => {
+    const graph = await captured("group", garden);
+    const group = new ContactGroup(`${garden}#this`, graph, DataFactory);
+    const bobCards = SetFrom.subjectPredicate(
+      new TermWrapper(bob, graph, DataFactory),
+      sameAs,
+      NamedNodeAs.string,
+      NamedNodeFrom.string,
+    );
+    const second = `${book}Person/second/index.ttl#this`;
+    bobCards.add(second);
+    const contact = new Contact(mira, graph, DataFactory);
+    contact.note = "Keep this";
+    expect(group.contactMembers).toEqual(new Set([elm, mira, second]));
+    group.setContactMembers([elm, second]);
+    expect(group.members.has(bob)).toBe(true);
+    expect([...bobCards]).toEqual([second]);
+    expect(contact.name).toBeUndefined();
+    expect(contact.note).toBe("Keep this");
+    group.setContactMembers([elm]);
+    expect(group.members.has(bob)).toBe(false);
+    expect(bobCards.size).toBe(0);
+    expect(group.contactMembers).toEqual(new Set([elm]));
+    group.setContactMembers([mira], new Map([[mira, "Mira Oak"]]));
+    expect([...group.members]).toEqual([mira]);
+    expect(contact.name).toBe("Mira Oak");
+    expect(new Contact(elm, graph, DataFactory).name).toBeUndefined();
+  });
+
+  it("keeps bare WebIDs and old-style names, and leaves aliases of non-members alone", async () => {
+    const graph = await captured("group", garden);
+    const group = new ContactGroup(`${garden}#this`, graph, DataFactory);
+    const guest = "https://guest.example/profile#me";
+    group.members.add(guest);
+    const old = SetFrom.subjectPredicate(
+      new TermWrapper(elm, graph, DataFactory),
+      sameAs,
+      NamedNodeAs.string,
+      NamedNodeFrom.string,
+    );
+    old.add(guest);
+    const extra = SetFrom.subjectPredicate(
+      new TermWrapper(`${book}#unknown`, graph, DataFactory),
+      sameAs,
+      NamedNodeAs.string,
+      NamedNodeFrom.string,
+    );
+    extra.add(mira);
+    expect(group.contactMembers).toEqual(new Set([elm, guest, mira]));
+    group.setContactMembers([elm, guest]);
+    expect([...old]).toEqual([guest]);
+    expect([...extra]).toEqual([mira]);
+    expect([...group.members]).toEqual([elm, guest]);
+  });
+});
+
+it("leaves another group's names and WebID links intact in a shared document", async () => {
+  const graph = await captured("group", garden);
+  const group = new ContactGroup(`${garden}#this`, graph, DataFactory);
+  const also = new ContactGroup(`${garden}#other`, graph, DataFactory).mark();
+  also.members.add(elm);
+  also.members.add(bob);
+  group.setContactMembers([]);
+  expect(group.members.size).toBe(0);
+  expect(also.contactMembers).toEqual(new Set([elm, mira]));
+  expect(new Contact(mira, graph, DataFactory).name).toBe("Mira Dale");
+  expect(new Contact(elm, graph, DataFactory).name).toBe("Elm Works");
+});
+
+it("refuses to split an alias shared between groups in the same document", async () => {
+  const graph = await captured("group", garden);
+  const group = new ContactGroup(`${garden}#this`, graph, DataFactory);
+  new ContactGroup(`${garden}#other`, graph, DataFactory).mark().members.add(bob);
+  const links = SetFrom.subjectPredicate(
+    new TermWrapper(bob, graph, DataFactory),
+    sameAs,
+    NamedNodeAs.string,
+    NamedNodeFrom.string,
+  );
+  links.add(`${book}Person/second/index.ttl#this`);
+  const before = [...graph];
+  expect(() => group.setContactMembers([mira])).toThrow("another group");
+  expect([...graph]).toEqual(before);
 });

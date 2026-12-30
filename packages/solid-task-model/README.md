@@ -206,6 +206,12 @@ organisation card. `organization` is a person's employer. When writing a WebID f
 the address as text with both `vcard:WebID` (the directory and removal control) and `vcard:WebId`
 (older Suite readers). Existing WebIDs in either spelling are read without rewriting them.
 
+`ContactGroup.members` gives the actual `vcard:hasMember` values for access checks. For a contacts
+list, use `contactMembers` or pass `{ resolveMembers: true }` to `parseGroup`. This follows SolidOS's
+`owl:sameAs` links from WebIDs to cards within the group document. `setContactMembers` keeps a
+WebID until its last card leaves the group. It adds new cards by their own identifiers so that a
+label does not give their WebIDs access to resources shared with the group.
+
 | Field of `ContactData` and `Contact` | RDF written | Also read |
 | --- | --- | --- |
 | `phones`, `emails` | `vcard:hasTelephone [ a vcard:Cell ; vcard:value <tel:…> ]`, `vcard:hasEmail [ a vcard:Home ; vcard:value <mailto:…> ]` | a named node, `vcard:hasValue`, a direct link |
