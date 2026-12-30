@@ -7,7 +7,7 @@ import { HealthAllergy, NoKnownAllergies } from "@jeswr/solid-health";
 import { parseMeal, parseSymptom } from "@jeswr/solid-health-diary";
 import { NS } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
-import { allergyIn, allergyText } from "@/apps/health/lib/data/allergies";
+import { allergyIn, allergySummary, currentAllergies } from "@/apps/health/lib/data/allergies";
 import { packageDataset } from "@/apps/health/lib/data/diary";
 import { scheduledDoses } from "@/apps/health/lib/data/doses";
 import { CATALOGUE, type MetricId, oneSourceADay, valueIn } from "@/apps/health/lib/data/metrics";
@@ -259,24 +259,29 @@ export function health(source: PodSource): PodItem[] {
       }),
     ];
   });
-  const allergies = read((doc, url, modified) => {
+  const history = read((doc, url, modified) => {
     const entry = allergyIn(url, doc);
-    if (!entry) return [];
-    return [
-      item({
-        url,
-        kind: "health",
-        app: "health",
-        href: "/health/medications#allergies",
-        title: entry.name,
-        text: allergyText(entry, true),
-        facts: [
-          ...fact("type", entry.kind === "none" ? "allergy statement" : "allergy"),
-          ...fact("status", entry.status),
-        ],
-        modified,
-      }),
-    ];
+    return entry ? [{ entry, url, modified }] : [];
+  });
+  const current = new Set(currentAllergies(history.map(({ entry }) => entry)));
+  const allergies = history.map(({ entry, url, modified }) => {
+    const historical = !current.has(entry);
+    return item({
+      url,
+      kind: "health",
+      app: "health",
+      href: "/health/medications#allergies",
+      title: entry.name,
+      text: historical ? `Historical statement from ${entry.date}` : allergySummary(entry),
+      facts: [
+        ...fact("type", entry.kind === "none" ? "allergy statement" : "allergy"),
+        ...fact(
+          "status",
+          historical ? "historical" : entry.kind === "none" ? "stated" : entry.status,
+        ),
+      ],
+      modified,
+    });
   });
   return [...allergies, ...clinical, ...effort, ...measured, ...diary(source)];
 }

@@ -211,3 +211,94 @@ it("orders allergy exports with a first date, a statement date or neither, and h
   );
   expect(JSON.parse(json).entry).toHaveLength(3);
 });
+
+describe("what can be presented as current allergy information", () => {
+  const absence = { ...sample, kind: "none" as const, name: "No known allergies" };
+  const range = { start: new Date("2026-11-01"), end: new Date("2026-11-11") };
+  it("retains dated history but only shares the latest statement, or the actual records if any", async () => {
+    const { appointment, loadAppointment } = await import(
+      "../src/apps/health/lib/data/appointment"
+    );
+    const { exportHealth } = await import("../src/apps/health/lib/data/export");
+    const store = setup();
+    const download = (includeAllergyNotes: boolean) =>
+      exportHealth(store, range, {
+        clock: () => range.end,
+        uuid: () => crypto.randomUUID(),
+        unsaved: [],
+        includeAllergyNotes,
+      });
+    await saveAllergy(store, "statement", absence);
+    await saveAllergy(store, "earlier", { ...absence, date: "2022-09-12" });
+    const earlier = await loadAppointment(store, range);
+    expect.soft(earlier.allergies?.map((x) => x.date)).toEqual([absence.date]);
+    const only = await download(false);
+    expect.soft(only.counts.allergies).toEqual(1);
+    expect.soft(only.json).toContain('"unconfirmed"');
+    await saveAllergy(store, "one", sample);
+    const data = await loadAppointment(store, range);
+    expect.soft(data.allergies).toMatchObject([sample]);
+    expect
+      .soft(
+        appointment({ ...data, allergies: await loadAllergies(store) }, range, range.end).allergies,
+      )
+      .toMatchObject([sample]);
+    const file = await download(false);
+    expect.soft(file.json).not.toContain(absence.name);
+    expect.soft(file.json).not.toContain(sample.note);
+    expect.soft(file.json).toContain(sample.reaction);
+    expect.soft((await download(true)).json).toContain(sample.note);
+    expect(await loadAllergies(store)).toHaveLength(3);
+  });
+
+  it("keeps an imported absence out of a mixed preview or a pod that already lists an allergy", async () => {
+    const { allergyFile } = await import("../src/apps/health/lib/data/allergy-file");
+    const { serialiseFhirBundle } = await import("../src/apps/health/lib/fhir");
+    const { previewHealthFile, saveHealthFile } = await import(
+      "../src/apps/health/lib/data/fhir-import"
+    );
+    const file = (list: AllergyDraft[]) =>
+      previewHealthFile(
+        serialiseFhirBundle(
+          {
+            observations: [],
+            conditions: [],
+            medications: [],
+            allergies: list.map(allergyFile),
+          },
+          { clock: () => range.end, uuid: () => crypto.randomUUID() },
+        ),
+      );
+    const combined = file([absence, sample]);
+    expect.soft(combined.allergies).toEqual([sample]);
+    expect.soft(combined.unsupported).toBe(1);
+    const store = setup();
+    await saveAllergy(store, "one", sample);
+    const saved = await saveHealthFile(
+      store,
+      root,
+      file([absence]),
+      () => {},
+      new AbortController().signal,
+    );
+    expect.soft(saved).toMatchObject({ added: 0, kept: 1 });
+    expect(await loadAllergies(store)).toMatchObject([sample]);
+  });
+
+  it("does not recognise a reaction or an unverified free-text name as a statement", async () => {
+    const { allergyFile, allergyDraft } = await import("../src/apps/health/lib/data/allergy-file");
+    const { allergyResource } = await import("../src/apps/health/lib/fhir/allergy");
+    const store = setup();
+    await expect(
+      saveAllergy(store, "fake", { ...sample, name: "   NO KNOWN allergies " }),
+    ).rejects.toThrow();
+    const patient = { display: "Patient not supplied" as const };
+    const statement = allergyResource(allergyFile(absence, 0), patient);
+    expect(allergyDraft({ ...statement, type: "allergy" })).toBeUndefined();
+    expect(allergyDraft({ ...statement, note: [{ text: "Follow up" }] })).toBeUndefined();
+    delete statement.verificationStatus;
+    expect(allergyDraft(statement)).toBeUndefined();
+    const literal = { ...sample, reaction: "Reaction not recorded" };
+    expect(allergyDraft(allergyResource(allergyFile(literal, 0), patient))).toEqual(literal);
+  });
+});

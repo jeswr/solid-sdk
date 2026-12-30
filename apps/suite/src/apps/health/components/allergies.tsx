@@ -6,13 +6,15 @@ import { useCallback, useState } from "react";
 import {
   type Allergy,
   type AllergyDraft,
-  allergyText,
+  allergySummary,
   blankAllergy,
+  currentAllergies,
   loadAllergies,
   matchAllergy,
   noneName,
   removeAllergy,
   saveAllergy,
+  statementName,
 } from "../lib/data/allergies";
 import { diaryDay } from "../lib/diary-time";
 import { useHealth, useHealthResource } from "../state/health-context";
@@ -80,14 +82,34 @@ function AllergySheet({
     },
   });
   async function send(remove = false) {
+    if (!remove && !statement && statementName(draft.name)) {
+      fail("Enter a substance here. Use a dated statement to record no known allergies.");
+      return;
+    }
     busy(true);
     fail("");
     try {
       if (remove && old) onDelete(await mutate(() => removeAllergy(store, old), undefined, true));
-      else await mutate(() => saveAllergy(store, id, draft, old), "Allergy record saved", true);
+      else
+        await mutate(
+          async () => {
+            if (statement && (await loadAllergies(store)).some((entry) => entry.kind !== "none")) {
+              throw new Error("statement conflict");
+            }
+            await saveAllergy(store, id, draft, old);
+          },
+          "Allergy record saved",
+          true,
+        );
       finish();
-    } catch {
+    } catch (error) {
       busy(false);
+      if (error instanceof Error && error.message === "statement conflict") {
+        fail(
+          "An allergy or intolerance is already recorded. Check your list before making a statement.",
+        );
+        return;
+      }
       fail(
         "Couldn't save this change. Check your connection or reopen the latest record. Your entries are still here.",
       );
@@ -185,7 +207,9 @@ export function Allergies() {
   const { invalidate, mutate, saving } = useHealth();
   const [editor, edit] = useState<Editor>();
   const [undo, restore] = useState<Restore>();
-  const list = state.status === "ready" ? state.data : [];
+  const all = state.status === "ready" ? state.data : [];
+  const list = currentAllergies(all);
+  const earlier = all.filter((item) => item.kind === "none" && !list.includes(item));
   return (
     <section id="allergies" className="hlt-panel" aria-label="Allergies and intolerances">
       <h2>Allergies and intolerances</h2>
@@ -208,15 +232,34 @@ export function Allergies() {
                 type="button"
                 onClick={() => edit({ old: item, statement: item.kind === "none" })}
               >
-                {allergyText(item, true)}
+                {allergySummary(item, true)}
               </button>
             </p>
           ))}
+          {earlier.length > 0 && (
+            <details>
+              <summary>Earlier statements ({earlier.length})</summary>
+              <p className="hlt-muted">
+                These dates are kept for your records and left out of summaries and files.
+              </p>
+              {earlier.map((item) => (
+                <p key={item.id}>
+                  <button
+                    type="button"
+                    className="hlt-text-button"
+                    onClick={() => edit({ old: item, statement: true })}
+                  >
+                    Statement from {item.date}
+                  </button>
+                </p>
+              ))}
+            </details>
+          )}
           <div className="hlt-allergy-actions">
             <Button variant="outline" size="sm" onClick={() => edit({ statement: false })}>
               Add allergy
             </Button>
-            {!list.some((item) => item.kind === "none" || item.status === "active") && (
+            {list.length === 0 && (
               <Button size="sm" variant="ghost" onClick={() => edit({ statement: true })}>
                 Record no known allergies
               </Button>

@@ -4,7 +4,7 @@
 import { Button } from "@jeswr/suite-ui";
 import { FileJson } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { allergyText } from "../lib/data/allergies";
+import { allergySummary } from "../lib/data/allergies";
 import { schedule } from "../lib/data/export";
 import {
   type HealthFile,
@@ -89,7 +89,7 @@ const Preview = memo(function Preview({ file }: { file: HealthFile }) {
         <details open>
           <summary>Allergies and intolerances ({file.allergies.length})</summary>
           {file.allergies.map((item) => (
-            <p key={allergyText(item, true)}>{allergyText(item, true)}</p>
+            <p key={allergySummary(item, true)}>{allergySummary(item, true)}</p>
           ))}
         </details>
       )}

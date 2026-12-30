@@ -3,7 +3,7 @@
 
 import { diaryDay, shift } from "../diary-time";
 import type { Measurement, MetricKind, Range } from "../model";
-import { type Allergy, loadAllergies } from "./allergies";
+import { type Allergy, currentAllergies, loadAllergies } from "./allergies";
 import type { DiaryEntry } from "./diary";
 import { type DoseRecord, isCurrent, loadDoses, scheduledDoses } from "./doses";
 import { type PressurePair, pairBloodPressure } from "./export";
@@ -66,7 +66,7 @@ export async function loadAppointment(
     loadAllergies(store),
   ]);
   return {
-    ...(allergies.length ? { allergies } : {}),
+    ...(allergies.length ? { allergies: currentAllergies(allergies) } : {}),
     medications,
     conditions,
     immunisations,
@@ -346,7 +346,7 @@ export function appointment(records: AppointmentRecords, range: Range, now: Date
         (record) => !isCurrent(record, now) && (record.endDate as string) >= firstDay,
       ),
     ),
-    ...(records.allergies ? { allergies: records.allergies } : {}),
+    ...(records.allergies ? { allergies: currentAllergies(records.allergies) } : {}),
     conditions: [...records.conditions].sort(newest),
     immunisations: [...records.immunisations].sort(newest),
     pressure: pressureSummary(entries),

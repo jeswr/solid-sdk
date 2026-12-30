@@ -1,11 +1,14 @@
 // AUTHORED-BY GPT-6.3 Astra
 import { type AllergyInput, type AllergyResource, CLINICAL, VERIFICATION } from "../fhir/allergy";
-import { type AllergyDraft, blankAllergy, noneName } from "./allergies";
+import { type AllergyDraft, blankAllergy, noneName, statementName } from "./allergies";
 
 const coding = (system: string, code: string) => ({
   coding: [{ system, code }] as [{ system: string; code: string }],
 });
 const unspecified = "Reaction not recorded";
+// A severity with no description still needs a manifestation in R4. Quote
+// that exact placeholder if it was the person's own reaction text.
+const reserved = /^(?:Reported: )*Reaction not recorded$/u;
 export function allergyFile(entry: AllergyDraft, index: number): AllergyInput {
   const { name, kind, date, verification, status, confirmedBy, reaction, severity, note } = entry;
   const base = {
@@ -18,7 +21,7 @@ export function allergyFile(entry: AllergyDraft, index: number): AllergyInput {
       ...base,
       recordedDate: date,
       clinicalStatus: coding(CLINICAL, "active"),
-      verificationStatus: coding(VERIFICATION, "confirmed"),
+      verificationStatus: coding(VERIFICATION, "unconfirmed"),
     };
   return {
     ...base,
@@ -31,7 +34,15 @@ export function allergyFile(entry: AllergyDraft, index: number): AllergyInput {
       ? {
           reaction: [
             {
-              manifestation: [{ text: reaction.trim() ? reaction : unspecified }],
+              manifestation: [
+                {
+                  text: !reaction.trim()
+                    ? unspecified
+                    : reserved.test(reaction)
+                      ? `Reported: ${reaction}`
+                      : reaction,
+                },
+              ],
               ...(severity ? { severity } : {}),
             },
           ],
@@ -44,8 +55,22 @@ export function allergyDraft(resource: AllergyResource): AllergyDraft | undefine
   const verification = resource.verificationStatus?.coding[0].code ?? "unconfirmed";
   if (verification === "entered-in-error" || verification === "refuted") return;
   const name = resource.code.text;
-  if (name === noneName) {
-    if (!resource.recordedDate || resource.clinicalStatus?.coding[0].code !== "active") return;
+  if (statementName(name)) {
+    // Accept our earlier "confirmed" files as well as self-reported statements.
+    // Never reinterpret a named intolerance or a reaction as an absence.
+    if (
+      name !== noneName ||
+      !resource.recordedDate ||
+      resource.clinicalStatus?.coding[0].code !== "active" ||
+      !resource.verificationStatus ||
+      verification === "presumed" ||
+      resource.type ||
+      resource.onsetDateTime ||
+      resource.reaction ||
+      resource.asserter ||
+      resource.note
+    )
+      return;
     return { ...blankAllergy, name, kind: "none", date: resource.recordedDate.slice(0, 10) };
   }
   const reaction = resource.reaction?.[0];
@@ -58,7 +83,12 @@ export function allergyDraft(resource: AllergyResource): AllergyDraft | undefine
     date: resource.onsetDateTime?.slice(0, 10) ?? "",
     note: resource.note?.[0].text ?? "",
     confirmedBy: resource.asserter?.display ?? "",
-    reaction: words === unspecified ? "" : (words ?? ""),
+    reaction:
+      words && reserved.test(words)
+        ? words === unspecified
+          ? ""
+          : words.slice("Reported: ".length)
+        : (words ?? ""),
     severity: reaction?.severity ?? "",
   };
 }

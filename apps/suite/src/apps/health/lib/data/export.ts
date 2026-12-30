@@ -1,4 +1,4 @@
-import { type AllergyDraft, loadAllergies } from "./allergies";
+import { type AllergyDraft, currentAllergies, loadAllergies } from "./allergies";
 import { allergyFile } from "./allergy-file";
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
@@ -129,7 +129,6 @@ function workoutDetail(workout: WorkoutSummary) {
     `Workout: ${kind || "kind not recorded"}`,
     ...(distance ? [`Distance: ${distance}`] : []),
     ...(workout.calories === undefined ? [] : [`Calories: ${Math.round(workout.calories)} kcal`]),
-    ...(workout.note ? [workout.note] : []),
   ].join("\n");
 }
 
@@ -144,8 +143,9 @@ export function toFhirRecords(
   doses: readonly DoseRecord[] = [],
   immunisations: readonly ClinicalRecord[] = [],
   workouts: readonly WorkoutSummary[] = [],
-  allergies: readonly AllergyDraft[] = [],
+  allergyHistory: readonly AllergyDraft[] = [],
 ): { records: HealthRecords; skipped: ExportSkips; counts: ExportCounts } {
+  const allergies = currentAllergies(allergyHistory);
   const skipped: ExportSkips = {
     unpairedBloodPressure: 0,
     undatedRecords: 0,
@@ -354,7 +354,13 @@ export function exportRange(from: string, to: string, zone: string): Range {
 export async function exportHealth(
   store: HealthStore,
   range: Range,
-  options: { clock: () => Date; uuid: () => string; unsaved: readonly Measurement[] },
+  options: {
+    clock: () => Date;
+    uuid: () => string;
+    unsaved: readonly Measurement[];
+    /** Legacy full backups include allergy notes. The download page always passes a choice. */
+    includeAllergyNotes?: boolean;
+  },
 ) {
   const otherUnit = new Set<string>();
   const [loaded, medications, conditions, doses, immunisations, workouts, allergies] =
@@ -378,7 +384,9 @@ export async function exportHealth(
     immunisations,
     // One without a time belongs to no range, so it is left out and counted, not lost silently.
     workouts.filter(({ start }) => !start || (start >= range.start && start < range.end)),
-    allergies,
+    options.includeAllergyNotes === false
+      ? allergies.map((item) => ({ ...item, note: "" }))
+      : allergies,
   );
   const leftOut: ExportLeftOut = { ...skipped, otherUnit: otherUnit.size };
   return {

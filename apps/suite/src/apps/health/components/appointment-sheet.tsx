@@ -3,7 +3,7 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import type { ReactNode, Ref } from "react";
 import { formatDateTime, formatDay, formatDays, formatTime } from "@/lib/dates";
-import { allergyText } from "../lib/data/allergies";
+import { allergySummary } from "../lib/data/allergies";
 import {
   type Appointment,
   type DailySummary,
@@ -359,7 +359,7 @@ export function AppointmentSheet({
       {include.has("allergies") && data.allergies?.length && (
         <Block title="Allergies and intolerances">
           {data.allergies.map((item) => (
-            <p key={item.id}>{allergyText(item, include.has("allergyNotes"))}</p>
+            <p key={item.id}>{allergySummary(item, include.has("allergyNotes"))}</p>
           ))}
         </Block>
       )}

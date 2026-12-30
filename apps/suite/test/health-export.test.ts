@@ -368,3 +368,19 @@ describe("exportHealth", () => {
     expect(bundle.entry[2].resource.valueQuantity.value).toBe(70);
   });
 });
+
+it("keeps private workout notes out of the health app file", () => {
+  const workout = {
+    iri: "w",
+    activity: "Run",
+    note: "My private diary",
+    start: at("2026-10-05T07:00:00Z"),
+    end: at("2026-10-05T07:31:30Z"),
+    distance: 500,
+    gpx: undefined,
+    source: "GPX",
+  };
+  const { records } = toFhirRecords([], [], [], [], [], [workout]);
+  expect(records.observations[0]?.detail).toContain("Run");
+  expect(JSON.stringify(records)).not.toContain(workout.note);
+});

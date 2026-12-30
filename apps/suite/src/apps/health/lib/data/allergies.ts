@@ -96,8 +96,20 @@ export async function loadAllergies(store: HealthStore) {
     .filter((item): item is Allergy => !!item)
     .sort((a, b) => a.name.localeCompare(b.name));
 }
+/** Absence is a dated statement, never a conclusion from an empty or partial list.
+ * Keep all documents editable, including those superseded on another device. */
+export function currentAllergies<T extends AllergyDraft>(list: readonly T[]): T[] {
+  const reported = list.filter((item) => item.kind !== "none");
+  if (reported.length) return reported;
+  const latest = list.reduce<T | undefined>(
+    (kept, item) => (!kept || item.date > kept.date ? item : kept),
+    undefined,
+  );
+  return latest ? [latest] : [];
+}
+const key = (value: string) => value.trim().normalize("NFC").toLowerCase().replace(/\s+/gu, " ");
+export const statementName = (name: string) => key(name) === key(noneName);
 export function matchAllergy(list: readonly Allergy[], name: string) {
-  const key = (value: string) => value.trim().normalize("NFC").toLowerCase();
   return list.find(
     (entry) => entry.kind !== "none" && entry.status === "active" && key(entry.name) === key(name),
   );
@@ -116,6 +128,11 @@ export function allergyText(item: AllergyDraft, notes = false) {
   ]
     .filter(Boolean)
     .join(" · ");
+}
+/** Include the degree of certainty when showing a record or sharing it with someone. */
+export function allergySummary(item: AllergyDraft, notes = false) {
+  const text = allergyText(item, notes);
+  return item.kind === "none" ? text : `${text} · ${item.verification}`;
 }
 async function existing(store: HealthStore, id: string, old: Allergy) {
   const result = await store.read(filename(id));
@@ -138,6 +155,7 @@ export async function saveAllergy(
     new NoKnownAllergies.Wrapper(iri, document, DataFactory).mark().statedOn = new Date(draft.date);
   } else {
     if (!draft.name.trim()) throw new TypeError("Enter a name");
+    if (statementName(draft.name)) throw new TypeError("Use a dated statement");
     const details = new Details(iri, document, DataFactory);
     details.name = draft.name.trim();
     details.note = draft.note;

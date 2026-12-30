@@ -26,6 +26,7 @@ export function ExportView() {
   const { store, clock, pending } = useHealth();
   const zone = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone, []);
   const today = civilToday(clock, zone);
+  const [includeAllergyNotes, setIncludeAllergyNotes] = useState(false);
   const [from, setFrom] = useState(() => presetStart("1y", today));
   const [to, setTo] = useState(today);
   const [phase, setPhase] = useState<"idle" | "working" | "done" | "error">("idle");
@@ -57,6 +58,7 @@ export function ExportView() {
         uuid: () => crypto.randomUUID(),
         // Includes readings still saving; if one then fails, the file still has the user's entry.
         unsaved: pending,
+        includeAllergyNotes,
       });
       const url = URL.createObjectURL(new Blob([exported.json], { type: "application/fhir+json" }));
       const link = document.createElement("a");
@@ -68,6 +70,7 @@ export function ExportView() {
       // Safari can cancel a download whose URL is revoked straight away.
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
       setResult({ counts: exported.counts, skipped: exported.skipped });
+      setIncludeAllergyNotes(false);
       setPhase("done");
     } catch (cause) {
       if (cause instanceof FhirExportError && cause.code === "TOO_MANY_RECORDS")
@@ -108,10 +111,9 @@ export function ExportView() {
         </div>
         <h2 id="hlt-fhir">File for another health app</h2>
         <p className="hlt-muted">
-          A FHIR R4 file, made for software and not for reading. It has your readings, sleep,
-          workouts and logged doses from the dates you choose, with every medicine, condition,
-          immunisation and allergy record. It includes allergy notes. Other notes, workout routes,
-          goals and your diary aren't included.
+          This FHIR R4 file has readings, sleep, workouts and logged doses for these dates, plus
+          medicines, conditions, immunisations and current allergy information. It includes allergy
+          notes only if you choose them below. Other notes, routes, goals and your diary stay out.
         </p>
         <div className="hlt-export-dates">
           <div>
@@ -119,6 +121,7 @@ export function ExportView() {
             <Input
               id={fromId}
               type="date"
+              disabled={phase === "working"}
               value={from}
               min={EARLIEST_EXPORT_DATE}
               max={to}
@@ -132,6 +135,7 @@ export function ExportView() {
             <Input
               id={toId}
               type="date"
+              disabled={phase === "working"}
               value={to}
               min={from}
               max={today}
@@ -141,6 +145,15 @@ export function ExportView() {
             />
           </div>
         </div>
+        <label className="hlt-check">
+          <input
+            type="checkbox"
+            checked={includeAllergyNotes}
+            disabled={phase === "working"}
+            onChange={(event) => setIncludeAllergyNotes(event.target.checked)}
+          />
+          Include allergy notes in this file
+        </label>
         <Button aria-disabled={phase === "working" || undefined} onClick={() => void run()}>
           {phase === "working" ? "Preparing file…" : "Download FHIR file"}
         </Button>

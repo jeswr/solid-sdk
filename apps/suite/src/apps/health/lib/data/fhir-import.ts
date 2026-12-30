@@ -22,7 +22,7 @@ import {
   mentions,
 } from "../model";
 import { pause } from "../pause";
-import { type AllergyDraft, loadAllergies, saveAllergy } from "./allergies";
+import { type AllergyDraft, currentAllergies, loadAllergies, saveAllergy } from "./allergies";
 import { allergyDraft } from "./allergy-file";
 import { SIMPLE, schedule, toFhirRecords } from "./export";
 import { byKnownMonth, MOST_IN_A_MONTH } from "./import";
@@ -353,6 +353,11 @@ export function previewHealthFile(json: string): HealthFile {
       else plan.unsupported++;
     }
   }
+  if (plan.allergies) {
+    const current = currentAllergies(plan.allergies);
+    plan.unsupported += plan.allergies.length - current.length;
+    plan.allergies = current;
+  }
   separatePrescriptions(plan);
   return plan;
 }
@@ -487,12 +492,13 @@ export async function saveHealthFile(
     const existing = await loadAllergies(store);
     const ids = new Set(existing.map((item) => item.id));
     const keys = new Set(existing.map(allergyKey));
+    const current = currentAllergies([...existing, ...plan.allergies]);
     for (const item of plan.allergies) {
       signal.throwIfAborted();
       const key = allergyKey(item);
       const id = `fhir-${await fingerprint(key)}`;
       signal.throwIfAborted();
-      if (ids.has(id) || keys.has(key)) total.kept++;
+      if (!current.includes(item) || ids.has(id) || keys.has(key)) total.kept++;
       else {
         await saveAllergy(store, id, item);
         keys.add(key);

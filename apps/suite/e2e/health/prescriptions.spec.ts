@@ -15,7 +15,7 @@ test.beforeEach(async ({ page }) => {
 
 async function capture(page: Page, name: string) {
   if (process.env.SUITE_E2E_SHOTS)
-    await page.screenshot({ path: test.info().outputPath(`${name}.png`) });
+    await page.screenshot({ path: test.info().outputPath(`${name}.png`), animations: "disabled" });
 }
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
@@ -105,6 +105,15 @@ test("a first medicine list shows the right days, warns about penicillin and kee
   expect.soft(json).not.toContain("For my own reference");
   expect.soft(json).not.toContain("No known allergies");
   expect(json).toContain("Penicillin");
+  const consent = page.getByRole("checkbox", { name: "Include allergy notes in this file" });
+  await expect(consent).not.toBeChecked();
+  await consent.press("Space");
+  const second = page.waitForEvent("download");
+  await button(page, "Download FHIR file").press("Enter");
+  const optedIn = await readFile(await (await second).path(), "utf8");
+  expect(optedIn).toContain("For my own reference");
+  expect(optedIn).not.toContain("No known allergies");
+  await expect(consent).not.toBeChecked();
   await page.clock.setFixedTime(new Date("2026-11-15T12:00:00Z"));
   await ready(page, "/health", "Summary");
   await expect(button(page, "Taken Methotrexate")).toBeVisible();

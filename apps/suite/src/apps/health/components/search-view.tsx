@@ -6,7 +6,7 @@ import { Button, EmptyState, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui
 import Link from "next/link";
 import { useCallback } from "react";
 import { encodeRef } from "@/lib/refs";
-import { allergyText, loadAllergies } from "../lib/data/allergies";
+import { allergySummary, currentAllergies, loadAllergies } from "../lib/data/allergies";
 import { diaryLabel } from "../lib/data/diary";
 import { loadRecords } from "../lib/data/records";
 import { workoutKind, workoutName } from "../lib/data/workout-stats";
@@ -63,10 +63,10 @@ export function SearchView({ query }: { query: string }) {
           href: `/health/${record.kind}?open=${encodeRef(record.iri)}`,
         })),
         ...(allergies.status === "fulfilled"
-          ? allergies.value.map((item) => ({
+          ? currentAllergies(allergies.value).map((item) => ({
               name: item.name,
               key: item.id,
-              text: `allergy allergies ${allergyText(item, true)}`,
+              text: `allergy allergies ${allergySummary(item, true)}`,
               href: "/health/medications#allergies",
             }))
           : []),

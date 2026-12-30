@@ -417,3 +417,21 @@ it("reads the person's own allergy records and dated statements", async () => {
   expect(list.map((item) => item.title).sort()).toEqual(["Milk", "No known allergies"]);
   expect(list.find((item) => item.title === "Milk")?.text).toContain("Itching");
 });
+
+it("marks superseded statements as history and keeps private allergy notes in Health", async () => {
+  const { saveAllergy, blankAllergy } = await import("../../src/apps/health/lib/data/allergies");
+  const session = await sessionOver();
+  const store = createHealthDataStore(session.fetch, session.storageUrl, session.webId);
+  await saveAllergy(store, "two", { ...blankAllergy, kind: "none", date: "2024-02-29" });
+  expect(facts((await itemsOf(session))[0]).status).toBe("stated");
+  await saveAllergy(store, "one", {
+    ...blankAllergy,
+    name: "Milk",
+    reaction: "Itching",
+    note: "Only for me",
+  });
+  const list = await itemsOf(session);
+  expect(facts(list.find((item) => item.title === "No known allergies")).status).toBe("historical");
+  expect(list.find((item) => item.title === "Milk")?.text).toContain("unconfirmed");
+  expect(JSON.stringify(list)).not.toContain("Only for me");
+});
