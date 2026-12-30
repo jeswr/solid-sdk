@@ -670,6 +670,18 @@ export class Adapter {
     );
   }
 
+  /** True when the committed record closes the last question about this action. */
+  private closed(digest: string) {
+    const asked = this.occurrence(digest);
+    return (
+      asked !== undefined &&
+      !!this.committed()?.rows.some(
+        ({ seq, record }) =>
+          seq > asked && record.type === "question-dropped" && record.actionDigest === digest,
+      )
+    );
+  }
+
   private privateFile(directory: string, digest: string): string | undefined {
     if (!requestIdPattern.test(digest)) return undefined;
     try {
@@ -1636,8 +1648,9 @@ export class Adapter {
       const jws = read.state === "claimed" ? canonicalCompact(read.jws) : undefined;
       const name = jws ? sha256(jws) : undefined;
       if (jws && name && this.marker(name)?.state === "in-flight") {
-        // An answer that went to the engine is removed only once the record holds it.
-        if (!this.recorded(jws)) {
+        // An answer that went to the engine is removed only once the record holds it or shows
+        // that its question is closed.
+        if (!this.recorded(jws) && !this.closed(digest)) {
           kept.add(name);
           continue;
         }

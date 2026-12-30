@@ -1050,8 +1050,6 @@ class MessageReleaseError extends Error {
   }
 }
 
-/** An approved reply that stopped before anything was saved or sent for it. */
-
 /** Brief 32: what `auditRecord` found, for step templates and the fault claim. */
 export interface RecordAuditResult {
   readonly ok: boolean;
@@ -1133,19 +1131,6 @@ type OrganisationQuestion = {
   configuration?: string;
 };
 const organisationQuestionKey = (seq: number) => `_organisationQuestion:${seq}`;
-
-/** What a question looked like before its yes was carried out. */
-interface AnsweredHold {
-  readonly pending: PendingAction;
-  readonly conversation: ConversationState;
-  readonly content?: readonly PeerContent[];
-  /** The messages of the conversation that had left before. */
-  readonly sent: ReadonlySet<string>;
-  /** Statuses that were read while the question still stood. Each serves one check. */
-  readonly read: Set<string>;
-  /** Something that it rests on was deleted meanwhile, so it can't be asked again. */
-  ended?: true;
-}
 
 type AnswerTarget =
   | { kind: "action" | "configuration" | "trust" | "unknown" }
@@ -1296,8 +1281,6 @@ export class AgentRuntime {
   private readonly retainedProofDigests = new WeakMap<object, string>();
   private submittedOrganisationApproval?: OrganisationApproval;
   private answersFor?: { digest: string; evidence: ApprovalEvidence };
-  /** The question whose yes is being carried out, until something has left for it. */
-  private answering?: AnsweredHold;
   /** The action being decided, while a changed delivery still needs the principal's own answer. */
   private ownAnswerDue?: string;
   private namedApprovalQuestion?: {
@@ -10300,7 +10283,7 @@ export class AgentRuntime {
         throw new MessageReleaseError(
           this.result("rejected", { reason: "approval-mismatch", outbound: [] }),
         );
-      if (this.statusAnswers) await this.readStatus(intent, conv.id);
+      if (this.statusAnswers) await this.statusAnswers.readAction(intent, conv.id);
       const decision = this.authoriseForEvidence(
         describeApprovalEvidence(suppliedEvidence),
         intent,
@@ -10375,7 +10358,7 @@ export class AgentRuntime {
         throw new MessageReleaseError(
           this.result("rejected", { reason: "approval-mismatch", outbound: [] }),
         );
-      if (this.statusAnswers) await this.readStatus(intent, conv.id);
+      if (this.statusAnswers) await this.statusAnswers.readAction(intent, conv.id);
       const decision = this.authoriseForEvidence(
         describeApprovalEvidence(suppliedEvidence),
         intent,
@@ -10526,7 +10509,7 @@ export class AgentRuntime {
         ...(input.purpose ? { purpose: input.purpose } : {}),
       };
       if (intent) {
-        if (this.statusAnswers) await this.readStatus(intent, conv.id);
+        if (this.statusAnswers) await this.statusAnswers.readAction(intent, conv.id);
         const decision = this.authoriseForEvidence(
           describeApprovalEvidence(suppliedEvidence),
           intent,
@@ -14304,7 +14287,7 @@ export class AgentRuntime {
       reply = { ...reply, intent } as HandlerReply;
     }
     if (intent) {
-      if (this.statusAnswers) await this.readStatus(intent, conv.id);
+      if (this.statusAnswers) await this.statusAnswers.readAction(intent, conv.id);
       this.answeredOffer = this.offerQuestion(
         conv,
         intent,
@@ -15282,7 +15265,7 @@ export class AgentRuntime {
     const intent = m.intent;
     if (intent) {
       // The message stage asks once, after it has checked the exact document.
-      if (this.statusAnswers) await this.readStatus(intent, conversationId);
+      if (this.statusAnswers) await this.statusAnswers.readAction(intent, conversationId);
       const decision = this.authoriseForEvidence(
         describeApprovalEvidence(suppliedEvidence),
         intent,
@@ -16116,7 +16099,7 @@ export class AgentRuntime {
     if (digests)
       for (const [id, message] of this.retainedMessageViews)
         if (contains(message)) affected.add(id);
-    const concerned = (value: PendingAction) => {
+    for (const [key, value] of Object.entries(this.state.pending)) {
       const requested = value.intent.parameters.evidence;
       const continuation = value.continuation as unknown as Continuation;
       const ref =
@@ -16126,18 +16109,17 @@ export class AgentRuntime {
             ? continuation.message.inReplyTo
             : undefined;
 
-      return (
-        contains(value.continuation) ||
-        (!!digests &&
-          ((!!ref && affected.has(ref)) ||
+      if (
+        !contains(value.continuation) &&
+        !(
+          digests &&
+          ((ref && affected.has(ref)) ||
             contains(value.intent) ||
             (Array.isArray(requested) &&
-              requested.some((id) => typeof id === "string" && active.has(id)))))
-      );
-    };
-    if (this.answering && concerned(this.answering.pending)) this.answering.ended = true;
-    for (const [key, value] of Object.entries(this.state.pending)) {
-      if (!concerned(value)) continue;
+              requested.some((id) => typeof id === "string" && active.has(id))))
+        )
+      )
+        continue;
       this.dropQuestions("items-deleted", value.conversation, false, key);
       if (digests) this.cancelQuestion(value, this.now());
       else delete this.state.pending[key];
@@ -20712,16 +20694,30 @@ export class AgentRuntime {
       at: this.now(),
       ...(detail ? { detail } : {}),
     });
-    if (rule && pending && this.keepsRecordByPolicy()) {
-      const question: OrganisationQuestion = {
-        conversation: pending.intent.conversation,
-        rule: copyData(rule),
-        requester: this.approvalRequester(pending.intent.conversation),
-        named: !!pending.namedApproval,
-        configuration: this.approvalConfiguration(pending.intent.conversation),
-      };
-      this.setDomain(organisationQuestionKey(request.seq), question as unknown as Json);
-    }
+    // Without a record policy, only a question that ends by itself can get an answer after that.
+    const policy = this.keepsRecordByPolicy();
+    if (rule && pending && (policy || this.acceptanceQuestionEnd(pending)))
+      this.setDomain(
+        organisationQuestionKey(request.seq),
+        this.organisationQuestion(pending, rule) as unknown as Json,
+        policy ? undefined : pending.conversation,
+      );
+  }
+
+  private organisationQuestion(pending: PendingAction, rule: ApprovalsRule): OrganisationQuestion {
+    return {
+      conversation: pending.intent.conversation,
+      rule: copyData(rule),
+      requester: this.approvalRequester(pending.intent.conversation),
+      named: !!pending.namedApproval,
+      configuration: this.approvalConfiguration(pending.intent.conversation),
+    };
+  }
+
+  private savedOrganisationQuestion(asked: LedgerEntry | undefined) {
+    return (asked && this.getDomain(organisationQuestionKey(asked.seq))) as unknown as
+      | OrganisationQuestion
+      | undefined;
   }
 
   /** A message that waits for a named person gets no reply until they decide (CORE-C-7). */
@@ -21267,10 +21263,20 @@ export class AgentRuntime {
                 resolve: (id) => (id === kid ? this.namedApprovalKey(id, scope) : undefined),
               });
         const a = check.payload;
+        // Who was asked, for a question that ends right now.
+        const open = a && this.state.pending[a.actionDigest];
+        const openRule =
+          open && open.conversation === a.conversation
+            ? this.namedApprovalRule(open, at)
+            : undefined;
+        const asked = open && openRule && this.organisationQuestion(open, openRule);
         this.dropQuestions("expired", undefined, true);
         const waiting = a ? this.state.pending[a.actionDigest] : undefined;
         const target = a && this.answerTarget(a);
-        const ended = target?.kind === "ended" ? target.organisation : undefined;
+        const ended =
+          target?.kind === "ended"
+            ? (target.organisation ?? (target.reason === "expired" ? asked : undefined))
+            : undefined;
         const legacy = !!a && check.signer?.role === "issuer" && !waiting?.namedApproval;
         const refuse = (reason: "approval-denied" | "approval-mismatch") => {
           this.record(check.verification);
@@ -21478,9 +21484,6 @@ export class AgentRuntime {
           if (!(error instanceof MessageReleaseError)) throw error;
           return error.result;
         });
-        // The question that stands again asks its approvers again, too.
-        if (!kept && this.state.pending[a.actionDigest] === waiting)
-          this.state.organisationApprovals[a.actionDigest] = prior;
         this.persist();
         return result;
       } finally {
@@ -21619,15 +21622,20 @@ export class AgentRuntime {
     );
     if (!this.keepsRecordByPolicy()) {
       if (pending || configuring || trusting) return;
-      const last = this.auditEntries().findLast(
+      const rows = this.auditEntries().filter(
         ({ record }) =>
           record.producer !== "core" &&
           record.conversation === conversation &&
           record.actionDigest === actionDigest &&
           (record.type === "question-dropped" || this.isRequest(record, { actionDigest })),
-      )?.record;
+      );
+      const last = rows.at(-1)?.record;
       if (last?.type === "question-dropped" && typeof last.reason === "string") {
-        if (last.reason === "expired") return { kind: "ended", reason: "expired" };
+        if (last.reason === "expired") {
+          const asked = rows.findLast(({ record }) => this.isRequest(record, { actionDigest }));
+          const organisation = this.savedOrganisationQuestion(asked);
+          return { kind: "ended", reason: "expired", organisation };
+        }
         if (closesHold(last.reason))
           return { kind: "ended", reason: this.approvalRefusal(approval.issuedAt) };
       }
@@ -21657,12 +21665,7 @@ export class AgentRuntime {
             record.type === "organisation-approval"),
       )?.record;
     if (!end) return { kind: "unknown" };
-    const asked = entries[request];
-    const organisation =
-      asked &&
-      (this.getDomain(organisationQuestionKey(asked.seq)) as unknown as
-        | OrganisationQuestion
-        | undefined);
+    const organisation = this.savedOrganisationQuestion(entries[request]);
     const expired =
       end.type === "question-dropped" &&
       end.reason === "expired" &&
@@ -22177,12 +22180,6 @@ export class AgentRuntime {
     return this.resumeApproved(pending, a);
   }
 
-  /** Read the status of the mandates for an action, unless its answered question had it read. */
-  private async readStatus(intent: ActionIntent, conversation: Iri): Promise<void> {
-    if (!this.answering?.read.delete(actionDigest(intent)))
-      await this.statusAnswers?.readAction(intent, conversation);
-  }
-
   private questionEnded(): StepResult {
     return this.result("rejected", {
       reason: "approval-denied",
@@ -22200,165 +22197,23 @@ export class AgentRuntime {
     );
   }
 
-  /**
-   * A mandate status that could not be read says nothing about the answer, so the question can
-   * take the same answer again. A later version of the commitments and an effect keep the step
-   * itself, and a mandate of the peer that was never kept can't be read later either.
-   */
-  private answeredHold(pending: PendingAction): AnsweredHold | undefined {
-    const { type } = pending.continuation as unknown as Continuation;
-    const conversation = this.state.conversations[pending.conversation];
-    if (
-      !this.statusAnswers?.canAskLater(pending.conversation) ||
-      type === "effect" ||
-      !conversation ||
-      isTerminal(conversation.phase) ||
-      (type !== "reply" && this.commitments02(conversation.id))
-    )
-      return;
-    return {
-      pending,
-      conversation,
-      content: this.heldContent(pending.actionDigest),
-      sent: new Set(this.sentIn(conversation.id)),
-      read: new Set(),
-    };
-  }
-
-  private sentIn(conversation: Iri): string[] {
-    return Object.values(this.state.outbox).flatMap((entry) =>
-      entry.conversation === conversation ? [entry.id] : [],
-    );
-  }
-
-  /** The question stands as it did, unless something left for its answer or it has ended. */
-  private askAgain(hold: AnsweredHold): boolean {
-    const { pending, conversation, content, sent } = hold;
-    const { actionDigest: digest } = pending;
-    const now = this.state.conversations[conversation.id];
-    if (
-      hold.ended ||
-      this.stopped ||
-      !now ||
-      isTerminal(now.phase) ||
-      this.state.pending[digest] ||
-      this.sentIn(conversation.id).some((id) => !sent.has(id))
-    )
-      return false;
-    this.saveConversation(conversation);
-    if (content)
-      this.setDomain(`_peerContent:${digest}`, content as unknown as Json, conversation.id);
-    this.state.pending[digest] = pending;
-    return true;
-  }
-
-  /**
-   * Read what the answer needs while its question stands in the state. A deletion that runs
-   * meanwhile can save or end the question like any other.
-   */
-  private async readAnswered(
-    { pending, conversation, read }: AnsweredHold,
-    again = false,
-  ): Promise<boolean> {
-    const cont = pending.continuation as unknown as Continuation;
-    const intents = [
-      ...(cont.type === "release-message" && cont.intent ? [cont.intent] : []),
-      pending.intent,
-    ];
-    for (const intent of intents) {
-      const digest = actionDigest(intent);
-      if (again || !this.statusAnswers!.has(digest))
-        await this.statusAnswers!.readAction(intent, conversation.id);
-      read.add(digest);
-    }
-    return this.state.pending[pending.actionDigest] === pending;
-  }
-
-  /** The release waited for the record. Its statuses are read again, with the question in place. */
-  private async readWhileAsked(hold: AnsweredHold): Promise<void> {
-    const { pending, conversation } = hold;
-    const resumed = this.state.conversations[conversation.id];
-    if (!this.askAgain(hold)) {
-      hold.read.clear();
-      return;
-    }
-    const stands = await this.readAnswered(hold, true);
-    if (!stands || this.state.conversations[conversation.id] !== conversation) {
-      if (!stands) hold.ended = true;
-      throw new MessageReleaseError(this.questionEnded());
-    }
-    this.takeQuestion(pending);
-    if (resumed) this.saveConversation(resumed);
-  }
-
-  private heldContent(digest: string): readonly PeerContent[] | undefined {
-    return this.getDomain(`_peerContent:${digest}`) as unknown as
-      | readonly PeerContent[]
-      | undefined;
-  }
-
-  private takeQuestion({ actionDigest: digest }: PendingAction): void {
-    delete this.state.domain[`_peerContent:${digest}`];
-    delete this.state.pending[digest];
-  }
-
   private async resumeApproved(
     pending: PendingAction,
     a: { id: Iri; actionDigest: string; decision: "approve" | "deny" },
   ): Promise<StepResult> {
-    const { actionDigest: digest } = pending;
-    const hold = a.decision === "approve" ? this.answeredHold(pending) : undefined;
-    if (hold) {
-      if (!(await this.readAnswered(hold))) {
-        this.persist();
-        return this.questionEnded();
-      }
-      if (this.statusAnswers!.refusal(digest)?.reason === "lookup-failed") {
-        this.authoriseForEvidence(
-          pending.releaseBinding?.evidence,
-          pending.intent,
-          false,
-          [],
-          undefined,
-          pending.conversation,
-          "approval",
-        );
-        this.persist();
-        return this.result("rejected", {
-          reason: "lookup-failed",
-          detail: "the mandate status could not be checked",
-          conversation: pending.conversation,
-          outbound: [],
-        });
-      }
-    }
-    const content = this.heldContent(digest);
-    this.takeQuestion(pending);
-    this.answering = hold;
-    const undecided = ({ reason, outbound }: StepResult) =>
-      hold &&
-      reason === "lookup-failed" &&
-      outbound.length === 0 &&
-      this.statusAnswers!.refusal(digest)?.reason === "lookup-failed" &&
-      this.askAgain(hold);
+    const held = `_peerContent:${a.actionDigest}`;
+    const content = this.getDomain(held) as unknown as readonly PeerContent[] | undefined;
+    delete this.state.domain[held];
+    if (!content || a.decision === "deny") return this.resumePending(pending, a);
     let result: StepResult;
     try {
       result = await this.resumePending(pending, a);
     } catch (error) {
-      if (error instanceof MessageReleaseError && undecided(error.result)) this.persist();
       // The approved answer may itself be held for a second decision.
-      else if (content && a.decision === "approve") this.holdWithRelease(content, error);
+      this.holdWithRelease(content, error);
       throw error;
-    } finally {
-      this.answering = undefined;
     }
-    if (undecided(result)) this.persist();
-    else if (
-      content &&
-      a.decision === "approve" &&
-      result.disposition === "accepted" &&
-      result.reason === undefined
-    ) {
+    if (result.disposition === "accepted" && result.reason === undefined) {
       this.recordPeerContent(content);
       this.persist();
     }
@@ -22369,6 +22224,7 @@ export class AgentRuntime {
     pending: PendingAction,
     a: { id: Iri; actionDigest: string; decision: "approve" | "deny" },
   ): Promise<StepResult> {
+    delete this.state.pending[a.actionDigest];
     if (a.decision === "deny") this.outbound.declined(pending.intent);
     this.resuming = true;
     this.resumingDigest = a.actionDigest;
@@ -22830,8 +22686,9 @@ export class AgentRuntime {
   ): Promise<{ reason: string; detail?: string } | undefined> {
     const intent = cont.intent ?? heldRelease.intent;
     if (this.statusAnswers) {
-      await this.readStatus(intent, message.conversation);
-      if (cont.intent) await this.readStatus(heldRelease.intent, message.conversation);
+      await this.statusAnswers.readAction(intent, message.conversation);
+      if (cont.intent)
+        await this.statusAnswers.readAction(heldRelease.intent, message.conversation);
       if (this.stopped) {
         this.outbound.bindMessage(message);
         this.outbound.stopForPrincipal(message.id, message.conversation);
@@ -23217,7 +23074,6 @@ export class AgentRuntime {
         options = { ...opts, step: false };
         const { again, held } = opts;
         if (again) await this.statusAnswers?.readEntries([again]);
-        else if (this.answering) await this.readWhileAsked(this.answering);
         else if (opts.intent && !held)
           await this.statusAnswers?.readAction(opts.intent, conversationId);
         const conv = this.state.conversations[conversationId];

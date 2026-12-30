@@ -116,7 +116,7 @@ describe("signed status at the receiver", () => {
   it("checks again when its own held action resumes", async () => {
     for (const [arrange, verdict, reply] of [
       [(f: F) => f.answer("sam", { withdrawn: true }), "fail: mandate-withdrawn", "refuse"],
-      [async () => undefined, "indeterminate: lookup-failed", undefined],
+      [async () => undefined, "indeterminate: lookup-failed", "indeterminate"],
     ] as const) {
       const f = await statusFixture({ held: true });
       const [sam, bank] = [await f.make("sam"), await f.make("bank")];
@@ -128,18 +128,8 @@ describe("signed status at the receiver", () => {
       const resumed = await bank.submitApproval(
         await f.cast.approval("bank", pending.actionDigest, required(held.conversation)),
       );
-      expect(kinds(resumed)).toEqual(reply ? [reply] : []);
+      expect(kinds(resumed)).toEqual([reply]);
       expect(f.verdicts("bank", "mandate")).toContain(verdict);
-      if (reply) continue;
-      // The question stands, so the principal can say yes again once the status can be read.
-      expect(resumed).toMatchObject({ disposition: "rejected", reason: "lookup-failed" });
-      f.places.sam = () => f.answer("sam");
-      const later = await f.cast.approval(
-        "bank",
-        pending.actionDigest,
-        required(held.conversation),
-      );
-      expect((await bank.submitApproval(later)).disposition).toBe("accepted");
     }
   });
 
@@ -164,9 +154,7 @@ describe("signed status at the receiver", () => {
           required(held.conversation),
         ),
       );
-    const resumed = await approve();
-    expect(resumed).toMatchObject({ disposition: "rejected", reason: "lookup-failed" });
-    expect(kinds(resumed)).toEqual([]);
+    expect(kinds(await approve())).toEqual(["indeterminate"]);
     expect(f.verdicts("bank", "mandate")).toContain("indeterminate: lookup-failed");
   });
 

@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { digestOf } from "../../src/core/canonical.js";
-import type { ActionIntent } from "../../src/core/types.js";
+import type { ActionIntent, JsonObject } from "../../src/core/types.js";
 import type { SigningKey } from "../../src/mechanisms/jws.js";
 import { type OwnerMandate, signMandate } from "../../src/mechanisms/mandate.js";
 import {
@@ -61,6 +61,8 @@ export async function statusFixture(
     performs?: () => void;
     /** The bank's handler for a question requires the asker's representation. */
     askNeedsRepresentation?: boolean;
+    /** What the bank delivers after an agreement needs no approval, also when the agreement did. */
+    delivers?: boolean;
     /** Anybody may ask the bank a question. */
     publicAsk?: boolean;
     /** The answer to a question is given to the gate without a stated action. */
@@ -181,6 +183,11 @@ export async function statusFixture(
     conversation: ctx.conversation.id,
     parameters: {},
   });
+  const deliveryIntent = (ctx: Parameters<typeof intent>[0]): ActionIntent => ({
+    ...intent(ctx),
+    operation: ASK.id,
+    target: ASK.id,
+  });
   const executed: string[] = [];
   const adapter: EffectAdapter = {
     id: "urn:adapter:ledger",
@@ -195,7 +202,10 @@ export async function statusFixture(
   const seen: string[] = [];
   const handler: OperationHandler = {
     contentProfile: {
-      vocabulary: { "terms.purpose": { type: "identifier" } },
+      vocabulary: {
+        "terms.purpose": { type: "identifier" },
+        "terms.validUntil": { type: "date" },
+      },
       purposes: { [PURPOSE]: [] },
     },
     description: {
@@ -238,7 +248,7 @@ export async function statusFixture(
               basis: { kind: "agreement", agreement: agreement.id },
               output: {},
             },
-            intent: intent(ctx),
+            intent: opts.delivers ? deliveryIntent(ctx) : intent(ctx),
           },
         ],
       };
@@ -311,11 +321,11 @@ export async function statusFixture(
       },
     });
   };
-  const propose = (runtime: AgentRuntime) =>
+  const propose = (runtime: AgentRuntime, terms: JsonObject = {}) =>
     runtime.startNegotiation({
       peer: { actor: people.bank.actor, party: people.bank.party },
       operation: APPLY,
-      terms: { purpose: PURPOSE },
+      terms: { purpose: PURPOSE, ...terms },
       models: [],
       discover: false,
       configuration: CONFIG_ED25519,

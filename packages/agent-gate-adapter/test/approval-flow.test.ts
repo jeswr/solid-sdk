@@ -1002,6 +1002,29 @@ test("an answer whose lookup failed is retired when its hold closes", async () =
   expect(h.sent).toEqual([]);
 });
 
+test("an answer the engine never took is retired once the record closes its question", async () => {
+  const h = await harness();
+  const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
+  h.approve(D1);
+  h.hooks.throwOnce = true;
+  await h.adapter.pollApprovals();
+  h.pending.delete(D1);
+  await h.adapter.pollApprovals();
+  // The record doesn't say yet what became of the question.
+  expect(h.claimed()).toHaveLength(1);
+  h.record({ type: "question-dropped", actionDigest: D2, reason: "expired" });
+  h.commit();
+  await h.adapter.pollApprovals();
+  expect(h.claimed()).toHaveLength(1);
+  h.record({ type: "question-dropped", actionDigest: D1, reason: "expired" });
+  h.commit();
+  await h.adapter.pollApprovals();
+  expect(h.claimed()).toEqual([]);
+  expect(readdirSync(join(h.stateDir, "answers"))).toEqual([]);
+  expect(await h.adapter.status(asked.id)).toMatchObject({ outcome: "stop" });
+  expect(h.submitted).toEqual([]);
+});
+
 test("a record that does not verify against the saved checkpoint is never read", async () => {
   const h = await harness();
   const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });

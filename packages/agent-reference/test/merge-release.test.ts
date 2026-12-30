@@ -141,11 +141,7 @@ it("a resumed action cannot use a status from before the hold", async () => {
   const { ledger } = f.agents.bank;
   const before = decisions(ledger).length;
   const resumed = await bank.submitApproval(approval);
-  expect(resumed).toMatchObject({
-    disposition: "rejected",
-    reason: "lookup-failed",
-    outbound: [],
-  });
+  expect(resumed.outbound.map(({ kind }) => kind)).toEqual(["indeterminate"]);
   expect(
     decisions(ledger)
       .slice(before)

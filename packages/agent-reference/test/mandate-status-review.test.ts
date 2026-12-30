@@ -1126,20 +1126,10 @@ it.each([
     reason: failure,
     outbound: [],
   });
-  // Nothing left the agent, so the approval is not recorded as used.
+  // Nothing left the agent, so the approval is not recorded as used. Its question is closed.
   expect(f.agents.bank.store.load().usedApprovals[approval.id]).toBeUndefined();
-  armed = false;
-  if (failure === "lookup-failed") {
-    // An unreadable status says nothing about the answer, so it can be given again.
-    expect(f.agents.bank.store.load().pending[approval.actionDigest]).toBeDefined();
-    const reopened = await f.make("bank");
-    expect(kinds(await reopened.submitOrganisationApproval(signed))).toEqual(["accept"]);
-    expect(f.agents.bank.store.load().usedApprovals[approval.id]).toBe(true);
-    expect(f.agents.bank.store.load().pending[approval.actionDigest]).toBeUndefined();
-    expect(await reopened.submitOrganisationApproval(signed)).toMatchObject({ outbound: [] });
-    return;
-  }
   expect(f.agents.bank.store.load().pending[approval.actionDigest]).toBeUndefined();
+  armed = false;
   expect(await bank.submitOrganisationApproval(signed)).toMatchObject({
     disposition: "rejected",
     outbound: [],
@@ -1149,83 +1139,6 @@ it.each([
     disposition: "rejected",
     outbound: [],
   });
-});
-
-it.each([
-  { by: "the principal", version: "0.1" },
-  { by: "the principal", version: "0.2" },
-  { by: "a named approver", version: "0.1" },
-  { by: "a named approver", version: "0.2" },
-])("keeps the question when the status can't be read for an approved answer (by $by, commitments $version)", async ({
-  by,
-  version,
-}) => {
-  const named = by === "a named approver";
-  const f = await statusFixture({ held: true, countersigned: named });
-  const options =
-    version === "0.2"
-      ? { gates: { configuration: { ...BASELINE, versions: { commitments: "0.2" } } } }
-      : {};
-  const sam = await f.make("sam", options);
-  const bank = await f.make("bank", options);
-  const held = await bank.receive(f.first(await f.propose(sam)).wire);
-  const conversation = required(held.conversation);
-  const { actionDigest } = required(held.pendingApproval);
-  const { store, ledger } = f.agents.bank;
-  const before = store.load();
-  f.advance(1000);
-  const id = "urn:approval:harbour";
-  const signed = named
-    ? await signStatement(f.cast.get("harbour").actorKey, ORGANISATION_APPROVAL_TYP, {
-        type: "OrganisationApproval",
-        id,
-        signer: "urn:party:harbour-bank",
-        actor: f.people.bank.actor,
-        actionDigest,
-        conversation,
-        issuedAt: f.now().toISOString(),
-        validUntil: new Date(f.now().getTime() + 10 * MINUTE).toISOString(),
-      })
-    : await f.cast.approval("bank", actionDigest, conversation);
-  const submit = (runtime: AgentRuntime) =>
-    named ? runtime.submitOrganisationApproval(signed) : runtime.submitApproval(signed);
-
-  // The status is gone when the answer is made. The question stands in what is saved meanwhile.
-  const publish = f.places.bank;
-  const reader = required(bank["statusAnswers"]);
-  const read = reader.readAction.bind(reader);
-  let reads = 0;
-  vi.spyOn(reader, "readAction").mockImplementation(async (...args) => {
-    reads += 1;
-    f.advance(61_000);
-    f.places.bank = async () => undefined;
-    bank["persist"]();
-    const saved = store.load();
-    expect(saved.pending).toEqual(before.pending);
-    expect(saved.conversations[conversation]).toEqual(before.conversations[conversation]);
-    return read(...args);
-  });
-  expect(await submit(bank)).toMatchObject({
-    disposition: "rejected",
-    reason: "lookup-failed",
-    outbound: [],
-  });
-  expect(reads).toBe(1);
-  const after = store.load();
-  expect(after.pending).toEqual(before.pending);
-  expect(after.conversations[conversation]).toEqual(before.conversations[conversation]);
-  expect(after.usedApprovals).toEqual(before.usedApprovals);
-  expect(after.outbox).toEqual(before.outbox);
-  expect(ledger.entries().map(({ record }) => record.type)).not.toContain("closed");
-
-  f.places.bank = publish;
-  const reopened = await f.make("bank", options);
-  const result = await submit(reopened);
-  expect(kinds(result)).toEqual(["accept"]);
-  expect(await sam.receive(f.first(result).wire)).toMatchObject({ disposition: "accepted" });
-  expect(await submit(reopened)).toMatchObject({ outbound: [] });
-  const uses = ledger.entries().filter(({ record }) => record.type === "approval-consumed");
-  expect(uses).toHaveLength(1);
 });
 
 describe("a yes that was saved before its answer was made", () => {
@@ -1305,40 +1218,112 @@ describe("a yes that was saved before its answer was made", () => {
   });
 });
 
-it.each([
-  "the principal",
-  "a named approver",
-])("uses no yes for a question that ends while the status is read (by %s)", async (by) => {
-  const named = by === "a named approver";
-  const f = await statusFixture({ held: true, countersigned: named });
-  const sam = await f.make("sam");
-  const bank = await f.make("bank");
-  const held = await bank.receive(f.first(await f.propose(sam)).wire);
+/** A question for a named approver in the bank, and that person's yes to it. */
+async function namedQuestion(
+  options: Parameters<F["make"]>[1] = {},
+  terms = {},
+  more: Parameters<typeof statusFixture>[0] = {},
+) {
+  const f = await statusFixture({ held: true, countersigned: true, ...more });
+  const sam = await f.make("sam", options);
+  const bank = await f.make("bank", options);
+  const offered = await f.propose(sam, terms);
+  expect(offered.outbound, `${offered.reason} ${offered.detail}`).toHaveLength(1);
+  const held = await bank.receive(f.first(offered).wire);
+  expect(held.disposition, `${held.reason} ${held.detail}`).toBe("pending-approval");
   const conversation = required(held.conversation);
   const { actionDigest } = required(held.pendingApproval);
   f.advance(1000);
+  const signed = await signStatement(f.cast.get("harbour").actorKey, ORGANISATION_APPROVAL_TYP, {
+    type: "OrganisationApproval",
+    id: "urn:approval:harbour",
+    signer: "urn:party:harbour-bank",
+    actor: f.people.bank.actor,
+    actionDigest,
+    conversation,
+    issuedAt: f.now().toISOString(),
+    validUntil: new Date(f.now().getTime() + 10 * MINUTE).toISOString(),
+  });
+  return { f, bank, actionDigest, signed };
+}
+
+it("reads the status again for a delivery that waits for the record after an approved acceptance", async () => {
+  let turn = () => {};
+  let down = false;
+  let recovered = 0;
+  const recordMirror = {
+    maxWaitMs: MINUTE,
+    flush: async () => !down,
+    recover: async () => {
+      recovered += 1;
+      down = false;
+      withdraw(f, "sam");
+    },
+  };
+  const { f, bank, signed } = await namedQuestion(
+    { gates: { recordMirror } },
+    {},
+    { delivers: true, performs: () => turn() },
+  );
+  turn = () => {
+    down = true;
+  };
+  const done = await bank.submitOrganisationApproval(signed);
+  expect(kinds(done)).not.toContain("deliver");
+  const sent = f.agents.bank.ledger.entries().filter(({ record }) => record.type === "message-out");
+  expect(sent.map(({ record }) => record.kind)).toEqual(["accept"]);
+  expect(recovered).toBeGreaterThan(0);
+  expect(f.executed).toEqual([]);
+});
+
+it("uses no yes for a question that ends while the status is read", async () => {
+  const { f, bank, actionDigest, signed } = await namedQuestion();
   const reader = required(bank["statusAnswers"]);
   const read = reader.readAction.bind(reader);
   vi.spyOn(reader, "readAction").mockImplementation(async (...args) => {
     bank["cancelQuestion"](required(bank["state"].pending[actionDigest]), f.now().toISOString());
     return read(...args);
   });
-  const result = named
-    ? await bank.submitOrganisationApproval(
-        await signStatement(f.cast.get("harbour").actorKey, ORGANISATION_APPROVAL_TYP, {
-          type: "OrganisationApproval",
-          id: "urn:approval:harbour",
-          signer: "urn:party:harbour-bank",
-          actor: f.people.bank.actor,
-          actionDigest,
-          conversation,
-          issuedAt: f.now().toISOString(),
-          validUntil: new Date(f.now().getTime() + 10 * MINUTE).toISOString(),
-        }),
-      )
-    : await bank.submitApproval(await f.cast.approval("bank", actionDigest, conversation));
+  const result = await bank.submitOrganisationApproval(signed);
   expect(result).toMatchObject({ disposition: "rejected", outbound: [] });
   const { pending, usedApprovals } = f.agents.bank.store.load();
   expect(pending[actionDigest]).toBeUndefined();
   expect(usedApprovals).toEqual({});
+});
+
+it.each([
+  ["with this answer", false],
+  ["with this answer", true],
+  ["before this answer", false],
+  ["before this answer", true],
+  ["before a restart", false],
+] as const)("refuses a named approver's yes as expired when the offer ended %s (record policy %s)", async (when, policy) => {
+  const options = {
+    gates: { configuration: { ...BASELINE, versions: { commitments: "0.2" } } },
+    ...(policy && { recordPolicy: { period: "P30D" } }),
+  };
+  const { f, bank, actionDigest, signed } = await namedQuestion(options, {
+    validUntil: "2026-11-13T09:00:20Z",
+  });
+  f.advance(20_000);
+  let runtime = bank;
+  if (when !== "with this answer") await runtime.recover();
+  if (when === "before a restart") {
+    runtime.close();
+    runtime = await f.make("bank", options);
+  }
+  for (const _ of ["once", "again"])
+    expect(await runtime.submitOrganisationApproval(signed)).toMatchObject({
+      disposition: "rejected",
+      reason: "expired",
+      outbound: [],
+    });
+  const rows = f.agents.bank.ledger.entries().map(({ record }) => record);
+  expect(rows.filter(({ type }) => type === "approval-refused")).toMatchObject([
+    { reason: "expired", id: "urn:approval:harbour", issuer: "urn:party:harbour-bank" },
+  ]);
+  expect(rows.map(({ type }) => type)).not.toContain("organisation-approval");
+  const state = f.agents.bank.store.load();
+  expect(state.pending[actionDigest]).toBeUndefined();
+  expect(state.organisationApprovals[actionDigest] ?? []).toEqual([]);
 });
