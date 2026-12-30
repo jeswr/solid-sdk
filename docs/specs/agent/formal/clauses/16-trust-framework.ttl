@@ -22,8 +22,9 @@ c:TF-1 a ans:Clause;
     ans:level level:informative;
     ans:text "The questions it answers. The kinds of question that can be asked: is this party\n  of this kind; is this source an authority for this kind of claim; is this service accepted\n  for this function; is this party accepted to attest derivations under this rule (DER-15).\n  For a derived statement the \"source\" question is asked about the issuer of each input,\n  not about whoever worked out the result (DER-18).";
     dcterms:references c:DER-15, c:DER-18;
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "The questions a framework answers are fixed by its profile and are not a published scheme.".
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:SourceAuthorityAssessmentShape;
+    ans:proseOnlyBecause "The shape covers one assessment: a source, a kind of claim, the subject if there is one, and the result. The full set of questions a framework answers is fixed by its profile and is not a published scheme.".
 
 c:TF-2 a ans:Clause;
     ans:clauseId "TF-2";
@@ -64,7 +65,7 @@ c:TF-5 a ans:Clause;
     dcterms:references c:CORE-K-2, reason:source-not-authoritative;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:answer-without-accepted-status, awp:RegisterEntryShape;
-    ans:proseOnlyBecause "The rule gives the verdict and the shape requires a status in a register's entry. The signature, the time and the expiry of an answer are not in either.".
+    ans:proseOnlyBecause "The rule gives the verdict. The shape is for an entry in a register's own store: the party, what it is accepted for, its status and an optional end. The signature on an answer, when it was made, how long it is valid and what each status means in the profile are not in it.".
 
 c:TF-6 a ans:Clause;
     ans:clauseId "TF-6";

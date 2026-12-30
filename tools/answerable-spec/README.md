@@ -58,3 +58,11 @@ A clause that says which verdict or reason a check gives has that part as an `an
 that needs facts a trace does not carry stands in the rule's comment. The part
 [`rules`](src/parts/rules.ts) refuses a rule that no clause links to, and a rule that gives a reason
 code none of its clauses prints. It lists the codes that stand only in the text.
+
+- **Order.** `ans:orderedCases` means that the first case that applies wins. Use it only for an order
+  that a clause gives.
+- **Choice.** A default and an allowed alternative are two rules.
+- **Record and reply.** A reason that stays in the record is `ans:recordReason`. `ans:replyReason` is
+  for what is sent.
+- **Versions.** Every rule says with `ans:appliesUnder` which text, profile version or configuration
+  it holds for, and the part refuses a rule that does not.

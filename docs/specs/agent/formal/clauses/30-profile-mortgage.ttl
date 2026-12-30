@@ -34,7 +34,7 @@ c:MG-4 a ans:Clause;
     dcterms:references c:CORE-L-15, c:CORE-L-16, c:CORE-L-17, c:CORE-L-7;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy ans:ConfigurationShape, <https://answerableagents.org/ns/vocab/purposes/mortgage/0.1>;
-    ans:proseOnlyBecause "Neither configuration has a published description, as the clause says, so the table has nothing in the graph to be compared with.".
+    ans:proseOnlyBecause "Both base configurations and the vocabulary version that is added are described in the graph. The two mortgage configurations have no published description, as the clause says, so what they change cannot be compared.".
 
 c:MG-5 a ans:Clause;
     ans:clauseId "MG-5";
@@ -55,8 +55,8 @@ c:MG-6 a ans:Clause;
     ans:text "The test. A scenario has several exchanges, and each exchange names its own\n  configuration (MG-5). The test is made for each exchange of each required scenario\n  (MG-10). Every purpose that appears in a mandate, in terms, in a request or in a policy\n  carried or applied in that exchange MUST be a concept listed in one of the exact\n  vocabulary versions that the exchange's configuration lists under `ans:vocabulary`.\n  Every broader purpose reached from it by `skos:broader`, at any distance, MUST be\n  listed in one of those same versions. A concept that only another version of the same\n  scheme lists does not count. A purpose is compared by its IRI as the listed version\n  gives it, and by nothing else. The test is named\n  `every purpose of a required scenario resolves through the versions its configuration fixes`.\n  It reads the scenario definitions and the configuration descriptions. It fails when an\n  exchange of a required scenario names `baseline/0.1` or `public-read/0.1` and carries a\n  mortgage purpose, and when any purpose IRI in an exchange is not one a listed version\n  gives.";
     dcterms:references c:MG-10, c:MG-5;
     ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy ns:purposes, <https://answerableagents.org/ns/purposes/mortgage>;
-    ans:proseOnlyBecause "The purposes and their broader purposes are in the graph. The test reads the scenario definitions, which are not.".
+    ans:formalisedBy ans:ConfigurationShape, ns:purposes, <https://answerableagents.org/ns/purposes/mortgage>, <https://answerableagents.org/ns/vocab/purposes/mortgage/0.1>;
+    ans:proseOnlyBecause "The purposes, their broader purposes, the version of the mortgage scheme and that a configuration lists its vocabulary versions are in the graph. The test itself is not: for each exchange, that every purpose used and every broader one at any distance is listed, by its IRI, in the versions that the exchange's configuration fixes.".
 
 c:MG-1 a ans:Clause;
     ans:clauseId "MG-1";
@@ -87,7 +87,7 @@ c:MG-3 a ans:Clause;
     dcterms:references c:CORE-E-3, c:CORE-IN-11, c:MG-1, c:UC-8;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:default-terms, rule:restricted;
-    ans:proseOnlyBecause "The rule for restricted terms has the same content. That a receiver inferred nothing from the source terms is internal to it.".
+    ans:proseOnlyBecause "The rules cover that a default applies when no terms arrive, and what the strict fallback allows. That a receiver applies exactly the policy of this clause and no other, infers nothing from the source terms, and asks the source for the item again when it needs more is not in them.".
 
 c:MG-7 a ans:Clause;
     ans:clauseId "MG-7";
@@ -96,8 +96,9 @@ c:MG-7 a ans:Clause;
     ans:level level:informative;
     ans:text "What `mortgage-main` shows at step 13. North Bank sends a `propose` that\n  carries an offer marked binding: a loan of 380,000 US dollars at 4.6 percent fixed for\n  five years, a fee of 995 US dollars, valid for 14 days. The inbound gate admits it. The outbound mandate check\n  compares the offer with the product record admitted at step 3 and with the three limits\n  of the mandate (loan at most 400,000 US dollars, rate at most 5.5 percent, fees at most\n  1,500 US dollars), and passes. The gate asks Sam, showing the amount, the rate, the term, the fee and the\n  lender's name as established by lookup. Sam approves at `user-verified`, and the\n  approval names the digest of the exact `accept` and the terms digest in it.\n  The agent sends `accept` naming that digest, and North Bank answers with a `receipt`.\n  No party is paid in `mortgage-main`, and no check in it reads a permission to pay. The\n  decision in principle that comes before the offer stays marked not binding (CM-1). A\n  run that ends at the decision in principle, or whose only approved commitment is a fee,\n  is not `mortgage-main`.";
     dcterms:references c:CM-1, <https://w3id.org/jeswr/awp#kind/accept>, <https://w3id.org/jeswr/awp#kind/propose>;
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "The steps of one scenario are shown by its trace, and the content they compare is not in the graph.".
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:AcceptBodyShape;
+    ans:proseOnlyBecause "The shape requires an acceptance to name the proposal and the digest of its terms. That this digest is the one proposed and approved, the values of the offer, the order of the verdicts and that nothing was paid need the run.".
 
 c:MG-8 a ans:Clause;
     ans:clauseId "MG-8";
@@ -129,4 +130,4 @@ c:MG-10 a ans:Clause;
     dcterms:references c:CF-7, c:MG-7, c:MG-8, <https://w3id.org/jeswr/awp#kind/accept>, <https://w3id.org/jeswr/awp#kind/propose>, reason:limit-exceeded;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:comparison, rule:mortgage-rate-limit;
-    ans:proseOnlyBecause "The outline is compared by the rule of CF-7. The assertions on the content of a trace need the messages.".
+    ans:proseOnlyBecause "The outline is compared by the rule of CF-7, whose fallback for a refined reason is not in the graph yet. The assertions on the content of a trace need the messages.".

@@ -11,7 +11,14 @@
 @prefix r: <https://w3id.org/jeswr/awp#reason/>.
 @prefix ok: <https://w3id.org/jeswr/awp#result/>.
 @prefix kind: <https://w3id.org/jeswr/awp#kind/>.
+@prefix under: <https://answerableagents.org/ns/applicability/>.
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
 
-rule:unlisted-unsigned a ans:CheckRule; ans:atCheck check:integrity; ans:givesVerdict v:fail; ans:verdictReason r:unsigned-not-allowed;
-    rdfs:comment "A message with no proof that is of a kind the configuration does not list, or that names or carries what CORE-M-13 forbids (AY-8).".
+under:unsigned-kinds a ans:Applicability; rdfs:label "Kinds that may travel without a proof";
+    rdfs:comment "Every configuration, with the kinds it lists as able to travel without a proof. public-read/0.1 lists two and baseline/0.1 lists none (BL-14). The registry version that public-read/0.1 pins has no code unsigned-public-request, so the recording rule of CORE-E-1a cannot be met under it.".
+
+rule:unlisted-unsigned a ans:CheckRule; ans:appliesUnder under:unsigned-kinds;
+    ans:atCheck check:integrity;
+    ans:givesVerdict v:fail;
+    ans:verdictReason r:unsigned-not-allowed;
+    rdfs:comment "A message with no proof that can be read and whose header has every field of CORE-M-2 and CORE-M-3, and that is of a kind the configuration does not list, or that names or carries what CORE-M-13 forbids (AY-8). A message that cannot be read, or lacks a field, fails before this with its own code. This comes before the audience, the time window and a changed replay: rule:public-request-integrity has the whole order, and a public request passes only when none of it applies (CORE-E-1a).".

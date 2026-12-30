@@ -1,0 +1,20 @@
+# AUTHORED-BY Claude Opus 5.6
+# Check rules that the clauses of ../../03-derived-data.md state. DRAFT, NOT PUBLISHED: the terms are
+# those of ../answerable-decision-semantics.ttl. Conditions that need facts a trace does
+# not carry are stated in rdfs:comment only.
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix check: <https://w3id.org/jeswr/awp#check/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix o: <https://w3id.org/jeswr/awp#gate-outcome/>.
+@prefix r: <https://w3id.org/jeswr/awp#reason/>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+rule:attested-for-proved a ans:CheckRule; ans:atCheck check:fitness; ans:givesVerdict v:ask-more; ans:verdictReason r:assurance-insufficient;
+    rdfs:comment "A record that states attested is offered for a request that accepts only proved. It is not admitted, and the reply names proved as what is accepted (DER-13a).".
+rule:joint-completeness-missing a ans:CheckRule; ans:outcome o:refuse; ans:replyReason r:completeness-not-established;
+    rdfs:comment "The receiver's joint policy requires a completeness claim, and a holder's reference to one is missing, names another kind, or comes from a holder that is not an accepted source for that kind (DER-14c).".
+rule:derivation-failed a ans:CheckRule; ans:atCheck check:integrity; ans:givesVerdict v:fail; ans:verdictReason r:derivation-not-verified;
+    rdfs:comment "The assurance of a derived statement does not verify by its own mechanism: digests, proof, attestations or the signature of the deriver (DER-17).".
+rule:derivation-rule-unaccepted a ans:CheckRule; ans:atCheck check:source; ans:givesVerdict v:fail; ans:verdictReason r:rule-not-accepted;
+    rdfs:comment "The rule of a derived statement is not one the receiver accepts for the claim (DER-18).".

@@ -1,0 +1,20 @@
+# AUTHORED-BY Claude Opus 5.6
+# Check rules that the clauses of ../../04-unstructured-content.md state. DRAFT, NOT PUBLISHED: the terms are
+# those of ../answerable-decision-semantics.ttl. Conditions that need facts a trace does
+# not carry are stated in rdfs:comment only.
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix check: <https://w3id.org/jeswr/awp#check/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix o: <https://w3id.org/jeswr/awp#gate-outcome/>.
+@prefix r: <https://w3id.org/jeswr/awp#reason/>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+rule:reading-method-unlisted a ans:CheckRule; ans:verdictReason r:method-not-accepted;
+    rdfs:comment "A reading by a person whose method the profile in force does not accept, or that has no method it accepts, is recorded with its author and is not relied on (UNS-3). The clause names no check.".
+rule:free-text-context a ans:CheckRule; ans:orderedCases ( rule:free-text-asked rule:free-text-stopped );
+    rdfs:comment "Free text whose context held an item that could not itself be sent to this recipient for this purpose, or content from a source that was not accepted (UNS-9, UNS-9a).".
+rule:free-text-asked a ans:CheckRule; ans:atCheck check:disclosure; ans:givesVerdict v:ask-principal; ans:verdictReason r:context-not-clear;
+    rdfs:comment "The mandate allows step-up authorization: the approver it authorizes is shown the text.".
+rule:free-text-stopped a ans:CheckRule; ans:atCheck check:disclosure; ans:givesVerdict v:fail; ans:outcome o:stop;
+    rdfs:comment "The mandate allows no one to decide: the action stops. The clause gives no reason code of its own for this case.".

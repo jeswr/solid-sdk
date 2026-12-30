@@ -56,8 +56,9 @@ c:UNS-3 a ans:Clause;
     ans:level level:MUST;
     ans:text "A reading is a new statement. A reading MUST be recorded as a statement whose\n  author is whoever made it. A reading made by the agent's model has the agent as its\n  author and the method `model-output`, and names the statement of what the agent runs. A\n  reading made by a person, such as the principal, has that person as its author and the\n  method `self-reported`. The agent that records a person's reading is not its author.\n  Every reading names the digest of the content it was read from. A reading MUST NOT carry\n  the authority of the content's author. The hospital signed the letter. It did not sign\n  the summary.\n\n  `self-reported` is the one method term for a person's own account, whether or not the\n  person is the subject of the claim. It is a method of version 0.2 of the scheme\n  `https://answerableagents.org/ns/methods`: \"stated by a person or organization on its\n  own word, with no record, instrument or published rule behind it\". `reported-by-subject`\n  stays in the scheme as the narrower case in which the party that states the claim is the\n  party the claim is about. Methods are compared exactly (RL-9), so a domain profile that\n  accepts a person's reading lists `self-reported`, and one does not stand for the other.\n  Which term a reading carries depends on the configuration. Version 0.1 of the scheme and\n  the `precedence-rules` profile that `baseline/0.1` selects have a closed list without\n  `self-reported`, and methods are compared exactly. Under such a configuration a\n  person's reading carries `reported-by-subject` when the person is the party the claim\n  is about. Any other reading by a person has no method the profile accepts: it is\n  recorded with its author and is not relied on (`method-not-accepted`). The requirement\n  to use `self-reported` binds only under a configuration that selects version 0.2 of\n  the scheme and a reliance profile whose list includes it. No published configuration\n  does yet. The domain profiles of the reference implementation already list\n  `self-reported`, which under `baseline/0.1` is a defect in those profiles.";
     dcterms:references c:RL-9, method:model-output, method:reported-by-subject, reason:method-not-accepted;
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "Who made a reading, and of which content, needs the statement in the agent's record. The scheme in the registry is version 0.1 and doesn't have self-reported.".
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:reading-method-unlisted;
+    ans:proseOnlyBecause "The rule has the reason for a method the profile doesn't accept. Who made a reading, and of which content, needs the statement in the agent's record. The scheme in the registry is version 0.1 and doesn't have self-reported.".
 
 c:UNS-4 a ans:Clause;
     ans:clauseId "UNS-4";
@@ -126,7 +127,7 @@ c:UNS-9 a ans:Clause;
     ans:text "The context rule. Free text MAY leave without approval only when every item in\n  that set could itself be sent to this recipient for this purpose under CORE-E-4: no more\n  than the task needs, and under terms that allow it. Otherwise, if the mandate allows\n  step-up authorization, the action is held for it with `context-not-clear`, and the\n  approver the mandate authorizes is shown the text. If the mandate allows no one to\n  decide, the action stops. Under Answerable Decision Semantics the items are tested with\n  the disclosure and conditions of use checks, and the disclosure check gives\n  `ask-principal` or `fail`.\n  One item of the set needs no terms that allow it: the message a prose answer (UNS-13a)\n  replies to. Telling a party what it has just said is part of the interaction it started. This\n  holds only when all of the following do: the item is the message that the answer's\n  `inReplyTo` names; its proof established the party that sent it; the answer goes to that\n  party and to nobody else; and the message arrived with no terms of its own, so that the default\n  of CORE-E-3 applies. A statement that the message carried from another source is an item of its\n  own, and this rule does not cover it. Nor does it cover an earlier message of the same\n  conversation.";
     dcterms:references c:CORE-E-3, c:CORE-E-4, c:UNS-13a, reason:context-not-clear;
     ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy rule:step-up, rule:stop;
+    ans:formalisedBy rule:free-text-asked, rule:free-text-context, rule:free-text-stopped, rule:step-up, rule:stop;
     ans:proseOnlyBecause "The rules have the hold for an approver and the stop. Testing each item of the core's context for this recipient and purpose needs the items and their terms.".
 
 c:UNS-9a a ans:Clause;
@@ -137,8 +138,8 @@ c:UNS-9a a ans:Clause;
     ans:text "The other side of the context rule. UNS-9 protects the principal's data. The\n  same reasoning protects the people the agent writes to. When the core's context for a task\n  holds content from a source that was not accepted, free text to another party MAY leave\n  without approval only if it was written in a context that never held that content\n  (UNS-7, UNS-10). Otherwise the disclosure check follows UNS-9. It gives `ask-principal`\n  with `context-not-clear` when the mandate allows step-up authorization, and the gate\n  shows the text to the approver the mandate authorizes, with the warning UNS-18 requires. An agent that has read a hostile\n  page must not be able to pass its links on in the principal's name unseen.";
     dcterms:references c:UNS-10, c:UNS-18, c:UNS-7, c:UNS-9, reason:context-not-clear;
     ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy rule:step-up, rule:stop;
-    ans:proseOnlyBecause "The rules have the hold for an approver and the stop. Which content a context held isn't in a trace.".
+    ans:formalisedBy rule:free-text-asked, rule:free-text-context, rule:step-up, rule:stop;
+    ans:proseOnlyBecause "The rules have the hold for an approver. Which content a context held isn't in a trace.".
 
 c:UNS-10 a ans:Clause;
     ans:clauseId "UNS-10";

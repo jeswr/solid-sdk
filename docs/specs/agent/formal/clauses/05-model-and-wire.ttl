@@ -141,8 +141,9 @@ c:MW-10 a ans:Clause;
     ans:section "Reading a document";
     ans:level level:MUST-NOT;
     ans:text "Pinned contexts only. The reader accepts a fixed list of contexts: this\n  design's, Verifiable Credentials 2.0, Data Integrity, and the ODRL terms it uses. Each\n  is a file the reader ships, checked against a digest written into the reader. Any other\n  context identifier, any context written inline, and any other context inside a nested\n  part is refused (`context-not-accepted`). A reader MUST NOT fetch a context.";
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "The contexts are read before there is a graph to check.".
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:reading, rule:reading-context;
+    ans:proseOnlyBecause "The rules have the stage and its verdict. The contexts are read before there is a graph to check, and the pinned list is in the text.".
 
 c:MW-11 a ans:Clause;
     ans:clauseId "MW-11";
@@ -150,8 +151,9 @@ c:MW-11 a ans:Clause;
     ans:section "Reading a document";
     ans:level level:MUST;
     ans:text "Strict names. Before anything else is done with the document, every name in\n  it MUST be either defined by the context in force at that point or a keyword of the\n  format. Otherwise the document is refused (`undefined-term`).";
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "The names are read before there is a graph to check.".
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:reading, rule:reading-name;
+    ans:proseOnlyBecause "The rules have the stage and its verdict. The names are read before there is a graph to check.".
 
 c:MW-12 a ans:Clause;
     ans:clauseId "MW-12";
@@ -160,8 +162,8 @@ c:MW-12 a ans:Clause;
     ans:level level:informative;
     ans:text "Shapes. The document is converted to a graph, and the root is checked against\n  the shape for its kind. A violation is refused, naming the shape and the property.";
     ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy awp:MessageShape;
-    ans:proseOnlyBecause "The message shape is the one that is applied. That a reader applies it, and what a refusal names, show only when a document is read.".
+    ans:formalisedBy rule:reading, rule:reading-shape, awp:MessageShape;
+    ans:proseOnlyBecause "The message shape is the one that is applied, and the rules have the stage and its verdict. That a refusal names the shape and the property shows only when a document is read.".
 
 c:MW-13 a ans:Clause;
     ans:clauseId "MW-13";
@@ -169,8 +171,9 @@ c:MW-13 a ans:Clause;
     ans:section "Reading a document";
     ans:level level:SHOULD;
     ans:text "Limits first. The limit on size applies to the octets before any parsing. The\n  limits on depth and on the number of nodes apply during parsing, which stops when one is\n  reached. Nothing is converted to a graph, and no proof is checked, on a document that is\n  over one of these limits. The number of unnamed nodes can only be counted on the graph,\n  so that limit applies at conversion: a document with more than 64 unnamed nodes is refused\n  (`too-many-blank-nodes`). What an agent creates SHOULD name every node.";
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "The limits apply to the bytes and during parsing, before there is a graph.".
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:reading, rule:reading-graph, rule:reading-size, rule:reading-syntax;
+    ans:proseOnlyBecause "The rules have the order of the limits and their verdicts. The limits apply to the bytes and during parsing, before there is a graph.".
 
 c:MW-13a a ans:Clause;
     ans:clauseId "MW-13a";
@@ -179,8 +182,9 @@ c:MW-13a a ans:Clause;
     ans:level level:SHOULD-NOT;
     ans:text "The numbers. A configuration states its limits. One that states none has these. A\n  message over one of them is refused with the code shown.\n\n  | What is limited | Limit | Code |\n  |---|---|---|\n  | Octets of the signed document as received, attachments not counted (MW-26) | 65,536 | `bounds-exceeded` |\n  | Depth. The document is level 1, and each value inside an object or an array is one level deeper, plain values included | 16 | `bounds-exceeded` |\n  | Values in one document: every object, array and plain value | 5,000 | `bounds-exceeded` |\n  | Length of one string or one name, in UTF-16 code units | 16,384 | `bounds-exceeded` |\n  | Length of one array | 512 | `bounds-exceeded` |\n  | Items of evidence in one message | 16 | `bounds-exceeded` |\n  | Unnamed nodes in the graph (MW-13) | 64 | `malformed` |\n  | Time from `createdAt` to `expiresAt`, which is more than zero | 24 hours | `lifetime-too-long` |\n  | Allowance for a difference between clocks, on both ends of the time window | 5 minutes | `not-yet-valid` or `expired` |\n  | Messages from one key in any 60 seconds (CORE-E-12) | 64 | `bounds-exceeded` |\n\n  A receiver MAY set a lower limit on messages from one key. It SHOULD NOT set another of these\n  lower without a configuration that says so, because a sender cannot know of it. The messages\n  of a joint computation grow with the number of parties. This table does not cover them, and\n  their limits are an open question.";
     dcterms:references c:CORE-E-12, c:MW-13, c:MW-26, reason:bounds-exceeded, reason:expired, reason:lifetime-too-long, reason:malformed, reason:not-yet-valid;
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "The limits are a table in the text and aren't in the graph yet.".
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:reading, <https://answerableagents.org/ns/table/limits>;
+    ans:proseOnlyBecause "The graph has the limits and their codes. Counting what arrived needs the bytes, and which limits a receiver may lower is only in the text.".
 
 c:MW-14 a ans:Clause;
     ans:clauseId "MW-14";
@@ -271,8 +275,8 @@ c:MW-24 a ans:Clause;
     ans:text "A statement and its signed form. An entry of `evidence` is an `EvidenceItem` with\n  a `role`, a `format` and a `position`. Its `embeddedCredential` names a\n  `VerifiableCredential` node, which shows what the statement says: its issuer, its times and\n  its subject. The node's `proofGraph` names a graph that holds one `CompactJwsProof`, whose\n  `jws` is the statement as its issuer signed it. The signed form is the statement. The node\n  beside it is there to be read, and a receiver MUST check that it says what the signed form\n  says. If it differs, the message is refused with `evidence-invalid`. The reference\n  implementation builds the node from the signed form by a fixed rule, identifiers included,\n  and compares the two exactly. That rule is not written down yet. This clause covers a\n  statement whose signed form is one compact JWS. The layout of other formats is an open\n  question.";
     dcterms:references reason:evidence-invalid;
     ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy awp:CompactJwsProofShape, awp:EmbeddedEvidenceShape, awp:EvidenceItemShape, awp:VerifiableCredentialShape;
-    ans:proseOnlyBecause "The shapes require the nodes and their parts. That the node says what the signed form says needs the signed bytes.".
+    ans:formalisedBy rule:evidence-node-differs, awp:CompactJwsProofShape, awp:EmbeddedEvidenceShape, awp:EvidenceItemShape, awp:VerifiableCredentialShape;
+    ans:proseOnlyBecause "The shapes require the nodes and their parts, and the rule has the refusal. That the node says what the signed form says needs the signed bytes.".
 
 c:MW-25 a ans:Clause;
     ans:clauseId "MW-25";
@@ -280,8 +284,9 @@ c:MW-25 a ans:Clause;
     ans:section "Layout on the wire";
     ans:level level:MUST;
     ans:text "Proofs name a key and a type. Under version 0.2 of `jws`, the header of a compact\n  JWS has exactly three members: `alg`, `kid`, which is the thumbprint of the key (RFC 7638),\n  and `typ`. In a Data Integrity proof, `verificationMethod` is `urn:awp:key:` followed by the\n  same thumbprint. The `typ` says what was signed, and a verifier MUST refuse a value other\n  than the one it expects, so that a signature made for one kind of thing is never accepted for\n  another.\n\n  | What is signed | `typ` |\n  |---|---|\n  | A message | `awp-jsonld+jws` |\n  | A statement by a third party | `awp-statement+jws` |\n  | A mandate | `awp-mandate+jws` |\n  | An approval statement | `awp-approval+jws` |\n  | A representation statement | `awp-representation+jws` |\n  | A principal's instruction to their own agent | `awp-principal-instruction+jws` |\n\n  A profile that adds a signed statement of its own names its `typ`. A statement in a format\n  defined elsewhere, such as an OpenID Federation entity statement, keeps the header of that\n  format.";
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "The header of a signature is inside its compact form, and the graph doesn't open it.".
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy <https://answerableagents.org/ns/table/signature-types>;
+    ans:proseOnlyBecause "The graph has the values of typ. The header of a signature is inside its compact form, and the graph doesn't open it.".
 
 c:MW-26 a ans:Clause;
     ans:clauseId "MW-26";
@@ -291,8 +296,8 @@ c:MW-26 a ans:Clause;
     ans:text "Attachments. A large value MAY travel beside the document. Where the value would\n  stand, the document has a node of the type `Attachment` with `attachmentDigest` (MW-18a),\n  `byteLength` and `mediaType`, and with `attachmentDatatype` when the value is a literal. A\n  `jws` in MW-24 can be such a node. The proof covers the node, and so the digest. The receiver\n  MUST check the length and the digest before it uses the octets, and refuses a mismatch with\n  `malformed`. One attachment is at most 2 MiB. The attachments of one message are at most 32,\n  and together with the document at most 8 MiB. An attached value that holds statements has at\n  most 32,768 quads, and values inside it nest at most 32 deep. A message over one of these\n  limits is refused with `bounds-exceeded`. The reference implementation puts a value over\n  8,192 octets in an attachment.";
     dcterms:references c:MW-18a, c:MW-24, reason:bounds-exceeded, reason:malformed;
     ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy awp:AttachmentShape;
-    ans:proseOnlyBecause "The shape requires the digest, the length, the limit for one attachment and the media type. The other limits, and comparing the octets, need the whole message.".
+    ans:formalisedBy rule:attachment-limits, rule:attachment-mismatch, awp:AttachmentShape;
+    ans:proseOnlyBecause "The shape requires the digest, the length, the limit for one attachment and the media type, and the rules have the refusals. Counting and comparing the octets needs the whole message.".
 
 c:MW-19 a ans:Clause;
     ans:clauseId "MW-19";

@@ -51,8 +51,9 @@ c:RL-4 a ans:Clause;
     ans:level level:informative;
     ans:text "Precedence. The rule that decides between conflicting statements about the same\n  thing, and how the outcome is recorded (CORE-IN-14).";
     dcterms:references c:CORE-IN-14;
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "The rule between conflicting statements is defined by each profile.".
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:MemoryItemShape;
+    ans:proseOnlyBecause "The shape has the item that replaced a stored one and the revision that did. Which of two statements prevails is defined by each profile.".
 
 c:RL-5 a ans:Clause;
     ans:clauseId "RL-5";
@@ -71,8 +72,9 @@ c:RL-6 a ans:Clause;
     ans:level level:informative;
     ans:text "Carrying it onward. How quality information stays with a fact in memory and\n  travels with it when it is sent on, and how a derived fact gets its quality from its\n  inputs (CORE-OUT-11).";
     dcterms:references c:CORE-OUT-11;
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "How quality follows a fact through memory, sending and derivation is a relation between runs, which a trace does not carry.".
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:MemoryItemShape;
+    ans:proseOnlyBecause "The shape keeps the method and the time of a stored fact. How quality is kept when a fact is sent on, and worked out when one is derived, is a relation between runs, which a trace does not carry.".
 
 c:RL-7 a ans:Clause;
     ans:clauseId "RL-7";
@@ -81,8 +83,8 @@ c:RL-7 a ans:Clause;
     ans:level level:MUST;
     ans:text "Honesty about confidence. How a number for confidence was arrived at. A number\n  with no stated method MUST be treated as an opinion, and a model's own estimate of its\n  confidence MUST be marked as uncalibrated unless a method is recorded.";
     ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy rule:confidence;
-    ans:proseOnlyBecause "The rule covers a stated confidence with no accepted method of calibration. How the number was arrived at is a fact about the source.".
+    ans:formalisedBy awp:calibration;
+    ans:proseOnlyBecause "The annotation says whether a source states a calibration, and reads a missing method as uncalibrated. That a confidence with no stated method is treated as an opinion, and that a model's estimate is marked, are not checked. A confidence whose method is stated and not accepted is a different case (RL-3).".
 
 c:RL-8 a ans:Clause;
     ans:clauseId "RL-8";
@@ -93,7 +95,7 @@ c:RL-8 a ans:Clause;
     dcterms:references c:UNS-18, c:UNS-19, reason:method-not-accepted;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:dependent-action, rule:reliance-by-choice, rule:support;
-    ans:proseOnlyBecause "The kinds of claim a domain profile names, the mandate's permission and what the approver was shown are not in a trace. The last sentence is guidance to authors of domain profiles.".
+    ans:proseOnlyBecause "The kinds of claim a domain profile names, the mandate's permission and what the approver was shown are not in a trace. The last sentence tells authors of domain profiles not to name a kind this way when the action pays or discloses personal data to anyone but the maker of the statement, which no rule checks.".
 
 c:RL-9 a ans:Clause;
     ans:clauseId "RL-9";
