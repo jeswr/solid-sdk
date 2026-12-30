@@ -1,7 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { DataFactory, Parser, Store } from "n3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { check, pull, sync } from "../src/release.ts";
@@ -287,6 +291,102 @@ describe("release", () => {
         ? `${PREFIXES} <${iri}> a owl:Ontology ; owl:versionInfo "${version}" ; owl:versionIRI <${iri}/${version}> .`
         : `${shape(rules)} <${iri}/shapes> <http://purl.org/dc/terms/source> <${iri}/${version}> .`;
   const file = (name: string) => join(dir, "codegen", name);
+
+  it("rejects a mixed release even when both hashes have been replaced", async () => {
+    await pull(dir, release("1.0.0"));
+    const shapes = await release("2.0.0")(".shacl.ttl");
+    const config = JSON.parse(readFileSync(file("concord.json"), "utf8"));
+    config.release.sha256["ontology.shacl.ttl"] = createHash("sha256").update(shapes).digest("hex");
+    writeFileSync(file("concord.json"), JSON.stringify(config));
+    writeFileSync(file("concord/ontology.shacl.ttl"), shapes);
+    expect(() => check(dir)).toThrow(/derived from .*2.0.0, not from .*1.0.0/);
+  });
+
+  describe("the SDK model", () => {
+    const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+    const run = (...args: string[]) =>
+      spawnSync(process.execPath, [cli, "federation-codegen", "--out", "src/generated", ...args], {
+        cwd: dir,
+        encoding: "utf8",
+      });
+    const model = () => join(dir, "src/generated/model.js");
+    beforeEach(async () => {
+      await pull(dir, release("1.0.0"));
+      writeFileSync(join(dir, "codegen.config.json"), "{}");
+      // Each consumer supplies its own generator. Record what it was given, without a tool dependency.
+      const bin = join(dir, "node_modules/@jeswr/federation-codegen/dist");
+      mkdirSync(bin, { recursive: true });
+      writeFileSync(
+        join(bin, "cli.js"),
+        `
+        const fs = require("node:fs");
+        const args = process.argv.slice(2);
+        const arg = name => args[args.indexOf(name) + 1];
+        const read = name => fs.readFileSync(arg(name), "utf8");
+        if (args[0] !== "gen") process.exit(1);
+        const out = arg("--out");
+        fs.mkdirSync(out, { recursive: true });
+        fs.writeFileSync(out + "/model.js", read("--ontology") + read("--shapes") + read("--config"));
+        fs.writeFileSync(args.includes("--lock") ? arg("--lock") : out + "/codegen.lock.json",
+          args.includes("--update-lock") ? "updated" : "locked");
+      `,
+      );
+    });
+
+    it("uses the package's generator, respects a second output and passes on a lock update", () => {
+      expect(run("--out", "other", "--lock", "custom.lock", "--update-lock").status).toBe(0);
+      expect(existsSync(model())).toBe(false);
+      expect(readFileSync(join(dir, "custom.lock"), "utf8")).toBe("updated");
+      expect(readFileSync(join(dir, "other/model.js"), "utf8")).toBe(
+        [
+          readFileSync(file("concord/ontology.ttl"), "utf8"),
+          readFileSync(file("shapes.ttl"), "utf8"),
+          "{}",
+        ].join(""),
+      );
+      writeFileSync(file("shapes.ttl"), "");
+      expect(run().stderr).toMatch(/shapes.ttl is out of date/);
+      expect(existsSync(model())).toBe(false);
+    });
+
+    it("checks the whole output without rewriting an edited file, extra file or lock", () => {
+      rmSync(join(dir, "codegen.config.json"));
+      writeFileSync(file("codegen.config.json"), "{}");
+      expect(run().status).toBe(0);
+      expect(run("--check").status).toBe(0);
+      expect(run("--check", "--update-lock").status).toBe(1);
+      expect(run("--check", "--lock", "other.lock").status).toBe(1);
+      expect(existsSync(join(dir, "other.lock"))).toBe(false);
+      const extra = join(dir, "src/generated/extra");
+      writeFileSync(extra, "");
+      expect(run("--check").stderr).toMatch(/extra/);
+      rmSync(extra);
+      writeFileSync(model(), "edited");
+      expect(run("--check").stderr).toMatch(/model.js/);
+      expect(readFileSync(model(), "utf8")).toBe("edited");
+      rmSync(model());
+      expect(run("--check").stderr).toMatch(/model.js/);
+      expect(existsSync(model())).toBe(false);
+    });
+
+    it("distinguishes a different release from a changed file under the same version", async () => {
+      const upstream = async (version: string) => {
+        for (const suffix of [".ttl", ".shacl.ttl"])
+          writeFileSync(join(dir, `latest${suffix}`), await release(version)(suffix));
+      };
+      await upstream("1.0.0");
+      expect(run("--release", "latest").status).toBe(0);
+      const original = readFileSync(model());
+      writeFileSync(join(dir, "latest.shacl.ttl"), "changed");
+      expect(run("--release", "latest", "--check").stderr).toMatch(/ontology.shacl.ttl/);
+      await upstream("1.1.0");
+      expect(run("--release", "latest").stderr).toMatch(/pins .*1.0.0.*1.1.0/);
+      expect(readFileSync(model())).toEqual(original);
+      expect(readFileSync(file("concord/ontology.ttl"), "utf8")).toBe(
+        await release("1.0.0")(".ttl"),
+      );
+    });
+  });
 
   it("pins a release, and notices an edited copy or shapes file", async () => {
     await pull(dir, release("1.0.0"));

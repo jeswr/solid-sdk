@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 /** The release a package is pinned to: copies of Concord's files, with their hashes. */
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -13,6 +14,7 @@ const TARGET_CLASS = "http://www.w3.org/ns/shacl#targetClass";
 const FILES = ["ontology.ttl", "ontology.shacl.ttl"] as const;
 /** Reads one file of a release, given its ending: `.ttl` or `.shacl.ttl`. */
 export type Source = (ending: string) => Promise<string>;
+type ReleaseFiles = readonly [ontology: string, shapes: string];
 
 interface Pin {
   ontology: string;
@@ -145,14 +147,25 @@ function assertTogether(ontology: string, shapes: string): void {
  * What the generator should read: the shapes, and the ontology if the release's own won't do. Fails
  * if a copied file is not the one pinned.
  */
-export function inputsFor(dir: string): { shapes: string; ontology: string | undefined } {
+export function inputsFor(dir: string, upstream?: ReleaseFiles) {
   const { release, fields = {}, olderTypes } = readConfig(dir);
   if (!release) throw new Error("No release yet: run `concord-models pull <source>`");
-  const texts = FILES.map((file) => {
+  if (upstream) {
+    const current = identify(upstream[0]);
+    if (current.ontology !== release.ontology || current.version !== release.version)
+      throw new Error(
+        `concord.json pins ${release.ontology} ${release.version} but Concord gives ${current.ontology} ${current.version}`,
+      );
+  }
+  const texts = FILES.map((file, index) => {
     const text = readFileSync(join(paths(dir).release, file), "utf8");
     if (sha256(text) !== release.sha256[file])
       throw new Error(
         `codegen/concord/${file} is not the file of ${release.ontology} ${release.version} that concord.json pins. Change the model in Concord and pull the new release.`,
+      );
+    if (upstream && upstream[index] !== text)
+      throw new Error(
+        `Concord gives a different ${file} for ${release.ontology} ${release.version}`,
       );
     return text;
   });
@@ -161,9 +174,11 @@ export function inputsFor(dir: string): { shapes: string; ontology: string | und
     throw new Error(
       `concord.json pins ${release.ontology} ${release.version}, but the file is ${said.ontology} ${said.version}`,
     );
+  assertTogether(texts[0] ?? "", texts[1] ?? "");
   const made = `# Made by @jeswr/concord-models from ${release.ontology} ${release.version}`;
   const ontology = withoutRuleClasses(texts[0] ?? "", texts[1] ?? "");
   return {
+    original: texts[0] ?? "",
     shapes: toCodegenShapes(
       texts[1] ?? "",
       fields,
@@ -183,13 +198,14 @@ export function sync(dir: string): void {
 }
 
 /** Throws unless codegen/shapes.ttl, and codegen/ontology.ttl if needed, are what the pinned release gives. */
-export function check(dir: string): void {
-  const made = inputsFor(dir);
+export function check(dir: string, upstream?: ReleaseFiles) {
+  const made = inputsFor(dir, upstream);
   for (const name of ["shapes", "ontology"] as const) {
     const file = paths(dir)[name];
     if ((existsSync(file) ? readFileSync(file, "utf8") : undefined) !== made[name])
       throw new Error(`codegen/${name}.ttl is out of date: run \`concord-models sync\``);
   }
+  return { shapes: made.shapes, ontology: made.ontology ?? made.original };
 }
 
 /** JSON as this repository's formatter writes it, so a pull leaves nothing to reformat. */
