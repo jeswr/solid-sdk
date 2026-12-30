@@ -217,6 +217,7 @@ declarations into dist; workspace glob registration and suite.json include this 
 A time can have a profile `doseRule` (an iCalendar recurrence rule value) and `firstDay`
 instead of `repeat`. Calendar dates use UTC midnight as their JS representation.
 `lastDay` is inclusive. `supersededAt` marks a previous schedule's exclusive cutoff.
+An archived period with a first day and time zone but no time or repeat means as needed.
 The facade preserves the rule text. The app checks which rules it understands.
 
 `HealthAllergy` exposes the generated FHIR AllergyIntolerance entity with optional

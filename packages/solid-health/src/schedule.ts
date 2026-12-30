@@ -34,13 +34,11 @@ const isWhole = ({
   supersededAt,
 }: GeneratedData) =>
   time === undefined
-    ? !doseRule &&
-      !firstDay &&
-      !lastDay &&
-      !supersededAt &&
-      modified !== undefined &&
+    ? doseRule === undefined &&
       repeat === undefined &&
-      timeZone === undefined
+      (supersededAt
+        ? !!firstDay && !!timeZone?.trim() && (!lastDay || lastDay >= firstDay)
+        : !firstDay && !lastDay && modified !== undefined && timeZone === undefined)
     : (doseRule === undefined
         ? repeat !== undefined
         : !!doseRule.trim() && repeat === undefined && !!firstDay) &&
@@ -56,13 +54,17 @@ function parseAt(id: string, dataset: DatasetCore): GeneratedData | undefined {
   const subject = DataFactory.namedNode(id);
   const holds = (name: string) =>
     dataset.match(subject, DataFactory.namedNode(`${NS.SCHEMA}${name}`)).size > 0;
-  if (data.time === undefined && TIME_FIELDS.some(holds)) return undefined;
+  if (
+    data.time === undefined &&
+    TIME_FIELDS.some((key) => !(key === "scheduleTimezone" && data.supersededAt) && holds(key))
+  )
+    return undefined;
   return data;
 }
 
 /**
- * Build one time of day a medicine is due, at an explicit document fragment. Without a time it only
- * records when the schedule last changed. The medication record links to it with dcterms:hasPart.
+ * Build one time of day a medicine is due, at an explicit document fragment. Without a time it
+ * records an archived as-needed period or when the schedule last changed. The medication record links to it with dcterms:hasPart.
  */
 export function buildSchedule(id: string, data: ScheduleData): Store {
   subjectIri(id);

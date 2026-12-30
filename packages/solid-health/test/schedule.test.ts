@@ -105,3 +105,13 @@ it("round trips a bounded former schedule without claiming a daily repeat", () =
   expect(parseSchedules(buildSchedule(id, rule))).toEqual([{ id, ...rule }]);
   expect(() => buildSchedule(id, { ...rule, repeat: "P1D" })).toThrow();
 });
+
+it("allows an archived as-needed period without any clock time or repeat", () => {
+  const pause = {
+    firstDay: new Date("2026-01-01"),
+    supersededAt: new Date(changed),
+    timeZone: "America/New_York",
+  };
+  expect(parseSchedules(buildSchedule(id, pause))).toEqual([{ id, ...pause }]);
+  expect(() => buildSchedule(id, { ...pause, time: "12:00" })).toThrow();
+});
