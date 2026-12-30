@@ -530,6 +530,9 @@ async function fixture(
       time += ms;
     },
     now,
+    /** The next answer of the offeror's owner gets the identifier of the last one. */
+    repeatApprovalId: () =>
+      counters.set("offeror-approval", (counters.get("offeror-approval") ?? 1) - 1),
     deliveryIntent: deliveryIntent({ peer: offeror, conversation: { id: conversation } }),
     instruction: (action: "stop" | "resume", sequence: number) =>
       signPrincipalInstruction(cast.get(offeree.name).ownerKey, {
@@ -6390,6 +6393,7 @@ it.each([
     _failing.mockRestore();
     // The owner signs the same answer once more, under the same identifier.
     f.advance(1000);
+    f.repeatApprovalId();
     expect(await f.a.submitApproval(await f.decide("approve"))).toMatchObject({
       disposition: "accepted",
     });
@@ -6414,6 +6418,7 @@ it.each([
         throw new Error("unavailable");
       });
     await expect(f.a.submitApproval(await f.decide("approve"))).rejects.toThrow("unavailable");
+    f.repeatApprovalId();
     expect(await f.a.submitApproval(await f.decide("deny"))).toMatchObject({
       disposition: "rejected",
       reason: "approval-denied",
@@ -6421,6 +6426,7 @@ it.each([
     expect(f.answers()).toMatchObject([{ decision: "approve" }]);
     expect(f.a["state"].usedApprovals).toEqual({});
     expect(f.a.pendingApprovals()).toHaveLength(1);
+    f.repeatApprovalId();
     expect(await f.a.submitApproval(await f.decide("approve"))).toMatchObject({
       disposition: "accepted",
     });

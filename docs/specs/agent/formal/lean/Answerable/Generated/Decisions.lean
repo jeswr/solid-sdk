@@ -122,6 +122,23 @@ def allowedOutcomes : Gate → List Outcome
   | .inbound => [.admit, .askMore, .refuse, .askPrincipal]
   | .outbound => [.askMore, .go, .askPrincipal, .stop]
 
+/-- A check gives this verdict for one reason, and the run then ends in this outcome. -/
+structure VerdictCase where
+  gate : Gate
+  check : Check
+  verdict : Verdict
+  reason : String
+  outcome : Outcome
+  /-- No later check runs. -/
+  endsRun : Bool
+deriving DecidableEq, Repr
+
+/-- The verdicts that a check gives in one case only (section 5.2). -/
+def verdictCases : List VerdictCase := [
+  { gate := .inbound, check := .conversation, verdict := .indeterminate,
+    reason := "missing-context", outcome := .refuse, endsRun := true }
+]
+
 /-- A rule that turns the verdicts of one gate run into an outcome. Exactly one of `anyVerdict`
 and `allVerdicts` has members. Among the rules that match, the largest precedence decides. -/
 structure DecisionRule where
@@ -154,7 +171,7 @@ def decisionRules : List DecisionRule := [
     curable := none, canApprove := none, necessaryOnly := false },
   { id := "conversation", clause := "CORE-E-9",
     gate := .inbound, outcome := .refuse, precedence := 4,
-    anyVerdict := [.fail], allVerdicts := [],
+    anyVerdict := [.fail, .indeterminate], allVerdicts := [],
     atCheck := some .conversation,
     curable := none, canApprove := none, necessaryOnly := false },
   { id := "refuse", clause := "CORE-IN-20",

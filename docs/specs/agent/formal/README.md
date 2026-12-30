@@ -107,7 +107,7 @@ the clauses that allow it. The verdict-to-result mapping follows `skos:broader` 
 registry. The [SHACL shapes](answerable-formal.shacl.ttl) validate the union of both formal
 graphs, the registries, the ontology and the profiles.
 
-Each of the 16 `ans:DecisionRule` rows has a gate, a clause, an outcome and integer
+Each of the 17 `ans:DecisionRule` rows has a gate, a clause, an outcome and integer
 precedence. `ans:anyVerdict` needs one matching verdict. `ans:allVerdicts` requires every
 check and restricts each verdict of the gate run to the indicated set. `ans:atCheck`
 restricts a match to that check. The precedence is the order of CORE-C-3a.

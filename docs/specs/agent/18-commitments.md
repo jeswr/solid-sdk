@@ -125,13 +125,13 @@ offeror answers the `accept` with a `receipt` so that the acceptor knows it arri
   `refuse`, the exchange closes, unless it holds an agreement that is in effect or pending, and
   a new agreement needs a new `propose`. Any other `accept` of a settled offer is refused, with
   `protocol-violation` where an `accept` was admitted and with `conversation-closed` where none
-  was. That refusal touches neither the agreement nor its exchange, and the offeror need not
-  keep it, because the settled offer always gives the same reason. While an acceptance awaits a
-  live decision, the offeror answers a different verified acceptance of the same offer from its
-  offeree with a provisional `indeterminate` carrying `missing-context`. The offeror keeps no
-  replay entry or final answer for that delivery. It evaluates a redelivery afresh. If the
-  approver declines an acceptance or the approval deadline passes without an answer, the offeror
-  gives that acceptance a final `refuse`.
+  was. That refusal touches neither the agreement nor its exchange. The offeror MAY regenerate
+  this reply from the settled offer and MUST record the refusal under CORE-R-1. While one
+  `accept` waits for a decision, a second gets a provisional `indeterminate` with
+  `missing-context` that names the second `accept` and changes no offer, agreement or
+  conversation. CORE-IN-2a still applies to conflicting reuse, but an identical repeat gets the
+  answer due at the time of the repeat. If the approver declines an acceptance or the approval
+  deadline passes without an answer, the offeror gives that acceptance a final `refuse`.
 - An answer that cannot go out yet waits and does not change. A stop by the principal, a blocked
   recipient and a limit on messages hold a final answer back as they hold back any other message.
   The offeror sends it when they no longer apply.

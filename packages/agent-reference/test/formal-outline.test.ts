@@ -102,6 +102,66 @@ describe("CF-7 gate runs", () => {
       { kind: "check-order", index: 2 },
     ]);
   });
+  it("accepts the third verdict of the conversation check in its one case only", () => {
+    const [first, source] = inbound;
+    const waits = check("conversation", "indeterminate", "missing-context");
+    const kinds = (...entries: OutlineEntry[]) =>
+      checkOutline([first, ...entries], model).map(({ kind }) => kind);
+    const refused = decision("fail");
+    // An outline without the messages says nothing about what waited.
+    expect(kinds(waits, refused)).toEqual([]);
+    expect(kinds({ ...waits, reason: "lookup-failed" }, refused)).toEqual(["case-reason"]);
+    for (const outcome of ["ask-more", "pass"] as const)
+      expect(kinds(waits, decision(outcome))).toContain("case-outcome");
+    expect(kinds(waits, source, refused)).toContain("after-case");
+    // The sender can cure it, and it is a refusal all the same.
+    expect(
+      possibleOutcomes(model, "inbound", [
+        { check: "conversation", verdict: "indeterminate", curable: true },
+      ]),
+    ).toEqual(["refuse"]);
+  });
+  it("compares the third verdict with the messages where the trace has them", () => {
+    const [first] = inbound;
+    const waits = check("conversation", "indeterminate", "missing-context");
+    const message = (id: string, kind: string, body: object, direction = "message-in") =>
+      ({
+        ...first,
+        kind: direction,
+        messageId: id,
+        packet: { id, kind, layers: { content: { raw: body } } },
+      }) as unknown as OutlineEntry;
+    const run = (id: string, ...entries: OutlineEntry[]) =>
+      entries.map((entry) => ({ ...entry, messageId: id, gateRun: id === "a" ? 1 : 2 }));
+    const offer = { proposal: "offer" };
+    const judged = (arrivals: OutlineEntry[], subject = message("b", "accept", offer)) =>
+      checkOutline([...arrivals, subject, ...run("b", first, waits, decision("fail"))], model).map(
+        ({ kind }) => kind,
+      );
+    const waiting = message("a", "accept", offer);
+    const held = run("a", first, check("source", "ask-principal", "source-unknown"), {
+      ...decision("ask-principal"),
+      outcome: "ask-principal",
+    } as OutlineEntry);
+    expect(judged([waiting])).toEqual([]);
+    expect(judged([waiting, ...held])).toEqual([]);
+    // With text beside it, the body is one level down.
+    expect(judged([message("a", "accept", { body: offer, content: "Yes." }), ...held])).toEqual([]);
+    // The trace leaves out what came before.
+    expect(judged([])).toEqual([]);
+    expect(judged([waiting, ...held], message("b", "invoke", offer))).toEqual(["case-facts"]);
+    expect(judged([message("a", "accept", { proposal: "another" }), ...held])).toEqual([
+      "case-facts",
+    ]);
+    const closed = run("a", first, check("source", "fail", "source-unknown"), {
+      ...decision("fail"),
+      outcome: "refuse",
+    } as OutlineEntry);
+    expect(judged([waiting, ...closed])).toEqual(["case-facts"]);
+    expect(
+      judged([waiting, ...held, message("r", "receipt", { ref: "a" }, "message-out")]),
+    ).toEqual(["case-facts"]);
+  });
   it("keys gate runs by gateRun, allows a decision-only run after a no, and ends a run at a hold", () => {
     const run = (n: number) => (e: OutlineEntry) => ({ ...e, gateRun: n });
     const first = [...inbound, decision("pass")].map(run(1));
