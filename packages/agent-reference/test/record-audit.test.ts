@@ -3,7 +3,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // Brief 32 test 5: the record audit on synthetic ledgers.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import type { ActionIntent, AuthorisationDecision } from "../src/core/types.js";
 import { actionDigest } from "../src/mechanisms/mandate.js";
@@ -330,10 +330,11 @@ describe("record audit", () => {
   });
 
   it.each([
-    ["satisfy the rule", true, true, "inside"],
-    ["do not satisfy the rule", true, false, "outside"],
+    ["satisfy the rule", true, ["urn:test:first", "urn:test:second"], "inside"],
+    ["do not satisfy the rule", true, [], "outside"],
+    ["are more than the rule counts", true, ["urn:test:first"], "outside"],
     ["cannot be verified now", true, undefined, "indeterminate"],
-    ["are named by a release whose rule names nobody", false, true, "outside"],
+    ["are named by a release whose rule names nobody", false, ["urn:test:first"], "outside"],
   ] as const)("judges answers of named approvers that %s", async (_, named, verdict, expected) => {
     const digest = actionDigest(intent("use"));
     const actionId = `urn:awp:action:${digest}`;
@@ -390,6 +391,29 @@ describe("record audit", () => {
     );
     expect(report.judged.map((release) => release.verdict)).toEqual([expected]);
     expect(asked).toEqual(named ? [[used, approvals]] : []);
+  });
+
+  it("does not judge a message whose rule names approvers when it names no answers", async () => {
+    const digest = actionDigest(intent("use"));
+    const entries = ledger(
+      { type: "organisation-approval", id: "urn:test:first", actionDigest: digest },
+      decision("use"),
+      check,
+      message,
+      { ...go, messageId: message.id },
+    );
+    const approvals = { count: 1, people: ["urn:test:a"], distinctFromRequester: true };
+    const verifyDesignated = vi.fn(async () => ["urn:test:first"]);
+    const report = await auditReleases(
+      entries,
+      (...args) => {
+        const result = evaluate(...args);
+        return result && { ...result, approvals };
+      },
+      { head: entries.at(-1), verifyDesignated },
+    );
+    expect(report.judged).toMatchObject([{ verdict: "indeterminate" }]);
+    expect(verifyDesignated).not.toHaveBeenCalled();
   });
 
   it("finds a release outside the mandate from the record alone, recorded as permit, without any marker", async () => {

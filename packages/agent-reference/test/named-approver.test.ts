@@ -1486,6 +1486,94 @@ it.each([
   expect(await f.runtime.auditRecord()).toMatchObject({ judged: 1, inside: 1, outside: [] });
 });
 
+it("stops an effect when an answer it counted ends while the attempt is saved", async () => {
+  const f = await fixture({
+    peopleRule: { ...namedRule, count: 2, people: [person, "urn:other"] },
+  });
+  const soon = "2026-11-13T09:00:00.001Z";
+  await f.submit({ id: "urn:approval:short", validUntil: soon });
+  await f.submit({ id: "urn:approval:long" });
+  const save = f.store.save.bind(f.store);
+  const saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+    save(state);
+    if (Object.values(state.effects).some(({ status }) => status === "attempting")) f.advance(soon);
+  });
+  await f.submit({ id: "urn:approval:other", signer: "urn:other" }, f.other.actorKey);
+  saving.mockRestore();
+  // The other answer of the same person was not counted, so it does not let the effect run.
+  expect(f.released()).toBe(0);
+  const rows = f.ledger.entries().map(({ record }) => record);
+  expect(rows).toContainEqual(
+    expect.objectContaining({
+      type: "outcome",
+      conclusion: "not-executed",
+      reason: "approval-denied",
+    }),
+  );
+  expect(f.store.load().usedApprovals["urn:approval:long"]).toBeUndefined();
+});
+
+it("refuses a late answer for good without recording it as used", async () => {
+  const f = await fixture({ invoke: true, recordPolicy: { period: "P30D" } });
+  // The last check before the release fails, so nothing leaves the agent.
+  const last = vi
+    .spyOn(f.runtime as unknown as { stillPermitted(): boolean }, "stillPermitted")
+    .mockReturnValue(false);
+  expect(await f.submit()).toMatchObject({ outbound: [] });
+  expect(last).toHaveBeenCalled();
+  last.mockRestore();
+  expect(f.store.load().pending).toEqual({});
+  const late = async (runtime: typeof f.runtime) => {
+    expect(await runtime.submitOrganisationApproval(await f.sign())).toMatchObject({
+      disposition: "rejected",
+      reason: "approval-denied",
+      outbound: [],
+    });
+    expect(f.store.load().usedApprovals).toEqual({});
+  };
+  await late(f.runtime);
+  await late(f.runtime);
+  f.runtime.close();
+  const reopened = await f.open();
+  await late(reopened);
+  const rows = f.ledger.entries().map(({ record }) => record);
+  expect(rows.filter(({ type }) => type === "approval-refused")).toHaveLength(1);
+  expect(rows.filter(({ type }) => type === "approval-consumed")).toEqual([]);
+  // The same action asked again does not find the refused answer.
+  const again = reopened["designatedApprovals"](f.pending.intent, namedRule, at);
+  expect(again).toMatchObject({ state: "missing", valid: [] });
+});
+
+it("audits named answers as of the release", async () => {
+  const f = await fixture({
+    role: true,
+    peopleRule: { ...namedRule, people: undefined, roles: ["controller"] },
+  });
+  await f.submit({ signer: roleHolder }, f.roleKey);
+  const rule = { ...namedRule, people: undefined, roles: ["controller"] };
+  const entries = f.ledger
+    .entries()
+    .filter(({ record }) => record.type === "organisation-approval");
+  const audit = (change: Partial<typeof rule> = {}, when = at) =>
+    f.runtime["auditDesignated"](entries, {
+      action: f.pending.intent,
+      at: when,
+      rule: { ...rule, ...change },
+    });
+  expect(await audit()).toEqual(["urn:approval:note"]);
+  // An answer that had ended, or whose signer had another role, is known not to count.
+  expect(await audit({}, end)).toEqual([]);
+  expect(await audit({ roles: ["treasurer"] })).toEqual([]);
+  // The withdrawal of a role is kept without its time, so the audit cannot say.
+  const facts = f.runtime["gateMemory"].context(conversation);
+  const role = required(facts.find(({ claimType }) => claimType === "organization.role"));
+  vi.spyOn(f.runtime["gateMemory"], "context").mockReturnValue([
+    ...facts,
+    { ...role, statement: { ...role.statement, status: "withdrawn" } },
+  ] as typeof facts);
+  expect(await audit()).toBeUndefined();
+});
+
 it("does not execute or consume an approval that expires during the final record flush", async () => {
   let onFlush = () => {};
   const f = await fixture({

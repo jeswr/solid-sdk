@@ -102,7 +102,10 @@ export async function auditReleases(
         readonly heldRelease?: { readonly intent: ActionIntent; readonly ruleDigest: string };
       },
     ) => Promise<boolean | undefined>;
-    /** Whether the answers of named approvers satisfy the rule that the action rests on. */
+    /**
+     * The ids of the named approvers' answers that the rule of the action counts. None when they
+     * don't satisfy it, and `undefined` when the evidence is missing.
+     */
     readonly verifyDesignated?: (
       entries: readonly LedgerEntry[],
       release: {
@@ -110,7 +113,7 @@ export async function auditReleases(
         readonly at: string;
         readonly rule: ApprovalsRule;
       },
-    ) => Promise<boolean | undefined>;
+    ) => Promise<readonly string[] | undefined>;
   },
 ): Promise<RecordAudit> {
   const chain = verifyLedgerAtHead(entries, evidence.head);
@@ -464,13 +467,19 @@ async function judge(
   if (!again || again.outcome === "indeterminate") return indeterminate;
   let approved = false;
   if (again.approvals && again.outcome !== "deny") {
-    const verified = await evidence.verifyDesignated?.(answers, {
+    // A message names the answers it rests on. Without them, nothing says which it used.
+    if (!links && (message || typeof releaseEntry.record.messageId === "string"))
+      return indeterminate;
+    const counted = await evidence.verifyDesignated?.(answers, {
       action,
       at: releaseEntry.at,
       rule: again.approvals,
     });
-    if (verified === undefined) return indeterminate;
-    approved = verified;
+    if (counted === undefined) return indeterminate;
+    // It names exactly the answers that the rule counts, and no other.
+    approved =
+      counted.length > 0 &&
+      (!links || answers.every(({ record }) => counted.includes(String(record.id))));
   } else if (
     again.outcome === "approval-required" &&
     !spent &&

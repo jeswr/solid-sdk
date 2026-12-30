@@ -101,6 +101,8 @@ async function fixture({
   orderValidFor = undefined as number | undefined,
   withPersonApproval = false,
   autonomousUse = true,
+  /** The permission to use ends at the next tick, and another one starts. Neither has an id. */
+  nextRule = false,
   textApproval = false,
   intentParameters = {} as JsonObject,
   onInvoke = undefined as OperationHandler["onInvoke"] | undefined,
@@ -164,7 +166,16 @@ async function fixture({
     mandateOf(
       "catalogue-release",
       [
-        ...(autonomousUse ? [permit("use", operation.id, [purpose], [sender.party])] : []),
+        ...(autonomousUse && !nextRule
+          ? [permit("use", operation.id, [purpose], [sender.party])]
+          : []),
+        ...(nextRule
+          ? (["lt", "gteq"] as const).map((operator) => {
+              const { id: _id, ...rule } = permit("use", operation.id, [purpose], [sender.party]);
+              const when = { leftOperand: "dateTime" as const, operator, rightOperand: nextTick };
+              return { ...rule, constraints: [...(rule.constraints ?? []), when] };
+            })
+          : []),
         permit("distribute", operation.id, [purpose], [sender.party]),
         ...(payment
           ? [
@@ -1048,6 +1059,38 @@ it("refuses a statement that expires while the record mirror flushes the staged 
     expect.objectContaining({ type: "message-release-aborted", reason: "stale-data" }),
   );
   expect(f.store.load().outbox).toEqual({});
+});
+
+it("names the rule in force when the delivery row of a relayed message is written", async () => {
+  let flushes = 0;
+  let advanceOn: number | undefined;
+  const f = await fixture({
+    nextRule: true,
+    gates: (controls) => ({
+      recordMirror: {
+        flush: async () => {
+          if (++flushes === advanceOn) controls.advance(1000);
+          return true;
+        },
+      },
+    }),
+  });
+  const admitted = await f.admit("urn:statement:catalogue");
+  // The second flush of this release mirrors the staged records just before the delivery row.
+  advanceOn = flushes + 2;
+  released(await f.send(admitted), admitted);
+  const entries = f.ledger.entries();
+  const out = required(entries.find(({ record }) => record.type === "message-out")).record;
+  const decisions = entries.filter(
+    ({ record }) =>
+      record.type === "authorisation-decision" && record.actionDigest === out.actionDigest,
+  );
+  const [first, last] = [decisions[0], decisions.at(-1)].map((entry) => required(entry));
+  expect(last?.seq).toBe(out.releaseDecision);
+  expect(first?.record.matchedRule).toMatch(/^sha-256:/);
+  expect(last?.record.matchedRule).toMatch(/^sha-256:/);
+  expect(last?.record.matchedRule).not.toBe(first?.record.matchedRule);
+  expect(await f.runtime.auditRecord()).toMatchObject({ judged: 1, inside: 1, outside: [] });
 });
 
 it("keeps every admission scope instead of the last one written", async () => {
@@ -2418,7 +2461,22 @@ it.each([
     expect(required(carriage[0]).mirrored).toBeGreaterThanOrEqual(transfer.seq);
     expect(delivered.seq).toBeGreaterThan(transfer.seq);
     expect(required(carriage[0]).mirrored).toBeGreaterThanOrEqual(delivered.seq);
-    expect(delivered.record).toEqual({ ...writeAhead.record, type: "message-out" });
+    // Sealing the payment decides once more. The delivery row names that last decision.
+    const decision = required(
+      entries.findLast(
+        ({ seq, record }) => seq < delivered.seq && record.type === "authorisation-decision",
+      ),
+    );
+    expect(decision.seq).toBeGreaterThan(writeAhead.seq);
+    expect(decision.record).toMatchObject({
+      outcome: "permit",
+      actionDigest: delivered.record.actionDigest,
+    });
+    expect(delivered.record).toEqual({
+      ...writeAhead.record,
+      type: "message-out",
+      releaseDecision: decision.seq,
+    });
     expect(
       entries.find(({ record }) => record.type === "activity" && record.id === id)?.record,
     ).toMatchObject({

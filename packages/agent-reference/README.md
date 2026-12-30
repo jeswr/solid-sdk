@@ -444,6 +444,9 @@ that run then holds no verdict about the wait.
 The audit counts `go` as the release decision and reports releases with no action
 or ambiguous message evidence as unjudged. This includes releases with another
 authorisation recorded between `message-out` and `go`.
+A message whose rule names approvers counts as inside only when it names exactly the answers
+that the rule counts. If the role of an approver was withdrawn after the release, the audit
+can report that release as `indeterminate`: the withdrawal is kept without the time it came in.
 If recovery fails, the gate closes the run with `ask-more` and withholds the message.
 The local release record reaches the mirror on a subsequent flush.
 

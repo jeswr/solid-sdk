@@ -56,6 +56,8 @@ export interface ApprovalAssessment {
   readonly valid: readonly OrganisationApproval[];
   /** The approvals that a pass rests on, one for each person. Empty in every other state. */
   readonly counted: readonly OrganisationApproval[];
+  /** Not counted, only because nothing shows whether the signer is one that the rule names. */
+  readonly unresolved: readonly OrganisationApproval[];
 }
 
 export const ORGANISATION_APPROVAL_TYP = "awp-organisation-approval+jws";
@@ -87,9 +89,9 @@ export function assessApprovalsForDigest(
   input: ApprovalInputs,
 ): ApprovalAssessment {
   if (input.approvals.some((approval) => approval.actionDigest !== digest))
-    return { state: "mismatch", valid: [], counted: [] };
+    return { state: "mismatch", valid: [], counted: [], unresolved: [] };
   if (input.rule.distinctFromRequester && !input.requester)
-    return { state: "invalid", valid: [], counted: [] };
+    return { state: "invalid", valid: [], counted: [], unresolved: input.approvals };
   const roles = input.memory
     .context(input.task)
     .filter(
@@ -98,12 +100,14 @@ export function assessApprovalsForDigest(
         item.claimType === "organization.role" &&
         input.memory.facts.get(item.id)?.digest === item.digest,
     );
+  const boundRoles = (approval: OrganisationApproval) =>
+    roles.filter(
+      ({ statement: s }) => s?.subjectKey === approval.kid && s.organization === input.organization,
+    );
   const matches = (approval: OrganisationApproval, rule: ApprovalsRule): boolean => {
     if (rule.people?.includes(approval.signer) && input.personKeyBound?.(approval)) return true;
     if (input.roleKeyBound?.(approval) === false) return false;
-    const bound = roles.filter(
-      ({ statement: s }) => s?.subjectKey === approval.kid && s.organization === input.organization,
-    );
+    const bound = boundRoles(approval);
     // A later admitted withdrawal prevails even if an older grant remains unexpired.
     return (
       bound.some(
@@ -116,17 +120,33 @@ export function assessApprovalsForDigest(
       ) && !bound.some(({ statement }) => statement?.status === "withdrawn")
     );
   };
-  const eligible = input.approvals.filter(
+  const allowed = input.approvals.filter(
     (approval) =>
       instantBefore(input.at, approval.validUntil) &&
       instantAtOrBefore(approval.issuedAt, input.at) &&
       !input.blocked?.(approval) &&
-      matches(approval, input.rule) &&
       (!input.rule.distinctFromRequester ||
         (approval.signer !== input.requester &&
           approval.kid !== input.requester &&
           !input.requesterMatches?.(approval))),
   );
+  const eligible = allowed.filter((approval) => matches(approval, input.rule));
+  // Another current role is an answer. No role at that time, or a withdrawal since, is not.
+  const unresolved = allowed.filter((approval) => {
+    if (eligible.includes(approval)) return false;
+    if (input.rule.people?.includes(approval.signer)) return true;
+    if (!input.rule.roles?.length) return false;
+    const bound = boundRoles(approval);
+    return (
+      bound.some(({ statement }) => statement?.status === "withdrawn") ||
+      !bound.some(
+        ({ statement: s }) =>
+          s?.status === "active" &&
+          instantAtOrBefore(s.validFrom, input.at) &&
+          instantBefore(input.at, s.validUntil),
+      )
+    );
+  });
   const signersByKey = new Map<string, Set<string>>();
   for (const { kid, signer } of eligible) {
     const signers = signersByKey.get(kid) ?? new Set();
@@ -135,13 +155,13 @@ export function assessApprovalsForDigest(
   }
   const valid = eligible.filter(({ kid }) => signersByKey.get(kid)?.size === 1);
   if (input.submitted && !valid.includes(input.submitted))
-    return { state: "invalid", valid, counted: [] };
+    return { state: "invalid", valid, counted: [], unresolved };
   const counted = valid.filter(
     ({ signer }, index) => valid.findIndex((other) => other.signer === signer) === index,
   );
   return counted.length >= input.rule.count
-    ? { state: "pass", valid, counted: counted.slice(0, input.rule.count) }
-    : { state: "missing", valid, counted: [] };
+    ? { state: "pass", valid, counted: counted.slice(0, input.rule.count), unresolved }
+    : { state: "missing", valid, counted: [], unresolved };
 }
 
 export function checkOrganisationApprovals(
