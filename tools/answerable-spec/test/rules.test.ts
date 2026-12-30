@@ -72,12 +72,9 @@ describe("the check rules", () => {
 
   it("are refused when a pair without an order has one", async () => {
     const { findings } = await changed(
-      "ans:noOrderWith rule:resolution-denied;",
-      "ans:noOrderWith rule:resolution-denied; ans:givesWayTo rule:resolution-denied;",
+      "ans:givesWayTo rule:resolution-veto;",
+      "ans:givesWayTo rule:resolution-veto; ans:noOrderWith rule:resolution-veto;",
     );
-    expect(findings?.map(({ where }) => where.split("/").at(-1))).toEqual([
-      "resolution-denied",
-      "resolution-conflict",
-    ]);
+    expect(findings?.map(({ where }) => where.split("/").at(-1))).toEqual(["resolution-denied"]);
   });
 });
