@@ -364,6 +364,8 @@ export interface RuntimeState {
   generatedConversations: Record<Iri, true>;
   /** Single-use approvals remain remembered after their permitted release. */
   usedApprovals: Record<Iri, true>;
+  /** Late answers that were refused, each with its end. Nothing left on them. */
+  refusedApprovals?: Record<Iri, string>;
   notificationDuties: Record<
     string,
     {

@@ -69,6 +69,10 @@ it("round-trips a populated real state across every section, including native or
     },
   };
   state.configurationRefusals = { [digestOf("refusal")]: expiresAt };
+  state.refusedApprovals = {
+    "urn:approval:late": expiresAt,
+    "urn:approval:other-offset": "2026-11-13T12:00:00+02:00",
+  };
   for (const [section, value] of Object.entries(state))
     if (section !== "version") expect(Object.keys(value), section).not.toHaveLength(0);
   expect(Object.keys(state.ledgerAuditHead!)).not.toHaveLength(0);

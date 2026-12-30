@@ -1064,8 +1064,6 @@ type OrganisationQuestion = {
   configuration?: string;
 };
 const organisationQuestionKey = (seq: number) => `_organisationQuestion:${seq}`;
-/** Marks a late answer that was refused. Nothing left on it, and it stays refused. */
-const refusedApprovalKey = (id: Iri) => `_refusedApproval:${id}`;
 
 type AnswerTarget =
   | { kind: "action" | "configuration" | "trust" | "unknown" }
@@ -15720,6 +15718,8 @@ export class AgentRuntime {
           ? this.outbound.actionApprovalRule(intent, matched, at, plan.key)
           : undefined,
         release.ownerApprovalRequired,
+        // An effect rests on exactly the answers counted here, which its rows name as used.
+        this.countedApprovals.get(digest)?.ids,
       ),
     };
   }
@@ -15735,18 +15735,23 @@ export class AgentRuntime {
   }
 
   /** Recheck this release's approvals with the keys already resolved by this step. */
-  private approvalCurrent(intent: ActionIntent, rule?: ApprovalsRule, owner = false) {
+  private approvalCurrent(
+    intent: ActionIntent,
+    rule?: ApprovalsRule,
+    owner = false,
+    counted: ReadonlySet<Iri> = new Set(),
+  ) {
     const actors = this.currentApprovalActors;
     const approval = owner ? this.usableOwnerApproval(intent, this.now(), true) : undefined;
-    // The answers that the check of this effect counted, which its rows name as used.
-    const counted = [...(this.countedApprovals.get(actionDigest(intent))?.ids ?? [])];
     const people = (rule: ApprovalsRule) => {
       const at = this.now();
       const { state, valid } = this.designatedApprovals(intent, rule, at, {
         allowUsed: true,
         actors,
       });
-      return state === "pass" && counted.every((id) => valid.some((answer) => answer.id === id));
+      return (
+        state === "pass" && [...counted].every((id) => valid.some((answer) => answer.id === id))
+      );
     };
     return () =>
       (!owner ||
@@ -18505,7 +18510,8 @@ export class AgentRuntime {
         if (
           approval.actor !== this.identity.actor ||
           this.approvalBeforeStop(approval.issuedAt) ||
-          (!allowUsed && this.approvalClosed(approval.id)) ||
+          // A late answer is only checked for who gave it. A refused one never counts.
+          (!("answer" in scope) && this.approvalClosed(approval.id, allowUsed)) ||
           !this.trust.allowsKeyAt(approval.kid, at)
         )
           return true;
@@ -18927,7 +18933,7 @@ export class AgentRuntime {
       instantBefore(at, approval.validUntil) &&
       instantAtOrBefore(approval.issuedAt, at) &&
       !this.approvalBeforeStop(approval.issuedAt) &&
-      (allowUsed || !this.approvalClosed(approval.id))
+      !this.approvalClosed(approval.id, allowUsed)
     )
       return approval;
     return undefined;
@@ -19048,13 +19054,19 @@ export class AgentRuntime {
     return this.approvalBeforeStop(issuedAt) ? "stopped-by-principal" : "approval-denied";
   }
 
-  /** Whether this answer was used, or refused because it came late. Neither can be used again. */
-  private approvalClosed(id: Iri): boolean {
-    return !!this.state.usedApprovals[id] || this.getDomain(refusedApprovalKey(id)) === true;
+  /** Whether this answer was refused because it came late, or was used and may not count again. */
+  private approvalClosed(id: Iri, allowUsed = false): boolean {
+    return (
+      this.state.refusedApprovals?.[id] !== undefined ||
+      (!allowUsed && !!this.state.usedApprovals[id])
+    );
   }
 
   /** A verified late answer stays refused, even if the peer asks again. */
-  private refuseLateApproval(approval: ApprovalAnswer, target: AnswerTarget | undefined) {
+  private refuseLateApproval(
+    approval: ApprovalAnswer & Pick<OwnerApproval, "validUntil">,
+    target: AnswerTarget | undefined,
+  ) {
     if (!target) return;
     const used = this.state.usedApprovals[approval.id];
     const closed = this.approvalClosed(approval.id);
@@ -19070,7 +19082,11 @@ export class AgentRuntime {
       this.recordRefusedApproval(approval, reason);
     if (!closed) this.showRefusedApproval(approval.actionDigest, reason);
     // Only something that left the agent uses an answer up.
-    if (!used) this.setDomain(refusedApprovalKey(approval.id), true);
+    if (!used)
+      this.state.refusedApprovals = {
+        ...this.state.refusedApprovals,
+        [approval.id]: approval.validUntil,
+      };
     this.persist();
     return this.result("rejected", {
       reason,
@@ -22235,8 +22251,9 @@ export class AgentRuntime {
         // Signatures, reservations, transfers and withdrawals must reach the principal before carriage.
         let refusal = bindingRefusal(await ensureRecord());
         if (!refusal && mirroredRelease) {
-          // The flush can take long, so look again at what the row names.
-          if (opts.intent) permittedNow(opts.intent);
+          // The flush can take long, so look again at what the row names. A payment is charged
+          // to the rule that reserved it: the row names that one, and a change stops the release.
+          if (opts.intent && !payment) permittedNow(opts.intent);
           recordDelivery();
           // Require the principal's copy of the delivery row before exposing the packet.
           refusal = bindingRefusal(await ensureRecord());

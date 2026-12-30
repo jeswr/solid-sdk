@@ -80,6 +80,95 @@ function heldPacket(f: ReplyFixture, result: StepResult): MessagePacket {
   return packet;
 }
 
+async function heldActionAndText(inheritedPurpose = false) {
+  const f = await fixture({ mandateAsk: true, note: false });
+  const original = decodeCompactPayload(await f.signedMandate(true)) as unknown as ReturnType<
+    ReturnType<typeof mandateOf>
+  >;
+  let blocked = false;
+  const runtime = await f.make({
+    mandateJws: await signMandate(f.receiver.ownerKey, {
+      ...original,
+      version: original.version + 1,
+      withApproval: {
+        ...original.withApproval,
+        permissions: original.withApproval.permissions?.map((rule) =>
+          rule.action === "use"
+            ? {
+                ...rule,
+                constraints: rule.constraints?.filter(
+                  ({ leftOperand }) => leftOperand !== "purpose",
+                ),
+              }
+            : rule,
+        ),
+      },
+    }),
+    policyEngine: {
+      ...solidOdrlEngine,
+      evaluate: (policy, request) =>
+        blocked && request.action === "use"
+          ? { effect: "prohibited", reason: "temporary action stop" }
+          : solidOdrlEngine.evaluate(policy, request),
+    },
+  });
+  const incoming = await runtime.receive(
+    await craftSigned(f.peer, {
+      ...f.message(1),
+      body: { ...f.message(1).body, purpose },
+    }),
+  );
+  expect(incoming).toMatchObject({ admitted: true });
+  const conversation = required(incoming.conversation);
+  const intent: ActionIntent = {
+    ...plan(incoming).intent,
+    parameters: {},
+    ...(inheritedPurpose ? { purpose: undefined } : {}),
+  };
+  const proposed = {
+    kind: "deliver" as const,
+    intent,
+    body: {
+      ref: required(incoming.messageId),
+      basis: { kind: "invocation" as const, invocation: required(incoming.messageId) },
+      operation,
+      output: { detail: text },
+    },
+  };
+  const action = await runtime.sendMessage(conversation, proposed);
+  expect(action).toMatchObject({ disposition: "pending-approval", outbound: [] });
+  expect(action.pendingApproval?.actionDigest).toBe(actionDigest(intent));
+  const document = await runtime.submitApproval(await f.approve(action));
+  expect(document).toMatchObject({ disposition: "pending-approval", outbound: [] });
+  expect(document.pendingApproval?.intent).toMatchObject({ action: "distribute", purpose });
+  expect(document.pendingApproval?.actionDigest).not.toBe(actionDigest(intent));
+  return {
+    ...f,
+    runtime,
+    intent,
+    proposed,
+    conversation,
+    document,
+    block: (value: boolean) => {
+      blocked = value;
+    },
+  };
+}
+
+it("audits a real action approval and text approval with inherited purpose, including its repeat", async () => {
+  const f = await heldActionAndText(true);
+  expect(f.intent.purpose).toBeUndefined();
+  const out = required((await f.runtime.submitApproval(await f.approve(f.document))).outbound[0]);
+  expect(f.asks()).toHaveLength(2);
+  expect(await f.runtime.auditRecord()).toMatchObject({ ok: true, outside: [] });
+  const runtime = f.runtime as unknown as { sendAgain: (typeof f.runtime)["sendAgain"] };
+  expect(await runtime.sendAgain(required(f.store.load().outbox[out.id]))).toMatchObject({
+    id: out.id,
+  });
+  expect(await f.runtime.auditRecord()).toMatchObject({ ok: true, outside: [] });
+  f.runtime.close();
+});
+
 it("returns the admission digest and releases one represented prose delivery in clear context", async () => {
   const f = await fixture();
   const incoming = await f.receive();

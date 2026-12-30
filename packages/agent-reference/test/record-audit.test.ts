@@ -524,13 +524,24 @@ describe("record audit", () => {
     expect(asked).toEqual(named ? [[used, approvals]] : []);
   });
 
-  it("does not judge a message whose rule names approvers when it names no answers", async () => {
+  it.each([
+    ["no list", undefined],
+    ["an empty list", []],
+  ])("does not judge a message whose rule names approvers when it has %s of answers", async (_, links) => {
     const digest = actionDigest(intent("use"));
     const entries = ledger(
       { type: "organisation-approval", id: "urn:test:first", actionDigest: digest },
       decision("use"),
       check,
-      message,
+      {
+        ...message,
+        ...(links && {
+          actionId: `urn:awp:action:${digest}`,
+          actionDigest: digest,
+          releaseDecision: 2,
+          approvalBinding: { message: message.id, links },
+        }),
+      },
       { ...go, messageId: message.id },
     );
     const approvals = { count: 1, people: ["urn:test:a"], distinctFromRequester: true };

@@ -619,6 +619,10 @@ it("spends a second countersignature once after the question was answered, inclu
   const before = f.ledger.head();
   expect((await runtime.submitOrganisationApproval(late)).disposition).toBe("rejected");
   expect(f.ledger.head()).toEqual(before);
+  // The mark is not among the handlers' own entries, which have a limit.
+  const saved = runtime["state"];
+  expect(saved.refusedApprovals).toEqual({ "urn:approval:late": end });
+  expect(Object.keys(saved.domain).filter((key) => key.includes("urn:approval:late"))).toEqual([]);
   expect(f.released()).toBe(1);
 });
 
@@ -1599,6 +1603,31 @@ it("stops an effect when an answer it counted ends while the attempt is saved", 
   expect(f.store.load().usedApprovals["urn:approval:long"]).toBeUndefined();
 });
 
+it("sends a queued message while another answer of the same person still holds", async () => {
+  const f = await fixture({
+    invoke: true,
+    trackHandOff: true,
+    peopleRule: { ...namedRule, count: 2, people: [person, "urn:other"] },
+  });
+  const soon = "2026-11-13T09:00:01.000Z";
+  await f.submit({ id: "urn:approval:short", validUntil: soon });
+  await f.submit({ id: "urn:approval:long" });
+  const last = await f.submit({ id: "urn:approval:other", signer: "urn:other" }, f.other.actorKey);
+  const out = required(last.outbound[0]);
+  expect(Object.keys(f.store.load().usedApprovals)).toContain("urn:approval:short");
+  const save = f.store.save.bind(f.store);
+  const saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+    save(state);
+    if (state.transmissions[out.id]?.status === "attempting") f.advance(soon);
+  });
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "queued" }));
+  const wire = wireDigest(out.wire);
+  const attempt = { messageId: out.id, binding: "test", externalId: "queued", wireDigest: wire };
+  expect(await f.runtime.transmit(attempt, { send })).toMatchObject({ status: "sent" });
+  saving.mockRestore();
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
 it("refuses a late answer for good without recording it as used", async () => {
   const f = await fixture({ invoke: true, recordPolicy: { period: "P30D" } });
   // The last check before the release fails, so nothing leaves the agent.
@@ -1626,8 +1655,11 @@ it("refuses a late answer for good without recording it as used", async () => {
   expect(rows.filter(({ type }) => type === "approval-refused")).toHaveLength(1);
   expect(rows.filter(({ type }) => type === "approval-consumed")).toEqual([]);
   // The same action asked again does not find the refused answer.
-  const again = reopened["designatedApprovals"](f.pending.intent, namedRule, at);
-  expect(again).toMatchObject({ state: "missing", valid: [] });
+  // Nor does the check of a release that may count an answer it already used.
+  for (const allowUsed of [false, true]) {
+    const again = reopened["designatedApprovals"](f.pending.intent, namedRule, at, { allowUsed });
+    expect(again, String(allowUsed)).toMatchObject({ state: "missing", valid: [] });
+  }
 });
 
 it("audits named answers as of the release", async () => {

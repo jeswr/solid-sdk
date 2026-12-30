@@ -106,6 +106,7 @@ const typedSections = {
   mandateVersions: "MandateVersionFloor",
   approvals: "ApprovalGrant",
   usedApprovals: "UsedApproval",
+  refusedApprovals: "RefusedApproval",
   organisationApprovals: "OrganisationApprovals",
   ledgerAuditHead: "RecordHead",
   authoredProofs: "AuthoredProof",
@@ -127,6 +128,7 @@ const singleSections: ReadonlySet<Section> = new Set(["ledgerAuditHead", "princi
 // Omit these sections entirely until used, so older canonical snapshots still round-trip.
 const omittedWhenAbsent: ReadonlySet<Section> = new Set([
   "namedApprovalInbox",
+  "refusedApprovals",
   "principalControl",
   "senderWindows",
   "taskBudgets",
@@ -189,6 +191,7 @@ storeModel("ApprovalGrant", {
   releaseBinding: field("open", "recordApprovalBinding", true),
 });
 storeModel("UsedApproval", { value: field("boolean", "approvalUsed") }, "ApprovalGrant");
+storeModel("RefusedApproval", { value: instant("effectiveUntil") }, "ApprovalGrant");
 storeModel(
   "OrganisationApproval",
   {
@@ -291,6 +294,7 @@ const wrappedScalars = new Set([
   "TrustRefusal",
   "ConfigurationRefusal",
   "UsedApproval",
+  "RefusedApproval",
   "AuditApprovalProof",
   "DescriptionAddress",
 ]);

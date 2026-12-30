@@ -192,7 +192,11 @@ export async function auditReleases(
         : undefined;
     const linked = message ?? prior;
     const binding = linked?.record.approvalBinding as LinkedBinding | undefined;
-    const linkedBinding = binding?.links === undefined ? undefined : binding;
+    // An empty list names no answer, so it says as little as no list.
+    const linkedBinding =
+      binding?.links === undefined || (Array.isArray(binding.links) && !binding.links.length)
+        ? undefined
+        : binding;
     const links = Array.isArray(linkedBinding?.links) ? linkedBinding.links : undefined;
     // The answers of named approvers: those that the message names, or any not used before.
     const answers = designated.filter(
@@ -400,25 +404,28 @@ interface LinkedBinding {
   }[];
 }
 
-/** The purpose a held reply is released for. Undefined when its agreement left the record. */
+/** The purpose a held reply is released for. Not known when its agreement left the record. */
+type ReleasePurpose = { readonly known: boolean; readonly purpose?: string };
+
 function releasePurpose(
   context: { requestPurpose?: string } | undefined,
   action: ActionIntent,
   at: string,
   agreements: RecordedAgreements,
   pruned: boolean,
-): string | undefined {
-  if (!context) return action.purpose;
+): ReleasePurpose {
+  if (!context) return { known: true, purpose: action.purpose };
   const purpose = context.requestPurpose ?? agreements.inEffect(action.conversation, at)?.purpose;
-  if (purpose) return purpose;
-  return pruned && !agreements.hasFormation(action.conversation) ? undefined : action.purpose;
+  return {
+    known: !!purpose || !pruned || agreements.hasFormation(action.conversation),
+    purpose: purpose ?? action.purpose,
+  };
 }
 
 async function verifyLinks(
   binding: LinkedBinding,
   release: AuditedRelease,
-  /** The purpose of the held reply. Undefined when its agreement left the record. */
-  purpose: string | undefined,
+  held: ReleasePurpose,
   approvals: Map<string, LedgerEntry>,
   spent: Set<string>,
   repeat: boolean,
@@ -441,7 +448,9 @@ async function verifyLinks(
     const approval = answer ?? approvals.get(link.id);
     const intent = link.intent;
     const combined = binding.intent && binding.ruleDigest && binding.approval === link.id;
-    const expected = combined ? purpose : release.action.purpose;
+    // An action that states no purpose leaves it to the question about the message.
+    const stated = combined ? held.known : release.action.purpose !== undefined;
+    const expected = combined ? held.purpose : release.action.purpose;
     const other = link.actionDigest !== release.actionDigest && link.id !== pairedApproval;
     if (
       !approval ||
@@ -457,10 +466,10 @@ async function verifyLinks(
         (intent.action !== "distribute" ||
           intent.parameters.messageDigest !== binding.messageDigest ||
           intent.recipient !== release.action.recipient ||
-          (expected !== undefined && intent.purpose !== expected)))
+          (stated && intent.purpose !== expected)))
     )
       return false;
-    if (other && expected === undefined && intent.purpose !== release.action.purpose)
+    if (other && combined && !held.known && intent.purpose !== release.action.purpose)
       unknown = true;
     if (answer) continue;
     if (
@@ -548,7 +557,7 @@ async function judge(
       | undefined;
     const held = binding?.intent;
     const context = binding?.replyContext;
-    const purpose = releasePurpose(context, action, releaseEntry.at, agreements, pruned);
+    const { known, purpose } = releasePurpose(context, action, releaseEntry.at, agreements, pruned);
     // A yes for a document also covers only the action and rule shown in that question.
     const bound =
       !!held &&
@@ -570,8 +579,8 @@ async function judge(
       binding.rule === recorded.matchedRule &&
       binding.rule === again.matchedRule;
     // A pruned formation may have supplied the purpose that differs from the action's.
-    const missingPurpose = bound && purpose === undefined && held.purpose !== action.purpose;
-    const linked = bound && (held.purpose === (purpose ?? action.purpose) || missingPurpose);
+    const missingPurpose = bound && !known && held.purpose !== purpose;
+    const linked = bound && (held.purpose === purpose || missingPurpose);
     const pair = links?.find(
       ({ id, intent }) =>
         id === recorded.approval &&

@@ -101,7 +101,8 @@ async function fixture({
   orderValidFor = undefined as number | undefined,
   withPersonApproval = false,
   autonomousUse = true,
-  /** The permission to use ends at the next tick, and another one starts. Neither has an id. */
+  /** The permission to use ends at the next tick, and another one starts. Neither has an id.
+   * With a payment, the rule that it is charged to changes at the next tick. */
   nextRule = false,
   textApproval = false,
   intentParameters = {} as JsonObject,
@@ -166,10 +167,10 @@ async function fixture({
     mandateOf(
       "catalogue-release",
       [
-        ...(autonomousUse && !nextRule
+        ...(autonomousUse && (payment || !nextRule)
           ? [permit("use", operation.id, [purpose], [sender.party])]
           : []),
-        ...(nextRule
+        ...(nextRule && !payment
           ? (["lt", "gteq"] as const).map((operator) => {
               const { id: _id, ...rule } = permit("use", operation.id, [purpose], [sender.party]);
               const when = { leftOperand: "dateTime" as const, operator, rightOperand: nextTick };
@@ -178,15 +179,18 @@ async function fixture({
           : []),
         permit("distribute", operation.id, [purpose], [sender.party]),
         ...(payment
-          ? [
-              permit(
+          ? (nextRule ? (["lt", "gteq"] as const) : [undefined]).map((operator) => {
+              const rule = permit(
                 "pay" as OdrlRule["action"],
                 operation.id,
                 [purpose],
                 [sender.party],
-                paymentRule,
-              ),
-            ]
+                operator === "gteq" ? `${paymentRule}-next` : paymentRule,
+              );
+              if (!operator) return rule;
+              const when = { leftOperand: "dateTime" as const, operator, rightOperand: nextTick };
+              return { ...rule, constraints: [...(rule.constraints ?? []), when] };
+            })
           : []),
       ],
       [
@@ -1076,8 +1080,8 @@ it("names the rule in force when the delivery row of a relayed message is writte
     }),
   });
   const admitted = await f.admit("urn:statement:catalogue");
-  // The second flush of this release mirrors the staged records just before the delivery row.
-  advanceOn = flushes + 2;
+  // The flush right before the delivery row, after the last older check of the rule.
+  advanceOn = flushes + 3;
   released(await f.send(admitted), admitted);
   const entries = f.ledger.entries();
   const out = required(entries.find(({ record }) => record.type === "message-out")).record;
@@ -1091,6 +1095,37 @@ it("names the rule in force when the delivery row of a relayed message is writte
   expect(last?.record.matchedRule).toMatch(/^sha-256:/);
   expect(last?.record.matchedRule).not.toBe(first?.record.matchedRule);
   expect(await f.runtime.auditRecord()).toMatchObject({ judged: 1, inside: 1, outside: [] });
+});
+
+it("keeps a payment under the rule that reserved it when that rule ends in the flush", async () => {
+  let advance = false;
+  const f = await fixture({
+    nextRule: true,
+    payment: true,
+    gates: (controls) => ({
+      recordMirror: {
+        flush: async () => {
+          const reserved = controls.ledger
+            .entries()
+            .some(({ record }) => record.type === "payment-reserved");
+          if (reserved && !advance) {
+            advance = true;
+            controls.advance(1000);
+          }
+          return true;
+        },
+      },
+    }),
+  });
+  const evidence = await f.admit("urn:statement:catalogue", { subject });
+  const before = f.store.load();
+  refused(await f.send(evidence), "approval-mismatch");
+  expect(advance).toBe(true);
+  const after = f.store.load();
+  for (const section of ["outbox", "paymentTotals", "paymentReservations"] as const)
+    expect(after[section], section).toEqual(before[section]);
+  const types = ledgerTypes(f);
+  expect(types.filter((type) => type === "payment-reservation-released")).toHaveLength(1);
 });
 
 it("keeps every admission scope instead of the last one written", async () => {
