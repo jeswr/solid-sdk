@@ -16,13 +16,13 @@ ans:appliesUnder a rdf:Property; vs:term_status "unstable"; rdfs:label "Applies 
     rdfs:range ans:Applicability.
 ans:orderedCases skos:scopeNote "A case that states no ans:atCheck takes the one of the rule that orders it.".
 ans:coversVersion a rdf:Property; vs:term_status "unstable"; rdfs:label "Covers version";
-    rdfs:comment "A published version for which the rules of this applicability hold. They hold for a run whose configuration is this one or selects this profile version. A run that no covered and no excluded version decides is unknown: the comment has to be read, and a tool must report unknown and never treat it as yes.";
+    rdfs:comment "A published version for which the rules of this applicability hold. It is compared with the configuration that the decision is about: they hold when that configuration is this one or selects this profile version. That is the configuration the message names, unless the comment of the applicability names another one, such as the offered configuration or the one in force in the conversation. A configuration that matches no covered and no excluded version, or a covered and an excluded one, leaves the answer unknown: the comment has to be read, and a tool must report unknown and never treat it as yes.";
     rdfs:domain ans:Applicability; rdfs:range prof:Profile.
 ans:excludesVersion a rdf:Property; vs:term_status "unstable"; rdfs:label "Excludes version";
-    rdfs:comment "A published version for which the rules of this applicability do not hold. They say nothing about a run whose configuration is this one or selects this profile version.";
+    rdfs:comment "A published version for which the rules of this applicability do not hold. They say nothing about a decision whose configuration, chosen as for ans:coversVersion, is this one or selects this profile version. When it also matches a covered version, the answer is unknown.";
     rdfs:domain ans:Applicability; rdfs:range prof:Profile.
 ans:givesWayTo a rdf:Property; vs:term_status "unstable"; rdfs:label "Gives way to";
-    rdfs:comment "This rule is used only where none of the named rules holds for the case. A named rule whose applicability does not hold for the run does not count. Where it is unknown whether a named rule holds, it is unknown whether this one is used. No rule gives way to itself, directly or through others.";
+    rdfs:comment "Used within one decision: one check of one message, action, offer or lookup. A rule applies when its applicability covers the decision, its condition holds, and no rule that it gives way to applies. If one of those surely applies, this rule does not. If none of them applies, this rule is judged by itself. In every other case it is unknown whether it applies. So a named rule that itself gives way to a rule that applies does not count. A condition that a tool cannot establish is unknown. No rule gives way to itself, directly or through others.";
     rdfs:domain ans:CheckRule; rdfs:range ans:CheckRule.
 ans:noOrderWith a rdf:Property, owl:SymmetricProperty; vs:term_status "unstable"; rdfs:label "No order with";
     rdfs:comment "Both rules can hold for one case, and no document says which one counts. A figure or a proof must not choose one.";
