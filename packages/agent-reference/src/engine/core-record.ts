@@ -52,14 +52,18 @@
  *    `cannot-be-judged`: a question under a name this check does not know, a reason in no group it
  *    knows, or `unsigned-public-request` under a configuration whose registry it does not know.
  * 11. A decision to send a message can rest on questions about the action that the message carries
- *    out. The entry for the action taken has to name both (CORE-R-2). It speaks only for the `go`
- *    that it follows, and never for one of the `inbound-gate`. Then three things are no fault. The
- *    `go` rests on questions that the same gate asked about that action in the same run, in an
- *    evaluation that was still open. The run that this `go` ended has only these two subjects. The
- *    same gate held the action, and the `go` rests on such a question asked after a yes with an
- *    approval of its own. All that this uses has to be in the record and has to agree: the gates,
- *    the run numbers where the record has them, and the gate and run of the action taken where its
- *    entry gives them. Otherwise the finding stays. Every other rule goes by the exact subject.
+ *    out, when the entry for the action taken names both (CORE-R-2). In a correct record, three
+ *    findings about such a `go` are then no fault: that it rests on those questions, that its run
+ *    has two subjects, and that the hold of the action has no final outcome of its own. They are
+ *    taken back together or not at all. The entries that count are those of the run that the `go`
+ *    ended (without run numbers, the `go` and what it rests on), the entry for the action taken,
+ *    and each such hold with what it rests on, its request and its reply. None of them may have
+ *    another finding, except that the result is missing. Each question and outcome has to give the
+ *    gate of the `go`, which is not the `inbound-gate`, and its run where the record has runs. The
+ *    other entries give nothing or the same. The only subjects are the message and the action. The
+ *    reply to a hold is a yes, with an approval that was not used before. It comes before the
+ *    first entry that the `go` rests on. A record with a fault in one of these places gets every
+ *    finding, as if the entry for the action taken had not named the action.
  *
  * An entry has no field that says whether its subject is a message or an action, so after a no it
  * accepts `refuse` for an action and `stop` for a message.
@@ -219,6 +223,10 @@ export interface CoreRecordEntry {
   readonly run?: Run;
   /** The gate that wrote it, also when it gives no number of its run. */
   readonly gate?: string;
+  /** The entry gives the number of a run and not the gate that it belongs to. */
+  readonly runWithoutGate?: boolean;
+  /** For a reply, that the record says earlier that this approval was used. */
+  readonly usedBefore?: boolean;
   /** For a result, that a later one about the same attempt says how the action came out. */
   readonly superseded?: boolean;
   /** A signature submitted after the question had already been answered. */
@@ -347,6 +355,8 @@ interface Activities {
   readonly settled: ReadonlySet<LedgerEntry>;
   /** The outcomes that say that an activity which never began did not run. */
   readonly neverRan: ReadonlySet<LedgerEntry>;
+  /** The replies with an approval that an earlier row says was used. */
+  readonly usedBefore: ReadonlySet<LedgerEntry>;
 }
 /**
  * Goes through the attempts at each activity. Rows are about one attempt when they give the same
@@ -362,12 +372,16 @@ function activitiesOf(entries: readonly LedgerEntry[]): Activities {
   const repeated = new Set<LedgerEntry>();
   const settled = new Set<LedgerEntry>();
   const neverRan = new Set<LedgerEntry>();
+  const usedBefore = new Set<LedgerEntry>();
+  const consumed = new Set<unknown>();
   const attempts = new Map<string, { started: boolean; uncertain?: LedgerEntry }>();
   /** The copies and intentions that no later row has been matched with. */
   let copies: LedgerEntry[] = [];
   let intended: LedgerEntry[] = [];
   for (const entry of entries) {
     const { type, id, activity, activityType, status, conclusion } = entry.record;
+    if (type === "approval-consumed") consumed.add(id);
+    if (kindOf.get(type) === "reply" && consumed.has(id)) usedBefore.add(entry);
     if (type === "message-out") copies.push(entry);
     if (type === "activity" && status === "intended") intended.push(entry);
     const starts = type === "activity" && status === "started";
@@ -405,7 +419,7 @@ function activitiesOf(entries: readonly LedgerEntry[]): Activities {
     if (starts) for (const row of matched) repeated.add(row);
     copies = copies.filter((row) => !matched.has(row));
   }
-  return { repeated, settled, neverRan };
+  return { repeated, settled, neverRan, usedBefore };
 }
 
 function runIn(record: LedgerEntry["record"], field: string): Run | undefined {
@@ -485,6 +499,8 @@ function readEntry(entry: LedgerEntry, activities: Activities): CoreRecordEntry 
     names: kind !== "result" ? names : activity && !neverRan ? [activity] : [],
     ...(run ? { run } : {}),
     ...(text("gate") ? { gate: text("gate") } : {}),
+    ...(!run && record.gateRun !== undefined ? { runWithoutGate: true } : {}),
+    ...(activities.usedBefore.has(entry) ? { usedBefore: true } : {}),
   };
 }
 
@@ -500,6 +516,9 @@ const NOT_TAKEN = "not taken";
 /** The outcomes that let a subject through, and the hold. Any other turns it down. */
 const LETS_THROUGH = new Set(["go", "admit"]);
 const HOLD = "ask-principal";
+/** What rule 11 expects at the hold of an action, and may find at a decision to send. */
+const HOLD_OPEN = ["hold-open"] as const;
+const RESULT_MISSING = ["result-missing"] as const;
 const INBOUND = "inbound-gate";
 /** The gate of an entry, where it names one and not two. */
 const gateOf = ({ gate, run }: CoreRecordEntry) =>
@@ -532,8 +551,8 @@ interface About {
 }
 interface OwnRun {
   subject?: string;
-  /** The subjects of all its questions and outcomes. */
-  subjects?: Set<string | undefined>;
+  /** All its questions and outcomes. */
+  entries?: readonly CoreRecordEntry[];
   /** The outcome that ended it. */
   outcome?: CoreRecordEntry;
   first?: CoreRecordEntry;
@@ -581,6 +600,12 @@ export function checkCoreRecord(
 ): RecordReport {
   const findings: RecordFinding[] = [];
   const unjudged: UnjudgedEntry[] = [];
+  // For rule 11: the findings of each entry, what each outcome rests on, the questions whose
+  // evaluation had ended by then, and the holds without an outcome.
+  const found = new Map<CoreRecordEntry, RecordFinding[]>();
+  const rested = new Map<CoreRecordEntry, readonly CoreRecordEntry[]>();
+  const stale = new Set<CoreRecordEntry>();
+  const open: NonNullable<About["hold"]>[] = [];
   const unsure = (clause: RecordClause, detail: string, entry: CoreRecordEntry) =>
     unjudged.push({ clause, seq: entry.position, type: entry.label, detail });
   const { prunedThroughSeq: through } = integrity;
@@ -603,13 +628,8 @@ export function checkCoreRecord(
       detail,
     };
     findings.push(finding);
-    return finding;
+    if (entry) found.set(entry, [...(found.get(entry) ?? []), finding]);
   };
-  /** Findings that rule 11 can take back, once the whole record is read. */
-  const elsewhere: { finding: RecordFinding; go: CoreRecordEntry; question: CoreRecordEntry }[] =
-    [];
-  const shared: { finding: RecordFinding; run: string }[] = [];
-  const open: { finding: RecordFinding; hold: NonNullable<About["hold"]> }[] = [];
 
   if (!integrity.ok || invalidPrefix)
     find(
@@ -645,9 +665,8 @@ export function checkCoreRecord(
   const order = new Map(record.map((entry, index) => [entry, index]));
   const before = (a: CoreRecordEntry, b: CoreRecordEntry) =>
     (order.get(a) ?? 0) < (order.get(b) ?? 0);
-  /** The approvals already used, anywhere in the record, and the replies that used one again. */
+  /** The approvals already used, anywhere in the record. */
   const approvals = new Set<string>();
-  const usedAgain = new Set<CoreRecordEntry>();
   /** What each run is about, and whether it has had its decision. */
   const runs = new Map<string, OwnRun>();
   const numbered = record.some(
@@ -695,9 +714,8 @@ export function checkCoreRecord(
 
   const unanswered = ({ entry, request, reply }: NonNullable<About["hold"]>) => {
     if (!request) find("CORE-R-1", "request-missing", nameOf(entry), entry);
-    const detail = reply ? "answered, no final outcome" : "no answer";
-    const finding = find("CORE-R-1", "hold-open", detail, entry);
-    open.push({ finding, hold: { entry, request, reply } });
+    find("CORE-R-1", "hold-open", reply ? "answered, no final outcome" : "no answer", entry);
+    open.push({ entry, request, reply });
   };
 
   /** Ends the evaluation of an outcome and gives the questions it rests on: rule 2 above. */
@@ -750,9 +768,9 @@ export function checkCoreRecord(
         if (runOf(question) === runOf(outcome)) find("CORE-R-1", "question-stale", name, outcome);
       } else {
         const detail = `${nameOf(outcome)} rests on ${nameOf(question)}`;
-        const finding = find("CORE-R-1", "question-elsewhere", detail, outcome);
-        if (aboutOf(question).evaluations.get(runOf(question))?.includes(question))
-          elsewhere.push({ finding, go: outcome, question });
+        find("CORE-R-1", "question-elsewhere", detail, outcome);
+        if (!aboutOf(question).evaluations.get(runOf(question))?.includes(question))
+          stale.add(question);
       }
     }
     if (covers || couldBeRemoved) for (const question of own) used.add(question);
@@ -795,6 +813,7 @@ export function checkCoreRecord(
       (denied || closed) && !names.length
         ? evaluation
         : restsOn(outcome, evaluation, couldBeRemoved);
+    rested.set(outcome, rests);
     const missingEarlier =
       couldBeRemoved &&
       (!names.length || names.some((name) => !evaluation.some((q) => q.id === name)));
@@ -924,11 +943,8 @@ export function checkCoreRecord(
       if (own.ended) {
         find("CORE-C-1d", "run-ended", runName(entry), entry);
       } else if (own.subject && subject && own.subject !== subject)
-        shared.push({
-          finding: find("CORE-C-1d", "run-shared", `${runName(entry)}, ${nameOf(entry)}`, entry),
-          run: runOf(entry),
-        });
-      own.subjects = (own.subjects ?? new Set()).add(subject);
+        find("CORE-C-1d", "run-shared", `${runName(entry)}, ${nameOf(entry)}`, entry);
+      own.entries = [...(own.entries ?? []), entry];
       own.subject ??= subject;
       own.first ??= entry;
       own.last = entry;
@@ -952,10 +968,7 @@ export function checkCoreRecord(
       }
     } else if (kind === "reply") {
       if (entry.id !== undefined) {
-        if (approvals.has(entry.id)) {
-          find("CORE-R-1", "approval-used", entry.id, entry);
-          usedAgain.add(entry);
-        }
+        if (approvals.has(entry.id)) find("CORE-R-1", "approval-used", entry.id, entry);
         approvals.add(entry.id);
       }
       if (entry.late && about.endedWithoutAnswer && ANSWERS.has(entry.result ?? "")) continue;
@@ -1006,39 +1019,67 @@ export function checkCoreRecord(
     }
   }
 
-  // Rule 11: each send speaks for its own go, and takes back three findings about its action.
-  const excused = new Set<RecordFinding>();
-  for (const { go, action } of [...subjects.values()].flatMap(({ released }) => released)) {
-    const carried = action?.carriesOut && keyOf({ subject: action.carriesOut });
+  /** The entries that a decision and its run bring, and those that it rests on. */
+  const entriesOf = (outcome: CoreRecordEntry) => [
+    ...new Set([
+      outcome,
+      ...(rested.get(outcome) ?? []),
+      ...(outcome.run ? (runs.get(runOf(outcome))?.entries ?? []) : []),
+    ]),
+  ];
+  /** Rule 11: the findings that the sending of this message takes back. */
+  const takenBack = (go: CoreRecordEntry, action: CoreRecordEntry): readonly RecordFinding[] => {
+    const carried = action.carriesOut && keyOf({ subject: action.carriesOut });
+    const message = keyOf(go);
     const gate = gateOf(go);
-    if (!carried || !gate || gate === INBOUND || (numbered && !go.run)) continue;
-    if ((action.gate || action.run) && gateOf(action) !== gate) continue;
-    if (action.run && runOf(action) !== runOf(go)) continue;
-    const own = elsewhere.filter(
-      ({ go: its, question }) =>
-        its === go &&
-        keyOf(question) === carried &&
-        gateOf(question) === gate &&
-        runOf(question) === runOf(go),
+    if (!carried || !message || !gate || gate === INBOUND || !integrity.ok || invalidPrefix)
+      return [];
+    const own = entriesOf(go);
+    const holds = open.filter(({ entry }) => keyOf(entry) === carried && before(entry, go));
+    /** Whether this question or outcome gives the gate and the run of this decision. */
+    const belongs = (entry: CoreRecordEntry, to: CoreRecordEntry) =>
+      gateOf(entry) === gate && (!numbered || !!entry.run) && runOf(entry) === runOf(to);
+    /** Any other entry can leave both out. */
+    const agrees = (entry: CoreRecordEntry, to: CoreRecordEntry) =>
+      !entry.runWithoutGate && ((!entry.gate && !entry.run) || belongs(entry, to));
+    const sound = (entry: CoreRecordEntry, ...known: readonly RecordProblem[]) =>
+      (found.get(entry) ?? []).every(({ problem }) => known.includes(problem));
+    const correct =
+      (!go.run || runs.get(runOf(go))?.outcome === go) &&
+      agrees(action, go) &&
+      sound(action) &&
+      own.every(
+        (entry) =>
+          belongs(entry, go) &&
+          [message, carried].includes(keyOf(entry) ?? "") &&
+          !stale.has(entry) &&
+          sound(entry, "question-elsewhere", "run-shared", ...(entry === go ? RESULT_MISSING : [])),
+      ) &&
+      holds.every(
+        ({ entry: hold, request, reply }) =>
+          request !== undefined &&
+          reply?.result === "approve" &&
+          reply.id !== undefined &&
+          !reply.usedBefore &&
+          [request, reply].every((entry) => agrees(entry, hold) && sound(entry)) &&
+          entriesOf(hold).every(
+            (entry) =>
+              belongs(entry, hold) &&
+              keyOf(entry) === carried &&
+              sound(entry, ...(entry === hold ? HOLD_OPEN : [])),
+          ) &&
+          own.every((entry) => before(reply, entry)),
+      );
+    if (!correct || !own.some((entry) => keyOf(entry) === carried)) return [];
+    return [...own, ...holds.map(({ entry }) => entry)].flatMap((entry) =>
+      (found.get(entry) ?? []).filter(({ problem }) => problem !== "result-missing"),
     );
-    for (const { finding } of own) excused.add(finding);
-    const both = [carried, keyOf(go)];
-    const { subjects: inRun = [], outcome } = runs.get(runOf(go)) ?? {};
-    if (outcome === go && [...inRun].every((subject) => both.includes(subject)))
-      for (const { finding, run } of shared) if (run === runOf(go)) excused.add(finding);
-    for (const { finding, hold } of open) {
-      const { reply } = hold;
-      if (
-        reply?.result === "approve" &&
-        !usedAgain.has(reply) &&
-        keyOf(hold.entry) === carried &&
-        gateOf(hold.entry) === gate &&
-        before(reply, go) &&
-        own.some(({ question }) => before(reply, question))
-      )
-        excused.add(finding);
-    }
-  }
+  };
+  const excused = new Set(
+    [...subjects.values()].flatMap(({ released }) =>
+      released.flatMap(({ go, action }) => (action ? takenBack(go, action) : [])),
+    ),
+  );
   const kept = findings.filter((finding) => !excused.has(finding));
   kept.sort((a, b) => (a.seq ?? -1) - (b.seq ?? -1));
 
