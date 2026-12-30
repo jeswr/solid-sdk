@@ -14,6 +14,7 @@ import { gateRunProblems } from "../src/engine/gate-runs.js";
 import type { GateContext } from "../src/gates/common.js";
 import { claimSchema } from "../src/gates/inbound.js";
 import { type SigningKey, signCompact } from "../src/mechanisms/jws.js";
+import { signApproval } from "../src/mechanisms/mandate.js";
 import { LocalDocumentResolver } from "../src/mechanisms/organizations.js";
 import { unverifiedEvidenceClaim } from "../src/mechanisms/selective.js";
 import { TYP } from "../src/mechanisms/statements.js";
@@ -29,6 +30,7 @@ import { Cast, mandateOf } from "../src/scenarios/common.js";
 import {
   acceptedRoot,
   CLAIM,
+  later,
   PURPOSE,
   robinRoot,
   START,
@@ -3213,6 +3215,54 @@ describe("inbound trust roots", () => {
     );
   });
 
+  it("remembers the issuer's key and not the sender's when a yes ends in ask-more", async () => {
+    const world = await TrustWorld.create();
+    world.accept(acceptedRoot({ actions: [operation.id] }));
+    const old = world.key("other");
+    world.set({
+      domain: { principalDecides: true },
+      continuity: [
+        {
+          identifier: WEB.bank,
+          role: "actor",
+          kid: old.kid,
+          alg: old.alg,
+          publicJwk: old.publicJwk,
+          lastVerified: START,
+        },
+      ],
+    });
+    const f = await fixture(world, false, principal, world.web, undefined, {
+      actionClaims: [{ action: operation.id, claims: [CLAIM] }],
+    });
+    const stale = await f.claim(
+      world.key("bank"),
+      WEB.bank,
+      "2026-12-01T09:00:00.000Z",
+      "urn:claim:stale",
+    );
+    await f.runtime.receive(await f.signed(f.message(1, from, [await f.claim(), stale])));
+    const [id, hold] = required(Object.entries(f.runtime.pendingTrustRequests())[0]);
+    const yes = await signApproval(f.ownerKey, {
+      type: "OwnerApproval",
+      id: "urn:approval:changed",
+      issuer: principal.party,
+      actor: principal.actor,
+      conversation: hold.message.conversation,
+      actionDigest: hold.digest,
+      decision: "approve",
+      issuedAt: START,
+      validUntil: later(START, 300),
+    });
+    expect(await f.runtime.submitTrustDecision(id, yes)).toMatchObject({ reason: "stale-data" });
+    expect(f.events().findLast((e) => e.outcome)?.outcome).toBe("ask-more");
+    const known = world.settings.continuity.map(({ role, kid }) => [role, kid]);
+    expect(known).toContainEqual(["issuer", world.key("bank").kid]);
+    expect(known.filter(([role]) => role === "actor")).toEqual([["actor", old.kid]]);
+    expect(f.store.load()).toMatchObject({ trustHolds: {}, usedApprovals: {} });
+    expect(gateRunProblems(f.events())).toEqual([]);
+  });
+
   it("closes an ask-more evaluation on a late veto without keeping the fit claim", async () => {
     const world = await TrustWorld.create();
     world.accept(acceptedRoot({ actions: [operation.id] }));
@@ -3644,6 +3694,9 @@ describe("inbound trust roots", () => {
       "startInvocation",
       "pendingTrustRequests",
       "principalControl",
+      "stop",
+      "resume",
+      "submitTrustDecision",
       "mandateStatus",
       "activeMandateDigest",
       "recordHead",
@@ -3682,8 +3735,6 @@ describe("inbound trust roots", () => {
     ] as const;
     const unsupported = [
       "reloadMandate",
-      "stop",
-      "resume",
       "revokeMandate",
       "description",
       "installHandler",
@@ -3712,7 +3763,6 @@ describe("inbound trust roots", () => {
       "storeInEvidencePod",
       "readByReference",
       "withdrawAccess",
-      "submitTrustDecision",
       "issueDerivationRequest",
       "protocolStatement",
       "signJointInputAttestation",

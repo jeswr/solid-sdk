@@ -944,6 +944,8 @@ export class InboundGate {
       duplicateReceipt?: (message: AnyMessage) => boolean;
     },
     approvedKey?: PinnedKey,
+    /** With trust roots: look the sender up now, also while an earlier answer could be used. */
+    askAgain = false,
   ): Promise<IntegrityResult> {
     const { identity, limits } = this.deps;
     const at = this.deps.now();
@@ -963,7 +965,7 @@ export class InboundGate {
     let resolveRoot: ReturnType<typeof methodFor>;
     if (this.roots) {
       if (rate?.allowDiscovery?.() === false) return INBOUND_RATE_REFUSAL;
-      const sender = await this.roots.sender(wire, limits, this.deps.conversationScope);
+      const sender = await this.roots.sender(wire, limits, this.deps.conversationScope, askAgain);
       if (!sender.ok) return sender;
       roots = sender.answer;
       resolveRoot = methodFor(roots, roots.question.identifier, "actor");
@@ -5036,6 +5038,9 @@ export class Admission {
     if (gate.roots) this.lookups = new EvidenceLookups(deps.limits.maxEvidenceItems);
   }
 
+  /** Why the principal's answer about a changed sender no longer counts, asked at the last moment. */
+  senderAnswerEnded?: () => ReasonCode | undefined;
+
   get subject(): string {
     return this.about.messageId;
   }
@@ -6949,7 +6954,16 @@ export class Admission {
             ),
         )
       : this.paths;
-    const admission = this.gate.roots!.admission(askMore ? paths : [...paths, ...this.reliedOn]);
+    const admission = this.gate.roots!.admission(
+      askMore ? paths : [...paths, ...this.reliedOn],
+      !askMore,
+    );
+    const unanswered = askMore ? undefined : this.senderAnswerEnded?.();
+    if (unanswered) {
+      const detail = "The principal's answer about the sender ended before admission.";
+      this.refuse(unanswered, detail);
+      return { ok: false as const, reason: unanswered, detail };
+    }
     const expired =
       !askMore &&
       (this.mandateProofs?.current() ??

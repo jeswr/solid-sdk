@@ -1094,6 +1094,18 @@ type OrganisationQuestion = {
 };
 const organisationQuestionKey = (seq: number) => `_organisationQuestion:${seq}`;
 
+type TrustHold = RuntimeState["trustHolds"][string];
+
+interface SenderAnswer {
+  readonly requestId: string;
+  readonly approval: OwnerApproval;
+  /** The key that signed the answer, which the principal may block meanwhile. */
+  readonly kid: string;
+  readonly proof: string;
+  /** Set once the changed key that this evaluation found is the one that the answer names. */
+  accepted?: true;
+}
+
 type AnswerTarget =
   | { kind: "action" | "configuration" | "trust" | "unknown" }
   | { kind: "ended"; reason: ReasonCode; organisation?: OrganisationQuestion };
@@ -1216,6 +1228,8 @@ export class AgentRuntime {
   private admission: Admission | undefined;
   /** The mandate index noted at admission, with the one the record held before. */
   private keptPresentation: { id: Iri; before: number | undefined } | undefined;
+  /** The principal's yes to a sender's changed key, while the held message is evaluated again. */
+  private senderAnswer?: SenderAnswer;
   private trustRetry?: {
     requestId: string;
     approvalId: Iri;
@@ -6327,6 +6341,8 @@ export class AgentRuntime {
     return copyData(this.state.trustHolds);
   }
   submitTrustDecision(requestId: string, approvalJws: string): Promise<StepResult> {
+    if (this.inbound.roots)
+      return this.exclusive(() => this.answerRootSender(requestId, approvalJws));
     return this.exclusive(async () => {
       if (this.hasCommitments02()) this.expireAcceptQuestions();
       else this.dropQuestions("expired", undefined, true);
@@ -6363,51 +6379,19 @@ export class AgentRuntime {
         !instantBefore(this.now(), hold.expiresAt)
       )
         return this.refuseSignedApproval(approval, "approval-denied");
-      const { id, decision, issuer } = approval.approval;
+      const { id, decision } = approval.approval;
       // The same answer can be tried again when the first try could not be finished.
       if (
         !this.ledger.entries().some(({ record: row }) => row.type === "approval" && row.id === id)
       ) {
-        this.record({
-          type: "approval",
-          ...this.inConversation(hold.message.conversation),
-          id,
-          actionDigest: hold.digest,
-          decision,
-          issuer,
-          proofDigest: digestOf(approvalJws),
-          at: this.now(),
-          ...this.aboutRow((row) => row.type === "trust-requested" && row.requestId === requestId),
-          reason: decision === "approve" ? "approval-given" : "approval-denied",
-        });
-        this.outbound.principal(
-          approval.approval.note ??
-            (decision === "approve" ? "Yes, trust this key." : "No, do not trust this key."),
-          `${decision === "approve" ? "Trusts" : "Declines to trust"} the sender's key by signing an answer bound to this question.`,
-          { actionDigest: hold.digest, decision },
-        );
+        this.recordTrustAnswer(requestId, hold, approval.approval, approvalJws);
       }
       if (decision === "deny") {
         this.state.usedApprovals[approval.approval.id] = true;
         delete this.state.trustHolds[requestId];
         const offer = this.declineHeldAcceptance(hold.message, "approval-denied", hold.wire);
         if (!offer) this.state.trustRefusals[digestOf(hold.message)] = true;
-        // After a no the decision stands alone (CORE-C-7). Other messages may have come in since.
-        this.inbound.emit({
-          part: "inbound-gate",
-          kind: "decision",
-          verdict: "fail",
-          outcome: "refuse",
-          reason: "approval-denied",
-          messageId: hold.message.id,
-          messageDigest: digestOf(hold.message),
-          caption: "The held message is refused.",
-          recordSubject: {
-            ...messageSubject(digestOf(hold.message), "message-object", hold.message.id),
-            // Held only once this was verified and accepted.
-            configuration: hold.message.configuration,
-          },
-        });
+        this.refuseHeldMessage(hold);
         this.persist();
         return this.result("rejected", {
           reason: "approval-denied",
@@ -6471,6 +6455,219 @@ export class AgentRuntime {
         this.trustRetry = undefined;
       }
     });
+  }
+
+  private recordTrustAnswer(
+    requestId: string,
+    hold: TrustHold,
+    { id, decision, issuer, note }: OwnerApproval,
+    proof: string,
+  ): void {
+    this.record({
+      type: "approval",
+      ...this.inConversation(hold.message.conversation),
+      id,
+      actionDigest: hold.digest,
+      decision,
+      issuer,
+      proofDigest: digestOf(proof),
+      at: this.now(),
+      ...this.aboutRow((row) => row.type === "trust-requested" && row.requestId === requestId),
+      reason: decision === "approve" ? "approval-given" : "approval-denied",
+    });
+    this.outbound.principal(
+      note ?? (decision === "approve" ? "Yes, trust this key." : "No, do not trust this key."),
+      `${decision === "approve" ? "Trusts" : "Declines to trust"} the sender's key by signing an answer bound to this question.`,
+      { actionDigest: hold.digest, decision },
+    );
+  }
+
+  /** After a no the decision stands alone (CORE-C-7). Other messages may have come in since. */
+  private refuseHeldMessage({ message }: TrustHold): void {
+    const digest = digestOf(message);
+    this.inbound.emit({
+      part: "inbound-gate",
+      kind: "decision",
+      verdict: "fail",
+      outcome: "refuse",
+      reason: "approval-denied",
+      messageId: message.id,
+      messageDigest: digest,
+      caption: "The held message is refused.",
+      recordSubject: {
+        ...messageSubject(digest, "message-object", message.id),
+        // Held only once this was verified and accepted.
+        configuration: message.configuration,
+      },
+    });
+  }
+
+  /**
+   * With trust roots, the principal can accept a known sender's changed key for the held message
+   * (TA-18). A sender or an issuer that no route covers is another question (TA-11, TA-12).
+   */
+  private async answerRootSender(requestId: string, jws: string): Promise<StepResult> {
+    this.expireRootHolds();
+    const hold = this.state.trustHolds[requestId];
+    const change = hold?.resolution?.change;
+    if (
+      hold &&
+      (change?.role !== "actor" ||
+        change.found !== hold.kid ||
+        change.identifier !== hold.message.from.actor)
+    )
+      return this.unsupportedRoots();
+    const verified = await this.verifyOwnerApproval(jws);
+    const signed = verified.ok ? verified.approval : verified.expiredApproval;
+    const late = signed && this.refuseLateApproval(signed, this.answerTarget(signed));
+    if (late) return late;
+    if (!verified.ok) return this.refuseSignedApproval(verified, "approval-denied");
+    const { approval } = verified;
+    const kid = verified.verification.verificationMaterial;
+    if (!kid || this.inbound.roots!.blockedOwner(kid, this.now()))
+      return this.refuseSignedApproval(verified, "prohibited");
+    if (this.approvalBeforeStop(approval.issuedAt)) {
+      this.showRefusedApproval(approval.actionDigest, "stopped-by-principal");
+      return this.refuseSignedApproval(verified, "stopped-by-principal");
+    }
+    if (
+      !hold ||
+      approval.actionDigest !== hold.digest ||
+      approval.conversation !== hold.message.conversation ||
+      this.approvalClosed(approval.id)
+    )
+      return this.refuseSignedApproval(verified, "approval-denied");
+    if (approval.decision === "deny") {
+      const trustHolds = { ...this.state.trustHolds };
+      delete trustHolds[requestId];
+      this.commitAlone(
+        {
+          ...this.state,
+          trustHolds,
+          trustRefusals: { ...this.state.trustRefusals, [digestOf(hold.message)]: true },
+          usedApprovals: { ...this.state.usedApprovals, [approval.id]: true },
+        },
+        () => {
+          this.recordTrustAnswer(requestId, hold, approval, jws);
+          this.refuseHeldMessage(hold);
+        },
+      );
+      return this.result("rejected", { reason: "approval-denied", outbound: [] });
+    }
+    const meta = { binding: hold.binding };
+    this.senderAnswer = { requestId, approval, kid, proof: jws };
+    try {
+      const result = await this.rootStep(() =>
+        this.receiveGuarded(hold.wire, meta, () =>
+          this.inbound.verifyIntegrity(
+            hold.wire,
+            meta,
+            (id) => Boolean(this.state.outbox[id]),
+            undefined,
+            undefined,
+            true,
+          ),
+        ),
+      );
+      // A yes that did not lead to an admission is not used up, and is recorded once.
+      if (
+        !result.admitted &&
+        !this.ledger
+          .entries()
+          .some(({ record: row }) => row.type === "approval-refused" && row.id === approval.id)
+      )
+        this.commitAlone({ ...this.state }, () =>
+          this.recordRefusedApproval(approval, result.reason ?? "approval-denied"),
+        );
+      return result;
+    } finally {
+      this.senderAnswer = undefined;
+    }
+  }
+
+  /** The sender of the held message, as the principal's answer leaves it. */
+  private answeredSender(
+    sender: Answer,
+    answer: SenderAnswer,
+    wire: unknown,
+    admission: Admission,
+  ): Answer {
+    const refuse = (reason: ReasonCode, detail: string, path: Answer): never => {
+      admission.failIntegrity(reason, detail, path);
+      this.reject(reason, detail);
+    };
+    const { result } = sender;
+    // TA-7: the answer may not rest on what was looked up before the question.
+    if (result.reused)
+      refuse("lookup-failed", "The sender could not be looked up again.", sender);
+    // Something signed explains the key by now, or it is another change: a question of its own.
+    const hold = this.state.trustHolds[answer.requestId];
+    if (
+      result.verdict !== "ask-principal" ||
+      !hold ||
+      answer.approval.actionDigest !==
+        this.senderReviewDigest(answer.requestId, sender, hold.expiresAt, wire)
+    )
+      return sender;
+    const approved = this.inbound.roots!.approveChange(sender);
+    if (approved.result.verdict !== "pass")
+      refuse(
+        approved.result.reason ?? "lookup-failed",
+        "The sender's path changed during verification.",
+        approved,
+      );
+    answer.accepted = true;
+    return approved;
+  }
+
+  /** The principal can stop the agent, or block their own key, while the sender is looked up. */
+  private senderAnswerEnded({ approval, kid, requestId }: SenderAnswer): ReasonCode | undefined {
+    const at = this.now();
+    if (this.approvalBeforeStop(approval.issuedAt)) return "stopped-by-principal";
+    const hold = this.state.trustHolds[requestId];
+    return !hold ||
+      !instantBefore(at, hold.expiresAt) ||
+      !instantBefore(at, approval.validUntil) ||
+      this.inbound.roots!.blockedOwner(kid, at)
+      ? "approval-denied"
+      : undefined;
+  }
+
+  /** With trust roots, a question that nobody answered in time ends its message. */
+  private expireRootHolds(): void {
+    const expired = Object.keys(this.state.trustHolds).length
+      ? this.questionsForRecord().filter(
+          ({ kind, end }) => kind === "trust question" && !!end && !instantBefore(this.now(), end),
+        )
+      : [];
+    if (!expired.length) return;
+    const ended = new Set(expired.map(({ actionDigest }) => actionDigest));
+    this.commitAlone(
+      {
+        ...this.state,
+        trustHolds: Object.fromEntries(
+          Object.entries(this.state.trustHolds).filter(([, { digest }]) => !ended.has(digest)),
+        ),
+      },
+      () => {
+        for (const question of expired)
+          this.finishHold({ ...question, expiresAt: question.end }, "expired");
+      },
+    );
+  }
+
+  /** With trust roots, a write of its own between two messages: all of it is saved, or none. */
+  private commitAlone(state: RuntimeState, decide: () => void): void {
+    this.flushContinuity();
+    const undo = this.beginInbound();
+    try {
+      this.commitInbound(state, decide);
+    } catch (error) {
+      undo();
+      throw error;
+    } finally {
+      this.inboundWindows = undefined;
+    }
   }
 
   /** Rules see only this task's admitted statements. The core supplies a rule name, no inputs. */
@@ -8422,7 +8619,7 @@ export class AgentRuntime {
         ? row.actionDigest === subject.actionDigest
         : !row.actionDigest && row.messageDigest === subject.messageDigest;
     return (
-      (closing || this.keepsRecordByPolicy()) &&
+      (closing || this.keepsRecordByPolicy() || !!this.inbound.roots) &&
       !!subject.actionDigest &&
       (row.type === "trust-requested"
         ? row.digest === subject.actionDigest
@@ -9908,6 +10105,9 @@ export class AgentRuntime {
       "assertHostAgreementSupport",
       "agreementsHoldingRecord",
       "workHoldingRecord",
+      "submitTrustDecision",
+      "stop",
+      "resume",
       // What a host asks after each step. Without agreement rules 0.2, nothing waits or is owed.
       "agreementMessages",
       "answeredMessage",
@@ -9918,9 +10118,6 @@ export class AgentRuntime {
     ] satisfies (keyof AgentRuntime)[]);
     // These entry points already report refusals as step results.
     const steps = new Set<PropertyKey>([
-      "submitTrustDecision",
-      "stop",
-      "resume",
       "admitSettlementMessage",
       "sendEmail",
       "readByReference",
@@ -10437,13 +10634,8 @@ export class AgentRuntime {
         (id) => Boolean(this.state.outbox[id]),
         replayId,
       );
-    let undo: (() => void) | undefined;
-    if (this.inbound.roots) {
-      this.flushContinuity();
-      undo = this.beginInbound();
-      this.undoInbound = undo;
-    }
-    const received = receiveCarriage(
+    const receive = () =>
+      receiveCarriage(
       wire,
       meta,
       this.inbound,
@@ -10481,8 +10673,17 @@ export class AgentRuntime {
         },
       },
     );
-    if (!undo) return received;
-    return received
+    if (!this.inbound.roots) return receive();
+    this.expireRootHolds();
+    return this.rootStep(receive);
+  }
+
+  /** With trust roots, an evaluation is saved as a whole, or it leaves nothing behind. */
+  private rootStep(run: () => Promise<StepResult>): Promise<StepResult> {
+    this.flushContinuity();
+    const undo = this.beginInbound();
+    this.undoInbound = undo;
+    return run()
       .then((result) => {
         this.assertOpen();
         // A handler can reject after admission, leaving records beyond the checkpoint.
@@ -10981,20 +11182,26 @@ export class AgentRuntime {
         .map(([id]) => id),
     ];
     if (
-      (heldAs.length && !this.trustRetry && !configurationDecision) ||
+      (heldAs.length && !this.trustRetry && !this.senderAnswer && !configurationDecision) ||
       (this.keepsRecordByPolicy() && configurationDecision?.approve === false)
     )
       this.inbound.awaitChange();
-    admission.passIntegrity(checked);
-    if (checked.roots)
+    if (checked.roots) {
+      const roots = this.senderAnswer
+        ? this.answeredSender(checked.roots, this.senderAnswer, wire, admission)
+        : checked.roots;
+      const answered = { ...checked, roots };
+      admission.passIntegrity(answered);
       return this.receiveRootInvocation(
-        { ...checked, roots: checked.roots },
+        answered,
         wire as WireMessage,
         meta,
         admission,
         replayIdentity,
         heldAs,
       );
+    }
+    admission.passIntegrity(checked);
     /** The message has its outcome now, so a later answer finds no hold. */
     const closeHolds = (...holds: (Record<string, unknown> | undefined)[]) => {
       for (const id of heldAs) {
@@ -11411,9 +11618,14 @@ export class AgentRuntime {
       meta,
       replay,
     });
-    if (sender.result.verdict === "ask-principal")
+    if (sender.result.verdict === "ask-principal") {
+      if (this.state.trustRefusals[replay.digest])
+        return this.refuseUnknownSource("The principal declined this sender.");
       return this.holdRootReview(sender, msg, wire, meta);
+    }
+    const answer = this.senderAnswer?.accepted && this.senderAnswer;
     const trustHolds = { ...this.state.trustHolds };
+    const closed = heldAs.flatMap((id) => (trustHolds[id] ? [trustHolds[id]] : []));
     for (const id of heldAs) delete trustHolds[id];
     const now = Date.parse(this.now());
     const seen = Object.fromEntries(
@@ -11432,7 +11644,10 @@ export class AgentRuntime {
       },
     });
     const refuse = (result: { reason: ReasonCode; detail: string }, retryable = false) => {
-      if (!retryable && this.inboundWindows) this.commitInbound(refused());
+      if (!retryable && this.inboundWindows)
+        this.commitInbound(refused(), () => {
+          for (const hold of closed) this.dropRootQuestion(hold, result.reason);
+        });
       return this.result("rejected", {
         reason: result.reason,
         detail: result.detail,
@@ -11494,6 +11709,7 @@ export class AgentRuntime {
     );
     if (!next.ok) this.reject(next.reason, next.detail);
     const conv = next.state;
+    if (answer) admission.senderAnswerEnded = () => this.senderAnswerEnded(answer);
     const result = await admission.complete(conv, msg, undefined, {
       receipt: meta.admissionReceipt,
       stage: (memory, credentials, askMore) => {
@@ -11518,7 +11734,15 @@ export class AgentRuntime {
           const state = { ...refused(), rootEvidence };
           return (decide, pendingContinuity) => {
             rootEvidence.pendingContinuity = pendingContinuity;
-            this.commitInbound(state, decide, publish, memory);
+            this.commitInbound(
+              state,
+              () => {
+                decide();
+                for (const hold of closed) this.dropRootQuestion(hold, "missing-context");
+              },
+              publish,
+              memory,
+            );
           };
         }
         rootEvidence.senders = {
@@ -11566,6 +11790,9 @@ export class AgentRuntime {
             },
           },
           recordMessages: { ...this.state.recordMessages },
+          ...(answer && {
+            usedApprovals: { ...this.state.usedApprovals, [answer.approval.id]: true as const },
+          }),
         };
         const evictions = new Map(this.configurationEvictions);
         this.rememberConfiguration(
@@ -11609,6 +11836,12 @@ export class AgentRuntime {
           this.commitInbound(
             state,
             () => {
+              const { requestId } = answer || {};
+              const hold = requestId && this.state.trustHolds[requestId];
+              if (answer && hold)
+                this.recordTrustAnswer(answer.requestId, hold, answer.approval, answer.proof);
+              for (const other of closed)
+                if (other !== hold) this.dropRootQuestion(other, "sender-established");
               for (const emit of presentation) emit();
               decide();
               for (const row of records) this.record(row);
@@ -11625,7 +11858,13 @@ export class AgentRuntime {
         };
       },
     });
-    if (!result.ok) return refuse(result);
+    // The principal can answer again when only the answer or the lookup ended.
+    if (!result.ok)
+      return refuse(
+        result,
+        !!answer &&
+          ["approval-denied", "stopped-by-principal", "lookup-failed"].includes(result.reason),
+      );
     const outbound = await this.invokeHandler(conv, msg, handler, admission.representation).catch(
       (error) => {
         if (!(error instanceof MessageReleaseError)) throw error;
@@ -11770,6 +12009,13 @@ export class AgentRuntime {
     });
   }
 
+  private refuseUnknownSource(caption: string): StepResult {
+    const reason: ReasonCode = "source-unknown";
+    this.inbound.verdictEvent("source", "fail", caption, { reason });
+    this.inbound.decisionEvent("refuse", "The message remains outside the core.", reason);
+    return this.result("rejected", { reason, outbound: [] });
+  }
+
   private holdRootReview(
     { question, result }: Answer,
     msg: AnyMessage,
@@ -11784,9 +12030,22 @@ export class AgentRuntime {
       result.expires && instantBefore(result.expires, msg.expiresAt)
         ? result.expires
         : msg.expiresAt;
+    // A message is still accepted for a moment after its expiry. No answer could reach it then.
+    if (!instantBefore(this.now(), expiresAt))
+      return this.refuseUnknownSource("The time to ask the principal about the source is over.");
+    const digest = (until: string) =>
+      change && !claim
+        ? this.senderReviewDigest(requestId, { question, result }, until, wire)
+        : digestOf({ requestId, principal: this.trust.data.owner, question, expiresAt: until });
     const holds = { ...this.state.trustHolds };
-    for (const [id, hold] of Object.entries(holds))
-      if (!instantBefore(this.now(), hold.expiresAt)) delete holds[id];
+    const prior = holds[requestId];
+    // The same question is still open. An answer is evaluated in full, so it always decides anew.
+    if (prior && !this.senderAnswer && prior.digest === digest(prior.expiresAt)) {
+      this.commitInbound({ ...this.state }, () =>
+        this.record({ type: "duplicate", message: msg.id, interrupted: false, at: this.now() }),
+      );
+      return this.result("pending-approval", { reason: "source-unknown", outbound: [] });
+    }
     if (!holds[requestId] && Object.keys(holds).length >= this.limits.maxOpenConversations)
       this.reject("bounds-exceeded", "too many pending trust decisions");
     const text = change
@@ -11799,10 +12058,7 @@ export class AgentRuntime {
       : `${text} The sender says it acts for ${party} for ${purpose}, actions ${actions.join(", ")}, claims ${claimTypes.join(", ") || "none"}. A yes accepts whoever controls ${identifier} for this scope until ${expiresAt}. An unexplained key change will be asked about again.`;
     const trace = rootTrace(result);
     holds[requestId] = {
-      digest:
-        change && !claim
-          ? this.senderReviewDigest(requestId, { question, result }, expiresAt, wire)
-          : digestOf({ requestId, principal: this.trust.data.owner, question, expiresAt }),
+      digest: digest(expiresAt),
       question: prompt,
       resolution: trace.resolution,
       message: copyData(msg),
@@ -11817,25 +12073,57 @@ export class AgentRuntime {
       reason: "source-unknown",
       ...trace,
     });
-    this.commitInbound({ ...this.state, trustHolds: holds }, () =>
+    this.commitInbound({ ...this.state, trustHolds: holds }, () => {
+      if (prior) this.dropRootQuestion(prior, "superseded");
       this.inbound.decisionEvent(
         "ask-principal",
         "The message is held outside the core.",
         "source-unknown",
-        undefined,
-        undefined,
+        msg.id,
+        digestOf(msg),
         undefined,
         prompt,
-      ),
-    );
+      );
+      this.record({
+        type: "trust-requested",
+        issuer: this.identity.party,
+        ...this.inConversation(msg.conversation),
+        ...(this.keepsRecordByPolicy() ? { expiresAt } : {}),
+        requestId,
+        digest: digest(expiresAt),
+        kid,
+        party,
+        purpose,
+        at: this.now(),
+        ...this.decided?.about,
+        verdict: "ask-principal",
+      });
+    });
     this.inbound.emit({
       part: "principal",
       kind: "ask-principal",
       reason: "source-unknown",
+      actionDigest: digest(expiresAt),
+      messageId: msg.id,
+      messageDigest: digestOf(msg),
       caption: text,
       chat: { who: "agent", text: prompt },
     });
     return this.result("pending-approval", { reason: "source-unknown", outbound: [] });
+  }
+
+  /** The held message got its decision without an answer to this question. */
+  private dropRootQuestion({ digest, message }: TrustHold, reason: string): void {
+    const { rule, configuration } = this.heldQuestion({ actionDigest: digest }).about;
+    this.record({
+      type: "question-dropped",
+      conversation: message.conversation,
+      ...actionSubject(digest),
+      rule,
+      configuration,
+      reason,
+      at: this.now(),
+    });
   }
 
   private rememberInbound(msg: AnyMessage, wire: unknown, recordedAt: string) {

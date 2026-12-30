@@ -15,6 +15,7 @@ import { namesOf, type Observations, RootCache, type Usable } from "./cache.js";
 import {
   type Continuity,
   type FoundKey,
+  knownKeys,
   needsExplanation,
   type VerifiedChange,
   withVerified,
@@ -22,7 +23,12 @@ import {
 import { type Dereferencer, LookupNotMade } from "./dereference.js";
 import type { AcceptedRoot, RootStoreData } from "./entry.js";
 import { type Found, judged, lookUp } from "./lookup.js";
-import type { AuthorityAnswer, RootQuestion, RootResolution } from "./question.js";
+import type {
+  AuthorityAnswer,
+  RootQuestion,
+  RootResolution,
+  UnexplainedChange,
+} from "./question.js";
 import { currentKeys, decideRoute } from "./register-chain.js";
 import { boundedProfile, type DomainRules, type RootProfile } from "./settings.js";
 import { documentAddress, documentDigest } from "./webid-document.js";
@@ -81,6 +87,8 @@ export class RootResolver {
   #scope?: string;
   #queue = Promise.resolve();
   readonly #unsavedEnds = new Map<Digest, PathEnd>();
+  /** The one change that the principal accepted, for the evaluation that holds this result. */
+  readonly #approvedChanges = new WeakMap<RootResolution, UnexplainedChange>();
   readonly #verifiedChanges = new WeakMap<RootResolution, ReadonlyMap<FoundKey, VerifiedChange>>();
   /** Only live facts can hold these references. A lookup can end an old path even after restart. */
   readonly #ended = new WeakMap<RetainedPath, PathEnd>();
@@ -108,8 +116,32 @@ export class RootResolver {
   }
 
   /** Only the signature check may use the independently found method of a sender under review. */
-  resolveForIntegrity(question: RootQuestion): Promise<RootResolution> {
-    return this.#resolve(question, true, question.identifier);
+  resolveForIntegrity(question: RootQuestion, askAgain = false): Promise<RootResolution> {
+    return this.#resolve(
+      askAgain ? { ...question, askAgain } : question,
+      true,
+      question.identifier,
+    );
+  }
+
+  /**
+   * The principal's answer accepts one changed sender key for one evaluation (TA-18). It explains
+   * no other change on the path, and it counts only while the record shows the same earlier keys.
+   */
+  approveChange(question: RootQuestion, result: RootResolution): RootResolution {
+    const current = this.current(question, result);
+    const { change, reason: _reason, ...answer } = current;
+    if (
+      current.verdict !== "ask-principal" ||
+      current.reused ||
+      change?.identifier !== question.identifier ||
+      change.role !== question.role ||
+      change.found !== question.kid
+    )
+      return current;
+    const approved: RootResolution = { ...answer, change, verdict: "pass" };
+    this.#approvedChanges.set(approved, change);
+    return this.current(question, approved);
   }
 
   #resolve(question: RootQuestion, review: boolean, sender: Iri): Promise<RootResolution> {
@@ -311,11 +343,18 @@ export class RootResolver {
     { continuity, policy }: RootSettings,
     at: string,
     changes?: ReadonlyMap<FoundKey, VerifiedChange>,
+    approved?: UnexplainedChange,
   ) {
     const context = { policy, profile: this.#profile, at };
+    const accepted = (key: FoundKey) =>
+      !!approved &&
+      isChange(approved, key) &&
+      digestOf(knownKeys(continuity, key, this.#profile, at)) === digestOf(approved.known);
     return found.keys.some(
       ({ key, explained }) =>
-        !explained && needsExplanation(continuity, key, context, changes?.get(key)),
+        !explained &&
+        !accepted(key) &&
+        needsExplanation(continuity, key, context, changes?.get(key)),
     );
   }
 
@@ -504,8 +543,9 @@ export class RootResolver {
       };
     if (result.reused?.lookup === "down" && !settings.domain?.reuseInOutage)
       return overtaken(result, retained && "route-changed");
-    if (result.verdict === "ask-principal" && !settings.domain?.principalDecides)
-      return { ...result, verdict: "fail" };
+    const approved = this.#approvedChanges.get(result);
+    if ((result.verdict === "ask-principal" || approved) && !settings.domain?.principalDecides)
+      return { ...result, verdict: "fail", reason: "source-unknown" };
     if (retained) {
       const acceptance = digestOf(retained.root);
       if (!settings.store.roots.some((root) => digestOf(root) === acceptance))
@@ -555,7 +595,7 @@ export class RootResolver {
       return overtaken(result);
     if (
       result.verdict === "pass" &&
-      this.#needsExplanation(held.found, settings, now, this.#verifiedChanges.get(result))
+      this.#needsExplanation(held.found, settings, now, this.#verifiedChanges.get(result), approved)
     )
       return overtaken(result);
     return result;
@@ -564,6 +604,7 @@ export class RootResolver {
   /** Check and collect all the keys against the same settings and instant. */
   admission(
     paths: readonly { question: RootQuestion; result: RootResolution; retained?: RetainedPath }[],
+    admitted = true,
   ) {
     const settings = this.#current();
     const at = this.options.now();
@@ -580,6 +621,8 @@ export class RootResolver {
         paths.filter((p) => !p.retained).map((p) => p.question),
         settings,
         at,
+        // A key that the principal accepted for one message becomes known only with that message.
+        admitted ? [] : paths.flatMap(({ result }) => this.#approvedChanges.get(result) ?? []),
       ),
     };
   }
@@ -589,6 +632,7 @@ export class RootResolver {
     questions: readonly RootQuestion[],
     settings = this.#current(),
     at = this.options.now(),
+    withheld: readonly UnexplainedChange[] = [],
   ): Continuity {
     const keys = questions.flatMap(
       (question) =>
@@ -600,6 +644,7 @@ export class RootResolver {
       settings.continuity,
       keys.filter(
         (key, i) =>
+          !withheld.some((change) => isChange(change, key)) &&
           keys.findIndex(
             (k) => k.identifier === key.identifier && k.role === key.role && k.kid === key.kid,
           ) === i,
@@ -682,6 +727,11 @@ export function sourceVeto(
   )
     return "source-not-authoritative" as const;
 }
+
+const isChange = (
+  { identifier, role, found }: UnexplainedChange,
+  key: Pick<FoundKey, "identifier" | "role" | "kid">,
+) => key.identifier === identifier && key.role === role && key.kid === found;
 
 /** What an authenticated answer can say against a party or a key. */
 const refuses = (reason: RootResolution["reason"]) =>

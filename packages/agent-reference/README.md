@@ -790,8 +790,11 @@ roots come only from the roots file. No configuration reads the roots file yet.
 With `gates.trustRoots`, the gate refuses an outbound release with `source-unknown` when
 a recipient's key changes without a signed explanation. The outbound question is not
 implemented (sst-ans.404). With `principalDecides`, a verified incoming message from a
-sender whose key changed can be held for the principal. The runtime saves the question,
-but the principal cannot answer a held sender yet (sst-ans.405).
+sender whose key changed is held for the principal, who answers with `submitTrustDecision`.
+A yes counts for that message only. The runtime looks the sender up again, and the new key becomes
+known when the message is admitted. A yes that does not lead to an admission stays unused, and the
+question stays open when the lookup could not finish. A sender or an issuer that no accepted root
+covers is also held, but nobody can answer that question yet.
 Ordinary approvals bind the recipient and key in the signed intent's `recipientKey`
 field, outside the application's parameters. Dispatch checks that binding again.
 `close()` ends the runtime like stopping the process, so a step still waiting for a trust-root

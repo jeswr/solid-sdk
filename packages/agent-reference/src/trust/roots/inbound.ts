@@ -406,6 +406,7 @@ export class InboundRootResolver {
     wire: unknown,
     limits: PilotLimits,
     conversation?: (id: Iri) => { purpose?: Iri; operation?: Iri },
+    askAgain = false,
   ): Promise<Failure | { ok: true; answer: Answer }> {
     let question: RootQuestion;
     try {
@@ -420,8 +421,13 @@ export class InboundRootResolver {
         "Invalid envelope or statement hint.",
       );
     }
-    const result = await this.lookup(() => this.resolver.resolveForIntegrity(question));
+    const result = await this.lookup(() => this.resolver.resolveForIntegrity(question, askAgain));
     return { ok: true, answer: { question, result: this.resolver.current(question, result) } };
+  }
+
+  /** The principal accepted this sender's changed key, for this evaluation only (TA-18). */
+  approveChange({ question, result }: Answer): Answer {
+    return { question, result: this.resolver.approveChange(question, result) };
   }
 
   async issuer(question: RootQuestion, sender: Iri): Promise<Answer> {
@@ -543,9 +549,12 @@ export class InboundRootResolver {
     return current;
   }
 
-  admission(answers: readonly Answer[]): { failure: Answer } | { continuity: Continuity } {
+  admission(
+    answers: readonly Answer[],
+    admitted = true,
+  ): { failure: Answer } | { continuity: Continuity } {
     const paths = answers.flatMap((answer) => [answer, ...(answer.support ?? [])]);
-    const { failure, continuity } = this.resolver.admission(paths);
+    const { failure, continuity } = this.resolver.admission(paths, admitted);
     if (!failure)
       for (const path of paths) {
         if (proofExpired(this.now(), path))
