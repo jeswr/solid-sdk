@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY GPT-6.3 Astra (OpenAI Codex) -->
 <!-- AUTHORED-BY Codex GPT-5 -->
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
@@ -125,6 +126,20 @@ it used to throw. `test/compatibility.test.ts` adds byte-level
 Turtle/JSON checks, strict built-declaration checks, facade policy checks and divergence
 pins. The runtime dependency must remain in a published mirror: generated declarations
 reference its types, so it cannot be declared inlined.
+
+## SolidOS issues
+
+The SolidOS issue pane 4.1.0 writes several issues in one state document.
+Use `Task.issueSubjects(dataset, trackerIri)` to find the subjects linked to that
+tracker, then `parseTask(subjectIri, dataset)` for each issue. A document URL
+without a fragment still selects only `#it`. Keep the original dataset when editing.
+
+For an issue with an HTTP(S) `wf:tracker` link, the facade accepts a state class
+alone and reads `dc:title` before `dct:title`. It prefers plain text, then English,
+then other languages or a typed literal. Edits keep translations and other titles.
+It also reads `dc:creator`, the inverse of `wf:dependent` and calendar days in
+`wf:dateDue`. `Task.dueDay` keeps the calendar date independent of the time zone.
+The generated model and the rules below still apply to unlinked tasks.
 
 ## Exact divergences
 

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 /** Public Task API over the SHACL-generated core; only cross-field policy lives here. */
@@ -8,6 +9,13 @@ import type { TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory, type Store } from "n3";
 import { entities, type TaskWrapper } from "./generated/model.js";
 import { httpIriOrUndefined, isHttpIri } from "./iri.js";
+import {
+  dependentParent,
+  dependents,
+  editIssueText,
+  issueDueDay,
+  issueText,
+} from "./issue-policy.js";
 import {
   hasStoredValue,
   httpObjects,
@@ -20,7 +28,7 @@ import {
   unparseableHttpIri,
 } from "./task-policy.js";
 import type { TaskData, TaskPriority, TaskState } from "./task-types.js";
-import { dct, PREFIXES, WF_CLOSED, WF_OPEN } from "./vocab.js";
+import { dc, dct, PREFIXES, WF_CLOSED, WF_OPEN, wf } from "./vocab.js";
 
 export { isHttpIri } from "./iri.js";
 export { isAssignedTo, PRIORITIES, sortTasks } from "./task-policy.js";
@@ -42,20 +50,85 @@ const Wrapper = task.Wrapper as new (
   ...args: ConstructorParameters<typeof task.Wrapper>
 ) => PublicWrapper;
 const view = (doc: TermWrapper) => new task.Wrapper(doc.value, doc.dataset, doc.factory);
+class RestoredTask extends Wrapper {}
+const titles = [dc("title"), dct("title")];
+const descriptions = [wf("description"), dct("description")];
 
 /** Generated typed accessors plus the public lifecycle and dual-description policies. */
-export class Task extends Wrapper {
+export class Task extends RestoredTask {
+  /** Only exact wf:tracker links identify members. Never treat a message as a task. */
+  static issueSubjects(dataset: DatasetCore, tracker: string): string[] {
+    const { namedNode } = DataFactory;
+    const ids = new Set<string>();
+    for (const { subject } of dataset.match(
+      null,
+      namedNode(scalarIris.project),
+      namedNode(tracker),
+    )) {
+      if (subject.termType === "NamedNode" && isHttpIri(subject.value)) ids.add(subject.value);
+    }
+    return [...ids];
+  }
+
+  get isIssue(): boolean {
+    return httpObjects(this, scalarIris.project).length > 0;
+  }
+
   get isTask(): boolean {
-    return this.isInstance;
+    return this.isInstance || this.isIssue;
+  }
+
+  override get title(): string | undefined {
+    return this.isIssue ? (issueText(this, ...titles) ?? super.title) : super.title;
+  }
+  override set title(value: string | undefined) {
+    if (this.isIssue && issueText(this, ...titles) !== undefined)
+      editIssueText(this, titles, value);
+    else super.title = value;
+  }
+
+  override get creator(): string | undefined {
+    return super.creator ?? (this.isIssue ? httpObjects(this, dc("creator"))[0] : undefined);
+  }
+  override set creator(value: string | undefined) {
+    super.creator = value;
+  }
+
+  get dueDay(): string | undefined {
+    return this.isIssue ? issueDueDay(this) : undefined;
+  }
+  override get dueDate(): Date | undefined {
+    const day = this.dueDay;
+    return day ? new Date(`${day}T00:00:00Z`) : super.dueDate;
+  }
+  override set dueDate(value: Date | undefined) {
+    super.dueDate = value;
+  }
+
+  override get parent(): string | undefined {
+    return super.parent ?? (this.isIssue ? dependentParent(this) : undefined);
+  }
+  override set parent(value: string | undefined) {
+    if (this.isIssue) {
+      const old = this.parent;
+      if (old && old !== value) dependents(this, old).delete(this.id);
+      if (isHttpIri(value) && value.split("#")[0] === this.id.split("#")[0])
+        dependents(this, value).add(this.id);
+    }
+    super.parent = value;
   }
 
   // Both producers must find the body. Generated read aliases cannot dual-write it.
   override get description(): string | undefined {
+    if (this.isIssue) return issueText(this, ...descriptions);
     return super.description ?? view(this).descriptionDct;
   }
   override set description(value: string | undefined) {
-    super.description = value;
-    view(this).descriptionDct = value;
+    if (this.isIssue) editIssueText(this, descriptions, value);
+    else {
+      super.description = value;
+      view(this).descriptionDct = value;
+    }
   }
 
   override get priority(): TaskPriority | undefined {
@@ -97,7 +170,7 @@ function restoreRead(
   const generated = Object.getOwnPropertyDescriptor(task.Wrapper.prototype, name);
   const { get, set } = generated ?? {};
   if (!get || !set) throw new TypeError(`missing generated Task accessor: ${name}`);
-  Object.defineProperty(Task.prototype, name, {
+  Object.defineProperty(RestoredTask.prototype, name, {
     get(this: Task) {
       const read: unknown = get.call(this);
       return read === undefined ? fallback(this) : exact(this, read);
@@ -122,23 +195,35 @@ export function taskSubject(resourceUrl: string): string {
   return task.subject(resourceUrl);
 }
 
+/** Pass an issue's full IRI for a shared state document. A bare URL still selects #it. */
 export function parseTask(resourceUrl: string, dataset: DatasetCore): TaskData | undefined {
-  const core = tryRead(() => task.parse(resourceUrl, dataset));
-  if (core === undefined) return undefined;
-  const doc = new Task(taskSubject(resourceUrl), dataset, DataFactory);
-  const data: TaskData = { title: core.title, state: tryRead(() => doc.state) ?? "open" };
+  const explicit = resourceUrl.includes("#");
+  const doc = tryRead(
+    () => new Task(explicit ? resourceUrl : taskSubject(resourceUrl), dataset, DataFactory),
+  );
+  if (!doc) return undefined;
+  const issue = doc.isIssue;
+  const core = explicit ? undefined : tryRead(() => task.parse(resourceUrl, dataset));
+  const title = issue ? tryRead(() => doc.title) : core?.title;
+  if (title === undefined) return undefined;
+  const fieldsView = core ?? view(doc);
+  const data: TaskData = { title, state: tryRead(() => doc.state) ?? "open" };
   const fields = {
-    description: core.description ?? core.descriptionDct,
-    created: core.created,
-    modified: core.modified,
-    endedAt: core.endedAt,
-    creator: httpObjects(doc, scalarIris.creator)[0],
+    description: issue ? doc.description : (fieldsView.description ?? fieldsView.descriptionDct),
+    created: fieldsView.created,
+    modified: fieldsView.modified,
+    endedAt: fieldsView.endedAt,
+    creator:
+      httpObjects(doc, scalarIris.creator)[0] ??
+      (issue ? httpObjects(doc, dc("creator"))[0] : undefined),
     assignee: httpObjects(doc, scalarIris.assignee)[0],
     project: httpObjects(doc, scalarIris.project)[0],
-    dueDate: core.dueDate,
-    priority: normalizePriority(core.priority),
-    rank: Number.isFinite(core.rank) ? core.rank : undefined,
-    parent: httpObjects(doc, scalarIris.parent)[0],
+    dueDate: fieldsView.dueDate ?? (doc.dueDay ? doc.dueDate : undefined),
+    priority: normalizePriority(fieldsView.priority),
+    rank: Number.isFinite(fieldsView.rank) ? fieldsView.rank : undefined,
+    parent:
+      httpObjects(doc, scalarIris.parent)[0] ??
+      (issue ? tryRead(() => dependentParent(doc)) : undefined),
     duplicateOf: httpObjects(doc, scalarIris.duplicateOf)[0],
     clonedFrom: httpObjects(doc, scalarIris.clonedFrom)[0],
   };

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 /** Compatibility policies that cannot be expressed by the generated SHACL projection. */
@@ -34,7 +35,7 @@ export const scalarDates = {
 } as const;
 
 /** Stored objects of one predicate; an unreadable dataset yields none (fail closed). */
-function storedObjects(doc: TermWrapper, predicate: string): Term[] {
+export function storedObjects(doc: TermWrapper, predicate: string): Term[] {
   const subject = doc.factory.namedNode(doc.value);
   const matches = tryRead(() => [...doc.dataset.match(subject, doc.factory.namedNode(predicate))]);
   return (matches ?? []).map(({ object }) => object);
