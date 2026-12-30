@@ -9740,6 +9740,12 @@ export class AgentRuntime {
       "assertHostAgreementSupport",
       "agreementsHoldingRecord",
       "workHoldingRecord",
+      // What a host asks after each step. Without agreement rules 0.2, nothing waits or is owed.
+      "agreementMessages",
+      "answeredMessage",
+      "holdsForAgreementUnder",
+      "messageProgress",
+      "owedCommitments",
     ] satisfies (keyof AgentRuntime)[]);
     // These entry points already report refusals as step results.
     const steps = new Set<PropertyKey>([
@@ -9760,6 +9766,7 @@ export class AgentRuntime {
       "dischargeNotifications",
       "reconcile",
       "recover",
+      "releaseAgreementMessages",
     ] satisfies (keyof AgentRuntime)[]);
     const refuse = () => {
       throw new RejectError(

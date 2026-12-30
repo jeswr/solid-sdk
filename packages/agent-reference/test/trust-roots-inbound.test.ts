@@ -3643,6 +3643,11 @@ describe("inbound trust roots", () => {
       "agreementsHoldingRecord",
       "workHoldingRecord",
       "mayRepeatReply",
+      "agreementMessages",
+      "answeredMessage",
+      "holdsForAgreementUnder",
+      "messageProgress",
+      "owedCommitments",
     ] as const;
     const unsupported = [
       "reloadMandate",
@@ -3726,6 +3731,7 @@ describe("inbound trust roots", () => {
       "concludeEffectUncertain",
       "removeExpiredRecord",
       "checkedOutbound",
+      "releaseAgreementMessages",
     ] as const;
     expect(runtime.conversations()).toEqual([]);
     expect(runtime.pendingApprovals()).toEqual([]);
@@ -3767,7 +3773,7 @@ describe("inbound trust roots", () => {
     }
   });
 
-  it("answers a host that asks what holds the record or whether a reply may repeat", async () => {
+  it("answers a host that asks what holds the record, what waits or whether a reply may repeat", async () => {
     const f = await fixture(await TrustWorld.create());
     const runtime = await f.make({
       store: new MemoryStateStore(),
@@ -3777,6 +3783,13 @@ describe("inbound trust roots", () => {
     expect(runtime.agreementsHoldingRecord()).toEqual([]);
     expect(runtime.workHoldingRecord()).toEqual([]);
     expect(runtime.mayRepeatReply(f.message().id)).toBe(false);
+    // The gate adapter asks these after each step.
+    expect(runtime.holdsForAgreement).toBe(false);
+    expect(runtime.holdsForAgreementUnder(CONFIG_WEBID)).toBe(false);
+    expect(runtime.agreementMessages()).toEqual([]);
+    expect(runtime.owedCommitments()).toEqual([]);
+    expect(runtime.answeredMessage(f.message().id)).toBeUndefined();
+    expect(runtime.messageProgress(f.message().id)).toEqual({ state: "absent" });
   });
 
   it.each([
