@@ -759,6 +759,9 @@ describe("what a site says of a write", () => {
     ],
     ['<select name="quantity"><option>1</option><option>2</option></select>', "unknown"],
     ['<input name="quantity" value="2">', "unknown"],
+    ['<input type="checkbox" name="subscribe" checked>', "unknown"],
+    ['<input name="mode" value="3">', "unknown"],
+    ['<input name="subscribe">', "succeeded"],
     ['<select name="page"><option>1</option><option>2</option></select>', "succeeded"],
     ['<datalist><option value="Robin"></option></datalist>', "succeeded"],
     ["<select><option>Robin</option></select>", "unknown"],
@@ -776,8 +779,10 @@ describe("what a site says of a write", () => {
         [
           ["name", "Robin"],
           ["quantity", "2"],
+          ["subscribe", "on"],
         ],
         true,
+        [["mode", "3"]],
       ),
     ).toBe(verdict);
   });

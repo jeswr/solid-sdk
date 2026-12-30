@@ -43,7 +43,7 @@ export interface HarEntry {
 }
 
 const secretField =
-  /^(?:password|passwd|pwd|current_password|new_password|password_confirmation|csrf(?:[_-]?token)?|_?token|authenticity_token|form_key|access_token|refresh_token|authorization)$/i;
+  /^(?:password|passwd|pwd|current_password|new_password|password_confirmation|csrf(?:[_-]?token)?|_?token|authenticity_token|form_key|access_token|id_token|refresh_token|authorization)$/i;
 const visibleCookies = new Set(["mage-messages"]);
 const redacted = "[redacted]";
 const isSecretField = (key: string) =>
@@ -65,7 +65,8 @@ function jsonSecrets(value: unknown, isSecret: IsSecret): unknown {
     );
   return value;
 }
-function bodyText(text: string, mime: string, isSecret: IsSecret): string {
+function bodyText(text: string, mediaType: string, isSecret: IsSecret): string {
+  const mime = mediaType.toLowerCase();
   if (/[/+]json\b/i.test(mime)) {
     try {
       return JSON.stringify(jsonSecrets(JSON.parse(text), isSecret));
@@ -87,7 +88,7 @@ function bodyText(text: string, mime: string, isSecret: IsSecret): string {
     );
   // HTML must retain its DOM/text evidence; strip only credential-bearing input values.
   // Control types follow the shared HTML classifier (type="PASSWORD", unquoted values).
-  return text.replace(/<(?:input|meta)\b[^>]*>/gi, (tag) => {
+  return text.replace(/<(?:input|meta)\b(?:(?:"[^"]*"|'[^']*'|[^'">])*|[^>]*)>/gi, (tag) => {
     const el = parseHtmlTag(tag);
     const name = el ? (htmlAttribute(el, "name") ?? "") : "";
     const value = el ? htmlAttribute(el, el.name === "meta" ? "content" : "value") : undefined;
@@ -109,8 +110,10 @@ function safeUrl(value: string, isSecret: IsSecret): string {
       ]),
     ).toString();
   // A fragment can hold fields too, as after a sign-in.
-  const hash = new URLSearchParams(url.hash.slice(1).split("?").at(-1));
-  if (isSecret("", url.hash.slice(1)) || [...hash].some(([key, v]) => isSecret(key, v)))
+  const hash = [url.hash.slice(1), url.hash.split("?").at(-1)].flatMap((part) => [
+    ...new URLSearchParams(part),
+  ]);
+  if (isSecret("", url.hash.slice(1)) || hash.some(([key, v]) => isSecret(key, v)))
     url.hash = redacted;
   url.pathname = url.pathname
     .split("/")

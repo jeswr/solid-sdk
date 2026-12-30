@@ -116,7 +116,8 @@ function notices(html: string): {
       selectAll(select, "option").map((el) => ({ el, name: select.attribs.name })),
     ),
   ].map(({ el, name = "" }): Field => {
-    const text = el.name === "input" ? "" : textOf(el);
+    const box = el.name === "input" && /^(?:checkbox|radio)$/i.test(el.attribs.type ?? "");
+    const text = box ? "on" : textOf(el);
     return [name, (el.name === "textarea" ? text : (el.attribs.value ?? text)).trim()];
   });
   return {
@@ -137,6 +138,8 @@ export function pageVerdict(
   after: string,
   sent: readonly Field[],
   redirected: boolean,
+  /** What the address of the write held besides its body: no proof, but a form can hold it. */
+  addressed: readonly Field[] = [],
 ): Verdict {
   if (responsePageError(after, "text/html", false)) return "failed";
   const old = notices(before);
@@ -153,7 +156,7 @@ export function pageVerdict(
     return "succeeded";
   // A form that holds a value again can still be waiting for the person to confirm it. Many forms
   // hold a short value such as "2", so that one counts only in a control of its own name.
-  const held = sent.some(([name, value]) =>
+  const held = [...sent, ...addressed].some(([name, value]) =>
     now.controls.some(
       ([control, holds]) =>
         value.trim() !== "" && holds === value.trim() && (holds.length >= 3 || control === name),

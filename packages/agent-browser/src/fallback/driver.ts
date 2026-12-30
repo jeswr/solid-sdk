@@ -153,6 +153,7 @@ interface SentWrite {
   entry: RecordedRequest | undefined;
   step: number;
   values: Field[];
+  addressed: Field[];
   redirected: boolean;
   verdict: Verdict;
 }
@@ -708,7 +709,16 @@ export class BrowserDriver {
         this.otherFingerprints.set(fingerprint, others);
         if (entry) this.sentSeqs.add(entry.seq);
         const values = this.visibleValues(requestedUrl, raw, headers["content-type"]);
-        writes.push({ write, entry, step, values, redirected: false, verdict: "unknown" });
+        const addressed = raw ? this.visibleValues(requestedUrl, "") : [];
+        writes.push({
+          write,
+          entry,
+          step,
+          values,
+          addressed,
+          redirected: false,
+          verdict: "unknown",
+        });
         this.sent.push(...writes.slice(-1));
       }
       if (this.requests >= (this.options.maxRequests ?? 500)) {
@@ -875,7 +885,7 @@ export class BrowserDriver {
   private judgeWrites(step: number, before: string, after: string): void {
     for (const sent of this.sent) {
       if (sent.step !== step || sent.verdict === "failed") continue;
-      const verdict = pageVerdict(before, after, sent.values, sent.redirected);
+      const verdict = pageVerdict(before, after, sent.values, sent.redirected, sent.addressed);
       if (verdict !== "unknown") sent.verdict = verdict;
       if (sent.verdict === "succeeded" && sent.entry) this.approved.add(sent.entry.seq);
     }
