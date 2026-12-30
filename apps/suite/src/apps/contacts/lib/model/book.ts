@@ -70,7 +70,11 @@ const INDEX_ATTEMPTS = 4;
 export class ContactsModel {
   readonly transport: ContactsTransport;
   readonly bookUrl: string;
-  constructor(fetchImpl: typeof fetch, podRoot: string) {
+  constructor(
+    fetchImpl: typeof fetch,
+    podRoot: string,
+    private readonly options: { people?: () => readonly Snapshot<ContactData>[] } = {},
+  ) {
     this.transport = new ContactsTransport(podRoot, fetchImpl);
     this.bookUrl = this.transport.url("contacts/book.ttl");
   }
@@ -266,17 +270,58 @@ export class ContactsModel {
     book: Snapshot<AddressBookData>,
     person: Snapshot<ContactData>,
     data: ContactData,
+    groups?: readonly Snapshot<ContactGroupData>[],
   ): Promise<void> {
     validateContact(data, person.data);
     const dataset = new Store([...person.dataset]);
     applyContact(new Contact(`${person.url}#this`, dataset, DataFactory), data);
     const index = await this.planIndexEntry(book, person.url, data.name);
+    const copies: Change[] = [];
+    if (person.data.name !== data.name) {
+      const names = new Map([[`${person.url}#this`, data.name]]);
+      const listed = groups ?? (await this.groupsInBook(book));
+      for (const { group, dataset } of this.groupNameChanges(listed, names))
+        copies.push(indexReplacement(group, dataset));
+    }
     try {
-      await this.transport.commit([replacement(person, dataset), index]);
+      await this.transport.commit([replacement(person, dataset), index, ...copies]);
     } catch (error) {
       if (!(await this.indexAlreadyNames(book, error, `${person.url}#this`, data.name)))
         throw error;
+      // The index write stopped the batch before any of the group copies were changed.
+      await this.transport.commit(copies);
     }
+  }
+
+  private async groupsInBook(
+    book: Snapshot<AddressBookData>,
+  ): Promise<Snapshot<ContactGroupData>[]> {
+    const folder = new URL(".", book.url).href;
+    const groups = [];
+    for (const { id } of (await this.loadGroups(book)).data)
+      if (isWithinPodScope(folder, id)) groups.push(await this.loadGroup(id));
+    return groups;
+  }
+
+  /** Only update names already copied into a group. Never add a name to a bare WebID. */
+  groupNameChanges(
+    groups: readonly Snapshot<ContactGroupData>[],
+    names: ReadonlyMap<string, string>,
+  ) {
+    const edits: { group: Snapshot<ContactGroupData>; dataset: Store }[] = [];
+    for (const group of groups) {
+      let dataset: Store | undefined;
+      for (const id of group.data.members ?? []) {
+        const name = names.get(id);
+        if (!name) continue;
+        const current = new Contact(id, group.dataset, DataFactory).name;
+        if (!current || current === name) continue;
+        dataset ??= new Store([...group.dataset]);
+        new Contact(id, dataset, DataFactory).name = name;
+      }
+      if (dataset) edits.push({ group, dataset });
+    }
+    return edits;
   }
 
   /**
@@ -292,7 +337,14 @@ export class ContactsModel {
   ): Promise<boolean> {
     // Partial: the contact document (written first) was saved, the index was not.
     const cause = error instanceof PartialWriteError ? error.cause : undefined;
-    if (!(cause instanceof ContactsWriteError && cause.status === 412)) return false;
+    if (
+      !(
+        cause instanceof ContactsWriteError &&
+        cause.status === 412 &&
+        cause.url === this.indexUrls(book).people
+      )
+    )
+      return false;
     const people = await this.loadPeople(book).catch(() => null);
     return people?.data.some((entry) => entry.id === id && entry.name === name) ?? false;
   }
@@ -345,11 +397,16 @@ export class ContactsModel {
     const current = group.contactMembers;
     const added = members.filter((id) => !current.has(id)).map(contactIdentifier);
     const names = new Map<string, string>();
-    // Only take names for new cards from this book's index. Never follow a member's WebID.
+    // Use cards already loaded for this book. On replay a new card may be in the index
+    // only. Never follow a member's WebID to look up their name.
     const owner = book?.url ?? group.inAddressBook;
     if (added.length && owner && isWithinPodScope(new URL("./", owner).href, group.id)) {
-      const people = await this.loadPeople(book ?? (await this.loadAddressBook(owner)));
-      for (const { id, name } of people.data) names.set(id, name);
+      for (const { url, data } of this.options.people?.() ?? [])
+        names.set(`${url}#this`, data.name);
+      if (added.some((id) => !names.has(id))) {
+        const people = await this.loadPeople(book ?? (await this.loadAddressBook(owner)));
+        for (const { id, name } of people.data) names.set(id, name);
+      }
     }
     group.setContactMembers(members, names);
   }

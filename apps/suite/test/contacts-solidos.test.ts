@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { NamedNodeAs, NamedNodeFrom, SetFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
 import { isomorphic } from "rdf-isomorphic";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
   BOOK_CLASS,
   Contact,
@@ -19,9 +19,18 @@ import {
 } from "../src/apps/contacts/lib/model";
 import { membership, personLink } from "../src/apps/contacts/lib/model/intent";
 import { parseTrash, trashDocument } from "../src/apps/contacts/lib/model/trash";
+import { ContactsController } from "../src/apps/contacts/state/controller";
 import { projectContact } from "../src/apps/contacts/state/data";
 import { listBook } from "../src/apps/contacts/state/recovery";
-import { fixture, INDEX, listContainers, MemoryPod, ROOT, setup } from "./contacts-support";
+import {
+  fixture,
+  INDEX,
+  listContainers,
+  MemoryIntentStorage,
+  MemoryPod,
+  ROOT,
+  setup,
+} from "./contacts-support";
 
 const SOLID = "http://www.w3.org/ns/solid/terms#";
 const orchard = `${ROOT}Orchard/index.ttl`;
@@ -209,6 +218,7 @@ async function orchardPod() {
   const pod = new MemoryPod();
   const model = new ContactsModel(pod.fetch, ROOT);
   pod.seed(orchard, fixture("book"));
+  pod.seed(`${ROOT}profile/card`, "");
   pod.seed(INDEX, fixture("solidos-private-index"));
   pod.seed(person, captured("person"));
   pod.seed(org, captured("org"));
@@ -346,4 +356,97 @@ test("removing a group from one shared index leaves the other book's group avail
   const remaining = await model.loadGroup(id);
   expect(remaining.data.members).toEqual([elm, mira]);
   expect(remaining.data.inAddressBook).not.toBe(`${orchard}#this`);
+});
+
+async function orchardController(pod: MemoryPod) {
+  const storage = new MemoryIntentStorage();
+  const controller = new ContactsController(pod.fetch, ROOT, webId, vi.fn(), () => storage);
+  await controller.refresh();
+  expect(controller.getSnapshot().status).toBe("ready");
+  return controller;
+}
+
+describe("SolidOS copies of contact names", () => {
+  test("renaming a card in the Suite changes only its name in every group and index", async () => {
+    const { model, pod, book } = await orchardPod();
+    const id = await model.createGroup(book, { name: "Friends", members: [mira] });
+    const before = (await model.loadGroup(garden)).dataset;
+    const controller = await orchardController(pod);
+    await controller.update(mira, { name: "Mira Oak" });
+    new Contact(mira, before, DataFactory).name = "Mira Oak";
+    expect(isomorphic([...before], [...(await model.loadGroup(garden)).dataset])).toBe(true);
+    expect(new Contact(mira, (await model.loadGroup(id)).dataset, DataFactory).name).toBe(
+      "Mira Oak",
+    );
+    expect((await model.loadPeople(book)).data).toContainEqual({ id: mira, name: "Mira Oak" });
+    expect((await model.loadContact(mira)).data.name).toBe("Mira Oak");
+    const writes = pod.writes.length;
+    await controller.update(mira, { note: "Keep the names" });
+    expect(pod.writes.slice(writes).some(({ url }) => url === garden)).toBe(false);
+  });
+
+  test("repairs both lists after a standalone SolidOS edit and can edit the group again", async () => {
+    const { pod, model, book } = await orchardPod();
+    const card = await model.loadContact(org);
+    new Contact(elm, card.dataset, DataFactory).name = "Elm Studio";
+    await pod.seedDataset(org, card.dataset);
+    const controller = await orchardController(pod);
+    await vi.waitFor(() => expect(pod.files.get(garden)?.body).toContain("Elm Studio"));
+    expect((await model.loadPeople(book)).data).toContainEqual({ id: elm, name: "Elm Studio" });
+    await controller.renameLabel(`${garden}#this`, "Gardeners");
+    expect((await model.loadGroup(garden)).data.name).toBe("Gardeners");
+    const count = pod.writes.length;
+    await controller.refresh();
+    expect(pod.writes).toHaveLength(count);
+  });
+
+  test("repairs a stale group independently of people.ttl and leaves read-only data intact", async () => {
+    const { pod, model } = await orchardPod();
+    const group = await model.loadGroup(garden);
+    new Contact(elm, group.dataset, DataFactory).name = "Old name";
+    await pod.seedDataset(garden, group.dataset);
+    const stale = pod.files.get(garden)?.body;
+    pod.fail = (_url, method) =>
+      method === "PUT" ? new Response(null, { status: 403 }) : undefined;
+    await orchardController(pod);
+    await vi.waitFor(() => expect(pod.writes.map((r) => r.url)).toEqual([garden]));
+    expect(pod.files.get(garden)?.body).toBe(stale);
+    pod.fail = undefined;
+    await orchardController(pod);
+    await vi.waitFor(() => expect(pod.files.get(garden)?.body).toContain("Elm Works"));
+    expect(pod.writes.map((r) => r.url)).toEqual([garden, garden]);
+  });
+
+  test("a stale group write cannot be mistaken for a successful index repair", async () => {
+    const { model, book, pod } = await orchardPod();
+    const card = await model.loadContact(person);
+    const before = pod.files.get(garden)?.body;
+    pod.fail = (url, method) =>
+      method === "PUT" && url === garden ? new Response(null, { status: 412 }) : undefined;
+    await expect(
+      model.updateContact(book, card, { ...card.data, name: "Mira Oak" }),
+    ).rejects.toMatchObject({
+      cause: { status: 412, url: garden },
+    });
+    expect(pod.files.get(garden)?.body).toBe(before);
+  });
+});
+
+test("a group repair on CSS 7 without a PUT ETag reloads the revision before the next change", async () => {
+  const { pod, model } = await orchardPod();
+  const group = await model.loadGroup(garden);
+  new Contact(elm, group.dataset, DataFactory).name = "Old name";
+  await pod.seedDataset(garden, group.dataset);
+  const fetch = pod.fetch;
+  pod.fetch = async (input, init) => {
+    const response = await fetch(input, init);
+    if (init?.method === "PUT") response.headers.delete("ETag");
+    return response;
+  };
+  const controller = await orchardController(pod);
+  await vi.waitFor(() => expect(pod.files.get(garden)?.body).toContain("Elm Works"));
+  await controller.update(mira, { name: "Mira Oak" });
+  expect(new Contact(mira, (await model.loadGroup(garden)).dataset, DataFactory).name).toBe(
+    "Mira Oak",
+  );
 });

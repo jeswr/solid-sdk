@@ -39,6 +39,7 @@ import {
 import {
   ContactsTransport,
   ContactsWriteError,
+  indexReplacement,
   PartialWriteError,
   replacement,
   rootCause,
@@ -414,7 +415,11 @@ interface Load {
   /** Operations it could not finish, by record: they wait for a later load, and never fail one. */
   unfinished: Map<string, Unfinished>;
   /** People index names that differ from their contact documents, and the index as read. */
-  stale?: { people: Snapshot<readonly { id: string }[]>; names: Map<string, string> };
+  stale?: {
+    people: Snapshot<readonly { id: string }[]>;
+    names: Map<string, string>;
+    groups: ReturnType<ContactsModel["groupNameChanges"]>;
+  };
 }
 interface Unfinished {
   name: string;
@@ -495,7 +500,9 @@ export class ContactsController {
     private prepareFolder: (folder: string) => Promise<Response | undefined> = async () =>
       undefined,
   ) {
-    this.model = new ContactsModel(this.watch(cache ? cache.wrap(fetch) : fetch), storage);
+    this.model = new ContactsModel(this.watch(cache ? cache.wrap(fetch) : fetch), storage, {
+      people: () => this.baseline.people,
+    });
     this.live = cache ? new ContactsModel(this.watch(fetch), storage) : this.model;
     this.photoFetch = new ContactsTransport(storage, fetch).fetch;
     this.photos = new ContactPhotos(
@@ -766,7 +773,11 @@ export class ContactsController {
       // A document without a name (written by another app) never blanks the index's name.
       if (name && entry.name !== name) names.set(entry.id, name);
     });
-    if (names.size) load.stale = { people, names };
+    const copies = this.model.groupNameChanges(
+      labels,
+      new Map(contacts.map(({ url, data }) => [`${url}#this`, data.name])),
+    );
+    if (names.size || copies.length) load.stale = { people, names, groups: copies };
     return {
       book,
       ...found,
@@ -939,7 +950,7 @@ export class ContactsController {
    * not yet), the repair waits for a later load: writing the index now would make that change's
    * own index write fail as "changed elsewhere". The check and the write hold the journal's lock.
    */
-  private repairIndex({ people, names }: NonNullable<Load["stale"]>) {
+  private repairIndex({ people, names, groups }: NonNullable<Load["stale"]>) {
     const journal = this.journal(this.bookUrl);
     this.tail = this.tail
       // Checked and written under the journal's lock, so no tab journals a change in between
@@ -947,7 +958,20 @@ export class ContactsController {
       .then(() =>
         journal.lock(async () => {
           if (journal.list().length) return;
-          await this.model.renameIndexEntries(people, names);
+          if (names.size) await this.model.renameIndexEntries(people, names);
+          for (const { group, dataset } of groups) {
+            const [etag] = await this.model.transport.commit([indexReplacement(group, dataset)]);
+            // CSS can omit the ETag on PUT. A queued label edit needs the new revision.
+            const repaired = etag?.startsWith('"')
+              ? { ...group, dataset, etag }
+              : await this.model.loadGroup(group.url);
+            this.baseline = {
+              ...this.baseline,
+              groups: this.baseline.groups.map((current) =>
+                current === group ? repaired : current,
+              ),
+            };
+          }
         }),
       )
       .catch((error: unknown) => {
@@ -1382,7 +1406,7 @@ export class ContactsController {
           throw new OfflineChangeConflict(person.data.name, "invalid");
         }
         if (next.photo !== person.data.photo) this.release(person.data.photo);
-        await this.model.updateContact(this.book(data), person, next);
+        await this.model.updateContact(this.book(data), person, next, data.groups);
       },
     };
   }
@@ -1821,7 +1845,7 @@ export class ContactsController {
           if (changedSince(wanted, saved.data).some((field) => field in patch)) {
             const next = applyContactPatch(saved.data, patch);
             if (next.photo !== saved.data.photo) this.release(saved.data.photo);
-            await this.model.updateContact(book, saved, next);
+            await this.model.updateContact(book, saved, next, current.groups);
           }
         }
       },
@@ -1864,7 +1888,7 @@ export class ContactsController {
         const save = async (current: Snapshot<ContactData>) => {
           const changed = next(current.data);
           if (changed.photo !== current.data.photo) this.release(current.data.photo);
-          await this.model.updateContact(this.book(data), current, changed);
+          await this.model.updateContact(this.book(data), current, changed, data.groups);
         };
         try {
           await save(person);
