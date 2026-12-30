@@ -18456,7 +18456,9 @@ export class AgentRuntime {
       if (failure) return { ...failure, detail: "A carried statement has no current issuer path." };
     }
     if (check !== "list" && !this.repeatedCommitment(message)) {
-      const carried = this.queuedCarriedItemRefusal(entry, message, actors);
+      const carried =
+        this.queuedCarriedItemRefusal(entry, message, actors) ??
+        this.queuedBodyRefusal(entry, message);
       if (carried) return carried;
     }
     if (check !== "list" && entry.heldRelease) {
@@ -18534,6 +18536,27 @@ export class AgentRuntime {
       retentionDays: typeof retention === "number" ? retention : undefined,
       operation: conversation && this.operationOf(conversation),
     };
+  }
+
+  /** Decide the typed claims in the body of a saved message again (CORE-OUT-12). */
+  private queuedBodyRefusal(entry: OutboxEntry, message: AnyMessage): ReleaseRefusal | undefined {
+    const { conveyance, intent } = entry;
+    const { purpose, retentionDays } = this.queuedConveyance(entry, message);
+    const { content, vocabulary, known } = this.releaseContent(
+      this.state.conversations[entry.conversation] ?? { id: entry.conversation },
+      message.body,
+      message.kind,
+      conveyance?.contentOperation,
+    );
+    return this.outbound.savedBodyRefusal(message, {
+      claims: conveyance?.bodyClaims,
+      content: { ...content, vocabulary },
+      // An older entry does not name its claims. What is known now is all there is.
+      known: conveyance?.bodyClaims ? undefined : known,
+      built: message.kind === "invoke" && intent?.action === "pay",
+      purpose,
+      retentionDays,
+    });
   }
 
   private queuedCarriedItemRefusal(
@@ -22822,7 +22845,7 @@ export class AgentRuntime {
   }
 
   private releaseContent(
-    conv: ConversationState,
+    conv: Pick<ConversationState, "id" | "operation">,
     body: object,
     kind: MessageKind,
     challenged?: OperationRef,
@@ -24947,8 +24970,12 @@ export class AgentRuntime {
           : {}),
         ...(opts.intent ? { intent: opts.intent } : {}),
         ...(approvalEvidence ? { approvalEvidence } : {}),
-        ...(message.evidence?.length && {
+        ...((message.evidence?.length || release.bodyClaims) && {
           conveyance: {
+            ...(release.bodyClaims && {
+              bodyClaims: [...release.bodyClaims],
+              ...(operation && { contentOperation: copyData(operation) }),
+            }),
             purpose: release.intent.purpose,
             retentionDays,
             operation: releaseOperation,
