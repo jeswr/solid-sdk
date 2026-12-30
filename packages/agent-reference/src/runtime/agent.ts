@@ -1176,8 +1176,8 @@ export class AgentRuntime {
   };
   /** Trace events of rows that are written together, until the last of them is written. */
   private writtenTogether?: (() => void)[];
-  /** The error of the last row that could not be written. */
-  private lostWrite?: unknown;
+  /** The errors of the writes that failed. A later one must not hide an earlier one. */
+  private readonly lostWrites = new WeakSet<object>();
   private snapshotNotSynced?: SnapshotNotSyncedError;
   /** The latest gate decision, as the entries that follow from it state it (CORE-R-2). */
   private decided?: { outcome?: string; about: RowAbout };
@@ -3790,7 +3790,7 @@ export class AgentRuntime {
         await this.runPlannedEffect(conv.id, effect, agreement.id, run.outbound);
       }
     } catch (error) {
-      if (error === this.lostWrite || error instanceof RecordRecovered) throw error;
+      if (this.isLostWrite(error) || error instanceof RecordRecovered) throw error;
       if (!(error instanceof MessageReleaseError))
         this.recordAcceptanceFailure(subject, conversation, "execution-failed");
       this.persist();
@@ -3829,7 +3829,7 @@ export class AgentRuntime {
       this.throwIfSnapshotNotSynced();
       // Signing and sealing can fail before the gate has a release result. The
       // checkpoint already holds the decision, including the original refusal code.
-      if (error === this.lostWrite || error instanceof RecordRecovered || (!saved && offer.answer))
+      if (this.isLostWrite(error) || error instanceof RecordRecovered || (!saved && offer.answer))
         throw error;
       return [];
     }
@@ -11270,7 +11270,7 @@ export class AgentRuntime {
         !(error instanceof RejectError) &&
         (reconsidering || (ownOffer && this.state.conversations[msg.conversation])) &&
         !this.settlement(msg.id) &&
-        error !== this.lostWrite &&
+        !this.isLostWrite(error) &&
         !(error instanceof RecordRecovered)
       ) {
         if (!(error instanceof MessageReleaseError))
@@ -17141,7 +17141,7 @@ export class AgentRuntime {
     } catch (error) {
       if (
         !this.commitments02(conversation) ||
-        error === this.lostWrite ||
+        this.isLostWrite(error) ||
         error instanceof RecordRecovered
       )
         throw error;
@@ -21834,7 +21834,7 @@ export class AgentRuntime {
       } catch (error) {
         if (
           !durable ||
-          error === this.lostWrite ||
+          this.isLostWrite(error) ||
           error instanceof RecordRecovered ||
           this.state.outbox[message.id] ||
           (error instanceof MessageReleaseError && error.result.pendingApproval)
@@ -25484,7 +25484,7 @@ export class AgentRuntime {
           }
         }
       } catch (error) {
-        if (error === this.lostWrite || error instanceof RecordRecovered) throw error;
+        if (this.isLostWrite(error) || error instanceof RecordRecovered) throw error;
         const reason = error instanceof RejectError ? error.reason : this.failureReason(error);
         if (
           !(
@@ -26266,11 +26266,15 @@ export class AgentRuntime {
     });
   }
 
+  private isLostWrite(error: unknown): boolean {
+    return error instanceof Error && this.lostWrites.has(error);
+  }
+
   private writing<T>(write: () => T): T {
     try {
       return write();
     } catch (error) {
-      this.lostWrite = error;
+      if (error instanceof Error) this.lostWrites.add(error);
       throw error;
     }
   }
@@ -26278,7 +26282,7 @@ export class AgentRuntime {
   /** Why a release that failed ends. A row that cannot be written is no verdict (CORE-OUT-9a). */
   private failureReason(cause: unknown): string {
     if (cause instanceof MessageReleaseError && cause.result.reason) return cause.result.reason;
-    return cause !== undefined && cause === this.lostWrite
+    return this.isLostWrite(cause)
       ? "record-unavailable"
       : "execution-failed";
   }

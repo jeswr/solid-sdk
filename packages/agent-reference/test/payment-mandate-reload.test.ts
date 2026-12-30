@@ -30,10 +30,20 @@ import {
 } from "../src/mechanisms/mandate.js";
 import { signStatement, TYP } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
+import { PaymentAgreementNode, PaymentFacts, paymentOnceKey } from "../src/model/payment.js";
 import { readStateSnapshot, SnapshotMemo } from "../src/model/store/state.js";
 import { testKey } from "../src/reference/keys.js";
+import { craftSigned } from "../src/scenarios/common.js";
 import { FileLedger, LEDGER_GENESIS, MemoryLedger } from "../src/store/ledger.js";
 import { MemoryStateStore, SnapshotNotSyncedError } from "../src/store/state.js";
+import {
+  liftPaymentObjects,
+  paymentDocument,
+  readPaymentObjects,
+  readPaymentOffer,
+  verifyPaymentProofs,
+} from "../src/wire/payment.js";
+import { verifyRecordedMessage } from "../src/wire/recorded-message.js";
 import { descriptionUrl, op, paymentFixture, purpose, task } from "./helpers/payment.js";
 import {
   controlsFixture,
@@ -42,6 +52,55 @@ import {
   required,
   sender,
 } from "./helpers/runtime-controls.js";
+
+it("refuses payment proofs when the offer names a different recipient party", async () => {
+  const f = await paymentFixture();
+  onTestFinished(() => f.rt.close());
+  await f.pay(f.rt, "addressed-offer");
+  const agreement = required(f.rt.agreements()[0]);
+  const held = required(f.rt.heldPaymentAgreement(agreement.termsDigest));
+  const payer = f.payer.identity.party;
+  f.cast.pin("payer", "payer");
+  const trust = await TrustStore.load(f.cast.trust.get("payer"));
+  const now = agreement.formedAt;
+  const offer = required(
+    await verifyRecordedMessage(required(held.offerProof), trust, now),
+  ).message;
+  const offerNode = await readPaymentOffer(agreement.terms, payer);
+  expect(offerNode.payer).toBe(payer);
+
+  const verifyOrder = async (party: string) => {
+    const { jws } = await craftSigned(f.cast.get("payee"), {
+      ...offer,
+      to: { ...required(offer.to), party },
+    });
+    const proofs = required(
+      PaymentAgreementNode.fromRecord(agreement, {
+        offer: jws,
+        acceptance: required(held.acceptanceProof),
+        offerNode,
+      }),
+    );
+    const order = PaymentFacts.create({
+      id: "urn:order:addressed-offer",
+      agreement: agreement.termsDigest,
+      payer,
+      payee: "urn:payee",
+      account: "urn:account:payee",
+      amount: "500",
+      currency: "GBP",
+      invoice: required(agreement.terms.invoice as string),
+      instalment: 1,
+      onceKey: paymentOnceKey(agreement.termsDigest, 1),
+      validUntil: "2026-12-31T09:00:00Z",
+    });
+    order.attachAgreement(proofs);
+    const facts = liftPaymentObjects(await readPaymentObjects(await paymentDocument(order)));
+    return verifyPaymentProofs(facts, trust, now);
+  };
+  expect(await verifyOrder(payer)).toBe(true);
+  expect(await verifyOrder("urn:other-party")).toBe(false);
+});
 
 it("rechecks the retained account registry at P4 independently of the bank", async () => {
   const registry = "urn:account-registry";

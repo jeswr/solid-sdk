@@ -163,6 +163,7 @@ export async function verifyPaymentProofs(
     offer.from.onBehalfOf !== facts.payee ||
     acceptance.from.onBehalfOf !== facts.payer ||
     offer.to?.actor !== acceptance.from.actor ||
+    (offer.to.party !== undefined && offer.to.party !== acceptance.from.onBehalfOf) ||
     acceptance.to?.actor !== offer.from.actor ||
     acceptance.body.proposal !== offer.id ||
     acceptance.body.termsDigest !== offer.body.termsDigest ||

@@ -46,7 +46,13 @@ import { respondWithReplies, wireDigest } from "../src/runtime/transmission.js";
 import { Cast, craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
 import { reissue } from "../src/setup.js";
 import { FileLedger, type LedgerEntry, MemoryLedger } from "../src/store/ledger.js";
-import { domainValue, MemoryStateStore, SnapshotNotSyncedError } from "../src/store/state.js";
+import {
+  domainValue,
+  FileStateStore,
+  MemoryStateStore,
+  SnapshotNotSyncedError,
+  type StateStore,
+} from "../src/store/state.js";
 import { BASELINE, baselineRegistry } from "../src/suites/baseline.js";
 import { profileVersion } from "../src/suites/registry.js";
 import { type OwnListEntry, TrustResolver } from "../src/trust/resolver.js";
@@ -112,6 +118,7 @@ async function fixture(
     reconcile?: import("../src/runtime/operations.js").EffectAdapter["reconcile"];
     coreVersion?: string;
     fileLedger?: (name: string) => FileLedger;
+    stateStore?: (name: string) => StateStore;
   } = {},
 ) {
   const { delivery } = options;
@@ -376,7 +383,7 @@ async function fixture(
       observed: {},
     }),
   );
-  const stores = new Map<string, { store: MemoryStateStore; ledger: MemoryLedger | FileLedger }>();
+  const stores = new Map<string, { store: StateStore; ledger: MemoryLedger | FileLedger }>();
   const offerorList: OwnListEntry[] = [{ party: offeree.party, tasks: [operation.id] }];
   if (options.mixed) offerorList.push({ party: other.party, tasks: [operation.id] });
   const current = {
@@ -386,7 +393,7 @@ async function fixture(
   };
   const open = async (who: typeof offeror, discoveryKey?: PinnedKey) => {
     const saved = stores.get(who.name) ?? {
-      store: new MemoryStateStore(),
+      store: options.stateStore?.(who.name) ?? new MemoryStateStore(),
       ledger:
         options.fileLedger?.(who.name) ??
         new MemoryLedger({ segmentMaxEntries: options.segmentMaxEntries }),
@@ -662,7 +669,7 @@ it("renders the other party's terms in words or on separate lines", async () => 
   }
 });
 
-it("shows a purpose that only the payment document has", async () => {
+it("refuses an offer with a purpose that only the payment document has", async () => {
   const terms = {
     service: "Translation",
     validFrom: "2026-11-13T09:00:00Z",
@@ -682,9 +689,11 @@ it("shows a purpose that only the payment document has", async () => {
     conversation,
     body: { ...message.body, terms: changed, termsDigest: digestOf(changed) },
   });
-  expect(await f.b.receive(wire)).toMatchObject({ disposition: "pending-approval" });
-  const held = f.b.pendingApprovals().find((next) => next.conversation === conversation);
-  expect(f.b.approvalPrompt(required(held).actionDigest)).toContain("urn:purpose:hidden");
+  const { outbound } = await f.b.receive(wire);
+  expect(outbound[0]?.message).toMatchObject({
+    kind: "refuse",
+    body: { reason: "protocol-violation" },
+  });
   f.a.close();
   f.b.close();
 });
@@ -2131,7 +2140,7 @@ function savedPrefixes({
   store,
   ledger,
 }: {
-  store: MemoryStateStore;
+  store: StateStore;
   ledger: MemoryLedger | FileLedger;
 }) {
   const checkpoints: ReturnType<typeof store.load>[] = [];
@@ -3377,7 +3386,6 @@ function withoutValue(value: unknown, iri: string): unknown {
 
 it.each([
   "no purpose or payer",
-  "extra purpose",
   "different purpose",
   "different payer",
   "different payer, addressed to the actor only",
@@ -3390,9 +3398,7 @@ it.each([
     compensation: { payee: offeror.party, amount: "5", currency: "GBP" },
   };
   const { payment } = await withPaymentOffer(
-    difference === "extra purpose" || difference === "different purpose"
-      ? { ...base, purpose: "urn:purpose:other" }
-      : base,
+    difference === "different purpose" ? { ...base, purpose: "urn:purpose:other" } : base,
     difference.startsWith("different payer") ? offeror.party : offeree.party,
   );
   const mismatched = {
@@ -4556,6 +4562,82 @@ it.each([
   expect((await a.receive(accept.wire)).outbound[0]?.wire).toEqual(answer.wire);
   expect((await f.b.receive(answer.wire)).disposition).toBe("accepted");
   expect((await f.b.recover()).outbound).toEqual([]);
+});
+
+it("reports the final receipt save failure even when its release ending needs a retry", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "final-receipt-"));
+  const store = new FileStateStore(join(dir, "offeror"));
+  try {
+    const f = await fixture(quote, undefined, false, true, true, {
+      stateStore: (name) => (name === offeror.name ? store : new MemoryStateStore()),
+    });
+    try {
+      const accept = await f.approveAccept();
+      const { ledger } = required(f.stores.get(offeror.name));
+      const saveError = new Error("receipt snapshot could not be replaced");
+      const append = vi.spyOn(ledger, "append");
+      const save = store.save.bind(store);
+      let endingIndex: number | undefined;
+      vi.spyOn(store, "save").mockImplementation((state) => {
+        if (endingIndex !== undefined || !state.recordMessages[f.offer.id]?.answer) {
+          save(state);
+          return;
+        }
+        expect(f.a["writtenTogether"]).toBeDefined();
+        const decision = store.load().recordMessages[f.offer.id];
+        expect(decision).toMatchObject({
+          settledAccept: accept.id,
+          settledDigest: digestOf(accept.message),
+        });
+        expect(decision?.answer).toBeUndefined();
+        const rename = vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
+          endingIndex = append.mock.calls.length;
+          append.mockImplementationOnce(() => {
+            throw new Error("release ending could not be appended");
+          });
+          throw saveError;
+        });
+        syncBuiltinESMExports();
+        try {
+          save(state);
+        } finally {
+          rename.mockRestore();
+          syncBuiltinESMExports();
+        }
+      });
+
+      await expect(f.a.receive(accept.wire)).rejects.toBe(saveError);
+      const index = required(endingIndex);
+      const ending = append.mock.calls[index]?.[0];
+      expect(ending).toMatchObject({
+        type: "message-release-aborted",
+        reason: "record-unavailable",
+      });
+      expect(append.mock.calls[index + 1]?.[0]).toEqual(ending);
+      expect(records(ledger, "message-release-aborted").map(({ record }) => record)).toEqual([
+        ending,
+      ]);
+      expect(store.load().recordMessages[f.offer.id]?.answer).toBeUndefined();
+
+      const { outbound } = await f.a.recover();
+      expect(outbound).toHaveLength(1);
+      const receipt = required(outbound[0]);
+      expect(receipt.message).toMatchObject({
+        kind: "receipt",
+        body: { ref: digestOf(accept.message), outcome: "completed" },
+      });
+      expect(store.load().recordMessages[f.offer.id]?.answer).toBe(receipt.id);
+      expect(f.a.outboxMessages(f.conversation).filter((o) => o.kind === "receipt")).toHaveLength(
+        1,
+      );
+    } finally {
+      f.a.close();
+      f.b.close();
+    }
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 it("makes a waiting answer once its recipient is no longer blocked, and only once", async () => {
