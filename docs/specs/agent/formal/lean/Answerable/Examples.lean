@@ -83,11 +83,12 @@ def Asm.check (env : Env D) (run : Run D) : Asm → Bool
               && g.any fun e₁ => decide (e₁.ev = .ask p r ap.covers)
           | _ => false
       | _ => true
-  | .statusHonest => run.all fun e' => match e'.ev with
-      | .status m k (.inForce i made exp) => (hist run).all fun (e, h) => match e.ev with
+  | .statusHonest => (hist run).all fun (e', h') => match e'.ev with
+      | .status m k (.inForce i made exp) => !statusKeyOk h' m k || (hist run).all fun (e, h) =>
+          match e.ev with
           | .sign _ k' s => !(decide (k' = k) && decide (s = .inForce i made exp))
               || decide (made ≤ e.time) && h.all fun e₀ => match e₀.ev with
-                  | .sign q _ s₀ => !(decide (q = m.principal) && decide (s₀ = .withdraw i))
+                  | .sign _ k₀ s₀ => !(statusKeyOk run m k₀ && decide (s₀ = .withdraw i))
                   | _ => true
           | _ => true
       | _ => true
@@ -130,13 +131,14 @@ theorem Asm.check_sound {env : Env D} {run : Run D} (a : Asm)
     obtain rfl := of_decide_eq_true p₁
     exact ⟨g, t₁, t₂, _, mem_hist.2 m₂, m₁, i, u⟩
   | statusHonest =>
-    intro h t m k made exp h' t' o' q o
-    have := List.all_eq_true.1 c _ o'.mem
+    intro h t m k made exp h' t' o' sk q o
+    have := List.all_eq_true.1 c _ (mem_hist.1 o')
+    simp only [statusKeyOk_iff.2 sk, Bool.not_true, Bool.false_or] at this
     have := List.all_eq_true.1 this _ (mem_hist.1 o)
     simp only [decide_true, Bool.and_self, Bool.not_true, Bool.false_or, Bool.and_eq_true,
       decide_eq_true_eq] at this
-    refine ⟨this.1, fun t₀ k₀ m₀ => ?_⟩
-    simpa using List.all_eq_true.1 this.2 _ m₀
+    refine ⟨this.1, fun t₀ q₀ k₀ sk₀ m₀ => ?_⟩
+    simpa [statusKeyOk_iff.2 sk₀] using List.all_eq_true.1 this.2 _ m₀
 
 /-- The assumptions of a run that is written out, by evaluation. -/
 theorem allBut_of_check {but : List Asm} {env : Env D} {run : Run D}

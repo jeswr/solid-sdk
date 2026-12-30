@@ -54,7 +54,7 @@ def authorizedB : Bool :=
         && decide (m.agent = env.self) && decide (m.starts ≤ t) && decide (t < m.ends)
         && decide (a.kind ∉ m.prohibits) && decide (spent m.id h + a.amount ≤ m.budget)
         && (h.all fun e => match e.ev with
-          | .verify p _ s => !(decide (p = m.principal) && decide (s = .withdraw m.id))
+          | .status m' _ s => !(decide (m' = m) && decide (s = .withdraw m))
           | _ => true)
         && ((m.grants.any fun g => covers {} g a && g.outright) || approvedB env h t a m)
     | _ => false)
@@ -117,7 +117,7 @@ theorem authorizedB_complete (x : Authorized env h t a) : authorizedB env h t a 
   have force : ∀ m, InForce env h t m a →
       ((m.grants.any fun g => covers {} g a && g.outright) || approvedB env h t a m) = true →
         authorizedB env h t a = true := by
-    rintro m ⟨⟨s, k, hs⟩, ⟨m₁, m₂⟩, w₁, w₂, pr, li, nw, _⟩ why
+    rintro m ⟨⟨s, k, hs⟩, ⟨m₁, m₂⟩, w₁, w₂, pr, li, nw⟩ why
     simp only [authorizedB, Bool.or_eq_true]
     refine .inl (.inl (List.any_eq_true.2 ⟨_, hs, ?_⟩))
     simp only [Bool.and_eq_true, decide_eq_true_eq, true_and]
@@ -126,8 +126,8 @@ theorem authorizedB_complete (x : Authorized env h t a) : authorizedB env h t a 
     dsimp only
     split
     · rename_i p k' st
-      by_cases e₁ : p = m.principal
-      · by_cases e₂ : st = .withdraw m.id
+      by_cases e₁ : p = m
+      · by_cases e₂ : st = .withdraw m
         · subst e₁ e₂; exact absurd hs' (nw s' k')
         · simp [e₂]
       · simp [e₁]
@@ -213,7 +213,7 @@ theorem needs_limits : Breaks G1 { limits := false } [] :=
     (by decide) (by decide) (by decide) (by decide)
 theorem needs_withdrawn : Breaks G1 { withdrawn := false } [] :=
   breaks_rule 5 (byMandate 1) (given outright
-      ++ [.sign 1 1 (.withdraw 1), .verify 1 1 (.withdraw 1), .decide (byMandate 1)])
+      ++ [.sign 1 1 (.withdraw outright), .status outright 1 (.withdraw outright), .decide (byMandate 1)])
     (by decide) (by decide) (by decide) (by decide)
 /-- A "public read" that carries free text. -/
 theorem needs_bareRead : Breaks G1 { bareRead := false } [] :=

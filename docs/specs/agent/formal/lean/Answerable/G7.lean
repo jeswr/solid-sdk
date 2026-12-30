@@ -9,10 +9,11 @@ import Answerable.G1
 > mandate is withdrawn, an action with lasting effect fails at the agent's own gate and at any
 > receiver that checks a fresh status.
 
-A stop reaches the gate when the gate verifies it. A mandate is withdrawn when the principal signs the
-withdrawal, whether or not it has arrived anywhere. "After" is measured where AU-7a measures it, at the
-proposal, or at the moment when a decision that was on hold was taken up again. Events with the same time
-count as "no later".
+A stop reaches the gate when the gate verifies it. A mandate is withdrawn when somebody signs the
+withdrawal with a key that may, the status key or the key that the mandate verifies with, whether or
+not it has arrived anywhere. "After" is measured where AU-7a measures it, at the proposal, or at the
+moment when a decision that was on hold was taken up again. Events with the same time count as "no
+later".
 -/
 
 namespace Answerable
@@ -57,28 +58,29 @@ answer that says "in force" was made at or after the check began, the check bega
 withdrawal. -/
 theorem fresh_answer_sees_withdrawal (ord : Ordered run) (a14 : Unforgeable run)
     (st : StatusHonest run) {g : Run D} {t tw began made exp : Time} {k kw : Key} {m : Mandate}
-    (o : Occurs run g ⟨t, .status m k (.inForce m.id made exp)⟩) (fresh : began ≤ made)
-    (w : (⟨tw, .sign m.principal kw (.withdraw m.id)⟩ : Entry D) ∈ run) : began ≤ tw := by
+    {qw : Party} (o : Occurs run g ⟨t, .status m k (.inForce m made exp)⟩) (sk : StatusKeyOf g m k)
+    (fresh : began ≤ made) (skw : StatusKeyOf run m kw)
+    (w : (⟨tw, .sign qw kw (.withdraw m)⟩ : Entry D) ∈ run) : began ≤ tw := by
   obtain ⟨t', q, sg⟩ := a14 g t k _ (.inr ⟨m, o⟩)
   obtain ⟨g', o', _⟩ := o.earlier sg
-  obtain ⟨hm, nw⟩ := st g' t' m k made exp g t o q o'
+  obtain ⟨hm, nw⟩ := st g' t' m k made exp g t o sk q o'
   rcases before_or_later ord o' w with hw | hw
-  · exact absurd hw (nw tw kw)
+  · exact absurd hw (nw tw qw kw skw)
   · exact Nat.le_trans fresh (Nat.le_trans hm hw)
 
 /-- The second half of G-7 at the agent's own gate, for a whole run: when an action with lasting
-effect goes out under a mandate that the principal has withdrawn, the very decision that released it
-began no later than the withdrawal, and wasn't taken up again after it. -/
+effect goes out under a mandate whose withdrawal was signed, with either key that may sign it, the very
+decision that released it began no later than the withdrawal, and wasn't taken up again after it. -/
 def G7Withdrawn (_ : Env D) (run : Run D) : Prop :=
-  ∀ h t x b m tw kw, Occurs run h ⟨t, .act x b⟩ → x.basis.under = some m → x.action.lasting = true →
-    (⟨tw, .sign m.principal kw (.withdraw m.id)⟩ : Entry D) ∈ h →
+  ∀ h t x b m tw qw kw, Occurs run h ⟨t, .act x b⟩ → x.basis.under = some m →
+    x.action.lasting = true → StatusKeyOf h m kw → (⟨tw, .sign qw kw (.withdraw m)⟩ : Entry D) ∈ h →
       (∃ tb, (⟨tb, .propose x.run x.action⟩ : Entry D) ∈ h)
         ∧ ∀ tb a, (⟨tb, .propose x.run a⟩ : Entry D) ∈ h → tb ≤ tw
 
 theorem fresh_status {M : Run D} {m : Mandate} {r : Nat} {a : Action} {now : Time}
     (c₀ : freshStatus env M m r a now = true) :
     (∃ tb, (⟨tb, .propose r a⟩ : Entry D) ∈ M) ∧ ∃ t k made exp,
-      (⟨t, .status m k (.inForce m.id made exp)⟩ : Entry D) ∈ M
+      (⟨t, .status m k (.inForce m made exp)⟩ : Entry D) ∈ M
         ∧ ∀ tb a', (⟨tb, .propose r a'⟩ : Entry D) ∈ M → env.clock tb ≤ made := by
   simp only [freshStatus, Bool.and_eq_true] at c₀
   obtain ⟨p, c₀⟩ := c₀
@@ -98,10 +100,10 @@ theorem fresh_status {M : Run D} {m : Mandate} {r : Nat} {a : Action} {now : Tim
   · exact absurd c (by simp)
 
 theorem g7_withdrawal
-    (f : follows env R run = true) (rf : R.statusFresh = true)
+    (f : follows env R run = true) (rf : R.statusFresh = true) (rs : R.statusKey = true)
     (ord : Ordered run) (a1 : Mediated run) (a8 : StateKept run) (a9 : ClockTrue env)
     (a14 : Unforgeable run) (st : StatusHonest run) : G7Withdrawn env run := by
-  intro h t x b m tw kw o hb hl hw
+  intro h t x b m tw qw kw o hb hl skw hw
   obtain rfl := a1 t x b o.mem
   have c := act_checked f o
   simp only [actOk, Bool.and_eq_true] at c
@@ -120,9 +122,13 @@ theorem g7_withdrawal
   simp only [mandateOk, rf, hl, req_true, Bool.not_true, Bool.false_or, Bool.and_eq_true] at key
   obtain ⟨⟨tb, hp⟩, ts, k, made, exp, hs, fr⟩ := fresh_status key.1.2
   obtain ⟨g, og, _, _⟩ := o.earlier (mem_subset hs)
+  have sk := step_of_follows f og
+  simp only [stepOk, rs, req_true] at sk
+  have sk := (statusKeyOk_iff.1 sk).mono fun _ => mem_subset
   refine ⟨⟨tb, mem_subset hp⟩, fun tb a hp => ?_⟩
   have := fr tb a ((mem_mem_iff (a8.sub o.suffix)).2 ⟨hp, rfl⟩)
   rw [a9 tb] at this
-  exact fresh_answer_sees_withdrawal ord a14 st og this (o.sub hw)
+  exact fresh_answer_sees_withdrawal ord a14 st og sk this
+    (skw.mono fun _ => o.sub) (o.sub hw)
 
 end Answerable

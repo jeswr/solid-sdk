@@ -146,4 +146,4 @@ theorem_premises Answerable.g5_recorded_first [Mediated, follows] rules [recordF
 theorem_premises Answerable.g5_stays_recorded [Mediated, RecordKept, follows] rules [recordFirst] others 1
 theorem_premises Answerable.g6_author [KeysAreParties, Unforgeable, follows] rules [keyLookup] others 0
 theorem_premises Answerable.g7_stop [ClockTrue, KeysAreParties, Mediated, StateKept, Unforgeable, follows] rules [endAccess, keyLookup, stop] others 0
-theorem_premises Answerable.g7_withdrawal [ClockTrue, Mediated, Ordered, StateKept, StatusHonest, Unforgeable, follows] rules [statusFresh] others 0
+theorem_premises Answerable.g7_withdrawal [ClockTrue, Mediated, Ordered, StateKept, StatusHonest, Unforgeable, follows] rules [statusFresh, statusKey] others 0

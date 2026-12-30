@@ -171,8 +171,9 @@ theorem g2_text
         ((mem_mem_iff (a8.sub o.suffix)).2 ⟨hl, rfl⟩)
       exact Terms.allows_of_atLeast le this
     · exact absurd (cl _ (inMem hm)) (by simp)
-  | approved m ap => exact (na ⟨m, ap, g4_exact_approval f rk rn ra re rv ro rb rp rq rj a8 a9 a10 a14 a14' a15 h t x
-      m ap o hb⟩).elim
+  | approved m ap =>
+    exact (na ⟨m, ap, g4_exact_approval f rk rn ra re rv ro rb rp rq rj a8 a9 a10 a14 a14' a15 h t x m
+      ap o hb⟩).elim
   | publicRead =>
     simp only [hb, rr, req_true, Bool.and_eq_true] at ck
     exact (bare ck.1.2.2).elim

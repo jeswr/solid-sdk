@@ -41,6 +41,6 @@ premise:DevicesHonest a ans:Premise ; rdfs:label "A person signs what their devi
     ans:standsFor assumption:ASM-10, assumption:ASM-11 ;
     rdfs:comment "Before every approval that a person signs in their own name, the gate asked them for exactly these digests, and then their device showed them that very request, which the approval names. This is stricter than ASM-10 and ASM-11, because it covers approvals that the agent never uses." .
 premise:StatusHonest a ans:Premise ; rdfs:label "Status answers are honest" ;
-    rdfs:comment "Whoever signs that a mandate is in force does not give a later time than the true one, and does not sign it after the principal has signed a withdrawal, even one that nobody has sent them. The threat model has no assumption for this. Section 5.2 of 07-threat-model.md says in prose that the holder of the status key can hide a withdrawal." .
+    rdfs:comment "Whoever signs that a mandate is in force, with a key that may sign its status, does not give a later time than the true one, and does not sign it after a withdrawal was signed with either such key, even one that nobody has sent them. The threat model has no assumption for this. Section 5.2 of 07-threat-model.md says in prose that the holder of the status key can hide a withdrawal." .
 premise:OnlyAsks a ans:Premise ; rdfs:label "The agent only asks" ;
     rdfs:comment "Every action of the run is taken as a public read, and none under a mandate." .

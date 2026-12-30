@@ -8,7 +8,8 @@ namespace Answerable.G5Needs
 open G4Needs (goes)
 open G1Needs (outright byMandate good unshare)
 
-theorem not_vacuous : follows world {} good = true ∧ AllBut [] world good ∧ ∃ h t, Occurs good h ⟨t, .act unshare true⟩ :=
+theorem not_vacuous : follows world {} good = true ∧ AllBut [] world good
+    ∧ ∃ h t, Occurs good h ⟨t, .act unshare true⟩ :=
   ⟨G1Needs.not_vacuous.1, G1Needs.not_vacuous.2.1, G1Needs.not_vacuous.2.2.1⟩
 
 theorem breaks {R : Rules} {but : List Asm} (env : Env Action) (es : List (Event Action))

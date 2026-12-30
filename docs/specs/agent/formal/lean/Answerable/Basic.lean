@@ -109,6 +109,19 @@ theorem verified_iff {M : Run D} {n : Party} {s : Statement D} :
   · rintro ⟨t, k, m⟩
     exact ⟨_, m, by simp⟩
 
+theorem statusKeyOk_iff {M : Run D} {m : Mandate} {k : Key} :
+    statusKeyOk M m k = true ↔ StatusKeyOf M m k := by
+  simp only [statusKeyOk, StatusKeyOf, Bool.or_eq_true, decide_eq_true_eq, List.any_eq_true]
+  refine or_congr_right ⟨?_, fun ⟨t, m⟩ => ⟨_, m, by simp⟩⟩
+  rintro ⟨⟨t, ev⟩, m, p⟩
+  cases ev <;> simp at p
+  obtain ⟨⟨rfl, rfl⟩, rfl⟩ := p
+  exact ⟨t, m⟩
+
+theorem StatusKeyOf.mono {g h : Run D} {m : Mandate} {k : Key} (s : StatusKeyOf g m k)
+    (sub : ∀ e ∈ g, e ∈ h) : StatusKeyOf h m k :=
+  s.imp_right fun ⟨t, m⟩ => ⟨t, sub _ m⟩
+
 /-- **Authenticity.** What the gate verified as signed by a party was signed by that party, before.
 This is where the key lookup (CORE-IN-1), ASM-14 and ASM-15 come together. -/
 theorem genuine (f : follows env R run = true) (rk : R.keyLookup = true)

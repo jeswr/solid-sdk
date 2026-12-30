@@ -8,7 +8,8 @@ import Answerable.G4Needs
 > mandate it relied on. The sender cannot change it afterwards, and a relay does not become its author.
 
 Modelled: when the gate verifies a statement, whoever handed it over, the party that the accepted key
-belongs to had signed exactly this modelled statement before. Not modelled: showing it to somebody else later, which needs the
+belongs to had signed exactly this modelled statement before. Not modelled: showing it to somebody else
+later, which needs the
 record store (ASM-12) and the other reader's own way of finding keys, and which mandate was relied on.
 -/
 

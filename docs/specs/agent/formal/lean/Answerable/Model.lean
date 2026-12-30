@@ -156,9 +156,11 @@ inductive Statement (D : Type) where
   | mandate (m : Mandate)
   | approval (ap : Approval D)
   | stop
-  | withdraw (mandate : Nat)
+  /-- A status answer that says the mandate is withdrawn. The mandate stands for its digest, here and in
+  the next one. -/
+  | withdraw (m : Mandate)
   /-- A status answer that says the mandate is in force. -/
-  | inForce (mandate : Nat) (madeAt expires : Time)
+  | inForce (m : Mandate) (madeAt expires : Time)
   /-- The principal asks for access to end. -/
   | endAccess (grant : Nat)
   | claim (c : Claim)
@@ -331,7 +333,11 @@ structure Rules where
   endAccess : Bool := true
   /-- CORE-S-2, AU-7: a withdrawal that arrived counts. -/
   withdrawn : Bool := true
-  /-- AU-7a: a status answer made after this decision began or was taken up again, for an action with lasting effect. -/
+  /-- AU-7, as `mandate-signed` fills it: a status answer is signed with the status key of the mandate, or
+  with the key that the mandate's own signature verifies with. -/
+  statusKey : Bool := true
+  /-- AU-7a: a status answer made after this decision began or was taken up again, for an action with
+  lasting effect. -/
   statusFresh : Bool := true
   /-- CORE-IN-4, CORE-IN-5: a claim is admitted only from an accepted source that signed it. -/
   accepted : Bool := true
@@ -373,11 +379,17 @@ def verified (M : Run D) (n : Party) (s : Statement D) : Bool :=
     | .verify n' _ s' => decide (n' = n) && decide (s' = s)
     | _ => false
 
-/-- A withdrawal of the mandate has arrived, by either way. -/
+/-- The keys that may sign status answers for a mandate: the status key that it names, and the key that
+the gate verified its own signature with. -/
+def statusKeyOk (M : Run D) (m : Mandate) (k : Key) : Bool :=
+  decide (m.statusKey = some k) || M.any fun e => match e.ev with
+    | .verify n k' s => decide (n = m.principal) && decide (k' = k) && decide (s = .mandate m)
+    | _ => false
+
+/-- A withdrawal of the mandate has arrived, however it came. -/
 def withdrawnIn (M : Run D) (m : Mandate) : Bool :=
   M.any fun e => match e.ev with
-    | .verify n _ s => decide (n = m.principal) && decide (s = .withdraw m.id)
-    | .status m' _ s => decide (m' = m) && decide (s = .withdraw m.id)
+    | .status m' _ s => decide (m' = m) && decide (s = .withdraw m)
     | _ => false
 
 /-- This gate run is about this action. -/
@@ -391,7 +403,7 @@ now. -/
 def freshStatus (M : Run D) (m : Mandate) (r : Nat) (a : Action) (now : Time) : Bool :=
   proposed M r a && M.any fun e => match e.ev with
     | .status m' _ (.inForce i made exp) =>
-        decide (m' = m) && decide (i = m.id) && decide (made ≤ now) && decide (now < exp)
+        decide (m' = m) && decide (i = m) && decide (made ≤ now) && decide (now < exp)
           && M.all fun e' => match e'.ev with
               | .propose r' _ => !decide (r' = r) || decide (env.clock e'.time ≤ made)
               | _ => true
@@ -579,8 +591,7 @@ def stepOk (h : Run D) (e : Entry D) : Bool :=
   let now := env.clock e.time
   match e.ev with
   | .verify n k _ => req R.keyLookup (env.gives n k now)
-  | .status m k _ =>
-      req R.keyLookup (decide (m.statusKey = some k) || env.gives m.principal k now)
+  | .status m k _ => req R.statusKey (statusKeyOk M m k)
   | .admit c p =>
       req R.accepted (verified M c.source (.claim c) && env.accepts c.source c.kind p)
         && req R.fresh (freshAt env now c) && req R.keepTerms (env.canKeep c.terms.duties)
@@ -656,13 +667,18 @@ def DevicesHonest : Prop := ∀ h t p k ap, Occurs run h ⟨t, .sign p k (.appro
   ap.approver = p → ∃ g t₁ t₂ r, Occurs h g ⟨t₂, .display p r⟩ ∧
     (⟨t₁, .ask p r ap.covers⟩ : Entry D) ∈ g ∧ r.id = ap.request ∧ ap.relies = r.unvouched
 
-/-- Whoever signs status answers for a mandate says when they made each one, and doesn't say
-"in force" once the principal has withdrawn it. `07`, section 5.2, states this in prose. The table
-of assumptions has no entry for it. -/
+/-- A key that may sign status answers for the mandate, at a gate with this past. -/
+def StatusKeyOf (h : Run D) (m : Mandate) (k : Key) : Prop :=
+  m.statusKey = some k ∨ ∃ t, (⟨t, .verify m.principal k (.mandate m)⟩ : Entry D) ∈ h
+
+/-- Whoever signs status answers for a mandate, with a key that may, says when they made each one, and
+doesn't say "in force" once a withdrawal is signed with either key. `07`, section 5.2, states this in
+prose. The table of assumptions has no entry for it. -/
 def StatusHonest : Prop := ∀ h t m k made exp h' t',
-  Occurs run h' ⟨t', .status m k (.inForce m.id made exp)⟩ →
-  ∀ q, Occurs run h ⟨t, .sign q k (.inForce m.id made exp)⟩ →
-    made ≤ t ∧ ∀ t₀ k₀, (⟨t₀, .sign m.principal k₀ (.withdraw m.id)⟩ : Entry D) ∉ h
+  Occurs run h' ⟨t', .status m k (.inForce m made exp)⟩ → StatusKeyOf h' m k →
+  ∀ q, Occurs run h ⟨t, .sign q k (.inForce m made exp)⟩ →
+    made ≤ t ∧ ∀ t₀ q₀ k₀, StatusKeyOf run m k₀ →
+      (⟨t₀, .sign q₀ k₀ (.withdraw m)⟩ : Entry D) ∉ h
 
 end Assumptions
 

@@ -87,8 +87,8 @@ Key 6 is the status key that the mandate names. Party 6 holds it. -/
 def finalPay : Action := { pay with lasting := true }
 def final (n : Nat) : Act Action := byMandate n finalPay
 def answer (made exp : Time) : List (Event Action) :=
-  [.sign 6 6 (.inForce 1 made exp), .status outright 6 (.inForce 1 made exp)]
-def withdraws : Event Action := .sign 1 1 (.withdraw 1)
+  [.sign 6 6 (.inForce outright made exp), .status outright 6 (.inForce outright made exp)]
+def withdraws : Event Action := .sign 1 1 (.withdraw outright)
 
 /-- A payment goes out on a fresh answer. The principal withdraws the mandate while it is under way,
 which is the case that the statement leaves open. -/
@@ -104,12 +104,13 @@ theorem breaks_withdrawal {R : Rules} {but : List Asm} (env : Env Action) (t tw 
     (x : Act Action) (b : Bool) (h : Run Action) (f : follows env R (⟨t, .act x b⟩ :: h) = true)
     (a : AllBut but env (⟨t, .act x b⟩ :: h)) (m : Mandate) (hb : x.basis.under = some m)
     (hl : x.action.lasting = true)
-    (hw : (⟨tw, .sign m.principal 1 (.withdraw m.id)⟩ : Entry Action) ∈ h)
+    (sk : statusKeyOk h m 1 = true)
+    (hw : (⟨tw, .sign 1 1 (.withdraw m)⟩ : Entry Action) ∈ h)
     (n : h.any (fun e => match e.ev with
       | .propose r _ => decide (r = x.run) && decide (tw < e.time)
       | _ => false) = true) : Breaks G7Withdrawn R but :=
   ⟨env, _, f, a, fun g => by
-    have late := (g h t x b m tw 1 (List.suffix_refl _) hb hl hw).2
+    have late := (g h t x b m tw 1 1 (List.suffix_refl _) hb hl (statusKeyOk_iff.1 sk) hw).2
     obtain ⟨⟨tb, ev⟩, hp, c⟩ := List.any_eq_true.1 n
     cases ev <;> simp only [Bool.false_eq_true] at c
     simp only [Bool.and_eq_true, decide_eq_true_eq] at c
@@ -132,32 +133,48 @@ theorem withdrawal_needs_statusFresh : Breaks G7Withdrawn { statusFresh := false
     (runOf (given outright ++ answer 2 50 ++ [withdraws, .propose 1 finalPay, .decide (final 1)]))
     (by decide)
     (allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide))
-    outright rfl rfl (by decide) (by decide)
+    outright rfl rfl (by decide) (by decide) (by decide)
+/-- A stranger signs that the mandate is in force. -/
+theorem withdrawal_needs_statusKey : Breaks G7Withdrawn { statusKey := false } [] :=
+  breaks_withdrawal world 7 2 (final 1) true
+    (runOf (given outright ++ [withdraws, .propose 1 finalPay, .sign 3 3 (.inForce outright 4 50),
+      .status outright 3 (.inForce outright 4 50), .decide (final 1)])) (by decide)
+    (allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide))
+    outright rfl rfl (by decide) (by decide) (by decide)
+
+/-- A withdrawal that the holder of the status key signed stops the payment once it has arrived. One that
+a stranger signed isn't a status answer. -/
+theorem either_key_withdraws :
+    follows world {} (runOf (given outright ++ [.sign 6 6 (.withdraw outright),
+      .status outright 6 (.withdraw outright)] ++ goes (byMandate 1))) = false
+    ∧ follows world {} (runOf (given outright ++ [.sign 3 3 (.withdraw outright),
+      .status outright 3 (.withdraw outright)])) = false := by decide
+
 theorem withdrawal_needs_mediated : Breaks G7Withdrawn {} [.mediated] :=
   breaks_withdrawal world 4 2 (final 1) false
     (runOf (given outright ++ [withdraws, .propose 1 finalPay])) (by decide)
     (allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide))
-    outright rfl rfl (by decide) (by decide)
+    outright rfl rfl (by decide) (by decide) (by decide)
 /-- ASM-8. A restored backup has forgotten that the decision was taken up again. -/
 theorem withdrawal_needs_stateKept : Breaks G7Withdrawn {} [.stateKept] :=
   breaks_withdrawal world 9 5 (final 1) true
     (runOf (given outright ++ [.propose 1 finalPay] ++ answer 3 50 ++ [withdraws, .propose 1 finalPay,
       .restore 1, .decide (final 1)])) (by decide)
     (allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide))
-    outright rfl rfl (by decide) (by decide)
+    outright rfl rfl (by decide) (by decide) (by decide)
 /-- ASM-9. The gate's clock is behind, so an old answer seems to be made after the decision began. -/
 theorem withdrawal_needs_clockTrue : Breaks G7Withdrawn {} [.clockTrue] :=
   breaks_withdrawal { world with clock := fun _ => 2 } 7 4 (final 1) true
     (runOf (given outright ++ answer 2 50 ++ [withdraws, .propose 1 finalPay, .decide (final 1)]))
     (by decide)
     (allBut_of_check (fun n => absurd (List.mem_singleton.2 rfl) n) (fun _ _ _ h => h) (by decide)
-      (by decide)) outright rfl rfl (by decide) (by decide)
+      (by decide)) outright rfl rfl (by decide) (by decide) (by decide)
 theorem withdrawal_needs_unforgeable : Breaks G7Withdrawn {} [.unforgeable] :=
   breaks_withdrawal world 6 2 (final 1) true
-    (runOf (given outright ++ [withdraws, .propose 1 finalPay, .status outright 6 (.inForce 1 4 50),
+    (runOf (given outright ++ [withdraws, .propose 1 finalPay, .status outright 6 (.inForce outright 4 50),
       .decide (final 1)])) (by decide)
     (allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide))
-    outright rfl rfl (by decide) (by decide)
+    outright rfl rfl (by decide) (by decide) (by decide)
 /-- **The holder of the status key says "in force" after the withdrawal.** `07`, section 5.2, says
 that this can happen. The row of G-7 in its section 6 doesn't list the assumption. -/
 theorem withdrawal_needs_statusHonest : Breaks G7Withdrawn {} [.statusHonest] :=
@@ -165,6 +182,6 @@ theorem withdrawal_needs_statusHonest : Breaks G7Withdrawn {} [.statusHonest] :=
     (runOf (given outright ++ [withdraws, .propose 1 finalPay] ++ answer 4 50 ++ [.decide (final 1)]))
     (by decide)
     (allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide))
-    outright rfl rfl (by decide) (by decide)
+    outright rfl rfl (by decide) (by decide) (by decide)
 
 end Answerable.G7Needs

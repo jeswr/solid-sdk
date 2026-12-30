@@ -27,8 +27,7 @@ structure InForce (env : Env D) (h : Run D) (t : Time) (m : Mandate) (a : Action
   /-- Everything spent under it so far, and this, stay within its total. -/
   within : spent m.id h + a.amount ≤ m.budget
   /-- No withdrawal has reached the gate. -/
-  notWithdrawn : (∀ t' k, (⟨t', .verify m.principal k (.withdraw m.id)⟩ : Entry D) ∉ h)
-    ∧ ∀ t' k, (⟨t', .status m k (.withdraw m.id)⟩ : Entry D) ∉ h
+  notWithdrawn : ∀ t' k, (⟨t', .status m k (.withdraw m)⟩ : Entry D) ∉ h
 
 /-- The action ends access that the agent gave itself, at the place it gave it, and carries nothing.
 Its time is up, or the action it was made for did not complete, or the principal asked. -/
@@ -66,10 +65,9 @@ theorem spent_mem {h : Run D} (a1 : Mediated h) (a8 : StateKept h) (i : Nat) :
     | _ => simp [mem, seen, spent, this]
 
 theorem not_withdrawn {M : Run D} {m : Mandate} (w : (!withdrawnIn M m) = true) :
-    (∀ t' k, (⟨t', .verify m.principal k (.withdraw m.id)⟩ : Entry D) ∉ M)
-      ∧ ∀ t' k, (⟨t', .status m k (.withdraw m.id)⟩ : Entry D) ∉ M := by
+    ∀ t' k, (⟨t', .status m k (.withdraw m)⟩ : Entry D) ∉ M := by
   simp only [withdrawnIn, Bool.not_eq_true', List.any_eq_false] at w
-  exact ⟨fun t' k hm => by simpa using w _ hm, fun t' k hm => by simpa using w _ hm⟩
+  exact fun t' k hm => by simpa using w _ hm
 
 /-- What the mandate check establishes. -/
 theorem in_force
@@ -85,9 +83,8 @@ theorem in_force
   obtain ⟨_, t', k, g, _, sg⟩ := genuine f rk a14 a15 o v
   rw [spent_mem (fun t x g hm => a1 t x g (o.subset hm)) (a8.sub o)] at li
   have nw := not_withdrawn wd
-  refine ⟨⟨t', k, sg.mem⟩, ⟨hp, hs⟩, w.1, w.2, by simpa using pr, li, ?_, ?_⟩
-  · exact fun t' k hm => nw.1 t' k ((mem_mem_iff (a8.sub o)).2 ⟨hm, rfl⟩)
-  · exact fun t' k hm => nw.2 t' k ((mem_mem_iff (a8.sub o)).2 ⟨hm, rfl⟩)
+  refine ⟨⟨t', k, sg.mem⟩, ⟨hp, hs⟩, w.1, w.2, by simpa using pr, li, ?_⟩
+  exact fun t' k hm => nw t' k ((mem_mem_iff (a8.sub o)).2 ⟨hm, rfl⟩)
 
 theorem own_grant {M : Run D} {g : Nat} {p : Party} {test : Time → Bool}
     (c : ownGrant M g p test = true) : ∃ t y u b, (⟨t, .act y b⟩ : Entry D) ∈ M
