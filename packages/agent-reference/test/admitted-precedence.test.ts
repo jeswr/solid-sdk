@@ -332,8 +332,10 @@ async function fixture(describeFor?: OperationHandler["describeFor"], reviewChal
           statements: [weaker, stronger],
           purpose: usePurpose,
         });
-        // The inbound challenge's diagnostic text is held by the outbound gate.
-        expect(result.reason).toBe("context-not-clear");
+        // The outbound gate holds the challenge's diagnostic text, or lets only protocol values go.
+        expect(result.reason).toBe(
+          reviewChallenge ? "context-not-clear" : "completeness-not-established",
+        );
         if (reviewChallenge) return { message, approval: required(result.pendingApproval) };
       } else {
         expect(result.reason).toBe(refusal);
