@@ -34,7 +34,7 @@ c:TA-1 a ans:Clause;
     dcterms:references c:TA-11, c:TA-13, c:TF-7, reason:lookup-failed;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:register-chain-cap, rule:resolution-unavailable, awp:RootStoreShape;
-    ans:proseOnlyBecause "The store of a principal's roots has a shape, and the rule gives the verdict when a bound is reached. The bounds themselves, and the isolation between principals, are not in the graph.".
+    ans:proseOnlyBecause "The store of a principal's roots has a shape, and the rules give the verdict when a bound is reached. The cap of register-chain 0.2 is in the comment of its rule. The other bounds, which each profile sets, and the isolation between principals are only in the text.".
 
 c:TA-2 a ans:Clause;
     ans:clauseId "TA-2";
@@ -73,7 +73,7 @@ c:TA-5 a ans:Clause;
     ans:text "Deciding scoped authority. The gate MUST decide authority separately from identity.\n  It MUST apply the authenticated scope, status and current policy to the actual operation, kind\n  of claim, subject and purpose as applicable. It MUST apply those checks to the actual outbound\n  recipient, including any registration for the data to be released. A direct party's acceptance\n  extends only to its recorded scope. The domain profile's requirements for regulated authority still\n  apply.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy awp:SourceAuthorityAssessmentShape;
-    ans:proseOnlyBecause "The shape describes an assessment of authority: a source, a kind of claim, the subject if there is one, and the result. That the gate decides authority apart from identity, applies the authenticated scope, status and policy to the actual operation, subject and purpose, checks the registration of the actual recipient, and still asks for regulated authority where the domain needs it stay in prose.".
+    ans:proseOnlyBecause "The shape describes an assessment of authority: a source, a kind of claim, the subject if there is one, and the result. That the gate decides authority apart from identity, applies the authenticated scope, status and policy to the actual operation, kind of claim, subject and purpose, checks the registration of the actual recipient, and still asks for regulated authority where the domain needs it stay in prose.".
 
 c:TA-18 a ans:Clause;
     ans:clauseId "TA-18";
@@ -113,8 +113,9 @@ c:TA-7 a ans:Clause;
     ans:level level:MUST;
     ans:text "Lifetime and invalidation. Reuse MUST end by the earliest expiry of the root, any hop,\n  status assertion or verification method on the path, or the local freshness limit. The gate MUST\n  apply current vetoes on every use and invalidate affected entries on a known change to the root,\n  scope, key or status. Authenticated supersession of any path element MUST invalidate the\n  affected entries. For example, a root may replace its delegation to a register. A profile MUST\n  state, for each kind of evidence it lets a gate reuse, the longest time the gate may reuse it,\n  whatever expiry the evidence carries or lacks. It MUST also state what follows from that: the\n  longest time a key or an acceptance can still be honoured after it was withdrawn, reuse\n  during an outage included (TA-8). A configuration or a domain profile MAY shorten these\n  times and MUST NOT lengthen them. The gate\n  MUST NOT reuse a superseded route, even during an outage. It MUST recheck mutable conditions\n  before an action with lasting effect under CORE-S-2. Historical receipt evidence MUST be kept\n  apart from evidence eligible for a fresh decision.";
     dcterms:references c:CORE-S-2, c:TA-8;
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "The end of reuse is computed from every expiry on a path, and the longest times are stated by each profile.".
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:resolution-veto;
+    ans:proseOnlyBecause "The rule covers a current veto. The end of reuse is computed from every expiry on a path, and the longest times are stated by each profile.".
 
 c:TA-8 a ans:Clause;
     ans:clauseId "TA-8";
@@ -135,7 +136,7 @@ c:TA-9 a ans:Clause;
     ans:text "Resolution verdicts. The gate MUST distinguish the following outcomes and record\n  the reason on the check that needed the resolution.\n\n  | Outcome | Verdict and reason |\n  |---|---|\n  | The gate establishes that no route from an accepted root covers the party and scope, and the domain profile does not let the principal decide. | `fail` with `source-unknown`. The inbound rules govern a request for replacement evidence. |\n  | The gate establishes that no route from an accepted root covers the sender, and the domain profile lets the principal decide (CORE-IN-19). | `ask-principal` with `source-unknown` on the trust framework check. The run ends in a hold under CORE-C-7, and TA-11 applies. |\n  | A required lookup is unavailable and the gate has no usable current evidence. | `indeterminate` with `lookup-failed`. |\n  | The identity path cannot establish the requested key, or the fetched binding is invalid. | `fail` with `unknown-key` for an unestablished key, or `sender-key-mismatch` when the authenticated identity binding contradicts the claimed signer. Use `evidence-invalid` for invalid delegation or authority evidence. |\n  | An authenticated answer denies the requested authority or shows it was withdrawn. | `fail` with `source-not-authoritative` for a denial, or for a register answer whose status is not the accepted one (TF-5). `fail` with `status-withdrawn` where a delegation or a credential was withdrawn. Apply `prohibited` for a current policy veto. |";
     dcterms:references c:CORE-C-7, c:CORE-IN-19, c:TA-11, c:TF-5, reason:evidence-invalid, reason:lookup-failed, reason:prohibited, reason:sender-key-mismatch, reason:source-not-authoritative, reason:source-unknown, reason:status-withdrawn, reason:unknown-key;
     ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy rule:resolution, rule:resolution-denied, rule:resolution-evidence-invalid, rule:resolution-first-contact, rule:resolution-key, rule:resolution-key-mismatch, rule:resolution-no-route, rule:resolution-unavailable;
+    ans:formalisedBy rule:resolution, rule:resolution-binding-invalid, rule:resolution-denied, rule:resolution-evidence-invalid, rule:resolution-first-contact, rule:resolution-key, rule:resolution-key-mismatch, rule:resolution-no-route, rule:resolution-unavailable, rule:resolution-veto;
     ans:proseOnlyBecause "Each row of the table is a rule with its verdict and reasons. The condition of a row, that the reason is recorded on the check that needed the resolution, and when replacement evidence is asked for are stated in comments.".
 
 c:TA-10 a ans:Clause;
