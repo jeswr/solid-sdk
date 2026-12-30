@@ -85,6 +85,14 @@ says which layers each check draws on. The part [`foundation`](src/parts/foundat
 with the table of checks in document 00, and the layers and kinds of message of document 01
 with the published vocabularies. It writes nothing.
 
+## The profile tables
+
+[`formal/profiles/tables.ttl`](../../docs/specs/agent/formal/profiles/tables.ttl) says what each profile
+builds on and how mature that is. The rest of a row comes from the published profile vocabulary. The
+part [`profiles`](src/parts/profiles.ts) writes the table of each document that has an
+`ans:SpecTable` there, and compares the rows of the other documents with the RDF. The tables of
+document 18 are only compared, because an open change edits that document.
+
 ## The proofs
 
 The part `lean` writes the decision rules and the published configurations as Lean data into
