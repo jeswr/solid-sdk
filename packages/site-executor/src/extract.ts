@@ -9,6 +9,7 @@ import type { AnyNode, Element } from "domhandler";
 import { DataFactory, type Quad_Object, Writer } from "n3";
 import { displayDateTime, displayDecimal } from "./display-values.js";
 import { attribute, elementText, jsonPointer, parseHtml, selectElements } from "./dom.js";
+import { renderedElements, renderedText } from "./rendered.js";
 import { jsonEnvelope } from "./response-evidence.js";
 import { normaliseSecretText } from "./secrets.js";
 import { expandIri, RDF, XSD } from "./values.js";
@@ -32,6 +33,8 @@ interface RawValue {
 export interface ExtractOptions {
   baseUrl: string;
   redact: (text: string) => string;
+  /** Read only what the page shows: the values are evidence that something happened. */
+  rendered?: boolean;
   maxItems?: number;
   maxValueLength?: number;
   maxValuesPerField?: number;
@@ -88,12 +91,17 @@ function jsonRaw(value: unknown, max: number): RawValue[] {
   return out;
 }
 const SELF = new Set(["", ".", ":scope"]);
-function htmlRaw(item: AnyNode, rule: FieldRule, max: number): RawValue[] {
-  const els = SELF.has(rule.path.trim()) ? [item] : selectElements(rule.path, item, max + 1);
+function htmlRaw(item: AnyNode, rule: FieldRule, max: number, rendered: boolean): RawValue[] {
+  const els = SELF.has(rule.path.trim())
+    ? [item]
+    : rendered
+      ? renderedElements(rule.path, item)
+      : selectElements(rule.path, item, max + 1);
+  const shown = rendered ? renderedText : elementText;
   if (els.length > max) throw new ExtractionError("per-field value limit exceeded");
   const out: RawValue[] = [];
   for (const el of els) {
-    const v = rule.attribute ? attribute(el as Element, rule.attribute) : elementText(el);
+    const v = rule.attribute ? attribute(el as Element, rule.attribute) : shown(el);
     if (v !== undefined && v.trim() !== "") out.push({ lexical: rule.attribute ? v.trim() : v });
   }
   return out;
@@ -112,29 +120,17 @@ function resolveIri(value: string, base: string): string | undefined {
  */
 function publicIri(iri: string): string | undefined {
   const url = new URL(iri);
-  if (url.search) return undefined;
+  if (url.search || url.username || url.password) return undefined;
   if (url.hash.includes("=")) url.hash = "";
   return url.href;
 }
 /**
- * Whether a text holds a link with a query, absolute or relative. A question mark in prose is
- * none: a link has a path or file name before it, or a named value or a key after it.
+ * Whether a text may hold a link with a query. A question mark counts unless a space or the end
+ * follows it, whatever stands around it, and so does a fragment with a named value.
  */
 const holdsQuery = (text: string): boolean =>
   /[?#%&\\]/.test(text) &&
-  [text, normaliseSecretText(text)].some((form) => {
-    const parts = form.split(/[\s"'<>]+/).filter(Boolean);
-    return parts.some((part) => {
-      const at = part.search(/[?#]/);
-      if (at < 0 || at === part.length - 1) return false;
-      const [address, rest] = [part.slice(0, at), part.slice(at)];
-      // A single word with something after its question mark is an address, not prose.
-      if (parts.length === 1 && address && rest.startsWith("?")) return true;
-      return /[/.]/.test(address)
-        ? rest.startsWith("?") || /[=?]/.test(rest)
-        : /^[?#][^=]+=|^\?[\w%~+-]{8,}|^\?(?=[a-z_%~+-]*\d)[\w%~+-]{4,}/i.test(rest);
-    });
-  });
+  [text, normaliseSecretText(text)].some((form) => /\?\S|#\S*=/.test(form));
 function findIdRule(extraction: Extraction): FieldRule | undefined {
   if (!extraction.idField) return undefined;
   const wanted = expandIri(extraction.idField);
@@ -153,6 +149,7 @@ function rawItems(
   onTotal: (value: unknown, count: number) => void,
   onEnvelope: (keys: string[][] | undefined) => void,
   onCollection: (state: NonNullable<ExtractOutput["collectionState"]>) => void,
+  rendered: boolean,
 ): Map<FieldRule, RawValue[]>[] {
   let roots: unknown[];
   if (extraction.format === "json") {
@@ -201,7 +198,11 @@ function rawItems(
           : [root].slice(0, maxItems);
   } else {
     const doc = parseHtml(body);
-    roots = extraction.itemPath ? selectElements(extraction.itemPath, doc, maxItems + 1) : [doc];
+    roots = !extraction.itemPath
+      ? [doc]
+      : rendered
+        ? renderedElements(extraction.itemPath, doc)
+        : selectElements(extraction.itemPath, doc, maxItems + 1);
     if (extraction.totalPath !== undefined) {
       const totals = selectElements(extraction.totalPath, doc, 2);
       if (totals.length !== 1) throw new ExtractionError("total selector must match one value");
@@ -217,7 +218,8 @@ function rawItems(
     return new Map(
       extraction.fields.map((rule) => {
         let values: RawValue[];
-        if (extraction.format === "html") values = htmlRaw(item as AnyNode, rule, maxField);
+        if (extraction.format === "html")
+          values = htmlRaw(item as AnyNode, rule, maxField, rendered);
         else {
           let value: unknown;
           try {
@@ -291,6 +293,7 @@ export async function extract(
     (state) => {
       collectionState = state;
     },
+    options.rendered === true,
   );
   const extraType =
     extraction.itemType === `${SCHEMA}Thing`
@@ -426,11 +429,14 @@ export async function extract(
         for (const v of values) {
           let object: Quad_Object;
           // Cutting the link out could leave a part of it, so the whole value stays out.
-          if ((rule.untrusted || rule.datatype !== "iri") && holdsQuery(v.lexical)) continue;
+          const address =
+            rule.datatype === "iri" ? resolveIri(v.lexical, options.baseUrl) : undefined;
+          if (rule.untrusted || rule.datatype !== "iri") {
+            if (holdsQuery(v.lexical) || (address && publicIri(address) !== address)) continue;
+          }
           if (rule.untrusted) object = literal(redact(v.lexical));
           else if (rule.datatype === "iri") {
-            const full = resolveIri(v.lexical, options.baseUrl);
-            const value = full && publicIri(full);
+            const value = address && publicIri(address);
             if (!value) continue;
             object =
               redactor(value) === value && value.length <= maxLen

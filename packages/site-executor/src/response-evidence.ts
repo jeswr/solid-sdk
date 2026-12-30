@@ -75,6 +75,41 @@ export function jsonRootFailure(doc: unknown): boolean {
   return rootScalars(doc).some(authenticationDiscriminator);
 }
 
+const SIGN_IN_ADDRESS =
+  /(?:^|[^a-z])(?:(?:log|sign)[-_]?[io]n|sso|oauth2?|saml2?|openid|auth|authenticate|authentication)(?![a-z])/i;
+const SIGN_IN_WORD = /(?:Log|Sign)(?:In|On|in|on)(?![a-z])/;
+const PAGE_PARAMETER = /[?&](?:route|page|action|view|do|mode|controller|r|p|q)=([^&#]*)/gi;
+
+/** Whether an address, relative or not, names a sign-in page. Its way back says nothing. */
+function namesSignIn(address: unknown): boolean {
+  if (typeof address !== "string" || !/^\S+$/.test(address)) return false;
+  const [path = "", ...rest] = address.split("?");
+  const hash = address.split("#").slice(1).join("#").split("?")[0] ?? "";
+  const pages = [...`?${rest.join("?")}`.matchAll(PAGE_PARAMETER)].map((m) => m[1] ?? "");
+  return [path, hash, ...pages].some(
+    (part) => SIGN_IN_ADDRESS.test(part) || SIGN_IN_WORD.test(part),
+  );
+}
+
+const REDIRECT_MEMBER = /^(?:ajax_?)?redirect(?:_?(?:ur[il]|to))?$/i;
+
+/** The addresses that a JSON answer tells the page to go to. The rows of a list tell nothing. */
+export function jsonRedirects(body: string): string[] {
+  const found: string[] = [];
+  const walk = (value: unknown): void => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return;
+    for (const [key, member] of Object.entries(value))
+      if (REDIRECT_MEMBER.test(key) && typeof member === "string" && member) found.push(member);
+      else walk(member);
+  };
+  try {
+    walk(JSON.parse(body));
+  } catch {
+    /* no JSON, no instruction */
+  }
+  return found;
+}
+
 export function jsonFailure(value: unknown): boolean {
   return (
     value !== null &&
@@ -83,7 +118,8 @@ export function jsonFailure(value: unknown): boolean {
     Object.entries(value).some(
       ([key, member]) =>
         (isDiscriminatorKey(key) && authenticationDiscriminator(member)) ||
-        (/^(?:errors?|validationErrors|exception|redirect|ajaxRedirect)$/i.test(key) &&
+        (REDIRECT_MEMBER.test(key) && namesSignIn(member)) ||
+        (/^(?:errors?|validationErrors|exception)$/i.test(key) &&
           member !== false &&
           member != null &&
           member !== "" &&
@@ -134,10 +170,23 @@ const offersSignIn = (value: object): boolean =>
     if (typeof address !== "string" || !/^\S+$/.test(address)) return false;
     return (
       /(?:login|signin)(?:url|uri|href|link|page|path|route|redirect)$/.test(key) ||
-      (/^(?:login|signin)$/.test(key) && /^(?:\/|https?:)/i.test(address)) ||
-      (/redirect|location/.test(key) && /\b(?:log|sign)[-_]?in\b/i.test(address))
+      (/^(?:login|signin)$/.test(key) &&
+        (/^(?:\/|https?:)/i.test(address) || namesSignIn(address))) ||
+      (/redirect|location/.test(key) && namesSignIn(address))
     );
   });
+
+/**
+ * Plain `expired` can describe the item. It says that the session ended only when the same object
+ * names a sign-in address, or has a notice about signing in or the session.
+ */
+const saysExpired = (value: object): boolean =>
+  Object.entries(value).some(([key, flag]) => keyName(key) === "expired" && truthy(flag)) &&
+  (offersSignIn(value) ||
+    Object.entries(value).some(
+      ([key, text]) =>
+        NOTICE_KEY.test(keyName(key)) && typeof text === "string" && SIGN_IN_NOTICE.test(text),
+    ));
 
 interface JsonAnswer {
   contentType?: string;
@@ -154,20 +203,22 @@ export function flaggedEnvelope(answer: JsonAnswer): (readonly [string, unknown]
     return;
   }
   if (!doc || typeof doc !== "object" || Array.isArray(doc)) return;
-  const entries = Object.entries(doc).map(([key, value]) => [keyName(key), value] as const);
-  // Plain `expired` can describe the item; it counts beside an address or a message to sign in.
-  const signIn =
-    offersSignIn(doc) ||
+  const members = (value: object) =>
+    Object.entries(value).map(([key, member]) => [keyName(key), member] as const);
+  const entries = members(doc);
+  if (
+    saysExpired(doc) ||
     entries.some(
-      ([key, value]) => isMessageKey(key) && typeof value === "string" && authenticationText(value),
-    );
-  const flagged = entries.some(
-    ([key, value]) =>
-      (FLAG_TRUE.test(key) && truthy(value)) ||
-      (key === "expired" && signIn && truthy(value)) ||
-      (FLAG_FALSE.test(key) && falsy(value)),
+      ([key, value]) =>
+        (FLAG_TRUE.test(key) && truthy(value)) || (FLAG_FALSE.test(key) && falsy(value)),
+    )
+  )
+    return entries;
+  const nested = Object.values(doc).find(
+    (member) =>
+      !!member && typeof member === "object" && !Array.isArray(member) && saysExpired(member),
   );
-  return flagged ? entries : undefined;
+  return nested && members(nested);
 }
 
 /**
@@ -178,6 +229,8 @@ const SESSION_END_NOTICE =
   /^(?:(?:sorry|oops|error|warning|notice)\W+)?(?:(?:(?:your|this|the)\s+)?(?:(?:login|user|browser|web)\s+)?session\s+(?:(?:has|is)\s+)?(?:now\s+)?(?:expired|ended|timed[\s-]*out|been\s+closed|no\s+longer\s+(?:valid|active))\b|you(?:['’]ve|\s+have|\s+were|\s+are)?\s+(?:now\s+)?(?:been\s+)?(?:(?:automatically|now)\s+)?(?:logged|signed)[\s-]*out\b)(?!\s*\?|\s+(?:on|from|in)\s+(?:another|other|a\s+different|all)\b)/i;
 const NOTICE_KEY =
   /^(?:message|msg|notice|detail|details|reason|error|errormessage|errordescription)$/;
+const SIGN_IN_NOTICE =
+  /\b(?:sign|log)(?:ged)?[\s-]*(?:back\s+)?(?:in|on)\b|\bre-?authenticate\b|\bauthentication required\b|\bsession\b/i;
 const SIGN_IN_TEXT = /^(?:please\s+)?(?:sign|log)[\s-]*(?:back\s+)?(?:in|on)\b/i;
 const SIGN_OUT_TEXT = /^(?:sign|log)[\s-]*(?:out|off)\b/i;
 
@@ -247,6 +300,14 @@ export function responseFlash(body: string, contentType: string | undefined): st
         .digest("hex"),
     )
     .sort();
+}
+
+/** Whether an answer that only redirects says itself that the request failed. */
+export function statesFailure(body: string, contentType: string | undefined): boolean {
+  const json = /json/i.test(contentType ?? "") || /^\s*[[{]/.test(body);
+  return json
+    ? !!body.trim() && responsePageError(body, contentType, false)
+    : reportsSessionEnd({ body, ...(contentType !== undefined ? { contentType } : {}) });
 }
 
 export function responsePageError(

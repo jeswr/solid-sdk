@@ -728,9 +728,9 @@ only", "private", "sign up" and "register" (whole words; they only reject).
 Round 20: the control is a **credentials-only control**. It differs from the credentialed
 liveness read only by its credentials: no session headers and none of the cookies with
 positive login evidence (round 21, `isLoginCredentialCookie`: the vault's declared credential
-cookies, cookies the login set at runtime, and the login routes' `sessionCookies`); every other
+cookies and the login routes' `sessionCookies`); every other
 cookie is kept. Round 22: the control has its own drop list (`credentialCookieNames`, the
-vault's `credentialCookies`, runtime login cookies, `loginCookieNames` and `sessionCookies`);
+vault's `credentialCookies`, `loginCookieNames` and `sessionCookies`);
 `declaredNames`, which agent-browser widens with CSRF cookie sources for redaction, is never
 part of it, so a CSRF cookie such as `XSRF-TOKEN` stays in the control at runtime as it does
 in the profiler's. The redaction classifier (`isSessionCredentialCookie`: any `httpOnly` cookie,
@@ -788,22 +788,27 @@ review; round 21 is in the same executor file and in `site-profiler/test/review-
 
 ## Contracts at the session, approval and evidence boundaries
 
-- **Session.** Two requests are in one session when they are really sent with the same session
-  headers and the same set of cookies, by name and value, each at its final address and on its last
-  hop (`sameSession`). No cookie is excused by its name, except one that the model names as the
-  source of a request token and a short list that load balancers set anew (`ROUTING_COOKIES`).
-  Cookies for other addresses don't count, and neither does a second copy of one. For two addresses
-  with different cookie paths, the cookies that both carry must agree, and neither may lack a cookie
-  of the other that is learned as a sign-in cookie or named like one (`compatibleSessions`).
-- **Session changes.** An approved write runs in the session it was approved for, and a payment in
-  the session its total was read in. When fetching a request token changes the session, nothing is
-  sent: the step asks again and fetches a new token, once. A first visit to a form that sets any new
-  cookie therefore costs one more question, and a site that replaces its sign-in cookie on every
-  answer cannot be written to behind such a form. No token is kept for a later run, and an approval
-  covers a token's place, not its value. A visitor without credentials may start a session on the
-  way, and sign-in operations are exempt.
-- **Signed-in writes.** They need a session header or a cookie known to sign in, at their own
-  address: from the vault (`credentialCookies`), the model's login routes or a sign-in in this run.
+- **Session.** Two requests are in one session when they carry the same session headers and the same
+  cookies, by name and value and in the order sent, each at its final address and on its last hop
+  (`sameSession`). This one rule holds for approvals, prices, selections and the checks after a write,
+  and it is applied right before each request. No cookie is excused by its name, except one that the
+  model names as the source of a request token and a short list that load balancers set anew
+  (`ROUTING_COOKIES`). Repeats of one cookie count once, unless another value under its name goes along.
+- **Session changes.** An approved write runs in the session it was approved for. When fetching a
+  request token changes the session, nothing is sent: the step asks again and fetches a new token,
+  once. A write with a token in its path fetches the token before the question, because the final
+  address decides which cookies go along. No token is kept for a later run, and an approval covers a
+  token's place, not its value. A visitor without credentials may start a session on the way, and
+  sign-in operations are exempt.
+- **Payments.** The price and the payment must carry the same cookies. When they don't and nobody was
+  asked yet, the price is read once more and then asked about. After the approval the payment is
+  refused. So is one whose token goes in the address, or in a field that isn't named like a plain form
+  token (`isPlainFormToken`): such a token could choose what gets paid.
+- **Signed-in writes.** They need a session header or a declared sign-in cookie at their own address:
+  from the vault (`credentialCookies`), the host or the model's login routes. A cookie that a sign-in
+  answer sets in this run counts only when it is declared.
+- **Selections.** A next page proves that a selection is complete only when both pages answered at the
+  address that was asked for. The two requests differ only in the page.
 - **Approval ids.** An id is reserved while a run holds it and is spent once a write was allowed
   under it. It belongs to the first digest it was issued for. A gate that issues it again, for
   another request or after it was spent, gets a `gate` error.
@@ -812,8 +817,7 @@ review; round 21 is in the same executor file and in `site-profiler/test/review-
   amount without a value or a second one. A structured amount may be a blank node or have an IRI.
 - **Price evidence.** Every read of a paying flow bypasses caches, and a cached answer is refused
   as evidence, also when it holds no record. Every source that could state an amount or identity is
-  read again before an approved payment. When the session changed since the total was read, the
-  payment is refused, not read again. Rule W compares JSON members by value and JSON type, and the
+  read again before an approved payment, each only in the session it was first read in. Rule W compares JSON members by value and JSON type, and the
   kind of the whole body. An empty list is a value; an empty object counts as no body.
 - **Login routes.** A route is origin, path and the sorted query that selects the page
   (`loginRoute`). Only the way back is left out: an address in a usual return parameter, or the
@@ -823,13 +827,30 @@ review; round 21 is in the same executor file and in `site-profiler/test/review-
   the cookies it was sent with, minus the credentials.
 - **Outcome.** A write without a witnessed effect or landing page completes only on a final 2xx
   answer that reports no failure. No write completes on an answer that reports a failure, says the
-  session ended or leads to a known sign-in address, whatever a later read shows; a plain `expired`
-  counts only beside an address or a message to sign in, and a notice in words only beside such an
-  address (`reportsSessionEnd`). An update needs a value that moved: numbers
-  compare by value and learned format, and text as text. A creation needs a
+  session ended or leads to a known sign-in address, whatever a later read shows. Each redirect is
+  judged with its own address and body. A plain `expired` counts only when the same object has an
+  address to sign in at or a notice about it, and a notice in words only beside such an address
+  (`reportsSessionEnd`). A `redirect` in JSON is a failure when it leads to a sign-in page; anywhere
+  else it leaves a write without a check Uncertain. An update needs a value that moved: numbers
+  compare by value and learned format, and text as text. The declared datatype decides which a fixed
+  value is; without one, `10.0` is a number and `010` is text. A creation needs a
   submitted value other than the item's identity (`provesCreation`). Otherwise it is Uncertain.
-- **What a page shows.** Markup in templates, scripts and `noscript` is ignored wherever a page is
+- **What a page shows.** Markup in templates, scripts, `noscript` and under `hidden` is ignored wherever a page is
   read for sign-in forms, failures or evidence of success (`src/rendered.ts`).
-- **Observations.** Addresses are published without their query, and a text that holds a link with a query
-  is left out as a whole, also in a field declared as an untrusted address. An item whose address has one
-  becomes a blank node. Later steps still bind the whole address.
+- **Observations.** An address with a query or credentials is left out, and so is a text in which
+  anything but a space follows a question mark. An item with such an address becomes a blank node.
+  Later steps still bind the whole address.
+
+### Known limits
+
+These cases are refused or stay Uncertain on purpose:
+
+- A cookie for the checkout's path alone, or for the price's path alone, stops the payment.
+- A site that replaces a cookie on every answer can't be written to behind a form page. After a write
+  that changes a cookie of the page that is checked, the write stays Uncertain.
+- A login route without `sessionCookies` can't open signed-in writes.
+- A selection behind a redirect, such as one to a canonical address, has no complete next page.
+- A text such as "Really?!" is left out of the observation.
+
+One case isn't detected: a plain form token that also chooses which of several open checkouts gets
+paid. It can't be told apart from any other form token.

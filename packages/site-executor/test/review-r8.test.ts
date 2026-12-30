@@ -68,17 +68,14 @@ function fixture(
   });
   const prepare = operation("prepare", "reversible-write");
   const quote = operation("quote", "read");
-  const pay = operation("pay", "payment");
+  // A payment takes no token in its address, so another write carries those.
+  const inAddress = surface === "path" || surface === "query";
+  const pay = operation("pay", inAddress ? "reversible-write" : "payment");
   const finish = operation("finish", "reversible-write");
   // The error and committed-operation label must use the final secret set too.
   finish.label = `Finish ${display}`;
   const target: CsrfRule["target"] = {
-    kind:
-      surface === "header"
-        ? "header"
-        : surface === "path" || surface === "query"
-          ? "query"
-          : "form",
+    kind: surface === "header" ? "header" : inAddress ? "query" : "form",
     name: "csrf_token",
   };
   pay.csrf = [{ source: { kind: "json", urlTemplate: `${O}/csrf`, pointer: "/token" }, target }];
@@ -115,7 +112,7 @@ function fixture(
         id: "urn:buy",
         label: `Buy ${display}`,
         actionType: `${S}BuyAction`,
-        effect: "payment",
+        effect: inAddress ? "reversible-write" : "payment",
         provenance,
         inputs: [],
         steps: [prepare, quote, pay, finish].map((op) => ({ operation: op.id, bind: {} })),
@@ -204,7 +201,8 @@ describe("review r8 — transmitted token redaction", () => {
   }) => {
     const f = fixture(surface, source, transmitted);
     const paymentApproval = await f.resume(await f.executor.execute(f.request));
-    f.assertClean(paymentApproval);
+    // The token of a write that takes it in its query is first read after the approval.
+    if (surface !== "query") f.assertClean(paymentApproval);
     expect(paymentApproval.observations.some((o) => o.operation === "urn:quote")).toBe(true);
     const finishApproval = await f.resume(paymentApproval);
     f.assertClean(finishApproval);

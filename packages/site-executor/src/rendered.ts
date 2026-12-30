@@ -16,11 +16,11 @@ export function ancestry(node: AnyNode, test: (el: Element) => boolean): boolean
   return false;
 }
 
-/** Markup that a page never shows, such as a template. */
+/** Markup that a page doesn't show: a template, a script or anything under `hidden`. */
 export const isInert = (node: AnyNode): boolean =>
-  isElement(node) && NON_RENDERED.has(node.name.toLowerCase());
+  isElement(node) && (NON_RENDERED.has(node.name.toLowerCase()) || "hidden" in node.attribs);
 
-/** Selected elements outside templates, scripts and other markup that a page doesn't show. */
+/** Selected elements outside markup that a page doesn't show. */
 export function renderedElements(selector: string, scope: AnyNode): Element[] {
   return selectElements(selector, scope).filter((el) => !ancestry(el, isInert));
 }

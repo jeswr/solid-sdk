@@ -21,9 +21,11 @@ import {
 import {
   csrfFieldName,
   effectiveWireFields,
+  isPlainFormToken,
   jsonBodyType,
   sameWireValue,
   type WireField,
+  withoutTokenValues,
 } from "./wire.js";
 
 export class MoneyRefusal extends BindingError {}
@@ -437,7 +439,6 @@ export function factsMoney(
     records.push({
       step: read.step,
       operation: read.operation.id,
-      url: read.url,
       item: index,
       ...(item.iri ? { iri: item.iri } : {}),
       amounts,
@@ -447,8 +448,10 @@ export function factsMoney(
       ),
       inputs: { ...read.values },
       sources: { ...read.sources },
-      wire: effectiveWireFields(
+      // A token is new for every reading; Rule W checks the request with its value.
+      ...withoutTokenValues(
         read.compiled ?? compileOperation(read.operation, read.values ?? {}, origin),
+        read.url,
       ),
     });
   }
@@ -546,6 +549,9 @@ function assertWireConfiguration(
     const field = sent.get(name);
     if (!field || quoted.has(name) || exempt.has(name))
       throw new MoneyRefusal(`CSRF target ${name} collides with a checked wire field`);
+    // A key in the address, or under another name, can choose what gets paid.
+    if (rule.target.kind === "query" || !isPlainFormToken(rule.target.name))
+      throw new MoneyRefusal(`payment token ${name} could also choose what is paid`);
     exempt.add(name);
   }
   for (const field of sent.values()) {

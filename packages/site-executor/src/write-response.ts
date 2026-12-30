@@ -390,7 +390,11 @@ export async function verifiedCreatedLocation(
   if (main?.get(evidence.property)?.length !== 1 || main.get(evidence.property)?.[0] !== submitted)
     return undefined;
   try {
-    const out = await extract(ex, body, { baseUrl: finalUrl.href, redact: (value) => value });
+    const out = await extract(ex, body, {
+      baseUrl: finalUrl.href,
+      redact: (value) => value,
+      rendered: true,
+    });
     const item = out.items[0];
     if (out.truncation.items || out.truncation.values || out.items.length !== 1 || !item)
       return undefined;
@@ -450,7 +454,7 @@ export async function verifiedReadBackItem(
   if (responsePageError(body, extraction.format === "json" ? "application/json" : "text/html"))
     return false;
   try {
-    const out = await extract(extraction, body, { baseUrl, redact });
+    const out = await extract(extraction, body, { baseUrl, redact, rendered: true });
     const item = out.items[0];
     if (out.truncation.items || out.truncation.values || out.items.length !== 1 || !item)
       return false;
@@ -472,7 +476,7 @@ export async function verifiedReadBackItem(
           .map((f) => ({ ...f, untrusted: false })),
       },
       body,
-      { baseUrl, redact },
+      { baseUrl, redact, rendered: true },
     );
     const values = equality.items[0]?.values.get(property);
     return (

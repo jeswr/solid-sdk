@@ -148,7 +148,7 @@ export {
   verificationScopeMatches,
 } from "./verification-context.js";
 export { exactIdentityFilter } from "./verification-filter.js";
-export { effectiveWireFields } from "./wire.js";
+export { effectiveWireFields, isCsrfFieldName } from "./wire.js";
 export {
   type EffectVerification,
   matchesCreatedIdentity,

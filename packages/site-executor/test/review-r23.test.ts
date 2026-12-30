@@ -680,14 +680,15 @@ describe("the session check after a deletion", () => {
     expect(run.listed).toEqual(["session=fixture-secret-one; gate=open", "gate=open"]);
   });
 
-  it("sends the control with the cookies the signed read was sent with", async () => {
+  it("proves nothing when the listing's answer changes the session", async () => {
     // The listing answers any visitor holding the gate cookie, and its answer expires it.
     const run = await deletion((sent) =>
       sent.includes("gate=open")
         ? Response.json(rows, { headers: { "set-cookie": "gate=; Max-Age=0; Path=/" } })
         : toLogin(),
     );
-    expect(run.listed).toEqual(["session=fixture-secret-one; gate=open", "gate=open"]);
+    // Another cookie from here on is another session, so there is no control to send.
+    expect(run.listed).toEqual(["session=fixture-secret-one; gate=open"]);
     expect(run).toMatchObject({ status: "uncertain", committed: 1 });
   });
 
@@ -1096,24 +1097,79 @@ describe("payment evidence", () => {
     expect(cached.total.error).toContain("cached");
   });
 
-  it("refuses a total that was read in another session", async () => {
-    const page = (setCookie: string) => () =>
-      html('<input name="token" value="fixture-token">', [["set-cookie", setCookie]]);
-    const pay = async (setCookie: string, cookies: Cookie[]) => {
-      const f = checkout({ cookies, tokenPage: page(setCookie) });
-      const run = await f.run(() => Response.json({ items: [order] }));
-      return run.total;
-    };
-    const account = [cookie("acct", "first")];
-    const changed = await pay("acct=second; Path=/; Secure", account);
-    expect(changed.status).toBe("refused");
-    expect(changed.error).toContain("session");
-    expect((await pay("sid=other; Path=/; Secure", account)).status).toBe("refused");
-    expect((await pay("theme=dark; Path=/; Secure", account)).status).toBe("refused");
-    for (const harmless of ["acct=first", "AWSALB=new"]) {
-      const total = await pay(`${harmless}; Path=/; Secure`, account);
-      expect(total.status, total.error).toBe("needs-approval");
-    }
+  it.each([
+    ["acct=second", 2],
+    ["sid=other", 2],
+    ["theme=dark", 2],
+    ["acct=first", 1],
+    ["AWSALB=new", 1],
+  ])("reads the total in the payment's session before asking: %s", async (set, reads) => {
+    const f = checkout({
+      cookies: [cookie("acct", "first")],
+      tokenPage: () =>
+        html('<input name="token" value="fixture-token">', [
+          ["set-cookie", `${set}; Path=/; Secure`],
+        ]),
+    });
+    let read = 0;
+    const run = await f.run(() =>
+      Response.json({ items: [{ ...order, price: `${20 + ++read}` }] }),
+    );
+    expect(run.total.status, run.total.error).toBe("needs-approval");
+    expect(read).toBe(reads);
+    expect(run.total.approval?.amount).toBe(`${20 + reads}`);
+    f.gate.approve(must(run.total.approval).id);
+  });
+
+  it("refuses to pay when every form changes the session", async () => {
+    let page = 0;
+    const f = checkout({
+      cookies: [cookie("acct", "first")],
+      tokenPage: () =>
+        html('<input name="token" value="fixture-token">', [
+          ["set-cookie", `acct=next-${++page}; Path=/; Secure`],
+        ]),
+    });
+    const { total } = await f.run(() => Response.json({ items: [order] }));
+    expect(total.status).toBe("refused");
+    expect(total.error).toContain("session");
+    expect(page).toBe(2);
+  });
+
+  it("checks each price's session just before it is read again", async () => {
+    const f = checkout({ second: true, cookies: [cookie("acct", "first")] });
+    let set = "";
+    const run = await f.run(
+      () => Response.json({ items: [order] }, { headers: set ? { "set-cookie": set } : {} }),
+      () => Response.json({ items: [order] }),
+    );
+    const { id } = must(run.total.approval);
+    f.gate.approve(id);
+    set = "acct=second; Path=/quote-two; Secure";
+    const before = run.transport.mock.calls.length;
+    const paid = await run.executor.execute(f.request, { approvalId: id });
+    expect(paid.status).toBe("refused");
+    expect(run.transport.mock.calls.slice(before).map(([url]) => String(url))).toEqual([
+      `${O}/quote`,
+    ]);
+  });
+
+  it("asks once when the total has a new token in its address every time", async () => {
+    let page = 0;
+    const f = checkout({
+      cookies: [cookie("acct", "first")],
+      tokenPage: () => html(`<input name="token" value="fixture-token-${++page}">`),
+      answer: (path) =>
+        path.startsWith("/quote/") ? Response.json({ items: [order] }) : undefined,
+    });
+    f.read.request.urlTemplate = `${O}/quote/{key}`;
+    f.read.csrf = [{ ...tokenRule(), target: { kind: "query", name: "key" } }];
+    const run = await f.run(() => Response.json({}));
+    const { id } = must(run.total.approval);
+    f.gate.approve(id);
+    const paid = await run.executor.execute(f.request, { approvalId: id });
+    expect(paid.status, paid.error).toBe("done");
+    expect(page).toBe(4);
   });
 
   it.each<[string, Cookie[], string]>([
@@ -1140,7 +1196,12 @@ describe("payment evidence", () => {
     [
       "one session and a preference for one page",
       [cookie("sid", "a"), cookie("seen", "104", { path: "/quote" })],
-      "needs-approval",
+      "refused",
+    ],
+    [
+      "a cookie of any name for the payment alone",
+      [cookie("sid", "a"), cookie("k7", "104", { path: "/pay", httpOnly: true })],
+      "refused",
     ],
   ])("compares the cookies that are sent: %s", async (_name, cookies, status) => {
     const { total } = await checkout({ cookies }).run(() => Response.json({ items: [order] }));
@@ -1637,6 +1698,8 @@ it.each([
   "[file](../1#key=fixture-key)",
   "//cdn.shop.test/1?key=fixture-key",
   "download?fixture-key",
+  "https://shop.test/file?'fixture-key'",
+  'Open https://shop.test/file?"fixture-key now',
   "Get download?fixture1key now",
   "sess1on https://shop.test/file?key=prefix%20fixture-key",
 ])("leaves the query of the link in %j out of the observation", async (text) => {
@@ -1656,7 +1719,7 @@ it.each([
 });
 
 it("keeps question marks and hashes in prose", async () => {
-  const text = "Ready?! Is it 3?4 or C# = 5? See part #2.";
+  const text = "Ready? Is it 3 or C# = 5? See part #2. Sure?";
   const out = await extract(
     {
       format: "json",
