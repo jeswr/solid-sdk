@@ -13,18 +13,23 @@ import { useHealth, useHealthResource } from "../state/health-context";
 
 const empty = (data: AllergyList) => !data.items.length;
 export function useAllergies(active = true) {
-  const { store } = useHealth();
+  const { store, revision } = useHealth();
   const state = useHealthResource(
     useCallback(
-      async () => (active ? readAllergies(store) : { items: [], incomplete: false }),
-      [active, store],
+      async () => ({
+        ...(active ? await readAllergies(store) : { items: [], incomplete: false }),
+        revision,
+        active,
+      }),
+      [active, store, revision],
     ),
     empty,
   );
   const loaded = state.status === "ready" || state.status === "empty" ? state.data : null;
+  const stale = loaded && (loaded.revision !== revision || loaded.active !== active);
   return {
-    loading: state.status === "loading",
-    items: loaded?.items ?? [],
+    loading: state.status === "loading" || !!stale,
+    items: stale ? loaded.items.filter((item) => item.kind !== "none") : (loaded?.items ?? []),
     incomplete: loaded?.incomplete ?? state.status === "error",
   };
 }

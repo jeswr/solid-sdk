@@ -439,3 +439,35 @@ it("names every chosen part that has nothing recorded", async () => {
     "Medicines, Conditions, Immunisations, Blood pressure, Weight, Heart rate, Sleep, Steps, Symptoms from my diary.",
   );
 });
+
+it("withdraws a printable negative statement until the current revision has loaded", async () => {
+  const { healthUi } = await import("./health-ui-harness");
+  const { saveAllergy, blankAllergy } = await import("../src/apps/health/lib/data/allergies");
+  let reading = false;
+  const gate = Promise.withResolvers<void>();
+  const { store, show } = await healthUi(
+    "https://visit-changed.test/",
+    (pod) => async (input, init) => {
+      if (String(input).endsWith("/records/allergy-one.ttl") && (init?.method ?? "GET") === "GET") {
+        reading = true;
+        await gate.promise;
+      }
+      return pod(input, init);
+    },
+  );
+  await saveAllergy(store, "none", { ...blankAllergy, kind: "none", date: "2025-01-01" });
+  const { host } = await show(h(ExportView));
+  await eventually(() => expect(text()).toContain("No known allergies"));
+  await act(async () => {
+    await saveAllergy(store, "one", { ...blankAllergy, name: "Milk", reaction: "Hives" });
+  });
+  try {
+    await eventually(() => expect(reading).toBe(true));
+    expect(text()).not.toContain("No known allergies");
+    expect(host.textContent).not.toContain("Print or save as PDF");
+  } finally {
+    gate.resolve();
+  }
+  await eventually(() => expect(text()).toContain("Hives"));
+  expect(text()).not.toContain("No known allergies");
+});

@@ -474,3 +474,31 @@ it("answers an allergy question with the recorded reaction even alongside a cond
   expect(answer.text).toContain("Hives");
   expect(answer.text).not.toMatch(/Private notes|No known allergies|no list of allergies/i);
 });
+
+it("never sends allergy notes through the generic named-resource reader, including refutations", async () => {
+  const { saveAllergy, blankAllergy } = await import("../../src/apps/health/lib/data/allergies");
+  const { HealthAllergy } = await import("@jeswr/solid-health");
+  const session = await sessionOver();
+  const store = createHealthDataStore(session.fetch, session.storageUrl, session.webId);
+  await saveAllergy(store, "active", {
+    ...blankAllergy,
+    name: "Milk",
+    note: "Private active note",
+  });
+  await saveAllergy(store, "withdrawn", {
+    ...blankAllergy,
+    name: "Pollen",
+    note: "Private withdrawn note",
+  });
+  const path = "records/allergy-withdrawn.ttl";
+  const { document, etag, url } = await store.read(path);
+  new HealthAllergy.Wrapper(`${url}#it`, document, DataFactory).verificationStatus = "refuted";
+  await store.write(path, document, { etag: etag as string });
+  const { items } = await readPodItems(session, {
+    signal: new AbortController().signal,
+    now,
+    timeZone,
+  });
+  expect(JSON.stringify(items)).not.toMatch(/Private (active|withdrawn) note|Pollen/);
+  expect(items.filter((item) => item.title === "Milk")).toHaveLength(1);
+});

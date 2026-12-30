@@ -1086,3 +1086,27 @@ it("lists only the scheduled dates of the diary week and finds allergy reactions
     ).toContain("Milk"),
   );
 });
+
+it("finds reactions in Health search without indexing private allergy notes", async () => {
+  const { session, pod } = await setup();
+  const { saveAllergy, blankAllergy } = await import("../src/apps/health/lib/data/allergies");
+  const store = createHealthDataStore(pod.fetch, ROOT, OWNER);
+  await saveAllergy(store, "milk", {
+    ...blankAllergy,
+    name: "Milk",
+    reaction: "Hives",
+    note: "ConfidentialXYZ",
+  });
+  const search = await mount(
+    h(HealthProvider, { session, children: h(SearchView, { query: "Hives" }) }),
+  );
+  await eventually(() =>
+    expect(
+      search.host.querySelector('a[href="/health/medications#allergies"]')?.textContent,
+    ).toContain("Milk"),
+  );
+  await search.render(
+    h(HealthProvider, { session, children: h(SearchView, { query: "ConfidentialXYZ" }) }),
+  );
+  expect(search.host.textContent).toContain("No matches in Health");
+});

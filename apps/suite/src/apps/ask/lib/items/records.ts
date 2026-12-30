@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /** Money, Wallet, Photos, Media, and anything else that says what it is called. */
 import type { PodItem } from "@jeswr/pod-ask";
@@ -306,6 +307,8 @@ export const named: ItemReader = ({ url, dataset, modified }, source) => {
   if (
     url === documentOf(source.owner.webId) ||
     /^(?:sheets|health\/diary)\//.test(path) ||
+    // The Health reader handles these, including omissions and private notes.
+    path.startsWith("health/records/allergy-") ||
     isMusic(path)
   )
     return [];

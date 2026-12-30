@@ -78,7 +78,7 @@ function Preview({
   include: ReadonlySet<Part>;
   questions: string;
 }) {
-  const { store, clock, invalidate } = useHealth();
+  const { store, clock, invalidate, revision, saving } = useHealth();
   const sheet = useRef<HTMLElement>(null);
   const name = useOwnName();
   const start = range.start.getTime();
@@ -87,15 +87,20 @@ function Preview({
     async () => ({
       start,
       end,
+      revision,
       records: await loadAppointment(store, { start: new Date(start), end: new Date(end) }),
     }),
-    [store, start, end],
+    [store, start, end, revision],
   );
   const state = useHealthResource(loader, never);
   const diary = useDiary(range);
   const loaded = state.status === "ready" || state.status === "empty" ? state.data : null;
-  // What was read for the dates before stays hidden, not shown under the new ones.
-  const records = loaded?.start === start && loaded.end === end ? loaded.records : null;
+  // Withdraw stale share and print targets immediately, including an absence
+  // statement while a newly reported allergy is still being read.
+  const records =
+    !saving && loaded?.revision === revision && loaded.start === start && loaded.end === end
+      ? loaded.records
+      : null;
   const data = useMemo(
     () => records && appointment(records, { start: new Date(start), end: new Date(end) }, clock),
     [records, start, end, clock],

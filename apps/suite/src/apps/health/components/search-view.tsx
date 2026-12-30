@@ -66,7 +66,7 @@ export function SearchView({ query }: { query: string }) {
           ? currentAllergies(allergies.value).map((item) => ({
               name: item.name,
               key: item.id,
-              text: `allergy allergies ${allergySummary(item, true)}`,
+              text: `allergy allergies ${allergySummary(item)}`,
               href: "/health/medications#allergies",
             }))
           : []),
