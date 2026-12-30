@@ -41,8 +41,6 @@ export function csrfFieldName(compiled: CompiledRequest, rule: CsrfRule): string
   return rule.target.kind === "header" ? name.toLowerCase() : name;
 }
 
-const CSRF_NAME =
-  /csrf|xsrf|authenticity|anti-?forgery|_token$|^token$|(?<!an)nonce|requestverification|form[_-]?key/i;
 /** The names that frameworks give only to form tokens; `token` or a nonce can also name a sale. */
 const PLAIN_FORM_TOKEN =
   /csrf|xsrf|authenticity_?token|anti-?forgery|requestverificationtoken|^form[_-]?key$|^_token$|^_wpnonce$|^woocommerce-[a-z-]+-nonce$/i;
@@ -52,11 +50,6 @@ const lastPart = (name: string): string =>
     .split(/[[\]./]/)
     .filter(Boolean)
     .at(-1) ?? "";
-
-/** Whether a field's name says that it carries a form token. */
-export function isCsrfFieldName(name: string): boolean {
-  return CSRF_NAME.test(name) || CSRF_NAME.test(lastPart(name));
-}
 
 /** Whether a field's name can't mean anything but a form token, such as a checkout's key. */
 export const isPlainFormToken = (name: string): boolean => PLAIN_FORM_TOKEN.test(lastPart(name));
