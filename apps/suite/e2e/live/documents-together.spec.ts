@@ -283,9 +283,7 @@ test.describe("in one spreadsheet", () => {
       const versions = theirs.getByRole("button", { name: "View unsaved versions" });
       if (process.env.SHEETS_REVIEW_DIR && (await versions.isVisible())) {
         await versions.click();
-        await expect(
-          theirs.getByRole("dialog", { name: "Unsaved versions" }),
-        ).toBeVisible();
+        await expect(theirs.getByRole("dialog", { name: "Unsaved versions" })).toBeVisible();
         await reviewReader(theirs, "versions");
         await theirs.keyboard.press("Escape");
       }
@@ -371,6 +369,65 @@ test.describe("in one spreadsheet", () => {
       await expect.poll(async () => (await cells(page))[0], SOON).toBe("Fresh compost");
       expect(await cells(page)).not.toContain("Too late");
     });
+  });
+
+  test("a cell in progress stays private through renewed consent and editing resumes in place", async () => {
+    const page = await alice.context.newPage();
+    await page.goto("/sheets/new");
+    await editable(page);
+    await page.getByRole("button", { name: /^Spreadsheet title:/ }).click();
+    const title = page.getByRole("textbox", { name: "Spreadsheet title" });
+    await title.fill("Seed trays");
+    await title.press("Enter");
+    await type(page, 1, "Lettuce");
+    await expect(page.getByText(/^Saved/).first()).toBeVisible();
+    const theirs = await openShared(await shareWithBob(page));
+    const original = theirs.url();
+    await editable(theirs);
+    await makeViewer(page);
+    await theirs
+      .locator('canvas[id^="univer-sheet-main-canvas"]')
+      .click({ position: { x: 80, y: 56 } });
+    await theirs.keyboard.type("Still typing");
+    await expect(theirs.locator(".sht-save")).toHaveText("Not saved yet");
+    await page.locator('[data-u-comp="sheet-bar-append-button"]').first().click();
+    await expect(tab(theirs, "Sheet2")).toBeVisible(SOON);
+    await expect(grid(theirs)).toHaveAttribute("data-editable", "false");
+    await expect(theirs.getByText(/unsent cell values/)).toBeVisible();
+    expect(await cells(theirs)).toEqual(["Lettuce"]);
+    await test.step("an unsuccessful check keeps the copy and asks again before using the account", async () => {
+      const sharing = await openShare(page);
+      await bobsRow(sharing).getByRole("combobox").click();
+      await page.getByRole("option", { name: /^Remove/ }).click();
+      await expect(bobsRow(sharing)).toHaveCount(0);
+      await sharing.getByRole("button", { name: "Done", exact: true }).click();
+      await theirs.getByRole("button", { name: /^(Check access|Reload)$/ }).click();
+      await expect(theirs.getByText(/Open with your account to reload/)).toBeVisible();
+      await expect(theirs.getByRole("button", { name: "Keep my changes as a copy" })).toBeEnabled();
+      await reviewReader(theirs, "consent");
+      await shareWithBob(page);
+      await theirs.getByRole("button", { name: "Open with your account" }).press("Enter");
+      const consent = theirs.getByRole("dialog", { name: "Open with your account" });
+      await expect(consent).toBeVisible();
+      await reviewReader(theirs, "consent-dialog");
+      await consent.getByRole("button", { name: "Open with your account" }).click();
+      await expect(consent).toHaveCount(0);
+    });
+    await theirs.getByRole("button", { name: "Keep a copy and edit here" }).click();
+    await editable(theirs);
+    await expect(theirs).toHaveURL(original);
+    expect(await cells(theirs)).toEqual(["Lettuce"]);
+    await reviewReader(theirs, "resumed");
+    await tab(page, "Sheet1").click();
+    await type(theirs, 2, "New seeds");
+    await expect.poll(() => cells(page), SOON).toEqual(["Lettuce", "New seeds"]);
+    await settled(theirs);
+    await theirs.goto("/sheets");
+    await theirs.getByRole("link", { name: /^Seed trays \(my copy\)/ }).click();
+    await editable(theirs);
+    await expect(tab(theirs, "On this device")).toBeVisible();
+    expect(await cells(theirs)).toEqual(["Sheet,Cell,On this device", "Sheet1,A2,Still typing"]);
+    await expect(tab(theirs, "Sheet2")).toBeVisible();
   });
 });
 
