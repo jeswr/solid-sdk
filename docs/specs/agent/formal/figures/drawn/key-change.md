@@ -9,13 +9,13 @@
 
 ## The figure in words
 
-- Before the change: The agent sends a message with its old key. It is signed with the old key. Published rule: accepted. Proposed rule: accepted.
+- Before the change: The agent sends a message signed with its old key. It is signed with the old key. Published rule: accepted. Proposed rule: accepted.
 - The agent changes its key: 1 June, 12:00.
-- Late: A message signed with the old key arrives after the change. It is signed with the old key. Published rule: refused with unknown-key. Proposed rule: refused with unknown-key.
-- Sent again: The agent sends the late request again, signed with its new key. It is signed with the new key. Published rule: refused with representation-invalid. Proposed rule: accepted.
-- After the change: The agent sends a message with its new key, under the same mandate. It is signed with the new key. Published rule: refused with representation-invalid. Proposed rule: accepted.
+- Late: A message signed with the old key arrives after the change, at a receiver that knows of the change. It is signed with the old key. Published rule: refused with unknown-key. Proposed rule: refused with unknown-key.
+- Sent again: The agent sends a new message with the same request, signed with its new key. It is signed with the new key. Published rule: refused with representation-invalid. Proposed rule: accepted.
+- After the change: The agent sends a message signed with its new key, under the same mandate. It is signed with the new key. Published rule: refused with representation-invalid. Proposed rule: accepted.
 
 ## What the figure leaves out
 
 - What each receiver knows about the keys, and what the status of the mandate says
-- 13 other cases, in the [table of all cases](../../key-change/README.md)
+- 14 other cases, in the [table of all cases](../../key-change/README.md)

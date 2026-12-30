@@ -19,19 +19,14 @@ const VERDICTS: readonly (readonly [Rule, number])[] = [
   ["proposed", PROPOSED],
 ];
 
-/** When the newest key of the agent starts, where the receiver knows of more than one. */
-function changeOf(one: KeyCase): number | undefined {
-  const own = [...one.view.entries].filter((entry) => entry.of === one.mandate.agent);
-  return own.length > 1 ? Math.max(...own.map((entry) => entry.from)) : undefined;
-}
-
-/** What the key of a message is to the agent, as far as the receiver can know. */
-function keyName(one: KeyCase, change: number): string {
-  if (one.key === one.mandate.key) return "old key";
-  const entry = [...one.view.entries].find(
-    (found) => found.key === one.key && found.of === one.mandate.agent && found.from === change,
-  );
-  return entry ? "new key" : "other key";
+/** The keys that the agent itself signs with, in any case, and when each one starts. */
+function keysOfAgent(all: readonly KeyCase[]): Map<string, number> {
+  const starts = new Map<string, number>();
+  for (const one of all)
+    for (const entry of one.view.entries)
+      if (all.some((other) => other.signer === entry.of && other.key === entry.key))
+        starts.set(entry.key, entry.from);
+  return starts;
 }
 
 const when = (time: number) =>
@@ -72,8 +67,13 @@ export function drawCases(figure: Figure, all: readonly KeyCase[]): DrawnFigure 
         fault(
           `"${one.label}" states ${one.stated(rule)}, and the ${rule} rule gives another result`,
         );
-  const change = cases.map((one) => changeOf(one)).find((time) => time !== undefined);
-  if (change === undefined) fault("no case in it knows of a change of key");
+  const starts = keysOfAgent(all.filter((one) => one.signer === one.mandate.agent));
+  const change = starts.size > 1 ? Math.max(...starts.values()) : undefined;
+  const keyName = (key: string) => {
+    const start = starts.get(key);
+    return start === undefined ? "other key" : start === change ? "new key" : "old key";
+  };
+  if (change === undefined) fault("the agent has only one key in the cases");
   if (new Set(cases).size !== cases.length) fault("it shows a case twice");
   if (faults.length || change === undefined) return { faults };
 
@@ -87,12 +87,10 @@ export function drawCases(figure: Figure, all: readonly KeyCase[]): DrawnFigure 
     text(PUBLISHED, 44, "names the key", { ...SMALL, anchor: "middle", color: "grey" }) +
     text(PROPOSED, 44, "names the agent", { ...SMALL, anchor: "middle", color: "grey" });
   const said: string[] = [];
-  const ordered = cases.every(
-    (one, at) => at === 0 || (cases[at - 1]?.received ?? 0) <= one.received,
-  );
-  let marked = false;
+  // The line goes where every case below it comes after the change.
+  const after = cases.findLastIndex((one) => one.received < change) + 1;
   for (const [index, one] of cases.entries()) {
-    if (ordered && !marked && one.received >= change && index > 0) {
+    if (index === after && index > 0) {
       const words = `The agent changes its key: ${when(change)}`;
       const half = textWidth(words, SMALL) / 2 + 12;
       const middle = CANVAS_WIDTH / 2;
@@ -100,20 +98,21 @@ export function drawCases(figure: Figure, all: readonly KeyCase[]): DrawnFigure 
         `<path d="M14 ${n(y - 26)}H${n(middle - half)}M${n(middle + half)} ${n(y - 26)}H786" class="s-purple" fill="none" stroke-width="1.6" stroke-dasharray="7 5"/>` +
         text(middle, y - 21.5, words, { ...SMALL, bold: true, color: "purple", anchor: "middle" });
       said.push(`${words}.`);
-      marked = true;
       y += 24;
     }
     const honest = one.signer === one.mandate.agent;
     const color: Color = honest ? "purple" : "orange";
     const who = honest ? "agent" : "not the agent";
+    const titles = wrap(one.label, 262, TITLE);
     const lines = wrap(one.comment, 244, BODY);
+    const under = y + 20 + (titles.length - 1) * 18;
     const at = y + 8;
-    const key = keyName(one, change);
+    const key = keyName(one.key);
     const pill = textWidth(key, { size: 13, bold: true }) + 34;
     const middle = (SENDER + RECEIVER) / 2 + 2;
     body +=
-      text(20, y, one.label, TITLE) +
-      lines.map((line, row) => text(20, y + 20 + row * LEADING, line, BODY)).join("") +
+      titles.map((line, row) => text(20, y + row * 18, line, TITLE)).join("") +
+      lines.map((line, row) => text(20, under + row * LEADING, line, BODY)).join("") +
       circle({ x: SENDER, y: at }, 20, "paper", color, 2.1) +
       icon(honest ? "bot" : "user-round", { x: SENDER, y: at }, 22, color) +
       text(SENDER, at + 36, who, { ...SMALL, anchor: "middle" }) +
@@ -139,12 +138,9 @@ export function drawCases(figure: Figure, all: readonly KeyCase[]): DrawnFigure 
     said.push(
       `${one.label}: ${one.comment} It is signed with the ${key}. Published rule: ${outcome("published")}. Proposed rule: ${outcome("proposed")}.`,
     );
-    const height = Math.max(20 + lines.length * LEADING, 74);
+    const height = Math.max(under - y + lines.length * LEADING, 74);
     y += height + 12;
-    if (
-      index < cases.length - 1 &&
-      !(ordered && !marked && (cases[index + 1]?.received ?? 0) >= change)
-    )
+    if (index < cases.length - 1 && index + 1 !== after)
       body += `<path d="M14 ${n(y - 14)}H786" class="s-line" fill="none" stroke-width="1"/>`;
     y += 14;
   }

@@ -62,19 +62,12 @@ describe("a figure of cases is refused", () => {
     [
       "when a case states a result that its rule does not give",
       Cases,
-      'ans:publishedResult r:representation-invalid ; ans:proposedResult <https://w3id.org/jeswr/awp#result/authority-valid> ;\n    ans:shownBy "name_survives_change"',
-      'ans:publishedResult r:unknown-key ; ans:proposedResult <https://w3id.org/jeswr/awp#result/authority-valid> ;\n    ans:shownBy "name_survives_change"',
+      'ans:publishedResult r:representation-invalid ; ans:proposedResult <https://w3id.org/jeswr/awp#result/authority-valid> ;\n    ans:relatedTheorem "change_witness"',
+      'ans:publishedResult r:unknown-key ; ans:proposedResult <https://w3id.org/jeswr/awp#result/authority-valid> ;\n    ans:relatedTheorem "change_witness"',
       "the published rule gives another result",
     ],
     ["when no graph describes a case", Figure, "k:case-3", "k:case-99", "which no graph describes"],
     ["when it shows a case twice", Figure, "k:case-3", "k:case-1", "shows a case twice"],
-    [
-      "when nothing in it knows of a change of key",
-      Figure,
-      "( k:case-1 k:case-3 k:case-4 k:case-2 )",
-      "( k:case-11 )",
-      "knows of a change of key",
-    ],
   ])("%s", async (_, path, before, now, what) => {
     const findings = await faultsWith(path, before, now);
     const said = findings.filter(({ where }) => where.endsWith("/figure/key-change"));

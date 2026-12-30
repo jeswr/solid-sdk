@@ -7,6 +7,6 @@
 
 <https://answerableagents.org/ns/figure/stolen-key> a ans:Figure ;
     rdfs:label "When somebody else has a key" ;
-    ans:caption "A key gets into the wrong hands. Under the proposed rule the principal can stop that one key, and the agent goes on with its new one. Under the published rule the principal has to withdraw the whole mandate. The last case shows what the proposed rule costs: whoever can change what the receiver knows about the keys of the agent can use its mandate." ;
-    ans:drawsCases ( k:case-9 k:case-10 k:case-11 k:case-12 k:case-8 ) ;
+    ans:caption "A key gets into the wrong hands, and the principal withdraws the mandate. Under the published rule a new mandate names the new key, so the thief cannot use it. Under the proposed rule the new mandate has to wait until no receiver may still use an older answer about the keys. The last case shows another cost of the proposed rule: whoever can change what the receiver is told about the keys of the agent can use its mandate." ;
+    ans:drawsCases ( k:case-11 k:case-12 k:case-16 k:case-17 k:case-18 k:case-9 ) ;
     ans:demonstrates c:AU-3, c:ID-2, c:ID-4, c:ID-5 .

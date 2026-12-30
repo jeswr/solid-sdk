@@ -3,7 +3,7 @@
 
 ![When somebody else has a key](stolen-key.svg)
 
-**Caption.** A key gets into the wrong hands. Under the proposed rule the principal can stop that one key, and the agent goes on with its new one. Under the published rule the principal has to withdraw the whole mandate. The last case shows what the proposed rule costs: whoever can change what the receiver knows about the keys of the agent can use its mandate. The proposed rule waits for a decision and is not published. Magenta marks a message that is accepted and does not come from the agent.
+**Caption.** A key gets into the wrong hands, and the principal withdraws the mandate. Under the published rule a new mandate names the new key, so the thief cannot use it. Under the proposed rule the new mandate has to wait until no receiver may still use an older answer about the keys. The last case shows another cost of the proposed rule: whoever can change what the receiver is told about the keys of the agent can use its mandate. The proposed rule waits for a decision and is not published. Magenta marks a message that is accepted and does not come from the agent.
 
 **Clauses.** AU-3, ID-2, ID-4, ID-5
 
@@ -11,10 +11,11 @@
 
 - Stolen: A thief uses the agent's key, and nobody has noticed. It is signed with the old key. Published rule: accepted. Proposed rule: accepted.
 - Stolen, mandate withdrawn: The same, after the principal withdrew the mandate. It is signed with the old key. Published rule: refused with mandate-withdrawn. Proposed rule: refused with mandate-withdrawn.
-- Stolen, key stopped: The same, after the status of the mandate stopped the key. It is signed with the old key. Published rule: accepted. Proposed rule: refused with mandate-withdrawn.
 - The agent changes its key: 1 June, 12:00.
-- Stolen, agent goes on: The agent goes on with its new key while the old one is stopped. It is signed with the new key. Published rule: refused with representation-invalid. Proposed rule: accepted.
-- A wrong key: An intruder shows a copy, and the receiver was told that the intruder's key is the agent's. It is signed with the other key. Published rule: refused with representation-invalid. Proposed rule: accepted.
+- Stolen, new mandate too early: The first mandate was withdrawn, and a second one was signed at once. The thief shows it to a receiver that may still use an answer from before. It is signed with the old key. Published rule: refused with representation-invalid. Proposed rule: accepted.
+- Stolen, new mandate after the wait: The second mandate is made available only after the time of reuse has passed. No receiver may use an answer from before any more. It is signed with the old key. Published rule: refused with unknown-key. Proposed rule: refused with unknown-key.
+- After a theft, the agent goes on: The agent uses its new key under the mandate that was signed after the wait. It is signed with the new key. Published rule: accepted. Proposed rule: accepted.
+- A wrong key: An intruder shows a copy, and the identity source told the receiver that the intruder's key is the agent's. It is signed with the other key. Published rule: refused with representation-invalid. Proposed rule: accepted.
 
 ## What the figure leaves out
 
