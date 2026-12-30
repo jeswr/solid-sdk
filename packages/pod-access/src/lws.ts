@@ -6,6 +6,7 @@ import {
   ACTION_IRI,
   type OdrlConstraint,
   type OdrlPolicy,
+  policyInstantMilliseconds,
   policyToJsonLd,
 } from "@jeswr/solid-odrl";
 import { StorageError } from "@jeswr/storage-client";
@@ -182,11 +183,8 @@ export function lwsCore({ storage, storageId, identity }: AccessClientOptions) {
           !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))$/.test(
             raw,
           ) ||
-          !Number.isFinite(Date.parse(raw))
+          !Number.isFinite(policyInstantMilliseconds(raw))
         )
-          fail("invalid-response", url);
-        const day = raw.slice(0, 10);
-        if (new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) !== day)
           fail("invalid-response", url);
         result.expires = new Date(raw);
       } else fail("unsupported", url);

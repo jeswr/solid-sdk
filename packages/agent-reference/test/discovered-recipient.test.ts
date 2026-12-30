@@ -25,7 +25,16 @@ async function fixture(validity: Partial<PinnedKey> = {}, approved = false, wind
   // With `approved`, the principal decides each answer.
   const f = await controlsFixture(approved, !approved);
   const data = required(f.cast.trust.get(principal.name));
-  const key = required(data.keys.find((k) => k.role === "actor" && k.subject === sender.actor));
+  // The directory supplies its own window. A local introduction's expiry belongs only to the pin.
+  const { kid, alg, publicJwk } = f.peer.actorKey;
+  const key: PinnedKey = {
+    kid,
+    alg,
+    publicJwk,
+    role: "actor",
+    subject: sender.actor,
+    party: sender.party,
+  };
   // By default, an unrelated pin with a window makes the store judge a repeat at its first receipt (ID-5).
   const { key: other } = await generateSigningKey("EdDSA");
   const unrelated: PinnedKey = {
@@ -39,7 +48,10 @@ async function fixture(validity: Partial<PinnedKey> = {}, approved = false, wind
   };
   const trust = await TrustStore.load({
     ...data,
-    keys: [...data.keys.filter((k) => k !== key), ...(windowed ? [unrelated] : [])],
+    keys: [
+      ...data.keys.filter((k) => k.subject !== sender.actor && k.subject !== sender.party),
+      ...(windowed ? [unrelated] : []),
+    ],
   });
   // The own list accepts the sender and holds no key for it, so only a missing key or a block
   // can stop a message to it.

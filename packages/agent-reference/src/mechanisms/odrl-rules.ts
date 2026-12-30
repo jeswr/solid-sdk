@@ -429,15 +429,21 @@ export function evaluateTerms(
   policy: unknown,
   use: TermsUse,
   vocabulary: TermsVocabulary,
+  prohibitionsOnly = false,
 ): TermsDecision {
   try {
-    return decide(policy, use, vocabulary);
+    return decide(policy, use, vocabulary, prohibitionsOnly);
   } catch {
     return undecided("unsupported-term", "policy");
   }
 }
 
-function decide(input: unknown, use: TermsUse, vocabulary: TermsVocabulary): TermsDecision {
+function decide(
+  input: unknown,
+  use: TermsUse,
+  vocabulary: TermsVocabulary,
+  prohibitionsOnly: boolean,
+): TermsDecision {
   const error = policyError(input);
   if (!record(input) || !identifier(input.id)) return undecided("unsupported-term", "policy");
   const policy = input as unknown as OdrlPolicy;
@@ -556,6 +562,7 @@ function decide(input: unknown, use: TermsUse, vocabulary: TermsVocabulary): Ter
       }
     }
   }
+  if (prohibitionsOnly) return unsupported ?? blocking ?? { result: "permitted" };
   if (
     sharing &&
     !unsupported &&

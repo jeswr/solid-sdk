@@ -1594,7 +1594,8 @@ notification-local `requesterName?`, `purpose?` (IRI or label), `message?` (the 
 `dct:description` note), `dataTypes`, `modes`
 (`read`, `write`, `append` across the entire offer), `modesByType` (only the rules targeting each
 type, including known aliases), `requestedDuration?`, `expiresAt?`, `created?`, `decidedAt?`,
-and `recorded?`. Foreign dates and durations retain lexical strings. Listing never dereferences requesters or purposes.
+and `recorded?`. Foreign dates and durations retain lexical strings. An ODRL expiry
+without a zone makes the offer unreadable. Listing never dereferences requesters or purposes.
 
 Each readable entry also has `declaredDataTypes` (only explicit `accm:dataClass` values),
 `targets` (original ODRL targets other than those classes, comparing known vocabulary aliases),

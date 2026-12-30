@@ -252,6 +252,24 @@ it("round-trips hard and soft ODRL limit vocabulary", async () => {
     (await createVcMandateVerifier({ ...options, read: async () => vc }).load())?.limits,
   ).toEqual(m.limits);
 });
+it.each([
+  "2026-10-26",
+  "2026-10-26T12:00:00",
+])("refuses to sign a policy boundary without a zone (%s)", async (rightOperand) => {
+  const m = mandate();
+  const rule = {
+    type: "permission",
+    action: "read",
+    constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand }],
+  } as const;
+  await expect(
+    issueMandate({ ...m, autonomous: { ...m.autonomous, permissions: [rule] } }, key, {
+      statusListCredential: STATUS,
+      statusListIndex: "1",
+    }),
+  ).rejects.toThrow(/zone/);
+});
+
 it("refuses to issue ambiguous scalar constraints throughout a mandate", async () => {
   const constraint = { leftOperand: "count", operator: "eq", rightOperand: [1, 2] } as const;
   const rule = { type: "permission" as const, action: "read", constraints: [constraint] };

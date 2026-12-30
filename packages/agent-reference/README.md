@@ -797,6 +797,11 @@ present and uses legacy `trust.json` otherwise. A malformed Turtle file stops
 startup even when JSON exists alongside it. `writeTrustFile` atomically updates
 the selected format in mode 0600. The daemon uses it under its peer-pin lease.
 The existing trust verifier checks the resulting keys and delegations.
+Pass `{ defaultLifetimeDays, now }` as the last argument to `introduce` and
+`pinIssuer`. Choose a positive whole number of days for a key without an expiry.
+The earlier of the stated expiry and this period from review applies. Supply
+`now` as a clock function for simulations. Review older introductions without
+an expiry again to use those keys.
 Turtle preserves identifiers and timestamp spellings admitted by the verifier,
 using literals when a named node or XSD date-time cannot carry the original.
 `saveAgent` and `saveTrust` return promises so callers can wait for durable writes.

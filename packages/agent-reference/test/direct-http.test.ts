@@ -8,6 +8,7 @@ import { join } from "path";
 import { expect, it } from "vitest";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
+import { scenarioSchema } from "../src/engine/schema.js";
 import { type OutlineEntry, outlineOf } from "../src/trace/types.js";
 import { requireLoopback } from "./helpers/direct-http-loopback.js";
 
@@ -48,4 +49,23 @@ it("keeps the published mortgage-core outline through two separate HTTP handlers
 it("keeps the mortgage-core outline over real loopback sockets", async (context) => {
   await requireLoopback(context);
   await mortgage(true);
+});
+
+it("carries an injected reply's redelivery through the scenario runner", async () => {
+  const { profile, scenario } = loadCase(root, "mortgage-reply-correlation");
+  const branch = scenario.branches.find(({ id }) => id === "reply-to-another-request");
+  const index = scenario.script.findIndex(({ id }) => id === "description-returned");
+  const receive = scenario.script[index];
+  if (!branch || receive?.type !== "receive") throw new Error("Missing reply fixture");
+  scenario.inject = scenarioSchema.parse({ ...scenario, ...branch.change }).inject;
+  scenario.branches = [];
+  scenario.script = scenario.script.slice(0, index + 1);
+  scenario.script.push({ ...receive, id: "repeat-description", redeliver: receive.id });
+  scenario.stopAfter = "repeat-description";
+  const [result] = await runScenario(profile, scenario, {
+    configuration,
+    compare: false,
+    linked: false,
+  });
+  expect(result?.trace?.events.some(({ reason }) => reason === "wrong-audience")).toBe(true);
 });

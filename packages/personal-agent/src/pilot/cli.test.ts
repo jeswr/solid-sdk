@@ -103,20 +103,24 @@ describe("awp-pilot CLI (file interface; nothing is sent)", () => {
         ...common,
       ]),
     ).rejects.toThrow(/thumbprints/);
-    expect(
-      (
-        await run([
-          "pin",
-          "--name",
-          "alice",
-          "--card",
-          join(root, "bob.card.json"),
-          `--party-kid=${String(b.json.partyKid)}`,
-          `--actor-kid=${String(b.json.actorKid)}`,
-          ...common,
-        ])
-      ).code,
-    ).toBe(0);
+    const pinBob = [
+      "pin",
+      "--name",
+      "alice",
+      "--card",
+      join(root, "bob.card.json"),
+      `--party-kid=${String(b.json.partyKid)}`,
+      `--actor-kid=${String(b.json.actorKid)}`,
+      ...common,
+    ];
+    await expect(run(pinBob)).rejects.toThrow(/--default-lifetime-days/);
+    await expect(run([...pinBob, "--default-lifetime-days=1.5"])).rejects.toThrow(
+      /positive whole number/,
+    );
+    expect((await run([...pinBob, "--default-lifetime-days=365"])).code).toBe(0);
+    expect((await readAgent(root, "alice")).trust.keys.at(-1)?.validUntil).toBe(
+      "2027-10-19T08:00:00.000Z",
+    );
     expect(
       (
         await run([
@@ -127,6 +131,7 @@ describe("awp-pilot CLI (file interface; nothing is sent)", () => {
           join(root, "alice.card.json"),
           `--party-kid=${String(a.json.partyKid)}`,
           `--actor-kid=${String(a.json.actorKid)}`,
+          "--default-lifetime-days=365",
           ...common,
         ])
       ).code,

@@ -142,6 +142,8 @@ async function fixture(
     record: () => {},
     gate,
     memory,
+    // This fixture checks claims without a conversation record or a mandate.
+    requiresRepresentation: () => false,
     agreementTerms: () => agreed.terms,
   });
   const outbound = new OutboundGate({
@@ -249,6 +251,9 @@ async function messageAdmission(
   holder?: JsonObject,
   sender?: string,
 ) {
+  const agreement = "urn:test:request";
+  const operation = { id: OP, version: "1" };
+  const agreementBasis = { kind: "agreement" as const, agreement };
   const message = MessageNode.toNode({
     profile: PILOT_PROFILE,
     configuration: CONFIG_ED25519,
@@ -262,9 +267,9 @@ async function messageAdmission(
       ? {
           kind: "deliver" as const,
           body: {
-            ref: "urn:test:request",
-            operation: { id: OP, version: "1" },
-            basis: { kind: "represented" as const },
+            ref: agreement,
+            operation,
+            basis: agreementBasis,
             output: {},
           },
         }
@@ -284,12 +289,29 @@ async function messageAdmission(
       ...(holder && { terms: holder }),
     })),
   }).live;
-  const conversation = openConversation({
+  const open = openConversation({
     id: message.conversation,
-    role: "responder",
+    role: delivery ? "initiator" : "responder",
     peer: { actor: "urn:test:subject-agent" },
     at: AT,
   });
+  // complete() receives the candidate after the delivery transition has been checked.
+  const conversation = delivery
+    ? {
+        ...open,
+        phase: "agreed" as const,
+        agreement,
+        requests: {
+          [agreement]: {
+            operation,
+            basis: agreementBasis,
+            by: "self" as const,
+            delivered: true,
+            delivery: message.id,
+          },
+        },
+      }
+    : open;
   if (evidence.length) expect(message.evidence?.[0]?.value).toBe(evidence[0]);
   const arrival = f.inbound.arrive({}, undefined, message);
   if (sender)
@@ -334,7 +356,7 @@ it.each([
     "indeterminate",
     "missing-context",
     "evidence-missing",
-    "indeterminate-policy",
+    "missing-context",
   ],
   [
     "unreadable duty",
@@ -415,7 +437,7 @@ it.each([
       verdict:
         configuration === odrl
           ? verdict
-          : legacy === "unsupported-term" || legacy === "indeterminate-policy"
+          : legacy === "unsupported-term" || legacy === "missing-context"
             ? "indeterminate"
             : "fail",
     });
@@ -472,6 +494,34 @@ it.each([
     expect(result).toMatchObject({ ok: true });
     expect(f.recorder.events()).toContainEqual(
       expect.objectContaining({ check: "terms", verdict: "pass", reason: "terms-acceptable" }),
+    );
+  }
+});
+
+it("keeps a missing operand or a matching prohibition on a legacy request's terms", async () => {
+  const prohibition = { type: "prohibition", action: "use" };
+  const needsRecipient = {
+    ...prohibition,
+    constraints: [{ leftOperand: "recipient", operator: "eq", rightOperand: "urn:test:recipient" }],
+  };
+  for (const confirmed of [false, true]) {
+    const f = await fixture();
+    Object.assign(f.gate, { configuration: BASELINE });
+    const terms = {
+      policy: {
+        ...offered.policy,
+        permissions: [permitUse],
+        prohibitions: confirmed ? [needsRecipient, prohibition] : [needsRecipient],
+      },
+    };
+    const reason = confirmed ? "prohibited" : "missing-context";
+    expect(await messageAdmission(f, [], { terms })).toMatchObject({ ok: false, reason });
+    expect(f.recorder.events()).toContainEqual(
+      expect.objectContaining({
+        check: "terms",
+        verdict: confirmed ? "fail" : "indeterminate",
+        reason,
+      }),
     );
   }
 });
@@ -569,8 +619,15 @@ it("checks evidence-bearing deliveries and leaves discovery, negotiation and clo
     };
     const result = await f.inbound.arrive({}, undefined, message).complete(conv, message);
     expect(result, kind).toMatchObject(
-      kind === "deliver" ? { ok: false, reason: "evidence-missing", askMore: true } : { ok: true },
+      kind === "deliver" ? { ok: false, reason: "evidence-missing" } : { ok: true },
     );
+    if (kind === "deliver") {
+      expect(result).not.toHaveProperty("askMore");
+      expect(f.recorder.events().at(-1)).toMatchObject({
+        outcome: "refuse",
+        reason: "evidence-missing",
+      });
+    }
     expect(
       f.recorder.events().some((e) => e.rule?.id === "CORE-IN-21"),
       kind,
@@ -967,6 +1024,15 @@ it.each([
     operation,
     agreement,
     phase: "agreed" as const,
+    requests: {
+      [agreement]: {
+        operation,
+        by: "self" as const,
+        basis: { kind: "agreement" as const, agreement },
+        delivered: true,
+        delivery: message.id,
+      },
+    },
   };
   const result = await f.inbound.arrive({}, undefined, message).complete(conversation, message);
   expect(f.recorder.events().at(-1)).toMatchObject({
@@ -2881,6 +2947,8 @@ it.each([
   });
   const options = { principal: "Receiver", name: String, trust: f.trust, ownList };
   if (role === "federation-anchor" || role === "federation-superior") {
+    // The federation supplies authority only when the own list has no entry for this kind.
+    trustRules(f)[0]!.claimTypes = ["unstructured-content"];
     const anchor = { id: "https://federation-anchor.example/", key: await testKey("facts-anchor") };
     const superior = {
       id: "https://federation-superior.example/",

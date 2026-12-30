@@ -6,6 +6,7 @@ import {
   type IntroductionCard,
   introduce,
   type OwnerMandate,
+  type PinOptions,
   provisionAgent,
   saveAgent,
   scopedUrn,
@@ -136,7 +137,7 @@ export async function initGate(o: {
   return true;
 }
 
-async function addPin(data: TrustStoreData, card: IntroductionCard) {
+async function addPin(data: TrustStoreData, card: IntroductionCard, options: PinOptions) {
   const prior = await TrustStore.load(data);
   if (
     prior.data.keys.some(
@@ -148,17 +149,19 @@ async function addPin(data: TrustStoreData, card: IntroductionCard) {
     )
   )
     throw new Error("Introduction conflicts with an existing key");
-  const trust = introduce(prior.data, card);
+  const trust = introduce(prior.data, card, undefined, options);
   await TrustStore.load(trust);
   return trust;
 }
 
-export async function pinPeer(o: {
-  directory: string;
-  card: IntroductionCard;
-  confirm: Confirm;
-  print?: (line: string) => void;
-}): Promise<boolean> {
+export async function pinPeer(
+  o: PinOptions & {
+    directory: string;
+    card: IntroductionCard;
+    confirm: Confirm;
+    print?: (line: string) => void;
+  },
+): Promise<boolean> {
   const current = await readGate(o.directory);
   const card = structuredClone(o.card);
   if (
@@ -177,11 +180,14 @@ export async function pinPeer(o: {
       throw new Error("Introduction key subject does not match its identity");
   }
   // Validate both keys, including a party key which introduce() might already know.
-  await TrustStore.load(introduce({ ...current.trust, keys: [] }, card));
-  await addPin(current.trust, card);
+  const at = o.now?.() ?? new Date();
+  const options = { defaultLifetimeDays: o.defaultLifetimeDays, now: () => at };
+  const pins = introduce({ ...current.trust, keys: [] }, card, undefined, options);
+  await TrustStore.load(pins);
+  await addPin(current.trust, card, options);
   const review = [
-    `Party thumbprint: ${card.partyKey.kid}`,
-    `Actor thumbprint: ${card.actorKey.kid}`,
+    `Party thumbprint: ${card.partyKey.kid} (expires ${pins.keys[0]?.validUntil})`,
+    `Actor thumbprint: ${card.actorKey.kid} (expires ${pins.keys[1]?.validUntil})`,
     card.notice,
   ].join("\n");
   o.print?.(review);
@@ -196,7 +202,7 @@ export async function pinPeer(o: {
       latest.actorKey.kid !== current.actorKey.kid
     )
       throw new Error("Gate identity changed during confirmation");
-    const trust = await addPin(latest.trust, card);
+    const trust = await addPin(latest.trust, card, options);
     await writeTrustFile(current.dir, trust);
   } finally {
     await release();

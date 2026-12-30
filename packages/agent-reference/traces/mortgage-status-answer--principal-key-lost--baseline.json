@@ -83,7 +83,7 @@
     }
   ],
   "generated": {
-    "commit": "6e9848dab96f6d6792cb27199cca944b56975bfa",
+    "commit": "1dceaf42ea6c261a4aeeb878634a7eb47d13542c",
     "core": "scripted",
     "statement": "sha-256:0174baae085270eb3a4be3522d9df4682cbc5b14d62355d2bcfe87df25140c2c"
   },
@@ -2762,11 +2762,11 @@
       "seq": 50,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:010ac4c762966b317715e881cf2444d5ad74e2c51042e1c7318c9f863041bcf3",
+      "actionDigest": "sha-256:84d8570b7c35f2ac0cd07605c5b26b56713bf0706f0665b842d64fd92fd8bb4e",
       "actionScope": {
         "action": "distribute",
-        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
-        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-status-answer-principal-key-lost:sam-agent:0001",
         "recipient": "https://sam.example/#me",
         "evidence": []
@@ -2795,11 +2795,11 @@
       "seq": 51,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:010ac4c762966b317715e881cf2444d5ad74e2c51042e1c7318c9f863041bcf3",
+      "actionDigest": "sha-256:84d8570b7c35f2ac0cd07605c5b26b56713bf0706f0665b842d64fd92fd8bb4e",
       "actionScope": {
         "action": "distribute",
-        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
-        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-status-answer-principal-key-lost:sam-agent:0001",
         "recipient": "https://sam.example/#me",
         "evidence": []
@@ -2820,39 +2820,19 @@
           "clause": "CORE-OUT-3"
         }
       ],
-      "resolution": {
-        "question": "Is Sam, the fictional applicant a party I can send Mortgage decision in principle to?",
-        "path": [
-          {
-            "at": "The fictional lender's own list",
-            "kind": "own-list",
-            "says": "No entry for Sam, the fictional applicant."
-          },
-          {
-            "at": "National trust root",
-            "kind": "root",
-            "says": "No register it delegates to lists Sam, the fictional applicant."
-          }
-        ],
-        "answer": "No register answers for this party."
-      },
-      "rule": {
-        "id": "urn:awp:engine-mortgage-status-answer-principal-key-lost:sam-agent:0001",
-        "text": "Replies go to the verified sender of the request."
-      },
       "reason": "recipient-established",
-      "caption": "A reply to Sam, the fictional applicant's verified agent, which opened this conversation; no register lists private persons.",
+      "caption": "Sam, the fictional applicant's agent is reached through the key pinned when the two were introduced.",
       "gateRun": 2
     },
     {
       "seq": 52,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:010ac4c762966b317715e881cf2444d5ad74e2c51042e1c7318c9f863041bcf3",
+      "actionDigest": "sha-256:84d8570b7c35f2ac0cd07605c5b26b56713bf0706f0665b842d64fd92fd8bb4e",
       "actionScope": {
         "action": "distribute",
-        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
-        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-status-answer-principal-key-lost:sam-agent:0001",
         "recipient": "https://sam.example/#me",
         "evidence": []
@@ -2876,11 +2856,11 @@
       "seq": 53,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:010ac4c762966b317715e881cf2444d5ad74e2c51042e1c7318c9f863041bcf3",
+      "actionDigest": "sha-256:84d8570b7c35f2ac0cd07605c5b26b56713bf0706f0665b842d64fd92fd8bb4e",
       "actionScope": {
         "action": "distribute",
-        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
-        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-status-answer-principal-key-lost:sam-agent:0001",
         "recipient": "https://sam.example/#me",
         "evidence": []
@@ -2904,11 +2884,11 @@
       "seq": 54,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:010ac4c762966b317715e881cf2444d5ad74e2c51042e1c7318c9f863041bcf3",
+      "actionDigest": "sha-256:84d8570b7c35f2ac0cd07605c5b26b56713bf0706f0665b842d64fd92fd8bb4e",
       "actionScope": {
         "action": "distribute",
-        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
-        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-status-answer-principal-key-lost:sam-agent:0001",
         "recipient": "https://sam.example/#me",
         "evidence": []
@@ -2932,11 +2912,11 @@
       "seq": 55,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:010ac4c762966b317715e881cf2444d5ad74e2c51042e1c7318c9f863041bcf3",
+      "actionDigest": "sha-256:84d8570b7c35f2ac0cd07605c5b26b56713bf0706f0665b842d64fd92fd8bb4e",
       "actionScope": {
         "action": "distribute",
-        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
-        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-status-answer-principal-key-lost:sam-agent:0001",
         "recipient": "https://sam.example/#me",
         "evidence": []
@@ -2969,11 +2949,11 @@
       "seq": 56,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:010ac4c762966b317715e881cf2444d5ad74e2c51042e1c7318c9f863041bcf3",
+      "actionDigest": "sha-256:84d8570b7c35f2ac0cd07605c5b26b56713bf0706f0665b842d64fd92fd8bb4e",
       "actionScope": {
         "action": "distribute",
-        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
-        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-status-answer-principal-key-lost:sam-agent:0001",
         "recipient": "https://sam.example/#me",
         "evidence": []
@@ -2987,18 +2967,18 @@
       "caption": "The refuse message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:b2827ebd384597d81d1a69394c3b8e920583fb208daa2433adbf765c2e6eff38"
+        "sha-256:5a59dbd7f1df71bdca8ba5c87d11222c1d774380ed129c9c4ea665947f7a8b5c"
       ]
     },
     {
       "seq": 57,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:010ac4c762966b317715e881cf2444d5ad74e2c51042e1c7318c9f863041bcf3",
+      "actionDigest": "sha-256:84d8570b7c35f2ac0cd07605c5b26b56713bf0706f0665b842d64fd92fd8bb4e",
       "actionScope": {
         "action": "distribute",
-        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
-        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-status-answer-principal-key-lost:sam-agent:0001",
         "recipient": "https://sam.example/#me",
         "evidence": []

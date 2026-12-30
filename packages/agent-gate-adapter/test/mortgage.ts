@@ -135,11 +135,15 @@ export async function mortgageFixture({
     }),
   ]);
   const trustWith = async (local: typeof applicant, peer: typeof lender, isApplicant: boolean) => {
+    const options = { now, defaultLifetimeDays: 365 };
     let data = introduce(
       local.trust,
       isApplicant ? { ...peer.card, endpoints: [endpoint] } : peer.card,
+      undefined,
+      options,
     );
-    data = pinIssuer(pinIssuer(data, PAYWELL, paywell), HARBOUR, harbour);
+    data = pinIssuer(data, PAYWELL, paywell, undefined, options);
+    data = pinIssuer(data, HARBOUR, harbour, undefined, options);
     const validUntil = "2027-01-01T00:00:00Z";
     return TrustStore.load({
       ...data,

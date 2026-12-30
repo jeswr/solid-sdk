@@ -3,6 +3,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { DirectBus } from "../src/bindings/direct.js";
+import { DIRECT_HTTP_PATH, DirectHttpBinding } from "../src/bindings/direct-http.js";
 import { digestOf } from "../src/core/canonical.js";
 import type { ActionIntent, Iri, JsonObject } from "../src/core/types.js";
 import { mandateOf, permit } from "../src/fixtures/credentials.js";
@@ -537,6 +538,43 @@ describe("a mandate's limits on the terms of an offer", () => {
     expect(await runtime.reloadMandate(wider)).toMatchObject({ ok: true });
     expect(await attempt()).toMatchObject({ status: "sent" });
     expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops a direct HTTP send of an acceptance over a new limit, and records it", async () => {
+    const run = await offer(TERMS, { approval: true });
+    const digest = run.pending()[0]?.actionDigest as string;
+    const { outbound } = await run.sam.runtime.submitApproval(
+      await run.cast.approval(SAM.name, digest, run.conversation),
+    );
+    const accept = outbound.find(({ kind }) => kind === "accept");
+    if (!accept) throw new Error("an acceptance expected");
+    const { runtime } = run.sam;
+    const exchange = vi.fn(async () => ({ status: 202, headers: {}, body: new Uint8Array() }));
+    const binding = new DirectHttpBinding(
+      {
+        receive: (input, meta) => runtime.receive(input, meta),
+        endpointsFor: () => [`http://127.0.0.1:9${DIRECT_HTTP_PATH}`],
+        mayRepeatReply: (id) => runtime.mayRepeatReply(id),
+        // The trust list has only an email address for this peer.
+        transmit: (request, provider) =>
+          runtime.transmit(request, {
+            ...provider,
+            send: (out, lastCheck) => provider.send({ ...out, endpoints: [] }, lastCheck),
+          }),
+      },
+      { allowLoopback: true, exchange },
+    );
+    expect(await runtime.reloadMandate(await run.tighter())).toMatchObject({ ok: true });
+    await expect(binding.send(accept)).rejects.toMatchObject({ status: "refused" });
+    expect(exchange).not.toHaveBeenCalled();
+    expect(run.limitStops()).toEqual([
+      expect.objectContaining({ messageId: accept.id, termsDigest: digestOf(TERMS) }),
+    ]);
+    // The same send goes out once a later mandate allows the terms.
+    const wide = await run.tighter(undefined, { max: 5 }, { version: 3 });
+    expect(await runtime.reloadMandate(wide)).toMatchObject({ ok: true });
+    await binding.send(accept);
+    expect(exchange).toHaveBeenCalledTimes(1);
   });
 
   it("records the stop on recovery when a host keeps no hand-off list", async () => {

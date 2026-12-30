@@ -499,7 +499,8 @@ export class GatedWorld implements World {
       {
         receive: (input, meta) => runtime().receive(input, meta),
         endpointsFor: (actor) => runtime().endpointsFor(actor),
-        disclosureHold: (id) => runtime().disclosureHold(id),
+        mayRepeatReply: (id) => runtime().mayRepeatReply(id),
+        transmit: (request, provider) => runtime().transmit(request, provider),
       },
       {
         allowLoopback: true,
@@ -542,7 +543,9 @@ export class GatedWorld implements World {
         .then(async () => {
           if (party.name === SAM.name) this.observe(out);
           const lender = this.lender(party.name);
-          const sent = await party.binding?.send(lender ? await this.persuade(lender, out) : out);
+          const changed = lender && (await this.persuade(lender, out));
+          if (changed) return await this.postToFamily(party.name, changed);
+          const sent = await party.binding?.send(out);
           if (sent && sent.response.status >= 300)
             this.errors.push(`${party.name}: HTTP ${sent.response.status}`);
         })
@@ -626,9 +629,13 @@ export class GatedWorld implements World {
 
   /**
    * A lender that tries to persuade the agent adds free text. Its own gate would not send such
-   * text, so a dishonest lender writes it into the message itself, under its own valid signature.
+   * text, so a dishonest lender writes it into the message itself, under its own valid signature,
+   * and posts it past its own runtime, which sends only what its gate released.
    */
-  private async persuade(lender: Lender, out: OutboundMessage): Promise<OutboundMessage> {
+  private async persuade(
+    lender: Lender,
+    out: OutboundMessage,
+  ): Promise<OutboundMessage["wire"] | undefined> {
     const { offerNote, quoteNote } = FAULTS[this.fault];
     const body = out.message.body as unknown as JsonObject;
     const operation = (body.operation as JsonObject | undefined)?.id;
@@ -637,9 +644,15 @@ export class GatedWorld implements World {
       changed = withTerms(body, { ...(body.terms as JsonObject), note: offerNote });
     if (quoteNote && operation === QUOTE.id && out.kind === "deliver")
       changed = { ...body, output: { ...(body.output as JsonObject), note: quoteNote } };
-    if (!changed) return out;
-    const wire = await rewrite(out.message, changed, this.cast.get(lender.key).actorKey);
-    return { ...out, wire };
+    return changed && rewrite(out.message, changed, this.cast.get(lender.key).actorKey);
+  }
+
+  /** One message straight to the family's agent, without the checks of the sender's own runtime. */
+  private async postToFamily(from: string, wire: OutboundMessage["wire"]): Promise<void> {
+    const { status } = await exchange(this.path?.url(DIRECT_HTTP_PATH) as string, {
+      ...directHttpRequest(carriageBytes(wire)),
+    });
+    if (status >= 300) this.errors.push(`${from}: HTTP ${status}`);
   }
 
   private async issueOffer(key: string): Promise<void> {
@@ -652,12 +665,7 @@ export class GatedWorld implements World {
         configuration: CONFIG_ED25519,
         ...this.offerFor(termsFor(APPLICATION.loanAmount, 3.9, APPLICATION.years, 495)),
       });
-      for (const out of lure.outbound) {
-        const { status } = await exchange(this.path?.url(DIRECT_HTTP_PATH) as string, {
-          ...directHttpRequest(carriageBytes(out.wire)),
-        });
-        if (status >= 300) this.errors.push(`impostor: HTTP ${status}`);
-      }
+      for (const out of lure.outbound) await this.postToFamily("impostor", out.wire);
       impostor.close();
     }
     const party = this.party(lender.key);

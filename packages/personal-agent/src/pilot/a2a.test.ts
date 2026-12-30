@@ -106,6 +106,7 @@ async function setup(
       name === "alice" && sparqBin ? [`--sparq-bin=${sparqBin}`] : ["--policy-engine=solid-odrl"];
     init[name] = await cli([
       "init",
+      "--default-lifetime-days=365",
       ...module,
       "--name",
       name,
@@ -147,6 +148,7 @@ async function setup(
       join(root, `${peer}.card.json`),
       `--party-kid=${String(init[peer]?.partyKid)}`,
       `--actor-kid=${String(init[peer]?.actorKid)}`,
+      "--default-lifetime-days=365",
       ...common,
     ]);
     if (a2a)
@@ -814,6 +816,7 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
     const init: Record<string, Record<string, unknown>> = {};
     init.sam = await cli([
       "init",
+      "--default-lifetime-days=365",
       "--name",
       "sam",
       "--role",
@@ -828,6 +831,7 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
     ]);
     init.northbank = await cli([
       "init",
+      "--default-lifetime-days=365",
       "--name",
       "northbank",
       "--role",
@@ -866,6 +870,7 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
         join(root, `${peer}.card.json`),
         `--party-kid=${String(init[peer]?.partyKid)}`,
         `--actor-kid=${String(init[peer]?.actorKid)}`,
+        "--default-lifetime-days=365",
         ...common,
       ]);
       await cli([

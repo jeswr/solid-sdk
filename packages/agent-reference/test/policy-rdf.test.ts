@@ -55,6 +55,61 @@ it("restores native policy order, inherited parties, explicit empties and exact 
   expect(digestOf(decoded)).toBe(digestOf(input));
 });
 
+it.each([
+  "2027-01-01",
+  "2027-01-01T00:00:00",
+])("keeps a zone-free mandate boundary undecided after reload (%s)", async (rightOperand) => {
+  const at = "2026-11-13T09:15:00Z";
+  const ids = {
+    owner: "urn:owner",
+    actor: "urn:actor",
+    validFrom: at,
+    validUntil: "2027-02-01T00:00:00Z",
+  };
+  const target = "urn:operation";
+  const rule = { type: "permission", action: "read", target } as const;
+  const decide = async (prohibition: boolean) => {
+    const timed = {
+      ...rule,
+      constraints: [{ leftOperand: "dateTime", operator: prohibition ? "gt" : "lt", rightOperand }],
+    } as const;
+    const cast = new Cast(() => new Date(at));
+    const agent = await cast.add(
+      { name: "agent", actor: ids.actor, party: ids.owner },
+      mandateOf(
+        "window",
+        [prohibition ? rule : timed],
+        [],
+        prohibition ? [{ ...timed, type: "prohibition" }] : [],
+      ),
+      [target],
+    );
+    const verified = await loadMandate(agent.mandateJws, {
+      trust: await TrustStore.load(agent.trust),
+      actor: ids.actor,
+      limits: DEFAULT_LIMITS,
+      at,
+    });
+    if (!verified.ok) throw new Error(verified.reason);
+    const { loaded } = verified;
+    const mandate = mandateFromStore(readNQuads(writeNQuads(mandateDataset(loaded))), loaded);
+    return evaluateIntent({
+      loaded: { mandate, digest: digestOf(mandate) },
+      intent: {
+        action: "read",
+        target,
+        operation: target,
+        conversation: "urn:conversation",
+        parameters: {},
+      },
+      decider: ids.actor,
+      at,
+    }).outcome;
+  };
+  expect(await decide(false)).not.toBe("permit");
+  expect(await decide(true)).toBe("indeterminate");
+});
+
 it("retains the verified invoice mandate and its monthly payment authorization", async () => {
   const at = "2026-11-13T09:15:00.000Z";
   const scenarioId = "pay-an-invoice";

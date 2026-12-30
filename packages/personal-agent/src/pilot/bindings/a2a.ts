@@ -530,6 +530,7 @@ export function pinnedFetch(
   deadlineMs = A2A_DEADLINE_MS,
   obs: FetchObservation = {},
   base: typeof fetch = fetch,
+  lastCheck?: () => void,
 ): typeof fetch {
   const target = loopbackEndpoint(peer.url);
   return async (input, init) => {
@@ -542,6 +543,7 @@ export function pinnedFetch(
     const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
     let res: Response;
     try {
+      lastCheck?.();
       res = await base(target, { ...init, headers, redirect: "error", signal });
     } catch (error) {
       const code = ((error as { cause?: { code?: unknown } }).cause?.code ?? "") as string;
@@ -718,13 +720,15 @@ export function validateAck(
 export async function sendEnvelope(
   peer: A2aPeer,
   out: Pick<OutboundMessage, "id" | "wire">,
-  options: { deadlineMs?: number; fetch?: typeof fetch } = {},
+  options: { deadlineMs?: number; fetch?: typeof fetch; lastCheck?: () => void } = {},
 ): Promise<SendOutcome> {
   const deadlineMs = options.deadlineMs ?? A2A_DEADLINE_MS;
   const obs: FetchObservation = {};
   const factory = new ClientFactory({
     transports: [
-      new JsonRpcTransportFactory({ fetchImpl: pinnedFetch(peer, deadlineMs, obs, options.fetch) }),
+      new JsonRpcTransportFactory({
+        fetchImpl: pinnedFetch(peer, deadlineMs, obs, options.fetch, options.lastCheck),
+      }),
     ],
   });
   const client = await factory.createFromAgentCard(pinnedCard(peer));
@@ -891,10 +895,11 @@ export class A2aDispatcher {
           {
             idempotentResend: true,
             maxAttempts: A2A_MAX_ATTEMPTS,
-            send: async (): Promise<ProviderSendResult> => {
+            send: async (_outbound, lastCheck): Promise<ProviderSendResult> => {
               outcome = await sendEnvelope(peer, m, {
                 deadlineMs: this.deadlineMs,
                 fetch: this.baseFetch,
+                lastCheck,
               });
               if (outcome.kind === "processed")
                 return {
