@@ -218,3 +218,13 @@ table:profiles-14 a ans:SpecTable; rdfs:label "Profiles of 14-delegated-authorit
         <https://answerableagents.org/ns/profile/authority/authorization-server>
         <https://answerableagents.org/ns/profile/authority/agent-registry>
     ).
+
+table:profiles-15 a ans:SpecTable; rdfs:label "Profiles of 15-authenticity";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/authenticity/0.5>;
+    ans:rows (
+        <https://answerableagents.org/ns/profile/authenticity/jws>
+        <https://answerableagents.org/ns/profile/authenticity/data-integrity>
+        <https://answerableagents.org/ns/profile/authenticity/origin-hosted>
+        <https://answerableagents.org/ns/profile/authenticity/selective-disclosure>
+        <https://answerableagents.org/ns/profile/authenticity/zk-query-proof>
+    ).
