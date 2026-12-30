@@ -238,15 +238,17 @@ it("offers an acceptance again after a growing pause, until its final answer", a
 
 it("looks for released messages by itself, until it is told to stop", async () => {
   const f = await fixture();
-  const { accepted } = await f.replace();
+  const { offer, accepted, receipt } = await f.replace();
   await f.host.call(() => f.host.ack([accepted.id]));
-  f.told.mockClear();
-  const before = vi.spyOn(f.host, "advance");
+  await f.step(offer.conversation);
+  const [work] = f.rt.agreementMessages();
+  expect(work?.state).toBe("waiting");
+  const announced: string[][] = [];
+  f.host.onOutbound(() => announced.push(f.host.undelivered().map(({ id }) => id)));
   const stop = f.host.pollAgreements(() => undefined, 5);
-  f.advance(30_000);
-  await vi.waitFor(() => expect(f.told).toHaveBeenCalled());
-  await vi.waitFor(() => expect(before.mock.calls.length).toBeGreaterThan(1));
-  before.mockRestore();
+  // The agreement takes effect in the engine, and only the timer can tell the carriers.
+  await f.host.call(() => f.rt.receive(receipt.wire));
+  await vi.waitFor(() => expect(announced).toEqual([[work?.id]]));
   stop();
   await f.host.drain();
   const polls = vi.spyOn(f.host, "advance");
@@ -378,4 +380,33 @@ it("announces an answer again after a failed send, although the engine no longer
   expect(await poll(29_000)).toBe(0);
   expect(await poll(1_000)).toBe(1);
   expect(await poll(5_000)).toBe(0);
+});
+
+it("keeps the pause of a failed message that needs no agreement", async () => {
+  const f = await fixture();
+  const started = await f.rt.startNegotiation({
+    peer: supplier,
+    operation,
+    terms: { price: 450 },
+    models: [],
+    discover: false,
+    configuration: CONFIG_ED25519,
+  });
+  const { id, kind } = required(started.outbound[0]);
+  expect(kind).toBe("propose");
+  const poll = async (ms: number) => {
+    f.told.mockClear();
+    f.advance(ms);
+    await f.host.call(() => f.host.advance());
+    return f.told.mock.calls.length;
+  };
+  expect(await poll(0)).toBe(1);
+  f.host.sendFailed(id);
+  expect(await poll(5_000)).toBe(0);
+  expect(await poll(24_000)).toBe(0);
+  expect(await poll(1_000)).toBe(1);
+  // The next pause is longer.
+  f.host.sendFailed(id);
+  expect(await poll(59_000)).toBe(0);
+  expect(await poll(1_000)).toBe(1);
 });

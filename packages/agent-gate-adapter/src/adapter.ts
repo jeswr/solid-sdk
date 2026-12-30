@@ -991,7 +991,8 @@ export class Adapter {
       }
     } catch (error) {
       // The peer needs a commitment that is owed, also when other messages cannot be released.
-      await this.dispatchOwed();
+      // If that fails too, the next poll tries it again. The first error says what went wrong.
+      await this.dispatchOwed().catch(() => undefined);
       throw error;
     }
     await this.dispatchOwed();

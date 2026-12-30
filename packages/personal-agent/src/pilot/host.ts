@@ -192,8 +192,12 @@ export class AgentHost {
       this.#repeats.delete(this.#repeats.keys().next().value as string);
   }
 
+  /** Every message that can still go keeps its pause, also one that needs no agreement. */
   #prune(): void {
-    this.agent.retries.prune(this.#repeats.keys());
+    this.agent.retries.prune([
+      ...this.agent.rt.undeliveredOutbound().map(({ id }) => id),
+      ...this.#repeats.keys(),
+    ]);
   }
 
   /** A carrier could not send this message. It is announced again after its pause. */

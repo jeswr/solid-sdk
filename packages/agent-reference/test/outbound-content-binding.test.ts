@@ -22,7 +22,7 @@ import {
   MAX_PEER_CONTENT_SCOPES,
 } from "../src/gates/common.js";
 import { declaredPurpose } from "../src/gates/outbound.js";
-import { signMandate } from "../src/mechanisms/mandate.js";
+import { loadMandate, signApproval, signMandate } from "../src/mechanisms/mandate.js";
 import { LocalDocumentResolver } from "../src/mechanisms/organizations.js";
 import type { ResourceGrant } from "../src/mechanisms/references.js";
 import { signStatement } from "../src/mechanisms/statements.js";
@@ -2900,14 +2900,18 @@ it("reads the declared release purpose from the body, never from proposed terms"
   expect(declaredPurpose({ terms: { purpose } })).toBeUndefined();
 });
 
-it.each([
-  false,
-  true,
-])("checks an over-cap payment's exception quorum at I/O (expired: %s)", async (expired) => {
+async function heldOverCapPayment(
+  timedException = false,
+  exceptionKind: "limited" | "unlimited" | "owner" = "limited",
+  { autonomousReplacement = false } = {},
+) {
+  const ownerOnly = exceptionKind === "owner";
   const reviewerParty = "urn:party:payment-reviewer";
   const f = await fixture({
     payment: true,
+    nextRule: autonomousReplacement,
     gates: async (controls) => {
+      if (ownerOnly) return {};
       await controls.cast.add(
         { name: "payment-reviewer", party: reviewerParty, actor: "urn:agent:payment-reviewer" },
         mandateOf("reviewer", []),
@@ -2928,6 +2932,22 @@ it.each([
     limit: { perAction: 10, perPeriod: 5, period: "calendar-month", currency: "GBP" },
     approvals: { count: 1, people: [reviewerParty], distinctFromRequester: false },
   };
+  const rule = {
+    ...base,
+    id: exceptionId,
+    ...(exceptionKind === "limited" && { limit: exception.limit }),
+    ...(!ownerOnly && { approvals: exception.approvals }),
+  };
+  const exceptions = timedException
+    ? (["lt", "gteq"] as const).map((operator) => ({
+        ...rule,
+        id: operator === "lt" ? exceptionId : `${exceptionId}-next`,
+        constraints: [
+          ...(rule.constraints ?? []),
+          { leftOperand: "dateTime" as const, operator, rightOperand: f.nextTick },
+        ],
+      }))
+    : [rule];
   expect(
     await f.runtime.reloadMandate(
       await signMandate(f.receiver.ownerKey, {
@@ -2936,27 +2956,29 @@ it.each([
         autonomous: {
           ...original.autonomous,
           permissions: original.autonomous.permissions?.map((rule) =>
-            rule.id === base.id
+            rule.id === base.id || (autonomousReplacement && rule.id === `${paymentRule}-next`)
               ? {
                   ...rule,
                   limit: {
-                    perAction: 4,
+                    perAction: rule.id === base.id ? 4 : 5,
                     perPeriod: 100,
                     period: "calendar-month",
                     currency: "GBP",
                   },
-                  approvals: {
-                    count: 2,
-                    people: [reviewerParty, sender.party],
-                    distinctFromRequester: false,
-                  },
+                  ...(!ownerOnly && {
+                    approvals: {
+                      count: 2,
+                      people: [reviewerParty, sender.party],
+                      distinctFromRequester: false,
+                    },
+                  }),
                 }
               : rule,
           ),
         },
         withApproval: {
           ...original.withApproval,
-          permissions: [...(original.withApproval.permissions ?? []), exception],
+          permissions: [...(original.withApproval.permissions ?? []), ...exceptions],
         },
       }),
     ),
@@ -2966,19 +2988,43 @@ it.each([
   expect(held.outbound, JSON.stringify(held)).toHaveLength(0);
   expect(held.pendingApproval).toBeDefined();
   const pending = required(f.runtime.pendingApprovals()[0]);
-  const reviewer = f.cast.get("payment-reviewer");
-  const approved = await f.runtime.submitOrganisationApproval(
-    await signStatement(reviewer.actorKey, ORGANISATION_APPROVAL_TYP, {
-      type: "OrganisationApproval",
-      id: "urn:approval:payment-exception",
-      signer: reviewerParty,
+  if (ownerOnly) {
+    const approval = await signApproval(f.receiver.ownerKey, {
+      type: "OwnerApproval",
+      id: "urn:approval:payment-owner",
+      issuer: principal.party,
       actor: principal.actor,
       conversation: pending.conversation,
       actionDigest: pending.actionDigest,
+      decision: "approve",
       issuedAt: f.now().toISOString(),
-      validUntil: "2026-11-13T09:00:01.000Z",
-    }),
-  );
+      validUntil: autonomousReplacement
+        ? new Date(Date.parse(f.nextTick) + 1000).toISOString()
+        : f.nextTick,
+      payment: required(f.runtime.paymentApprovalBinding(pending.actionDigest)),
+    });
+    return { f, approval, exception, exceptionId };
+  }
+  const reviewer = f.cast.get("payment-reviewer");
+  const approval = await signStatement(reviewer.actorKey, ORGANISATION_APPROVAL_TYP, {
+    type: "OrganisationApproval",
+    id: "urn:approval:payment-exception",
+    signer: reviewerParty,
+    actor: principal.actor,
+    conversation: pending.conversation,
+    actionDigest: pending.actionDigest,
+    issuedAt: f.now().toISOString(),
+    validUntil: timedException ? "2026-11-13T09:00:02.000Z" : f.nextTick,
+  });
+  return { f, approval, exception, exceptionId };
+}
+
+it.each([
+  false,
+  true,
+])("checks an over-cap payment's exception quorum at I/O (expired: %s)", async (expired) => {
+  const { f, approval, exceptionId } = await heldOverCapPayment();
+  const approved = await f.runtime.submitOrganisationApproval(approval);
   expect(approved.outbound, JSON.stringify(approved)).toHaveLength(1);
   const out = required(approved.outbound[0]);
   expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
@@ -3007,6 +3053,320 @@ it.each([
   expect(send).toHaveBeenCalledTimes(expired ? 0 : 1);
   saving.mockRestore();
   f.runtime.close();
+});
+
+it.each([
+  ["stops a payment when the principal's exact approval ends during the transmission save", false],
+  [
+    "sends an autonomously permitted payment when the principal's exact approval ends during the transmission save",
+    true,
+  ],
+] as const)("%s", async (_, autonomousReplacement) => {
+  const { f, approval } = await heldOverCapPayment(false, "owner", { autonomousReplacement });
+  const rt = f.runtime;
+  try {
+    if (autonomousReplacement) f.advance(1000);
+    const approved = await rt.submitApproval(approval);
+    expect(approved.outbound, JSON.stringify(approved)).toHaveLength(1);
+    const out = required(approved.outbound[0]);
+    if (autonomousReplacement)
+      expect(records(f)).toContainEqual(
+        expect.objectContaining({ type: "payment-reserved", rule: `${paymentRule}-next` }),
+      );
+    const save = f.store.save.bind(f.store);
+    let crossed = false;
+    using _saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+      save(state);
+      if (!crossed && state.transmissions[out.id]?.status === "attempting") {
+        crossed = true;
+        f.advance(1000);
+      }
+    });
+    const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "paid" }));
+    expect(
+      await rt.transmit(
+        {
+          messageId: out.id,
+          binding: "test",
+          externalId: "payment-exception",
+          wireDigest: wireDigest(out.wire),
+        },
+        { send },
+      ),
+    ).toMatchObject(
+      autonomousReplacement ? { status: "sent" } : { status: "refused", reason: "not-authorised" },
+    );
+    expect(crossed).toBe(true);
+    expect(send).toHaveBeenCalledTimes(autonomousReplacement ? 1 : 0);
+    expect(f.store.load().transmissions[out.id]?.status).toBe(
+      autonomousReplacement ? "sent" : "not-sent",
+    );
+  } finally {
+    rt.close();
+  }
+});
+
+it("stops a payment when its charged rule switches while the send attempt is saved", async () => {
+  const { f, approval, exceptionId } = await heldOverCapPayment(true);
+  const rt = f.runtime;
+  try {
+    const out = required((await rt.submitOrganisationApproval(approval)).outbound[0]);
+    const totals = { [`${exceptionId}|GBP|2026-11`]: 500 };
+    expect(f.store.load().paymentTotals).toEqual(totals);
+    const save = f.store.save.bind(f.store);
+    let crossed = false;
+    using _saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+      save(state);
+      if (!crossed && state.transmissions[out.id]?.status === "attempting") {
+        crossed = true;
+        f.advance(1000);
+      }
+    });
+    const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "paid" }));
+    const req = {
+      messageId: out.id,
+      binding: "test",
+      externalId: "payment-exception",
+      wireDigest: wireDigest(out.wire),
+    };
+    expect(await rt.transmit(req, { send })).toMatchObject({
+      status: "refused",
+      reason: "not-authorised",
+    });
+    expect(crossed).toBe(true);
+    expect(send).not.toHaveBeenCalled();
+    expect(f.store.load().transmissions[out.id]?.status).toBe("not-sent");
+    // The next attempt starts under the rule that is in force by then. The amount stays counted.
+    expect(await rt.transmit(req, { send })).toMatchObject({ status: "sent" });
+    expect(send).toHaveBeenCalledOnce();
+    expect(f.store.load().paymentTotals).toEqual(totals);
+  } finally {
+    rt.close();
+  }
+});
+
+it("refuses a payment at dispatch when the exception keeps its id but changes content", async () => {
+  const { f, approval, exception } = await heldOverCapPayment();
+  const rt = f.runtime;
+  try {
+    const out = required((await rt.submitOrganisationApproval(approval)).outbound[0]);
+    const mandate = required(rt["mandate"]).mandate;
+    const changed = await signMandate(f.receiver.ownerKey, {
+      ...mandate,
+      version: mandate.version + 1,
+      withApproval: {
+        ...mandate.withApproval,
+        permissions: mandate.withApproval.permissions?.map((rule) =>
+          rule.id === exception.id
+            ? { ...exception, limit: { ...exception.limit, perPeriod: 10 } }
+            : rule,
+        ),
+      },
+    });
+    const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "paid" }));
+    const req = {
+      messageId: out.id,
+      binding: "test",
+      externalId: "payment-exception",
+      wireDigest: wireDigest(out.wire),
+    };
+    expect(
+      await rt.transmit(req, {
+        send: async (_message, lastCheck) => {
+          expect(f.store.load().transmissions[out.id]?.status).toBe("attempting");
+          expect(await rt.reloadMandate(changed)).toMatchObject({ ok: true });
+          lastCheck();
+          return send();
+        },
+      }),
+    ).toMatchObject({ status: "refused", reason: "not-authorised" });
+    expect(send).not.toHaveBeenCalled();
+    expect(await rt.transmit(req, { send })).toMatchObject({ status: "sent" });
+    expect(send).toHaveBeenCalledOnce();
+    expect(f.store.load().paymentTotals).toEqual({ [`${exception.id}|GBP|2026-11`]: 500 });
+  } finally {
+    rt.close();
+  }
+});
+
+it("stops a payment when its rule ends while the send attempt is saved", async () => {
+  const f = await fixture({ payment: true });
+  const rt = f.runtime;
+  try {
+    const current = required(rt["mandate"]).mandate;
+    const expiresAt = f.nextTick;
+    const initial = await signMandate(f.receiver.ownerKey, {
+      ...current,
+      version: current.version + 1,
+      autonomous: {
+        ...current.autonomous,
+        permissions: current.autonomous.permissions?.map((rule) =>
+          rule.id === paymentRule
+            ? {
+                ...rule,
+                constraints: [
+                  ...(rule.constraints ?? []),
+                  { leftOperand: "dateTime", operator: "lt", rightOperand: expiresAt },
+                ],
+              }
+            : rule,
+        ),
+      },
+    });
+    expect(await rt.reloadMandate(initial)).toMatchObject({ ok: true });
+    const evidence = await f.admit("urn:statement:catalogue-payment", { subject });
+    const out = required((await f.send(evidence, { bare: true })).outbound[0]);
+    const save = f.store.save.bind(f.store);
+    let crossed = false;
+    const saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+      save(state);
+      if (!crossed && state.transmissions[out.id]?.status === "attempting") {
+        crossed = true;
+        f.advance(1000);
+      }
+    });
+    const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "paid" }));
+    try {
+      expect(
+        await rt.transmit(
+          {
+            messageId: out.id,
+            binding: "test",
+            externalId: "payment",
+            wireDigest: wireDigest(out.wire),
+          },
+          { send },
+        ),
+      ).toMatchObject({ status: "refused", reason: "not-authorised" });
+      expect(crossed).toBe(true);
+      expect(send).not.toHaveBeenCalled();
+      expect(f.store.load().outbox[out.id]).toBeDefined();
+    } finally {
+      saving.mockRestore();
+    }
+  } finally {
+    rt.close();
+  }
+});
+
+it.each([
+  ["charged rule", "limited"],
+  ["uncapped approval rule", "unlimited"],
+] as const)("gives back a payment when the %s switches after the delivery row", async (_, kind) => {
+  const { f, approval, exceptionId } = await heldOverCapPayment(true, kind);
+  const before = f.store.load();
+  const append = f.ledger.append.bind(f.ledger);
+  let crossed = false;
+  const writing = vi.spyOn(f.ledger, "append").mockImplementation((record, ...args) => {
+    const row = append(record, ...args);
+    if (
+      !crossed &&
+      record.type === "message-out" &&
+      "conversation" in record &&
+      record.conversation === releaseConversation
+    ) {
+      crossed = true;
+      f.advance(1000);
+    }
+    return row;
+  });
+  try {
+    const { disposition, reason, outbound } = await f.runtime.submitOrganisationApproval(approval);
+    expect({ disposition, reason, outboundCount: outbound.length }).toEqual({
+      disposition: "rejected",
+      reason: "approval-mismatch",
+      outboundCount: 0,
+    });
+    expect(crossed).toBe(true);
+    const after = f.store.load();
+    for (const section of moneySections) expect(after[section]).toEqual(before[section]);
+    expect(records(f)).toContainEqual(
+      expect.objectContaining({
+        type: "payment-reserved",
+        rule: kind === "limited" ? `${exceptionId}-next` : paymentRule,
+        amountMinor: 500,
+      }),
+    );
+    expect(records(f)).toContainEqual(
+      expect.objectContaining({
+        type: "payment-reservation-released",
+        reason: "approval-mismatch",
+        amountMinor: 500,
+        totalMinor: 0,
+      }),
+    );
+  } finally {
+    writing.mockRestore();
+    f.runtime.close();
+  }
+});
+
+it("keeps a payment only if a renewed charged rule has the same content", async () => {
+  for (const changed of [false, true]) {
+    const { f, approval, exception } = await heldOverCapPayment();
+    const rt = f.runtime;
+    try {
+      const current = required(rt["mandate"]).mandate;
+      const replacement = {
+        ...exception,
+        ...(changed && { limit: { ...exception.limit, perPeriod: 50 } }),
+      };
+      const jws = await signMandate(f.receiver.ownerKey, {
+        ...current,
+        version: current.version + 1,
+        withApproval: { ...current.withApproval, permissions: [replacement] },
+      });
+      const loaded = await loadMandate(jws, {
+        trust: rt["trust"],
+        actor: principal.actor,
+        limits: rt["limits"],
+        at: f.now().toISOString(),
+      });
+      if (!loaded.ok) throw new Error(loaded.reason);
+
+      const before = f.store.load();
+      const append = f.ledger.append.bind(f.ledger);
+      let installed = false;
+      const writing = vi.spyOn(f.ledger, "append").mockImplementation((record, ...args) => {
+        const row = append(record, ...args);
+        if (
+          !installed &&
+          record.type === "message-out" &&
+          "conversation" in record &&
+          record.conversation === releaseConversation
+        ) {
+          installed = true;
+          // Public reload is queued behind this release. Install the verified renewal at the row.
+          rt["installMandate"]({ ...loaded.loaded, jws });
+        }
+        return row;
+      });
+      try {
+        const result = await rt.submitOrganisationApproval(approval);
+        expect(installed).toBe(true);
+        const after = f.store.load();
+        if (changed) {
+          refused(result, "approval-mismatch");
+          expect(after.outbox).toEqual(before.outbox);
+          for (const section of moneySections) expect(after[section]).toEqual(before[section]);
+          expect(records(f)).toContainEqual(
+            expect.objectContaining({
+              type: "payment-reservation-released",
+              reason: "approval-mismatch",
+              totalMinor: 0,
+            }),
+          );
+        } else {
+          expect(result.outbound, JSON.stringify(result)).toHaveLength(1);
+          expect(Object.values(after.paymentTotals)).toContain(500);
+        }
+      } finally {
+        writing.mockRestore();
+      }
+    } finally {
+      rt.close();
+    }
+  }
 });
 
 it.each([
