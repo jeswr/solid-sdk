@@ -1,0 +1,8 @@
+@prefix schema: <https://schema.org/>.
+@prefix ev: <https://jeswr.org/ns/events#>.
+@prefix dct: <http://purl.org/dc/terms/>.
+
+<https://party.example/events/walk/invitees/guest-one.ttl#it> a schema:InviteAction;
+    schema:object <https://party.example/events/walk/index.ttl#it>;
+    schema:recipient <https://guest.example/profile#me>;
+    schema:startTime "2026-03-01T09:00:00.000Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>.

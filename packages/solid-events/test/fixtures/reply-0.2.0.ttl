@@ -1,0 +1,12 @@
+@prefix schema: <https://schema.org/>.
+@prefix ev: <https://jeswr.org/ns/events#>.
+@prefix dct: <http://purl.org/dc/terms/>.
+
+<https://party.example/events/walk/rsvps/one.ttl#it> a schema:RsvpAction;
+    ev:onDate "2026-05-06Z"^^<http://www.w3.org/2001/XMLSchema#date>;
+    schema:additionalNumberOfGuests 0;
+    schema:agent <https://guest.example/profile#me>;
+    schema:comment "Check the train";
+    schema:object <https://party.example/events/walk/index.ttl#it>;
+    schema:rsvpResponse schema:RsvpResponseMaybe;
+    schema:startTime "2026-03-01T09:00:00.000Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>.

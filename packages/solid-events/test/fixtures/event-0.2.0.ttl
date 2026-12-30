@@ -1,0 +1,17 @@
+@prefix schema: <https://schema.org/>.
+@prefix ev: <https://jeswr.org/ns/events#>.
+@prefix dct: <http://purl.org/dc/terms/>.
+
+<https://party.example/events/walk/index.ttl#it> a schema:Event;
+    dct:created "2026-03-01T09:00:00.000Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>;
+    dct:modified "2026-03-01T09:00:00.000Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>;
+    ev:guestListVisible false;
+    ev:publication "published";
+    ev:repeats "FREQ=WEEKLY;COUNT=8";
+    ev:skippedDate "2026-04-29Z"^^<http://www.w3.org/2001/XMLSchema#date>;
+    ev:timeZone "Europe/London";
+    ev:visibility "invitees";
+    schema:eventStatus schema:EventScheduled;
+    schema:name "Garden walk";
+    schema:organizer <https://party.example/profile#me>;
+    schema:startDate "2026-04-22T10:00:00.000Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>.
