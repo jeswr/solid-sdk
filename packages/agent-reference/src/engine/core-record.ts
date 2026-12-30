@@ -19,8 +19,8 @@
  *    entries belong together only when both are the same. An entry that names no whole subject is
  *    linked to nothing, and two digests of one message in two forms are reported. A message and the
  *    action it carries out count as one subject where the entry for the action taken names both, as
- *    CORE-R-2 asks, and no such entry gives the message another action or the action another
- *    message. Otherwise a go for one message would cover another. Without that entry, a decision
+ *    CORE-R-2 asks, and no such entry gives the message another action, or the action another
+ *    message or a way of its own. Otherwise a go for one message would cover something else. Without that entry, a decision
  *    about a message that rests on questions about an action is reported.
  * 2. An evaluation is the questions about one subject up to its outcome. Where entries say their
  *    gate run, it is the questions about one subject in one run, and evaluations can overlap. In a
@@ -488,7 +488,8 @@ function carriedActions(record: readonly CoreRecordEntry[]): ReadonlyMap<string,
   const unclear = new Set<string>();
   for (const { kind, subject, carriesOut } of record) {
     const message = subjectKey(subject);
-    const action = subjectKey(carriesOut);
+    // An action taken without a message has only itself.
+    const action = subjectKey(carriesOut) ?? message;
     if (kind !== "action" || !message || !action) continue;
     const other = messages.get(action) ?? message;
     if (other !== message) unclear.add(message).add(other);

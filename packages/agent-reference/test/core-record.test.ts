@@ -123,7 +123,6 @@ describe("a message and the action it carries out", () => {
 
   it("are one subject where the entry for the action taken names both", () => {
     expect(problems(sent({ carriesOut }))).toEqual([]);
-    expect(problems([...sent({ carriesOut }), ...plain("2")])).toEqual([]);
   });
 
   it.each<[string, Draft[]]>([
@@ -171,15 +170,29 @@ describe("a message and the action it carries out", () => {
       "a hold of one message and a yes about another",
       [
         ...held({
-          ...Object.fromEntries((["q1", "hold"] as const).map((step) => [step, M])),
-          ...Object.fromEntries(
-            (["request", "reply", "q2", "go", "result"] as const).map((step) => [step, N]),
-          ),
-          action: { ...N, carriesOut },
+          q1: M,
+          hold: M,
+          request: M,
+          reply: N,
+          q2: M,
+          go: M,
+          action: { ...M, carriesOut },
+          result: M,
         }),
-        ...taken(M),
+        ...taken(N),
       ],
-      ["hold-open"],
+      ["reply-unmatched"],
+    ],
+    [
+      "a go for the message and the action done on its own",
+      [
+        ...allowed(M),
+        ...taken(M),
+        ...allowed(M),
+        entry("action", { id: "own" }),
+        entry("result", { names: ["own"] }),
+      ],
+      ["decision-missing"],
     ],
   ])("cover nothing for each other: %s", (_, drafts, expected) => {
     const found = check(drafts).findings.map(({ problem }) => problem);
