@@ -24,10 +24,12 @@ import { toFhirRecords } from "../src/apps/health/lib/data/export";
 import {
   type ClinicalRecord,
   loadRecords,
+  nextDose,
   type RecordDraft,
   saveRecord,
 } from "../src/apps/health/lib/data/records";
 import { createHealthDataStore } from "../src/apps/health/lib/data/store";
+import { RecordDetails, Reminder } from "../src/apps/health/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
 const root = "https://calendar-history.example/";
@@ -45,7 +47,7 @@ const alternating = { ...daily, frequency: "days" as const, interval: 2 };
 const selected = { ...daily, frequency: "weekdays" as const, weekdays: [2, 4] };
 const iso = (at: Date) => at.toISOString().slice(0, 16);
 
-async function medicine(draft: RecordDraft = alternating) {
+async function medicine(draft: RecordDraft = alternating, created = draft.date) {
   const pod = createDemoPod({ root });
   const store = createHealthDataStore(pod.fetch, root, owner);
   const iri = await saveRecord(
@@ -55,7 +57,7 @@ async function medicine(draft: RecordDraft = alternating) {
     "pill",
     draft,
     { create: true },
-    new Date(draft.date),
+    new Date(created),
   );
   const url = iri.split("#")[0] as string;
   const read = async () => (await loadRecords(store, "medications"))[0] as ClinicalRecord;
@@ -424,5 +426,83 @@ describe("what stays due after a schedule edit", () => {
       new Date("2026-11-03T12:00Z"),
     );
     expect(result.stopped).toMatchObject([{ doses: { expected: 1, taken: 1 } }]);
+  });
+});
+
+describe("saved reminders and the next unanswered dose", () => {
+  it("generates today's reminders from the same periods as the dose list after travel", async () => {
+    const p = await medicine(ny);
+    const r = await p.edit({ timeZone: "UTC", times: ["03:00"] }, monday);
+    const planned = dates(r, "2026-11-02", "2026-11-03");
+    expect(planned).toEqual(["2026-11-02T04:00"]);
+    expect(r.reminders.filter((t) => t < new Date("2026-11-03")).map(iso)).toEqual(planned);
+  });
+  it("includes the complete first and final prescription dates when local midnight differs", async () => {
+    const p = await medicine(
+      { ...daily, times: ["00:15", "23:50"], timeZone: "Pacific/Auckland" },
+      "2026-11-01T07:00Z",
+    );
+    const r = await p.read();
+    expect(r.reminders).toHaveLength(180);
+    expect(iso(r.reminders[0] as Date)).toBe("2026-10-31T11:15");
+    expect(iso(r.reminders.at(-1) as Date)).toBe("2027-01-29T10:50");
+  });
+  it("persists the next date for a course which starts beyond the reminder horizon", async () => {
+    const p = await medicine({ ...daily, date: "2027-07-01" }, "2026-11-01");
+    const r = await p.read();
+    expect(r.reminders.slice(0, 2).map(iso)).toEqual(["2027-07-01T08:00", "2027-07-01T18:00"]);
+  });
+  it("has a future reminder for a sparse schedule after today's sole dose", async () => {
+    const p = await medicine({ ...morning, frequency: "weeks", interval: 60 }, "2026-11-01T13:00Z");
+    const r = await p.read();
+    expect(r.reminders.map(iso)).toEqual(["2026-11-01T08:00", "2027-12-26T08:00"]);
+  });
+  it("removes only owned obsolete triggers, including previously unlinked ones", async () => {
+    const p = await medicine(daily);
+    const other = `${p.iri}-reminder-0`;
+    await p.changeGraph((_, document) => {
+      const secondOwner = new RecordDetails(`${p.iri}-other`, document, DataFactory);
+      secondOwner.reminders.add(other);
+      const orphan = new Reminder(`${p.iri}-reminder-201`, document, DataFactory);
+      orphan.types.add(`${NS.SCHEDULING}Reminder`);
+      orphan.at = new Date("2026-12-10T13:00Z");
+    });
+    const before = (await p.read()).reminders[0];
+    const changed = await p.edit({ ...selected, times: ["17:00"] });
+    const triggers = async () => {
+      const { document } = await p.store.read(p.url);
+      const at = [
+        ...document.match(undefined, DataFactory.namedNode(`${NS.SCHEDULING}triggerTime`)),
+      ];
+      return { triggers: at.length, other: new Reminder(other, document, DataFactory).at };
+    };
+    expect
+      .soft(await triggers())
+      .toEqual({ triggers: changed.reminders.length + 1, other: before });
+    await p.edit({ frequency: "none" });
+    expect(await triggers()).toEqual({ triggers: 1, other: before });
+  });
+  it("skips exact answers, including a later dose marked early", async () => {
+    const p = await medicine();
+    const r = await p.read();
+    const logged = taken(p.iri, "2026-11-01T18:00Z");
+    expect(nextDose(r, new Date("2026-11-01T16:00Z"), logged)).toEqual(
+      new Date("2026-11-03T08:00Z"),
+    );
+    expect(
+      nextDose(
+        { ...r, date: "", reminders: [new Date("2026-11-01T18:00Z")] },
+        new Date("2026-11-01T15:00Z"),
+        logged,
+      ),
+    ).toBeNull();
+  });
+  it("skips a moved time already answered in its prescription day", async () => {
+    const p = await medicine(morning);
+    const r = await p.edit({ ...selected, times: ["09:00"] }, "2026-11-03T08:30Z");
+    const logged = taken(p.iri, "2026-11-03T08:00Z");
+    expect(nextDose(r, new Date("2026-11-03T08:31Z"), logged)).toEqual(
+      new Date("2026-11-05T09:00Z"),
+    );
   });
 });

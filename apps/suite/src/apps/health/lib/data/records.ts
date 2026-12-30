@@ -23,6 +23,7 @@ import { DoseConversions, wallAt } from "../medication/schedule";
 import {
   addRecord,
   Condition,
+  type DoseRecord,
   emptyHealthDocument,
   type HealthDocument,
   Immunization,
@@ -33,7 +34,7 @@ import {
   Reminder,
 } from "../model";
 import type { HealthStore } from "./metrics";
-import { scheduleFor } from "./prescription";
+import { matchedTimes, scheduleFor } from "./prescription";
 
 export { scheduleFor };
 
@@ -532,6 +533,66 @@ function saveHistory(
     });
   }
 }
+/** Use prescription midnights, including changes of UTC offset. For a
+ * sparse or future course also store its next full day beyond the window. */
+function reminderTimes(record: ClinicalRecord, now: Date) {
+  const today = wallAt(Math.floor(+now / 1000) * 1000, record.timeZone).slice(0, 10);
+  const midnight = new DoseConversions(record.timeZone);
+  const day = (date: string, days: number) =>
+    new Date(
+      midnight.dueAt(new Date(Date.parse(date) + days * DAY).toISOString().slice(0, 10), "00:00"),
+    );
+  const start = day(today, 0);
+  const end = day(today, reminderDays(record.times));
+  const within = (first: Date, last: Date) =>
+    matchedTimes(record, [], first, last, now)
+      .map((slot) => slot.scheduledAt)
+      .filter((at) => at >= first && at < last);
+  const times = within(start, end);
+  if (!times.some((at) => at >= now)) {
+    const next = nextDose(record, end);
+    if (next) times.push(...within(next, day(wallAt(+next, record.timeZone).slice(0, 10), 1)));
+  }
+  return times;
+}
+
+/** A shorter course must retire obsolete trigger times as well as their
+ * links. Touch only Health's numbered reminders, never a shared reminder. */
+function replaceReminders(document: HealthDocument, iri: string, times: Date[]) {
+  const prefix = `${iri}-reminder-`;
+  const shared = new Set<string>();
+  for (const { subject, object } of document.match(
+    undefined,
+    DataFactory.namedNode(`${NS.SCHEDULING}hasReminder`),
+  ))
+    if (subject.value !== iri) shared.add(object.value);
+  let index = 0;
+  const next = times.map((at) => {
+    while (shared.has(`${prefix}${index}`)) index++;
+    return { iri: `${prefix}${index++}`, at };
+  });
+  const keep = new Set(next.map((row) => row.iri));
+  const type = `${NS.SCHEDULING}Reminder`;
+  for (const { subject } of document.match(
+    undefined,
+    DataFactory.namedNode(`${NS.RDF}type`),
+    DataFactory.namedNode(type),
+  )) {
+    const id = subject.value;
+    if (
+      !id.startsWith(prefix) ||
+      !/^\d+$/.test(id.slice(prefix.length)) ||
+      keep.has(id) ||
+      shared.has(id)
+    )
+      continue;
+    const reminder = new Reminder(id, document, DataFactory);
+    reminder.at = undefined;
+    reminder.types.delete(type);
+  }
+  return next;
+}
+
 export async function saveRecord(
   store: HealthStore,
   owner: string,
@@ -552,16 +613,11 @@ export async function saveRecord(
   if (!input.times.length) throw new TypeError("Enter a time");
   const iri = subject ?? `${store.base}${kind}/${id}.ttl#it`;
   const path = iri.split("#")[0] as string;
-  const start = new Date(now);
-  start.setUTCHours(0, 0, 0, 0);
-  const due =
-    kind === "medications"
-      ? generateDueDoses(
-          scheduleFor(iri, input),
-          { start: start.getTime(), end: start.getTime() + reminderDays(input.times) * DAY },
-          input.timeZone,
-        )
-      : [];
+  if (kind === "medications" && input.frequency !== "other") {
+    // Validate the whole draft even when no reminder falls in the window.
+    const start = Math.floor(+now / 1000) * 1000;
+    generateDueDoses(scheduleFor(iri, input), { start, end: start }, input.timeZone);
+  }
   const document =
     "create" in condition ? emptyHealthDocument() : (await store.read(path)).document;
   const reference =
@@ -576,6 +632,21 @@ export async function saveRecord(
   const previous = describe(iri, document);
   // A repeat Health can't follow, and the reminders that go with it, stay as they were stored.
   const kept = input.frequency === "other";
+  const changed = "create" in condition ? undefined : scheduleChange(previous, input, now);
+  const history =
+    kind === "medications" && !kept && !("create" in condition)
+      ? scheduleHistory(clinicalRecord(iri, document, kind), input, now)
+      : [];
+  const prescription = {
+    ...input,
+    id,
+    iri,
+    kind,
+    etag: null,
+    reminders: [],
+    past: history,
+    scheduleChanged: changed,
+  };
   addRecord(document, {
     iri,
     kind,
@@ -585,17 +656,13 @@ export async function saveRecord(
     note: input.note,
     reminders: kept
       ? previous.reminders
-      : due.map((dose, index) => ({
-          iri: `${iri}-reminder-${index}`,
-          at: new Date(dose.scheduledAt),
-        })),
+      : kind === "medications"
+        ? replaceReminders(document, iri, reminderTimes(prescription, now))
+        : [],
   });
   const fields = new RecordFields(iri, document, DataFactory);
   if (kind === "medications" && !kept) {
-    const changed = "create" in condition ? undefined : scheduleChange(previous, input, now);
     const rule = ruleText(input);
-    const history =
-      "create" in condition ? [] : scheduleHistory(clinicalRecord(iri, document, kind), input, now);
     saveHistory(iri, document, previous, history);
     // With archived daily or weekly times an older reader needs a timed
     // primary link, otherwise it can offer a discontinued time again.
@@ -687,13 +754,32 @@ export function followsSchedule(record: ClinicalRecord): boolean {
  * Recur from the schedule, so reminders remain correct beyond the saved 90-day horizon. Null when
  * nothing is due, or when `followsSchedule` says the schedule can't be worked out.
  */
-export function nextDose(record: ClinicalRecord, now: Date): Date | null {
-  if (!record.date) return record.reminders.find((at) => at >= now) ?? null;
-  return upcoming(record, now, 1)[0] ?? null;
+export function nextDose(
+  record: ClinicalRecord,
+  now: Date,
+  logged: readonly DoseRecord[] = [],
+): Date | null {
+  const own = logged.filter(
+    (dose) =>
+      dose.statement === record.iri && dose.scheduledAt && +dose.scheduledAt >= +now - 2 * DAY,
+  );
+  const available = (at: number) =>
+    at >= +now &&
+    (!own.length ||
+      !matchedTimes(record, own, new Date(at), new Date(at + 1000), now).some(
+        (slot) => +slot.scheduledAt === at && slot.dose,
+      ));
+  if (!record.date) return record.reminders.find((at) => available(+at)) ?? null;
+  return upcoming(record, now, 1, available)[0] ?? null;
 }
 
 /** First dose on each upcoming date in the prescription zone. Work in bounded windows. */
-export function upcoming(record: RecordDraft, now: Date, count = 3): Date[] {
+export function upcoming(
+  record: RecordDraft,
+  now: Date,
+  count = 3,
+  available?: (at: number) => boolean,
+): Date[] {
   const found = new Map<string, Date>();
   let start = Math.max(Math.floor(+now / 1000) * 1000, Date.parse(record.date) - 14 * 3600000);
   const limit = Math.min(
@@ -715,6 +801,7 @@ export function upcoming(record: RecordDraft, now: Date, count = 3): Date[] {
               : 24;
       const end = Math.min(limit, start + span * DAY);
       for (const { scheduledAt } of generateDueDoses(plan, { start, end }, record.timeZone)) {
+        if (available && !available(scheduledAt)) continue;
         const day = format.format(scheduledAt);
         if (!found.has(day)) found.set(day, new Date(scheduledAt));
         if (found.size === count) break;
