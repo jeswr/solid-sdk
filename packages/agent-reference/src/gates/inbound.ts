@@ -417,7 +417,7 @@ const discoveryFailure = (reason: ReasonCode): string =>
 
 type ClaimAssessment = Awaited<ReturnType<InboundGate["assessClaim"]>>;
 type ClaimAssessments = Map<string, ClaimAssessment>;
-interface RootAdmission {
+export interface RootAdmission {
   readonly receipt?: string;
   stage(
     memory: GateMemory,

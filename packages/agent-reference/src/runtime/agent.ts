@@ -189,6 +189,7 @@ import {
   InboundGate,
   type IntegrityResult,
   type PeerContent,
+  type RootAdmission,
 } from "../gates/inbound.js";
 import {
   declaredPurpose,
@@ -1005,6 +1006,33 @@ function selectsCommitments02(configuration: Configuration | undefined): boolean
   );
 }
 
+/**
+ * Each table is a copy, so a new, replaced or deleted entry leaves the original as it was.
+ * The gates' memory has its own copy for an evaluation, and keeps sharing the saved tables.
+ */
+function workingCopy(state: RuntimeState): RuntimeState {
+  return {
+    ...(Object.fromEntries(
+      Object.entries(state).map(([name, table]) => [
+        name,
+        Array.isArray(table)
+          ? [...table]
+          : table && typeof table === "object"
+            ? { ...table }
+            : table,
+      ]),
+    ) as unknown as RuntimeState),
+    // The only entries that change in place.
+    duties: structuredClone(state.duties),
+    contextItems: state.contextItems,
+    knownIdentifiers: state.knownIdentifiers,
+    statementRefusals: state.statementRefusals,
+    relianceHolds: state.relianceHolds,
+    relianceBindings: state.relianceBindings,
+    precedenceHolds: state.precedenceHolds,
+  };
+}
+
 /** Internal non-local return: no caller may continue after an emission was held. */
 class MessageReleaseError extends Error {
   constructor(readonly result: StepResult) {
@@ -1277,6 +1305,8 @@ export class AgentRuntime {
   private inboundCheckpointPending = false;
   private inboundWindows?: Record<string, number[]>;
   private readonly beginInbound: () => () => void;
+  /** The state as it was before the evaluation in progress. */
+  private savedBefore?: RuntimeState;
   /** Discards the inbound evaluation that is still running, if there is one. */
   private undoInbound?: () => void;
   private pendingRateRefusals?: {
@@ -1551,6 +1581,10 @@ export class AgentRuntime {
     this.beginInbound = () => {
       this.ensureRecordWritable();
       const before = this.state;
+      // Nothing that this evaluation changes is seen again unless the whole of it is saved.
+      const working = workingCopy(before);
+      this.state = working;
+      this.savedBefore = before;
       const head = this.ledger.head();
       const run = inbound.id;
       const decided = this.decided;
@@ -1559,7 +1593,8 @@ export class AgentRuntime {
       return () => {
         // Discard the unfinished evaluation, including verification rows and
         // the checks that would otherwise be attached to the next decision.
-        if (this.state !== before) return;
+        if (this.state !== working) return;
+        this.state = before;
         this.writtenTogether = undefined;
         this.decided = decided;
         inbound.id = run;
@@ -6697,16 +6732,17 @@ export class AgentRuntime {
    * with its message, unless only the lookup, the answer or our own capacity stood in the way.
    */
   private closeAnswered(result: StepResult): void {
+    const state = this.savedBefore!;
     const answer = this.senderAnswer;
     const reason = result.reason ?? "approval-denied";
-    const hold = answer && this.state.trustHolds[answer.requestId];
+    const hold = answer && state.trustHolds[answer.requestId];
     if (!hold || KEEPS_QUESTION.has(reason) || result.disposition !== "rejected") {
-      this.commitInbound({ ...this.state }, () => this.recordUnusedAnswer(reason));
+      this.commitInbound({ ...state }, () => this.recordUnusedAnswer(reason));
       return;
     }
-    const trustHolds = { ...this.state.trustHolds };
+    const trustHolds = { ...state.trustHolds };
     delete trustHolds[answer.requestId];
-    this.commitInbound({ ...this.state, trustHolds }, () => {
+    this.commitInbound({ ...state, trustHolds }, () => {
       this.recordUnusedAnswer(reason);
       this.dropRootQuestion(hold, reason);
     });
@@ -10792,7 +10828,7 @@ export class AgentRuntime {
         try {
           if (this.inboundWindows && !this.ended) {
             if (ended) this.closeAnswered(ended);
-            else this.commitInbound({ ...this.state });
+            else this.commitInbound({ ...this.savedBefore! });
           }
         } catch (error) {
           undo();
@@ -10800,6 +10836,7 @@ export class AgentRuntime {
         } finally {
           this.inboundWindows = undefined;
           this.undoInbound = undefined;
+          this.savedBefore = undefined;
         }
       });
   }
@@ -11714,26 +11751,8 @@ export class AgentRuntime {
     });
     if (sender.result.verdict === "ask-principal")
       return this.holdRootReview(sender, msg, wire, meta);
-    const answer = this.senderAnswer?.accepted && this.senderAnswer;
-    const trustHolds = { ...this.state.trustHolds };
-    const closed = heldAs.flatMap((id) => (trustHolds[id] ? [trustHolds[id]] : []));
-    for (const id of heldAs) delete trustHolds[id];
-    const now = Date.parse(this.now());
-    const seen = Object.fromEntries(
-      Object.entries(this.state.seen).filter(([id]) => this.liveReplay(id, now)),
-    );
-    const refused = () => ({
-      ...this.state,
-      trustHolds,
-      seen: {
-        ...seen,
-        [this.replayKeys(msg, true).refused]: {
-          ...replay,
-          disposition: "rejected" as const,
-          responses: [],
-        },
-      },
-    });
+    const run = this.rootEvaluation(checked, wire, meta, replay, heldAs);
+    const { answer, closed, seen, refused } = run;
     const refuse = (result: { reason: ReasonCode; detail: string }, retryable = false) => {
       if (!retryable && this.inboundWindows)
         this.commitInbound(refused(), () => {
@@ -11802,7 +11821,100 @@ export class AgentRuntime {
     if (!next.ok) this.reject(next.reason, next.detail);
     const conv = next.state;
     if (answer) admission.senderAnswerEnded = () => this.senderAnswerEnded(answer);
-    const result = await admission.complete(conv, msg, undefined, {
+    const result = await admission.complete(
+      conv,
+      msg,
+      undefined,
+      this.rootAdmission(conv, msg, admission, run, conversations),
+    );
+    // The principal can answer again when only the answer or the lookup ended.
+    if (!result.ok)
+      return refuse(
+        result,
+        !!answer &&
+          ["approval-denied", "stopped-by-principal", "lookup-failed"].includes(result.reason),
+      );
+    const outbound = await this.invokeHandler(conv, msg, handler, admission.representation).catch(
+      (error) => {
+        if (!(error instanceof MessageReleaseError)) throw error;
+        return { ...error.result, pending: error.result.pendingApproval };
+      },
+    );
+    this.commitInbound({
+      ...this.state,
+      seen: {
+        ...this.state.seen,
+        [msg.id]: {
+          ...replay,
+          disposition: outbound.disposition,
+          responses: this.state.seen[msg.id]?.responses ?? [],
+        },
+      },
+    });
+    return this.result(outbound.disposition, {
+      messageId: msg.id,
+      kind: msg.kind,
+      conversation: conv.id,
+      phase: conv.phase,
+      admitted: true,
+      messageDigest: replay.digest,
+      outbound: outbound.outbound,
+      ...(outbound.reason && { reason: outbound.reason }),
+      ...(outbound.detail && { detail: outbound.detail }),
+      ...(outbound.pending && { pendingApproval: outbound.pending }),
+    });
+  }
+
+  /** What one evaluation with trust roots knows apart from its message. */
+  private rootEvaluation(
+    checked: Extract<IntegrityResult, { ok: true }> & { roots: Answer },
+    wire: WireMessage,
+    meta: ReceiveMetadata,
+    replay: Omit<SeenEntry, "disposition" | "responses">,
+    heldAs: readonly string[],
+  ) {
+    const { message: msg } = checked;
+    const answer = this.senderAnswer?.accepted && this.senderAnswer;
+    const trustHolds = { ...this.state.trustHolds };
+    const closed = heldAs.flatMap((id) => (trustHolds[id] ? [trustHolds[id]] : []));
+    for (const id of heldAs) delete trustHolds[id];
+    const now = Date.parse(this.now());
+    const seen = Object.fromEntries(
+      Object.entries(this.state.seen).filter(([id]) => this.liveReplay(id, now)),
+    );
+    const refused = () => ({
+      ...this.state,
+      trustHolds,
+      seen: {
+        ...seen,
+        [this.replayKeys(msg, true).refused]: {
+          ...replay,
+          disposition: "rejected" as const,
+          responses: [],
+        },
+      },
+    });
+    return { checked, wire, meta, replay, answer, trustHolds, closed, seen, refused };
+  }
+
+  /** The one write that admits a message with trust roots, with everything the message brings. */
+  private rootAdmission(
+    conv: ConversationState,
+    msg: AnyMessage,
+    admission: Admission,
+    run: ReturnType<AgentRuntime["rootEvaluation"]>,
+    conversations = this.state.conversations,
+  ): RootAdmission {
+    const { checked, wire, meta, replay, answer, trustHolds, closed, seen, refused } = run;
+    const sender = checked.roots;
+    const at = conv.updatedAt;
+    const declaredPurpose =
+      msg.kind === "invoke"
+        ? msg.body.purpose
+        : msg.kind === "propose"
+          ? (msg.body.terms.purpose as string | undefined)
+          : undefined;
+    return {
       receipt: meta.admissionReceipt,
       stage: (memory, credentials, askMore) => {
         const task = this.options.gates?.taskId ?? conv.id;
@@ -11872,15 +11984,19 @@ export class AgentRuntime {
           duties: structuredClone(this.state.duties),
           domain: {
             ...this.state.domain,
-            ["_purpose:" + conv.id]: { owner: conv.id, value: msg.body.purpose! },
-            ["_standing-request:" + conv.id]: {
-              owner: conv.id,
-              value: {
-                actor: msg.from.actor!,
-                party: msg.from.onBehalfOf ?? "unknown",
-                items: msg.body.input.items ?? null,
+            ...(declaredPurpose && {
+              ["_purpose:" + conv.id]: { owner: conv.id, value: declaredPurpose },
+            }),
+            ...(msg.kind === "invoke" && {
+              ["_standing-request:" + conv.id]: {
+                owner: conv.id,
+                value: {
+                  actor: msg.from.actor!,
+                  party: msg.from.onBehalfOf ?? "unknown",
+                  items: msg.body.input.items ?? null,
+                },
               },
-            },
+            }),
           },
           recordMessages: { ...this.state.recordMessages },
           ...(answer && {
@@ -11950,43 +12066,7 @@ export class AgentRuntime {
           );
         };
       },
-    });
-    // The principal can answer again when only the answer or the lookup ended.
-    if (!result.ok)
-      return refuse(
-        result,
-        !!answer &&
-          ["approval-denied", "stopped-by-principal", "lookup-failed"].includes(result.reason),
-      );
-    const outbound = await this.invokeHandler(conv, msg, handler, admission.representation).catch(
-      (error) => {
-        if (!(error instanceof MessageReleaseError)) throw error;
-        return { ...error.result, pending: error.result.pendingApproval };
-      },
-    );
-    this.commitInbound({
-      ...this.state,
-      seen: {
-        ...this.state.seen,
-        [msg.id]: {
-          ...replay,
-          disposition: outbound.disposition,
-          responses: this.state.seen[msg.id]?.responses ?? [],
-        },
-      },
-    });
-    return this.result(outbound.disposition, {
-      messageId: msg.id,
-      kind: msg.kind,
-      conversation: conv.id,
-      phase: conv.phase,
-      admitted: true,
-      messageDigest: replay.digest,
-      outbound: outbound.outbound,
-      ...(outbound.reason && { reason: outbound.reason }),
-      ...(outbound.detail && { detail: outbound.detail }),
-      ...(outbound.pending && { pendingApproval: outbound.pending }),
-    });
+    };
   }
 
   /** The saved copy remains pending until the next checkpoint, even after a successful write. */
