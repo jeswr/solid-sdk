@@ -1243,8 +1243,10 @@ export class AgentRuntime {
   private keptPresentation: { id: Iri; before: number | undefined } | undefined;
   /** The principal's yes to a sender's changed key, while the held message is evaluated again. */
   private senderAnswer?: SenderAnswer;
-  /** With trust roots, the open questions about the message that is evaluated now. */
-  private heldNow: readonly string[] = [];
+  /** With trust roots, the open questions about the message evaluated now, once it is verified. */
+  private heldNow?: readonly string[];
+  /** The message evaluated now was refused for something that can change. */
+  private canRetry = false;
   private trustRetry?: {
     requestId: string;
     approvalId: Iri;
@@ -3317,8 +3319,8 @@ export class AgentRuntime {
   }
 
   private cancelApprovals(at: string): void {
-    if (this.inbound.roots) this.state.seen = this.endedRootQuestions().seen;
-    this.dropQuestions("stopped-by-principal", undefined, false, undefined, true);
+    if (this.inbound.roots) this.state.seen = this.endedRootQuestions(at).seen;
+    this.dropQuestions("stopped-by-principal", undefined, false, undefined, true, at);
     this.state.trustHolds = {};
     for (const conv of Object.values(this.state.conversations))
       if (conv.phase === "challenged")
@@ -6700,19 +6702,23 @@ export class AgentRuntime {
 
   /**
    * The rest of an evaluation that ended without a write of its own. The questions about its
-   * message close, and the message is not evaluated again, unless only the lookup, the answer or
-   * our own capacity stood in the way.
+   * message close, unless it can still come in: when only the lookup, the answer, our own capacity
+   * or something else that can change stood in the way. A verified message is not evaluated again.
    */
   private closeQuestions(result: StepResult): void {
     const reason = result.reason ?? "approval-denied";
     const trustHolds = { ...this.state.trustHolds };
     const ids =
-      result.disposition === "rejected" && !KEEPS_QUESTION.has(reason)
-        ? new Set([...this.heldNow, ...(this.senderAnswer ? [this.senderAnswer.requestId] : [])])
+      result.disposition === "rejected" && !this.canRetry && !KEEPS_QUESTION.has(reason)
+        ? new Set([
+            ...(this.heldNow ?? []),
+            ...(this.senderAnswer ? [this.senderAnswer.requestId] : []),
+          ])
         : [];
     const closed = [...ids].flatMap((id) => trustHolds[id] ?? []);
     for (const id of ids) delete trustHolds[id];
-    const replays = closed.map((hold) => this.refusedReplay(hold));
+    // A delivery that was not verified is no retry of the held message (CORE-IN-2a).
+    const replays = this.heldNow ? closed.map((hold) => this.refusedReplay(hold)) : [];
     this.commitInbound(
       { ...this.state, trustHolds, seen: Object.assign({ ...this.state.seen }, ...replays) },
       () => {
@@ -6723,11 +6729,11 @@ export class AgentRuntime {
   }
 
   /** The questions whose time is over, with what ends their messages. */
-  private endedRootQuestions() {
+  private endedRootQuestions(at = this.now()) {
     const holds = Object.entries(this.state.trustHolds);
     const questions = holds.length
       ? this.questionsForRecord().filter(
-          ({ kind, end }) => kind === "trust question" && !!end && !instantBefore(this.now(), end),
+          ({ kind, end }) => kind === "trust question" && !!end && !instantBefore(at, end),
         )
       : [];
     const digests = new Set(questions.map(({ actionDigest }) => actionDigest));
@@ -8607,6 +8613,7 @@ export class AgentRuntime {
     expiredOnly = false,
     digest?: string,
     closesWithoutAnswer = false,
+    at = this.now(),
   ): void {
     if (!expiredOnly && !digest && this.hasCommitments02()) {
       // A question dropped for a non-final reason can be asked afresh.
@@ -8671,7 +8678,6 @@ export class AgentRuntime {
             delete this.state.pending[id];
       return;
     }
-    const at = this.now();
     for (const question of this.questionsForRecord()) {
       if (conversation !== undefined && conversation !== question.conversation) continue;
       if (digest !== undefined && question.actionDigest !== digest) continue;
@@ -10811,7 +10817,8 @@ export class AgentRuntime {
         } finally {
           this.inboundWindows = undefined;
           this.undoInbound = undefined;
-          this.heldNow = [];
+          this.heldNow = undefined;
+          this.canRetry = false;
         }
       });
   }
@@ -11753,8 +11760,7 @@ export class AgentRuntime {
           this.recordUnusedAnswer(result.reason);
           for (const hold of closed) this.dropRootQuestion(hold, result.reason);
         });
-      // The same message can still come in, so a question that nobody answered stays.
-      if (retryable) this.heldNow = [];
+      if (retryable) this.canRetry = true;
       return this.result("rejected", {
         reason: result.reason,
         detail: result.detail,
@@ -21516,7 +21522,9 @@ export class AgentRuntime {
     if (!closed && target.kind !== "ended") return;
     const reason =
       target.kind === "ended" ? target.reason : this.approvalRefusal(approval.issuedAt);
-    // With trust roots, a yes that was refused during an outage has its row already.
+    // With trust roots, a yes that was refused during an outage has its row already. A row that no
+    // saved state covers is taken back first.
+    if (this.inbound.roots) this.ensureRecordWritable();
     if (!((closed || this.inbound.roots) && this.refusalRecorded(approval.id)))
       this.recordRefusedApproval(approval, reason);
     if (!closed) this.showRefusedApproval(approval.actionDigest, reason);
@@ -21557,6 +21565,7 @@ export class AgentRuntime {
     detail?: string,
   ): StepResult {
     const signed = verified.ok ? verified.approval : verified.expiredApproval;
+    if (this.inbound.roots) this.ensureRecordWritable();
     if (signed && !(this.inbound.roots && this.refusalRecorded(signed.id)))
       this.recordRefusedApproval(signed, reason);
     this.persist();

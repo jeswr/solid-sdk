@@ -101,6 +101,9 @@ async function fixture(
           ...f.handler,
           onInvoke,
           ...handler,
+          ...(handler.requiresRepresentation && {
+            description: { ...f.handler.description, access: "represented" as const },
+          }),
           ...(prose && { contentProfile: { vocabulary: {}, proseReply: { maxBytes: 1024 } } }),
         },
       ],
@@ -162,14 +165,15 @@ async function fixture(
     evidence: { role: string; format: string; value: string }[] = [],
     signer = world.key("robinAgent"),
     from = robin,
+    { number = 1, ...body }: { number?: number; basis?: object } = {},
   ) => ({
     format: "awp-jws-compact/0.1",
     jws: await signCompact(signer, TYP.message, {
-      ...f.message(1),
+      ...f.message(number),
       from: { actor: from.actor, onBehalfOf: from.party },
       createdAt: START,
       expiresAt: later(START, 3600),
-      body: { ...f.message(1).body, purpose: PURPOSE },
+      body: { ...f.message(number).body, purpose: PURPOSE, ...body },
       evidence,
     }),
   });
@@ -1242,16 +1246,43 @@ describe("outbound trust roots", () => {
     ) {
       const f = await fixture();
       const publish = (key: "bankAgent" | "new") =>
-        f.world.web.publish(WEB.bank, [
-          { key: f.world.key("bank"), for: "assertionMethod" },
+        f.world.web.publish(peer.actor, [
+          ...(peer === itself
+            ? [{ key: f.world.key("bank"), for: "assertionMethod" as const }]
+            : []),
           { key: f.world.key(key), for: "authentication" },
         ]);
-      if (peer === itself) await publish("bankAgent");
+      if (peer !== robin) await publish("bankAgent");
       await f.start(peer);
-      await (peer === itself ? publish("new") : changeRobin(f));
+      await (peer !== robin ? publish("new") : changeRobin(f));
       f.world.set({ domain: { principalDecides: true } });
-      const wire = await f.wire([], f.world.key("new"), peer);
-      const agent = await f.make({}, gates, handler);
+      const represented = peer.actor !== peer.party;
+      if (represented)
+        f.world.accept(root, direct, robinRoot({ root: WEB.bank, actions: [operation.id] }));
+      const mandate = async () => ({
+        role: "representation",
+        format: "jws-compact",
+        value: await signCompact(f.world.key("bank"), TYP.representation, {
+          type: "RepresentationStatement",
+          id: "urn:representation:bank",
+          party: peer.party,
+          actor: peer.actor,
+          actorKid: f.world.key("new").kid,
+          operations: [operation.id],
+          issuedAt: START,
+          validFrom: START,
+          validUntil: later(START, 3600),
+        }),
+      });
+      const wire = represented
+        ? await f.wire([await mandate()], f.world.key("new"), peer, {
+            basis: { kind: "represented" },
+          })
+        : await f.wire([], f.world.key("new"), peer);
+      const agent = await f.make({}, gates, {
+        ...handler,
+        ...(represented && { requiresRepresentation: true }),
+      });
       const before = f.world.settings.continuity;
       expect(await agent.receive(wire)).toMatchObject({
         disposition: "pending-approval",
@@ -1461,6 +1492,8 @@ describe("outbound trust roots", () => {
       });
       // The refusal, the unused yes and the end of the question are one write.
       expect(rows).toHaveBeenCalledTimes(1);
+      // This delivery was not verified, so the held message is not a retry of it.
+      expect(f.store.load().seen).toEqual({});
       expect(f.store.load()).toMatchObject({ trustHolds: {}, usedApprovals: {} });
       expect(f.rows("approval-refused")).toHaveLength(1);
       expect(f.rows("question-dropped")).toHaveLength(1);
@@ -1643,8 +1676,40 @@ describe("outbound trust roots", () => {
       expect(Object.values(f.store.load().seen)).toMatchObject([{ disposition: "rejected" }]);
     });
 
+    it("keeps the question after a yes when the mandate can't be checked now", async () => {
+      const f = await held(bank);
+      await f.world.web.publish(WEB.bank, [{ key: f.world.key("other"), for: "assertionMethod" }]);
+      const yes = await f.answer("approve");
+      const refused = await f.agent.submitTrustDecision(f.id, yes);
+      expect(refused).toMatchObject({ disposition: "rejected", outbound: [] });
+      expect(refused.reason).toBe("unknown-key");
+      expect(Object.keys(f.store.load().trustHolds)).toEqual([f.id]);
+      expect(f.store.load().seen).toEqual({});
+      await f.world.web.publish(WEB.bank, [{ key: f.world.key("bank"), for: "assertionMethod" }]);
+      expect(await f.agent.submitTrustDecision(f.id, yes)).toMatchObject({ admitted: true });
+    });
+
+    it("writes the row about a late yes again when its first write was not saved", async () => {
+      const f = await held();
+      const yes = await f.answer("approve");
+      f.world.pass(1);
+      await f.agent.stop(await instruct(f, "stop", 1));
+      const spy = vi.spyOn(f.store, "save").mockImplementation(() => {
+        throw new Error("disk full");
+      });
+      await expect(f.agent.submitTrustDecision(f.id, yes)).rejects.toThrow("disk full");
+      spy.mockRestore();
+      const { agent } = f;
+      for (let i = 0; i < 2; i++) await agent.submitTrustDecision(f.id, yes);
+      expect(f.rows("approval-refused")).toHaveLength(1);
+      await (await f.make()).receive(f.wire);
+      expect(f.rows("approval-refused")).toHaveLength(1);
+    });
+
     it("replaces a question also when there is no room for another", async () => {
       const f = await held();
+      await f.agent.receive(await f.sign([], f.world.key("new"), robin, { number: 2 }));
+      expect(Object.keys(f.agent.pendingTrustRequests())).toHaveLength(2);
       const agent = await f.make({ limits: { maxOpenConversations: 1 } });
       const third = f.world.key("other");
       await f.world.web.publish(WEB.robin, [
@@ -1654,7 +1719,8 @@ describe("outbound trust roots", () => {
       expect(await agent.receive(await f.sign([], third))).toMatchObject({
         disposition: "pending-approval",
       });
-      expect(Object.values(agent.pendingTrustRequests())).toMatchObject([{ kid: third.kid }]);
+      const kids = Object.values(agent.pendingTrustRequests()).map(({ kid }) => kid);
+      expect(kids.sort()).toEqual([f.world.key("new").kid, third.kid].sort());
     });
 
     it("leaves the yes unused when the admission can't be saved", async () => {
