@@ -9,7 +9,7 @@
 
 **Configuration.** <https://answerableagents.org/ns/config/baseline/0.1>
 
-Checked: one approval for one action, from the approver who was asked, before the action (CORE-E-7); each answer of an approver has a question before it (CORE-E-14). Not checked: the digests, the expiry, that it is used once, and that the mandate lets this approver approve (CORE-E-7); how long a question stays open (CORE-E-14); CORE-OUT-7 as a whole. [All checks](checks.md).
+Checked: an approval of the actions that were asked about, from the approver who was asked, before them; that it covers one action, or an acceptance with its delivery; that each of these messages relies on it (CORE-E-7); each answer of an approver, and each end of a question, has the question before it (CORE-E-14). Not checked: the digests, the expiry, that it is used once, and that the mandate lets this approver approve (CORE-E-7); how long a question stays open (CORE-E-14); CORE-OUT-7 as a whole. [All checks](checks.md).
 
 ## The figure in words
 
