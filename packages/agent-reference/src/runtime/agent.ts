@@ -10637,9 +10637,11 @@ export class AgentRuntime {
       record &&
       ((admitted && rememberCredentials) ||
         (admission.admitted && representationIndex !== undefined))
-    )
+    ) {
+      // `keepPresentation` saved the index for a stop part-way. Keep it only where it is needed.
+      const { representationIndex: _, ...finished } = record;
       this.state.recordMessages[msg.id] = {
-        ...record,
+        ...finished,
         ...(admitted && rememberCredentials ? { credentialsAdmitted: true } : {}),
         ...(representationIndex !== undefined &&
         (this.statusAnswers ||
@@ -10649,6 +10651,7 @@ export class AgentRuntime {
           ? { representationIndex }
           : {}),
       };
+    }
     const conv = this.state.conversations[msg.conversation];
     if (admitted && conv && ["invoke", "accept", "challenge"].includes(msg.kind)) {
       const operation = msg.kind === "invoke" ? msg.body.operation : conv.operation;
@@ -12376,6 +12379,17 @@ export class AgentRuntime {
     return this.applyReply(this.mustConversation(conv.id), msg, reply, handler);
   }
 
+  /**
+   * Save which mandate the gate accepted before anything the message starts is saved, so that a
+   * later message is judged against it also when the process stops before this one is finished.
+   */
+  private keepPresentation(id: Iri): void {
+    const record = this.state.recordMessages[id];
+    const representationIndex = this.admission?.representationIndex;
+    if (record && this.admission?.admitted && representationIndex !== undefined)
+      this.state.recordMessages[id] = { ...record, representationIndex };
+  }
+
   /** The inbound gate's remaining checks and decision, right before the core sees `msg`. */
   private async admitToCore(
     conv: ConversationState,
@@ -12411,6 +12425,7 @@ export class AgentRuntime {
       this.dropQuestions(r.reason, conv.id);
       return reply;
     }
+    this.keepPresentation(msg.id);
     conv = this.saveConversation(closing?.finalState() ?? conv);
     const declaredPurpose =
       msg.kind === "invoke"
