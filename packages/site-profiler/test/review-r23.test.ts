@@ -3,7 +3,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { type Operation, SCHEMA } from "@jeswr/site-model";
-import type { Browser, BrowserContext } from "playwright";
+import type { Browser, BrowserContext, Request } from "playwright";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { crawl } from "../src/crawl.js";
 import { addFilterInputs } from "../src/filters.js";
@@ -12,7 +12,9 @@ import { performLogin, probeCandidates } from "../src/login.js";
 import { addNavigationInputs } from "../src/navigation-inputs.js";
 import { launchChromium, profileSite } from "../src/profile.js";
 import { Recorder } from "../src/recorder.js";
+import { analyseScripts } from "../src/scripts.js";
 import { discoverCredentialSources, discoverSessionTokens } from "../src/session-tokens.js";
+import { SiteGuard } from "../src/site-guard.js";
 import { candidateFromForm, candidateFromScriptCall, clusterRequests } from "../src/templates.js";
 import type { RecordedRequest } from "../src/types.js";
 import { isCredentialParam, linkedCredentials, urlCredentials } from "../src/url-credentials.js";
@@ -280,6 +282,38 @@ describe("the site's origin", () => {
     expect(urls).not.toContain("/image?srcdoc");
   });
 
+  it("remembers a sandbox when an earlier check of the frame ends later", async () => {
+    const guard = new SiteGuard({} as BrowserContext, origin, {
+      refuses: () => false,
+      redirected: () => {},
+    });
+    const answers: ((sandboxed: boolean) => void)[] = [];
+    Object.assign(guard, {
+      fromPopup: () => false,
+      runsApart: async () => false,
+      inSandbox: () => new Promise<boolean>((resolve) => answers.push(resolve)),
+    });
+    const frame = { parentFrame: () => ({}), url: () => `${origin}/frame` };
+    const request = (navigation: boolean) =>
+      ({ frame: () => frame, isNavigationRequest: () => navigation }) as unknown as Request;
+    const checks = [guard.covers(request(true)), guard.covers(request(true))];
+    answers[1]?.(true);
+    await checks[1];
+    answers[0]?.(false);
+    await checks[0];
+    expect(await guard.covers(request(false))).toBe(false);
+  });
+
+  it("checks the whole address of its own requests", async () => {
+    const { recorder } = await recording();
+    const url = `${origin}/orders/cancel.xml`;
+    expect(recorder.refuses({ method: "GET", url })).toBe(false);
+    expect(recorder.refusesOwn(url)).toBe(true);
+    recorder.phase = "demonstration";
+    expect(recorder.refusesOwn(url)).toBe(true);
+    expect(recorder.refusesOwn(`${origin}/orders/42.xml`)).toBe(false);
+  });
+
   it("loads nothing for a frame whose document has no address", async () => {
     const image = (name: string) => `<img src="/image?${name}">`;
     pages.set(
@@ -542,6 +576,68 @@ describe("the sign-in submission", () => {
     expect((await performLogin(context, recorder, `${origin}/`, credentials)).success).toBe(true);
   });
 
+  it("does not send a form whose buttons are all disabled", async () => {
+    pages.set(
+      "/",
+      html(`<form id="f" method="post" action="/dispatch"><input name="user">
+        <input type="password" name="pw"></form><button form="f" disabled>Sign in</button>`),
+    );
+    const { context, recorder } = await recording();
+    const login = await performLogin(context, recorder, `${origin}/`, credentials);
+    expect(login).toMatchObject({ success: false, error: expect.stringMatching(/disabled/) });
+    expect(hits.filter((hit) => hit.method === "POST")).toEqual([]);
+  });
+
+  it("uses a button that stands outside the form", async () => {
+    pages.set(
+      "/",
+      html(`<form id="f" method="post" action="/dispatch"><input name="user">
+        <input type="password" name="pw"></form><button form="f" name="action" value="login">Go</button>`),
+    );
+    pages.set("/dispatch", dispatch);
+    pages.set("/home", html("<h1>Welcome</h1>"));
+    const { context, recorder } = await recording();
+    expect((await performLogin(context, recorder, `${origin}/`, credentials)).success).toBe(true);
+  });
+
+  it.each([
+    ["a button's own method", "", 'formmethod="get"'],
+    ["a method that changed", 'onsubmit="this.method = `get`"', ""],
+    [
+      "a script",
+      "onsubmit=\"event.preventDefault(); location.href = '/home?next=' + encodeURIComponent('/a?p=' + encodeURIComponent(this.pw.value))\"",
+      "",
+    ],
+  ])("keeps the password out of every address: %s", async (_name, form, button) => {
+    pages.set(
+      "/",
+      html(`<form method="post" action="/dispatch" ${form}><input name="user">
+        <input type="password" name="pw"><button ${button}>Sign in</button></form>`),
+    );
+    pages.set("/home", html("<h1>Welcome</h1>"));
+    const { context, recorder } = await recording();
+    const password = "fixture pass&wörd+1";
+    const login = await performLogin(context, recorder, `${origin}/`, {
+      username: "alex",
+      password,
+    });
+    expect(login.success).toBe(false);
+    expect(hits.map((hit) => hit.url).filter((url) => /fixture/.test(url))).toEqual([]);
+  });
+
+  it("waits for a field that a script enables", async () => {
+    pages.set(
+      "/",
+      signIn(`const pw = document.querySelector("[name=pw]"); pw.disabled = true;
+        setTimeout(() => { pw.disabled = false; }, 700);`),
+    );
+    pages.set("/dispatch", dispatch);
+    pages.set("/home", html("<h1>Welcome</h1>"));
+    const { context, recorder } = await recording();
+    const login = await performLogin(context, recorder, `${origin}/`, credentials);
+    expect(login).toMatchObject({ success: true, loginPageUrl: `${origin}/` });
+  });
+
   it("waits for a form that a script adds", async () => {
     pages.set(
       "/",
@@ -579,6 +675,37 @@ describe("the sign-in submission", () => {
     pages.set("/home", html("<h1>Welcome</h1>"));
     const { context, recorder } = await recording();
     recorder.flushTimeoutMs = 500;
+    expect((await performLogin(context, recorder, `${origin}/`, credentials)).success).toBe(true);
+  });
+
+  it("takes them also when the stream breaks off at once", async () => {
+    pages.set(
+      "/",
+      signIn(
+        `document.querySelector("form").addEventListener("submit", (event) => {
+           event.preventDefault();
+           fetch("/dispatch", { method: "POST", body: new URLSearchParams(new FormData(event.target)) })
+             .then((r) => r.text()).catch(() => {}).then(() => { location.href = "/home"; });
+         });`,
+      ),
+    );
+    pages.set("/dispatch", (_req, res) => {
+      res.writeHead(200, {
+        "content-type": "text/event-stream",
+        "set-cookie": "sid=fixture-session; Path=/",
+      });
+      res.write("data: welcome\n\n", () => res.destroy());
+    });
+    pages.set("/home", html("<h1>Welcome</h1>"));
+    const { context, recorder } = await recording();
+    // As when the headers of the answer take longer to read than the stream takes to break off.
+    context.on("response", (response) => {
+      const read = response.allHeaders.bind(response);
+      response.allHeaders = async () => {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return read();
+      };
+    });
     expect((await performLogin(context, recorder, `${origin}/`, credentials)).success).toBe(true);
   });
 
@@ -991,6 +1118,10 @@ it("recognises only the form that signed in", () => {
   ).toEqual(known);
   expect(form(hidden("op", "account:reset") + hidden("csrf", "one"))).not.toEqual(known);
   expect(form(hidden("csrf", "one"))).not.toEqual(known);
+  // An address counts unless its name says that it is the way back.
+  expect(form(hidden("op", "/account/login"))).not.toEqual(form(hidden("op", "/account/reset")));
+  for (const name of ["return_url", "redirectTo", "RETURNURL", "_wp_http_referer"])
+    expect(form(hidden(name, "/items")), name).toEqual(form(hidden(name, "/other")));
   // A value that is new on every load can't be told from one that says what the form does.
   const built = (id: string) => form(hidden("build", id));
   expect(built("form-e5f6a7b8")).not.toEqual(built("form-a1b2c3d4"));
@@ -1168,6 +1299,52 @@ describe("credentials in addresses", () => {
     expect(secrets.has(`${key}-broken`)).toBe(true);
   });
 
+  it("reads the comments of a script and of a page", async () => {
+    for (const body of [
+      `/* old: "?sid=${key}-1" */ load("/items"); // then '?token=${key}-2'`,
+      `<h1>Items</h1><!-- ?sid=${key}-1 --><script>load(); // "?token=${key}-2"</script>`,
+    ])
+      expect(linkedCredentials(body, `${origin}/`).sort()).toEqual([`${key}-1`, `${key}-2`]);
+  });
+
+  it("leaves a script out where it stands, and counts it", async () => {
+    const broken = `load(\`\${open}\`; const =`;
+    const { recorder, page } = await recording();
+    const body = recorder.responseBody(`<!--${broken}--><script>${broken}</script><p>é</p>`, {
+      url: `${origin}/items`,
+      contentType: "text/html",
+      resourceType: "document",
+    });
+    expect(body).toBe(`<!--${broken}--><script></script><p>é</p>`);
+    pages.set("/", html('<script src="/broken.js"></script><script src="/empty.js"></script>'));
+    for (const [path, text] of [
+      ["/broken.js", broken],
+      ["/empty.js", ""],
+    ] as const)
+      pages.set(path, (_req, res) => {
+        res.setHeader("content-type", "text/javascript");
+        res.end(text);
+      });
+    await page.goto(`${origin}/`);
+    await settled(recorder);
+    expect(analyseScripts(recorder.trace).skipped).toBe(1);
+  });
+
+  it("remembers what a text area and a select hold", () => {
+    const { secrets } = discoverCredentialSources(
+      [
+        {
+          url: `${origin}/items`,
+          html: `<textarea name="secret">fixture-a-1234</textarea><textarea name="note">fixture-n-1234</textarea>
+            <select name="token"><option value="fixture-b-1234">One</option><option>fixture-c-1234</option></select>`,
+        },
+      ],
+      [],
+    );
+    for (const value of ["a", "b", "c"]) expect(secrets.has(`fixture-${value}-1234`)).toBe(true);
+    expect(secrets.has("fixture-n-1234")).toBe(false);
+  });
+
   it("remembers them from controls that were never sent", () => {
     const { secrets } = discoverCredentialSources(
       [
@@ -1292,6 +1469,13 @@ describe("a signed-in read", () => {
           : answer({ data: { message: "Your session has expired", loginUrl: "/login" } }),
     });
     expect(probe).toBe("https://shop.test/account");
+  });
+
+  it("is no probe when the answer without the session failed for another reason", async () => {
+    const probe = await findProbeUrl(["https://shop.test/account"], {
+      get: async (_url, { signedIn }) => answer(signedIn ? { name: "Alex" } : { ok: false }),
+    });
+    expect(probe).toBeUndefined();
   });
 
   it("is proved by an ordinary answer", async () => {

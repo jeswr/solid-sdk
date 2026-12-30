@@ -451,8 +451,11 @@ export interface ScriptAnalysis {
 /** Analyse one script. `scriptUrl` resolves relative URLs; only calls on its origin are kept. */
 export const SCRIPT_SIZE_LIMIT = 512 * 1024;
 
-function parseScript(source: string): N {
+function parseScript(source: string, comments: string[] = []): N {
   const opts = {
+    onComment: (_block: boolean, text: string) => {
+      comments.push(text);
+    },
     ecmaVersion: "latest" as const,
     locations: true,
     allowHashBang: true,
@@ -462,6 +465,7 @@ function parseScript(source: string): N {
   try {
     return parse(source, { ...opts, sourceType: "script" }) as unknown as N;
   } catch {
+    comments.length = 0;
     return parse(source, { ...opts, sourceType: "module" }) as unknown as N;
   }
 }
@@ -469,12 +473,13 @@ function parseScript(source: string): N {
 /** Stands for the parts of a template literal that only the running script knows. */
 export const UNKNOWN_PART = "profiler0unknown0part";
 
-/** The texts that a script holds, or undefined when it can't be parsed. */
-export function scriptTexts(source: string): string[] | undefined {
+/** The texts and comments that a script holds, or undefined when it can't be parsed. */
+export function scriptTexts(source: string): { texts: string[]; comments: string[] } | undefined {
   const texts: string[] = [];
+  const comments: string[] = [];
   try {
     if (Buffer.byteLength(source, "utf8") > SCRIPT_SIZE_LIMIT) return undefined;
-    walk(parseScript(source), (node) => {
+    walk(parseScript(source, comments), (node) => {
       if (node.type === "Literal" && typeof node.value === "string") texts.push(node.value);
       if (node.type !== "TemplateLiteral") return;
       const parts = list(node, "quasis").map((quasi) => {
@@ -486,7 +491,7 @@ export function scriptTexts(source: string): string[] | undefined {
   } catch {
     return undefined;
   }
-  return texts;
+  return { texts, comments };
 }
 
 /** Credential literals are evidence only: the contract cannot replay script variables. */
@@ -749,9 +754,10 @@ export function analyseScripts(
   const calls: ScriptCall[] = [];
   let skipped = 0;
   for (const request of requests) {
-    if (request.resourceType !== "script" || !request.bodySample || seen.has(request.url)) continue;
+    if (request.resourceType !== "script" || seen.has(request.url)) continue;
+    if (!request.bodySample && !request.bodyTruncated) continue;
     seen.add(request.url);
-    if (request.bodyTruncated) {
+    if (request.bodyTruncated || !request.bodySample) {
       skipped++;
       continue;
     }

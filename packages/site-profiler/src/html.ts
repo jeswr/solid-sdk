@@ -12,7 +12,12 @@ import { parseDocument } from "htmlparser2";
 export type { Document, Element } from "domhandler";
 
 export function parseHtml(html: string): Document {
-  return parseDocument(html, { lowerCaseAttributeNames: true, lowerCaseTags: true });
+  return parseDocument(html, {
+    lowerCaseAttributeNames: true,
+    lowerCaseTags: true,
+    withStartIndices: true,
+    withEndIndices: true,
+  });
 }
 
 export function elementChildren(node: Document | Element): Element[] {

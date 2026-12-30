@@ -75,15 +75,20 @@ export function withoutUnreadableScripts(body: string, script: boolean): string 
   const unreadable = (text: string) => text.includes("${") && !scriptTexts(text);
   if (script) return unreadable(body) ? "" : body;
   if (!body.includes("${") || !/^\s*</.test(body)) return body;
-  let out = body;
+  const parts: string[] = [];
+  let from = 0;
   for (const el of descendants(parseHtml(body))) {
     // Data and templates of the page's own have another type.
     if (el.name !== "script" || !/^$|script|^module$/i.test((el.attribs.type ?? "").trim()))
       continue;
+    // By its place in the page: the same text may stand elsewhere too.
     for (const child of el.children)
-      if (child.type === "text" && unreadable(child.data)) out = out.replace(child.data, () => "");
+      if (child.type === "text" && unreadable(child.data)) {
+        parts.push(body.slice(from, child.startIndex ?? from));
+        from = (child.endIndex ?? body.length - 1) + 1;
+      }
   }
-  return out;
+  return parts.join("") + body.slice(from);
 }
 
 /** The credentials in the addresses that a page, script or JSON answer mentions. */
@@ -99,15 +104,20 @@ export function linkedCredentials(body: string, base: string): string[] {
     }
   };
   const script = (text: string) => {
-    const texts = scriptTexts(text);
-    for (const found of texts ?? []) link(found);
-    if (texts) return;
+    const parsed = scriptTexts(text);
+    if (!parsed) return prose(text);
+    for (const found of parsed.texts) link(found);
+    for (const comment of parsed.comments) prose(comment);
+  };
+  /** A comment, or a script that can't be parsed. */
+  const prose = (text: string) => {
     for (const [, , literal = ""] of text.matchAll(STRING_LITERAL)) link(unescaped(literal));
     // Without its syntax, every value under such a name counts, up to where it can end.
     for (const [, name = "", value = ""] of text.matchAll(NAMED_VALUE))
       if (isCredentialParam(name)) out.add(value);
   };
   const html = (text: string) => {
+    for (const [, comment = ""] of text.matchAll(/<!--(.*?)-->/gs)) prose(comment);
     for (const el of descendants(parseHtml(text))) {
       for (const [name, value] of Object.entries(el.attribs)) {
         if (/^on/i.test(name)) script(value);

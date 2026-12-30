@@ -203,14 +203,22 @@ export async function verifyOperations(
 }
 
 /**
- * True when an answer says itself, whatever its status and media type, that it holds no signed-in
- * data: an authentication challenge, a sign-in page, or a JSON failure or ended-session notice.
+ * True when an answer says itself, whatever its status and media type, that a sign-in is missing:
+ * an authentication challenge, a sign-in page or an ended-session notice.
  */
+function asksForSignIn(response: ReplayResponse, url: string): boolean {
+  return (
+    response.authenticationFailure === true ||
+    reportsSessionEnd(response) ||
+    parseForms(response.body, url).some((f) => f.hasPassword)
+  );
+}
+
+/** True when an answer holds no signed-in data, also for a failure that has another cause. */
 function deniesAccess(response: ReplayResponse, url: string): boolean {
-  if (response.authenticationFailure || reportsSessionEnd(response)) return true;
+  if (asksForSignIn(response, url)) return true;
   const doc = tryJson(response.body);
-  if (doc !== undefined && (jsonRootFailure(doc) || jsonFailure(doc))) return true;
-  return parseForms(response.body, url).some((f) => f.hasPassword);
+  return doc !== undefined && (jsonRootFailure(doc) || jsonFailure(doc));
 }
 
 /** The first candidate that answers 200 signed in and redirects or refuses signed out. */
@@ -222,7 +230,7 @@ export async function findProbeUrl(
     const anon = await replayer.get(url, { signedIn: false }).catch(() => undefined);
     if (!anon) continue;
     const refused =
-      deniesAccess(anon, url) ||
+      asksForSignIn(anon, url) ||
       (anon.status >= 300 && anon.status < 400) ||
       anon.status === 401 ||
       anon.status === 403;
@@ -244,10 +252,9 @@ export function playwrightReplayer(
   phase: "probe" | "verify",
   loginEvidence: () => CookieSecretContext = () => ({}),
 ): Replayer {
-  /** The browser's rule for requests, on the address that is about to be sent. */
+  /** Checked on the address that is about to be sent. */
   const mustNotChange = (url: string) => {
-    if (recorder.refuses({ method: "GET", url }))
-      throw new Error("The address may change something");
+    if (recorder.refusesOwn(url)) throw new Error("The address may change something");
   };
   return {
     async get(
