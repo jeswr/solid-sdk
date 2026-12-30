@@ -2076,3 +2076,14 @@ section > .hlt-records {
   border-radius: 8px;
   cursor: pointer;
 }
+.hlt-allergy-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-block-start: var(--space-3);
+}
+.hlt-allergy button {
+  overflow-wrap: anywhere;
+  text-align: start;
+  padding-block: var(--space-2);
+}

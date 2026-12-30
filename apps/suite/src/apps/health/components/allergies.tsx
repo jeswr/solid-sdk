@@ -1,0 +1,253 @@
+// AUTHORED-BY GPT-6.3 Astra
+"use client";
+
+import { Button, Input, Textarea } from "@jeswr/suite-ui";
+import { useCallback, useState } from "react";
+import {
+  type Allergy,
+  type AllergyDraft,
+  allergyText,
+  blankAllergy,
+  loadAllergies,
+  matchAllergy,
+  noneName,
+  removeAllergy,
+  saveAllergy,
+} from "../lib/data/allergies";
+import { diaryDay } from "../lib/diary-time";
+import { useHealth, useHealthResource } from "../state/health-context";
+import { HealthForm } from "./health-form";
+import { HealthSheet, useFinish } from "./health-sheet";
+
+const empty = (items: Allergy[]) => !items.length;
+function useAllergies() {
+  const { store } = useHealth();
+  return useHealthResource(
+    useCallback(() => loadAllergies(store), [store]),
+    empty,
+  );
+}
+
+export function AllergyMatch({ name }: { name: string }) {
+  const state = useAllergies();
+  if (state.status === "error") return <p role="alert">Couldn't check your allergy list.</p>;
+  const match = state.status === "ready" && matchAllergy(state.data, name);
+  return (
+    <div role="status">
+      {match && (
+        <p className="hlt-info-note">
+          This name matches your active {match.kind === "unsure" ? "record" : match.kind} for{" "}
+          {match.name}. Check the name. You can still save this medicine.
+        </p>
+      )}
+    </div>
+  );
+}
+
+type Restore = () => Promise<void>;
+type Editor = { old?: Allergy; statement: boolean };
+function AllergySheet({
+  editor,
+  onClose,
+  onDelete,
+}: {
+  editor: Editor;
+  onClose(): void;
+  onDelete(undo: Restore): void;
+}) {
+  const { old, statement } = editor;
+  const { store, mutate, clock } = useHealth();
+  const [id] = useState(() => old?.id ?? crypto.randomUUID());
+  const [draft, set] = useState<AllergyDraft>(
+    () =>
+      old ??
+      (statement
+        ? { ...blankAllergy, kind: "none", name: noneName, date: diaryDay(clock) }
+        : blankAllergy),
+  );
+  const [changed, dirty] = useState(false);
+  const [saving, busy] = useState(false);
+  const [confirm, ask] = useState(false);
+  const [error, fail] = useState("");
+  const finish = useFinish(onClose);
+  const field = (key: keyof AllergyDraft) => ({
+    id: `hlt-allergy-${key}`,
+    value: draft[key],
+    onChange: ({ target }: { target: { value: string } }) => {
+      set({ ...draft, [key]: target.value });
+      dirty(true);
+      ask(false);
+    },
+  });
+  async function send(remove = false) {
+    busy(true);
+    fail("");
+    try {
+      if (remove && old) onDelete(await mutate(() => removeAllergy(store, old), undefined, true));
+      else await mutate(() => saveAllergy(store, id, draft, old), "Allergy record saved", true);
+      finish();
+    } catch {
+      busy(false);
+      fail(
+        "Couldn't save this change. Check your connection or reopen the latest record. Your entries are still here.",
+      );
+    }
+  }
+  return (
+    <HealthSheet
+      title={
+        statement ? noneName : old ? "Edit allergy or intolerance" : "Add allergy or intolerance"
+      }
+      onClose={onClose}
+      unsaved={changed}
+    >
+      {(close) => (
+        <HealthForm
+          saving={saving}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void send();
+          }}
+        >
+          {statement ? (
+            <p>On this date I had no known allergies.</p>
+          ) : (
+            <>
+              <label htmlFor="hlt-allergy-name">Allergy or intolerance to</label>
+              <Input required pattern=".*\S.*" {...field("name")} />
+              <label htmlFor="hlt-allergy-kind">Kind</label>
+              <select {...field("kind")}>
+                <option value="unsure">Not sure</option>
+                <option value="allergy">Allergy</option>
+                <option value="intolerance">Intolerance</option>
+              </select>
+              <label htmlFor="hlt-allergy-reaction">Reaction</label>
+              <Textarea {...field("reaction")} />
+              <label htmlFor="hlt-allergy-severity">How serious was it?</label>
+              <select {...field("severity")}>
+                <option value="">Not sure</option>
+                <option value="mild">Mild</option>
+                <option value="moderate">Moderate</option>
+                <option value="severe">Severe</option>
+              </select>
+            </>
+          )}
+          <label htmlFor="hlt-allergy-date">{statement ? "Statement date" : "First noticed"}</label>
+          <Input type="date" max={diaryDay(clock)} required={statement} {...field("date")} />
+          {!statement && (
+            <>
+              <label htmlFor="hlt-allergy-confirmedBy">Who confirmed it?</label>
+              <Input {...field("confirmedBy")} />
+              <label htmlFor="hlt-allergy-verification">Verification</label>
+              <select {...field("verification")}>
+                <option value="unconfirmed">Unconfirmed</option>
+                <option value="presumed">Presumed</option>
+                <option value="confirmed">Confirmed</option>
+              </select>
+              <label htmlFor="hlt-allergy-status">Status</label>
+              <select {...field("status")}>
+                <option value="active">Still active</option>
+                <option value="inactive">No longer active</option>
+                <option value="resolved">Resolved</option>
+                {draft.status === "unknown" && <option value="unknown">Unknown</option>}
+              </select>
+              <label htmlFor="hlt-allergy-note">Notes</label>
+              <Textarea {...field("note")} />
+            </>
+          )}
+          {error && <p role="alert">{error}</p>}
+          {confirm && <p role="alert">Delete the record for {old?.name}?</p>}
+          <div className="hlt-form-actions">
+            {old && (
+              <Button
+                type="button"
+                variant={confirm ? "destructive" : "ghost"}
+                onClick={() => (confirm ? void send(true) : ask(true))}
+              >
+                {confirm ? "Yes, delete" : "Delete"}
+              </Button>
+            )}
+            <Button type="button" variant="outline" onClick={close}>
+              Cancel
+            </Button>
+            <Button type="submit">
+              {saving ? "Saving…" : statement ? "Save statement" : "Save allergy"}
+            </Button>
+          </div>
+        </HealthForm>
+      )}
+    </HealthSheet>
+  );
+}
+
+export function Allergies() {
+  const state = useAllergies();
+  const { invalidate, mutate, saving } = useHealth();
+  const [editor, edit] = useState<Editor>();
+  const [undo, restore] = useState<Restore>();
+  const list = state.status === "ready" ? state.data : [];
+  return (
+    <section id="allergies" className="hlt-panel" aria-label="Allergies and intolerances">
+      <h2>Allergies and intolerances</h2>
+      {state.status === "loading" ? (
+        <p role="status">Loading allergies…</p>
+      ) : state.status === "error" ? (
+        <p role="alert">
+          Couldn't read allergies.{" "}
+          <button type="button" onClick={invalidate}>
+            Try again
+          </button>
+        </p>
+      ) : (
+        <>
+          {list.length === 0 && <p className="hlt-muted">No allergy information recorded.</p>}
+          {list.map((item) => (
+            <p key={item.id} className="hlt-allergy">
+              <button
+                className="hlt-text-button"
+                type="button"
+                onClick={() => edit({ old: item, statement: item.kind === "none" })}
+              >
+                {allergyText(item, true)}
+              </button>
+            </p>
+          ))}
+          <div className="hlt-allergy-actions">
+            <Button variant="outline" size="sm" onClick={() => edit({ statement: false })}>
+              Add allergy
+            </Button>
+            {!list.some((item) => item.kind === "none" || item.status === "active") && (
+              <Button size="sm" variant="ghost" onClick={() => edit({ statement: true })}>
+                Record no known allergies
+              </Button>
+            )}
+          </div>
+        </>
+      )}
+      {undo && (
+        <div role="status">
+          Record deleted.{" "}
+          <Button
+            variant="outline"
+            disabled={!!saving}
+            onClick={() =>
+              void mutate(undo, "Record restored").then(
+                () => restore(undefined),
+                () => {},
+              )
+            }
+          >
+            Undo
+          </Button>
+        </div>
+      )}
+      {editor && (
+        <AllergySheet
+          editor={editor}
+          onClose={() => edit(undefined)}
+          onDelete={(fn) => restore(() => fn)}
+        />
+      )}
+    </section>
+  );
+}

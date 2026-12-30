@@ -25,6 +25,7 @@ import { clockLabel } from "../lib/format";
 import { DAYS } from "../lib/medication/calendar-rule";
 import { HealthPrivacyError } from "../lib/model/privacy";
 import { useHealth } from "../state/health-context";
+import { AllergyMatch } from "./allergies";
 import { HealthForm } from "./health-form";
 import { HealthSheet, useFinish } from "./health-sheet";
 
@@ -239,6 +240,7 @@ export function RecordSheet({
           </p>
           {kind === "medications" && (
             <>
+              <AllergyMatch name={form.watch("name")} />
               <label htmlFor="hlt-dose">Dose</label>
               <Input id="hlt-dose" placeholder="1 tablet" {...described("dose", "hlt-dose")} />
               <p id="hlt-dose-error" role="alert">

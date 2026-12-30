@@ -1052,3 +1052,19 @@ it("previews chosen weekdays and checks before logging an extra dose", async () 
   await click(button("Yes, log dose"));
   await eventually(() => expect(document.body.textContent).toContain("Extra dose"));
 });
+
+it("shows the allergy note and warns for the same medicine without blocking it", async () => {
+  const { session, store } = await setup();
+  const { saveAllergy, blankAllergy } = await import("../src/apps/health/lib/data/allergies");
+  await saveAllergy(store, "milk", { ...blankAllergy, name: "Milk", reaction: "Hives" });
+  const view = await mount(
+    h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
+  );
+  await eventually(() => expect(view.host.textContent).toContain("Hives"));
+  await click(button("Add medicine", view.host));
+  await fill("#hlt-record-name", "milk");
+  await eventually(() => expect(document.body.textContent).toContain("matches your active"));
+  await submit();
+  await eventually(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+  expect(await loadRecords(store, "medications")).toMatchObject([{ name: "milk" }]);
+});

@@ -17,6 +17,7 @@ import {
 import { dateText, momentLabel, timeLabel } from "../lib/format";
 import { useDoses } from "../state/doses";
 import { useHealth, useRecords } from "../state/health-context";
+import { Allergies } from "./allergies";
 import { asNeeded, lastTaken, takenText } from "./as-needed";
 import { DoseReview } from "./dose-row";
 import { HealthSheet } from "./health-sheet";
@@ -214,6 +215,7 @@ function Records({
           <span>Add {singular}</span>
         </Button>
       </header>
+      {doses && <Allergies />}
       {doses && state.status !== "loading" && <DoseReview entries={doses.review} now={clock} />}
       {state.status === "loading" ? (
         <LoadingSkeleton preset="list" label={`Loading ${title.toLowerCase()}`} />
