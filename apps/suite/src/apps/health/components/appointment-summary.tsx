@@ -8,6 +8,7 @@ import { nativeTarget } from "@/components/native-offline-notice";
 import { formatDays } from "@/lib/dates";
 import { lookUpAccount } from "@/lib/profile/display-name";
 import { setDocumentTitle } from "@/shell/lib/document-title";
+import { IncompleteAllergies } from "../lib/data/allergies";
 import {
   appointment,
   loadAppointment,
@@ -114,7 +115,11 @@ function Preview({
           },
         }}
       >
-        <p>Couldn't read everything for this summary, so nothing is shown.</p>
+        <p>
+          {state.status === "error" && state.error instanceof IncompleteAllergies
+            ? "Couldn't read every allergy. Check the list in Medicines before sharing a summary."
+            : "Couldn't read everything for this summary, so nothing is shown."}
+        </p>
       </ErrorState>
     );
   if (!data || (wantsDiary && !entries))

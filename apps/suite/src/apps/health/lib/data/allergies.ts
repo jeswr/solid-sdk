@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-6.3 Astra
 import { HealthAllergy, NoKnownAllergies } from "@jeswr/solid-health";
+import { NS } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
 import { mapConcurrent } from "@/lib/parallel";
 import { emptyHealthDocument, type HealthDocument, HealthIoError } from "../model";
@@ -39,16 +40,49 @@ const filename = (id: string) => {
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new TypeError("Invalid allergy ID");
   return `${prefix}${id}.ttl`;
 };
-export function allergyIn(
+// The generated parser omits an invalid optional value. Compare field
+// presence so it cannot turn a malformed status or date into a missing one.
+const profile = "https://jeswr.org/ns/profiles/health#";
+const fields = [
+  "allergyKind",
+  "clinicalStatus",
+  "verificationStatus",
+  "reactionSeverity",
+  "reactionText",
+  "confirmedBy",
+  "noticedOn",
+] as const;
+const excluded = new Set(["refuted", "entered-in-error"]);
+const verificationCodes = new Set(["confirmed", "presumed", "unconfirmed"]);
+const clinicalCodes = new Set(["active", "inactive", "resolved", "unknown"]);
+const severities = new Set(["", "mild", "moderate", "severe"]);
+const kinds = new Set(["allergy", "intolerance", "unsure"]);
+
+/** Null is an explicitly withdrawn record. Undefined means we couldn't read it. */
+function parsedAllergy(
   url: string,
   document: HealthDocument,
   etag: string | null = null,
-): Allergy | undefined {
+): Allergy | null | undefined {
   const id = /\/records\/allergy-([a-zA-Z0-9_-]{1,128})\.ttl$/.exec(url)?.[1];
   if (!id) return;
   const iri = `${url}#it`;
+  const subject = DataFactory.namedNode(iri);
+  const count = (predicate: string) =>
+    document.match(subject, DataFactory.namedNode(predicate)).size;
   const statement = NoKnownAllergies.parse(iri, document);
-  if (statement?.statedOn)
+  const data = HealthAllergy.parse(iri, document);
+  const details = new Details(iri, document, DataFactory);
+  if (statement) {
+    if (
+      data ||
+      !statement.statedOn ||
+      count(`${profile}statedOn`) !== 1 ||
+      count(`${NS.SCHEMA}name`) ||
+      count(`${NS.SCHEMA}description`) ||
+      fields.some((field) => count(profile + field))
+    )
+      return;
     return {
       ...blankAllergy,
       id,
@@ -57,12 +91,24 @@ export function allergyIn(
       name: noneName,
       date: statement.statedOn.toISOString().slice(0, 10),
     };
-  const data = HealthAllergy.parse(iri, document);
-  const details = new Details(iri, document, DataFactory);
+  }
   if (
     !data ||
-    !details.name ||
-    !["confirmed", "unconfirmed", "presumed"].includes(data.verificationStatus as string)
+    count(`${profile}statedOn`) ||
+    fields.some((field) => count(profile + field) !== Number(data[field] !== undefined))
+  )
+    return;
+  const verification = data.verificationStatus ?? "unconfirmed";
+  if (excluded.has(verification)) return null;
+  if (
+    !details.name?.trim() ||
+    statementName(details.name) ||
+    count(`${NS.SCHEMA}name`) !== 1 ||
+    count(`${NS.SCHEMA}description`) !== Number(details.note !== undefined) ||
+    !verificationCodes.has(verification) ||
+    !clinicalCodes.has(data.clinicalStatus ?? "unknown") ||
+    !severities.has(data.reactionSeverity ?? "") ||
+    !kinds.has(data.allergyKind ?? "unsure")
   )
     return;
   return {
@@ -79,22 +125,50 @@ export function allergyIn(
     severity: data.reactionSeverity ?? "",
     confirmedBy: data.confirmedBy ?? "",
     status: data.clinicalStatus ?? "unknown",
-    verification: data.verificationStatus as string,
+    verification,
   };
 }
-export async function loadAllergies(store: HealthStore) {
-  const urls = (await store.listing("records/")).filter(
-    (url) =>
-      url.startsWith(store.base + prefix) &&
-      /^[a-zA-Z0-9_-]{1,128}\.ttl$/.test(url.slice((store.base + prefix).length)),
-  );
-  const found = await mapConcurrent(urls, async (url) => {
-    const { document, etag } = await store.read(url);
-    return allergyIn(url, document, etag);
+export function allergyIn(url: string, document: HealthDocument, etag: string | null = null) {
+  return parsedAllergy(url, document, etag) ?? undefined;
+}
+
+export interface AllergyList {
+  items: Allergy[];
+  incomplete: boolean;
+}
+export async function readAllergies(store: HealthStore): Promise<AllergyList> {
+  const start = store.base + prefix;
+  const listing = await store.listing("records/").catch(() => {
+    throw new IncompleteAllergies();
   });
-  return found
-    .filter((item): item is Allergy => !!item)
+  const urls = new Set(listing.filter((url) => url.startsWith(start) && url.endsWith(".ttl")));
+  const found = await mapConcurrent([...urls], async (url) => {
+    if (!/^[a-zA-Z0-9_-]{1,128}\.ttl$/.test(url.slice(start.length))) return;
+    try {
+      const { document, etag } = await store.read(url);
+      return parsedAllergy(url, document, etag);
+    } catch {
+      return undefined;
+    }
+  });
+  const incomplete = found.includes(undefined);
+  const items = found
+    .filter((item): item is Allergy => !!item && (!incomplete || item.kind !== "none"))
     .sort((a, b) => a.name.localeCompare(b.name));
+  return { items, incomplete };
+}
+
+export class IncompleteAllergies extends Error {
+  constructor() {
+    super("Couldn't read every allergy record");
+  }
+}
+
+/** Sharing a partial list could conceal a reaction. Require every read. */
+export async function loadAllergies(store: HealthStore) {
+  const { items, incomplete } = await readAllergies(store);
+  if (incomplete) throw new IncompleteAllergies();
+  return items;
 }
 /** Absence is a dated statement, never a conclusion from an empty or partial list.
  * Keep all documents editable, including those superseded on another device. */
@@ -146,6 +220,8 @@ export async function saveAllergy(
   draft: AllergyDraft,
   old?: Allergy,
 ) {
+  if (old && (old.kind === "none") !== (draft.kind === "none"))
+    throw new TypeError("Changed record kind");
   const path = filename(id);
   const iri = `${store.base}${path}#it`;
   const document = old ? await existing(store, id, old) : emptyHealthDocument();
@@ -169,12 +245,19 @@ export async function saveAllergy(
       noticedOn: draft.date ? new Date(draft.date) : undefined,
     });
   }
+  if (!allergyIn(store.base + path, document)) throw new TypeError("Invalid allergy record");
   await store.initialize();
   await store.write(path, document, old ? { etag: old.etag as string } : { create: true });
 }
 export async function removeAllergy(store: HealthStore, old: Allergy) {
   const document = await existing(store, old.id, old);
   const path = filename(old.id);
+  const iri = `${store.base}${path}#it`;
+  if (
+    document.match(DataFactory.namedNode(iri)).size !== document.size ||
+    !allergyIn(store.base + path, document)
+  )
+    throw new TypeError("This file contains other data");
   await store.remove(path, old.etag as string);
   return async () => {
     await store.initialize();

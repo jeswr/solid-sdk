@@ -6,12 +6,14 @@ import { useCallback, useState } from "react";
 import {
   type Allergy,
   type AllergyDraft,
+  type AllergyList,
   allergySummary,
   blankAllergy,
   currentAllergies,
   loadAllergies,
   matchAllergy,
   noneName,
+  readAllergies,
   removeAllergy,
   saveAllergy,
   statementName,
@@ -21,21 +23,28 @@ import { useHealth, useHealthResource } from "../state/health-context";
 import { HealthForm } from "./health-form";
 import { HealthSheet, useFinish } from "./health-sheet";
 
-const empty = (items: Allergy[]) => !items.length;
-function useAllergies() {
+const empty = (data: AllergyList) => !data.items.length;
+export function useAllergies() {
   const { store } = useHealth();
-  return useHealthResource(
-    useCallback(() => loadAllergies(store), [store]),
+  const state = useHealthResource(
+    useCallback(() => readAllergies(store), [store]),
     empty,
   );
+  const loaded = state.status === "ready" || state.status === "empty" ? state.data : null;
+  return {
+    loading: state.status === "loading",
+    items: loaded?.items ?? [],
+    incomplete: loaded?.incomplete ?? state.status === "error",
+  };
 }
 
 export function AllergyMatch({ name }: { name: string }) {
   const state = useAllergies();
-  if (state.status === "error") return <p role="alert">Couldn't check your allergy list.</p>;
-  const match = state.status === "ready" && matchAllergy(state.data, name);
+  const match = matchAllergy(state.items, name);
   return (
     <div role="status">
+      {state.loading && <p>Checking allergy names…</p>}
+      {state.incomplete && <p>Couldn't check your whole allergy list.</p>}
       {match && (
         <p className="hlt-info-note">
           This name matches your active {match.kind === "unsure" ? "record" : match.kind} for{" "}
@@ -207,24 +216,27 @@ export function Allergies() {
   const { invalidate, mutate, saving } = useHealth();
   const [editor, edit] = useState<Editor>();
   const [undo, restore] = useState<Restore>();
-  const all = state.status === "ready" ? state.data : [];
+  const all = state.items;
   const list = currentAllergies(all);
   const earlier = all.filter((item) => item.kind === "none" && !list.includes(item));
   return (
     <section id="allergies" className="hlt-panel" aria-label="Allergies and intolerances">
       <h2>Allergies and intolerances</h2>
-      {state.status === "loading" ? (
-        <p role="status">Loading allergies…</p>
-      ) : state.status === "error" ? (
+      {state.incomplete && (
         <p role="alert">
-          Couldn't read allergies.{" "}
+          Couldn't read all your allergies.{" "}
           <button type="button" onClick={invalidate}>
             Try again
           </button>
         </p>
+      )}
+      {state.loading ? (
+        <p role="status">Loading allergies…</p>
       ) : (
         <>
-          {list.length === 0 && <p className="hlt-muted">No allergy information recorded.</p>}
+          {!state.incomplete && list.length === 0 && (
+            <p className="hlt-muted">No allergy information recorded.</p>
+          )}
           {list.map((item) => (
             <p key={item.id} className="hlt-allergy">
               <button
@@ -259,7 +271,7 @@ export function Allergies() {
             <Button variant="outline" size="sm" onClick={() => edit({ statement: false })}>
               Add allergy
             </Button>
-            {list.length === 0 && (
+            {!state.incomplete && list.length === 0 && (
               <Button size="sm" variant="ghost" onClick={() => edit({ statement: true })}>
                 Record no known allergies
               </Button>

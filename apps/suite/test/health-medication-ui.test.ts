@@ -1068,3 +1068,30 @@ it("shows the allergy note and warns for the same medicine without blocking it",
   await eventually(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
   expect(await loadRecords(store, "medications")).toMatchObject([{ name: "milk" }]);
 });
+
+it("keeps readable warnings alongside a failed allergy read and retries without an absence claim", async () => {
+  let refuse = false;
+  const { store, session } = await setup(async (input, init, next) => {
+    if (refuse && String(input).includes("allergy-hidden.ttl"))
+      return new Response(null, { status: 403 });
+    return next(input, init);
+  });
+  const { saveAllergy, blankAllergy } = await import("../src/apps/health/lib/data/allergies");
+  await saveAllergy(store, "visible", { ...blankAllergy, name: "Penicillin", reaction: "Hives" });
+  await saveAllergy(store, "hidden", { ...blankAllergy, name: "Milk" });
+  await saveAllergy(store, "none", { ...blankAllergy, kind: "none", date: "2022-01-01" });
+  refuse = true;
+  const view = await mount(
+    h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
+  );
+  const panel = () => view.host.querySelector("#allergies");
+  await eventually(() => expect(panel()?.textContent).toContain("Couldn't read"));
+  expect(panel()?.textContent).toContain("Hives");
+  expect(panel()?.textContent).not.toMatch(/known allergies/i);
+  expect(panel()?.textContent).not.toContain("No allergy information");
+  refuse = false;
+  await click(button("Try again", panel() as HTMLElement));
+  await eventually(() => expect(panel()?.textContent).toContain("Milk"));
+  expect(panel()?.textContent).not.toContain("Couldn't read");
+  expect(panel()?.textContent).not.toContain("No known allergies");
+});

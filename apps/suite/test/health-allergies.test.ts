@@ -302,3 +302,110 @@ describe("what can be presented as current allergy information", () => {
     expect(allergyDraft(allergyResource(allergyFile(literal, 0), patient))).toEqual(literal);
   });
 });
+
+describe("when the allergy list is only partly readable", () => {
+  async function fixture(id = "a") {
+    const { emptyHealthDocument, Details } = await import("../src/apps/health/lib/model");
+    const { DataFactory } = await import("n3");
+    const { HealthAllergy } = await import("@jeswr/solid-health");
+    const store = setup();
+    const doc = emptyHealthDocument();
+    const path = `records/allergy-${id}.ttl`;
+    const url = store.base + path;
+    const iri = `${url}#it`;
+    const entity = new HealthAllergy.Wrapper(iri, doc, DataFactory).mark();
+    const details = new Details(iri, doc, DataFactory);
+    await store.initialize();
+    const write = () => store.write(path, doc, { create: true });
+    return { store, doc, url, iri, entity, details, write, DataFactory, Details };
+  }
+  it("keeps a named allergy without verification and distinguishes a refuted one", async () => {
+    const { store, entity, details, write } = await fixture();
+    details.name = "Milk";
+    entity.clinicalStatus = "active";
+    await write();
+    const list = await loadAllergies(store);
+    expect(list).toMatchObject([{ name: "Milk", verification: "unconfirmed" }]);
+    expect(matchAllergy(list, "milk")).toBeTruthy();
+    for (const status of ["refuted", "entered-in-error"]) {
+      const other = await fixture();
+      other.details.name = "Milk";
+      other.entity.verificationStatus = status;
+      await other.write();
+      expect(await loadAllergies(other.store)).toEqual([]);
+    }
+  });
+  it.each([
+    "no name",
+    "invalid verification",
+    "wrong date",
+    "both kinds",
+    "bad severity",
+    "blank name",
+    "bad kind",
+    "bad status",
+    "reserved name",
+  ])("stops a misleading summary for %s", async (issue) => {
+    const { store, entity, details, write, doc, iri, DataFactory } = await fixture();
+    const { NoKnownAllergies } = await import("@jeswr/solid-health");
+    if (issue !== "no name") details.name = "Drug";
+    entity.verificationStatus = "confirmed";
+    if (issue === "invalid verification") entity.verificationStatus = "guess";
+    if (issue === "bad severity") entity.reactionSeverity = "major";
+    if (issue === "bad kind") entity.allergyKind = "food";
+    if (issue === "bad status") entity.clinicalStatus = "ended";
+    if (issue === "blank name") details.name = "   ";
+    if (issue === "reserved name") details.name = "No known allergies";
+    if (issue === "wrong date" || issue === "both kinds") {
+      const statement = new NoKnownAllergies.Wrapper(iri, doc, DataFactory).mark();
+      if (issue === "both kinds") statement.statedOn = new Date("2026-02-01");
+    }
+    await write();
+    await saveAllergy(store, "none", { ...sample, kind: "none" });
+    await expect(loadAllergies(store)).rejects.toThrow(/allerg/i);
+  });
+  it("shows the entries it can still read but never treats an incomplete list as an absence", async () => {
+    const { readAllergies } = await import("../src/apps/health/lib/data/allergies");
+    const store = setup();
+    await saveAllergy(store, "one", sample);
+    await saveAllergy(store, "two", { ...sample, kind: "none" });
+    const partial = {
+      ...store,
+      read: async (path: string) => {
+        if (path.endsWith("-one.ttl")) throw new Error("refused");
+        return store.read(path);
+      },
+    };
+    await expect(readAllergies(partial)).resolves.toEqual({ items: [], incomplete: true });
+    await saveAllergy(store, "three", { ...sample, name: "Milk" });
+    await expect(readAllergies(partial)).resolves.toMatchObject({
+      items: [{ name: "Milk" }],
+      incomplete: true,
+    });
+    await expect(loadAllergies(partial)).rejects.toThrow();
+    const odd = { ...store, listing: async () => [`${store.base}records/allergy-??.ttl`] };
+    await expect(loadAllergies(odd)).rejects.toThrow();
+    await expect(
+      loadAllergies({
+        ...store,
+        listing: async () => {
+          throw new Error("No access");
+        },
+      }),
+    ).rejects.toThrow(/allerg/i);
+    await expect(
+      saveAllergy(store, "invalid", { ...sample, status: "not-a-status" }),
+    ).rejects.toThrow();
+  });
+  it("refuses to change document kind or delete other subjects along with the allergy", async () => {
+    const { store, details, entity, write, iri, doc, DataFactory, Details } = await fixture();
+    details.name = "Drug";
+    entity.verificationStatus = "confirmed";
+    new Details(`${iri}-other`, doc, DataFactory).name = "Separate data";
+    await write();
+    const old = (await loadAllergies(store))[0] as Allergy;
+    await expect(saveAllergy(store, "a", { ...sample, kind: "none" }, old)).rejects.toThrow();
+    await expect(removeAllergy(store, old)).rejects.toThrow();
+    expect((await loadAllergies(store))[0]?.name).toBe("Drug");
+  });
+});
