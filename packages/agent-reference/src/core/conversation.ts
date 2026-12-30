@@ -261,6 +261,14 @@ export function withdrawsOpenOffer(
   );
 }
 
+/** Whether this is the agreement that is in force, or uncertain, in the conversation. */
+export function holdsAgreement(
+  { phase, agreementDigest, agreement }: ConversationState,
+  named: string,
+): boolean {
+  return (phase === "agreed" || phase === "uncertain") && (agreementDigest ?? agreement) === named;
+}
+
 export const CONVERSATION_MESSAGE_LIMIT = "message limit for conversation reached";
 
 /** Apply one event. Pure and deterministic. */
@@ -564,12 +572,8 @@ export function transition(
         return fail("protocol-violation", "no challenge is pending in this conversation");
       const basis = message.body.basis;
       if (basis.kind === "agreement") {
-        if (phase !== "agreed" && phase !== "uncertain") {
-          return fail("no-agreement", "invocation under an agreement requires an agreement");
-        }
-        if ((state.agreementDigest ?? state.agreement) !== basis.agreement) {
-          return fail("no-agreement", "invocation references a different agreement");
-        }
+        if (!holdsAgreement(state, basis.agreement))
+          return fail("no-agreement", "the conversation does not hold the agreement it names");
         next = { ...base, invocation: message.id };
       } else {
         if (phase !== "open" && phase !== "described" && phase !== "challenged") {

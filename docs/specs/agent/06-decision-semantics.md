@@ -336,6 +336,10 @@ next in the exchange.
   7. `protocol-violation` applies to any other misfit, including exceeding the per-conversation
      message limit.
 
+  Once the earlier fit rules and the challenge binding pass, an answer evaluated at or after the
+  outstanding challenge's deadline gives `expired` where CORE-M-15 applies. Apply the same
+  deadline when evaluation resumes after a hold.
+
   Apply the commitments rules for a settled offer before this list. An invalid withdrawal gives
   `protocol-violation` before the closed-exchange test. Once the peer, closure and digest checks
   pass, an acceptance naming the expired open offer gives `expired` before the remaining fit
@@ -382,15 +386,17 @@ next in the exchange.
   is the pair of the sender the proof establishes and the message identifier (CORE-M-2). A
   public request has no sender, and its replay key is the identifier alone, in a space kept
   apart from every named sender's. The digest is the digest of the message as a structured
-  document (MW-18): over the signed bytes without the proof under `jws`, and over the canonical
-  graph without the proof graph under `data-integrity`. For a public request it is the digest of
-  the whole document in the canonical form of the configuration's authenticity profile. Two
-  deliveries are identical when the replay key and that digest are equal. The proof value is not
-  compared, and a copy written out again in a form MW-16 allows is identical. The proof is
-  checked first where there is one, then the audience, then the time window, then the replay
-  key: a delivery whose proof does not verify fails as any message does and is not a retry, a
-  delivery meant for another agent fails with `wrong-audience`, and a delivery outside its
-  window fails with `expired` whether or not it is identical. There are three cases.
+  document (MW-18): over the signed bytes without the proof under `jws`, and over the
+  canonical graph without the proof graph under `data-integrity`. For a public request it is
+  the digest of the whole document in the canonical form of the configuration's authenticity
+  profile. Two deliveries are identical when the replay key and that digest are equal. The
+  proof value is not compared, and a copy written out again in a form MW-16 allows is
+  identical. The proof is checked first where there is one, then the audience, then the time
+  window, then the replay key: a delivery whose proof does not verify fails as any message
+  does and is not a retry, and a delivery meant for another agent fails with `wrong-audience`.
+  After proof and audience checks, a delivery outside its time window fails with `expired`
+  unless the late-final-answer exception in CORE-IN-2 applies. Apply the replay check after
+  this time-window decision. There are three cases.
   1. *First delivery.* The identifier has not been seen. The message is evaluated.
   2. *Identical retry.* The replay key has been seen and the digest is the same. The
      message is not evaluated again. The inbound gate gives no verdict and no outcome for
@@ -408,8 +414,8 @@ next in the exchange.
   3. *Conflicting reuse.* The replay key has been seen and the digest differs. Integrity
      fails with `replay-conflict` and the message is refused. The first message, its
      outcome and its reply stand.
-  A redelivery after the window has closed is late like any other message and fails with
-  `expired`. A value that a profile issues to be used once, such as a nonce in a challenge
+  A redelivery is subject to the same time-window rule, including the exception in CORE-IN-2.
+  A value that a profile issues to be used once, such as a nonce in a challenge
   or the key of a payment order, is a different thing: any second use of it fails with
   `replay-conflict`.
 - **CORE-IN-3.** A message that fails integrity MUST NOT be shown to the core, stored in
@@ -440,9 +446,9 @@ next in the exchange.
   with `no-principal`, and its trust framework, conditions of use and reliance verdicts are
   `not-applicable` with `no-claims`, `no-data` and `no-claims`. A notice exempt under CORE-E-1
   has the mandate verdict `not-applicable` with `no-action`, also when its mandate is missing,
-  expired, withdrawn or names another key. The integrity check and the check `conversation`
-  still apply to it. A `refuse` that withdraws an offer is not such a notice, and CORE-IN-7
-  applies to it.
+  expired, withdrawn or names another key. Integrity still applies. Under checks 0.2,
+  `conversation` also applies when inbound evaluation reaches it. A `refuse` that withdraws an
+  offer is not such a notice, and CORE-IN-7 applies to it.
 
 **Conditions of use.**
 
@@ -936,8 +942,9 @@ does not have the check `conversation`, and the published traces do not show the
 
 ## Revisions of 30 December 2026
 
-The draft number stays at 0.1, for the reason given under 14 December. These changes bind a
-configuration published after them (CORE-L-15).
+The draft number stays at 0.1, for the reason given under 14 December. These changes bind
+configuration versions first published after this revision. Previously published configuration
+versions keep their prior rules (CORE-L-15).
 
 - Section 5.2 says from which versions the check `conversation` applies: version 0.2 of the list
   of checks and version 0.2 of the reason codes, which are published with this revision. The
@@ -953,6 +960,9 @@ configuration published after them (CORE-L-15).
 - Under checks 0.2, the first applicable fit finding can change the reply or make a refusal
   silent. The reference engine routes named approval requests to the approver's inbox under
   either check list. Under either list, Direct HTTP can carry the provisional reply to a
-  competing acceptance in the same exchange.
-- CORE-IN-2a points to the replay rules for competing acceptances under
+  competing acceptance in the same exchange. When `signed-offer-acceptance` 0.2 runs under either
+  check list, a retained acceptance holds back a competing acceptance only while a live decision
+  on it is pending.
+- CORE-IN-2a says that the exception for a late final answer in CORE-IN-2 applies before the replay
+  check. It also points to the replay rules for competing acceptances under
   `signed-offer-acceptance` 0.2.

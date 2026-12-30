@@ -94,6 +94,7 @@ import {
   type ConversationState,
   challengeState,
   challengeTarget,
+  holdsAgreement,
   isTerminal,
   openConversation,
   transition,
@@ -721,6 +722,9 @@ interface UnfinishedStop {
   readonly digest: string;
   readonly verification: Awaited<ReturnType<typeof verifyStatement>>["verification"];
 }
+
+/** The disposition of an acceptance that met another one of the same offer. */
+const COMPETING = "competing";
 
 /** Whether a delivery carries what was evaluated under its identifier before (CORE-IN-2a). */
 const sameDelivery = (
@@ -10852,7 +10856,14 @@ export class AgentRuntime {
     };
     // Check for a live replay entry before refusing the profile or mutating replay state.
     const now = Date.parse(at);
-    const seen = this.liveMessageReplay(msg, !!signedBy, now);
+    const known = this.liveMessageReplay(msg, !!signedBy, now);
+    // A competing acceptance keeps its identity but no answer, so a repeat is evaluated afresh.
+    const competed = known?.disposition === COMPETING;
+    if (competed && !sameDelivery(known, replayIdentity)) {
+      admission.failIntegrity("replay-conflict", "message id reused with different content");
+      this.reject("replay-conflict", "message id reused with different content");
+    }
+    const seen = competed ? undefined : known;
     if (
       !seen &&
       (this.sentMessageId(msg.id) ||
@@ -11090,6 +11101,21 @@ export class AgentRuntime {
           ? "missing-context"
           : undefined;
       if (reason) {
+        const live = Date.parse(msg.expiresAt) + this.limits.maxClockSkewMs >= now;
+        if (live && !competed) {
+          if (this.replaySetFull()) {
+            admission.failIntegrity("capacity", "replay set is full; refusing new input");
+            this.reject("capacity", "replay set is full; refusing new input");
+          }
+          // Without the wire digest, a repeat counts against the sender's limit like the first.
+          const { wireDigest: _, ...identity } = replayIdentity;
+          this.state.seen[this.replayKeys(msg, true).refused] = {
+            ...identity,
+            disposition: COMPETING,
+            responses: [],
+          };
+          this.persist();
+        }
         const detail = "The offer already has an acceptance.";
         const waits = reason === "missing-context";
         admission.passIntegrity(checked);
@@ -11406,6 +11432,7 @@ export class AgentRuntime {
       ? this.inbound.stageCredentials(msg)
       : undefined;
     if (receivedWireDigest) this.seenByWireDigest.set(receivedWireDigest, msg.id);
+    if (competed) this.forgetReplay(this.replayKeys(msg, true).refused);
     if (!reconsidering)
       this.state.seen[msg.id] = {
         ...replayIdentity,
@@ -12730,6 +12757,7 @@ export class AgentRuntime {
     conv: ConversationState,
     msg: AnyMessage,
     withdrawalAgreement: Extract<ConversationEvent, { type: "message" }>["withdrawalAgreement"],
+    limits = this.limits,
   ) {
     // A held acceptance has an arrival row but no agreement. On retry replace that row.
     if (msg.kind === "accept" && conv.history.at(-1)?.id === msg.id) {
@@ -12748,7 +12776,7 @@ export class AgentRuntime {
           ? this.handlers.get(operationKey(conv.operation))?.agreementDelivery
           : undefined,
       },
-      this.limits,
+      limits,
     );
   }
 
@@ -12793,6 +12821,8 @@ export class AgentRuntime {
       if (fit && !fit.ok) return fail("protocol-violation", fit.detail);
       if (!crossing && !withdrawsOpenOffer(prior, msg.body, "peer"))
         return fail("protocol-violation", WITHDRAWAL_MISFIT);
+      if (!crossing && this.pastIdleLimit(prior))
+        return fail("protocol-violation", "a withdrawal cannot close an expired offer");
     }
     if (
       prior &&
@@ -12837,14 +12867,31 @@ export class AgentRuntime {
         peer: { actor: msg.from.actor },
         at: this.now(),
       });
-    const next = this.inboundTransition(conv, msg, fit?.ok ? fit.withdrawalAgreement : undefined);
-    if (!next.ok && next.reason !== "configuration-mismatch" && next.reason !== "round-limit")
+    if (
+      msg.kind === "invoke" &&
+      msg.body.basis.kind === "agreement" &&
+      !holdsAgreement(conv, msg.body.basis.agreement)
+    )
+      return fail("no-agreement", "The invocation names another agreement.");
+    // The limit on messages is the last of the misfits.
+    const withdrawal = fit?.ok ? fit.withdrawalAgreement : undefined;
+    const next = this.inboundTransition(conv, msg, withdrawal, {
+      ...this.limits,
+      maxMessagesPerConversation: Number.POSITIVE_INFINITY,
+    });
+    if (!next.ok && next.reason !== "configuration-mismatch" && next.reason !== "round-limit") {
+      // CORE-M-15: an answer to a challenge, or a delivery that corrects one, came too late.
+      const late = next.reason === "expired" && (msg.kind === "invoke" || msg.kind === "deliver");
       return fail(
-        next.reason === "no-agreement" ? "no-agreement" : "protocol-violation",
+        late || next.reason === "no-agreement" ? next.reason : "protocol-violation",
         next.detail,
       );
+    }
     if (!this.answersKnown(conv, msg))
       return fail("protocol-violation", "The referenced message is absent.");
+    const limited = this.inboundTransition(conv, msg, withdrawal);
+    if (!limited.ok && limited.detail === CONVERSATION_MESSAGE_LIMIT)
+      return fail("protocol-violation", limited.detail);
   }
 
   /** The message that this one answers, if it names one, is part of the exchange before it. */
@@ -22182,10 +22229,11 @@ export class AgentRuntime {
         "another answer was recorded under this identifier",
       );
     const pending = this.state.pending[a.actionDigest];
+    let written = !!answered;
     const recordAnswer = () => {
       const proofDigest = digestOf(jws);
       this.state.auditApprovalProofs[proofDigest] = jws;
-      if (answered) return;
+      if (written) return;
       this.record({
         type: "approval",
         ...this.inConversation(held?.intent.conversation ?? conv?.id),
@@ -22197,6 +22245,7 @@ export class AgentRuntime {
         at: this.now(),
         ...this.answers(a.actionDigest, a.decision),
       });
+      written = true;
     };
     if (held) return this.resumeConfigurationHold(held, a, recordAnswer);
     else

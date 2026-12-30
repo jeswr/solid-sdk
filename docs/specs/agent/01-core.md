@@ -943,7 +943,8 @@ and the published traces do not show them.
 
 ## Revisions of 30 December 2026
 
-This change binds a configuration published after it (CORE-L-15).
+These changes bind configuration versions first published after this revision. Previously published
+configuration versions keep their prior Core rules (CORE-L-15).
 
 - Section 9 adds the pass code `fits-conversation`, for the inbound check `conversation` of
   Answerable Decision Semantics. It is in version 0.2 of the reason codes.

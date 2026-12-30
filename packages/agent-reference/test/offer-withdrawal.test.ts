@@ -5030,14 +5030,20 @@ async function waitingAcceptance() {
   return { ...f, accept, wrong, settle: () => check.mockRestore() };
 }
 
-it("keeps nothing of a second acceptance, and answers it for good once the offer is settled", async () => {
+/** The kept identities of acceptances that met another one, which hold no answer. */
+const competing = (store: StateStore) =>
+  Object.values(store.load().seen).filter(({ disposition }) => disposition === "competing");
+
+it("keeps no answer to a second acceptance, and answers it for good once the offer is settled", async () => {
   const f = await waitingAcceptance();
   const { store } = required(f.stores.get(offeror.name));
   const before = store.load();
   for (let i = 0; i < 2; i++)
     expect((await f.a.receive(f.wrong)).outbound[0]?.message.kind).toBe("indeterminate");
   const after = store.load();
-  expect(after.seen).toEqual(before.seen);
+  expect(after.seen).toMatchObject(before.seen);
+  expect(Object.keys(after.seen)).toHaveLength(Object.keys(before.seen).length + 1);
+  expect(competing(store)).toMatchObject([{ responses: [] }]);
   expect(after.outbox).toEqual(before.outbox);
   f.settle();
   expect((await f.a.receive(f.accept.wire)).outbound[0]?.message.kind).toBe("receipt");
@@ -5046,6 +5052,63 @@ it("keeps nothing of a second acceptance, and answers it for good once the offer
       kind: "refuse",
       body: { ref: "urn:test:wrong-accept", reason: "protocol-violation" },
     });
+  expect(competing(store)).toHaveLength(1);
+});
+
+it.each([
+  ["a pending", false, "indeterminate"],
+  ["a settled", true, "refuse"],
+] as const)("holds the identifier of an acceptance that met %s one to its content", async (_, settled, kind) => {
+  const f = await waitingAcceptance();
+  if (settled) {
+    f.settle();
+    await f.a.receive(f.accept.wire);
+  }
+  const id = "urn:test:wrong-accept";
+  const changed = await craftSigned(f.cast.get(offeree.name), {
+    ...f.accept.message,
+    id,
+    body: { ...f.accept.message.body, termsDigest: digestOf({ other: 2 }) },
+  } as typeof f.accept.message);
+  expect((await f.a.receive(f.wrong)).outbound[0]?.message.kind).toBe(kind);
+  const conflict = { disposition: "rejected", reason: "replay-conflict", outbound: [] };
+  expect(await f.a.receive(changed)).toMatchObject(conflict);
+  f.a.close();
+  const reopened = await f.open(offeror);
+  useConversationCheck(reopened);
+  expect(await reopened.receive(changed)).toMatchObject(conflict);
+  expect((await reopened.receive(f.wrong)).outbound[0]?.message.kind).toBe(kind);
+  reopened.close();
+});
+
+it("evaluates a second acceptance for real when nothing holds it back any more", async () => {
+  const f = await waitingAcceptance();
+  const { store } = required(f.stores.get(offeror.name));
+  await f.a.receive(f.wrong);
+  vi.spyOn(f.a as unknown as { acceptanceWaiting(): boolean }, "acceptanceWaiting").mockReturnValue(
+    false,
+  );
+  f.settle();
+  const { outbound } = await f.a.receive(f.wrong);
+  expect(outbound[0]?.message).toMatchObject({
+    kind: "refuse",
+    body: { ref: "urn:test:wrong-accept", reason: "terms-digest-mismatch" },
+  });
+  expect(competing(store)).toEqual([]);
+  expect((await f.a.receive(f.wrong)).outbound[0]?.wire).toEqual(outbound[0]?.wire);
+});
+
+it("refuses a second acceptance whose identity it has no room for", async () => {
+  const f = await waitingAcceptance();
+  const { store } = required(f.stores.get(offeror.name));
+  const before = store.load().seen;
+  vi.spyOn(f.a as unknown as { replaySetFull(): boolean }, "replaySetFull").mockReturnValue(true);
+  expect(await f.a.receive(f.wrong)).toMatchObject({
+    disposition: "rejected",
+    reason: "capacity",
+    outbound: [],
+  });
+  expect(store.load().seen).toEqual(before);
 });
 
 it("returns the answer to a second acceptance in the HTTP response", async () => {
@@ -5132,7 +5195,9 @@ it("settles once, even across restart and sixty competing acceptances", async ()
   }
   expect(replies.size).toBe(60);
   const after = store.load();
-  expect(after.seen).toEqual(before.seen);
+  // Each identity is kept without an answer while its message is still in time.
+  expect(competing(store).length).toBeGreaterThan(0);
+  expect(competing(store).every(({ responses }) => responses.length === 0)).toBe(true);
   expect(after.outbox).toEqual(before.outbox);
   expect(after.recordMessages).toEqual(before.recordMessages);
   expect(after.conversations).toEqual(before.conversations);
@@ -5647,7 +5712,8 @@ it.each([
     body: { reason: "missing-context" },
   });
   const after = required(f.stores.get(offeror.name)).store.load();
-  expect(after.seen).toEqual(before.seen);
+  expect(after.seen).toMatchObject(before.seen);
+  expect(competing(required(f.stores.get(offeror.name)).store)).toMatchObject([{ responses: [] }]);
   expect(after.recordMessages).toEqual(before.recordMessages);
   expect(after.outbox).toEqual(before.outbox);
   expect((await f.a.receive(accept.wire)).outbound[0]?.message).toMatchObject({
@@ -5691,7 +5757,8 @@ it("leaves only the original trust question when another acceptance arrives", as
   });
   const after = store.load();
   expect(after.trustHolds).toEqual(before.trustHolds);
-  expect(after.seen).toEqual(before.seen);
+  expect(after.seen).toMatchObject(before.seen);
+  expect(competing(store)).toMatchObject([{ responses: [] }]);
   expect(after.outbox).toEqual(before.outbox);
 });
 

@@ -151,7 +151,8 @@ ans:CaseShape a sh:NodeShape ;
                 [ sh:path ( ans:waitsBehind ans:sameMember ) ; sh:minCount 1 ; sh:maxCount 1 ] .
 ans:LimitShape a sh:NodeShape ;
     sh:property [ sh:path ans:atCheck ; sh:minCount 1 ; sh:maxCount 1 ],
-                [ sh:path ans:verdict ; sh:minCount 1 ] .
+                [ sh:path ans:verdict ; sh:minCount 1 ],
+                [ sh:path ans:endingVerdict ; sh:in ( v:pass v:fail v:ask-more v:ask-principal v:indeterminate v:not-applicable ) ] .
 ans:OutcomeRowShape a sh:NodeShape ;
     sh:property [ sh:path skos:prefLabel ; sh:minCount 1 ; sh:maxCount 1 ],
                 [ sh:path ans:outcome ; sh:minCount 1 ; sh:maxCount 1 ],

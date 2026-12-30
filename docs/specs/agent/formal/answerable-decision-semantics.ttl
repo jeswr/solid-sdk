@@ -92,6 +92,8 @@ ans:verdictRestriction a rdf:Property ; vs:term_status "unstable" ; rdfs:label "
 ans:verdictLimit a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Verdict limit" ;
     rdfs:comment "A check of this gate, with the only verdicts that it gives." ;
     rdfs:domain ans:Gate .
+ans:endingVerdict a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Ending verdict" ;
+    rdfs:comment "A verdict of this check after which no other check of the run gives one." .
 ans:verdictCase a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Verdict case" ;
     rdfs:comment "The one case in which a check of this gate gives a verdict: its reason, the outcome of the run, and what the message waits behind." ;
     rdfs:domain ans:Gate .
@@ -275,7 +277,8 @@ gate:inbound a ans:Gate ;
     ans:verdictRestriction [ ans:verdict v:ask-principal ; ans:atCheck check:source, check:authority ;
         ans:allowedBy c:CORE-IN-19, c:CORE-IN-22 ; ans:endsRun true ] ;
     # Section 5.2 gives the check conversation pass, fail and, in one case, indeterminate.
-    ans:verdictLimit [ ans:atCheck check:conversation ; ans:verdict v:pass, v:fail, v:indeterminate ] ;
+    ans:verdictLimit [ ans:atCheck check:conversation ; ans:verdict v:pass, v:fail, v:indeterminate ;
+        ans:endingVerdict v:fail ] ;
     ans:verdictCase [ ans:atCheck check:conversation ; ans:verdict v:indeterminate ;
         ans:verdictReason r:missing-context ; ans:outcome o:refuse ; ans:endsRun true ;
         ans:waitsBehind [ ans:messageKind kind:accept ; ans:sameMember awp:proposal ] ] ;
@@ -434,7 +437,7 @@ rule:public-request-integrity a ans:CheckRule ; ans:atCheck check:integrity ;
     rdfs:comment "The order of failure codes CORE-IN-1 gives for the integrity check of a public request." ;
     ans:reasonOrder ( r:malformed r:unsigned-not-allowed r:wrong-audience r:expired r:replay-conflict ) .
 rule:delivery-order a ans:CheckRule ; ans:atCheck check:integrity ;
-    rdfs:comment "The order of the integrity sub-checks for a delivery (CORE-IN-2a): the proof where there is one, then the audience, then the time window, then the replay key. An identical retry gives no verdict and no outcome." ;
+    rdfs:comment "The order of the integrity sub-checks for a delivery (CORE-IN-2a): the proof where there is one, then the audience, then the time window with the late-final-answer exception in CORE-IN-2, then the replay key. An identical retry gives no verdict and no outcome." ;
     ans:reasonOrder ( r:bad-signature r:wrong-audience r:expired r:replay-conflict ) .
 rule:unknown-term a ans:CheckRule ; ans:atCheck check:terms ; ans:givesVerdict v:indeterminate ;
     rdfs:comment "A term the receiver does not understand." .

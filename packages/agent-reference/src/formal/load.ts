@@ -69,7 +69,7 @@ export interface Gate {
   verdicts: string[];
   restrictions: VerdictRestriction[];
   /** The only verdicts that a check gives, where it does not give all those of its gate. */
-  limits: { check: string; verdicts: string[] }[];
+  limits: { check: string; verdicts: string[]; ending: string[] }[];
   cases: VerdictCase[];
   outcomes: string[];
   rows: OutcomeRow[];
@@ -189,6 +189,7 @@ export function loadSemantics(read: ReadText) {
       limits: nodes(iri, `${ans}verdictLimit`).map((node) => ({
         check: code(one(node, `${ans}atCheck`), "checks"),
         verdicts: codes(node, "verdict", "verdicts"),
+        ending: codes(node, "endingVerdict", "verdicts"),
       })),
       cases: nodes(iri, `${ans}verdictCase`).map((node) => {
         const behind = nodes(node, `${ans}waitsBehind`)[0] as Subject;

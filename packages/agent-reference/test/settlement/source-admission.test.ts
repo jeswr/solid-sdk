@@ -297,6 +297,8 @@ it.each([
         .entries()
         .map(({ record }) => record)
         .filter((r) => r.type === "gate-decision" && r.messageId === weaker.id);
+      const answers = ledger.entries().filter(({ record }) => record.type === "approval");
+      expect(answers).toHaveLength(1);
       expect(decisions).toHaveLength(2);
       expect(decisions[1]).toMatchObject({
         outcome: reason ? "refuse" : "admit",

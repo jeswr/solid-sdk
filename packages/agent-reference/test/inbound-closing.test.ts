@@ -2,7 +2,12 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-25b)
 import { expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
-import { isTerminal, openConversation, transition } from "../src/core/conversation.js";
+import {
+  type ConversationState,
+  isTerminal,
+  openConversation,
+  transition,
+} from "../src/core/conversation.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { Message } from "../src/core/types.js";
 import { CONFIG_ED25519, CONFIG_PUBLIC } from "../src/profile/configurations.js";
@@ -562,6 +567,76 @@ it("gives one verdict at the message limit of a conversation", async () => {
     f.trace.events().flatMap((e) => (e.check === "conversation" ? [[e.verdict, e.reason]] : [])),
   ).toEqual([["fail", "protocol-violation"]]);
   runtime.close();
+});
+
+/** Put the one conversation of a run in the given state. */
+const inState =
+  (more: Partial<ConversationState>) => (runtime: Awaited<ReturnType<Controls["make"]>>) => {
+    const [conv] = Object.values(runtime["state"].conversations);
+    runtime["state"].conversations[conv!.id] = { ...conv!, ...more };
+  };
+
+it("names the missing agreement before the message limit", async () => {
+  const { verdicts } = await misfits(
+    (f) => ({
+      body: { ...f.message(1).body, basis: { kind: "agreement", agreement: "urn:absent" } },
+    }),
+    ongoing,
+    inState({ messageCount: DEFAULT_LIMITS.maxMessagesPerConversation }),
+  );
+  expect(verdicts).toEqual([["fail", "no-agreement"]]);
+});
+
+it.each([
+  ["in time", 1, [["pass", "fits-conversation"]]],
+  ["after its deadline", 0, [["fail", "expired"]]],
+  ["after its deadline with another nonce", 0, [["fail", "protocol-violation"]], "urn:other"],
+] as const)("judges an answer to a challenge %s", async (_, left, wanted, nonce?: string) => {
+  const challenge = { id: "urn:test:challenge", nonce: "urn:test:nonce" };
+  const answer = (f: Controls) => {
+    const { body } = f.message(1);
+    return { body: { ...body, challenge: { ...challenge, nonce: nonce ?? challenge.nonce } } };
+  };
+  const f = await controlsFixture();
+  const { operation: asked, input, basis } = f.message(1).body;
+  const { verdicts } = await misfits(
+    answer,
+    ongoing,
+    inState({
+      configuration: CONFIG_ED25519,
+      phase: "challenged",
+      operation,
+      invocation: "urn:test:first",
+      challenge: {
+        ...challenge,
+        by: "self",
+        expiresAt: new Date(f.now().getTime() + left).toISOString(),
+        requestDigest: digestOf({ operation: asked, input, basis, purpose: null }),
+      },
+    }),
+  );
+  expect(verdicts).toEqual(wanted);
+});
+
+it("does not let a withdrawal close an offer whose exchange is past its idle limit", async () => {
+  const offer = { id: "urn:test:offer", by: "peer", termsDigest: digestOf({}), round: 1 } as const;
+  const { result, replies, verdicts } = await misfits(
+    () => ({
+      kind: "refuse",
+      inReplyTo: undefined,
+      body: { ref: offer.id, reason: "not-authorised", termsDigest: offer.termsDigest },
+    }),
+    ongoing,
+    inState({
+      phase: "negotiating",
+      openProposal: offer,
+      history: [{ id: offer.id, kind: "propose", direction: "in", phaseAfter: "negotiating" }],
+      updatedAt: "2020-01-01T00:00:00.000Z",
+    }),
+  );
+  expect(result).toMatchObject({ disposition: "rejected", reason: "protocol-violation" });
+  expect(replies).toEqual([]);
+  expect(verdicts).toEqual([["fail", "protocol-violation"]]);
 });
 
 it("gives the code of the finding in the reply when an opening has two faults", async () => {

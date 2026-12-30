@@ -26,7 +26,10 @@ type Entry = OutlineEntry & {
   readonly packet?: {
     readonly id: string;
     readonly kind: string;
-    readonly layers: { readonly content: { readonly raw?: unknown } };
+    readonly layers: {
+      readonly header?: { readonly raw?: unknown };
+      readonly content: { readonly raw?: unknown };
+    };
   };
 };
 export type Outline = readonly Entry[] | { readonly entries: readonly Entry[] };
@@ -162,13 +165,34 @@ function placeOf(gate: Gate, check: string) {
   return Math.max(0, ...earlier.map((item) => gate.order.indexOf(item) + 1));
 }
 
+/** Whether no check follows this verdict of a check that has a limit. */
+const endsRun = (gate: Gate, check?: string, verdict?: string) =>
+  gate.limits.some((limit) => limit.check === check && limit.ending.includes(String(verdict)));
+
 const caseOf = (gate: Gate, check?: string, verdict?: string) =>
   gate.cases.find((item) => item.check === check && item.verdict === verdict);
+
+/** Whether the trace shows that the agent has decided on this message for good. */
+function decidedOn(own: readonly Entry[], id: string | undefined, provisional: string) {
+  return own.some((event) => {
+    if (event.kind === "message-out" && event.packet) {
+      const header = event.packet.layers.header?.raw as { inReplyTo?: unknown } | undefined;
+      // The provisional answer to a repeat is an `indeterminate`.
+      return ["receipt", "refuse"].includes(event.packet.kind) && header?.inReplyTo === id;
+    }
+    if (event.kind !== "decision" || event.part !== "inbound-gate" || event.messageId !== id)
+      return false;
+    return (
+      event.reason !== provisional &&
+      ["refuse", "ask-more", "fail"].includes(String(event.outcome ?? event.verdict))
+    );
+  });
+}
 
 /** What the trace shows against the case: the kind of the message, or that nothing was waiting.
  * Where it leaves out the message or what came before, there is nothing to report. */
 function contradicts(
-  { waitsBehind: { kind, member } }: VerdictCase,
+  { reason, waitsBehind: { kind, member } }: VerdictCase,
   earlier: readonly Entry[],
   { agent, messageId }: Entry,
 ): string | undefined {
@@ -177,35 +201,28 @@ function contradicts(
   const packet = received.findLast((event) => event.packet?.id === messageId)?.packet;
   if (!packet) return undefined;
   if (packet.kind !== kind) return `the message is ${packet.kind}`;
-  const body = ({ layers }: NonNullable<Entry["packet"]>) => {
+  const memberOf = ({ layers }: NonNullable<Entry["packet"]>) => {
     const raw = layers.content.raw as Record<string, unknown> | undefined;
     // A message with free text is recorded as its body beside that text.
-    return raw && "content" in raw ? (raw.body as typeof raw) : raw;
+    const body = raw && "content" in raw ? (raw.body as typeof raw) : raw;
+    return body?.[member];
   };
-  const value = body(packet)?.[member];
+  const value = memberOf(packet);
   const others = received.flatMap(({ packet: other }) =>
     other && other.kind === kind && other.id !== messageId ? [other] : [],
   );
-  if (value === undefined || others.length === 0) return undefined;
-  const same = others.filter((other) => body(other)?.[member] === value);
+  // Without the member, any of them can be the one that waits.
+  if (
+    value === undefined ||
+    !others.length ||
+    others.some((other) => memberOf(other) === undefined)
+  )
+    return undefined;
+  const same = others.filter((other) => memberOf(other) === value);
   if (same.length === 0) return `no earlier ${kind} has the same ${member}`;
-  const closed = same.every(({ id }) => {
-    const decided = own.findLast(
-      (event) =>
-        event.kind === "decision" && event.part === "inbound-gate" && event.messageId === id,
-    );
-    return (
-      ["refuse", "ask-more"].includes(String(decided?.outcome)) ||
-      own.some(
-        ({ kind: event, packet: answer }) =>
-          event === "message-out" &&
-          !!answer &&
-          ["receipt", "refuse"].includes(answer.kind) &&
-          Object.values(body(answer) ?? {}).includes(id),
-      )
-    );
-  });
-  return closed ? `every earlier ${kind} with this ${member} has been decided` : undefined;
+  return same.every(({ id }) => decidedOn(own, id, reason))
+    ? `every earlier ${kind} with this ${member} has been decided`
+    : undefined;
 }
 
 export interface Violation {
@@ -221,7 +238,7 @@ interface Run {
   ordered: string[];
   phase: number;
   start: number;
-  barrier?: "after-integrity" | "after-hold" | "after-case";
+  barrier?: "after-integrity" | "after-hold" | "after-end" | "after-case";
 }
 
 /**
@@ -282,6 +299,7 @@ export function checkOutline(outline: Outline, model: Semantics): Violation[] {
         run.barrier = "after-integrity";
       if (restriction?.endsRun && restriction.checks.includes(String(check)))
         run.barrier = "after-hold";
+      if (endsRun(gate, check, verdict)) run.barrier = "after-end";
       const known = caseOf(gate, check, verdict);
       if (known && reason && known.reason !== reason)
         report("case-reason", `${check} ${verdict} / ${reason}`);
@@ -346,7 +364,7 @@ export function checkOutline(outline: Outline, model: Semantics): Violation[] {
       const known = caseOf(gate, item.check, item.verdict);
       if (known && known.outcome !== outcome)
         report("case-outcome", `${item.check} ${item.verdict} / ${outcome}`);
-      const problem = known && contradicts(known, entries.slice(0, index), event);
+      const problem = known && contradicts(known, entries.slice(0, entries.indexOf(item)), event);
       if (problem) report("case-facts", `${item.check} ${item.verdict}: ${problem}`);
     }
     const matches = possibleRules(model, direction, run.checks);
@@ -411,6 +429,7 @@ function enumerate(model: Semantics, direction: Direction, visit: (checks: Obser
     const stops =
       last &&
       ((gate.requiresPass === last.check && last.verdict !== "pass") ||
+        endsRun(gate, last.check, last.verdict) ||
         caseOf(gate, last.check, last.verdict)?.endsRun ||
         gate.restrictions.some(
           (r) => r.endsRun && r.verdict === last.verdict && r.checks.includes(String(last.check)),

@@ -91,9 +91,13 @@ describe("CF-7 gate runs", () => {
         ({ kind }) => kind,
       ),
     ).not.toContain("verdict-check");
-    expect(checkOutline([first, closed, ...rest, decision("pass")], model)).toMatchObject([
-      { kind: "outcome-conflict" },
+    // Such a failure ends the run, whatever the outcome says.
+    expect(checkOutline([first, closed, rest[0], refused], model).map(({ kind }) => kind)).toEqual([
+      "after-end",
     ]);
+    expect(
+      checkOutline([first, closed, ...rest, decision("pass")], model).map(({ kind }) => kind),
+    ).toContain("outcome-conflict");
     expect(checkOutline([fits, first, ...rest, decision("pass")], model)).toMatchObject([
       { kind: "check-order", index: 1 },
     ]);
@@ -124,12 +128,22 @@ describe("CF-7 gate runs", () => {
   it("compares the third verdict with the messages where the trace has them", () => {
     const [first] = inbound;
     const waits = check("conversation", "indeterminate", "missing-context");
-    const message = (id: string, kind: string, body: object, direction = "message-in") =>
+    const message = (
+      id: string,
+      kind: string,
+      body: object,
+      direction = "message-in",
+      inReplyTo?: string,
+    ) =>
       ({
         ...first,
         kind: direction,
         messageId: id,
-        packet: { id, kind, layers: { content: { raw: body } } },
+        packet: {
+          id,
+          kind,
+          layers: { header: { raw: { id, inReplyTo } }, content: { raw: body } },
+        },
       }) as unknown as OutlineEntry;
     const run = (id: string, ...entries: OutlineEntry[]) =>
       entries.map((entry) => ({ ...entry, messageId: id, gateRun: id === "a" ? 1 : 2 }));
@@ -158,9 +172,28 @@ describe("CF-7 gate runs", () => {
       outcome: "refuse",
     } as OutlineEntry);
     expect(judged([waiting, ...closed])).toEqual(["case-facts"]);
+    // An answer is bound by what it replies to. The digests and references in it are other facts.
+    const out = (kind: string, inReplyTo: string, ref: string) =>
+      message("r", kind, { ref }, "message-out", inReplyTo);
+    for (const kind of ["receipt", "refuse"])
+      expect(judged([waiting, ...held, out(kind, "a", "sha-256:x")])).toEqual(["case-facts"]);
+    expect(judged([waiting, ...held, out("receipt", "z", "a")])).toEqual([]);
+    expect(judged([waiting, ...held, out("indeterminate", "a", "a")])).toEqual([]);
+    // The end of the hold is a decision of its own, which may give only its verdict.
+    const [end] = run("a", { ...decision("fail"), reason: "approval-denied" });
+    expect(judged([waiting, ...held, { ...end, gateRun: 3 } as OutlineEntry])).toEqual([
+      "case-facts",
+    ]);
+    // A repeat of the first one gets a provisional answer too, and it still waits.
+    const repeated = run("a", first, waits, { ...decision("fail"), reason: "missing-context" });
     expect(
-      judged([waiting, ...held, message("r", "receipt", { ref: "a" }, "message-out")]),
-    ).toEqual(["case-facts"]);
+      judged([waiting, ...held, ...repeated.map((entry) => ({ ...entry, gateRun: 3 }))]),
+    ).toEqual([]);
+    // Another acceptance without its proposal may be the one that waits.
+    expect(judged([message("a", "accept", {}), ...held])).toEqual([]);
+    expect(
+      judged([message("a", "accept", {}), message("c", "accept", { proposal: "another" })]),
+    ).toEqual([]);
   });
   it("keys gate runs by gateRun, allows a decision-only run after a no, and ends a run at a hold", () => {
     const run = (n: number) => (e: OutlineEntry) => ({ ...e, gateRun: n });

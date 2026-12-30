@@ -74,7 +74,7 @@ rule:held-action-offer-withdrawn a ans:CheckRule; vs:term_status "unstable"; ans
 # ---- Section 5.2. Deliveries of an identifier that was seen before (CORE-IN-2a) ----
 # All three come after the proof, the audience and the time window: see rule:delivery-order.
 rule:identical-retry a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-IN-2a;
-    rdfs:comment "The delivery has passed the applicable stages of “Reading a document,” including the root shape check. Its proof verifies, or it is a public request that satisfies CORE-M-13 and the conditions of CORE-E-1a that precede replay. The audience and time window hold, the replay key has been seen, and the digest is the same. This rule excludes the fresh evaluation governed by rule:pending-step-at-resolution. Otherwise the inbound gate gives no verdict or outcome, evaluates nothing again and repeats no effect. rule:retry-reply governs an ordinary stored reply. rule:accept-final-answer governs the stored final answer due under signed-offer-acceptance 0.2. An acceptance that got the provisional reply of rule:conversation-waits leaves no replay entry, so its redelivery is evaluated afresh.".
+    rdfs:comment "The delivery has passed the applicable stages of “Reading a document,” including the root shape check. Its proof verifies, or it is a public request that satisfies CORE-M-13 and the conditions of CORE-E-1a that precede replay. The audience holds, the time window holds or the late-final-answer exception in CORE-IN-2 applies, the replay key has been seen, and the digest is the same. This rule excludes the fresh evaluation governed by rule:pending-step-at-resolution. Otherwise the inbound gate gives no verdict or outcome, evaluates nothing again and repeats no effect. rule:retry-reply governs an ordinary stored reply. rule:accept-final-answer governs the stored final answer due under signed-offer-acceptance 0.2. It also excludes a competing acceptance under signed-offer-acceptance 0.2, whose identical redelivery is evaluated afresh and gets the answer then due.".
 rule:retry-reply a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-IN-2a, c:CORE-OUT-12;
     rdfs:comment "The receiver may resend the reply it gave on the original evaluation of an ordinary identical retry, unchanged and under the same identifier. If that evaluation is unfinished or held, there is no reply from it to resend yet. A resend is a new outbound gate run under CORE-OUT-12 and rule:outgoing. Send only when the agent is running, the mandate under which the reply was sent is still in force, and the applicable outbound checks allow dispatch. Record the gate run. If it stops, send nothing and record the reason. Where rule:accept-final-answer applies, it decides which answer is due.".
 rule:conflicting-reuse a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-IN-2a;
@@ -82,7 +82,7 @@ rule:conflicting-reuse a ans:CheckRule; vs:term_status "unstable"; ans:appliesUn
     ans:givesVerdict v:fail;
     ans:verdictReason r:replay-conflict;
     ans:outcome o:refuse;
-    rdfs:comment "The message has passed the applicable reading stages in “Reading a document,” including the root shape check. The proof verifies, or the message is a public request that meets CORE-M-13 and the conditions of CORE-E-1a that come before replay. The audience and the time window hold, the replay key has been seen, and the digest differs. The first message, its outcome and its reply stand.".
+    rdfs:comment "The message has passed the applicable reading stages in “Reading a document,” including the root shape check. The proof verifies, or the message is a public request that meets CORE-M-13 and the conditions of CORE-E-1a that come before replay. The audience holds, the time window holds or the late-final-answer exception in CORE-IN-2 applies, the replay key has been seen, and the digest differs. The first message, its outcome and its reply stand. The rule holds for a competing acceptance too: the offeror keeps its replay key and structured message digest until the message's time window closes.".
 rule:single-use-value a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-IN-2a;
     ans:givesVerdict v:fail;
     ans:verdictReason r:replay-conflict;
@@ -188,7 +188,7 @@ rule:conversation-waits a ans:CheckRule; vs:term_status "unstable"; ans:appliesU
     ans:givesVerdict v:indeterminate;
     ans:verdictReason r:missing-context;
     ans:outcome o:refuse;
-    rdfs:comment "The inbound check conversation, for an acceptance from the verified offeree while a live decision on another acceptance of the same offer is pending. It is the only case in which this check gives indeterminate, and no later check runs. The reply is provisional: the offeror keeps no replay entry or final answer for that delivery and evaluates a redelivery afresh.".
+    rdfs:comment "The inbound check conversation, for an acceptance from the verified offeree while a live decision on another acceptance of the same offer is pending. It is the only case in which this check gives indeterminate, and no later check runs. The reply is provisional and the offeror may discard it. The offeror keeps the replay key and the structured message digest until the time window of the message closes, and evaluates an identical redelivery afresh. rule:conflicting-reuse governs a different one.".
 rule:conversation-misfit a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:conversation-check;
     ans:quotes "A message that neither fits nor waits gives `fail` and ends the run with `refuse`. Use the first applicable code in this list.",
         "`capacity` applies when the message or an otherwise eligible reply needs a new exchange and there is no room.",
@@ -198,6 +198,7 @@ rule:conversation-misfit a ans:CheckRule; vs:term_status "unstable"; ans:applies
         "`terms-digest-mismatch` applies when a proposal's digest differs from its terms or an acceptance's digest differs from the open offer.",
         "`no-agreement` applies when an invocation names an agreement absent from or different from the one in the exchange.",
         "`protocol-violation` applies to any other misfit, including exceeding the per-conversation message limit.",
+        "Once the earlier fit rules and the challenge binding pass, an answer evaluated at or after the outstanding challenge's deadline gives `expired` where CORE-M-15 applies. Apply the same deadline when evaluation resumes after a hold.",
         "Apply the commitments rules for a settled offer before this list. An invalid withdrawal gives `protocol-violation` before the closed-exchange test. Once the peer, closure and digest checks pass, an acceptance naming the expired open offer gives `expired` before the remaining fit checks.";
     ans:atCheck check:conversation;
     ans:givesVerdict v:fail;
@@ -210,6 +211,7 @@ rule:conversation-misfit a ans:CheckRule; vs:term_status "unstable"; ans:applies
         [ ans:verdictReason r:terms-digest-mismatch; rdfs:comment "The digest of a proposal differs from its terms, or that of an acceptance differs from the open offer." ]
         [ ans:verdictReason r:expired; rdfs:comment "An acceptance names the open offer after its deadline." ]
         [ ans:verdictReason r:no-agreement; rdfs:comment "An invocation names an agreement that is not the one in the exchange." ]
+        [ ans:verdictReason r:expired; rdfs:comment "The message is bound to the outstanding challenge and is evaluated at or after the deadline of that challenge (CORE-M-15). The same holds when evaluation resumes after a hold." ]
         [ ans:verdictReason r:protocol-violation; rdfs:comment "Any other misfit, also a message over the limit of the conversation." ]
     );
     rdfs:comment "The inbound check conversation, where neither rule:conversation-fits nor rule:conversation-waits holds. The first case that applies gives the reason. The rules of the commitments profile for a settled offer come before the list. Integrity, a repeat of a message, a kind or a configuration that the receiver does not support, a step down and the limit on rounds have rules of their own.".

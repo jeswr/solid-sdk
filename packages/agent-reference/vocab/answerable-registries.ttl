@@ -556,7 +556,7 @@
     skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
     skos:notation "intact" ;
     skos:prefLabel "Intact"@en ;
-    skos:definition "The message is intact, inside its time window, meant for this agent or for anyone, and its key was found through the identity profile in force."@en ;
+    skos:definition "The message is intact, inside its time window or admissible late under CORE-IN-2, meant for this agent or for anyone, and its key was found through the identity profile in force."@en ;
     skos:broader <https://answerableagents.org/ns/reason-codes/pass> .
 
 <https://w3id.org/jeswr/awp#result/fits-conversation> a skos:Concept ;
@@ -1107,7 +1107,7 @@
     skos:inScheme <https://answerableagents.org/ns/checks> ;
     skos:notation "integrity" ;
     skos:prefLabel "Integrity"@en ;
-    skos:definition "Inbound. Is the message intact, in its time window, meant for this agent, and signed by a key found the right way?"@en ;
+    skos:definition "Inbound. Is the message intact, in its time window or admissible late under CORE-IN-2, meant for this agent, and signed by a key found the right way?"@en ;
     skos:broader <https://answerableagents.org/ns/checks/inbound> .
 
 <https://w3id.org/jeswr/awp#check/conversation> a skos:Concept ;
