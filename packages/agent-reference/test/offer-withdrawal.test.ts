@@ -7022,3 +7022,48 @@ it("repeats a delivery that was approved together with its acceptance", async ()
   f.a.close();
   f.b.close();
 });
+
+it.each([
+  { policy: false, wake: "recover" },
+  { policy: false, wake: "message" },
+  { policy: false, wake: "yes" },
+  { policy: true, wake: "recover" },
+  { policy: true, wake: "yes" },
+] as const)("ends the question about an offer when the offer ends (%o)", async ({
+  policy,
+  wake,
+}) => {
+  const validUntil = "2026-11-13T09:00:20Z";
+  const f = await fixture({ ...quote, validUntil }, undefined, false, true, policy);
+  const { actionDigest } = required(f.b.pendingApprovals()[0]);
+  const yes = await f.approval();
+  const ledger = required(f.stores.get(offeree.name)).ledger;
+
+  // Until then the question stays open.
+  f.advance(19_000);
+  await f.b.recover();
+  expect(f.b.pendingApprovals()).toHaveLength(1);
+
+  f.advance(1_001);
+  if (wake === "recover") await f.b.recover();
+  if (wake === "message") await f.b.receive(f.offer.wire);
+  if (wake !== "yes") {
+    expect(f.b.pendingApprovals()).toEqual([]);
+    expect(records(ledger, "question-dropped").map(({ record }) => record)).toEqual([
+      expect.objectContaining({ actionDigest, reason: "expired", expiresAt: validUntil }),
+    ]);
+  }
+  const late = await f.b.submitApproval(yes);
+  expect(late).toMatchObject({ disposition: "rejected", reason: "expired", outbound: [] });
+  expect(f.b.pendingApprovals()).toEqual([]);
+  f.b.close();
+  const reopened = await f.open(offeree);
+  expect(reopened.pendingApprovals()).toEqual([]);
+  expect(await reopened.submitApproval(yes)).toMatchObject({
+    disposition: "rejected",
+    outbound: [],
+  });
+  expect(records(ledger, "message-out").map(({ record }) => record.kind)).not.toContain("accept");
+  reopened.close();
+  f.a.close();
+});
