@@ -181,3 +181,12 @@ table:profiles-10 a ans:SpecTable; rdfs:label "Profiles of 10-transport";
         <https://answerableagents.org/ns/profile/transport/email>
         <https://answerableagents.org/ns/profile/transport/solid-inbox>
     ).
+
+table:profiles-11 a ans:SpecTable; rdfs:label "Profiles of 11-data-access";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/data-access/0.5>;
+    ans:rows (
+        <https://answerableagents.org/ns/profile/data-access/by-value>
+        <https://answerableagents.org/ns/profile/data-access/by-reference-solid>
+        <https://answerableagents.org/ns/profile/data-access/by-query>
+        <https://answerableagents.org/ns/profile/data-access/aggregate-mpc>
+    ).
