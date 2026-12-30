@@ -297,7 +297,7 @@ explicitly add e.g. `--cookie-domain example.co.uk` when generating the host, on
 vetting that domain's tenant boundary. Configure the agent's SessionStore with the same
 `cookieDomains`. The shared boundary checks the bundled Public Suffix List (ICANN **and
 PRIVATE**, wildcard and exception rules); public suffixes such as `co.uk` and `github.io`
-refuse even in configuration. The data snapshot is redistributed from OpenJDK's PSL data
+refuse even in configuration. The data is the list's version of 23 December 2026,
 under [MPL 2.0](https://mozilla.org/MPL/2.0/); refresh it from the
 [official PSL](https://publicsuffix.org/list/public_suffix_list.dat) when updating scope rules.
 The extension queries cookies matching the active page URL, then checks each domain again.
