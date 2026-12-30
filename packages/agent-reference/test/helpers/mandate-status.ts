@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { digestOf } from "../../src/core/canonical.js";
-import type { ActionIntent, JsonObject } from "../../src/core/types.js";
+import type { ActionIntent } from "../../src/core/types.js";
 import type { SigningKey } from "../../src/mechanisms/jws.js";
 import { type OwnerMandate, signMandate } from "../../src/mechanisms/mandate.js";
 import {
@@ -202,10 +202,7 @@ export async function statusFixture(
   const seen: string[] = [];
   const handler: OperationHandler = {
     contentProfile: {
-      vocabulary: {
-        "terms.purpose": { type: "identifier" },
-        "terms.validUntil": { type: "date" },
-      },
+      vocabulary: { "terms.purpose": { type: "identifier" } },
       purposes: { [PURPOSE]: [] },
     },
     description: {
@@ -321,11 +318,11 @@ export async function statusFixture(
       },
     });
   };
-  const propose = (runtime: AgentRuntime, terms: JsonObject = {}) =>
+  const propose = (runtime: AgentRuntime) =>
     runtime.startNegotiation({
       peer: { actor: people.bank.actor, party: people.bank.party },
       operation: APPLY,
-      terms: { purpose: PURPOSE, ...terms },
+      terms: { purpose: PURPOSE },
       models: [],
       discover: false,
       configuration: CONFIG_ED25519,

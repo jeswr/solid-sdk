@@ -670,18 +670,6 @@ export class Adapter {
     );
   }
 
-  /** True when the committed record closes the last question about this action. */
-  private closed(digest: string) {
-    const asked = this.occurrence(digest);
-    return (
-      asked !== undefined &&
-      !!this.committed()?.rows.some(
-        ({ seq, record }) =>
-          seq > asked && record.type === "question-dropped" && record.actionDigest === digest,
-      )
-    );
-  }
-
   private privateFile(directory: string, digest: string): string | undefined {
     if (!requestIdPattern.test(digest)) return undefined;
     try {
@@ -1648,9 +1636,8 @@ export class Adapter {
       const jws = read.state === "claimed" ? canonicalCompact(read.jws) : undefined;
       const name = jws ? sha256(jws) : undefined;
       if (jws && name && this.marker(name)?.state === "in-flight") {
-        // An answer that went to the engine is removed only once the record holds it or shows
-        // that its question is closed.
-        if (!this.recorded(jws) && !this.closed(digest)) {
+        // An answer that went to the engine is removed only once the record holds it.
+        if (!this.recorded(jws)) {
           kept.add(name);
           continue;
         }
@@ -1765,6 +1752,12 @@ export class Adapter {
     const marker = this.marker(markerName);
     if (marker?.state === "submitted")
       return refuse("removed an answer that was already submitted");
+    if (marker?.state === "in-flight" && this.recorded(jws)) {
+      // The engine recorded this answer before the process stopped; the record settles it.
+      this.mark(markerName, digest, "submitted");
+      this.removeShared(claim, name, notices);
+      return;
+    }
     const ids = [...this.awaiting]
       .filter(([, link]) => link.digest === digest && link.from === from)
       .map(([proposal]) => proposal);
@@ -1797,11 +1790,6 @@ export class Adapter {
     if (!step) return uncertain("the submission failed");
     if (!this.committed()?.settled) return uncertain("the engine's record is not saved");
     if (this.isPending(digest) && this.occurrence(digest) === from) {
-      // The hold takes the same answer again: only a lookup failed, and nothing was sent.
-      if (step.reason === "lookup-failed" && step.outbound.length === 0) {
-        notices.condition(`${name}: a lookup failed; the answer is kept and retried`);
-        return;
-      }
       // The engine returned with its state saved and the same hold still waiting: a refusal.
       this.mark(markerName, digest, "submitted");
       notices.push(

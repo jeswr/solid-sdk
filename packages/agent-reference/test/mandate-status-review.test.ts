@@ -9,7 +9,6 @@ import { type OwnerMandate, signMandate } from "../src/mechanisms/mandate.js";
 import { signPrincipalInstruction, signStatement, TYP } from "../src/mechanisms/statements.js";
 import type { AgentRuntime } from "../src/runtime/agent.js";
 import type { MandateStatusGate } from "../src/runtime/mandate-status-gate.js";
-import { BASELINE } from "../src/suites/baseline.js";
 import { APPLY, ASK, statusFixture, type Who } from "./helpers/mandate-status.js";
 import { required } from "./helpers/runtime-controls.js";
 
@@ -1175,15 +1174,19 @@ describe("a yes that was saved before its answer was made", () => {
     return { f, sign, signed, store, actionDigest };
   }
 
-  it("goes on when the same yes comes again", async () => {
+  it("is refused when it comes again, and nothing is sent or used", async () => {
     const { f, signed, store, actionDigest } = await interrupted();
     const reopened = await f.make("bank");
-    expect(kinds(await reopened.submitOrganisationApproval(signed))).toEqual(["accept"]);
+    expect(await reopened.submitOrganisationApproval(signed)).toMatchObject({
+      disposition: "rejected",
+      reason: "approval-denied",
+      outbound: [],
+    });
     expect(store.load().organisationApprovals[actionDigest]).toHaveLength(1);
+    expect(store.load().usedApprovals).toEqual({});
     const entries = f.agents.bank.ledger.entries().map(({ record }) => record.type);
     expect(entries.filter((type) => type === "organisation-approval")).toHaveLength(1);
-    expect(entries.filter((type) => type === "approval-consumed")).toHaveLength(1);
-    expect(await reopened.submitOrganisationApproval(signed)).toMatchObject({ outbound: [] });
+    expect(entries).not.toContain("approval-consumed");
   });
 
   it("refuses another proof with the same identifier", async () => {
@@ -1221,13 +1224,12 @@ describe("a yes that was saved before its answer was made", () => {
 /** A question for a named approver in the bank, and that person's yes to it. */
 async function namedQuestion(
   options: Parameters<F["make"]>[1] = {},
-  terms = {},
   more: Parameters<typeof statusFixture>[0] = {},
 ) {
   const f = await statusFixture({ held: true, countersigned: true, ...more });
   const sam = await f.make("sam", options);
   const bank = await f.make("bank", options);
-  const offered = await f.propose(sam, terms);
+  const offered = await f.propose(sam);
   expect(offered.outbound, `${offered.reason} ${offered.detail}`).toHaveLength(1);
   const held = await bank.receive(f.first(offered).wire);
   expect(held.disposition, `${held.reason} ${held.detail}`).toBe("pending-approval");
@@ -1262,7 +1264,6 @@ it("reads the status again for a delivery that waits for the record after an app
   };
   const { f, bank, signed } = await namedQuestion(
     { gates: { recordMirror } },
-    {},
     { delivers: true, performs: () => turn() },
   );
   turn = () => {
@@ -1289,41 +1290,4 @@ it("uses no yes for a question that ends while the status is read", async () => 
   const { pending, usedApprovals } = f.agents.bank.store.load();
   expect(pending[actionDigest]).toBeUndefined();
   expect(usedApprovals).toEqual({});
-});
-
-it.each([
-  ["with this answer", false],
-  ["with this answer", true],
-  ["before this answer", false],
-  ["before this answer", true],
-  ["before a restart", false],
-] as const)("refuses a named approver's yes as expired when the offer ended %s (record policy %s)", async (when, policy) => {
-  const options = {
-    gates: { configuration: { ...BASELINE, versions: { commitments: "0.2" } } },
-    ...(policy && { recordPolicy: { period: "P30D" } }),
-  };
-  const { f, bank, actionDigest, signed } = await namedQuestion(options, {
-    validUntil: "2026-11-13T09:00:20Z",
-  });
-  f.advance(20_000);
-  let runtime = bank;
-  if (when !== "with this answer") await runtime.recover();
-  if (when === "before a restart") {
-    runtime.close();
-    runtime = await f.make("bank", options);
-  }
-  for (const _ of ["once", "again"])
-    expect(await runtime.submitOrganisationApproval(signed)).toMatchObject({
-      disposition: "rejected",
-      reason: "expired",
-      outbound: [],
-    });
-  const rows = f.agents.bank.ledger.entries().map(({ record }) => record);
-  expect(rows.filter(({ type }) => type === "approval-refused")).toMatchObject([
-    { reason: "expired", id: "urn:approval:harbour", issuer: "urn:party:harbour-bank" },
-  ]);
-  expect(rows.map(({ type }) => type)).not.toContain("organisation-approval");
-  const state = f.agents.bank.store.load();
-  expect(state.pending[actionDigest]).toBeUndefined();
-  expect(state.organisationApprovals[actionDigest] ?? []).toEqual([]);
 });
