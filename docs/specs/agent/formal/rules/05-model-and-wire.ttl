@@ -1,0 +1,33 @@
+# AUTHORED-BY Claude Opus 5.6
+# Check rules that the clauses of ../../05-model-and-wire.md state. DRAFT, NOT PUBLISHED: the terms are
+# those of ../answerable-decision-semantics.ttl. Conditions that need facts a trace does
+# not carry are stated in rdfs:comment only.
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix check: <https://w3id.org/jeswr/awp#check/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix o: <https://w3id.org/jeswr/awp#gate-outcome/>.
+@prefix r: <https://w3id.org/jeswr/awp#reason/>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+rule:reading a ans:CheckRule; ans:atCheck check:integrity; ans:orderedCases ( rule:reading-size rule:reading-syntax rule:reading-context rule:reading-name rule:reading-graph rule:reading-shape );
+    rdfs:comment "The stages of reading a document that end in a code of their own, in the order of the table in \"Reading a document\". A document that would fail at more than one stage reports the earliest. The proof is verified between the names and the conversion under jws, and between the conversion and the shape under data-integrity; its codes are those of the integrity check.".
+rule:reading-size a ans:CheckRule; ans:givesVerdict v:fail; ans:verdictReason r:bounds-exceeded;
+    rdfs:comment "Stage 1. The octets received are over the limit (MW-13, MW-13a).".
+rule:reading-syntax a ans:CheckRule; ans:givesVerdict v:fail; ans:checkVerdict [ ans:givesVerdict v:fail; ans:verdictReason r:malformed; rdfs:comment "Bad syntax or a repeated key." ],
+        [ ans:givesVerdict v:fail; ans:verdictReason r:bounds-exceeded; rdfs:comment "A limit on depth, values, strings or arrays is reached while parsing." ];
+    rdfs:comment "Stage 2. The bounded parse fails (MW-13, MW-13a).".
+rule:reading-context a ans:CheckRule; ans:givesVerdict v:fail; ans:verdictReason r:malformed;
+    rdfs:comment "Stage 3. A context that is not on the pinned list, or is written inline. The detail string is context-not-accepted, which is not a reason code (MW-10).".
+rule:reading-name a ans:CheckRule; ans:givesVerdict v:fail; ans:verdictReason r:malformed;
+    rdfs:comment "Stage 4. A name the context in force does not define. The detail string is undefined-term, which is not a reason code (MW-11).".
+rule:reading-graph a ans:CheckRule; ans:givesVerdict v:fail; ans:verdictReason r:malformed;
+    rdfs:comment "Stage 6. The graph has more than 64 unnamed nodes. The detail string is too-many-blank-nodes, which is not a reason code (MW-13).".
+rule:reading-shape a ans:CheckRule; ans:givesVerdict v:fail; ans:verdictReason r:malformed;
+    rdfs:comment "Stage 8. The root violates the shape for its kind. The refusal names the shape and the property (MW-12).".
+rule:evidence-node-differs a ans:CheckRule; ans:outcome o:refuse; ans:replyReason r:evidence-invalid;
+    rdfs:comment "The readable node of a statement does not say what its signed form says (MW-24).".
+rule:attachment-mismatch a ans:CheckRule; ans:outcome o:refuse; ans:replyReason r:malformed;
+    rdfs:comment "The length or the digest of an attachment is not the one its node states (MW-26).".
+rule:attachment-limits a ans:CheckRule; ans:outcome o:refuse; ans:replyReason r:bounds-exceeded;
+    rdfs:comment "A message is over a limit on attachments: 2 MiB for one, 32 in a message, 8 MiB together with the document, 32,768 quads in an attached value that holds statements, or 32 levels inside it (MW-26).".
