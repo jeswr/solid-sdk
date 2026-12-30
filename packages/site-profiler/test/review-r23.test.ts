@@ -16,7 +16,7 @@ import { analyseScripts } from "../src/scripts.js";
 import { discoverCredentialSources, discoverSessionTokens } from "../src/session-tokens.js";
 import { SiteGuard } from "../src/site-guard.js";
 import { candidateFromForm, candidateFromScriptCall, clusterRequests } from "../src/templates.js";
-import type { RecordedRequest } from "../src/types.js";
+import type { FormInfo, RecordedRequest } from "../src/types.js";
 import { isCredentialParam, linkedCredentials, urlCredentials } from "../src/url-credentials.js";
 import { findProbeUrl, playwrightReplayer, type ReplayResponse, readable } from "../src/verify.js";
 
@@ -606,11 +606,59 @@ describe("the sign-in submission", () => {
     "/a?next=%2Fb%3Fp%3Done%2Btwo%252Bthree",
     "/a?next=%252Fb%253Fp%253Done%252Btwo%25252Bthree",
     "/a?next=%2Fb%3Fp%3Done%20two%2Bthree",
+    `/a?p=${[1, 2, 3, 4, 5].reduce(encodeURIComponent as (text: string) => string, "one two+three")}`,
   ])("knows the password in %s", async (path) => {
     const { recorder } = await recording();
     recorder.signingIn = { password: "one two+three", action: `${origin}/dispatch` };
     expect(recorder.refuses({ method: "GET", url: origin + path })).toBe(true);
     expect(recorder.refuses({ method: "GET", url: `${origin}/a?p=one+two` })).toBe(false);
+    // Encoded too often to read.
+    const deep = `${origin}/a?p=x%${"25".repeat(9)}20`;
+    expect(recorder.refuses({ method: "GET", url: deep })).toBe(true);
+  });
+
+  it("waits for a button with a size that a script adds", async () => {
+    pages.set(
+      "/",
+      html(`<form id="f" method="post" action="/dispatch"><input name="user">
+        <input type="password" name="pw"><button style="width:0;height:9px;padding:0;border:0"></button></form>
+        <script>setTimeout(() => document.querySelector("form").insertAdjacentHTML("beforeend",
+          '<button name="action" value="login">Sign in</button>'), 500)</script>`),
+    );
+    pages.set("/dispatch", dispatch);
+    pages.set("/home", html("<h1>Welcome</h1>"));
+    const { context, recorder } = await recording();
+    expect((await performLogin(context, recorder, `${origin}/`, credentials)).success).toBe(true);
+  });
+
+  it("waits before it takes a form for one without a button", async () => {
+    pages.set(
+      "/",
+      html(`<form method="post" action="/dispatch"><input name="user"><input type="password" name="pw"></form>
+        <script>setTimeout(() => document.querySelector("form").insertAdjacentHTML("beforeend",
+          '<button name="action" value="login">Sign in</button>'), 500)</script>`),
+    );
+    pages.set("/dispatch", dispatch);
+    pages.set("/home", html("<h1>Welcome</h1>"));
+    const { context, recorder } = await recording();
+    expect((await performLogin(context, recorder, `${origin}/`, credentials)).success).toBe(true);
+  });
+
+  it("keeps the fields outside the form in what it remembers of it", async () => {
+    const page = (step: string) =>
+      `<input form="f" type="hidden" name="nextAction" value="${step}"><form id="f" method="post"
+        action="/dispatch"><input type="hidden" name="action" value="login"><input name="user">
+        <input type="password" name="pw"><button>Sign in</button></form>`;
+    pages.set("/", html(page("/enter")));
+    pages.set("/dispatch", dispatch);
+    pages.set("/home", html("<h1>Welcome</h1>"));
+    const { context, recorder } = await recording();
+    expect((await performLogin(context, recorder, `${origin}/`, credentials)).success).toBe(true);
+    const signature = (step: string) =>
+      signInSignature(parseForms(page(step), `${origin}/`)[0] as FormInfo);
+    const kept = recorder.trace.find((r) => r.signInForm)?.signInForm;
+    expect(kept).toEqual(signature("/enter"));
+    expect(kept).not.toEqual(signature("/reset"));
   });
 
   it("does not send a form that has only an image for a button", async () => {
@@ -1346,7 +1394,12 @@ describe("credentials in addresses", () => {
       `<h1>Items</h1><!-- ?sid=${key}-1 --><script>load(); // "?token=${key}-2"</script>`,
     ])
       expect(linkedCredentials(body, `${origin}/`).sort()).toEqual([`${key}-1`, `${key}-2`]);
-    for (const body of [`// see ?api%5Fkey=${key}-1`, `/* (#api%5Fkey=${key}-1). */`])
+    expect(linkedCredentials(`load(\`\${open}\`; /(?:token=${key})/`, `${origin}/`)).toEqual([]);
+    for (const body of [
+      `// see ?api%5Fkey=${key}-1`,
+      `<p>Items</p><!-- endpoint=?api%5Fkey=${key}-1 -->`,
+      `/* (#api%5Fkey=${key}-1). */`,
+    ])
       expect(linkedCredentials(body, `${origin}/`)).toEqual([`${key}-1`]);
   });
 

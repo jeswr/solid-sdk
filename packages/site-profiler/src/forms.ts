@@ -79,9 +79,21 @@ function isDisabled(el: Element): boolean {
   return false;
 }
 
+/** A form's controls in page order: those in it, and those elsewhere that name it with `form`. */
+function controlsOf(doc: Document, form: Element): Element[] {
+  const inside = new Set(descendants(form));
+  const id = attr(form, "id");
+  const named = id && descendants(doc).find((el) => attr(el, "id") === id) === form;
+  return (named ? descendants(doc) : [...inside]).filter((el) => {
+    const owner = attr(el, "form");
+    return owner === undefined ? inside.has(el) : named && owner === id;
+  });
+}
+
 function fieldsOf(doc: Document, form: Element): FormField[] {
   const fields: FormField[] = [];
-  for (const el of descendants(form)) {
+  const inside = new Set(descendants(form));
+  for (const el of controlsOf(doc, form)) {
     const name = attr(el, "name");
     if (!name || isDisabled(el)) continue;
     if (el.name === "input") {
@@ -106,6 +118,7 @@ function fieldsOf(doc: Document, form: Element): FormField[] {
         type,
         required: attr(el, "required") !== undefined,
         hidden: type === "hidden",
+        ...(inside.has(el) ? {} : { owner: attr(el, "form") }),
       };
       const value = attr(el, "value");
       if (value !== undefined) field.value = value;
@@ -192,7 +205,9 @@ export function formCsrfRules(form: FormInfo, pageUrlTemplate: string): CsrfRule
       source: {
         kind: "html" as const,
         urlTemplate: pageUrlTemplate,
-        selector: `${form.selector} input[name=${attrValue(f.name)}]`,
+        selector: `${
+          f.owner === undefined ? `${form.selector} input` : `input[form=${attrValue(f.owner)}]`
+        }[name=${attrValue(f.name)}]`,
         attribute: "value",
       },
       target: { kind: "form" as const, name: f.name },

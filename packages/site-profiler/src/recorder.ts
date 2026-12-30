@@ -468,23 +468,28 @@ export class Recorder {
     if (!this.signingIn?.password) return false;
     const { password, action } = this.signingIn;
     if (url.replace(/#.*$/, "") === action.replace(/#.*$/, "")) return false;
-    let texts = new Set([url]);
-    // An address may hold another one, which is then encoded again.
-    for (let depth = 0; ; depth++) {
+    const seen = new Set<string>();
+    let texts = [url];
+    // An address may hold another one, which is then encoded again, so decode until nothing changes.
+    for (let depth = 0; depth < 8; depth++) {
       // A plus is a space in a form's query, and itself elsewhere, whatever it was decoded from.
-      const read = [...texts].flatMap((text) => [text, text.replaceAll("+", " ")]);
+      const read = [...new Set(texts.flatMap((text) => [text, text.replaceAll("+", " ")]))].filter(
+        (text) => !seen.has(text),
+      );
+      if (!read.length) return false;
       if (read.some((text) => text.includes(password))) return true;
-      if (depth === 3) return false;
-      texts = new Set(
-        read.flatMap((text) =>
-          (["utf8", "latin1"] as const).map((encoding) =>
-            text.replace(/(?:%[0-9a-f]{2})+/gi, (bytes) =>
-              Buffer.from(bytes.replaceAll("%", ""), "hex").toString(encoding),
-            ),
+      for (const text of read) seen.add(text);
+      if (seen.size > 64) return true;
+      texts = read.flatMap((text) =>
+        (["utf8", "latin1"] as const).map((encoding) =>
+          text.replace(/(?:%[0-9a-f]{2})+/gi, (bytes) =>
+            Buffer.from(bytes.replaceAll("%", ""), "hex").toString(encoding),
           ),
         ),
       );
     }
+    // Nobody encodes an address that often to say something harmless.
+    return true;
   }
 
   /**

@@ -77,7 +77,9 @@ const CHANGE =
   /log-?out|sign-?out|logoff|unsubscribe|\bdelete\b|\bremove\b|\bcancel\b|destroy|\b(?:save|create|update|enable|disable|flush|refresh|reset|reindex|reorder|duplicate|send|run|execute|truncate|drop)\b/;
 /** A query field that names what the address does. */
 const DISPATCH =
-  /^(?:actions?|act|do|op|operation|cmd|command|task|mode|method|func|function|event)$/;
+  /^(?:actions?|act|do|op|operation|cmd|command|task|mode|method|func|function|event|route)$/;
+/** The first word of a field that only chooses what a list shows, such as `filter[action]`. */
+const FILTER = /^(?:filters?|where|search|query|facets?)$/;
 /** Names that say so themselves, also when they have a value, such as `?delete=4`. */
 const CHANGE_NAME = /^(?:delete|remove|cancel|destroy|unsubscribe|truncate|drop)$/;
 
@@ -86,6 +88,7 @@ function dispatched(url: string): string {
   return queryPairs(url)
     .flatMap(([name = "", value = ""]) => {
       const parts = nameWords(name);
+      if (FILTER.test(parts[0] ?? "")) return [];
       if (parts.some((part) => DISPATCH.test(part))) return [name, value];
       return !value || parts.some((part) => CHANGE_NAME.test(part)) ? [name] : [];
     })

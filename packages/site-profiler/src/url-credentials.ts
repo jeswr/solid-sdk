@@ -114,7 +114,7 @@ export function linkedCredentials(body: string, base: string): string[] {
     for (const [, , literal = ""] of text.matchAll(STRING_LITERAL)) link(unescaped(literal));
     // Without its syntax, every value under such a name counts, up to where it can end.
     // Parameters without an address, whose names may be encoded.
-    for (const [, bare = ""] of text.matchAll(/(?:^|[\s"'`(<>])([?#][^\s"'`<>]{1,4000})/g))
+    for (const [, bare = ""] of text.matchAll(/(?:^|[\s"'`(<>=:])([?#][\w%[][^\s"'`<>]{0,4000})/g))
       link(bare.replace(/[.,;:!)\]}*]+$/, ""));
     for (const [, name = "", value = ""] of text.matchAll(NAMED_VALUE))
       if (isCredentialParam(name)) out.add(value);

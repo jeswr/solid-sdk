@@ -145,6 +145,7 @@ describe("generic application discovery", () => {
     "/posts?id=4;do=delete_post",
     "/posts?form.cmd=deletePost",
     "/posts?mode=save",
+    "/index.php?route=items/delete&id=4",
     "/posts?delete",
     "/posts?remove=4",
     "/posts/delete_post",
@@ -155,6 +156,8 @@ describe("generic application discovery", () => {
       "/search?q=delete",
       "/list?sort=updated_at",
       "/list?mode=table",
+      "/events?filter[action]=delete",
+      "/events?where.method=delete",
       "/a?x=%E0",
     ])
       expect(isDangerousLink(origin + path)).toBe(false);

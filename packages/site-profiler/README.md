@@ -90,7 +90,7 @@ Signing in may send one POST: the password form's, from its own frame to its own
 carry the username, the password and the form's hidden fields and button as the form has them, and
 nothing of the form's other buttons. A form token may differ, because the page's own script may renew
 it. No other request may have the password in its address, however it is encoded; the form's own action
-may. The profiler clicks the form's first button that is visible and enabled. It clicks no image
+may. The profiler clicks the form's first button that is visible and enabled, and waits up to a second for one. It clicks no image
 button, so a form with buttons but no such one is not sent, and the error says so. It may also be JSON in which one object, outside every list,
 holds both credentials under names that say so and every hidden field. None of these names may occur
 twice, and the form's own names may hold no other value anywhere. The profiler waits up to three
@@ -610,8 +610,8 @@ answered a login document at the target or hopped to a learned login route, and
 `isDangerousLink` also reads the decoded query names and values for session-ending words
 (`?route=account/logout`, `?action=logout`, `?logout=1`, `?signout`), so such a target is never
 probed, signed in or not; a search for "delete" stays a search. It also reads the words that
-change something in a field that names an action (`?action=delete&id=4`, `?do=reset`) and in a name
-without a value (`?delete`). The signed-in fetch must redirect or
+change something in a field that names an action (`?action=delete&id=4`, `?route=items/delete`) and in a name
+without a value (`?delete`). A field that filters, such as `filter[action]`, names no action. The signed-in fetch must redirect or
 answer a login document, and no signed-in GET of that route in the trace (after the sign-in POST) may
 have answered an ordinary page.
 Round-20 regressions are in `test/review-r20.test.ts`; round 21 in `test/review-r21.test.ts`.
