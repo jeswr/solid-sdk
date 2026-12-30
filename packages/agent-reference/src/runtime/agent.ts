@@ -14620,7 +14620,7 @@ export class AgentRuntime {
       : "protocol-violation";
   }
 
-  private offerEnds(terms: JsonObject | undefined): string | undefined {
+  private offerEnds(terms: { validUntil?: unknown } | undefined): string | undefined {
     const until = terms?.validUntil;
     return typeof until === "string" ? until : undefined;
   }
@@ -25669,7 +25669,7 @@ export class AgentRuntime {
   }
 
   /** The terms of an offer, but only those that its digest names. */
-  private offeredTerms(offer: Iri, termsDigest: string): JsonObject | undefined {
+  private offeredTerms(offer: Iri, termsDigest: string) {
     const terms = this.getDomain(`_offer:${offer}`);
     if (terms && typeof terms === "object" && !Array.isArray(terms) && digestOf(terms) === termsDigest)
       return terms;
