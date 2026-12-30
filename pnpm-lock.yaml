@@ -3151,6 +3151,9 @@ importers:
 
   packages/agent-browser:
     dependencies:
+      '@jeswr/guarded-fetch':
+        specifier: workspace:*
+        version: link:../guarded-fetch
       '@jeswr/site-executor':
         specifier: workspace:*
         version: link:../site-executor

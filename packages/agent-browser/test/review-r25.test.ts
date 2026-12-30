@@ -7,6 +7,7 @@ import { createServer, type Server } from "http";
 import type { AddressInfo } from "net";
 import type { Browser, CDPSession, Page } from "playwright";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { gzipSync } from "zlib";
 import { answerVerdict, pageVerdict } from "../src/fallback/evidence.js";
 import { browserWrite } from "../src/fallback/fingerprint.js";
 import { canBeOperation } from "../src/fallback/known.js";
@@ -75,6 +76,10 @@ describe("the fallback browser", () => {
           if (!res.destroyed) res.once("drain", more);
         };
         return more();
+      }
+      if (url === "/zip") {
+        res.setHeader("content-encoding", "gzip");
+        return res.end(gzipSync("<button>Unpacked</button>"));
       }
       if (url === "/go") return res.writeHead(302, { location: "/archive?id=7" }).end();
       if (url === "/moved") return res.writeHead(303, { location: "/account" }).end();
@@ -385,6 +390,13 @@ describe("the fallback browser", () => {
     });
     await drive({ maxResponseBytes: 256 * 1024 }, async (driver) => {
       await expect(driver.goto("/big")).rejects.toMatchObject({ kind: "limit" });
+    });
+  });
+
+  it("reads a compressed page", async () => {
+    await drive({}, async (driver) => {
+      await driver.goto("/zip");
+      expect(await ref(driver, "Unpacked")).toBeDefined();
     });
   });
 

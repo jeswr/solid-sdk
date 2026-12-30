@@ -35,6 +35,7 @@
     "demo": "node scripts/demo.mjs"
   },
   "dependencies": {
+    "@jeswr/guarded-fetch": "workspace:*",
     "@jeswr/site-executor": "workspace:*",
     "@jeswr/site-model": "workspace:*",
     "@jeswr/site-profiler": "workspace:*",

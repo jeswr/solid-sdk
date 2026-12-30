@@ -241,6 +241,8 @@ A write counts as completed only when the site says so: a JSON success flag or s
 a new notice or heading of success, or a page after the redirect that shows the new values.
 Without such a sign the receipt is Uncertain, the write is not learned, and it stays blocked.
 Sites that confirm a change in another way or in another language therefore end as Uncertain.
+Requests go through `@jeswr/guarded-fetch`. A site must use HTTPS on a public address, unless it
+runs on this machine; one on a private network is refused.
 `maxRequests` (500 by default) and `maxResponseBytes` (5 MiB) bound one browser run.
 Sent writes retain executor-compatible fingerprints and Completed/Uncertain RDF receipts,
 so task repeat blocking also covers fallback writes and failures after submission.

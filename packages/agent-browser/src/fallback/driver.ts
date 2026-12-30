@@ -50,7 +50,7 @@ import {
 } from "./credentials.js";
 import { answerVerdict, pageVerdict, type Verdict } from "./evidence.js";
 import { browserWrite } from "./fingerprint.js";
-import { fetchBounded, type SiteAnswer } from "./http.js";
+import { type Send, type SiteAnswer, siteSender } from "./http.js";
 import { knownWrites } from "./known.js";
 import { candidatesFromTrace } from "./learn.js";
 import { clickNode, fillNode, onNode, selectNode } from "./node.js";
@@ -186,6 +186,7 @@ export class BrowserDriver {
   private pendingRequest: Request | undefined;
   private submitter: { formIndex?: number; formLabel: string; label: string } | undefined;
   private readonly sent: SentWrite[] = [];
+  private readonly send: Send;
   /** What an operation learned from a sent write would send, by the fingerprint of that write. */
   readonly learnedFingerprints = new Map<string, string>();
   private lastAction: number | undefined;
@@ -201,6 +202,11 @@ export class BrowserDriver {
 
   private constructor(private readonly options: BrowserDriverOptions) {
     this.origin = siteOrigin(options.site);
+    this.send = siteSender({
+      loopback: isLoopbackHost(new URL(this.origin).hostname),
+      timeoutMs: options.timeoutMs ?? 10000,
+      maxBytes: options.maxResponseBytes ?? 5 * 1024 * 1024,
+    });
     this.credentialContext = taskCredentialContext(options);
     this.secrets = this.credentialContext.secrets;
     this.recorder = new Recorder(this.origin);
@@ -704,29 +710,19 @@ export class BrowserDriver {
       }
       // No await between the final grant check, commitment registration and dispatch.
       this.requests++;
-      const response = await fetchBounded({
-        url,
-        method,
-        body: raw,
-        headers,
-        timeoutMs: this.options.timeoutMs ?? 10000,
-        maxBytes: this.options.maxResponseBytes ?? 5 * 1024 * 1024,
-        // A refused write must be known as such, even when its answer never ends.
-        answered: (status) => {
-          if (write && status >= 400 && status < 500) this.withdraw(write);
-        },
-      });
+      const response = await this.send({ url, method, body: raw, headers });
+      if (response === "too-large") {
+        await stop("limit", "An answer of the site was too large.");
+        return;
+      }
       const { status, headers: responseHeaders } = response;
       if (entry) {
         entry.status = status;
         entry.contentType = responseHeaders["content-type"];
       }
+      if (write && status >= 400 && status < 500) this.withdraw(write);
       await this.storeCookies(response.setCookies, url);
       if (status >= 400) this.fail("browser", "The site rejected a browser request.");
-      if (response.tooLarge) {
-        await stop("limit", "An answer of the site was too large.");
-        return;
-      }
       const { body } = response;
       // Scan the full same-origin response before Chromium loads it, even when the trace is bounded.
       const credentials = discoverCredentialSources(
