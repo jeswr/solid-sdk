@@ -12643,8 +12643,13 @@ export class AgentRuntime {
       next.detail !== CONVERSATION_MESSAGE_LIMIT
     )
       return fail("protocol-violation", next.detail);
-    if (msg.inReplyTo && !conv.history.some(({ id }) => id === msg.inReplyTo))
+    if (!this.answersKnown(conv, msg))
       return fail("protocol-violation", "The referenced message is absent.");
+  }
+
+  /** The message that this one answers, if it names one, is part of the exchange. */
+  private answersKnown(conv: ConversationState, msg: AnyMessage): boolean {
+    return !msg.inReplyTo || conv.history.some(({ id }) => id === msg.inReplyTo);
   }
 
   /** `answers` is whether a message that does not fit may get a reply. */
@@ -12705,7 +12710,7 @@ export class AgentRuntime {
     // As in dispatch, the candidate is used for the reply without admitting the message.
     const candidate = this.inboundTransition(conv, msg, undefined);
     // A message that can't come next closes no conversation that is still going on.
-    if (current && !candidate.ok) this.reject(reason, detail);
+    if (current && !(candidate.ok && this.answersKnown(current, msg))) this.reject(reason, detail);
     return this.replyClose(
       candidate.ok ? candidate.state : opening ? { ...conv } : conv,
       msg,
@@ -25735,9 +25740,18 @@ export class AgentRuntime {
     return r.state;
   }
 
+  /** An exchange that waits for the answer to its acceptance is not idle, however long it takes. */
   private conversationIdle(conv: ConversationState, at = this.now()): boolean {
     const idleLimit = conv.peer.actor ? this.limits.conversationTtlMs : ANONYMOUS_IDLE_MS;
-    return !isTerminal(conv.phase) && Date.parse(at) - Date.parse(conv.updatedAt) > idleLimit;
+    return (
+      !isTerminal(conv.phase) &&
+      Date.parse(at) - Date.parse(conv.updatedAt) > idleLimit &&
+      !(
+        this.commitments02(conv.id) &&
+        conv.agreement &&
+        this.currentAgreement(conv.agreement, conv.id)?.status === "pending"
+      )
+    );
   }
 
   private expireIfIdle(
@@ -25745,16 +25759,9 @@ export class AgentRuntime {
     conversations = this.state.conversations,
   ): ConversationState {
     const at = this.now();
-    if (
-      this.conversationIdle(conv, at) &&
-      !(
-        this.commitments02(conv.id) &&
-        conv.agreement &&
-        this.currentAgreement(conv.agreement, conv.id)?.status === "pending"
-      )
-    )
-      return this.apply(conv, { type: "expire", at }, conversations);
-    return conv;
+    return this.conversationIdle(conv, at)
+      ? this.apply(conv, { type: "expire", at }, conversations)
+      : conv;
   }
 
   private guardCapacity(): void {

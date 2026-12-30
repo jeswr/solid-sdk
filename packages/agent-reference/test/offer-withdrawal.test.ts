@@ -3667,6 +3667,29 @@ it("T12 early steps consume the verified sender's rate budget", async () => {
   expect(required(f.stores.get(offeree.name)).store.load().seen[step.id]).toBeUndefined();
 });
 
+it("does not take an exchange that waits for its receipt as ended, however long it takes", async () => {
+  const f = await pair();
+  const change = await f.change();
+  await f.a.receive(change.wire);
+  const step = required(
+    (await f.a.invokeUnderAgreement({ conversation: change.conversation, operation, input: {} }))
+      .outbound[0],
+  );
+  Object.assign(f.b["options"].gates!, { conversationCheck: true });
+  for (const handler of f.b["handlers"].values())
+    Object.assign(handler, { onInvoke: () => ({ type: "none" }) });
+  Object.defineProperty(f.b, "limits", { value: { ...DEFAULT_LIMITS, conversationTtlMs: 1 } });
+  f.advance(1000);
+  const early = await f.b.receive(step.wire);
+  expect(early.outbound).toMatchObject([
+    { message: { kind: "indeterminate", body: { ref: step.id, reason: "missing-context" } } },
+  ]);
+  expect(f.b.conversation(change.conversation)?.phase).toBe("agreed");
+  expect(required(f.stores.get(offeree.name)).store.load().seen[step.id]).toBeUndefined();
+  f.a.close();
+  f.b.close();
+});
+
 it("rejects a refusal after a receipt and a different late receipt", async () => {
   const f = await pair();
   const change = await f.change();

@@ -553,6 +553,48 @@ it("ends no conversation for a proposal that can't come next", async () => {
   expect(verdicts).toEqual([["fail", "terms-digest-mismatch"]]);
 });
 
+it.each([
+  ["our offer", "urn:test:our-offer", ["refuse"], "refused"],
+  ["an absent message", "urn:absent", [], "negotiating"],
+] as const)("lets a counterproposal with a wrong digest close only what it answers (%s)", async (_, inReplyTo, kinds, phase) => {
+  const f = await controlsFixture();
+  const runtime = await f.make({
+    gates: { conversationCheck: true, sink: f.trace.sink("receiver") },
+    handlers: [
+      {
+        ...f.handler,
+        description: { ...f.handler.description, pattern: "negotiate" },
+        onProposal: () => ({ type: "none" }),
+      },
+    ],
+  });
+  const at = f.now().toISOString();
+  const id = "urn:test:our-offer";
+  const { id: conversation, peer } = ongoing(f);
+  runtime["state"].conversations[conversation] = {
+    ...openConversation({ id: conversation, role: "initiator", peer, at }),
+    configuration: CONFIG_ED25519,
+    phase: "negotiating",
+    operation,
+    rounds: 1,
+    openProposal: { id, termsDigest: digestOf({}), by: "self", round: 1 },
+    history: [{ id, kind: "propose", direction: "out", phaseAfter: "negotiating" }],
+  };
+  const { outbound } = await runtime.receive(
+    await craftSigned(f.peer, {
+      ...f.message(1),
+      ...proposal(2, {}, { counters: id, termsDigest: digestOf({ other: 1 }) }),
+      inReplyTo,
+    }),
+  );
+  expect(outbound.map(({ kind }) => kind)).toEqual(kinds);
+  expect(runtime.conversation(conversation)?.phase).toBe(phase);
+  expect(
+    f.trace.events().flatMap((e) => (e.check === "conversation" ? [[e.verdict, e.reason]] : [])),
+  ).toEqual([["fail", "terms-digest-mismatch"]]);
+  runtime.close();
+});
+
 it("keeps an active conversation open past its original idle deadline", async () => {
   const f = await controlsFixture();
   const runtime = await f.make({
