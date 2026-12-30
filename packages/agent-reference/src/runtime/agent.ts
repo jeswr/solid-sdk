@@ -1089,8 +1089,6 @@ type RecordQuestion = RecordWork & {
   messageDigest?: string;
   expiresAt?: string;
   drop?: (reason: string) => void;
-  /** The offer that it is about, if any. */
-  offer?: Iri;
 };
 
 type ApprovalAnswer = Pick<OwnerApproval, "id" | "actionDigest" | "conversation" | "issuedAt"> &
@@ -8328,12 +8326,6 @@ export class AgentRuntime {
         kind: "question",
         conversation,
         actionDigest,
-        offer:
-          cont.type === "reply"
-            ? cont.inReplyTo
-            : cont.type === "release-message"
-              ? this.offerOf(cont.message)
-              : undefined,
         since: createdAt,
         ...this.questionEnd(pending),
         drop: () => this.cancelQuestion(pending, this.now()),
@@ -8347,7 +8339,6 @@ export class AgentRuntime {
         kind: "trust question",
         conversation: hold.message.conversation,
         actionDigest: hold.digest,
-        offer: this.offerOf(hold.message),
         since,
         end: this.recordPolicy
           ? questionExpiry(this.recordPolicy, since, hold.expiresAt)
@@ -8364,7 +8355,6 @@ export class AgentRuntime {
         kind: "question",
         conversation: hold.intent.conversation,
         actionDigest: digest,
-        offer: this.offerOf(this.retainedMessageViews.get(hold.messageId)),
         since,
         end: this.recordPolicy
           ? questionExpiry(this.recordPolicy, since, hold.expiresAt)
@@ -8385,32 +8375,11 @@ export class AgentRuntime {
           kind: "question",
           conversation,
           messageDigest,
-          offer: this.offerOf(
-            [...this.retainedMessageViews.values()].find((msg) => digestOf(msg) === messageDigest),
-          ),
           since: at,
           end: this.recordPolicy && questionExpiry(this.recordPolicy, at),
         });
     }
     return [...questions, ...roles.values()];
-  }
-
-  /** A withdrawn offer takes its own questions along. An agreement under it keeps the others. */
-  private dropOfferQuestions(conversation: Iri, offer: Iri): void {
-    const agreed = this.state.conversations[conversation]?.phase === "agreed";
-    this.dropQuestions(
-      "status-withdrawn",
-      conversation,
-      false,
-      undefined,
-      true,
-      agreed ? offer : undefined,
-    );
-  }
-
-  /** The offer that a held message or a planned answer is about. */
-  private offerOf(message: AnyMessage | undefined): Iri | undefined {
-    return message?.kind === "accept" ? message.body.proposal : message?.inReplyTo;
   }
 
   private dropQuestions(
@@ -8419,7 +8388,6 @@ export class AgentRuntime {
     expiredOnly = false,
     digest?: string,
     closesWithoutAnswer = false,
-    offer?: Iri,
   ): void {
     if (!expiredOnly && !digest && this.hasCommitments02()) {
       // A question dropped for a non-final reason can be asked afresh.
@@ -8430,11 +8398,7 @@ export class AgentRuntime {
         )
           continue;
         const msg = this.retainedMessageViews.get(id);
-        if (
-          msg?.kind === "accept" &&
-          this.ownOffer(msg) &&
-          (!offer || this.offerOf(msg) === offer)
-        ) {
+        if (msg?.kind === "accept" && this.ownOffer(msg)) {
           // The question is closed, but the acceptance still needs an answer by its deadline.
           this.state.seen[id] = { ...seen, disposition: "approval-dropped" };
         }
@@ -8492,7 +8456,6 @@ export class AgentRuntime {
     for (const question of this.questionsForRecord()) {
       if (conversation !== undefined && conversation !== question.conversation) continue;
       if (digest !== undefined && question.actionDigest !== digest) continue;
-      if (offer && question.offer !== offer) continue;
       const expired = !!question.end && !instantBefore(at, question.end);
       if (expiredOnly && !expired) continue;
       this.finishHold(
@@ -13595,7 +13558,7 @@ export class AgentRuntime {
       });
     const handler = conv.operation ? this.handlers.get(operationKey(conv.operation)) : undefined;
     if (msg.kind === "refuse" && msg.body.termsDigest !== undefined)
-      this.dropOfferQuestions(conv.id, msg.body.ref);
+      this.dropQuestions("status-withdrawn", conv.id, false, undefined, true);
     else this.dropQuestions(msg.body.reason, conv.id);
     handler?.onClosed?.(this.context(conv, notice ?? msg), msg.kind, msg.body.reason);
     const refusedChange = crossing && msg.kind === "refuse" && msg.body.ref === crossing.acceptance;
@@ -13845,10 +13808,14 @@ export class AgentRuntime {
           msg.body.ref,
           instantBefore(admitted, effective) ? admitted : effective,
         );
-        if (!agreement.terms.nothingFurtherDue) this.installAgreementDuties(agreement);
-        if (
-          !isTerminal(conv.phase) &&
+        // A change that ended while it waited for this receipt asks nothing more of anybody.
+        const due =
           !agreement.terms.nothingFurtherDue &&
+          this.currentAgreement(agreement.id, agreement.conversation)?.status === "in-effect";
+        if (due) this.installAgreementDuties(agreement);
+        if (
+          due &&
+          !isTerminal(conv.phase) &&
           this.handlers.get(operationKey(agreement.operation))?.onAgreement
         )
           this.setDomain(`_agreementAfter:${msg.id}`, { agreement } as unknown as Json, conv.id);
@@ -14701,7 +14668,7 @@ export class AgentRuntime {
         },
         {},
       );
-      this.dropOfferQuestions(conv.id, open.id);
+      this.dropQuestions("status-withdrawn", conv.id, false, undefined, true);
       this.persist();
       return this.result("local", {
         conversation: conv.id,
@@ -21419,6 +21386,14 @@ export class AgentRuntime {
     };
   }
 
+  /** The same action can be asked about again. An answer is about the question open at its time. */
+  private answeredQuestion({ actionDigest, issuedAt }: ApprovalAnswer): LedgerEntry | undefined {
+    const asked = this.ledger
+      .entries()
+      .filter(({ record }) => this.isRequest(record, { actionDigest }));
+    return asked.findLast(({ at }) => !instantBefore(issuedAt, at)) ?? asked[0];
+  }
+
   /** Who was asked, under the rule of that moment, where the record policy keeps it. */
   private organisationQuestion(asked: LedgerEntry | undefined): OrganisationQuestion | undefined {
     return (
@@ -21486,16 +21461,9 @@ export class AgentRuntime {
     const pending = this.state.pending[answer.actionDigest];
     const waiting = pending?.conversation === answer.conversation ? pending : undefined;
     const ended =
-      target?.kind === "ended"
-        ? target.organisation
-        : waiting &&
-          this.organisationQuestion(
-            this.ledger
-              .entries()
-              .findLast(({ record }) =>
-                this.isRequest(record, { actionDigest: waiting.actionDigest }),
-              ),
-          );
+      target?.kind === "ended" || waiting
+        ? this.organisationQuestion(this.answeredQuestion(answer))
+        : undefined;
     const rule = ended?.rule ?? (waiting && this.namedApprovalRule(waiting, at));
     const conversation = ended?.conversation ?? waiting?.intent.conversation;
     if (!rule || !conversation) return;
@@ -21558,7 +21526,7 @@ export class AgentRuntime {
 
   /** The answer of a person who signed it, when we do not act on it (CORE-R-1, CORE-R-2). */
   private recordRefusedApproval(approval: ApprovalAnswer, reason: string) {
-    const asked = this.aboutRow((row) => this.isRequest(row, approval));
+    const asked = this.rowAbout(this.answeredQuestion(approval)?.record);
     this.record({
       type: "approval-refused",
       ...actionSubject(approval.actionDigest),

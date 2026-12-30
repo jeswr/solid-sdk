@@ -502,12 +502,6 @@ export function transition(
       if (message.kind === "refuse" && phase === "open" && !answersRefused) {
         return fail("protocol-violation", `nothing to refuse in ${phase}`);
       }
-      // An offer on top of an agreement goes back to that agreement, which it did not change.
-      if (withdrawal && !crossing && state.agreement) {
-        const { openProposal: _withdrawn, ...rest } = base;
-        next = { ...rest, phase: "agreed" };
-        break;
-      }
       if (withdrawal) {
         const { openProposal: _withdrawn, agreement, agreementDigest, requests, ...rest } = base;
         const remaining =

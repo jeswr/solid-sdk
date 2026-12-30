@@ -525,17 +525,21 @@ async function fixture(
 }
 
 const quote = { price: 450, currency: "GBP" };
+type DutyInstaller = { installAgreementDuties(agreement: unknown): void };
+
 async function pair(
   mixed = false,
   maxRetainedConversations?: number,
   vocabularies: string[] = [],
   terms: JsonObject = quote,
+  onAgreement?: OperationHandler["onAgreement"],
 ) {
   const f = await fixture(terms, undefined, false, true, true, {
     segmentMaxEntries: 1,
     mixed,
     thirdOfferor: mixed,
     maxRetainedConversations,
+    onAgreement,
     ...(vocabularies.length && { vocabularies }),
   });
   const ledger = (who: typeof offeror) => required(f.stores.get(who.name)).ledger;
@@ -3319,19 +3323,6 @@ it("binds a withdrawal in the pure state machine to the sender's own open offer"
     );
   const admitted = withdrawal({ termsDigest: offer.termsDigest });
   expect(admitted).toMatchObject({ ok: true, state: { phase: "refused" } });
-  // An offer made on top of an agreement ends alone (sst-ans.451).
-  const requests = {
-    "urn:agreement": {
-      operation: { id: "urn:op", version: "1" },
-      basis: { kind: "agreement" as const, agreement: "sha-256:agreed" },
-      by: "peer" as const,
-    },
-  };
-  const agreed = { agreement: "urn:agreement", agreementDigest: "sha-256:agreed", requests };
-  const kept = withdrawal({ termsDigest: offer.termsDigest }, "in", { ...state, ...agreed });
-  expect(kept).toMatchObject({ ok: true, state: { ...agreed, phase: "agreed" } });
-  expect(kept.ok && kept.state).not.toHaveProperty("openProposal");
-  expect(kept.ok && kept.state).not.toHaveProperty("closedReason");
   expect(admitted.ok && admitted.state.openProposal).toBeUndefined();
   for (const result of [
     withdrawal({ termsDigest: offer.termsDigest }, "in", { ...state, id: "urn:different" }),
@@ -7592,68 +7583,6 @@ it("keeps a plan's approval when a second request has the same digest", async ()
   f.b.close();
 });
 
-it.each([
-  "self",
-  "peer",
-] as const)("keeps the questions of an agreement when an offer on top of it is withdrawn (%s)", async (by) => {
-  const f = await fixture(quote, undefined, false, true, true, {
-    askStep: true,
-    onAgreement: planWithApproval(),
-  });
-  const ask = required((await f.a.receive((await f.approveAccept()).wire)).pendingApproval);
-  const { store } = required(f.stores.get(offeror.name));
-  const state = store.load();
-  const conv = required(state.conversations[f.conversation]);
-  // An exchange under an agreement can go back to negotiating, after a challenge for example.
-  const offer = by === "self" ? f.offer.id : "urn:test:second-offer";
-  const pending = required(state.pending[ask.actionDigest]);
-  const about = "sha-256:about-the-offer";
-  store.save({
-    ...state,
-    conversations: {
-      ...state.conversations,
-      [f.conversation]: {
-        ...conv,
-        phase: "negotiating",
-        openProposal: { id: offer, termsDigest: f.offerDigest, by, round: 1 },
-      },
-    },
-    pending: {
-      ...state.pending,
-      [about]: {
-        ...pending,
-        actionDigest: about,
-        continuation: { type: "reply", inReplyTo: offer, reply: { type: "none" } },
-      },
-    },
-  });
-  f.a.close();
-  const a = await f.open(offeror);
-  if (by === "self") {
-    expect((await a.withdrawOffer(f.conversation)).outbound).toHaveLength(1);
-  } else {
-    const { id: _id, body: _body, ...rest } = f.offer.message;
-    await a.receive(
-      await craftSigned(f.cast.get(offeree.name), {
-        ...rest,
-        id: "urn:test:withdrawal",
-        kind: "refuse",
-        from: { actor: offeree.actor, onBehalfOf: offeree.party },
-        to: { actor: offeror.actor, party: offeror.party },
-        body: { ref: offer, reason: "status-withdrawn", termsDigest: f.offerDigest },
-      }),
-    );
-  }
-  expect(a.conversation(f.conversation)).toMatchObject({ phase: "agreed" });
-  expect(a.pendingApprovals().map(({ actionDigest }) => actionDigest)).toEqual([ask.actionDigest]);
-  const answer = await a.submitApproval(
-    await f.cast.approval(offeror.name, ask.actionDigest, f.conversation),
-  );
-  expect(answer.outbound.map(({ kind }) => kind)).toEqual(["invoke", "invoke"]);
-  a.close();
-  f.b.close();
-});
-
 it("expires a plan's approval before asking again for the same digest", async () => {
   const f = await fixture(quote, undefined, false, true, false, {
     askStep: true,
@@ -8094,6 +8023,25 @@ it("does not send an acceptance for the first time after its final answer", asyn
 });
 
 it.each([
+  true,
+  false,
+])("asks nothing more of a change that ended before its receipt (ended: %s)", async (ended) => {
+  const onAgreement = vi.fn(() => ({ type: "stop" as const }));
+  const f = await pair(false, undefined, [], quote, onAgreement as never);
+  const change = await f.change();
+  const { agreement } = (change.message as Message<"accept">).body;
+  const settled = required((await f.a.receive(change.wire)).outbound[0]);
+  if (ended) await f.b.recordAgreementEnded(agreement, "The buyer left the scheme");
+  const duties = vi.spyOn(f.b as unknown as DutyInstaller, "installAgreementDuties");
+  onAgreement.mockClear();
+  expect(await f.b.receive(settled.wire)).toMatchObject({ disposition: "accepted" });
+  expect(duties).toHaveBeenCalledTimes(ended ? 0 : 1);
+  expect(onAgreement).toHaveBeenCalledTimes(ended ? 0 : 1);
+  f.a.close();
+  f.b.close();
+});
+
+it.each([
   "receipt",
   "refusal",
 ] as const)("records the end of a change that waits for its answer (%s)", async (answer) => {
@@ -8135,7 +8083,9 @@ it.each([
           kind: "refuse",
           body: { ref: change.id, reason: "no-agreement" },
         } as never);
+  const duties = vi.spyOn(reopened as unknown as DutyInstaller, "installAgreementDuties");
   expect(await reopened.receive(late)).toMatchObject({ disposition: "accepted" });
+  expect(duties).not.toHaveBeenCalled();
   expect(f.state(offeree, f.offerDigest)).toMatchObject({
     status: answer === "receipt" ? "replaced" : "in-effect",
   });

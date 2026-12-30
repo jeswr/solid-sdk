@@ -1855,6 +1855,32 @@ it("judges an answer that came too late by the rule of its question", async () =
   ).toMatchObject([{ id: "urn:approval:asked", issuer: person, reason: "expired" }]);
 });
 
+it("judges an answer to an earlier question about the same action by that question", async () => {
+  const f = await fixture({ recordPolicy: { period: "P30D" } });
+  const answer = await f.sign({ id: "urn:approval:first" });
+  f.advance(end);
+  // The same action is asked about again, and by now the rule names someone else.
+  const entries = f.ledger.entries.bind(f.ledger);
+  const first = required(entries().find(({ record }) => record.type === "approval-requested"));
+  const seq = first.seq + 0.5;
+  const asked = f.runtime["organisationQuestion"](first);
+  const later = { ...required(asked), rule: { ...namedRule, people: ["urn:other"] } };
+  f.runtime["state"].domain[`_organisationQuestion:${seq}`] = later as never;
+  const again = { ...first, seq, at: end, record: { ...first.record, rule: "urn:rule:later" } };
+  using _entries = vi
+    .spyOn(f.ledger, "entries")
+    .mockImplementation(() =>
+      entries().flatMap((row) => (row.seq === first.seq ? [row, again] : [row])),
+    );
+  expect(await f.runtime.submitOrganisationApproval(answer)).toMatchObject({
+    disposition: "rejected",
+  });
+  const rows = entries().map(({ record }) => record);
+  expect(rows.filter(({ type }) => type === "approval-refused")).toMatchObject([
+    { id: "urn:approval:first", issuer: person, reason: "expired", rule: first.record.rule },
+  ]);
+});
+
 it("checks the counted answers against the rule that takes over during the effect attempt save", async () => {
   const changeAt = "2026-11-13T09:00:00.001Z";
   const time = (operator: "lt" | "gteq") => [

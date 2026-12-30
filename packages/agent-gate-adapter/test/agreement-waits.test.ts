@@ -1269,7 +1269,7 @@ test.each(
       [
         [version, "an error in place of a result", { error: internalError }, "uncertain"],
         [version, "an error beside a result", { error: internalError, result: {} }, "uncertain"],
-        [version, "an unknown method", { error: unknownMethod }, "not-sent"],
+        [version, "an unknown method", { error: unknownMethod }, "uncertain"],
         [
           version,
           "an unknown method and a result",

@@ -76,22 +76,12 @@ export function endpointOf(value: string): URL {
 const maxReply = 8 * 1024 * 1024;
 type Exchange = (endpoint: URL, request: HttpExchange) => Promise<HttpExchange>;
 
-/**
- * The JSON-RPC errors that say that the call itself was not accepted: an invalid request, an
- * unknown method and invalid parameters. After any other error the message may have arrived.
- */
-const notTaken: ReadonlySet<unknown> = new Set([-32600, -32601, -32602]);
-
-/** Whether this is an error object as JSON-RPC defines it. Something else may have made the rest. */
-const rpcError = (error: unknown): error is { code: number; message: string } =>
-  object(error) && Number.isInteger(error.code) && typeof error.message === "string";
-
 /** The error in an answer to our call. An answer without a result counts as one. */
-function answerError(answer: unknown): { taken: boolean } | undefined {
-  if (!object(answer)) return undefined;
+function answerError(answer: Record<string, unknown>): string | undefined {
   const { error, result } = answer;
   if (result !== undefined && (error ?? undefined) === undefined) return undefined;
-  return { taken: result !== undefined || !rpcError(error) || !notTaken.has(error.code) };
+  const code = object(error) && Number.isInteger(error.code) ? ` (${error.code})` : "";
+  return `Peer returned an error${code}`;
 }
 
 /** `ok` is whether the HTTP status says that the exchange went well. */
@@ -149,7 +139,7 @@ export function peerCarriage(
     frame: HttpExchange,
     id: string,
     lastCheck?: () => void,
-  ): Promise<HttpExchange> {
+  ): Promise<{ frame: HttpExchange; error?: string }> {
     let reply: HttpExchange;
     let ok = true;
     if (exchange) {
@@ -161,15 +151,18 @@ export function peerCarriage(
     if (!object(result) || result.jsonrpc !== "2.0" || result.id !== id)
       throw new Error("Peer response does not correlate to the request");
     // A peer can give its error with an HTTP status that says so. Anything else needs a good one.
-    if (!ok && !answerError(result)) throw new Error("Peer did not return a JSON response");
-    return reply;
+    const error = answerError(result);
+    if (!ok && !error) throw new Error("Peer did not return a JSON response");
+    return { frame: reply, error };
   }
 
   async function discover(token: ChannelToken, runtime: AgentRuntime) {
     for (const method of ["server/discover", "tools/list"] as const) {
       if (runtime.principalControl().stopped) throw new Error("The principal stopped the agent");
       const frame = mcpRequest(method, method, path, token, endpoint.href);
-      const body = envelopeJson((await request(frame, method)).body);
+      const { frame: reply, error } = await request(frame, method);
+      if (error) throw new Error(error);
+      const body = envelopeJson(reply.body);
       if (method === "server/discover") readMcpDiscovery(body);
       else readMcpToolList(body);
     }
@@ -220,13 +213,12 @@ export function peerCarriage(
             route.kind === "mcp"
               ? mcpRequest("tools/call", id, path, route.token, endpoint.href, bytes)
               : a2aRequest(bytes, id, path);
-          const reply = await request(frame, id, lastCheck);
-          // An error at this level does not show that the peer's agent got the message.
-          const error = answerError(envelopeJson(reply.body));
+          const { frame: reply, error } = await request(frame, id, lastCheck);
+          // An error shows neither that the peer's agent got the message nor that it didn't: a
+          // gateway that has passed the message on can still answer with any of them.
           if (error) {
             failed = true;
-            if (error.taken) throw new Error("Peer returned an error");
-            return { outcome: "rejected", detail: "The peer did not take the message." };
+            throw new Error(error);
           }
           // Capture only an in-time transport reply. Runtime.receive owns the binding
           // decoder and gate checks. Peer text and credentials never cross the stdio API.
