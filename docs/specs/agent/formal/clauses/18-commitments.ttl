@@ -72,8 +72,9 @@ c:CM-6 a ans:Clause;
     ans:section "What a commitments profile must define";
     ans:level level:informative;
     ans:text "When it takes effect. The moment from which both are bound, and what each side\n  must hold at that moment.";
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "The moment both sides are bound depends on what each holds, which no single trace shows.".
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:accept-final-answer, rule:matching-accept-final-answer-fits, rule:settled-offer-other-accept;
+    ans:proseOnlyBecause "Each profile fills this in, and the rules cover the final answer to an accept under version 0.2 of signed-offer-acceptance only. The moment both sides are bound depends on what each holds, which no single trace shows.".
 
 c:CM-7 a ans:Clause;
     ans:clauseId "CM-7";
@@ -82,8 +83,8 @@ c:CM-7 a ans:Clause;
     ans:level level:informative;
     ans:text "Change and withdrawal. How an offer is withdrawn before acceptance, how an\n  agreement is changed or ended afterwards, and how that is recorded. Any cooling-off right\n  the law gives is stated in the terms.";
     ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy ans:AgreementEndedShape, awp:AgreementChangeShape, awp:OfferWithdrawnRecordShape;
-    ans:proseOnlyBecause "The shapes give the records of a withdrawal, a change and an end. When each takes effect is defined by the profile, and a cooling-off right is part of the terms.".
+    ans:formalisedBy ans:AgreementEndedShape, rule:pending-step-at-resolution, awp:AgreementChangeShape, awp:OfferWithdrawnRecordShape;
+    ans:proseOnlyBecause "The rule covers a step that waited for a change, under version 0.2 of signed-offer-acceptance only. The shapes give the records of a withdrawal, a change and an end. When each takes effect is defined by the profile, and a cooling-off right is part of the terms.".
 
 c:CM-8 a ans:Clause;
     ans:clauseId "CM-8";

@@ -39,3 +39,34 @@ rule:payment-receipt a ans:CheckRule; ans:appliesUnder under:commitments; vs:ter
     rdfs:comment "The provider's confirmation, or either part of a receipt in two parts where the settlement profile defines one, does not agree with the order on the agreement, the payee, the amount and the currency, or the two parts do not agree with each other (CM-15).".
 rule:payment-transfer-source a ans:CheckRule; ans:appliesUnder under:commitments; vs:term_status "testing"; ans:givesVerdict v:fail; ans:verdictReason r:source-not-authoritative;
     rdfs:comment "The evidence of the transfer comes from a source the payer's agent does not accept for the system that carried it out, or from the payee's statement (CM-15).".
+
+under:signed-offer-acceptance-0.2 a ans:Applicability; rdfs:label "Offers and acceptances under version 0.2";
+    ans:coversVersion <https://answerableagents.org/ns/profile/commitments/signed-offer-acceptance/0.2>;
+    rdfs:comment "The configuration that governs the offer and the acceptance has version 0.2 of signed-offer-acceptance. The version is a draft and has no entry in the registry yet.".
+
+<https://answerableagents.org/ns/profile/commitments/signed-offer-acceptance/0.2> rdfs:label "signed-offer-acceptance 0.2";
+    rdfs:comment "A draft version. The text of ../../18-commitments.md says what it adds to 0.1. The registry has no entry for it yet, so it cannot be selected.".
+
+rule:accept-final-answer a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:signed-offer-acceptance-0.2;
+    rdfs:comment "This rule decides the reply owed by the offeror to its offeree’s accept of its own offer. The applicable reading, proof and audience checks must pass. Apply the ordinary replay rules, with the exception in rule:delivery-order for an exact late repeat with a stored answer. On an exact repeat with a stored final answer, give that answer unchanged under the same identifier, without deciding the accept again. Otherwise give a signed receipt for an admitted accept or a signed refuse naming a refused accept. This duty includes a verified first accept refused because its own validity or the offer’s has ended, the offer was withdrawn, or the exchange closed. A challenge or indeterminate is provisional. Apply rule:settled-offer-other-accept to a distinct accept of a settled offer. Record each final decision before dispatch and keep the answer that first settles the offer for as long as the record holds the offer. Pass every dispatch through the applicable outbound gate. If the gate blocks a final answer, keep it unchanged and send it when dispatch is permitted, including on its first dispatch. For an actual resend where CORE-IN-2a applies, recheck the mandate under which the answer was sent.".
+
+rule:pending-step-at-resolution a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:signed-offer-acceptance-0.2;
+    rdfs:comment "After the pending agreement change resolves, evaluate a redelivery of the same still-unused step as a first delivery. This applies when the earlier decision was indeterminate with missing-context because of the pending state, whether or not that reply went out. The receiver may instead retain the message and evaluate it at resolution. Refuse a retained message that has expired by then with expired, without affecting the agreement or any other step. Apply the normal checks to the fresh evaluation and pass any new reply through the outbound gate. Use that evaluation for any subsequent ordinary retry.".
+
+rule:conversation-fits ans:givesWayTo rule:settled-offer-other-accept.
+rule:conversation-misfit ans:givesWayTo rule:settled-offer-other-accept.
+
+rule:settled-offer-other-accept a ans:CheckRule;
+    vs:term_status "testing";
+    ans:appliesUnder under:signed-offer-acceptance-0.2;
+    ans:outcome o:refuse;
+    rdfs:comment "A distinct accept of a settled offer from its offeree has cleared the applicable delivery checks. Refuse with protocol-violation if an accept of that offer was admitted, or conversation-closed if none was. Leave the agreement, the exchange and the settling answer as they stand. Give a signed refuse naming this accept under rule:accept-final-answer. The offeror need not retain this additional refusal.".
+
+rule:conversation-misfit ans:givesWayTo rule:matching-accept-final-answer-fits.
+
+rule:matching-accept-final-answer-fits a ans:CheckRule;
+    vs:term_status "testing";
+    ans:appliesUnder under:signed-offer-acceptance-0.2;
+    rdfs:comment "The acceptor receives the offeror’s verified signed receipt or signed refuse for its matching accept. The answer fits the exchange even if it has closed. Where the conversation check is in force, give pass with fits-conversation when its other requirements hold. Apply the other inbound checks, including the expiry exception in rule:window-closed. Admit the answer when those checks pass.".
+
+rule:reply-to-broken-message ans:givesWayTo rule:accept-final-answer.
