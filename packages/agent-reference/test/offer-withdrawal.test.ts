@@ -654,11 +654,39 @@ it("renders the other party's terms in words or on separate lines", async () => 
   ]) {
     const f = await fixture(quote, undefined, false, true, true, { renderTerms });
     const prompt = f.b.approvalPrompt(required(f.b.pendingApprovals()[0]).actionDigest);
-    expect(prompt).toContain("Their words (untrusted)");
+    expect(prompt?.split("Their words (untrusted)")).toHaveLength(2);
+    expect(prompt).not.toContain("Terms are");
     expect(prompt).toContain(renderTerms ? "Pay 450 pounds" : "price = 450\ncurrency = GBP");
     f.a.close();
     f.b.close();
   }
+});
+
+it("shows a purpose that only the payment document has", async () => {
+  const terms = {
+    service: "Translation",
+    validFrom: "2026-11-13T09:00:00Z",
+    validUntil: "2026-11-14T09:00:00Z",
+    compensation: { payee: "urn:payee:alice", amount: "5", currency: "GBP" },
+  };
+  const f = await fixture(terms, undefined, false, true, true, { delivery: "both" });
+  // The signed document adds a purpose, and the plain fields beside it say nothing about it.
+  const { payment } = await withPaymentOffer({ ...terms, purpose: "urn:purpose:hidden" });
+  const { message } = f.offer;
+  if (message.kind !== "propose") throw new Error("Expected an offer");
+  const conversation = "urn:test:conversation:purpose";
+  const changed = { ...terms, payment: required(payment) };
+  const wire = await craftSigned(f.cast.get(offeror.name), {
+    ...message,
+    id: "urn:test:offer:purpose",
+    conversation,
+    body: { ...message.body, terms: changed, termsDigest: digestOf(changed) },
+  });
+  expect(await f.b.receive(wire)).toMatchObject({ disposition: "pending-approval" });
+  const held = f.b.pendingApprovals().find((next) => next.conversation === conversation);
+  expect(f.b.approvalPrompt(required(held).actionDigest)).toContain("urn:purpose:hidden");
+  f.a.close();
+  f.b.close();
 });
 
 it.each([
@@ -7312,9 +7340,14 @@ const finished = (delivery: OutboundMessage) => ({
 });
 
 it.each([
-  true,
-  false,
-])("repeats a delivery that already went after the agreement is carried out, and sends nothing new (hand-off tracking: %s)", async (trackHandOff) => {
+  "never handed off",
+  "handed off, then not sent",
+  "not sent by a host without tracking",
+  "refused before any attempt, at a host without tracking",
+  "refused after its hand-off",
+  "put off until its binding was ready, at a host without tracking",
+] as const)("repeats a delivery that already went after the agreement is carried out, and not one that was %s", async (fate) => {
+  const trackHandOff = !fate.endsWith("without tracking");
   const f = await fixture(quote, undefined, false, false, true, {
     allowRelease: true,
     trackHandOff,
@@ -7346,11 +7379,18 @@ it.each([
   const waiting = required((await f.b.receive(open)).outbound[0]);
   expect([delivery.kind, waiting.kind]).toEqual(["deliver", "deliver"]);
   if (trackHandOff) await f.b.markHandedOff([delivery.id]);
-  else {
-    // Without tracking, only an attempt shows that the second delivery did not leave.
+  if (fate.startsWith("handed off") || fate === "refused after its hand-off")
+    await f.b.markHandedOff([waiting.id]);
+  if (fate !== "never handed off") {
     const send = vi.fn(async () => ({ outcome: "rejected" as const, detail: "No" }));
-    await f.b.transmit(transmitRequest(waiting), { send });
-    expect(send).toHaveBeenCalledOnce();
+    const refused = fate.startsWith("refused");
+    const putOff = fate.startsWith("put off");
+    await f.b.transmit(transmitRequest(waiting), {
+      send,
+      ...(refused && { sendRefusal: "The binding does not take it." }),
+      ...(putOff && { notReady: "The binding looks up the address." }),
+    });
+    expect(send).toHaveBeenCalledTimes(refused || putOff ? 0 : 1);
   }
   const done = await f.b.receive(await from("urn:test:done", "receipt", finished(delivery)));
   expect(done.disposition).toBe("accepted");
