@@ -217,7 +217,7 @@ describe("filter selection approvals", () => {
     ["both redirected", "", "/products-b", "/products-b", "refused"],
     ["the first redirected", "", "/products-b", undefined, "refused"],
     ["the next redirected", "", undefined, "/products-c", "refused"],
-    ["another cookie", "sid=other; Path=/products", undefined, undefined, "refused"],
+    ["a session that starts here", "sid=x; Path=/products", undefined, undefined, "needs-approval"],
   ])("compares the answers of both pages: %s", async (_name, set, first, second, status) => {
     const source = model();
     const read = required(source.operations[0]);
@@ -251,6 +251,35 @@ describe("filter selection approvals", () => {
           { headers: set ? { "set-cookie": set } : {} },
         );
       },
+    }).execute(request());
+    expect(result.status, result.error).toBe(status);
+  });
+  it.each([
+    ["{?offset}", "needs-approval"],
+    ["?offset={offset}0", "refused"],
+  ])("sends the calculated offset as it is: %s", async (query, status) => {
+    const source = model();
+    const read = required(source.operations[0]);
+    delete read.extraction?.totalPath;
+    read.request.urlTemplate = `https://shop.test/products${query}&search={search}&excluded=false`;
+    read.inputs.push({
+      name: "offset",
+      description: selectionPaginationDescription("offset", 0),
+      path: [`${sab}offset`],
+      location: "query",
+      range: "http://www.w3.org/2001/XMLSchema#integer",
+      required: false,
+      default: "0",
+    });
+    const rows = [row("42")];
+    const result = await createExecutor({
+      model: source,
+      gate: createApprovalGate(),
+      sessions: new InMemorySessions(),
+      fetch: async (input) =>
+        Response.json({
+          items: rows.slice(Number(new URL(String(input)).searchParams.get("offset"))),
+        }),
     }).execute(request());
     expect(result.status, result.error).toBe(status);
   });

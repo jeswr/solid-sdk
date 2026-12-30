@@ -990,6 +990,7 @@ function checkout(
     more?: Operation[];
     /** What is known about the payment's answer. */
     policy?: WriteResponsePolicy;
+    now?: () => Date;
   } = {},
 ) {
   const read: Operation = {
@@ -1069,6 +1070,7 @@ function checkout(
       model: model([...reads, pay, prepare, ...(options.more ?? [])], { flows: [flow] }),
       sessions,
       gate,
+      ...(options.now ? { now: options.now } : {}),
       ...(options.policy ? { writeResponses: { [pay.id]: options.policy } } : {}),
       fetch: transport,
     });
@@ -1285,7 +1287,10 @@ describe("payment evidence", () => {
     ]);
   });
 
-  it("refuses a total behind a redirect that starts at an address with a token", async () => {
+  it.each([
+    "/quote/{key}",
+    "/quote/104{?key}",
+  ])("refuses a total behind a redirect that starts at an address with a token: %s", async (path) => {
     const f = checkout({
       cookies: [cookie("acct", "first")],
       tokenPage: () => html('<input name="token" value="fixture-token">'),
@@ -1296,7 +1301,7 @@ describe("payment evidence", () => {
             ? Response.json({ items: [order] })
             : undefined,
     });
-    f.read.request.urlTemplate = `${O}/quote/{key}`;
+    f.read.request.urlTemplate = O + path.replace("{?key}", "");
     f.read.csrf = [{ ...tokenRule(), target: { kind: "query", name: "key" } }];
     const { total } = await f.run(() => Response.json({}));
     expect(total.status).toBe("refused");
@@ -1350,13 +1355,67 @@ describe("payment evidence", () => {
     const run = await f.run(() => Response.json({ items: [order] }));
     let result = run.total;
     expect(result.status, result.error).toBe("needs-approval");
-    for (let i = 0; i < 3 && result.approval; i++) {
-      f.gate.approve(result.approval.id);
-      result = await run.executor.execute(f.request, { approvalId: result.approval.id });
-    }
+    f.gate.approve(must(result.approval).id);
+    result = await run.executor.execute(f.request, { approvalId: must(result.approval).id });
+    // Nobody is asked a second time about another session.
     expect(result.status).toBe("refused");
     expect(run.transport.mock.calls.map(([url]) => String(url))).toContain(`${O}/products/104`);
     expect(run.transport.mock.calls.some(([url]) => String(url).endsWith("/pay"))).toBe(false);
+  });
+
+  it("sends no payment without a cookie that expires at the last moment", async () => {
+    const start = Date.now();
+    let paid = 0;
+    // Let the time pass at each point in turn where the executor looks at the clock.
+    for (let at = 1; at <= 60; at++) {
+      let looks = Number.NEGATIVE_INFINITY;
+      const f = checkout({
+        cookies: [cookie("acct", "first", { expires: start / 1000 + 60 })],
+        now: () => new Date(++looks >= at ? start + 120_000 : start),
+      });
+      const run = await f.run(() => Response.json({ items: [order] }));
+      const { id } = must(run.total.approval);
+      f.gate.approve(id);
+      looks = 0;
+      await run.executor.execute(f.request, { approvalId: id });
+      for (const [url, init] of run.transport.mock.calls) {
+        if (!String(url).endsWith("/pay")) continue;
+        paid++;
+        expect(new Headers(init?.headers).get("cookie"), `after look ${at}`).toBe("acct=first");
+      }
+    }
+    expect(paid).toBeGreaterThan(0);
+  });
+
+  it("refuses a total whose redirect always changes the cookies, before asking", async () => {
+    const f = checkout({
+      cookies: [cookie("acct", "first"), cookie("step", "one", { path: "/quote" })],
+      answer: (path) =>
+        path === "/quote"
+          ? new Response(null, { status: 302, headers: { location: "/total" } })
+          : path === "/total"
+            ? Response.json({ items: [order] })
+            : undefined,
+    });
+    const { total } = await f.run(() => Response.json({}));
+    expect(total.status).toBe("refused");
+    expect(total.error).toContain("session");
+  });
+
+  it.each([true, false])("takes no token from a cache for a total: cached=%s", async (cached) => {
+    const f = checkout({
+      cookies: [cookie("acct", "first")],
+      tokenPage: () =>
+        html('<input name="token" value="fixture-token">', cached ? [["age", "30"]] : []),
+      answer: (path) =>
+        path.startsWith("/quote/") ? Response.json({ items: [order] }) : undefined,
+    });
+    f.read.request.urlTemplate = `${O}/quote/{key}`;
+    f.read.csrf = [{ ...tokenRule(), target: { kind: "query", name: "key" } }];
+    const { total, transport } = await f.run(() => Response.json({}));
+    expect(total.status, total.error).toBe(cached ? "error" : "needs-approval");
+    const page = must(transport.mock.calls.find(([url]) => String(url).endsWith("/form")));
+    expect(new Headers(page[1]?.headers).get("cache-control")).toBe("no-cache");
   });
 
   it("does not read the total again when its own address got another cookie", async () => {
