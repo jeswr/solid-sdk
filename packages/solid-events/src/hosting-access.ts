@@ -1,5 +1,16 @@
 // AUTHORED-BY GPT-6.3 Astra
-import { publicHttpsUrl, verifyStorageOwner } from "@jeswr/pod-access/requests-solid";
+import { assertWithinPodScope, createPodScopedFetch } from "@jeswr/guarded-fetch";
+import { ACP, checkOwnerOnly, createOwnerOnlySweep } from "@jeswr/pod-access";
+import {
+  type PolicyEvidence,
+  publicHttpsUrl,
+  publicTransport,
+  readPolicyEvidence,
+  verifyStorageOwner,
+} from "@jeswr/pod-access/requests-solid";
+import { isGrantableTarget, type RoleGrant, readGrants, setGrants } from "@jeswr/pod-access/roles";
+import { createSolidBackend } from "@jeswr/storage-client/solid";
+import { eventStorage } from "./access.js";
 import type { EventsRepositoryOptions } from "./repository.js";
 
 const idPattern = /^[A-Za-z0-9_-]{22,128}$/;
@@ -214,6 +225,250 @@ export interface HostingAccess {
   deleteHostedEvent(plan: HostedDeletion, guard: HostingGuard): Promise<void>;
 }
 
+type Model = PolicyEvidence["model"];
+const managerModes = "append control read write";
+const parent = (url: string) => new URL(url.endsWith("/") ? ".." : ".", url).href;
+const suffixFor = (model: Model) => (model === "wac" ? ".acl" : ".acr");
+const containerType = '<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"';
+
+function requireAccess(ok: unknown, message = "Couldn't verify hosted event access"): asserts ok {
+  if (!ok) throw new Error(message);
+}
+function strong(etag: string | null): string {
+  requireAccess(
+    etag !== null && /^"[\x21\x23-\x7e\x80-\xff]*"$/.test(etag),
+    "A strong ETag is required",
+  );
+  return etag;
+}
+function named(webId: string, role: RoleGrant["role"]): RoleGrant {
+  return { agent: { type: "webid", id: webId }, role, inherited: false, source: "" };
+}
+function ownFile({ url, etag, control, policyEtag, model }: PolicyEvidence): HostedFile {
+  return { url, etag, control, policyEtag: strong(policyEtag), model };
+}
+
+function privateName(paths: HostingPaths, url: string) {
+  return (
+    (url.startsWith(paths.invitees) &&
+      /^guest-[\w-]{22,128}\.ttl$/.test(url.slice(paths.invitees.length))) ||
+    (url.startsWith(paths.hosting) &&
+      /^history-[\w-]{22,128}\.ttl$/.test(url.slice(paths.hosting.length)))
+  );
+}
+function replyName(paths: HostingPaths, url: string) {
+  return (
+    url.startsWith(paths.replies) &&
+    /^[\w~-][\w.~-]{0,254}$/.test(url.slice(paths.replies.length)) &&
+    isGrantableTarget(url, paths.replies)
+  );
+}
+function inLayout(paths: HostingPaths, url: string) {
+  return (
+    [
+      parent(paths.base),
+      paths.base,
+      paths.folder,
+      paths.hosting,
+      paths.log,
+      paths.invitees,
+      paths.eventUrl,
+      paths.replies,
+    ].includes(url) ||
+    privateName(paths, url) ||
+    replyName(paths, url) ||
+    (url.startsWith(paths.hosting) &&
+      /^[\w-]{22,128}\/(?:(?:brief|request)\.ttl)?$/.test(url.slice(paths.hosting.length)))
+  );
+}
+
+// The only reads permitted above storage are the exact CSS ancestor walk. Access
+// documents must have been advertised before they can be used to grant any rights.
+function transport({ storageRoot, fetch }: EventsRepositoryOptions): typeof globalThis.fetch {
+  const origin = new URL(storageRoot).origin + "/";
+  const send = createPodScopedFetch(origin, { fetch, maxRedirects: 0 });
+  const above = new Set<string>();
+  for (let folder = storageRoot; folder !== origin; ) {
+    folder = parent(folder);
+    above.add(folder);
+    above.add(`${folder}.acr`);
+  }
+  return async (input, init = {}) => {
+    const url = String(input);
+    const method = init.method ?? "GET";
+    const reading = method === "HEAD" || method === "GET";
+    if (!reading || !above.has(url)) requireAccess(assertWithinPodScope(storageRoot, url) === url);
+    const headers = new Headers(init.headers);
+    headers.set("accept", "text/turtle");
+    const timeout = AbortSignal.timeout(15_000);
+    const response = await send(url, {
+      ...init,
+      headers,
+      cache: "no-store",
+      redirect: "error",
+      signal: init.signal ? AbortSignal.any([timeout, init.signal]) : timeout,
+    });
+    const location = response.headers.get("location");
+    requireAccess(
+      !response.redirected &&
+        (!response.url || response.url === url) &&
+        (location === null || (method === "PUT" && location === url)),
+      "Unexpected response address",
+    );
+    if (response.ok)
+      requireAccess(
+        reading ? response.status === 200 : [200, 201, 204, 205].includes(response.status),
+      );
+    return response;
+  };
+}
+
+// Share duplicate HEADs and control reads only inside one read-only observation.
+// Never carry a response over a write, an account check or a separate decision.
+function readSet(io: typeof fetch): typeof fetch {
+  const answers = new Map<string, Promise<Response>>();
+  return async (input, init) => {
+    const key = `${init?.method ?? "GET"} ${String(input)}`;
+    let answer = answers.get(key);
+    if (!answer) {
+      answer = io(input, init);
+      answers.set(key, answer);
+    }
+    return (await answer).clone();
+  };
+}
+
+// Every writer, including the role engine, must use exactly this one precondition,
+// resource and method. An unexpected second effect never borrows the first guard.
+function conditional(io: typeof fetch, write: HostingWrite, guard: HostingGuard): typeof fetch {
+  let sent = false;
+  return async (input, init = {}) => {
+    const method = init.method ?? "GET";
+    if (method === "HEAD" || method === "GET") return io(input, init);
+    const headers = new Headers(init.headers);
+    requireAccess(
+      !sent &&
+        method === write.method &&
+        String(input) === write.url &&
+        headers.get("if-match") === write.ifMatch &&
+        headers.get("if-none-match") === (write.ifMatch === null ? "*" : null),
+      "Unexpected hosted write",
+    );
+    sent = true;
+    await guard({ ...write });
+    return io(input, init);
+  };
+}
+
+async function changeFile(io: typeof fetch, guard: HostingGuard, write: HostingWrite, body = "") {
+  const { url, method, ifMatch } = write;
+  const response = await conditional(
+    io,
+    write,
+    guard,
+  )(url, {
+    method,
+    headers: {
+      ...(ifMatch === null ? { "if-none-match": "*" } : { "if-match": strong(ifMatch) }),
+      ...(method === "PUT" && {
+        "content-type": "text/turtle",
+        ...(url.endsWith("/") && { link: containerType }),
+      }),
+    },
+    ...(method === "PUT" && { body }),
+  });
+  requireAccess(response.ok, `Hosted write failed (${response.status})`);
+}
+
+function privateModes(modes: PolicyEvidence["resource"], owner: string) {
+  const [row] = modes;
+  requireAccess(
+    modes.length === 1 &&
+      row?.agent.type === "webid" &&
+      row.agent.id === owner &&
+      row.modes.join(" ") === managerModes,
+    "Expected organiser-only access",
+  );
+}
+
+// Exact raw modes and checkOwnerOnly are independent checks. In particular a root
+// can have a public listing while everything it passes on must be private.
+async function observation(
+  options: EventsRepositoryOptions,
+  io: typeof fetch,
+  pinned: Model | undefined,
+) {
+  const { storageRoot, owner, acpDialect, storage: supplied } = options;
+  const fetch = readSet(io);
+  const storage = eventStorage(createSolidBackend({ root: storageRoot, fetch }));
+  const head = await fetch(storageRoot, { method: "HEAD" });
+  requireAccess(
+    (head.headers.get("x-solid-demo-access-control") === "none") === Boolean(options.demo),
+  );
+  const { links } = await storage.head(storageRoot);
+  const endpoint = (links.get("acl") ?? links.get(`${ACP}accessControl`))?.[0]?.target;
+  const model: Model = endpoint === `${storageRoot}.acl` ? "wac" : "acp";
+  requireAccess(
+    endpoint === storageRoot + suffixFor(model) &&
+      (model === "wac" || acpDialect === "css") &&
+      (!pinned || pinned === model),
+    "Expected WAC or trusted CSS ACP",
+  );
+  if (supplied)
+    requireAccess(
+      supplied.root === storageRoot &&
+        supplied.protocol === "solid" &&
+        supplied.features.accessControl.detail.model === model,
+      "The session storage changed",
+    );
+  const sweep = createOwnerOnlySweep();
+  const proofs = new Map<string, Promise<PolicyEvidence>>();
+  function evidence(url: string) {
+    let proof = proofs.get(url);
+    if (!proof) {
+      proof = readPolicyEvidence(url, {
+        owner,
+        model,
+        storageRoot,
+        fetch,
+        ...(model === "acp" && { acpDialect: "css" }),
+      });
+      proofs.set(url, proof);
+    }
+    return proof;
+  }
+  async function privateResource(url: string, forNewMember = false) {
+    const proof = await evidence(url);
+    if (!forNewMember) privateModes(proof.resource, owner);
+    if (url.endsWith("/")) privateModes(proof.members, owner);
+    const result = await checkOwnerOnly({
+      storage,
+      ownerWebId: owner,
+      url,
+      accessModel: model,
+      acpDialect,
+      forNewMember,
+      sweep,
+      publicFetch: publicTransport(createPodScopedFetch(storageRoot)),
+    });
+    requireAccess(result.private, "Couldn't verify private storage");
+    return proof;
+  }
+  const boundary = await privateResource(storageRoot, true);
+  requireAccess(
+    boundary.resource.every(
+      ({ agent, modes }) =>
+        (agent.type === "webid" && agent.id === owner) || modes.join(" ") === "read",
+    ),
+  );
+  async function parents(url: string) {
+    for (let folder = parent(url); folder !== storageRoot; folder = parent(folder))
+      await privateResource(folder);
+  }
+  return { model, evidence, privateResource, parents };
+}
+type Observation = Awaited<ReturnType<typeof observation>>;
+
 /** Bind one canonical index.ttl under this session's hosted/events/ root. Pass
  * acpDialect: "css" only from trusted configuration. Guard fetch across sign-out.
  * Ordinary createEventsRepository stays confined to events/ and has no hosted mode. */
@@ -226,18 +481,98 @@ export function createHostingAccess(
     throw new TypeError("Use an invitation in your hosted events folder");
   account(options.owner);
   const paths = hostingPaths(target.storageRoot, target.eventId);
+  options = { ...options };
+  const { storageRoot, owner } = options;
+  const io = transport(options);
+  let pinned: Model | undefined;
+  async function inspect() {
+    const view = await observation(options, io, pinned);
+    pinned ??= view.model;
+    requireAccess(pinned === view.model);
+    return view;
+  }
+  const roleOptions = (model: Model) => ({
+    model,
+    root: model === "acp" ? new URL(storageRoot).origin + "/" : storageRoot,
+    webId: owner,
+    implementation: "css" as const,
+  });
+
+  // A create-only PUT reserves an empty name. Prove inheritance before the
+  // reservation and again before installing an independent manager-only policy.
+  async function reserve(url: string, guard: HostingGuard, sharedParent = false) {
+    const view = await inspect();
+    await view.parents(url);
+    const head = await io(url, { method: "HEAD" });
+    if (sharedParent && head.ok) return view.privateResource(url);
+    requireAccess(head.status === 404, "That name is already in use or unavailable");
+    const control = url + suffixFor(view.model);
+    requireAccess((await io(control)).status === 404, "That name already has access rules");
+    await changeFile(io, guard, { target: url, url, method: "PUT", ifMatch: null });
+    const current = await inspect();
+    await current.parents(url);
+    const inherited = await current.privateResource(url);
+    requireAccess(inherited.policyEtag === null, "Unexpected access rules");
+    const effect: HostingWrite = { method: "PUT", url: control, target: url, ifMatch: null };
+    const roles = {
+      ...roleOptions(current.model),
+      kind: url.endsWith("/") ? ("folder" as const) : ("resource" as const),
+      fetch: conditional(io, effect, guard),
+    };
+    const expected = await readGrants(url, roles);
+    const result = await setGrants([url], [named(owner, "manager")], {
+      ...roles,
+      expected,
+      ownOnly: true,
+    });
+    if (result.failed.length) throw result.failed[0]?.error;
+    const final = await inspect();
+    await final.parents(url);
+    const proof = await final.privateResource(url);
+    requireAccess(proof.policyEtag && !proof.sealed && !proof.securing);
+    return proof;
+  }
+  async function prepareEvent(guard: HostingGuard) {
+    await reserve(parent(paths.base), guard, true);
+    await reserve(paths.base, guard, true);
+    for (const url of [paths.folder, paths.hosting, paths.invitees, paths.replies])
+      await reserve(url, guard);
+    const invitation = ownFile(await reserve(eventUrl, guard));
+    const log = ownFile(await reserve(paths.log, guard));
+    return { invitation, log };
+  }
+  async function preparePrivate(url: string, guard: HostingGuard) {
+    requireAccess(privateName(paths, url));
+    return ownFile(await reserve(url, guard));
+  }
+  async function checkPrivate(url: string) {
+    requireAccess(inLayout(paths, url));
+    const view = await inspect();
+    await view.parents(url);
+    const proof = await view.privateResource(url);
+    if (url.startsWith(paths.invitees) && url !== paths.invitees && view.model === "acp")
+      ownFile(proof);
+    return proof.etag;
+  }
+  async function prepareAssignment(id: string, guard: HostingGuard) {
+    const assignment = paths.assignment(id);
+    await reserve(assignment.folder, guard);
+    const brief = ownFile(await reserve(assignment.brief, guard));
+    const request = ownFile(await reserve(assignment.request, guard));
+    return { brief, request };
+  }
   const unavailable = async (): Promise<never> => {
     throw new Error("Hosted events unavailable");
   };
   return Object.freeze({
     paths,
-    prepareEvent: unavailable,
-    preparePrivate: unavailable,
-    checkPrivate: unavailable,
+    prepareEvent,
+    preparePrivate,
+    checkPrivate,
     register: unavailable,
     guestRights: unavailable,
     setGuestRights: unavailable,
-    prepareAssignment: unavailable,
+    prepareAssignment,
     grantAssignment: unavailable,
     assignmentRights: unavailable,
     retireAssignment: unavailable,
