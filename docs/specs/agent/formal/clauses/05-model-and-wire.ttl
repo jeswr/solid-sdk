@@ -44,8 +44,9 @@ c:MW-1a a ans:Clause;
     ans:level level:informative;
     ans:text "New identifiers. Identifiers minted from this draft on are under\n  `https://answerableagents.org/ns/`: layers, profiles, configurations, versions of the\n  specifications, and the concept schemes of MW-5a. New classes and properties are in\n  `https://answerableagents.org/ns#` (written `ans:`). The terms already in\n  `https://w3id.org/jeswr/awp#` keep their IRIs, because the message context, the reference\n  implementation and its traces use them. Moving them under `https://answerableagents.org/`\n  is planned and is not done in this draft. Until then the new concept schemes take the\n  existing terms as their members and mint no second IRI for a value that has one. There\n  is one exception. A configuration has a new IRI under `https://answerableagents.org/ns/`\n  as well as the older identifier a message header carries, because the older identifier\n  names a mechanism (`signed-ed25519`) and not the configuration the documents define\n  (`baseline`). The description links the two with `ans:carriedAs` and does not say they\n  are the same thing.\n\n  | Kind of thing | Form of the IRI |\n  |---|---|\n  | A class or a property | `https://answerableagents.org/ns#<Term>` |\n  | A concept scheme | `https://answerableagents.org/ns/<list>`, plural, such as `…/ns/reason-codes` |\n  | A new concept | `https://answerableagents.org/ns/<list in the singular>/<identifier>`, such as `…/ns/method/measured`. A group of a scheme is `…/ns/<list>/<group>` |\n  | A layer | `https://answerableagents.org/ns/layer/<layer>` |\n  | A profile | `https://answerableagents.org/ns/profile/<layer>/<profile>` |\n  | One version of a profile | The profile's IRI, then `/<version>` |\n  | One version of a vocabulary | `https://answerableagents.org/ns/vocab/<list>/<version>` |\n  | A parameter | `https://answerableagents.org/ns/parameter/<parameter>` |\n  | A configuration | `https://answerableagents.org/ns/config/<configuration>/<version>` |\n  | A version of a specification | `https://answerableagents.org/ns/spec/<document>/<version>` |\n  | A numbered clause of a specification | `https://answerableagents.org/ns/clause/<clause>`, such as `…/ns/clause/CORE-C-2` |\n  | A rule that states how a clause is decided | `https://answerableagents.org/ns/rule/<rule>`, such as `…/ns/rule/step-up` |\n\n  Things that are described one at a time have an IRI with a path and no fragment, so that\n  each can be fetched on its own. The last part of the path is always the identifier the\n  documents and traces already use, so no identifier is renamed.";
     dcterms:references c:CORE-C-2, c:MW-5a;
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "The forms of the identifiers are a table in the text. No shape tests the published graphs against them yet.".
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:ConfigurationShape, ans:ProfileVersionShape;
+    ans:proseOnlyBecause "The shapes check that the IRI of a configuration or a profile version ends with its version. The other forms are a table in the text.".
 
 c:MW-2 a ans:Clause;
     ans:clauseId "MW-2";
@@ -63,8 +64,9 @@ c:MW-3 a ans:Clause;
     ans:section "The model";
     ans:level level:MUST;
     ans:text "Every term can be shown to a person. Each class, property and named individual\n  has a label in plain words and a definition. Text put in front of a person (a question\n  to the principal, an explanation of a refusal, a caption) MUST be built from labels and\n  party names, and MUST NOT contain an identifier. The identifier stays available beside\n  the text for a tool that wants it.";
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "Whether a text shown to a person was built from labels needs that text.".
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:ConfigurationShape, ans:ProfileVersionShape;
+    ans:proseOnlyBecause "The shapes require a label for configurations and profile versions. Labels and definitions for every term, and that a text shown to a person was built from them, are only in the text.".
 
 c:MW-4 a ans:Clause;
     ans:clauseId "MW-4";
@@ -82,8 +84,8 @@ c:MW-5 a ans:Clause;
     ans:level level:informative;
     ans:text "Reason codes are terms. Each reason code is a named individual with a label.\n  Both domain profiles and layer profiles use this form when they add reason codes.";
     ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy ans:ReasonShape, awp:ReasonCodeShape;
-    ans:proseOnlyBecause "The shape requires a reason to be a concept of the registry with a notation. The codes that domain profiles add are outside the graph.".
+    ans:formalisedBy ans:ReasonShape;
+    ans:proseOnlyBecause "The shape requires a reason to be a concept of the registry with a notation. Its label, and the codes that profiles add, are only in the text.".
 
 c:MW-5a a ans:Clause;
     ans:clauseId "MW-5a";
@@ -93,8 +95,8 @@ c:MW-5a a ans:Clause;
     ans:text "A closed list is a concept scheme. A list of named values that this design\n  defines is published as a SKOS concept scheme: each value is a `skos:Concept` with its\n  string as `skos:notation`, a label and a definition, and values are related with\n  `skos:broader`. The string on the wire does not change. A list that a published\n  vocabulary already covers is not minted again (MW-2): its values are mapped with\n  `skos:exactMatch`, `skos:closeMatch` or `skos:broadMatch`, whichever is true (MW-4). The\n  section \"The closed lists\" says which is which. A scheme that is open to additions says\n  what a receiver does with a value it does not know. An unknown value never widens what is\n  permitted or established. A scheme has a version. A configuration names the versions it\n  fixes (CORE-L-16), and a broader or narrower relation is read from those versions only.";
     dcterms:references c:CORE-L-16, c:MW-2, c:MW-4;
     ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy ans:CodeShape, ans:ConceptShape, rule:unknown-code;
-    ans:proseOnlyBecause "The shapes require a scheme and a notation, and the rule has how an unknown reason code is read. Labels, mappings and the versions a configuration fixes are only in the text.".
+    ans:formalisedBy ans:CodeShape, ans:ConceptShape, ans:ConfigurationShape, rule:unknown-code;
+    ans:proseOnlyBecause "The shapes require a scheme, a notation and the versions a configuration fixes, and the rule has how an unknown reason code is read. That each mapping is true, and labels and definitions for every value, are only in the text.".
 
 c:MW-6 a ans:Clause;
     ans:clauseId "MW-6";
@@ -112,8 +114,9 @@ c:MW-7 a ans:Clause;
     ans:level level:informative;
     ans:text "No default vocabulary. The context sets no default vocabulary and no base. A\n  name the context does not define has no meaning, and MW-11 makes it an error. This is\n  deliberate. A processor that met an undefined name would otherwise drop it without a\n  word, and the sender would have signed something the receiver never read.";
     dcterms:references c:MW-11;
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "The absence of a default vocabulary is a property of the JSON-LD context file.".
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:reading-name;
+    ans:proseOnlyBecause "The rule has the error for a name that isn't defined. That there is no default vocabulary and no base is a property of the JSON-LD context file.".
 
 c:MW-8 a ans:Clause;
     ans:clauseId "MW-8";
@@ -132,8 +135,9 @@ c:MW-9 a ans:Clause;
     ans:level level:MUST;
     ans:text "The context is carried, never implied. A document on the wire MUST carry its\n  `@context`, by identifier, inside what is signed. A public request (CORE-M-13) is not\n  signed and carries its `@context` in the document itself. A tool that shows a message to a\n  developer SHOULD fold the context away and show it on request. Nothing on the wire may\n  rely on a context supplied by a header, a media type or an earlier message.";
     dcterms:references c:CORE-M-13;
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "Where the context was carried is lost once a document is read as a graph.".
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:reading-context;
+    ans:proseOnlyBecause "The rule has the refusal of a document that carries no context. That the context is inside what is signed, the exception for a public request, and how a tool shows it are lost once a document is read as a graph.".
 
 c:MW-10 a ans:Clause;
     ans:clauseId "MW-10";
@@ -143,7 +147,7 @@ c:MW-10 a ans:Clause;
     ans:text "Pinned contexts only. The reader accepts a fixed list of contexts: this\n  design's, Verifiable Credentials 2.0, Data Integrity, and the ODRL terms it uses. Each\n  is a file the reader ships, checked against a digest written into the reader. Any other\n  context identifier, any context written inline, and any other context inside a nested\n  part is refused (`context-not-accepted`). A reader MUST NOT fetch a context.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:reading, rule:reading-context;
-    ans:proseOnlyBecause "The rules have the stage and its verdict. The contexts are read before there is a graph to check, and the pinned list is in the text.".
+    ans:proseOnlyBecause "The rules have the stage, its conditions and its verdict. The contexts are read before there is a graph to check, and the pinned list and its digests are part of the reader.".
 
 c:MW-11 a ans:Clause;
     ans:clauseId "MW-11";
@@ -163,7 +167,7 @@ c:MW-12 a ans:Clause;
     ans:text "Shapes. The document is converted to a graph, and the root is checked against\n  the shape for its kind. A violation is refused, naming the shape and the property.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:reading, rule:reading-shape, awp:MessageShape;
-    ans:proseOnlyBecause "The message shape is the one that is applied, and the rules have the stage and its verdict. That a refusal names the shape and the property shows only when a document is read.".
+    ans:proseOnlyBecause "The message shape covers what all kinds share, and the rules have the stage and its verdict. That the shape for the kind is the one applied, and that a refusal names the shape and the property, show only when a document is read.".
 
 c:MW-13 a ans:Clause;
     ans:clauseId "MW-13";
@@ -173,7 +177,7 @@ c:MW-13 a ans:Clause;
     ans:text "Limits first. The limit on size applies to the octets before any parsing. The\n  limits on depth and on the number of nodes apply during parsing, which stops when one is\n  reached. Nothing is converted to a graph, and no proof is checked, on a document that is\n  over one of these limits. The number of unnamed nodes can only be counted on the graph,\n  so that limit applies at conversion: a document with more than 64 unnamed nodes is refused\n  (`too-many-blank-nodes`). What an agent creates SHOULD name every node.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:reading, rule:reading-graph, rule:reading-size, rule:reading-syntax;
-    ans:proseOnlyBecause "The rules have the order of the limits and their verdicts. The limits apply to the bytes and during parsing, before there is a graph.".
+    ans:proseOnlyBecause "The rules have the order of the limits and their verdicts. The first two stages count octets and what the parser meets, before there is a graph. That an agent should name every node is only in the text.".
 
 c:MW-13a a ans:Clause;
     ans:clauseId "MW-13a";
@@ -183,8 +187,8 @@ c:MW-13a a ans:Clause;
     ans:text "The numbers. A configuration states its limits. One that states none has these. A\n  message over one of them is refused with the code shown.\n\n  | What is limited | Limit | Code |\n  |---|---|---|\n  | Octets of the signed document as received, attachments not counted (MW-26) | 65,536 | `bounds-exceeded` |\n  | Depth. The document is level 1, and each value inside an object or an array is one level deeper, plain values included | 16 | `bounds-exceeded` |\n  | Values in one document: every object, array and plain value | 5,000 | `bounds-exceeded` |\n  | Length of one string or one name, in UTF-16 code units | 16,384 | `bounds-exceeded` |\n  | Length of one array | 512 | `bounds-exceeded` |\n  | Items of evidence in one message | 16 | `bounds-exceeded` |\n  | Unnamed nodes in the graph (MW-13) | 64 | `malformed` |\n  | Time from `createdAt` to `expiresAt`, which is more than zero | 24 hours | `lifetime-too-long` |\n  | Allowance for a difference between clocks, on both ends of the time window | 5 minutes | `not-yet-valid` or `expired` |\n  | Messages from one key in any 60 seconds (CORE-E-12) | 64 | `bounds-exceeded` |\n\n  A receiver MAY set a lower limit on messages from one key. It SHOULD NOT set another of these\n  lower without a configuration that says so, because a sender cannot know of it. The messages\n  of a joint computation grow with the number of parties. This table does not cover them, and\n  their limits are an open question.";
     dcterms:references c:CORE-E-12, c:MW-13, c:MW-26, reason:bounds-exceeded, reason:expired, reason:lifetime-too-long, reason:malformed, reason:not-yet-valid;
     ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy rule:reading, <https://answerableagents.org/ns/table/limits>;
-    ans:proseOnlyBecause "The graph has the limits and their codes. Counting what arrived needs the bytes, and which limits a receiver may lower is only in the text.".
+    ans:formalisedBy rule:evidence-item-limit, rule:lifetime-limit, rule:message-rate-limit, rule:reading, rule:window-closed, rule:window-not-open, <https://answerableagents.org/ns/table/limits>;
+    ans:proseOnlyBecause "The graph has the limits, their codes and the rules that apply them. Counting what arrived needs the bytes and the receiver's own counters, and which limits a receiver may lower is only in the text.".
 
 c:MW-14 a ans:Clause;
     ans:clauseId "MW-14";
@@ -193,8 +197,9 @@ c:MW-14 a ans:Clause;
     ans:level level:MUST-NOT;
     ans:text "The core is another party. An agent MUST NOT take an object from the core on\n  trust (CORE-E-5). What the core proposes is tested as the action it would be. In an\n  implementation that claims Answerable Decision Semantics, what a core produces is read by\n  MW-10 to MW-13 like any document from outside (CORE-OUT-1, CORE-OUT-2).";
     dcterms:references c:CORE-E-5, c:CORE-OUT-1, c:CORE-OUT-2, c:MW-10, c:MW-11, c:MW-12, c:MW-13, c:MW-13a;
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "What an agent takes from its core on trust is part of how it is built.".
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:reading;
+    ans:proseOnlyBecause "The rule has how a proposal is read, without the stages for a proof. What an agent takes from its core on trust is part of how it is built.".
 
 c:MW-15 a ans:Clause;
     ans:clauseId "MW-15";
@@ -203,8 +208,9 @@ c:MW-15 a ans:Clause;
     ans:level level:MUST;
     ans:text "Signed bytes (`jws`, the baseline). The canonical form is the JSON\n  Canonicalization Scheme over the document without its proof. A developer can check it\n  with no linked-data tooling. Reading such a document as a graph is sound only because\n  of MW-9 to MW-11: the context is inside the signed bytes, it is a pinned context, and\n  every name is defined, so the signed bytes have exactly one meaning. A verifier MUST\n  check the proof over the bytes first and convert after. A document that has been written\n  out again in another form no longer verifies under this profile.";
     dcterms:references c:MW-10, c:MW-11, c:MW-9;
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "The canonical form and the order of proof and conversion apply to the signed bytes.".
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:reading, rule:reading-jws-proof;
+    ans:proseOnlyBecause "The rules have the proof before the conversion. The canonical form applies to the signed bytes.".
 
 c:MW-15a a ans:Clause;
     ans:clauseId "MW-15a";
@@ -214,8 +220,8 @@ c:MW-15a a ans:Clause;
     ans:text "A proof without its payload. Under version 0.2 of `jws`, the payload of the proof\n  is the canonical form of the document without its proof, so the message holds the same\n  content twice. A sender MAY leave the payload out, as appendix F of RFC 7515 describes: the\n  middle part of the compact form is empty. It MUST do so when the message would otherwise be\n  over a limit of MW-13a. A verifier MUST accept both forms. For the short one it puts the\n  canonical form in place of the empty part and verifies the result, and the limits on string\n  and message length apply to the message as received, not to that result. For the long one it\n  MUST also check that the payload is the canonical form, octet for octet. A difference is\n  `bad-signature`. Only the proof of a message may leave its payload out.";
     dcterms:references c:MW-13a, reason:bad-signature;
     ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy rule:payload-differs;
-    ans:proseOnlyBecause "The rule has the verdict on a payload that differs. When a sender leaves the payload out, and how a verifier rebuilds it, apply to the signed bytes.".
+    ans:formalisedBy rule:payload-differs, rule:reading-jws-proof;
+    ans:proseOnlyBecause "The rules have the verdicts. When a sender leaves the payload out, that a verifier accepts both forms, and which form the limits apply to concern the signed bytes.".
 
 c:MW-16 a ans:Clause;
     ans:clauseId "MW-16";
@@ -224,8 +230,9 @@ c:MW-16 a ans:Clause;
     ans:level level:informative;
     ans:text "Signed graph (`data-integrity`). The canonical form is RDF Dataset\n  Canonicalization 1.0 over the document's graph, and the proof is a Data Integrity proof.\n  A document can be written out again in any form that keeps the graph, with names in any\n  order, and still verifies. A statement issued this way is an ordinary Verifiable\n  Credential, and this is the form a proof system takes as its input (DER-13).";
     dcterms:references c:DER-13;
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "The canonical form and the proof apply to the signed graph as a whole.".
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:reading, rule:reading-data-integrity-proof;
+    ans:proseOnlyBecause "The rules have the proof after the conversion. The canonical form and the proof apply to the signed graph as a whole.".
 
 c:MW-17 a ans:Clause;
     ans:clauseId "MW-17";
@@ -235,7 +242,7 @@ c:MW-17 a ans:Clause;
     ans:text "Proofs keep their own graph. Under MW-16 the proof's options sit in a named\n  graph of their own. A text form that cannot carry named graphs, such as Turtle, does not\n  carry the whole signed document. A lossless copy uses TriG or N-Quads. Turtle MAY be used\n  to show the content of a message to a person.";
     dcterms:references c:MW-16;
     ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "Which graph the options of a proof are in depends on the serialisation.".
+    ans:proseOnlyBecause "The options of a proof are in a named graph of their own. Whether a text form keeps that graph can't be seen in the graph.".
 
 c:MW-18 a ans:Clause;
     ans:clauseId "MW-18";
@@ -277,7 +284,7 @@ c:MW-24 a ans:Clause;
     dcterms:references reason:evidence-invalid;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:evidence-node-differs, awp:CompactJwsProofShape, awp:EmbeddedEvidenceShape, awp:EvidenceItemShape, awp:VerifiableCredentialShape;
-    ans:proseOnlyBecause "The shapes require the nodes and their parts, and the rule has the refusal. That the node says what the signed form says needs the signed bytes.".
+    ans:proseOnlyBecause "The shapes require the role, the format and the fields of the nodes, and the rule has the refusal. The shape of the proof takes a string only, not the attachment that MW-26 allows. The position, that the graph holds one proof, and that the node says what the signed form says are only in the text.".
 
 c:MW-25 a ans:Clause;
     ans:clauseId "MW-25";
@@ -287,7 +294,7 @@ c:MW-25 a ans:Clause;
     ans:text "Proofs name a key and a type. Under version 0.2 of `jws`, the header of a compact\n  JWS has exactly three members: `alg`, `kid`, which is the thumbprint of the key (RFC 7638),\n  and `typ`. In a Data Integrity proof, `verificationMethod` is `urn:awp:key:` followed by the\n  same thumbprint. The `typ` says what was signed, and a verifier MUST refuse a value other\n  than the one it expects, so that a signature made for one kind of thing is never accepted for\n  another.\n\n  | What is signed | `typ` |\n  |---|---|\n  | A message | `awp-jsonld+jws` |\n  | A statement by a third party | `awp-statement+jws` |\n  | A mandate | `awp-mandate+jws` |\n  | An approval statement | `awp-approval+jws` |\n  | A representation statement | `awp-representation+jws` |\n  | A principal's instruction to their own agent | `awp-principal-instruction+jws` |\n\n  A profile that adds a signed statement of its own names its `typ`. A statement in a format\n  defined elsewhere, such as an OpenID Federation entity statement, keeps the header of that\n  format.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy <https://answerableagents.org/ns/table/signature-types>;
-    ans:proseOnlyBecause "The graph has the values of typ. The header of a signature is inside its compact form, and the graph doesn't open it.".
+    ans:proseOnlyBecause "The graph has the values of typ. The three members of the header, the refusal of another typ, for which the clause gives no code, the form of verificationMethod and the exceptions for other formats are only in the text.".
 
 c:MW-26 a ans:Clause;
     ans:clauseId "MW-26";
@@ -298,7 +305,7 @@ c:MW-26 a ans:Clause;
     dcterms:references c:MW-18a, c:MW-24, reason:bounds-exceeded, reason:malformed;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:attachment-limits, rule:attachment-mismatch, awp:AttachmentShape;
-    ans:proseOnlyBecause "The shape requires the digest, the length, the limit for one attachment and the media type, and the rules have the refusals. Counting and comparing the octets needs the whole message.".
+    ans:proseOnlyBecause "The shape requires the digest, the length, the limit for one attachment and the media type, and the rules have the refusals. An attachment over its limit is bounds-exceeded, not a violation of the shape. The datatype of a literal value, that the proof covers the node, and the check of the length and the digest before use need the whole message.".
 
 c:MW-19 a ans:Clause;
     ans:clauseId "MW-19";
@@ -326,7 +333,7 @@ c:MW-21 a ans:Clause;
     ans:text "What is stored is the graph. The agent's memory, its policies and its record\n  hold messages, statements, mandates and terms as graphs, with the digest under which\n  each was admitted.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy awp:MemoryItemShape, awp:RecordedMessageShape, awp:StoredMandateShape;
-    ans:proseOnlyBecause "The shapes are the stored form of an item, a message and a mandate. That nothing is stored in another form is a property of the code.".
+    ans:proseOnlyBecause "The shapes have the stored form of an item, a message and a mandate, with places for digests. That everything admitted, terms included, is stored as a graph with the digest it was admitted under is a property of the code.".
 
 c:MW-22 a ans:Clause;
     ans:clauseId "MW-22";
@@ -334,5 +341,6 @@ c:MW-22 a ans:Clause;
     ans:section "Inside an agent";
     ans:level level:MUST-NOT;
     ans:text "Representation changes nothing. Moving a decision from one representation to\n  another MUST NOT change the decision, the reason, or the order of the checks. An\n  implementation that changes representation SHOULD keep the sequence of verdicts from\n  before and compare.";
-    ans:formalisation ans:ProseOnly;
-    ans:proseOnlyBecause "The clause compares two versions of one implementation.".
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:comparison;
+    ans:proseOnlyBecause "The rule has how two runs are compared, by their checks, verdicts and reasons in order. That a change of representation keeps the decision, and keeping the earlier sequence, concern two versions of one implementation.".

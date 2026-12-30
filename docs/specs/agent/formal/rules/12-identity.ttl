@@ -15,4 +15,4 @@ under:identity a ans:Applicability; rdfs:label "Identity, draft 0.5, as revised 
 rule:name-form-unaccepted a ans:CheckRule; ans:appliesUnder under:identity; ans:outcome o:refuse; ans:replyReason r:unsupported-configuration;
     rdfs:comment "A message names a party in a form the configuration does not accept (ID-1).".
 rule:name-of-other-key a ans:CheckRule; ans:appliesUnder under:identity; ans:verdictReason r:sender-key-mismatch;
-    rdfs:comment "A name in an accepted form whose key is another party's (ID-1). The clause names no check.".
+    rdfs:comment "A name in an accepted form whose key is another party's (ID-1). For an inbound message this is found at the integrity check, which compares the signer with the sender (CORE-IN-1). The clause itself names no check.".

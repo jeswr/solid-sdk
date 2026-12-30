@@ -5,6 +5,7 @@
 @prefix ans: <https://answerableagents.org/ns#>.
 @prefix under: <https://answerableagents.org/ns/applicability/>.
 @prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix limit: <https://answerableagents.org/ns/limit/>.
 @prefix check: <https://w3id.org/jeswr/awp#check/>.
 @prefix v: <https://w3id.org/jeswr/awp#verdict/>.
 @prefix o: <https://w3id.org/jeswr/awp#gate-outcome/>.
@@ -18,26 +19,41 @@ under:wire-limits a ans:Applicability; rdfs:label "The model and the wire, draft
 under:jws-0.2 a ans:Applicability; rdfs:label "Version 0.2 of the profile jws";
     rdfs:comment "A payload that is left out, the header and the values of typ (MW-15a, MW-25). The registry describes version 0.1 only.".
 
-rule:reading a ans:CheckRule; ans:appliesUnder under:reading; ans:atCheck check:integrity; ans:orderedCases ( rule:reading-size rule:reading-syntax rule:reading-context rule:reading-name rule:reading-graph rule:reading-shape );
-    rdfs:comment "The stages of reading a document from another party that end in a code of their own, in the order of the table in \"Reading a document\". A document that would fail at more than one stage reports the earliest. The proof is verified after the names and before the conversion under jws, and after the conversion under data-integrity, and gives a code of the integrity check. What the agent's own core proposes goes through the same stages in the outbound gate, without a proof.".
-rule:reading-size a ans:CheckRule; ans:appliesUnder under:reading; ans:givesVerdict v:fail; ans:verdictReason r:bounds-exceeded;
-    rdfs:comment "Stage 1. The octets received are over the limit in force: the one the configuration states, or that of MW-13a where it states none (MW-13, MW-13a).".
-rule:reading-syntax a ans:CheckRule; ans:appliesUnder under:reading; ans:givesVerdict v:fail; ans:checkVerdict [ ans:givesVerdict v:fail; ans:verdictReason r:malformed; rdfs:comment "Bad syntax or a repeated key." ],
-        [ ans:givesVerdict v:fail; ans:verdictReason r:bounds-exceeded; rdfs:comment "A limit on depth, values, strings or arrays is reached while parsing." ];
-    rdfs:comment "Stage 2. The bounded parse fails (MW-13, MW-13a).".
-rule:reading-context a ans:CheckRule; ans:appliesUnder under:reading; ans:givesVerdict v:fail; ans:verdictReason r:malformed;
-    rdfs:comment "Stage 3. A context that is not on the pinned list, or is written inline. The detail string is context-not-accepted, which is not a reason code (MW-10).".
-rule:reading-name a ans:CheckRule; ans:appliesUnder under:reading; ans:givesVerdict v:fail; ans:verdictReason r:malformed;
-    rdfs:comment "Stage 4. A name the context in force does not define. The detail string is undefined-term, which is not a reason code (MW-11).".
-rule:reading-graph a ans:CheckRule; ans:appliesUnder under:reading; ans:givesVerdict v:fail; ans:verdictReason r:malformed;
-    rdfs:comment "Stage 6. The graph has more than 64 unnamed nodes. The detail string is too-many-blank-nodes, which is not a reason code (MW-13).".
-rule:reading-shape a ans:CheckRule; ans:appliesUnder under:reading; ans:givesVerdict v:fail; ans:verdictReason r:malformed;
+rule:reading a ans:CheckRule; ans:appliesUnder under:reading; ans:atCheck check:integrity; ans:orderedCases ( rule:reading-size rule:reading-syntax rule:reading-context rule:reading-name rule:reading-jws-proof
+        rule:reading-graph rule:reading-data-integrity-proof rule:reading-shape );
+    rdfs:comment "The stages of reading a document, in the order of the table in \"Reading a document\". A document that would fail at more than one stage reports the earliest. The order is one of reporting. What a stage depends on is another matter: each of the first four depends on the one before it, the graph on the names and under jws also on the proof, and the proof under data-integrity and the shape both depend on the graph and not on each other. A document from the agent's own core has no proof yet: the outbound gate reads it by the same stages without the two for the proof (MW-14).".
+rule:reading-size a ans:CheckRule; ans:appliesUnder under:reading; ans:atCheck check:integrity; ans:limitedBy limit:octets; ans:givesVerdict v:fail; ans:verdictReason r:bounds-exceeded;
+    rdfs:comment "Stage 1. The octets of the signed document as received, attachments not counted, are over the limit in force: the one the configuration states, or that of MW-13a where it states none. The limit itself is allowed (MW-13, MW-13a).".
+rule:reading-syntax a ans:CheckRule; ans:appliesUnder under:reading; ans:atCheck check:integrity; ans:limitedBy limit:depth, limit:values, limit:string-length, limit:array-length; ans:givesVerdict v:fail; ans:checkVerdict [ ans:atCheck check:integrity; ans:givesVerdict v:fail; ans:verdictReason r:malformed; rdfs:comment "Bad syntax or a repeated key." ],
+        [ ans:atCheck check:integrity; ans:givesVerdict v:fail; ans:verdictReason r:bounds-exceeded; rdfs:comment "A limit on depth, values, strings or arrays is reached while parsing." ];
+    rdfs:comment "Stage 2. The bounded parse fails. The parser counts as it goes and stops at the limit in force, that of the configuration or of MW-13a. The limits themselves are allowed (MW-13, MW-13a).".
+rule:reading-context a ans:CheckRule; ans:appliesUnder under:reading; ans:atCheck check:integrity; ans:givesVerdict v:fail; ans:verdictReason r:malformed;
+    rdfs:comment "Stage 3. The document carries no context by identifier, or a context in it or in a nested part is not on the pinned list or is written inline. The reader uses its own copies, checked against digests written into it, and never fetches a context. The detail string is context-not-accepted, which is not a reason code (MW-9, MW-10).".
+rule:reading-name a ans:CheckRule; ans:appliesUnder under:reading; ans:atCheck check:integrity; ans:givesVerdict v:fail; ans:verdictReason r:malformed;
+    rdfs:comment "Stage 4. A name is neither defined by the context in force where it stands nor a keyword of the format. The detail string is undefined-term, which is not a reason code (MW-11).".
+rule:reading-graph a ans:CheckRule; ans:appliesUnder under:reading; ans:atCheck check:integrity; ans:limitedBy limit:unnamed-nodes; ans:givesVerdict v:fail; ans:verdictReason r:malformed;
+    rdfs:comment "Stage 6. The graph has more unnamed nodes than the limit in force, 64 where the configuration states none. The detail string is too-many-blank-nodes, which is not a reason code (MW-13, MW-13a).".
+rule:reading-shape a ans:CheckRule; ans:appliesUnder under:reading; ans:atCheck check:integrity; ans:givesVerdict v:fail; ans:verdictReason r:malformed;
     rdfs:comment "Stage 8. The root violates the shape for its kind. The refusal names the shape and the property (MW-12).".
 rule:evidence-node-differs a ans:CheckRule; ans:appliesUnder under:wire-limits; ans:outcome o:refuse; ans:replyReason r:evidence-invalid;
-    rdfs:comment "The readable node of a statement whose signed form is one compact JWS does not say what the signed form says (MW-24). Other formats are an open question there.".
+    rdfs:comment "The readable node of a statement whose signed form is one compact JWS, in the document or in an attachment, does not say what the signed form says: the message is refused (MW-24). It is not an ordinary failure of an item, so rule:other-item, which goes on without the item, does not apply. Other formats are an open question in the clause.".
 rule:attachment-mismatch a ans:CheckRule; ans:appliesUnder under:wire-limits; ans:outcome o:refuse; ans:replyReason r:malformed;
     rdfs:comment "The length or the digest of an attachment is not the one its node states (MW-26).".
 rule:attachment-limits a ans:CheckRule; ans:appliesUnder under:wire-limits; ans:outcome o:refuse; ans:replyReason r:bounds-exceeded;
     rdfs:comment "A message is over a limit on attachments: 2 MiB for one, 32 in a message, 8 MiB together with the document, 32,768 quads in an attached value that holds statements, or 32 levels inside it (MW-26).".
 rule:payload-differs a ans:CheckRule; ans:appliesUnder under:jws-0.2; ans:atCheck check:integrity; ans:givesVerdict v:fail; ans:verdictReason r:bad-signature;
     rdfs:comment "The proof carries its payload, and the payload is not the canonical form of the document without its proof, octet for octet (MW-15a).".
+rule:reading-jws-proof a ans:CheckRule; ans:appliesUnder under:reading; ans:atCheck check:integrity; ans:givesVerdict v:fail;
+    rdfs:comment "Stage 5, under jws only. The proof over the bytes does not verify, before anything is converted to a graph (MW-15). The reason is the code of that failure, such as bad-signature or unknown-key. For a message without a proof, whether it is allowed as a public request is decided here by CORE-E-1a, after the errors of reading so far, and its graph depends on stage 4 alone.".
+rule:reading-data-integrity-proof a ans:CheckRule; ans:appliesUnder under:reading; ans:atCheck check:integrity; ans:givesVerdict v:fail;
+    rdfs:comment "Stage 7, under data-integrity only. The proof over the canonical graph does not verify (MW-16). The reason is the code of that failure. It is reported before a violation of the shape.".
+rule:evidence-item-limit a ans:CheckRule; ans:appliesUnder under:wire-limits; ans:limitedBy limit:evidence-items; ans:outcome o:refuse; ans:replyReason r:bounds-exceeded;
+    rdfs:comment "A message has more items of evidence than the limit in force (MW-13a). The text gives no stage of reading for this count.".
+rule:message-rate-limit a ans:CheckRule; ans:appliesUnder under:wire-limits; ans:limitedBy limit:messages-per-key; ans:outcome o:refuse; ans:replyReason r:bounds-exceeded;
+    rdfs:comment "More messages came from one key in any 60 seconds than the limit in force (MW-13a). The refusal comes before costly work (CORE-E-12). A receiver may set a lower limit. Open: MW-13a counts for each key, and CORE-E-12 for each sender.".
+rule:lifetime-limit a ans:CheckRule; ans:appliesUnder under:wire-limits; ans:limitedBy limit:lifetime; ans:outcome o:refuse; ans:replyReason r:lifetime-too-long;
+    rdfs:comment "The time from createdAt to expiresAt is over the limit in force (MW-13a). It also has to be more than zero, for which the table gives no code of its own.".
+rule:window-not-open a ans:CheckRule; ans:appliesUnder under:wire-limits; ans:limitedBy limit:clock-allowance; ans:outcome o:refuse; ans:replyReason r:not-yet-valid;
+    rdfs:comment "The message is before its time window, with the allowance for clocks (MW-13a). It excludes rule:window-closed. Open: CORE-IN-1 and CORE-IN-2a name only expired.".
+rule:window-closed a ans:CheckRule; ans:appliesUnder under:wire-limits; ans:limitedBy limit:clock-allowance; ans:outcome o:refuse; ans:replyReason r:expired;
+    rdfs:comment "The message is after its time window, with the allowance for clocks (MW-13a).".

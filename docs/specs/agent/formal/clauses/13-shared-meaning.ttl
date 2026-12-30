@@ -26,7 +26,7 @@ c:SM-1 a ans:Clause;
     ans:text "Where terms are defined. Who publishes the definitions, where, and under what\n  change process. Published versions MUST NOT change; a change in meaning is a new version.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy ans:VocabularyVersionShape;
-    ans:proseOnlyBecause "The shape requires a version to name its text at one commit. The publisher and the process of change are in the profile's text.".
+    ans:proseOnlyBecause "The shape requires a version to link to its text. That the link holds one commit, the publisher and the process of change are only in the text.".
 
 c:SM-2 a ans:Clause;
     ans:clauseId "SM-2";
@@ -85,7 +85,7 @@ c:SM-7 a ans:Clause;
     dcterms:references c:CORE-X-2, c:MW-5a, c:RL-9, c:SM-1, c:SM-2, c:SM-3, c:SM-4, c:SM-5, c:SM-6, c:UC-10, c:UC-11;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy ans:ReasonShape, rule:unknown-code;
-    ans:proseOnlyBecause "The graph has this for reason codes. For purposes, uses and methods, and for how each profile takes an addition, it is only in the text.".
+    ans:proseOnlyBecause "The graph has the structure of a reason code and part of how an unknown one is read. The label, definition and publisher of an addition, how each profile takes one, a broader concept that can't be established, and the rules for purposes, uses and methods are only in the text.".
 
 c:SM-8 a ans:Clause;
     ans:clauseId "SM-8";
@@ -96,4 +96,4 @@ c:SM-8 a ans:Clause;
     dcterms:references c:CORE-L-16, c:CORE-L-17, c:SM-3, c:UC-11, reason:unsupported-term;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy ans:ConfigurationShape, ans:VocabularyVersionShape, rule:scheme-version-unlisted;
-    ans:proseOnlyBecause "The shapes require a configuration to name the versions of its vocabularies, and the rule has the verdict on a version it doesn't list. Which schemes a domain profile adds is in that profile's text.".
+    ans:proseOnlyBecause "The shapes require a configuration to name the versions of its vocabularies, and the rule has the verdict on a version it doesn't list. That it lists one version of each scheme a domain profile adds, beside the common scheme, and that the domain profile names such configurations, are only in the text.".
