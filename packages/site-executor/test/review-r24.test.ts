@@ -324,6 +324,8 @@ it.each<[object, boolean]>([
   [{ expired: true, message: "Please sign in again" }, true],
   [{ error: { expired: true, loginUrl: "login" } }, true],
   [{ expired: false, loginUrl: "login" }, false],
+  [{ data: { message: "Your session has expired", loginUrl: "/login" } }, true],
+  [{ author: { message: "Your session has expired", loginUrl: "/login" } }, false],
 ])("tells an ended session from an expired item: %j", (answer, ended) => {
   const body = JSON.stringify(answer);
   expect(reportsSessionEnd({ body, contentType: "application/json" })).toBe(ended);
