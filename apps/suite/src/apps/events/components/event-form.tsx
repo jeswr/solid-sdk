@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { type EventData, type Invitation, isEventPicture } from "@jeswr/solid-events";
 import {
@@ -136,6 +137,7 @@ export function EventForm({
   existing,
   template,
   copy = false,
+  together = false,
   invitees,
   kept,
   onEdit,
@@ -150,6 +152,8 @@ export function EventForm({
   template?: KeptForm["template"] | undefined;
   /** Whether it copies another event. */
   copy?: boolean | undefined;
+  /** The first step of hosting together always makes a private draft. */
+  together?: boolean;
   /** The details and guests are what the person had written before, and this starts afresh. */
   kept?: ({ onRestart(): void } & KeptChoices) | undefined;
   /** Keep each change through a reload. False means the browser couldn't store it. */
@@ -211,7 +215,7 @@ export function EventForm({
   const [pending, setPending] = useState<{ data: EventData; guests: GuestChanges }>();
   const [edits, setEdits] = useState(kept ? 1 : 0);
   const [temporary, setTemporary] = useState(false);
-  const dirty = edits > 0;
+  const dirty = edits > 0 || (together && !!kept);
   const form = useRef<HTMLFormElement>(null);
   const [saving, setSaving] = useState<"Saving…" | "Publishing…">();
   const failure = useRef<HTMLParagraphElement>(null);
@@ -342,7 +346,10 @@ export function EventForm({
     form.set("timeZone", timeZone);
     // A picture of the person's own takes the place of an image on another website.
     if (picture) form.set("image", picture);
-    form.set("publication", existing && !draft ? existing.publication : publication.current);
+    form.set(
+      "publication",
+      together ? "draft" : existing && !draft ? existing.publication : publication.current,
+    );
     const data = invitationForm(form, session.webId, existing);
     const before = new Set(existing ? invited.map(({ webId }) => webId) : []);
     const chosen = inviteesFrom(
@@ -368,12 +375,22 @@ export function EventForm({
       <DialogContent className="ev-dialog ev-form-dialog">
         <DialogHeader>
           <DialogTitle>
-            {existing ? "Edit event" : copy ? "Duplicate event" : "New event"}
+            {together
+              ? "Host together"
+              : existing
+                ? "Edit event"
+                : copy
+                  ? "Duplicate event"
+                  : "New event"}
           </DialogTitle>
           <DialogDescription>
-            {existing
-              ? "Guests keep the same link and see your changes when they next open it."
-              : "Nobody can see it until you publish it."}
+            {together
+              ? copy
+                ? "Review the dates and details. The original stays open. Guests, co-hosts and links stay with it."
+                : "Start with a private draft. Add guests by name, then invite co-hosts after you publish."
+              : existing
+                ? "Guests keep the same link and see your changes when they next open it."
+                : "Nobody can see it until you publish it."}
           </DialogDescription>
         </DialogHeader>
         {pending && (
@@ -448,15 +465,17 @@ export function EventForm({
                 placeholder="Board games evening"
               />
             </div>
-            <PictureField
-              value={picture}
-              shared={settled}
-              onBusy={setPreparing}
-              onChange={(next) => {
-                touch();
-                setPicture(next);
-              }}
-            />
+            {!together && (
+              <PictureField
+                value={picture}
+                shared={settled}
+                onBusy={setPreparing}
+                onChange={(next) => {
+                  touch();
+                  setPicture(next);
+                }}
+              />
+            )}
             <fieldset className="ev-section">
               <legend className="sr-only">When</legend>
               <WhenRow
@@ -517,172 +536,176 @@ export function EventForm({
                   autoComplete="off"
                 />
               </div>
-              {online ? (
-                <div className="ev-row">
-                  <Label htmlFor="ev-online">Online</Label>
-                  <Input
-                    ref={onlineLink}
-                    id="ev-online"
-                    name="onlineUrl"
-                    type="url"
-                    aria-label="Online link"
-                    defaultValue={from?.onlineUrl}
-                    placeholder="https://"
-                  />
-                </div>
-              ) : (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="ev-add"
-                  onClick={() => {
-                    flushSync(() => setOnline(true));
-                    onlineLink.current?.focus();
-                  }}
-                >
-                  <Link2 size={16} aria-hidden="true" />
-                  Add an online link
-                </Button>
-              )}
-            </fieldset>
-            <fieldset className="ev-section">
-              <legend>Who can open it</legend>
-              {settled ? (
-                <p className="ev-muted">
-                  {visibility === "link"
-                    ? "Anyone with the link. To invite people by name only, stop sharing the event first."
-                    : `Only people you invite.${existing.guestListVisible ? " Guests can see who's coming." : ""} To let anyone with the link open it, use More actions on the event.`}
-                </p>
-              ) : (
-                <div className="ev-choices">
-                  <Label className="ev-choice">
-                    <input
-                      type="radio"
-                      name="visibility"
-                      value="invitees"
-                      checked={visibility === "invitees"}
-                      onChange={() => setVisibility("invitees")}
+              {!together &&
+                (online ? (
+                  <div className="ev-row">
+                    <Label htmlFor="ev-online">Online</Label>
+                    <Input
+                      ref={onlineLink}
+                      id="ev-online"
+                      name="onlineUrl"
+                      type="url"
+                      aria-label="Online link"
+                      defaultValue={from?.onlineUrl}
+                      placeholder="https://"
                     />
-                    <span>
-                      <strong>Only people I invite</strong>
-                      <small>Each signs in with their own Solid account.</small>
-                    </span>
-                  </Label>
-                  <Label className="ev-choice">
-                    <input
-                      type="radio"
-                      name="visibility"
-                      value="link"
-                      checked={visibility === "link"}
-                      onChange={() => {
-                        setVisibility("link");
-                        // Those who are chosen stay in sight, and on the list.
-                        if (people.length) setLinkGuests(true);
-                      }}
-                    />
-                    <span>
-                      <strong>Anyone with the link</strong>
-                      <small>Nobody needs an account to open it and reply.</small>
-                    </span>
-                  </Label>
-                </div>
-              )}
-              {unknown && (
-                <p className="ev-muted">
-                  Your guest list couldn't be loaded, so you can't change it here just now.
-                </p>
-              )}
-              {listed && !unknown && (
-                <>
-                  {wrong("guests") && (
-                    <p ref={failure} role="alert" tabIndex={-1} className="ev-error">
-                      {error?.message}
-                    </p>
-                  )}
-                  <GuestPicker
-                    session={session}
-                    value={people}
-                    onChange={(next) => {
-                      touch();
-                      setPeople(next);
+                  </div>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="ev-add"
+                    onClick={() => {
+                      flushSync(() => setOnline(true));
+                      onlineLink.current?.focus();
                     }}
-                    label={visibility === "link" ? "Guests (optional)" : "Guests"}
-                    instead={(person) =>
-                      settled ? (
-                        <InviteInstead person={person} event={existing} />
-                      ) : visibility === "invitees" || !toEmail.some((one) => same(one, person)) ? (
-                        <>
-                          <p>With a link they can open this event and reply without one.</p>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => {
-                              touch();
-                              setVisibility("link");
-                              setLinkGuests(true);
-                              setToEmail((before) => [
-                                ...before.filter((one) => !same(one, person)),
-                                person,
-                              ]);
-                            }}
-                          >
-                            {visibility === "link"
-                              ? "Email them the link"
-                              : "Let anyone with the link open it"}
-                          </Button>
-                        </>
-                      ) : null
-                    }
-                  />
-                  {settled && (
-                    <p className="ev-muted">
-                      Anyone you remove here loses access when you save. Their replies are kept.
-                    </p>
-                  )}
-                  {visibility === "link" && toEmail.length > 0 && (
-                    <p className="ev-muted" role="status">
-                      Once it's published, you can email the invitation to{" "}
-                      {nameList(
-                        toEmail.map((person) => person.displayName),
-                        Number.POSITIVE_INFINITY,
-                      )}
-                      .
-                    </p>
-                  )}
-                  {(visibility === "invitees" || people.length > 0) && (
-                    <Label className="ev-check">
-                      <input
-                        type="checkbox"
-                        checked={send}
-                        onChange={(change) => setSend(change.target.checked)}
-                      />
-                      {draft
-                        ? "Send it to their Solid inbox when I publish"
-                        : "Send it to new guests' Solid inbox"}
-                    </Label>
-                  )}
-                </>
-              )}
-              {!settled && (
-                <Label className="ev-check" key={visibility}>
-                  <input
-                    type="checkbox"
-                    name="guestListVisible"
-                    defaultChecked={from?.visibility === visibility && from.guestListVisible}
-                  />
-                  <span>
-                    Guests can see who's coming
-                    <small>
-                      {visibility === "link"
-                        ? "Anyone with the link sees names and answers, not notes."
-                        : "Everyone you invite sees names, answers and notes."}
-                    </small>
-                  </span>
-                </Label>
-              )}
+                  >
+                    <Link2 size={16} aria-hidden="true" />
+                    Add an online link
+                  </Button>
+                ))}
             </fieldset>
+            {!together && (
+              <fieldset className="ev-section">
+                <legend>Who can open it</legend>
+                {settled ? (
+                  <p className="ev-muted">
+                    {visibility === "link"
+                      ? "Anyone with the link. To invite people by name only, stop sharing the event first."
+                      : `Only people you invite.${existing.guestListVisible ? " Guests can see who's coming." : ""} To let anyone with the link open it, use More actions on the event.`}
+                  </p>
+                ) : (
+                  <div className="ev-choices">
+                    <Label className="ev-choice">
+                      <input
+                        type="radio"
+                        name="visibility"
+                        value="invitees"
+                        checked={visibility === "invitees"}
+                        onChange={() => setVisibility("invitees")}
+                      />
+                      <span>
+                        <strong>Only people I invite</strong>
+                        <small>Each signs in with their own Solid account.</small>
+                      </span>
+                    </Label>
+                    <Label className="ev-choice">
+                      <input
+                        type="radio"
+                        name="visibility"
+                        value="link"
+                        checked={visibility === "link"}
+                        onChange={() => {
+                          setVisibility("link");
+                          // Those who are chosen stay in sight, and on the list.
+                          if (people.length) setLinkGuests(true);
+                        }}
+                      />
+                      <span>
+                        <strong>Anyone with the link</strong>
+                        <small>Nobody needs an account to open it and reply.</small>
+                      </span>
+                    </Label>
+                  </div>
+                )}
+                {unknown && (
+                  <p className="ev-muted">
+                    Your guest list couldn't be loaded, so you can't change it here just now.
+                  </p>
+                )}
+                {listed && !unknown && (
+                  <>
+                    {wrong("guests") && (
+                      <p ref={failure} role="alert" tabIndex={-1} className="ev-error">
+                        {error?.message}
+                      </p>
+                    )}
+                    <GuestPicker
+                      session={session}
+                      value={people}
+                      onChange={(next) => {
+                        touch();
+                        setPeople(next);
+                      }}
+                      label={visibility === "link" ? "Guests (optional)" : "Guests"}
+                      instead={(person) =>
+                        settled ? (
+                          <InviteInstead person={person} event={existing} />
+                        ) : visibility === "invitees" ||
+                          !toEmail.some((one) => same(one, person)) ? (
+                          <>
+                            <p>With a link they can open this event and reply without one.</p>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => {
+                                touch();
+                                setVisibility("link");
+                                setLinkGuests(true);
+                                setToEmail((before) => [
+                                  ...before.filter((one) => !same(one, person)),
+                                  person,
+                                ]);
+                              }}
+                            >
+                              {visibility === "link"
+                                ? "Email them the link"
+                                : "Let anyone with the link open it"}
+                            </Button>
+                          </>
+                        ) : null
+                      }
+                    />
+                    {settled && (
+                      <p className="ev-muted">
+                        Anyone you remove here loses access when you save. Their replies are kept.
+                      </p>
+                    )}
+                    {visibility === "link" && toEmail.length > 0 && (
+                      <p className="ev-muted" role="status">
+                        Once it's published, you can email the invitation to{" "}
+                        {nameList(
+                          toEmail.map((person) => person.displayName),
+                          Number.POSITIVE_INFINITY,
+                        )}
+                        .
+                      </p>
+                    )}
+                    {(visibility === "invitees" || people.length > 0) && (
+                      <Label className="ev-check">
+                        <input
+                          type="checkbox"
+                          checked={send}
+                          onChange={(change) => setSend(change.target.checked)}
+                        />
+                        {draft
+                          ? "Send it to their Solid inbox when I publish"
+                          : "Send it to new guests' Solid inbox"}
+                      </Label>
+                    )}
+                  </>
+                )}
+                {!settled && (
+                  <Label className="ev-check" key={visibility}>
+                    <input
+                      type="checkbox"
+                      name="guestListVisible"
+                      defaultChecked={from?.visibility === visibility && from.guestListVisible}
+                    />
+                    <span>
+                      Guests can see who's coming
+                      <small>
+                        {visibility === "link"
+                          ? "Anyone with the link sees names and answers, not notes."
+                          : "Everyone you invite sees names, answers and notes."}
+                      </small>
+                    </span>
+                  </Label>
+                )}
+              </fieldset>
+            )}
             <div>
               <Label htmlFor="ev-description">Description (optional)</Label>
               <Textarea
@@ -695,49 +718,53 @@ export function EventForm({
                 placeholder="What's planned, and what to bring"
               />
             </div>
-            <details
-              ref={more}
-              className="ev-more"
-              open={
-                from?.capacity !== undefined || !!from?.rsvpDeadline || (!!from?.image && !picture)
-              }
-            >
-              <summary>More options</summary>
-              <div className="ev-form">
-                <WhenRow
-                  label="Reply by"
-                  name="Reply"
-                  value={deadline}
-                  problem={wrong("deadline")}
-                  onChange={setDeadline}
-                />
-                <div>
-                  <Label htmlFor="ev-capacity">Number of places</Label>
-                  <Input
-                    id="ev-capacity"
-                    name="capacity"
-                    type="number"
-                    inputMode="numeric"
-                    min={0}
-                    max={1000000}
-                    step={1}
-                    defaultValue={from?.capacity}
+            {!together && (
+              <details
+                ref={more}
+                className="ev-more"
+                open={
+                  from?.capacity !== undefined ||
+                  !!from?.rsvpDeadline ||
+                  (!!from?.image && !picture)
+                }
+              >
+                <summary>More options</summary>
+                <div className="ev-form">
+                  <WhenRow
+                    label="Reply by"
+                    name="Reply"
+                    value={deadline}
+                    problem={wrong("deadline")}
+                    onChange={setDeadline}
                   />
-                </div>
-                {!picture && (
                   <div>
-                    <Label htmlFor="ev-image">Or an image on another website</Label>
+                    <Label htmlFor="ev-capacity">Number of places</Label>
                     <Input
-                      id="ev-image"
-                      name="image"
-                      type="url"
-                      defaultValue={from?.image && !isEventPicture(from.image) ? from.image : ""}
-                      placeholder="https://"
+                      id="ev-capacity"
+                      name="capacity"
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      max={1000000}
+                      step={1}
+                      defaultValue={from?.capacity}
                     />
                   </div>
-                )}
-              </div>
-            </details>
+                  {!picture && (
+                    <div>
+                      <Label htmlFor="ev-image">Or an image on another website</Label>
+                      <Input
+                        id="ev-image"
+                        name="image"
+                        type="url"
+                        defaultValue={from?.image && !isEventPicture(from.image) ? from.image : ""}
+                        placeholder="https://"
+                      />
+                    </div>
+                  )}
+                </div>
+              </details>
+            )}
           </div>
           <div className="ev-form-foot">
             {error && !error.field && (
@@ -749,7 +776,11 @@ export function EventForm({
               <Button variant="ghost" onClick={close}>
                 {saving ? "Close" : "Cancel"}
               </Button>
-              {draft ? (
+              {together ? (
+                <Button type="submit" disabled={!!saving}>
+                  {saving ?? "Save draft"}
+                </Button>
+              ) : draft ? (
                 <>
                   {/* First in the form, so that Enter in a field saves a draft and never publishes. */}
                   <Button

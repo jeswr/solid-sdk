@@ -172,3 +172,35 @@ it("keeps the choice not to write to guests, an image address and having no plac
   expect(input("[name=image]").value).toBe("https://images.example/a.jpg");
   expect(input("[name=capacity]").value).toBe("0");
 });
+
+it("Host together saves only a private draft, with no link, guest list, Calendar or publication controls", async () => {
+  const onSave = vi.fn().mockResolvedValue(undefined);
+  await mount(
+    h(EventForm, {
+      session,
+      onClose: vi.fn(),
+      onSave,
+      together: true,
+      template: { name: "Team supper", startDate: new Date("2099-09-08T17:30:00Z") },
+    }),
+  );
+  const dialog = document.querySelector('[role="dialog"]');
+  expect(dialog?.textContent).toContain("Host together");
+  for (const name of [
+    "Publish",
+    "Guests can see",
+    "Add an online link",
+    "Anyone with the link",
+    "More options",
+  ])
+    expect(dialog?.textContent).not.toContain(name);
+  await act(async () => {
+    input("form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+  expect(onSave.mock.calls[0]?.[0]).toMatchObject({
+    publication: "draft",
+    guestListVisible: false,
+    visibility: "invitees",
+    name: "Team supper",
+  });
+});
