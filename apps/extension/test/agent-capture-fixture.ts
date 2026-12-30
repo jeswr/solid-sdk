@@ -121,7 +121,10 @@ export function captureHarness(
     tabs: {
       query: vi.fn(async () => [{ id: 7, url: `${site}/account`, incognito: false }]),
       onActivated: event<{ tabId: number; windowId: number }>(),
-      onUpdated: event<number, [{ url?: string }]>(),
+      onUpdated: event<number, [{ url?: string; status?: string }]>(),
+    },
+    scripting: {
+      executeScript: vi.fn(async (_input: unknown) => [{ frameId: 0, documentId: 'page-1' }]),
     },
     windows: {
       WINDOW_ID_CURRENT: -2,

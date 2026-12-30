@@ -330,7 +330,8 @@ capture acknowledges storage, not a successful site authentication probe.
 A review stands for the cookies that were read and for the page that was open. A changed cookie, a
 reload, another address or two minutes end it. Cancel works until the sign-in leaves for the vault.
 If the vault then gives no clear answer, the popup says that the sign-in may have been shared. A
-restarted worker that finds a cookie prompt from before waits a minute before anyone can share.
+restarted worker that finds a cookie prompt from before lets nobody share until the time saved for
+that prompt is over, at most a minute after the prompt's review would have ended.
 
 The protocol uses UTF-8 JSON preceded by a native-endian unsigned 32-bit byte length, with
 a stricter **1 MiB per message in both directions**. Requests and responses are strict schemas
@@ -356,7 +357,8 @@ Every accepted native capture atomically stores `origin: "browser-capture"` on i
 session and appends a pending **New sign-in from browser** entry. The host can call
 `sessions.listPendingBrowserSignIns(site, account)` for each `profiles.accounts()` entry.
 It returns only entry ID, site, account, label, origin, status and capture time; no cookies
-or tokens. The latest 20 are kept, because each new sign-in replaces the one before it. Entries survive restart, later captures, login resets and revocation. A future
+or tokens. Up to 20 of the latest are kept, fewer if the record would grow
+too large, because each new sign-in replaces the one before it. Entries survive restart, later captures, login resets and revocation. A future
 agent approval UI can show this list. Pending is a notification status: it does not add an
 approval gate to current session use.
 

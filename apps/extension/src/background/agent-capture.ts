@@ -41,6 +41,8 @@ const contested = 'Another sharing started. Try again.';
 const browserTimeout = 10000;
 /** For the question whether access is there: what is left of a deadline must do for its removal. */
 const absenceWait = 2000;
+/** How long a frame of the reviewed page may take to load. */
+const loadingWait = 2000;
 /** How long the answer to a prompt that nobody owns may still arrive. */
 const promptFence = 60000;
 const acquisitionQuietPeriod = 1000;
@@ -77,7 +79,18 @@ async function bounded<T>(
     signal?.removeEventListener('abort', interrupt);
   }
 }
-type Tab = { id: number; site: string; url: string; address: string; loading: boolean };
+type Tab = {
+  id: number;
+  site: string;
+  url: string;
+  address: string;
+  /** A frame's load counts here too, although the page stays the same. */
+  loading: boolean;
+  /** Another page is on its way. */
+  leaving: boolean;
+  /** Which load of the page this is. Known after its review began. */
+  document?: string;
+};
 interface Owner {
   port: chrome.runtime.Port;
   closed: boolean;
@@ -273,10 +286,11 @@ export function installAgentCapture(
         check();
         return removed;
       },
-      contains: async (input) => {
+      contains: async () => {
         check();
-        const present = await browser.permissions.contains(input);
+        const present = await cookieAccess();
         check();
+        if (present === undefined) throw new Error(unavailable);
         return present;
       },
     });
@@ -375,7 +389,8 @@ export function installAgentCapture(
         site,
         url: `${site}${url.pathname}`,
         address: tab.url,
-        loading: tab.status === 'loading' || !!tab.pendingUrl,
+        loading: tab.status === 'loading',
+        leaving: !!tab.pendingUrl,
       };
     }, signal);
   const host = async (tab: Tab, signal?: AbortSignal) => {
@@ -387,6 +402,17 @@ export function installAgentCapture(
     )
       throw new Error(siteAccess);
   };
+  /** A reload keeps the address and changes this. Nothing in the page is read. */
+  const documentOf = (tab: Tab, signal?: AbortSignal): Promise<string> =>
+    bounded(async () => {
+      const [result] = await browser.scripting.executeScript({
+        target: { tabId: tab.id },
+        injectImmediately: true,
+        func: () => {},
+      });
+      if (!result?.documentId) throw new Error(unavailable);
+      return result.documentId;
+    }, signal);
   const alive = (lease: Lease) => {
     if (
       active !== lease ||
@@ -416,15 +442,24 @@ export function installAgentCapture(
   /** Before the first review only the site counts. After it, the page must be the reviewed one. */
   const validate = async (lease: Lease, first = false) => {
     alive(lease);
-    const tab = await wait(lease, () => current(lease.signal));
+    let tab = await wait(lease, () => current(lease.signal));
+    const deadline = Date.now() + loadingWait;
+    while (tab.loading && !tab.leaving && Date.now() < deadline) {
+      const { address } = tab;
+      await wait(lease, () => new Promise<void>((resolve) => setTimeout(resolve, 100)));
+      tab = await wait(lease, () => current(lease.signal));
+      if (tab.address !== address) throw new Error(unavailable);
+    }
     // Validate the CURRENT active tab before checking its existing host grant.
     await wait(lease, () => host(tab, lease.signal));
+    tab.document = await wait(lease, () => documentOf(tab, lease.signal));
     if (
       tab.id !== lease.tab.id ||
       tab.site !== lease.tab.site ||
       // The page that is still shown may not be the one that comes.
       tab.loading ||
-      (!first && tab.address !== lease.tab.address)
+      tab.leaving ||
+      (!first && (tab.address !== lease.tab.address || tab.document !== lease.tab.document))
     )
       throw new Error(unavailable);
     return tab;
@@ -622,9 +657,11 @@ export function installAgentCapture(
           emit(owner, { phase: 'busy', message: busyMessage() });
           return;
         }
-        const pending = await captureCleanupPending(browser.storage).catch(() => false);
+        // The saved mark counts only without access, so that reading it can't delay a removal.
+        const unclean =
+          present !== false || (await captureCleanupPending(browser.storage).catch(() => false));
         check();
-        if (!cleanupNotice && (present !== false || pending)) await remove();
+        if (!cleanupNotice && unclean) await remove();
         check();
         emit(owner, {
           phase: 'loading',
@@ -714,11 +751,11 @@ export function installAgentCapture(
     emit(owner, { phase: 'reviewing', lease: lease.id, message: 'Checking the current site…' });
     await run(lease, async () => {
       const present = await wait(lease, () => cookieAccess(lease.signal));
-      const pending = await wait(lease, () =>
-        captureCleanupPending(browser.storage).catch(() => false),
-      );
+      const unclean =
+        present !== false ||
+        (await wait(lease, () => captureCleanupPending(browser.storage).catch(() => false)));
       if (cleanupNotice) throw new Error(unavailable);
-      if (present !== false || pending) {
+      if (unclean) {
         await mutate(lease, remove);
         if (cleanupNotice) throw new Error(unavailable);
       }
@@ -884,9 +921,17 @@ export function installAgentCapture(
   };
   browser.tabs.onActivated.addListener(() => invalidate());
   browser.tabs.onUpdated.addListener((tabId, change) => {
-    // A reload keeps the address, but replaces the page that was reviewed.
-    if (tabId === active?.tab.id && (change.url !== undefined || change.status === 'loading'))
-      invalidate();
+    const lease = active;
+    if (!lease || tabId !== lease.tab.id) return;
+    if (change.url !== undefined && change.url !== lease.tab.address) invalidate();
+    // Chrome reports a reload and a frame that moves on alike. Only a reload replaces the page.
+    else if (change.status === 'loading' && lease.tab.document !== undefined) {
+      const reviewed = lease.tab.document;
+      const check = (now?: string) => {
+        if (active === lease && now !== reviewed) invalidate();
+      };
+      void documentOf(lease.tab, lease.signal).then(check, () => check());
+    }
   });
   browser.windows.onFocusChanged.addListener(() => invalidate());
   browser.permissions.onRemoved.addListener(() => invalidate());

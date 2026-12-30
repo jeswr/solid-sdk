@@ -76,14 +76,75 @@ it('can review again after a sharing that failed', async () => {
 it.each(['reload', 'another page'])('needs a new review after a %s', async (change) => {
   const h = captureHarness();
   const a = await confirming(h);
-  if (change === 'reload') h.browser.tabs.onUpdated.emit(7, { status: 'loading' } as never);
-  else
+  if (change === 'reload') {
+    h.browser.scripting.executeScript.mockResolvedValue([{ frameId: 0, documentId: 'page-2' }]);
+    h.browser.tabs.onUpdated.emit(7, { status: 'loading' });
+    await phase(a, 'failed');
+  } else
     h.browser.tabs.query.mockResolvedValue([
       { id: 7, url: `${site}/account?user=2`, incognito: false },
     ]);
   a.confirm();
   await phase(a, 'failed');
   expect(captures(h)).toBe(0);
+});
+
+it('waits for a frame of the reviewed page', async () => {
+  const h = captureHarness();
+  const a = await confirming(h);
+  h.browser.tabs.onUpdated.emit(7, { status: 'loading', url: `${site}/account` });
+  const tab = { id: 7, url: `${site}/account`, incognito: false };
+  h.browser.tabs.query.mockResolvedValueOnce([{ ...tab, status: 'loading' } as never]);
+  h.browser.tabs.query.mockResolvedValueOnce([{ ...tab, status: 'loading' } as never]);
+  a.confirm();
+  await phase(a, 'shared');
+  expect(captures(h)).toBe(1);
+});
+
+it.each([
+  ['a reload that nobody announced', async () => [{ frameId: 0, documentId: 'page-2' }]],
+  ['a page that cannot be told', async () => [{ frameId: 0 } as never]],
+  ['a page that refuses', () => Promise.reject(new Error('fixture'))],
+])('needs a new review after %s', async (_name, answer) => {
+  const h = captureHarness();
+  const a = await confirming(h);
+  h.browser.scripting.executeScript.mockImplementation(answer);
+  a.confirm();
+  await phase(a, 'failed');
+  expect(captures(h)).toBe(0);
+});
+
+it('removes access although the saved mark cannot be read', async () => {
+  vi.useFakeTimers();
+  const h = captureHarness();
+  const a = h.popup();
+  a.load();
+  await phase(a, 'ready');
+  h.state.cookies = true;
+  h.browser.storage.local.get.mockImplementation(() => new Promise(() => {}));
+  a.load();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(h.state.cookies).toBe(false);
+  await phase(a, 'ready');
+});
+
+it('counts a removal that cannot be checked in time as failed', async () => {
+  vi.useFakeTimers();
+  const h = captureHarness();
+  const a = h.popup();
+  a.load();
+  await phase(a, 'ready');
+  h.state.cookies = true;
+  const contains = h.browser.permissions.contains.getMockImplementation()!;
+  h.browser.permissions.remove.mockImplementationOnce(async () => {
+    h.browser.permissions.contains.mockImplementation((input) =>
+      input.permissions ? new Promise(() => {}) : contains(input),
+    );
+    return true;
+  });
+  a.load();
+  await vi.advanceTimersByTimeAsync(2500);
+  expect(a.view.cleanupFailed).toBe(true);
 });
 
 it('takes the page as it is when the review starts', async () => {
