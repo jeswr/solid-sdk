@@ -37,6 +37,7 @@ profile that accepts the method. The registry has version 0.1.
 
 ## Which rules are ready to use
 
-A rule in `formal/rules/` with `vs:term_status "testing"` is a draft that an independent review hasn't
-found right yet. A clause or another rule may name it. Don't use it in a flow, a guarantee, a threat, a
-figure or a proof as if it were the specification. The part `drafts` of the tool refuses that in RDF.
+Each rule in `formal/rules/` has one `vs:term_status`. `"testing"` is a draft that an independent review
+hasn't found right yet, and `"unstable"` is a rule that it has. A rule counts as a draft too when one of
+its `ans:orderedCases` is one. A clause or another rule may name a draft. The part `drafts` of the tool
+refuses a flow, a guarantee, a threat or a figure in RDF that does, and a rule without a status.
