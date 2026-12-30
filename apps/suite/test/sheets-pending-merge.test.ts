@@ -401,3 +401,19 @@ it("follows a reloaded reader's new instance while the original file remains rec
   expect(f.entry.workbook.snapshot).toEqual(snap("held"));
   expect(f.entry.workbook.version.snapshotEtag).toBe('"1"');
 });
+
+it("pauses edits made while a read that reports view-only access is in flight", async () => {
+  const f = setup();
+  const later = Promise.withResolvers<OpenedWorkbook>();
+  f.latest.mockReturnValueOnce(later.promise);
+  const reading = f.entry.refresh('"2"');
+  f.entry.schedule(() => snap("just typed"));
+  later.resolve(book("published", '"2"', { readOnly: true }));
+  await reading;
+  await f.entry.flush();
+  expect(f.save).not.toHaveBeenCalled();
+  expect(f.entry.workbook.readOnly).toBe(true);
+  expect(f.entry.sharedView?.snapshot).toEqual(snap("published"));
+  expect(f.entry.workbook.snapshot).toEqual(snap("just typed"));
+  expect(f.entry.dirty).toBe(true);
+});

@@ -59,6 +59,7 @@ export function createPendingSaves() {
     let refreshing: { revision: string | undefined } | undefined;
     let local = initial.snapshot;
     let read = () => local;
+    let beforeLock: (() => void) | undefined;
     const capture = () => {
       try {
         local = read();
@@ -69,11 +70,18 @@ export function createPendingSaves() {
     };
     // A second edit may have been made while its predecessor was in flight.
     // Freeze both the value and the getter before this grid starts following the pod.
-    const keepLocal = () => {
-      capture();
-      read = () => local;
-      if (opened.account && service.webId)
-        keptVersion = keepVersion(service.webId, initial.container, title, local);
+    const lock = () => {
+      if (opened.readOnly) return;
+      // The cell editor can hold words the workbook has never seen. Closing
+      // it may be the first change, even during an otherwise clean refresh.
+      beforeLock?.();
+      if (queue.dirty) {
+        capture();
+        read = () => local;
+        if (opened.account && service.webId)
+          keptVersion = keepVersion(service.webId, initial.container, title, local);
+      }
+      opened = { ...opened, readOnly: true };
     };
     const savedListeners = new Set<SnapshotSaved>();
     const acknowledge = (snapshot: Snapshot, revision: string) => {
@@ -155,8 +163,7 @@ export function createPendingSaves() {
       // reader can take their whole file even when a merge is impossible.
       if (opened.readOnly) throw new Error("This spreadsheet is now view only");
       if (theirs.readOnly) {
-        keepLocal();
-        opened = { ...opened, readOnly: true };
+        lock();
         viewing = theirs;
         behind = true;
         throw new Error("This spreadsheet is now view only");
@@ -221,10 +228,7 @@ export function createPendingSaves() {
       } catch (error) {
         if (dropped) return;
         for (let cause = error; cause instanceof Error; cause = cause.cause) {
-          if ("status" in cause && permanentWriteRefusal(cause.status) && !opened.readOnly) {
-            keepLocal();
-            opened = { ...opened, readOnly: true };
-          }
+          if ("status" in cause && permanentWriteRefusal(cause.status)) lock();
         }
         if (error instanceof WorkbookPartialSaveError) {
           if (restoring) restorePublished = true;
@@ -339,8 +343,7 @@ export function createPendingSaves() {
           if (refreshing !== request) return;
         } catch (error) {
           if (refreshing === request && opened === before && !dropped) {
-            if (error instanceof WorkbookNotFoundError && !queue.dirty)
-              opened = { ...opened, readOnly: true };
+            if (error instanceof WorkbookNotFoundError) lock();
             if (opened.readOnly) {
               outdated = true;
               publish();
@@ -365,15 +368,16 @@ export function createPendingSaves() {
           publish();
           return;
         }
-        if (queue.dirty) return;
         if (theirs.readOnly) {
-          adopt(theirs);
+          lock();
+          if (!queue.dirty) adopt(theirs);
           viewing = theirs;
           behind = true;
           queue.setOnline(false);
           publish();
           return;
         }
+        if (queue.dirty) return;
         viewing = undefined;
         const merged = service.merge?.(initial.container, seen, capture(), theirs.snapshot);
         // Restored elsewhere, or not mergeable: the log's own notice or the next save decides.
@@ -403,11 +407,13 @@ export function createPendingSaves() {
           if (!opened.readOnly || !queue.dirty) capture();
           void flush().then(tell);
           read = () => local;
+          beforeLock = undefined;
         };
       },
       schedule,
       /** What the screen shows can change without an edit here: read it from now on. */
-      follow(next: () => Snapshot) {
+      follow(next: () => Snapshot, closing?: () => void) {
+        beforeLock = closing;
         if (!queue.dirty) read = next;
       },
       async restore(snapshot: Snapshot) {
@@ -439,7 +445,7 @@ export function createPendingSaves() {
       },
       setReadOnly(readOnly = true, shared?: OpenedWorkbook) {
         if (!readOnly && !opened.readOnly) return;
-        if (readOnly && !opened.readOnly && queue.dirty) keepLocal();
+        if (readOnly) lock();
         if (shared) {
           viewing = shared;
           outdated = false;

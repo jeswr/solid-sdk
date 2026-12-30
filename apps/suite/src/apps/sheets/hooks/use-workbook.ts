@@ -161,7 +161,10 @@ export function useWorkbook(container: string) {
   }, [container, service, open, own, attempt]);
 
   const scheduleSave = useCallback((read: () => Snapshot) => writer.current?.schedule(read), []);
-  const follow = useCallback((read: () => Snapshot) => writer.current?.follow(read), []);
+  const follow = useCallback(
+    (read: () => Snapshot, beforeLock?: () => void) => writer.current?.follow(read, beforeLock),
+    [],
+  );
   const onSaved = useCallback((listener: SnapshotSaved) => writer.current?.onSaved(listener), []);
   const refresh = useCallback(
     (revision: string) => void writer.current?.refresh(revision).catch(() => undefined),

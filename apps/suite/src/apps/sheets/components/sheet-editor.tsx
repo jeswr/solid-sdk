@@ -225,7 +225,7 @@ function Grid({
   revision: string;
   onChange: (read: () => Snapshot) => void;
   /** How to read what the grid shows, before anything here has changed it. */
-  onFollow: (read: () => Snapshot) => void;
+  onFollow: (read: () => Snapshot, beforeLock: () => void) => void;
   onSaved: (listener: SnapshotSaved) => (() => void) | undefined;
   engineRef: { current: SheetEngine | null };
   onReady: (engine: SheetEngine | null, log?: WorkbookCollaboration) => void;
@@ -386,12 +386,6 @@ function Grid({
       });
       unsubscribeRefused = collaboration?.onRefused?.(() => {
         if (!live || access.current) return;
-        // Capture a half-typed value before locking the grid and its save queue.
-        const active = engine;
-        if (active?.isEditing?.()) {
-          active.commitEdit?.();
-          onChange(() => active.snapshot());
-        }
         onAccess({ refused: true, unsent: collaboration?.unsent === true, unlogged: false });
       });
       unsubscribeSkipped = collaboration?.onSkipped?.((total) => {
@@ -437,7 +431,16 @@ function Grid({
       unsubscribeSaved = onSaved((data, savedRevision) =>
         active.setWorkbookRevision?.(savedRevision, data),
       );
-      onFollow(() => active.snapshot());
+      onFollow(
+        () => active.snapshot(),
+        () => {
+          if (!live) return;
+          // Block appends before finishing the cell, while the writer can
+          // still take a snapshot for this device.
+          if (collaboration) collaboration.readOnly = true;
+          if (active.commitEdit?.()) onChange(() => active.snapshot());
+        },
+      );
       unsubscribe = engine.onChange((origin) => {
         if (!viewOnly.current && origin !== "elsewhere") onChange(() => active.snapshot());
       });
