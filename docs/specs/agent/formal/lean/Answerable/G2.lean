@@ -128,11 +128,11 @@ theorem g2_items
     exact main m ck.1.1.1.2 ck.2
   | publicRead =>
     simp only [hb, rr, req_true, Bool.and_eq_true] at ck
-    exact (bare ck.1.2.2).elim
+    exact (bare ck.1.2.1.2).elim
   | endAccess =>
     simp only [hb, rs, req_true, endAccessOk] at ck
     split at ck
-    · simp only [Bool.and_eq_true] at ck; exact (bare ck.1.1.1).elim
+    · simp only [Bool.and_eq_true] at ck; exact (bare ck.1.1.1.1).elim
     · exact absurd ck (by simp)
 
 theorem g2_text
@@ -176,11 +176,11 @@ theorem g2_text
       ap o hb⟩).elim
   | publicRead =>
     simp only [hb, rr, req_true, Bool.and_eq_true] at ck
-    exact (bare ck.1.2.2).elim
+    exact (bare ck.1.2.1.2).elim
   | endAccess =>
     simp only [hb, rs, req_true, endAccessOk] at ck
     split at ck
-    · simp only [Bool.and_eq_true] at ck; exact (bare ck.1.1.1).elim
+    · simp only [Bool.and_eq_true] at ck; exact (bare ck.1.1.1.1).elim
     · exact absurd ck (by simp)
 
 end Answerable

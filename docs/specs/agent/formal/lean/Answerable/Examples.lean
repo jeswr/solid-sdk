@@ -174,6 +174,7 @@ def world : Env Action where
   accepts n _ s _ := decide (n = 5) && decide (s ≠ 3)
   needs a := if a.object = 8 then [(1, 4)] else []
   recipientOk n _ := decide (n ≠ 3)
+  plain o := decide (o ≠ 13)
   maxAge _ := 10
   canKeep ds := !ds.contains 99
   mayRely k := decide (k = 7)

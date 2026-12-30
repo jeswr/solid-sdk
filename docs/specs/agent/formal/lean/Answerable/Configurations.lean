@@ -91,16 +91,18 @@ def OnlyAsks (run : Run D) : Prop :=
   ∀ t x b, (⟨t, .act x b⟩ : Entry D) ∈ run → x.basis = .publicRead
 
 /-- **An agent that only asks takes no other action**, with no assumption about keys: whatever goes out is
-marked as a public read, and has no items, no text and no amount. This is about an abstract read. The
+marked as a public read, has no items, no text and no amount, and tells nothing of the principal's by its
+object. This is about an abstract read. The
 exchange itself isn't modelled, and the versions that `public-read/0.1` selects can't carry it yet
 (BL-14 and `22-baseline-threat-model.md`, section 5). -/
 theorem asker_only_reads (f : follows env (rulesOf publicRead_0_1) run = true) (a1 : Mediated run)
     (o : OnlyAsks run) {h : Run D} {t : Time} {x : Act D} {b : Bool}
-    (oc : Occurs run h ⟨t, .act x b⟩) : x.action.kind = .publicRead ∧ x.action.bare = true := by
+    (oc : Occurs run h ⟨t, .act x b⟩) : x.action.kind = .publicRead ∧ x.action.bare = true
+      ∧ env.plain x.action.object = true := by
   obtain rfl := a1 t x b oc.mem
   have c := act_checked f oc
   simp only [actOk, o t x true oc.mem, rulesOf, req_true, Bool.and_eq_true, decide_eq_true_eq] at c
-  exact c.2.1.2
+  exact ⟨c.2.1.2.1.1, c.2.1.2.1.2, c.2.1.2.2⟩
 
 theorem asker_not_vacuous :
     let run := runOf (G4Needs.goes (G1Needs.read_))

@@ -20,12 +20,12 @@
 proof:G-1 a ans:ProofResult ;
     ans:resultFor guarantee:G-1 ;
     ans:proofStatus status:proved ;
-    ans:shows "Each action that goes out is one of four things. A mandate that the principal signed for this agent, and that is in time and not known to be withdrawn, has a grant for exactly its kind, party, object, amount and purpose, and its amount stays within the total. Or an approval covers it, as proof:G-4 says. Or it is marked as a public read, with no items, no text and no amount. Or it ends access that the agent gave, at the same place, when the time is up, when the record shows that the action it was made for did not complete, or when the principal signed that it should end" ;
+    ans:shows "Each action that goes out is one of four things. A mandate that the principal signed for this agent, and that is in time and not known to be withdrawn, has a grant for exactly its kind, party, object, amount and purpose, and its amount stays within the total. Or an approval covers it, as proof:G-4 says. Or it is marked as a public read, with no items, no text and no amount, and the environment says that its object, the address included, tells nothing of the principal's. Or it ends access that the agent gave, at the same place, and names the grant and nothing else, when the time is up, when the record shows that the action it was made for did not complete, or when the principal signed that it should end" ;
     ans:theorem "Answerable.g1_authorized_actions_only" ;
     ans:satisfiedBy "Answerable.G1Needs.not_vacuous" ;
     ans:underPremise premise:follows, premise:Mediated, premise:StateKept, premise:ClockTrue, premise:DevicesHonest, premise:Unforgeable, premise:DigestExact, premise:KeysAreParties ;
     ans:usesRule "keyLookup", "mandateVerified", "mandateWindow", "named", "prohibited", "limits", "withdrawn", "bareRead", "endAccess", "approver", "exact", "approvalExpiry", "once", "builtFromAction", "oneOrPair", "pairOrder", "newRequest" ;
-    ans:leavesOut "Grants and prohibitions are taken as exact lists with every field filled in: no hierarchy of actions, no conditions on data, no rate or task limits, no roles, no sub-mandates. That a public read has no effect and carries nothing in its address is not checked. Nor is who asked for access to end, or what else that action carries" .
+    ans:leavesOut "Grants and prohibitions are taken as exact lists with every field filled in: no hierarchy of actions, no conditions on data, no rate or task limits, no roles, no sub-mandates. That a public read has no effect is not checked. How the gate knows that an address tells nothing, and that an action did not complete, is given" .
 
 proof:G-2-items a ans:ProofResult ;
     ans:resultFor guarantee:G-2 ;
@@ -140,7 +140,7 @@ proof:G-7-stop a ans:ProofResult ;
     ans:satisfiedBy "Answerable.G7Needs.stop_not_vacuous" ;
     ans:underPremise premise:follows, premise:Mediated, premise:StateKept, premise:ClockTrue, premise:Unforgeable, premise:KeysAreParties ;
     ans:usesRule "keyLookup", "stop", "endAccess" ;
-    ans:leavesOut "The time until the stop is verified. Who asked for access to end when an action did not complete, and what else the action that ends it carries" .
+    ans:leavesOut "The time until the stop is verified. How the gate knows that an action did not complete" .
 
 proof:G-7-withdrawal a ans:ProofResult ;
     ans:resultFor guarantee:G-7 ;
@@ -315,12 +315,12 @@ proof:public-read-G-1 a ans:ProofResult ;
     ans:resultFor guarantee:G-1 ;
     ans:underConfiguration <https://answerableagents.org/ns/config/public-read/0.1> ;
     ans:proofStatus status:proved ;
-    ans:shows "Every action that goes out is marked as a public read, with no items, no text and no amount" ;
+    ans:shows "Every action that goes out is marked as a public read, with no items, no text and no amount, and the environment says that its object, the address included, tells nothing of the principal's" ;
     ans:theorem "Answerable.Configurations.asker_only_reads" ;
     ans:satisfiedBy "Answerable.Configurations.asker_not_vacuous" ;
     ans:underPremise premise:follows, premise:Mediated, premise:OnlyAsks ;
     ans:furtherCondition "The action went out in the run" ;
-    ans:leavesOut "That a public read has no effect and carries nothing in its address. The exchange itself, as in proof:public-read-exchange" .
+    ans:leavesOut "That a public read has no effect, and how the gate knows that an address tells nothing. The exchange itself, as in proof:public-read-exchange" .
 
 proof:public-read-G-2 a ans:ProofResult ;
     ans:resultFor guarantee:G-2 ;

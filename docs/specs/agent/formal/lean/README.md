@@ -71,7 +71,7 @@ The core can propose anything. Only the gates of the agent are bound, by one swi
 | ASM-9 | `ClockTrue`. The clock is exact, which is stricter than "close" |
 | ASM-10, ASM-11 | `DevicesHonest` for what is shown, `KeysAreParties` for who signs |
 | ASM-12 | `RecordKept`, only for the result that a decision stays in the record |
-| ASM-14 | `Unforgeable` for signatures, `DigestExact` and `Collisionless` for digests |
+| ASM-14 | `Unforgeable` for signatures, `DigestExact` and `Collisionless` for digests. A status answer names the mandate itself, where the text names its digest |
 | ASM-15 | `KeysAreParties` |
 | Not in the table | `StatusHonest`: whoever signs status answers is honest about when, and stops saying "in force" after a withdrawal. Section 5.2 only says in prose that the holder of the status key can hide a withdrawal |
 
@@ -79,7 +79,9 @@ The core can propose anything. Only the gates of the agent are bound, by one swi
 
 - What a value, a choice, an order or a time gives away (TH-24). That compares two runs.
 - Roles of approvers, sub-mandates, and conditions of a mandate other than times and amounts.
-- Replayed messages, the audience of a message, and how a claim was made.
+- Replayed messages, the audience of a message, how a claim was made, and where an item came from.
+- How the gate works out what an action depends on, whether an address tells something of the principal's,
+  and whether an action completed. The environment of a run (`Env`) or an event gives these.
 - Decisions of a person about terms (`human-approval`), so G-2 has no result under `entry-email/0.1`.
 - What G-6 says about showing a message to somebody else later.
 - The exchange of `public-read/0.1`. Its results are about an abstract read.

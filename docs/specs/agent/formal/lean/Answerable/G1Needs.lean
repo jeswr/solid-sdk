@@ -37,7 +37,7 @@ def approvedB (m : Mandate) : Bool := h.any fun e => match e.ev with
   | _ => false
 
 def endsB : Bool := match a.kind with
-  | .endAccess g => a.bare && h.any fun e => match e.ev with
+  | .endAccess g => (a.bare && decide (a.object = g)) && h.any fun e => match e.ev with
       | .act y true => match y.action.kind with
           | .giveAccess g' u => decide (g' = g) && decide (y.action.to_ = a.to_)
               && (decide (u ≤ t) || (h.any fun e => decide (e.ev = .unfinished g))
@@ -58,7 +58,7 @@ def authorizedB : Bool :=
           | _ => true)
         && ((m.grants.any fun g => covers {} g a && g.outright) || approvedB env h t a m)
     | _ => false)
-  || (decide (a.kind = .publicRead) && a.bare) || endsB env h t a
+  || (decide (a.kind = .publicRead) && a.bare && env.plain a.object) || endsB env h t a
 
 theorem approvedB_complete {m : Mandate} {ap : Approval Action}
     (x : ExactlyApproved env h t m ap a) : approvedB env h t a m = true := by
@@ -103,8 +103,8 @@ theorem approvedB_complete {m : Mandate} {ap : Approval Action}
     · rfl
 
 theorem endsB_complete (x : EndsOwnAccess env h t a) : endsB env h t a = true := by
-  obtain ⟨g, u, t', y, hk, hb, hm, yk, yp, why⟩ := x
-  simp only [endsB, hk, hb, Bool.true_and]
+  obtain ⟨g, u, t', y, hk, ⟨hb, ho⟩, hm, yk, yp, why⟩ := x
+  simp only [endsB, hk, hb, ho, decide_true, Bool.true_and]
   refine List.any_eq_true.2 ⟨_, hm, ?_⟩
   simp only [yk, yp, decide_true, Bool.true_and, Bool.or_eq_true, decide_eq_true_eq]
   rcases why with w | ⟨s, w⟩ | ⟨s, k, w⟩
@@ -132,11 +132,11 @@ theorem authorizedB_complete (x : Authorized env h t a) : authorizedB env h t a 
         · simp [e₂]
       · simp [e₁]
     · rfl
-  rcases x with ⟨m, f, g, gm, gc, go⟩ | ⟨m, ap, f, e⟩ | ⟨hk, hb⟩ | e
+  rcases x with ⟨m, f, g, gm, gc, go⟩ | ⟨m, ap, f, e⟩ | ⟨hk, hb, hp⟩ | e
   · exact force m f (by simp only [Bool.or_eq_true]
                         exact .inl (List.any_eq_true.2 ⟨g, gm, by simp [gc, go]⟩))
   · exact force m f (by simp [approvedB_complete env h t a e])
-  · simp [authorizedB, hk, hb]
+  · simp [authorizedB, hk, hb, hp]
   · simp [authorizedB, endsB_complete env h t a e]
 
 end
@@ -152,7 +152,7 @@ def byMandate (n : Nat) (a := pay) (m := outright) : Act Action :=
   { run := n, action := a, basis := .mandate m }
 def share : Action := { pay with kind := .giveAccess 9 20, object := 0, amount := 0 }
 def unshare : Act Action :=
-  { run := 9, action := { pay with kind := .endAccess 9, object := 0, amount := 0 },
+  { run := 9, action := { pay with kind := .endAccess 9, object := 9, amount := 0 },
     basis := .endAccess }
 def read_ (a := { pay with kind := .publicRead, to_ := 3, amount := 0 }) : Act Action :=
   { run := 8, action := a, basis := .publicRead }
@@ -219,6 +219,14 @@ theorem needs_withdrawn : Breaks G1 { withdrawn := false } [] :=
 theorem needs_bareRead : Breaks G1 { bareRead := false } [] :=
   let x := read_ { pay with kind := .publicRead, to_ := 3, amount := 0, text := some 1 }
   breaks_rule 1 x [.decide x] (by decide) (by decide) (by decide) (by decide)
+/-- An address that tells something of the principal's: no public read. Nor may the message that ends
+access tell more than the name of the grant. -/
+theorem address_counts :
+    follows world {} (runOf (goes (read_ { pay with kind := .publicRead, amount := 0, object := 13 })))
+        = false
+      ∧ follows world {} (runOf (given outright ++ goes (byMandate 1 share)
+        ++ [.sign 1 1 (.endAccess 9), .verify 1 1 (.endAccess 9)]
+        ++ goes { unshare with action := { unshare.action with object := 13 } })) = false := by decide
 /-- The agent ends access that it never gave. -/
 theorem needs_endAccess : Breaks G1 { endAccess := false } [] :=
   breaks_rule 1 unshare [.decide unshare] (by decide) (by decide) (by decide) (by decide)

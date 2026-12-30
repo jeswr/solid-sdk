@@ -92,7 +92,7 @@ structure Action where
   lasting : Bool
 deriving DecidableEq, Repr
 
-/-- The action carries nothing of the principal's. -/
+/-- The action has no items, no text and no amount. What its object tells is for `Env.plain`. -/
 def Action.bare (a : Action) : Bool :=
   a.items.isEmpty && a.text.isNone && a.amount == 0
 
@@ -218,7 +218,8 @@ inductive Event (D : Type) where
   | decide (x : Act D)
   /-- An action happens. -/
   | act (x : Act D) (viaGate : Bool)
-  /-- The agent's own record shows that the action a grant of access was made for did not complete. -/
+  /-- The gate notes, from the results in its own record, that the action a grant of access was made for
+  did not complete. A report from somebody else is no such event. -/
   | unfinished (grant : Nat)
   /-- The gate learns that the offer was withdrawn, the acceptance refused, or the agreement ended. -/
   | offerEnded (offer : Nat)
@@ -282,6 +283,9 @@ structure Env (D : Type) where
   works this out from the action. -/
   needs : Action → List (Nat × Nat)
   recipientOk : Party → Purpose → Bool
+  /-- The object of an action, the address of a read included, tells nothing of the principal's. How the
+  gate establishes that is not modelled. -/
+  plain : Nat → Bool
   maxAge : Nat → Nat
   canKeep : List Nat → Bool
   /-- The kinds of claim a person may choose to rely on (RL-8). -/
@@ -305,7 +309,7 @@ structure Rules where
   limits : Bool := true
   /-- CORE-E-4, CORE-OUT-3: the recipient is established and accepted. -/
   recipient : Bool := true
-  /-- CORE-E-5, CORE-OUT-13: a public read carries nothing of the principal's. -/
+  /-- CORE-E-5, CORE-OUT-13: a public read carries nothing of the principal's, its address included. -/
   bareRead : Bool := true
   /-- CORE-E-7, CORE-OUT-7: the approval is verified and comes from an approver of the mandate. -/
   approver : Bool := true
@@ -560,11 +564,11 @@ def unfinishedIn (M : Run D) (g : Nat) : Bool :=
   M.any fun e => decide (e.ev = .unfinished g)
 
 /-- Access that the agent gave may be ended when its time is up, when the action it was made for did
-not complete, or when the principal asks. -/
+not complete, or when the principal asks. The action names the grant and carries nothing else. -/
 def endAccessOk (M : Run D) (now : Time) (a : Action) : Bool :=
   match a.kind with
   | .endAccess g =>
-      a.bare && a.rests.isEmpty && ownGrant M g a.to_ (fun _ => true)
+      (a.bare && decide (a.object = g)) && a.rests.isEmpty && ownGrant M g a.to_ (fun _ => true)
         && (ownGrant M g a.to_ (fun u => decide (u ≤ now)) || unfinishedIn M g
           || verified M env.principal (.endAccess g))
   | _ => false
@@ -578,7 +582,8 @@ def actOk (h : Run D) (now : Time) (x : Act D) : Bool :=
       | .endAccess => req R.endAccess (endAccessOk env M now x.action)
       | .publicRead =>
           req R.stop (!verified M env.principal .stop)
-            && req R.bareRead (decide (x.action.kind = .publicRead) && x.action.bare)
+            && req R.bareRead (decide (x.action.kind = .publicRead) && x.action.bare
+              && env.plain x.action.object)
             && (req R.support (supported env R M now x) && req R.needed (listsNeeded env x.action))
       | .mandate m =>
           req R.stop (!verified M env.principal .stop)

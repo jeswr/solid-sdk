@@ -29,10 +29,11 @@ structure InForce (env : Env D) (h : Run D) (t : Time) (m : Mandate) (a : Action
   /-- No withdrawal has reached the gate. -/
   notWithdrawn : ∀ t' k, (⟨t', .status m k (.withdraw m)⟩ : Entry D) ∉ h
 
-/-- The action ends access that the agent gave itself, at the place it gave it, and carries nothing.
+/-- The action ends access that the agent gave itself, at the place it gave it, and carries nothing but the
+name of that grant.
 Its time is up, or the action it was made for did not complete, or the principal asked. -/
 def EndsOwnAccess (env : Env D) (h : Run D) (t : Time) (a : Action) : Prop :=
-  ∃ g u t' y, a.kind = .endAccess g ∧ a.bare = true ∧ (⟨t', .act y true⟩ : Entry D) ∈ h
+  ∃ g u t' y, a.kind = .endAccess g ∧ (a.bare = true ∧ a.object = g) ∧ (⟨t', .act y true⟩ : Entry D) ∈ h
     ∧ y.action.kind = .giveAccess g u ∧ y.action.to_ = a.to_
     ∧ (u ≤ t ∨ (∃ t'', (⟨t'', .unfinished g⟩ : Entry D) ∈ h)
       ∨ ∃ t'' k, (⟨t'', .sign env.principal k (.endAccess g)⟩ : Entry D) ∈ h)
@@ -41,7 +42,7 @@ def EndsOwnAccess (env : Env D) (h : Run D) (t : Time) (a : Action) : Prop :=
 def Authorized (env : Env D) (h : Run D) (t : Time) (a : Action) : Prop :=
   (∃ m, InForce env h t m a ∧ ∃ g ∈ m.grants, covers {} g a = true ∧ g.outright = true)
   ∨ (∃ m ap, InForce env h t m a ∧ ExactlyApproved env h t m ap a)
-  ∨ (a.kind = .publicRead ∧ a.bare = true)
+  ∨ (a.kind = .publicRead ∧ a.bare = true ∧ env.plain a.object = true)
   ∨ EndsOwnAccess env h t a
 
 /-- G-1 for a whole run. -/
@@ -108,7 +109,7 @@ theorem ends_own
   simp only [endAccessOk] at c
   split at c
   · rename_i g hk
-    simp only [Bool.and_eq_true, Bool.or_eq_true, a9 t] at c
+    simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, a9 t] at c
     obtain ⟨⟨⟨hb, _⟩, og⟩, why⟩ := c
     have gated : ∀ {t y b}, (⟨t, .act y b⟩ : Entry D) ∈ mem h → (⟨t, .act y true⟩ : Entry D) ∈ h := by
       intro t y b hm
@@ -159,7 +160,7 @@ theorem g1_authorized_actions_only
       g4_exact_approval f rk rn ra re rx ro rb rp' rq rj a8 a9 a10 a14 a14' a15 h t x m ap o hb⟩)
   | publicRead =>
     simp only [hb, rr, req_true, Bool.and_eq_true, decide_eq_true_eq] at c
-    exact .inr (.inr (.inl c.1.2))
+    exact .inr (.inr (.inl ⟨c.1.2.1.1, c.1.2.1.2, c.1.2.2⟩))
   | endAccess =>
     simp only [hb, rs, req_true] at c
     exact .inr (.inr (.inr (ends_own f rk a9 a14 a15 o.suffix a1 c)))
