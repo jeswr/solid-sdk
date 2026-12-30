@@ -60,6 +60,30 @@ it("confines the withdrawn mandate's authenticity configuration", async () => {
   expect(addedSegmentDifferences(changed, entry, matrixWorld(scenario, entry).parties)).toEqual([]);
 });
 
+it("lets a configuration's own rule pass its own statement on, and nothing else", () => {
+  const event = (seq: number, check: string, verdict: string, rule?: string) => ({
+    seq,
+    kind: "check",
+    agent: "seller",
+    part: "outbound-gate",
+    gateRun: 1,
+    check,
+    verdict,
+    ...(rule && { rule: { id: rule, text: rule } }),
+  });
+  const trace = (...events: ReturnType<typeof event>[]) => ({ events }) as unknown as TraceFile;
+  const nothing = { ...event(1, "mandate", "not-applicable"), reason: "no-action" };
+  const last = event(9, "data-terms", "pass");
+  const before = trace(nothing, last);
+  const own = event(1, "mandate", "pass", "urn:rule:own");
+  expect(confinementDifferences(before, trace(own, last), "trust")).toEqual([]);
+  expect(confinementDifferences(before, trace(own, { ...own, seq: 2 }, last), "trust")).toEqual([]);
+  const failed = event(1, "mandate", "fail", "urn:rule:own");
+  expect(confinementDifferences(before, trace(failed, last), "trust")).not.toEqual([]);
+  const shared = trace(event(1, "mandate", "pass", "urn:rule:shared"), last);
+  expect(confinementDifferences(shared, trace(own, last), "trust")).not.toEqual([]);
+});
+
 it("refuses a transport configuration that adds a step, inside an added segment or not", async () => {
   const { profile, scenario } = loadCase(root, "mortgage-main");
   const wrong = fixture("confinement-wrong.json");

@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 
 import { canonicalJson } from "../core/canonical.js";
+import { NOT_APPLICABLE } from "../gates/common.js";
 import { LAYER_FEEDS } from "../suites/feeds.js";
 import type { LayerId } from "../suites/registry.js";
 import {
@@ -40,6 +41,15 @@ export function confinementDifferences(
   layer: LayerId,
 ): string[] {
   const fed = LAYER_FEEDS[layer];
+  const baselineRules = new Set(baseline.events.flatMap(({ rule }) => rule?.id ?? []));
+  // A rule may be added only for a statement that the configuration adds (patchDifferences), so
+  // letting that statement go is part of the addition. Any other verdict of the rule still counts.
+  // A message that carried nothing before had one `not-applicable` in the place of these verdicts.
+  const passesAddedStatement = (event: TraceEvent) =>
+    event.check === "mandate" &&
+    event.verdict === "pass" &&
+    event.rule !== undefined &&
+    !baselineRules.has(event.rule.id);
   const rows = (trace: TraceFile) => {
     // Protocol exchanges add ordinary message admissions within the paid segment.
     // Outside that segment every unfed check must remain in exactly the same order.
@@ -52,13 +62,26 @@ export function confinementDifferences(
     });
     return events
       .filter((event) => event.kind === "check" && event.check && !fed.includes(event.check))
-      .map((event) => ({
-        agent: event.agent,
-        gate: event.part,
-        check: event.check,
-        verdict: event.verdict,
-        reason: event.reason ?? null,
-      }));
+      .flatMap((event, _index, checks) => {
+        const row = {
+          agent: event.agent,
+          gate: event.part,
+          check: event.check,
+          verdict: event.verdict,
+          reason: event.reason ?? null,
+        };
+        if (trace === baseline || !passesAddedStatement(event)) return [row];
+        const asked = checks.filter(
+          (other) =>
+            other.check === event.check &&
+            other.agent === event.agent &&
+            other.part === event.part &&
+            other.gateRun === event.gateRun,
+        );
+        return asked[0] === event && asked.every(passesAddedStatement)
+          ? [{ ...row, verdict: "not-applicable" as const, reason: NOT_APPLICABLE.noAction }]
+          : [];
+      });
   };
   const before = rows(baseline),
     after = rows(alternative),
