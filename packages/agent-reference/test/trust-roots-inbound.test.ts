@@ -806,7 +806,8 @@ describe("retained issuer answers", () => {
     expect(restarted.admittedStatements()).toMatchObject([{ id: "urn:claim:registration" }]);
     if (status === "current") expect(result).toMatchObject({ admitted: true });
     else {
-      expect(result).toMatchObject({ disposition: "rejected", reason: "evidence-missing" });
+      const reason = status === "expired" ? "evidence-missing" : "prohibited";
+      expect(result).toMatchObject({ disposition: "rejected", reason });
       expect(f.onInvoke).toHaveBeenCalledTimes(1);
       expect(f.events().findLast((e) => e.outcome)?.outcome).toBe("ask-more");
     }
@@ -1011,7 +1012,10 @@ describe("retained issuer answers", () => {
     expect(f.onInvoke).toHaveBeenCalledTimes(row.ends ? 1 : 2);
   });
 
-  it("asks again about a saved statement that a new request needs", async () => {
+  it.each([
+    ["gives its subject", { subject: WEB.bank }],
+    ["names the statement", { items: ["urn:claim:registration"] }],
+  ])("asks again about a saved statement when a new request %s", async (_, input) => {
     const f = await setup({ actionClaims });
     const { world } = f;
     const scope = { actions: [operation.id], claimTypes: [CLAIM] };
@@ -1026,7 +1030,7 @@ describe("retained issuer answers", () => {
     expect((await roots.issuer(question, WEB.bank)).result.reason).toBe("lookup-failed");
     const send = async (number: number) => {
       const msg = f.message(number, robin);
-      const body = { ...msg.body, input: { subject: WEB.bank } };
+      const body = { ...msg.body, input };
       const wire = await f.signed({ ...msg, body } as AnyMessage, world.key("robinAgent"));
       return agent.receive(wire);
     };
@@ -1034,7 +1038,10 @@ describe("retained issuer answers", () => {
     expect(await send(2)).toMatchObject({ reason: "lookup-failed", outbound: [] });
     expect(f.onInvoke).toHaveBeenCalledTimes(1);
     world.web.outage(WEB.body, undefined);
-    expect(await send(2)).toMatchObject({ admitted: true });
+    // It was judged once. The same copy gets the same answer, and a new message is judged anew.
+    expect(await send(2)).toMatchObject({ disposition: "duplicate" });
+    expect(f.onInvoke).toHaveBeenCalledTimes(1);
+    expect(await send(3)).toMatchObject({ admitted: true });
     expect(f.onInvoke).toHaveBeenCalledTimes(2);
     expect(gateRunProblems(f.events())).toEqual([]);
   });
@@ -1313,6 +1320,19 @@ describe("retained issuer answers", () => {
     const other = [...kept, { paths: [saved] }];
     if (what === "proof") expect(roots.waiting(other)).toHaveLength(1);
     expect(roots.waiting(kept)).toEqual([]);
+    expect(roots.waits(saved)).toBe(false);
+  });
+
+  it("forgets that a path waits when nothing holds the path any more", async () => {
+    const { world, ask, question, f, restarted, roots, saved } = await laterPath();
+    world.web.outage(WEB.body, "down");
+    expect((await ask({ ...question, askAgain: true })).reason).toBe("lookup-failed");
+    await restarted.receive(await f.signed(f.message(2)));
+    expect(roots.waits(saved)).toBe(true);
+    const { state } = restarted as unknown as { state: { contextItems: object } };
+    state.contextItems = {};
+    restarted["gateMemory"].facts.clear();
+    await restarted.receive(await f.signed(f.message(3)));
     expect(roots.waits(saved)).toBe(false);
   });
 
@@ -3553,7 +3573,7 @@ describe("inbound trust roots", () => {
     });
     expect(await restarted.receive(await f.signed(f.message(3)))).toMatchObject({
       disposition: "rejected",
-      reason: "evidence-missing",
+      reason: "prohibited",
     });
     expect(f.onInvoke).toHaveBeenCalledTimes(2);
     expect(await restarted.receive(await f.signed(f.message(4, from, [item])))).toMatchObject({

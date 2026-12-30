@@ -1320,6 +1320,12 @@ export class AgentRuntime {
   /** Set while an approved action resumes, so the core is not shown proposing it twice. */
   private settlementIngress: Promise<void> = Promise.resolve();
   private resuming = false;
+  /** A question whose yes is being carried out. See {@link keepingQuestion}. */
+  private answeredQuestion?: {
+    readonly approval: Iri;
+    saved: boolean;
+    readonly restore: (state: RuntimeState) => RuntimeState;
+  };
   private resumingDigest: string | undefined;
   private reauthorising = false;
   private readonly recentSenders = new Map<string, PinnedKey>();
@@ -22445,15 +22451,7 @@ export class AgentRuntime {
               this.outbound.refuseUnansweredFact(pending.intent, waits);
               return this.result("rejected", { reason: waits.reason, outbound: [] });
             }
-            try {
-              const released = await this.submitApprovalInner(jws, extra);
-              this.keepWaitingQuestion(pending, released);
-              return released;
-            } catch (error) {
-              if (error instanceof MessageReleaseError)
-                this.keepWaitingQuestion(pending, error.result);
-              throw error;
-            }
+            return await this.submitApprovalInner(jws, extra);
           }
         }
         return await this.submitApprovalInner(jws, extra);
@@ -22463,21 +22461,45 @@ export class AgentRuntime {
     });
   }
 
-  /** A lookup became unanswered while the yes was recorded, and nothing left. The question stays
-   * open, as it does when the outage is known before. */
-  private keepWaitingQuestion(pending: PendingAction, result: StepResult): void {
-    const conv = this.state.conversations[pending.conversation];
-    if (
-      result.disposition !== "rejected" ||
-      result.outbound.length > 0 ||
-      this.state.pending[pending.actionDigest] ||
-      (conv && isTerminal(conv.phase)) ||
-      this.stopped ||
-      !this.outboundRoots!.waits()
-    )
-      return;
-    this.state.pending[pending.actionDigest] = pending;
-    this.persist();
+  /** The saved question goes only when its yes is used or refused for good. Until then every save
+   * still has it as it was asked, so a lookup without an answer or a restart loses nothing. */
+  private async keepingQuestion(
+    approval: Iri,
+    pending: PendingAction,
+    answer: () => Promise<StepResult>,
+  ): Promise<StepResult> {
+    const { actionDigest: digest, conversation } = pending;
+    const content = `_peerContent:${digest}`;
+    const domain = this.state.domain[content];
+    const conv = this.state.conversations[conversation];
+    const question = {
+      approval,
+      saved: false,
+      restore: (state: RuntimeState): RuntimeState => ({
+        ...state,
+        pending: { ...state.pending, [digest]: pending },
+        ...(domain && { domain: { ...state.domain, [content]: domain } }),
+        ...(conv && { conversations: { ...state.conversations, [conversation]: conv } }),
+      }),
+    };
+    this.answeredQuestion = question;
+    let rejected = false;
+    try {
+      const result = await answer();
+      rejected = result.disposition === "rejected" && result.outbound.length === 0;
+      return result;
+    } catch (error) {
+      rejected = error instanceof MessageReleaseError && error.result.outbound.length === 0;
+      throw error;
+    } finally {
+      const open = this.answeredQuestion === question;
+      this.answeredQuestion = undefined;
+      if (open && !this.closed && !this.snapshotNotSynced) {
+        if (rejected && !this.stopped && this.outboundRoots!.goesOnLater())
+          Object.assign(this.state, question.restore(this.state));
+        if (question.saved) this.persist();
+      }
+    }
   }
 
   private matchesApprovalAttestation(
@@ -22814,7 +22836,10 @@ export class AgentRuntime {
       });
     }
     await this.refreshApprovalActors(pending.intent);
-    return this.resumeApproved(pending, a);
+    const resume = () => this.resumeApproved(pending, a);
+    return this.outboundRoots && a.decision === "approve"
+      ? this.keepingQuestion(a.id, pending, resume)
+      : resume();
   }
 
   private async resumeApproved(
@@ -23823,6 +23848,8 @@ export class AgentRuntime {
    */
   private closeStoppedOpening(conversation: Iri, reason = "not-authorised"): void {
     const conv = this.state.conversations[conversation];
+    // Its first message can still go when a lookup is answered again.
+    if (this.answeredQuestion && this.outboundRoots?.goesOnLater()) return;
     if (conv && !isTerminal(conv.phase) && reason !== "budget-exceeded")
       this.closeLocally(conv.id, "refused", reason);
   }
@@ -25147,7 +25174,7 @@ export class AgentRuntime {
           opts.intent &&
           !permittedNow(opts.intent) && {
             reason:
-              this.outboundRoots?.waits()?.reason ??
+              this.outboundRoots?.decision()?.reason ??
               (opts.held &&
               lastDecision?.reason === "approval-denied" &&
               digest &&
@@ -27805,7 +27832,13 @@ export class AgentRuntime {
     const head = this.auditHeadToSave();
     if (head) state.ledgerAuditHead = head;
     if (this.inboundWindows) state.senderWindows = this.inboundWindows;
-    const saved = copyData({ ...state, ...changes, ...paths });
+    let next: RuntimeState = { ...state, ...changes, ...paths };
+    const question = this.answeredQuestion;
+    if (question && !this.stopped && !changes?.outbox && !next.usedApprovals[question.approval]) {
+      next = question.restore(next);
+      question.saved = true;
+    } else this.answeredQuestion = undefined;
+    const saved = copyData(next);
     this.saveSnapshot(saved);
     this.committedHead = this.ledger.head();
     this.inbound.roots?.savedEnds();

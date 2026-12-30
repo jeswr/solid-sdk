@@ -9,9 +9,14 @@ import type { Answer, InboundRootResolver } from "./inbound.js";
 import { AskedAgain, EvidenceLookups } from "./proofs.js";
 import type { RootResolution } from "./question.js";
 
+/** Why a saved fact can't count now. */
 export interface FactRefusal {
   readonly reason: ReasonCode;
   readonly path?: RootResolution;
+  /** A later lookup can still change this. */
+  readonly later: boolean;
+  /** The saved path has ended, whatever the reason says. */
+  readonly ended: boolean;
 }
 
 /** The saved facts that an action or a message rests on. */
@@ -23,16 +28,51 @@ export interface RestsOn {
   readonly missing?: boolean;
 }
 
-/** Whether a later lookup can still change this answer. */
-export function canWait({ reason, path }: Partial<FactRefusal>): boolean {
-  return reason === "lookup-failed" && !!path && !path.ended;
+/** One saved fact: undefined when its issuer's path lets it count for this purpose. */
+export function pathRefusal(
+  fact: Pick<AdmittedFact, "issuerPathEnded" | "issuerPathEnd">,
+  answer: Answer,
+  purpose: Iri | undefined,
+  roots: InboundRootResolver,
+  /** What the message at hand learned about saved paths. */
+  asked?: AskedAgain,
+): FactRefusal | undefined {
+  const path = asked ? asked.current(answer) : roots.current(answer);
+  const ended = !!fact.issuerPathEnded || roots.pathEnded(answer) || !!path.ended;
+  if (path.verdict !== "pass") {
+    const reason = path.reason ?? "lookup-failed";
+    if (reason !== "lookup-failed" || !ended) return { reason, path, later: !ended, ended };
+  }
+  if (ended)
+    return {
+      reason: "lookup-failed",
+      path: {
+        ...path,
+        verdict: "indeterminate",
+        reason: "lookup-failed",
+        ended: path.ended ?? fact.issuerPathEnd ?? "route-changed",
+        ...(!path.ended && { attempted: path }),
+      },
+      later: false,
+      ended,
+    };
+  if (answer.question.purpose !== purpose)
+    return { reason: "purpose-not-permitted", path, later: false, ended };
 }
 
-/** One answer for all of them: what no lookup can change goes before what still waits. */
-export function firstRefusal<T extends Partial<FactRefusal>>(
+/** One needed kind, of which one fact is enough. `candidates` are the answers for its facts. */
+export function kindRefusal<T extends { readonly later?: boolean }>(
+  candidates: readonly (T | undefined)[],
+): T | undefined {
+  if (candidates.includes(undefined)) return;
+  return candidates.find((refusal) => refusal?.later) ?? candidates[0];
+}
+
+/** The whole action: what no lookup can change goes before what still waits. */
+export function actionRefusal<T extends { readonly later?: boolean }>(
   refusals: readonly T[],
 ): T | undefined {
-  return refusals.find((refusal) => !canWait(refusal)) ?? refusals[0];
+  return refusals.find(({ later }) => !later) ?? refusals[0];
 }
 
 /** One answer for the action, the built message and its final publication. */
@@ -139,25 +179,32 @@ export class OutboundRoots {
         }
   }
 
-  /** Why none of these facts can count now. When one still waits, that is the reason. */
-  private groupRefusal(group: readonly AdmittedFact[], purpose: Iri | undefined) {
-    const refusals: FactRefusal[] = [];
-    for (const fact of group) {
-      const refusal = this.factRefusal(fact, purpose);
-      if (!refusal) return;
-      refusals.push(refusal);
-    }
-    return refusals.find(canWait) ?? refusals[0];
+  /** The one decision about the saved facts of the prepared release: the action's and the message's. */
+  decision(): FactRefusal | undefined {
+    const refusal = actionRefusal(
+      this.rests.flatMap(({ purpose, groups }) =>
+        groups.flatMap(
+          (group) => kindRefusal(group.map((fact) => this.factRefusal(fact, purpose))) ?? [],
+        ),
+      ),
+    );
+    return refusal?.later && this.rests.some(({ missing }) => missing) ? undefined : refusal;
   }
 
   /** Whether only an unanswered lookup keeps the whole release back. A later try can go on. */
   waits(): FactRefusal | undefined {
-    if (this.rests.some(({ missing }) => missing)) return;
-    const refusals = this.rests.flatMap(({ purpose, groups }) =>
-      groups.flatMap((group) => this.groupRefusal(group, purpose) ?? []),
-    );
-    const refusal = firstRefusal(refusals);
-    return refusal && canWait(refusal) ? refusal : undefined;
+    const refusal = this.decision();
+    return refusal?.later ? refusal : undefined;
+  }
+
+  /** Whether the same release can go on once a lookup is answered: that of the recipient, or that
+   * of a statement it rests on. */
+  goesOnLater(): boolean {
+    const recipient = this.current();
+    if (recipient && recipient.verdict !== "pass" && recipient.reason !== "lookup-failed")
+      return false;
+    const refusal = this.decision();
+    return refusal ? refusal.later : recipient?.reason === "lookup-failed";
   }
 
   /** If the path ended during a wait, ask once more for the very same release. */
@@ -246,26 +293,8 @@ export class OutboundRoots {
       fact.supersededBy ||
       fact.disputedWith?.length
     )
-      return { reason: "evidence-invalid" };
-    const path = this.asked.current(answer);
-    // A path that has ended stays ended, whatever a lookup says about it now.
-    if (
-      path.verdict !== "pass" &&
-      !(fact.issuerPathEnded && canWait({ reason: path.reason, path }))
-    )
-      return { reason: path.reason ?? "lookup-failed", path };
-    if (fact.issuerPathEnded)
-      return {
-        reason: "lookup-failed",
-        path: {
-          ...path,
-          verdict: "indeterminate",
-          reason: "lookup-failed",
-          ended: fact.issuerPathEnd ?? "route-changed",
-          attempted: path,
-        },
-      };
-    if (answer.question.purpose !== purpose) return { reason: "purpose-not-permitted", path };
+      return { reason: "evidence-invalid", later: false, ended: false };
+    return pathRefusal(fact, answer, purpose, this.roots, this.asked);
   }
 
   /** Until when a saved fact counts for this release. */
@@ -287,11 +316,11 @@ export class OutboundRoots {
     evidence: readonly EvidenceItem[],
     purpose: Iri | undefined,
   ): FactRefusal | undefined {
-    return firstRefusal(
+    return actionRefusal(
       evidence.flatMap((item): FactRefusal[] => {
         const carried = this.carried(item);
         if (!carried) return [];
-        if (!carried.fact) return [{ reason: "evidence-invalid" }];
+        if (!carried.fact) return [{ reason: "evidence-invalid", later: false, ended: false }];
         return [this.factRefusal(carried.fact, purpose) ?? []].flat();
       }),
     );

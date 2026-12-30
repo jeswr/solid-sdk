@@ -63,11 +63,11 @@ export class AskedAgain {
     const { retained, ...rest } = path;
     const support = path.support?.map((extra) => this.standIn(extra));
     const asked = this.#answers.get(digestOf(path.question));
-    // A path that has ended stays ended. Only a refusal says more about it.
+    // A path that has ended stays ended. Evidence says why, and a lookup without an answer doesn't.
     const used =
       asked &&
       (this.roots.pathEnded(path)
-        ? asked.result.verdict === "fail"
+        ? asked.result.verdict !== "pass" && asked.result.reason !== "lookup-failed"
         : asked.result.verdict !== "pass" || this.roots.waits(path));
     return {
       ...rest,

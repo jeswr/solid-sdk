@@ -154,8 +154,8 @@ import type { OutboundCheck, OutboundOutcome, TraceEventInput, Verdict } from ".
 import { isAuthorityIri, type Resolution } from "../trust/resolver.js";
 import { rootTrace } from "../trust/roots/inbound.js";
 import {
-  canWait,
   type FactRefusal,
+  kindRefusal,
   type OutboundRoots,
   type RestsOn,
 } from "../trust/roots/outbound.js";
@@ -2956,13 +2956,14 @@ export class OutboundGate {
     // Only an unanswered lookup keeps this action back, unless another check refuses it.
     let waits: RetainedRefusal | undefined;
     for (const claimType of requiredClaims) {
-      let blocked: RetainedRefusal | undefined;
+      const blocks: RetainedRefusal[] = [];
       const admitted = this.supportingFacts(intent, claimType, at).some(({ fact, until }) => {
         const block = this.relyOnFact(fact, at, scope.purpose);
-        if (block && (!blocked || (canWait(block) && !canWait(blocked)))) blocked = block;
-        if (!block) this.relyUntil(until);
+        if (block) blocks.push(block);
+        else this.relyUntil(until);
         return !block;
       });
+      const blocked = kindRefusal(blocks);
       if (
         !admitted &&
         !evidence.some((item) => {
@@ -2972,7 +2973,7 @@ export class OutboundGate {
         })
       ) {
         if (reliance.some((h) => h.statement.claimType === claimType)) continue;
-        if (blocked && canWait(blocked)) {
+        if (blocked?.later) {
           waits ??= blocked;
           continue;
         }
@@ -3110,7 +3111,7 @@ export class OutboundGate {
       if (!fact) continue;
       const block = this.relyOnFact(fact, at, scope.purpose);
       if (!block) continue;
-      if (!canWait(block)) return denyRetainedSource(block);
+      if (!block.later) return denyRetainedSource(block);
       waits ??= block;
     }
     if (
@@ -3147,7 +3148,11 @@ export class OutboundGate {
         decision: { ...decision, outcome: "deny", reason },
       };
     }
-    if (waits) return denyRetainedSource(waits);
+    if (waits) {
+      // What only the message carries can refuse it for good.
+      const refusal = this.deps.roots?.matches(intent) ? this.deps.roots.decision() : undefined;
+      return denyRetainedSource(refusal ? { ...waits, ...refusal } : waits);
+    }
 
     if (
       ctx.originHosted &&

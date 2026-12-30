@@ -89,6 +89,8 @@ export class RootResolver {
   readonly #unsavedEnds = new Map<Digest, PathEnd>();
   readonly #waiting = new Set<Digest>();
   #unsavedWaits = false;
+  /** Those of the state that is being saved. */
+  #savedWaits: readonly Digest[] = [];
   /** The one change that the principal accepted, for the evaluation that holds this result. */
   readonly #approvedChanges = new WeakMap<RootResolution, UnexplainedChange>();
   readonly #verifiedChanges = new WeakMap<RootResolution, ReadonlyMap<FoundKey, VerifiedChange>>();
@@ -417,6 +419,7 @@ export class RootResolver {
   waiting(
     paths: Iterable<{ result: RootResolution; retained: RetainedPath; expired?: boolean }>,
   ): Digest[] {
+    this.#savedWaits = [];
     if (!this.#waiting.size) return [];
     const at = this.options.now();
     const names = new Set<Digest>();
@@ -435,6 +438,7 @@ export class RootResolver {
     }
     // Nothing can rest on an expired path again, so it waits for nothing either.
     for (const name of over) if (!names.has(name)) this.#waiting.delete(name);
+    this.#savedWaits = [...names];
     return [...names];
   }
 
@@ -449,6 +453,12 @@ export class RootResolver {
   savedEnds() {
     this.#unsavedEnds.clear();
     this.#unsavedWaits = false;
+    if (!this.#waiting.size) return;
+    // A path that was given up waits for nothing.
+    const held = new Set(this.#savedWaits);
+    for (const { result, retained } of this.retained?.() ?? [])
+      held.add(digestOf([result, retained]));
+    for (const name of this.#waiting) if (!held.has(name)) this.#waiting.delete(name);
   }
 
   endReason(path: RetainedPath) {
@@ -501,7 +511,8 @@ export class RootResolver {
       if (word === "conflict" || word === "invalid") return "suspended";
       if (word !== "accepted") return "ended";
       const reply = decision?.found === "accepted" ? decision.reply : undefined;
-      if (!this.#givesKey(identity, index === own, root, reply, seen, at)) return "ended";
+      const gives = this.#givesKey(identity, index === own, root, reply, seen, at);
+      if (!gives) return gives === undefined ? "suspended" : "ended";
       return unopposed && index === own && decision?.found === "accepted" ? "stands" : undefined;
     }
     // An outage alone is no news. No route at all is.
@@ -512,7 +523,7 @@ export class RootResolver {
   }
 
   /** Whether the route that decides now still gives the key of the earlier answer. A document that
-   * the lookup never asked for is no news about the key. */
+   * the lookup never asked for is no news about the key. One that it could not read leaves it open. */
   #givesKey(
     answer: RootResolution["identity"],
     own: boolean,
@@ -520,7 +531,7 @@ export class RootResolver {
     reply: Parameters<typeof currentKeys>[0] | undefined,
     { asked, documents, methods }: Observations,
     at: string,
-  ): boolean {
+  ): boolean | undefined {
     const method = answer?.method;
     if (!method) return own;
     const { identifier, role, kid } = method;
@@ -538,7 +549,8 @@ export class RootResolver {
     if (!asked.has(address)) return true;
     // It was read for something else. The key stands when this is the document that gave it.
     const read = documents.get(address)?.digest;
-    return !!read && answer.path.some(({ says, evidence }) => says === "key" && evidence === read);
+    if (!read) return undefined;
+    return answer.path.some(({ says, evidence }) => says === "key" && evidence === read);
   }
 
   #routes(question: Parameters<typeof routesFor>[0], settings: RootSettings, at: string) {

@@ -1768,7 +1768,7 @@ describe("what one lookup does to the answers before it", () => {
   /** Neither can be used until every earlier route has answered again. */
   const waits = { saved: false, reused: false, ended: false };
 
-  it("ends an answer when a refresh finds another acceptance and not the actor", async () => {
+  it("keeps an answer waiting when a refresh finds another acceptance and not the actor", async () => {
     const w = await world(sector(), acceptedRoot());
     const question = w.ask("bankAgent");
     const { resolver, still } = await warm(w, question);
@@ -1777,7 +1777,7 @@ describe("what one lookup does to the answers before it", () => {
     const refresh = await resolver.resolve({ ...question, askAgain: true });
     expect(refresh.authority.root?.id).toBe(WEB.body);
     expect(brief(refresh)).toBe("indeterminate lookup-failed");
-    expect(await still()).toEqual(gone);
+    expect(await still()).toEqual(waits);
   });
 
   it("ends an answer when its own route no longer has one and the next route does", async () => {
@@ -1869,7 +1869,7 @@ describe("what one lookup does to the answers before it", () => {
     }
   });
 
-  it("ends an answer for another purpose when an earlier route accepts and the actor is down", async () => {
+  it("keeps an answer for another purpose waiting when an earlier route accepts and the actor is down", async () => {
     const purposes = [PURPOSE, savings];
     const w = await world(sector({ purposes }), acceptedRoot({ purposes }));
     const { resolver, still } = await warm(w, w.ask("bankAgent"));
@@ -1878,7 +1878,7 @@ describe("what one lookup does to the answers before it", () => {
     expect(brief(await resolver.resolve(w.ask("bankAgent", { purpose: savings })))).toBe(
       "indeterminate lookup-failed",
     );
-    expect(await still()).toEqual(gone);
+    expect(await still()).toEqual(waits);
   });
 
   const national = acceptedRoot();

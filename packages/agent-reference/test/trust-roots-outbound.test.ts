@@ -1042,6 +1042,91 @@ describe("outbound trust roots", () => {
     expect(f.runtime.pendingApprovals()).toEqual([]);
   });
 
+  it.each([
+    "a reply",
+    "the first message of a conversation",
+  ])("has the question in every save until the yes about %s is used", async (what) => {
+    let during: (() => Promise<void>) | undefined;
+    const f = await fixture(true, 16, async () => {
+      await during?.();
+      during = undefined;
+      return true;
+    });
+    const w = f.world;
+    if (what === "a reply") {
+      await accept(w);
+      const item = await statement(w);
+      f.onInvoke.mockImplementation((ctx) => ({
+        type: "deliver",
+        output: {},
+        evidence: [item],
+        intent: f.handler.intentForInvoke!(ctx, {}),
+      }));
+      expect((await f.runtime.receive(await f.wire([item]))).pendingApproval).toBeDefined();
+      during = () => waitForBank(f);
+    } else {
+      w.accept({ ...root, expiresAt: later(START, 10) });
+      expect((await f.start()).pendingApproval).toBeDefined();
+      during = async () => {
+        w.pass(10);
+        w.accept(root);
+        w.web.outage(WEB.register, "down");
+      };
+    }
+    const saves: ReturnType<typeof f.store.load>[] = [];
+    const save = f.store.save.bind(f.store);
+    using _saves = vi.spyOn(f.store, "save").mockImplementation((state) => {
+      save(state);
+      saves.push(f.store.load());
+    });
+    expect(await f.approve()).toMatchObject({ reason: "lookup-failed", outbound: [] });
+    expect(during).toBeUndefined();
+    expect(saves.length).toBeGreaterThan(0);
+    w.web.outage(what === "a reply" ? WEB.body : WEB.register, undefined);
+    // A restart from any of them can still take the yes.
+    for (const state of saves) {
+      const [pending] = Object.values(state.pending);
+      expect(state.usedApprovals).toEqual({});
+      expect(["closed", "refused", "failed"]).not.toContain(
+        state.conversations[required(pending).conversation]?.phase,
+      );
+    }
+    save(required(saves[0]));
+    const reopened = await f.make();
+    expect(reopened.pendingApprovals()).toHaveLength(1);
+    expect((await f.approve(reopened)).outbound).toHaveLength(1);
+    expect(reopened.pendingApprovals()).toEqual([]);
+  });
+
+  it("gives a conflict as the reason, also when the path ends with it", async () => {
+    const f = await fixture();
+    const w = f.world;
+    f.onInvoke.mockReturnValueOnce({ type: "none" }).mockImplementationOnce((ctx) => {
+      const intent = required(f.handler.intentForInvoke?.(ctx, {}));
+      const parameters = { ...intent.parameters, support: [support] };
+      return { type: "deliver", output: {}, intent: { ...intent, purpose: PURPOSE, parameters } };
+    });
+    await accept(w);
+    const wire = await f.wire([await statement(w, { id: support })]);
+    expect((await f.runtime.receive(wire)).admitted).toBe(true);
+    await waitForBank(f);
+    w.web.outage(WEB.body, undefined);
+    w.pass(1);
+    // The route of the saved answer contradicts itself, and no other route has an answer.
+    await w.web.reply(
+      WEB.bank,
+      w.reply("register", "bank"),
+      w.reply("register", "bank", { keys: [w.key("new")] }),
+    );
+    expect(
+      await f.runtime.receive(await f.wire([], undefined, undefined, { number: 2 })),
+    ).toMatchObject({
+      outbound: [],
+      reason: "indeterminate-policy",
+    });
+    expect(gateRunProblems(f.trace.events())).toEqual([]);
+  });
+
   it("lets a refusal of one statement go before the outage of another", async () => {
     const f = await fixture(true);
     const w = f.world;
@@ -1073,6 +1158,78 @@ describe("outbound trust roots", () => {
     expect(stop).toMatchObject({ outcome: "stop", reason: "prohibited" });
     expect(f.runtime.pendingApprovals()).toEqual([]);
     expect(gateRunProblems(f.trace.events())).toEqual([]);
+  });
+
+  describe.each([
+    "preparation",
+    "gate",
+    "yes",
+  ])("one decision for all statements, at the %s", (at) => {
+    it.each([
+      { action: ["denied", "down"], message: [] },
+      { action: ["down", "denied"], message: [] },
+      { action: ["denied"], message: ["down"] },
+      { action: ["down"], message: ["denied"] },
+      { action: [], message: ["denied", "down"] },
+      { action: [], message: ["down", "denied"] },
+    ])("a denial goes before an outage: action $action, message $message", async (places) => {
+      // New settings make the recipient's own answer old too, so without a statement in the
+      // action the gate stops at the recipient.
+      const reason = at === "gate" && !places.action.length ? "lookup-failed" : "prohibited";
+      const f = await fixture(at === "yes");
+      const w = f.world;
+      await accept(w);
+      const items: Record<string, { id: string; item: Awaited<ReturnType<typeof statement>> }> = {
+        down: { id: support, item: await statement(w, { id: support }) },
+        denied: {
+          id: "urn:claim:other",
+          item: await statement(w, { by: "fourth", id: "urn:claim:other" }),
+        },
+      };
+      const of = (names: string[]) => names.map((name) => required(items[name]));
+      const change = async () => {
+        const { policy } = w.settings;
+        const blockedKeys = [{ kid: w.key("fourth").kid, from: START }];
+        w.set({ policy: { ...policy, blockedKeys } });
+        await waitForBank(f);
+      };
+      const all = of(["down", "denied"]).map(({ item }) => item);
+      f.onInvoke.mockReturnValueOnce({ type: "none" }).mockImplementationOnce((ctx) => {
+        const intent = required(f.handler.intentForInvoke?.(ctx, {}));
+        const ids = of(places.action).map(({ id }) => id);
+        return {
+          type: "deliver",
+          output: {},
+          evidence: of(places.message).map(({ item }) => item),
+          intent: {
+            ...intent,
+            purpose: PURPOSE,
+            parameters: { ...intent.parameters, ...(ids.length && { support: ids }) },
+          },
+        };
+      });
+      expect((await f.runtime.receive(await f.wire(all))).admitted).toBe(true);
+      const next = await f.wire([], undefined, undefined, { number: 2 });
+      const roots = required(f.runtime["outboundRoots"]);
+      if (at === "preparation") await change();
+      if (at === "gate") {
+        const prepare = roots.prepare.bind(roots);
+        vi.spyOn(roots, "prepare").mockImplementationOnce(async (...args) => {
+          const refused = await prepare(...args);
+          expect(refused).toBeUndefined();
+          await change();
+          return refused;
+        });
+      }
+      const result = await f.runtime.receive(next);
+      if (at === "yes") {
+        expect(result.pendingApproval).toBeDefined();
+        await change();
+        expect(await f.approve()).toMatchObject({ outbound: [], reason });
+        expect(f.runtime.pendingApprovals()).toEqual([]);
+      } else expect(result).toMatchObject({ outbound: [], reason });
+      expect(gateRunProblems(f.trace.events())).toEqual([]);
+    });
   });
 
   it("asks about the statement that fits when another of its kind has become too old", async () => {
