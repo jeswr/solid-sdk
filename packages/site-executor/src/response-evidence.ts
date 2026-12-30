@@ -229,6 +229,8 @@ const SESSION_END_NOTICE =
   /^(?:(?:sorry|oops|error|warning|notice)\W+)?(?:(?:(?:your|this|the)\s+)?(?:(?:login|user|browser|web)\s+)?session\s+(?:(?:has|is)\s+)?(?:now\s+)?(?:expired|ended|timed[\s-]*out|been\s+closed|no\s+longer\s+(?:valid|active))\b|you(?:['’]ve|\s+have|\s+were|\s+are)?\s+(?:now\s+)?(?:been\s+)?(?:(?:automatically|now)\s+)?(?:logged|signed)[\s-]*out\b)(?!\s*\?|\s+(?:on|from|in)\s+(?:another|other|a\s+different|all)\b)/i;
 const NOTICE_KEY =
   /^(?:message|msg|notice|detail|details|reason|error|errormessage|errordescription)$/;
+/** Members that wrap an answer rather than belong to an item. */
+const ENVELOPE_KEY = /^(?:data|result|response|payload|status|meta|session)$/;
 const SIGN_IN_NOTICE =
   /\b(?:sign|log)(?:ged)?[\s-]*(?:back\s+)?(?:in|on)\b|\bre-?authenticate\b|\bauthentication required\b|\bsession\b/i;
 const SIGN_IN_TEXT = /^(?:please\s+)?(?:sign|log)[\s-]*(?:back\s+)?(?:in|on)\b/i;
@@ -256,9 +258,13 @@ export function reportsSessionEnd(answer: JsonAnswer): boolean {
       const offers = offered || offersSignIn(value);
       return Object.entries(value).some(
         ([key, member]) =>
-          NOTICE_KEY.test(keyName(key)) &&
-          ((offers && says(member)) ||
-            (depth < 1 && !!member && typeof member === "object" && notices(member, offers, 1))),
+          (NOTICE_KEY.test(keyName(key)) && offers && says(member)) ||
+          (depth < 1 &&
+            (NOTICE_KEY.test(keyName(key)) || ENVELOPE_KEY.test(keyName(key))) &&
+            !!member &&
+            typeof member === "object" &&
+            !Array.isArray(member) &&
+            notices(member, offers, 1)),
       );
     };
     return notices(doc, false);
