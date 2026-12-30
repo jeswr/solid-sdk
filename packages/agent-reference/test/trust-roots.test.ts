@@ -2021,7 +2021,39 @@ describe("what one lookup does to the answers before it", () => {
     const reused = await resolver.resolve(question);
     expect(reused).toMatchObject({ verdict: "pass", reused: { lookup: "down" } });
     expect(brief(resolver.current(question, reused))).toBe("pass");
-    expect(await still()).toEqual(both);
+    // Its own route is down, so it isn't used again without asking.
+    expect(await still()).toEqual(asks);
+  });
+
+  it("asks again each time after such a use, and sees that a later route withdrew the answer", async () => {
+    const purposes = [PURPOSE, savings];
+    const w = await world(
+      sector(),
+      acceptedRoot(),
+      acceptedRoot({
+        root: WEB.fourth,
+        kind: "register",
+        approval: "urn:approval:third",
+        purposes,
+      }),
+    );
+    w.set({ domain: { reuseInOutage: true } });
+    const question = w.ask("bank");
+    const { resolver } = await warm(w, question);
+    w.web.outage(WEB.body, "down");
+    await resolver.resolve({ ...question, askAgain: true });
+    w.web.outage(WEB.body, undefined);
+    w.web.outage(WEB.root, "down");
+    for (let time = 0; time < 2; time += 1)
+      expect(await resolver.resolve(question)).toMatchObject({
+        verdict: "pass",
+        reused: { lookup: "down" },
+      });
+    await w.says("fourth", "bank", { status: "withdrawn", purposes });
+    expect(brief(await resolver.resolve(w.ask("bank", { purpose: savings })))).toBe(
+      "fail source-not-authoritative",
+    );
+    expect(brief(await resolver.resolve(question))).toBe("fail source-not-authoritative");
   });
 
   it.each([

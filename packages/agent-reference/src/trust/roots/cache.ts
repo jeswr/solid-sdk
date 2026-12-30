@@ -233,12 +233,15 @@ export class RootCache {
     return { found, verifiedAt, until, fresh, ...(suspended && { suspended }) };
   }
 
-  /** Every route before the one that answered was asked again, so the answer waits for none. */
+  /**
+   * Every route before the one that answered was asked again, so the answer waits for none. Its
+   * own route is down, so each question looks again and a later withdrawal is seen (TA-8).
+   */
   resume(names: EntryNames): void {
     const entry = this.#entries.get(names.entry);
     if (!entry?.suspended) return;
     const { suspended: _, ...rest } = entry;
-    this.#entries.set(names.entry, rest);
+    this.#entries.set(names.entry, { ...rest, askAgainAt: entry.verifiedAt });
   }
 
   /** Keep what a lookup established. Nothing is kept that expires before it could be used. */
