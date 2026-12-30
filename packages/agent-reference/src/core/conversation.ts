@@ -74,6 +74,8 @@ export interface ConversationState {
     readonly round: number;
   };
   readonly agreement?: Iri;
+  /** Signed-offer-acceptance 0.2 names the terms on the wire. The local id still keys the record. */
+  readonly agreementDigest?: string;
   /** The offeror sent a signed acknowledgement of our outgoing acceptance. */
   readonly peerAcknowledgedAgreement?: Iri;
   readonly invocation?: Iri;
@@ -156,11 +158,12 @@ export function challengeTarget(
     return;
   const agreement = msg.body.ref;
   const request = candidate.requests?.[agreement];
+  const basis = candidate.agreementDigest ?? candidate.agreement;
   if (
     agreement !== candidate.agreement ||
-    agreement !== msg.body.basis.agreement ||
+    basis !== msg.body.basis.agreement ||
     request?.basis.kind !== "agreement" ||
-    request.basis.agreement !== agreement ||
+    request.basis.agreement !== basis ||
     request.by !== "self" ||
     request.delivery !== msg.id ||
     !request.delivered
@@ -192,8 +195,9 @@ export type ConversationEvent =
       readonly agreementDelivery?: "offeror" | "acceptor";
       /** An outbound challenge can answer a request that has yet to be admitted. */
       readonly challengedRequest?: ChallengedRequest;
-      /** An outbound notice may cite the current refused input, which never entered history. */
-      readonly refusedMessage?: Iri;
+      readonly agreementByDigest?: boolean;
+      /** A gate-built closing reply can answer an authenticated but unadmitted message. */
+      readonly refusedInbound?: Iri;
     }
   | { readonly type: "approval-pending"; readonly at: string }
   | { readonly type: "approval-resolved"; readonly at: string }
@@ -411,13 +415,17 @@ export function transition(
         ...rest,
         phase: "agreed",
         agreement: message.body.agreement,
+        ...(event.agreementByDigest ? { agreementDigest: open.termsDigest } : {}),
         ...(state.operation && event.agreementDelivery
           ? {
               requests: {
                 ...state.requests,
                 [message.body.agreement]: {
                   operation: state.operation,
-                  basis: { kind: "agreement", agreement: message.body.agreement },
+                  basis: {
+                    kind: "agreement",
+                    agreement: event.agreementByDigest ? open.termsDigest : message.body.agreement,
+                  },
                   by: event.agreementDelivery === "offeror" ? by : open.by,
                 },
               },
@@ -483,17 +491,22 @@ export function transition(
     case "refuse":
     case "unsupported":
     case "indeterminate": {
-      if (message.kind === "refuse" && phase === "open") {
+      const answersRefused =
+        direction === "out" &&
+        event.refusedInbound === message.body.ref &&
+        message.inReplyTo === message.body.ref;
+      if (message.kind === "refuse" && phase === "open" && !answersRefused) {
         return fail("protocol-violation", `nothing to refuse in ${phase}`);
       }
       if (withdrawal) {
-        const { openProposal: _withdrawn, agreement, requests, ...rest } = base;
+        const { openProposal: _withdrawn, agreement, agreementDigest, requests, ...rest } = base;
         const remaining =
           requests &&
           Object.fromEntries(
             Object.entries(requests).filter(
               ([, request]) =>
-                request.basis.kind !== "agreement" || request.basis.agreement !== agreement,
+                request.basis.kind !== "agreement" ||
+                request.basis.agreement !== (agreementDigest ?? agreement),
             ),
           );
         next = {
@@ -506,7 +519,7 @@ export function transition(
       }
       // CORE-M-12 requires a message sent by the recipient, except for the withdrawal above.
       if (
-        !(direction === "out" && event.refusedMessage === message.body.ref) &&
+        !answersRefused &&
         !state.history.some(
           (entry) => entry.id === message.body.ref && entry.direction !== direction,
         )
@@ -549,7 +562,7 @@ export function transition(
         if (phase !== "agreed" && phase !== "uncertain") {
           return fail("no-agreement", "invocation under an agreement requires an agreement");
         }
-        if (state.agreement !== basis.agreement) {
+        if ((state.agreementDigest ?? state.agreement) !== basis.agreement) {
           return fail("no-agreement", "invocation references a different agreement");
         }
         next = { ...base, invocation: message.id };
@@ -596,7 +609,7 @@ export function transition(
         request.basis.kind === "agreement"
           ? basis.kind === "agreement" &&
             basis.agreement === request.basis.agreement &&
-            basis.agreement === state.agreement
+            basis.agreement === (state.agreementDigest ?? state.agreement)
           : basis.kind === "invocation" && basis.invocation === message.body.ref;
       if (!basisMatches)
         return fail("protocol-violation", "delivery basis differs from the recorded request");

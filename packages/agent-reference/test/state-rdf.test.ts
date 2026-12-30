@@ -73,7 +73,14 @@ it("round-trips a populated real state across every section, including native or
     if (section !== "version") expect(Object.keys(value), section).not.toHaveLength(0);
   expect(Object.keys(state.ledgerAuditHead!)).not.toHaveLength(0);
   expect(state.descriptionAddresses).not.toHaveLength(0);
+  const [held] = Object.values(state.precedenceHolds);
+  if (!held) throw new Error("Missing held statement");
+  const admittedAt = "2026-11-13T09:00:00.000Z";
+  state.precedenceHolds[held.id] = { ...held, admittedAt };
   const dataset = stateDataset(state);
+  expect(dataset.getObjects(null, "https://w3id.org/jeswr/awp#admittedAt", null)[0]?.value).toBe(
+    admittedAt,
+  );
   const quads = readNQuads(writeNQuads(dataset));
   const decoded = stateFromRdf(quads);
   expect(digestOf(decoded)).toBe(digestOf(state));

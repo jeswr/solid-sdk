@@ -109,6 +109,27 @@ describe("recorded policy module (stand-in executables, not the evaluator)", () 
     expect(existsSync(join(root, "alice"))).toBe(false);
   });
 
+  it("init refuses a binary that permits the gated request under an unknown rule", async (ctx) => {
+    await needs("spawn")(ctx);
+    const root = temp("awp-pm-");
+    const path = join(root, "sparq-policy-decide");
+    writeFileSync(
+      path,
+      `#!${process.execPath}
+let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{
+const gated=JSON.parse(s).policy.text.includes("urn:awp:probe:prohibit");
+process.stdout.write(JSON.stringify({api:"sparq-policy-decide/1",effect:"permit",
+matchedRules:gated?["urn:unknown:rule"]:[],reasons:[],unresolved:[],
+evaluator:{crate:"sparq-policy",version:"0.0.0-stand-in",function:"decide"}}));});
+`,
+    );
+    chmodSync(path, 0o755);
+    await expect(run([...initArgs(root), `--sparq-bin=${path}`])).rejects.toThrow(
+      /possibly applicable prohibition must be indeterminate/,
+    );
+    expect(existsSync(join(root, "alice"))).toBe(false);
+  });
+
   it("records and pins the probed binary; a changed or missing binary fails closed", async (ctx) => {
     await needs("spawn")(ctx);
     const root = temp("awp-pm-");

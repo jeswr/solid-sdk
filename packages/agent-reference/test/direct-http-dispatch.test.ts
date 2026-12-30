@@ -21,7 +21,7 @@ vi.mock("../src/bindings/direct-http-guarded-fetch.js", () => ({
       pinningFetch: transport.fetch,
       dnsLookup: async () => [{ address: "1.1.1.1", family: 4 }],
     });
-    return async (...args: Parameters<typeof guarded>) => {
+    return async (...args: Parameters<NonNullable<GuardOptions["pinningFetch"]>>) => {
       try {
         return await guarded(...args);
       } catch (error) {
@@ -39,7 +39,7 @@ it("records guard refusals as not sent, permits a later send and keeps dispatche
   const binding = new DirectHttpBinding({
     receive: runtime.receive.bind(runtime),
     endpointsFor: () => [endpoint],
-    disclosureHold: runtime.disclosureHold.bind(runtime),
+    mayRepeatReply: runtime.mayRepeatReply.bind(runtime),
     transmit: runtime.transmit.bind(runtime),
   });
   try {

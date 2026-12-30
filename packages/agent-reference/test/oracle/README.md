@@ -15,3 +15,11 @@ engine was changed so that a run is one evaluation with one decision (sst-2aa0).
 message, hold and existing decision is as it was. Second passes of the same checks are gone,
 an approved item reads `approval-given`, and a service or a replaced statement now has the
 decision that was missing. The ten aggregate paths still come from the earlier recordings.
+
+On 30 December 2026 one reason changed in two paths, `expenses/main` and
+`expenses/branch-1`. The terms check there stays `indeterminate`, but its reason is now
+`missing-context` instead of `indeterminate-policy`, because the request leaves out context
+that a prohibition needs (UC-4a). `scenarios/expenses.json` states the same reason.
+The path `mortgage-fee-refusals/receipt-differs` has eight more steps at its end: Sam's agent
+now answers the receipt with the wrong amount with a refusal, and that message passes the
+outbound gate.

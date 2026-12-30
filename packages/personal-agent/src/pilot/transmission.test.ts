@@ -12,7 +12,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DirectBus } from "./bindings/direct.js";
 import { emailDigest, emailMessageIdFor } from "./bindings/email.js";
 import {
@@ -182,6 +182,28 @@ function adapter(alice: PersonalAgent, transport: GmailTransport, dryRun = false
 }
 
 describe("review item 1 — authorisation and expiry are re-decided at transmission", () => {
+  it("reports an unexpected waiting transmission as unsent without retrying", async () => {
+    const { alice, bob, clock } = await world();
+    const { propose } = await alicePropose(alice, bob, clock.now());
+    const reviewed = await item(alice, propose, clock.now());
+    const mb = mailbox();
+    const send = vi.spyOn(alice.runtime, "transmit").mockResolvedValueOnce({
+      status: "waiting",
+      reason: "pending-agreement",
+      detail: "Unresolved agreement.",
+    });
+    try {
+      expect(await adapter(alice, mb.transport).sendReviewed(reviewed)).toEqual({
+        status: "not-sent",
+        reason: "Unresolved agreement.",
+      });
+      expect(send).toHaveBeenCalledOnce();
+      expect(mb.sends()).toBe(0);
+    } finally {
+      send.mockRestore();
+    }
+  });
+
   it("reproduction: a propose prepared before revocation is not transmitted after it", async () => {
     const { alice, bob, clock } = await world();
     const { propose } = await alicePropose(alice, bob, clock.now());
@@ -954,4 +976,35 @@ describe("phase-3 review — the generic transmission contract", () => {
     }
     expect(g.sends()).toBe(1);
   });
+});
+
+it("Gmail checks immediately before transport.send after the runtime's first check", async () => {
+  const { alice, bob, clock } = await world();
+  const { propose } = await alicePropose(alice, bob, clock.now());
+  const reviewed = await item(alice, propose, clock.now());
+  const mb = mailbox();
+  const verifier = alice.runtime.outboundVerifier();
+  const transmit = verifier.transmit;
+  verifier.transmit = (req, io) =>
+    transmit(req, {
+      ...io,
+      send: (out, lastCheck) => {
+        clock.advance(Date.parse(out.message.expiresAt) - clock.now().getTime());
+        return io.send(out, lastCheck);
+      },
+    });
+  const gmail = new GmailProviderAdapter(mb.transport, {
+    allowedRecipients: [BOB.email as string],
+    sourceAccount: ALICE.email as string,
+    verifier,
+    dryRun: false,
+  });
+  expect(await gmail.sendReviewed(reviewed)).toMatchObject({
+    status: "refused",
+    reason: expect.stringMatching(/^expired:/),
+  });
+  expect(mb.sends()).toBe(0);
+  expect(alice.runtime.transmissions()).toMatchObject([{ status: "not-sent" }]);
+  alice.runtime.close();
+  bob.runtime.close();
 });

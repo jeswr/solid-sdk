@@ -16,6 +16,7 @@ import { join } from "path";
 import ShaclValidator from "rdf-validate-shacl";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
+import { RecordedAgreements } from "../src/mechanisms/agreement-state.js";
 import {
   agreementsInEffect,
   buildRecordPolicy,
@@ -689,6 +690,109 @@ describe("the period of an entry", () => {
     expect(held([formed("a"), voided("b")])[0]).toBe(yes);
     const both = [formed("a"), formed("b"), voided("b"), voided("a")];
     expect(held(both).some(Boolean)).toBe(false);
+  });
+
+  it("changes only live members of a shared digest and keeps their separate histories", () => {
+    const id = "urn:test:shared";
+    const termsDigest = digestOf("same");
+    const formed = (name: string, expiresAt?: string): Row => [
+      { type: "agreement", id, conversation: conversation(name), termsDigest, expiresAt },
+      1,
+    ];
+    const next = "urn:test:next";
+    const change = {
+      agreement: next,
+      conversation: conversation("next"),
+      replaces: [termsDigest],
+      acceptDigest: "accept",
+    };
+    const { ledger } = fill(new MemoryLedger(), [
+      formed("live"),
+      formed("void"),
+      formed("ended"),
+      formed("expired", day(2)),
+      [{ type: "agreement-voided", agreement: id, conversation: conversation("void") }, 2],
+      [
+        {
+          type: "agreement-ended",
+          agreement: id,
+          conversation: conversation("ended"),
+          condition: "done",
+        },
+        2,
+      ],
+      [
+        {
+          type: "agreement",
+          id: next,
+          conversation: change.conversation,
+          termsDigest: digestOf("next"),
+        },
+        3,
+      ],
+      [{ type: "agreement-pending", ...change }, 3],
+    ]);
+    const fold = new RecordedAgreements([]).read(ledger, day(4));
+    const state = (name: string) => fold.state(termsDigest, conversation(name));
+    expect(fold.state(id)).toBeUndefined();
+    expect(state("live")).toEqual({ status: "pending", acceptDigest: "accept" });
+    ledger.append(
+      { type: "agreement", id, conversation: conversation("later"), termsDigest },
+      day(4),
+    );
+    ledger.append({ type: "agreement-settled", ...change, effectiveAt: day(4) }, day(5));
+    fold.read(ledger, day(5));
+    expect(state("live")).toEqual({ status: "replaced", by: digestOf("next"), at: day(4) });
+    expect(state("later")).toEqual({ status: "in-effect" });
+    expect(state("void")).toEqual({ status: "void", at: day(2) });
+    expect(state("ended")).toEqual({ status: "ended", how: "done", at: day(2) });
+    expect(state("expired")).toEqual({ status: "expired", at: day(2) });
+  });
+
+  it.each(["memory", "file"])("refreshes the %s fold after a fork and prefix removal", (kind) => {
+    const ledger =
+      kind === "file"
+        ? new FileLedger(ledgerPath(), { segmentMaxEntries: 2 })
+        : new MemoryLedger({ segmentMaxEntries: 2 });
+    const id = "urn:test:kept";
+    const old = {
+      type: "agreement",
+      id: "urn:test:old",
+      conversation: conversation("old"),
+      termsDigest: "old",
+    };
+    const next = { type: "agreement", id, conversation: conversation("new"), termsDigest: "new" };
+    ledger.keepByPolicy(policy);
+    ledger.append({ type: "recovery" }, day(0));
+    ledger.append({ type: "recovery" }, day(0));
+    ledger.append(old, day(1));
+    ledger.append(next, day(1));
+    const point = ledger.head();
+    const change = {
+      type: "agreement-pending",
+      conversation: next.conversation,
+      agreement: id,
+      replaces: ["old"],
+      acceptDigest: "accept",
+    };
+    let fold = new RecordedAgreements([]).read(ledger, day(60));
+    const state = (name: string) => {
+      fold = fold.read(ledger, day(60));
+      return fold.state(name);
+    };
+    ledger.append(change, day(2));
+    expect(state("old")?.status).toBe("pending");
+    ledger.takeBack(point);
+    ledger.append({ type: "recovery" }, day(3));
+    expect(state("old")?.status).toBe("in-effect");
+    ledger.append(change, day(4));
+    expect(state(id)?.status).toBe("pending");
+    const removal = required(ledger.prepareRemoval(day(60)));
+    expect(removal.through.seq).toBe(2);
+    removal.remove();
+    expect(state(id)).toEqual({ status: "pending", acceptDigest: "accept" });
+    expect(state("old")?.status).toBe("pending");
+    expect(ledger.entries().map((e) => e.record.type)).toContain("agreement-pending");
   });
 
   it("holds an agreement it can't resolve until its end is recorded under that name", () => {

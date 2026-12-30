@@ -30,7 +30,7 @@ import {
   ORGANISATION_APPROVAL_TYP,
   organisationApprovalSchema,
 } from "../src/gates/approvals.js";
-import type { GateContext } from "../src/gates/common.js";
+import { factProvenance, type GateContext } from "../src/gates/common.js";
 import { claimSchema } from "../src/gates/inbound.js";
 import { schedulingMandate } from "../src/mandates.js";
 import * as jws from "../src/mechanisms/jws.js";
@@ -61,6 +61,7 @@ import { Cast, mandateOf, signClaim } from "../src/scenarios/common.js";
 import { FictionalWebIdDirectory } from "../src/standins/webid.js";
 import { MemoryLedger } from "../src/store/ledger.js";
 import { MemoryStateStore } from "../src/store/state.js";
+import { BASELINE } from "../src/suites/baseline.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
 import { recordWait, type TraceEvent } from "../src/trace/types.js";
 import { TrustResolver } from "../src/trust/resolver.js";
@@ -109,6 +110,7 @@ async function fixture({
   adapterInput,
   webId = false,
   invoke = false,
+  usage,
   trackHandOff = false,
   organization = false,
   task = conversation,
@@ -135,11 +137,22 @@ async function fixture({
   adapterInput?: JsonObject;
   webId?: boolean;
   invoke?: boolean;
+  usage?: { current: boolean; timed?: boolean };
   trackHandOff?: boolean;
   organization?: boolean;
   task?: string;
   segmentMaxEntries?: number;
 } = {}) {
+  const selected = {
+    ...BASELINE,
+    versions: { "usage-control": "0.2" },
+    vocabularies: ["uses", "purposes"].map((v) => `https://answerableagents.org/ns/vocab/${v}/0.1`),
+  };
+  const purpose = usage?.current
+    ? "https://answerableagents.org/ns/purpose/marketing"
+    : "urn:test:local-purpose";
+  const item = "urn:test:note";
+  const offer = { evidenceRequest: [{ claimType: "note" }] };
   let now = at;
   const cast = new Cast(() => new Date(now));
   const publisher = await cast.add(
@@ -278,12 +291,13 @@ async function fixture({
           },
           requiresRepresentation: false,
           intentForInvoke: ({ conversation, peer }, input) => ({
-            action: "use",
+            action: usage ? "distribute" : "use",
             operation,
             target: operation,
             conversation: conversation.id,
             recipient: peer.party,
-            parameters: input,
+            parameters: usage ? { evidence: [item], termsDigest: digestOf(offer) } : input,
+            ...(usage && { purpose }),
           }),
         },
       ]
@@ -327,6 +341,11 @@ async function fixture({
       trackHandOff,
       gates: {
         sink: trace.sink("publisher"),
+        ...(usage && {
+          configuration: usage.current ? BASELINE : selected,
+          configurations: { [CONFIG_ED25519]: usage.current ? selected : BASELINE },
+          purposes: { [purpose]: ["note"] },
+        }),
         webId: profiles,
         organizations,
         recordMirror,
@@ -395,12 +414,77 @@ async function fixture({
         params,
       },
     });
+  const claim = {
+    id: item,
+    issuer: org,
+    subject: org,
+    claimType: "note",
+    value: 42,
+    terms: {
+      policy: {
+        id: "urn:test:terms",
+        permissions: usage?.current
+          ? [{ type: "permission", action: "use" }]
+          : [
+              {
+                type: "permission",
+                action: "distribute",
+                constraints: [{ leftOperand: "purpose", operator: "eq", rightOperand: purpose }],
+              },
+            ],
+        ...(usage?.timed && {
+          obligations: [
+            {
+              action: "delete",
+              constraints: [
+                {
+                  leftOperand: "elapsedTime",
+                  operator: "lteq",
+                  rightOperand: "P90D",
+                  datatype: "http://www.w3.org/2001/XMLSchema#duration",
+                },
+              ],
+            },
+          ],
+        }),
+      },
+    },
+  };
+  if (usage)
+    runtime["gateMemory"].enter(conversation, {
+      id: item,
+      label: "note",
+      claimType: "note",
+      ...factProvenance(org, []),
+      subject: org,
+      kind: "statement",
+      accepted: true,
+      statement: claim,
+      terms: claim.terms as never,
+      digest: digestOf(claim),
+      admittedAt: at,
+    });
+  if (usage) {
+    runtime["gateMemory"].restoreFacts();
+    runtime["setDomain"]("_offer:urn:test:offer", offer, conversation);
+  }
   const held = await (invoke
     ? runtime.startInvocation({
         peer: other.identity,
         operation: { id: operation, version: "0.1" },
         conversation,
         configuration: webId ? CONFIG_WEBID : CONFIG_ED25519,
+        ...(usage && {
+          purpose,
+          evidence: [
+            {
+              role: "credential" as const,
+              format: "jws-compact",
+              value: await signClaim(publisher.ownerKey, claim),
+              ...(usage.timed && { terms: { policy: { id: "urn:test:untrusted" } } }),
+            },
+          ],
+        }),
         discover: false,
         input: {},
         basis: { kind: "public" },
@@ -408,7 +492,8 @@ async function fixture({
       })
     : propose(task));
   const pending = runtime.pendingApprovals()[0]!;
-  if (!autonomousRules.length) expect(held.pendingApproval, JSON.stringify(held)).toBeDefined();
+  if (!autonomousRules.length && !usage)
+    expect(held.pendingApproval, JSON.stringify(held)).toBeDefined();
   const payload = {
     type: "OrganisationApproval",
     id: "urn:approval:note",
@@ -424,6 +509,7 @@ async function fixture({
   const submit = async (change: Partial<typeof payload> = {}, key = reviewer.actorKey) =>
     runtime.submitOrganisationApproval(await sign(change, key));
   return {
+    held,
     runtime,
     publisher,
     ledger,
@@ -2013,7 +2099,7 @@ it.each([
       {
         receive: f.runtime.receive.bind(f.runtime),
         endpointsFor: () => ["https://peer.example/awp/exchange"],
-        disclosureHold: f.runtime.disclosureHold.bind(f.runtime),
+        mayRepeatReply: f.runtime.mayRepeatReply.bind(f.runtime),
         transmit: f.runtime.transmit.bind(f.runtime),
       },
       { exchange },
@@ -2402,4 +2488,94 @@ it.each([
     vi.restoreAllMocks();
   }
   expect(Object.keys(f.store.load().outbox)).toEqual(before);
+});
+
+it.each([
+  "route expired",
+  "request answered",
+] as const)("last check refuses a named request after %s", async (change) => {
+  const until = "2026-11-13T09:00:01.000Z";
+  const f = await fixture({ webId: true, routeUntil: until });
+  try {
+    const request = required((await f.runtime.pendingNamedApprovalRequests())[0]);
+    const dispatch = vi.fn();
+    expect(
+      await f.runtime.transmit(request, {
+        send: async (_, lastCheck) => {
+          if (change === "route expired") f.advance(until);
+          else await f.submit();
+          lastCheck();
+          dispatch();
+          return { outcome: "accepted", providerRef: "named-last-check" };
+        },
+      }),
+    ).toMatchObject({
+      status: "refused",
+      reason: "not-authorised",
+      detail:
+        change === "route expired"
+          ? `No current actor route to named approver: ${person}.`
+          : "The named approval request is no longer required.",
+    });
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(f.runtime.transmissions()).toContainEqual(
+      expect.objectContaining({ messageId: request.messageId, status: "not-sent" }),
+    );
+    if (change === "route expired")
+      expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+        expect.objectContaining({
+          type: "approval-handoff-held",
+          actionDigest: f.pending.actionDigest,
+        }),
+      );
+  } finally {
+    f.runtime.close();
+  }
+});
+
+it.each([
+  true,
+  false,
+])("uses the conversation's terms for a named approval, current=%s", async (current) => {
+  for (const restart of [false, true]) {
+    const f = await fixture({
+      invoke: true,
+      usage: { current },
+      rules: [{ ...permission, action: "distribute", approvals: namedRule }],
+    });
+    expect(f.held, JSON.stringify(f.held)).toMatchObject({ disposition: "pending-approval" });
+    const rt = restart ? await f.open() : f.runtime;
+    const answer = await rt.submitOrganisationApproval(await f.sign());
+    expect(answer, JSON.stringify(answer)).toMatchObject({ outbound: [{ kind: "invoke" }] });
+    expect(
+      answer.outbound[0]?.message.evidence?.find((i) => i.role === "credential")?.terms,
+    ).toBeUndefined();
+  }
+});
+
+it("keeps the issuer's elapsed duty in the signed statement and rejects an added attachment", async () => {
+  const f = await fixture({
+    invoke: true,
+    usage: { current: true, timed: true },
+    rules: [{ ...permission, action: "distribute", approvals: namedRule }],
+  });
+  const rt = await f.open();
+  const result = await rt.submitOrganisationApproval(await f.sign());
+  expect(result, JSON.stringify(result)).toMatchObject({ outbound: [{ kind: "invoke" }] });
+  const out = result.outbound[0]!;
+  const item = required(out.message.evidence?.find((i) => i.role === "credential"));
+  expect(item.terms).toBeUndefined();
+  for (const terms of [{ policy: { id: "urn:test:looser" } }]) {
+    const altered = {
+      ...out.message,
+      evidence: out.message.evidence?.map((i) => (i === item ? { ...i, terms } : i)),
+    };
+    expect(
+      rt["outbound"].checkMessage(altered as never, {
+        intent: f.pending.intent,
+        operation,
+        intentApprovedBy: () => true,
+      }),
+    ).toMatchObject({ outcome: "stop", reason: "terms-not-acceptable" });
+  }
 });

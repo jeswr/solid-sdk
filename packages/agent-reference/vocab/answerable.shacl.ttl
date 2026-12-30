@@ -68,6 +68,12 @@ _:b1_b1_b0_n3-8 sh:name "version";
 awp:EvidenceItemShape a sh:NodeShape;
     sh:targetClass awp:EvidenceItem;
     sh:name "EvidenceItem";
+    sh:property [ sh:name "terms"; sh:path awp:terms; sh:maxCount 1; sh:nodeKind sh:BlankNodeOrIRI; sh:node awp:NamedValueCollectionShape ];
+    sh:or (
+      [ sh:property [ sh:path awp:terms; sh:maxCount 0 ] ]
+      [ sh:property [ sh:path awp:role; sh:hasValue <https://w3id.org/jeswr/awp#evidence-role/credential> ];
+        sh:property [ sh:path awp:format; sh:in ( "jws-compact" "derivation+jws" "selective-disclosure+jws" ) ] ]
+    );
     sh:property _:b1_b1_b0_n3-9, _:b1_b1_b0_n3-16, _:b1_b1_b0_n3-17;
     rdfs:comment "A protected statement carried alongside a message (A1 relay, A6 evidence).".
 _:b1_b1_b0_n3-9 sh:name "role";
@@ -2381,6 +2387,23 @@ awp:EvidenceItemShape sh:xone (
 awp:MessageShape sh:property [ sh:path awp:presentFields; sh:nodeKind sh:IRI ].
 awp:DescribeBodyShape sh:property [ sh:path awp:presentFields; sh:nodeKind sh:IRI ].
 awp:ContentPartShape sh:property [ sh:path <https://schema.org/position>; sh:maxCount 1; sh:datatype xsd:integer; sh:minInclusive 0 ].
+# Offer terms are ordered PropertyValue entries. The propertyID identifies each term.
+awp:ChangeTermsShape a sh:NodeShape;
+    sh:property [ sh:path <https://schema.org/itemListElement>;
+      sh:qualifiedValueShape [ sh:property [ sh:path <https://schema.org/propertyID>; sh:hasValue awp:replaces ] ];
+      sh:qualifiedMinCount 1; sh:qualifiedMaxCount 1 ];
+    sh:property [ sh:path <https://schema.org/itemListElement>;
+      sh:node [ sh:or (
+        [ sh:property [ sh:path <https://schema.org/propertyID>; sh:hasValue awp:replaces ];
+          sh:property [ sh:path <https://schema.org/value>; sh:class <https://schema.org/ItemList>;
+            sh:node [ sh:property [ sh:path <https://schema.org/itemListElement>; sh:minCount 1;
+              sh:node [ sh:property [ sh:path <https://schema.org/value>; sh:nodeKind sh:IRI;
+                sh:pattern "^sha-256:[a-f0-9]{64}$" ] ] ] ] ] ]
+        [ sh:property [ sh:path <https://schema.org/propertyID>; sh:hasValue awp:nothingFurtherDue ];
+          sh:property [ sh:path <https://schema.org/value>; sh:hasValue true ] ]
+        [ sh:not [ sh:property [ sh:path <https://schema.org/propertyID>;
+          sh:in ( awp:replaces awp:nothingFurtherDue ) ] ] ]
+      ) ] ].
 awp:NamedValueCollectionShape a sh:NodeShape; sh:targetClass awp:NamedValueCollection;
     sh:class awp:NamedValueCollection; sh:node awp:ItemListShape.
 awp:ItemListShape a sh:NodeShape; sh:targetClass <https://schema.org/ItemList>;

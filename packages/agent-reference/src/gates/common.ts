@@ -272,12 +272,16 @@ export interface AdmittedFact {
   readonly digest?: string;
   /** Exact compact statement admitted by the gate, when this fact was admitted directly. */
   readonly compactProofDigest?: string;
+  /** The admitted statement survives removal of its enclosing message. */
+  readonly compactProof?: string;
   readonly subject?: string;
   readonly method?: string;
   readonly asOf?: string;
   readonly terms?: ItemTerms;
   readonly identifiers?: readonly string[];
   readonly admittedPurpose?: string;
+  /** First admission of these bytes, the origin of elapsed limits. */
+  readonly admittedAt?: string;
   /**
    * Admission scopes needed to recheck a relayed content statement (UNS-1). `task` and
    * `sourceSubject` without `scopes` is the single-scope shape saved before scopes were kept;
@@ -976,12 +980,19 @@ export const CHECK_LAYERS: Readonly<Record<Check, readonly LayerId[]>> = {
   evidence: ["authenticity", "accountability"],
 };
 
+export function activeConfiguration(
+  ctx: GateContext | undefined,
+  wireId = ctx?.carriage?.(),
+): Configuration | undefined {
+  return (wireId && ctx?.configurations?.[wireId]) || ctx?.configuration;
+}
+
 export function refsFor(
   ctx: GateContext,
   layers: readonly LayerId[],
   clause?: string,
 ): { refs?: readonly TraceRef[] } {
-  const c = (ctx.carriage && ctx.configurations?.[ctx.carriage() ?? ""]) || ctx.configuration;
+  const c = activeConfiguration(ctx);
   return c
     ? {
         refs: layers.map((layer) => ({

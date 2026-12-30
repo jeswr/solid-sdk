@@ -75,8 +75,6 @@ export class MandateStatusGate {
   private readonly answers: MandateStatusAnswers;
   /** Read in this turn, by action or message. A resumed action is a new turn. */
   private readonly statuses = new Map<string, Status>();
-  /** Read for a message that a provider is about to be given, outside any turn. */
-  private readonly sending = new Map<Iri, Status>();
   /** Mandates whose status a message has just failed on, by the mandate as shown. */
   private readonly failed = new Map<string, MandateStatusFailure>();
   /** Withdrawals that are verified and wait for their turn. */
@@ -294,31 +292,28 @@ export class MandateStatusGate {
   }
 
   /** Keep what was read for a message while a provider is called outside the turn. */
-  beginSending(entry: OutboxEntry): void {
-    const status = this.statuses.get(statusKey(entry));
-    if (status) this.sending.set(entry.id, status);
-  }
-
-  /** Use this transmission's answer for synchronous rechecks, then restore the running turn. */
-  withSending<T>(entry: OutboxEntry, check: () => T): T {
+  beginSending(entry: OutboxEntry) {
     const key = statusKey(entry);
-    const previous = this.statuses.get(key);
-    const status = this.sending.get(entry.id);
-    if (status) this.statuses.set(key, status);
-    else this.statuses.delete(key);
-    try {
-      return check();
-    } finally {
-      if (previous) this.statuses.set(key, previous);
-      else this.statuses.delete(key);
-    }
-  }
-
-  /** The last word before the provider is called, given once. */
-  sendingRefusal(entry: OutboxEntry): MandateStatusRefusal | undefined {
-    const status = this.sending.get(entry.id);
-    this.sending.delete(entry.id);
-    return entry.intent || LASTING_KINDS.has(entry.kind) ? this.refusalOf(status) : undefined;
+    let status = this.statuses.get(key);
+    return {
+      /** Each attempt owns its answer, including its end time, until settlement. */
+      check: <T>(check: (refusal: MandateStatusRefusal | undefined) => T): T => {
+        const previous = this.statuses.get(key);
+        if (status) this.statuses.set(key, status);
+        else this.statuses.delete(key);
+        try {
+          return check(
+            entry.intent || LASTING_KINDS.has(entry.kind) ? this.refusalOf(status) : undefined,
+          );
+        } finally {
+          if (previous) this.statuses.set(key, previous);
+          else this.statuses.delete(key);
+        }
+      },
+      close: () => {
+        status = undefined;
+      },
+    };
   }
 
   // ----------------------------------------------------------------- stops and withdrawals

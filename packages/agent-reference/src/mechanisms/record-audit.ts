@@ -23,6 +23,7 @@ import type { ActionIntent, AuthorisationDecision } from "../core/types.js";
 import type { ApprovalsRule } from "../gates/approvals.js";
 import { type LedgerEntry, type LedgerHead, verifyLedgerAtHead } from "../store/ledger.js";
 import { approvalPart, identifiedAction } from "../wire/approval-release.js";
+import { RecordedAgreements } from "./agreement-state.js";
 import { actionDigest, canCombineReplyApproval } from "./mandate.js";
 import { runChecks, verifiesRun } from "./recorded-run.js";
 
@@ -130,6 +131,7 @@ export async function auditReleases(
   const decisions = new Map<number, LedgerEntry>();
   const documents = new Map<string, LedgerEntry>();
   const accepted = new Set<string>();
+  const agreements = new RecordedAgreements([]);
   const spent = new Set<string>();
   const releasedDocuments = new Map<string, { message: LedgerEntry; actionDigest: string }>();
   const judged: AuditedRelease[] = [];
@@ -144,6 +146,7 @@ export async function auditReleases(
     if (record.producer === "core") continue;
     if (record.type === "approval-message-binding")
       bindings.set(String(record.id), record.approvalBinding);
+    agreements.append(entry);
     if (record.type === "approval" && typeof record.id === "string")
       approvals.set(record.id, entry);
     if (record.type === "organisation-approval" && typeof record.id === "string")
@@ -218,6 +221,8 @@ export async function auditReleases(
             false,
             evaluate,
             evidence,
+            agreements,
+            !!chain.prunedThroughSeq,
             linked,
             links,
             answers,
@@ -238,6 +243,27 @@ export async function auditReleases(
                 ? pair.actionDigest === result.actionDigest && (!!prior || !accepted.has(pair.id))
                 : actionDigest(part) === result.actionDigest && accepted.has(pair.id)));
           const released = identifiedAction(part ?? result.action);
+          const linksHold = !linkedBinding
+            ? true
+            : matchesDocument(linkedBinding, linked, entry) &&
+              (await verifyLinks(
+                linkedBinding,
+                result,
+                releasePurpose(
+                  linkedBinding.replyContext,
+                  result.action,
+                  result.at,
+                  agreements,
+                  !!chain.prunedThroughSeq,
+                ),
+                approvals,
+                spent,
+                !!prior,
+                id,
+                pair?.id,
+                evidence.verifyApproval,
+                evaluate(result.action, result.at, result.mandate)?.approvals ? answers : [],
+              ));
           const valid =
             validPart &&
             linked.record.actionDigest === released.actionDigest &&
@@ -246,22 +272,10 @@ export async function auditReleases(
               (record.digestBasis === "action-intent" &&
                 record.actionDigest === result.actionDigest)) &&
             (!prior || prior.record.conversation === result.action.conversation) &&
-            (!linkedBinding ||
-              (matchesDocument(linkedBinding, linked, entry) &&
-                (await verifyLinks(
-                  linkedBinding,
-                  result,
-                  approvals,
-                  spent,
-                  !!prior,
-                  id,
-                  pair?.id,
-                  evidence.verifyApproval,
-                  evaluate(result.action, result.at, result.mandate)?.approvals ? answers : [],
-                ))));
+            linksHold !== false;
           const judgedResult = !valid
             ? { ...result, verdict: "outside" as const, reason: "not-authorised" as const }
-            : !passed && result.verdict === "inside"
+            : (!passed || linksHold === undefined) && result.verdict === "inside"
               ? {
                   ...result,
                   verdict: "indeterminate" as const,
@@ -269,7 +283,13 @@ export async function auditReleases(
                 }
               : result;
           judged.push(judgedResult);
-          if (judgedResult.verdict === "inside" && message && linkedBinding) {
+          // The purpose of a held reply can be unknown because its agreement was removed.
+          const unknown =
+            passed &&
+            !!chain.prunedThroughSeq &&
+            judgedResult.verdict === "indeterminate" &&
+            !!linkedBinding?.intent;
+          if ((judgedResult.verdict === "inside" || unknown) && message && linkedBinding) {
             documents.set(String(message.record.id), message);
             for (const link of linkedBinding.links) {
               if (pair?.id === link.id && kind === "accept") accepted.add(link.id);
@@ -302,6 +322,8 @@ export async function auditReleases(
           typeof id === "string" && spent.has(id) && !repeated,
           evaluate,
           evidence,
+          agreements,
+          !!chain.prunedThroughSeq,
           message ?? (repeated ? saved?.message : undefined),
           undefined,
           answers,
@@ -324,7 +346,10 @@ export async function auditReleases(
           | undefined;
         if (
           passed &&
-          result.verdict === "inside" &&
+          (result.verdict === "inside" ||
+            (chain.prunedThroughSeq &&
+              result.verdict === "indeterminate" &&
+              releasedBinding?.intent)) &&
           releasedBinding &&
           releasedBinding.approval === id &&
           (releasedBinding.intent ||
@@ -365,6 +390,7 @@ interface LinkedBinding {
   approval: string;
   ruleDigest?: string;
   intent?: ActionIntent;
+  replyContext?: { requestPurpose?: string };
   links: {
     id: string;
     decision: string;
@@ -374,9 +400,25 @@ interface LinkedBinding {
   }[];
 }
 
+/** The purpose a held reply is released for. Undefined when its agreement left the record. */
+function releasePurpose(
+  context: { requestPurpose?: string } | undefined,
+  action: ActionIntent,
+  at: string,
+  agreements: RecordedAgreements,
+  pruned: boolean,
+): string | undefined {
+  if (!context) return action.purpose;
+  const purpose = context.requestPurpose ?? agreements.inEffect(action.conversation, at)?.purpose;
+  if (purpose) return purpose;
+  return pruned && !agreements.hasFormation(action.conversation) ? undefined : action.purpose;
+}
+
 async function verifyLinks(
   binding: LinkedBinding,
   release: AuditedRelease,
+  /** The purpose of the held reply. Undefined when its agreement left the record. */
+  purpose: string | undefined,
   approvals: Map<string, LedgerEntry>,
   spent: Set<string>,
   repeat: boolean,
@@ -384,7 +426,8 @@ async function verifyLinks(
   pairedApproval: string | undefined,
   verify: Parameters<typeof auditReleases>[2]["verifyApproval"],
   answers: readonly LedgerEntry[],
-) {
+): Promise<boolean | undefined> {
+  let unknown = false;
   if (
     !Array.isArray(binding.links) ||
     !binding.links.some((link) => link.id === binding.approval) ||
@@ -397,6 +440,9 @@ async function verifyLinks(
     const answer = answers.find(({ record }) => record.id === link.id);
     const approval = answer ?? approvals.get(link.id);
     const intent = link.intent;
+    const combined = binding.intent && binding.ruleDigest && binding.approval === link.id;
+    const expected = combined ? purpose : release.action.purpose;
+    const other = link.actionDigest !== release.actionDigest && link.id !== pairedApproval;
     if (
       !approval ||
       !intent ||
@@ -407,16 +453,16 @@ async function verifyLinks(
       actionDigest(intent) !== link.actionDigest ||
       approval.record.actionDigest !== link.actionDigest ||
       intent.conversation !== release.action.conversation ||
-      (link.actionDigest !== release.actionDigest &&
-        link.id !== pairedApproval &&
+      (other &&
         (intent.action !== "distribute" ||
           intent.parameters.messageDigest !== binding.messageDigest ||
           intent.recipient !== release.action.recipient ||
-          intent.purpose !== release.action.purpose))
+          (expected !== undefined && intent.purpose !== expected)))
     )
       return false;
+    if (other && expected === undefined && intent.purpose !== release.action.purpose)
+      unknown = true;
     if (answer) continue;
-    const combined = binding.intent && binding.ruleDigest && binding.approval === link.id;
     if (
       !(await verify?.(approval, {
         action: combined ? release.action : intent,
@@ -429,7 +475,7 @@ async function verifyLinks(
     )
       return false;
   }
-  return true;
+  return unknown ? undefined : true;
 }
 
 async function judge(
@@ -439,6 +485,8 @@ async function judge(
   spent: boolean,
   evaluate: ReleaseEvaluator,
   evidence: Parameters<typeof auditReleases>[2],
+  agreements: RecordedAgreements,
+  pruned: boolean,
   message?: LedgerEntry,
   links?: LinkedBinding["links"],
   answers: readonly LedgerEntry[] = [],
@@ -495,11 +543,14 @@ async function judge(
           approval?: string;
           message?: string;
           messageDigest?: string;
+          replyContext?: { request: string; requestPurpose?: string };
         }
       | undefined;
     const held = binding?.intent;
+    const context = binding?.replyContext;
+    const purpose = releasePurpose(context, action, releaseEntry.at, agreements, pruned);
     // A yes for a document also covers only the action and rule shown in that question.
-    const linked =
+    const bound =
       !!held &&
       canCombineReplyApproval(action) &&
       message?.record.kind === "deliver" &&
@@ -509,7 +560,7 @@ async function judge(
       held.operation === action.operation &&
       held.conversation === action.conversation &&
       held.recipient === action.recipient &&
-      held.purpose === action.purpose &&
+      (!context || context.request === action.parameters.inReplyTo) &&
       held.parameters?.actionDigest === digest &&
       typeof held.parameters.messageDigest === "string" &&
       held.parameters.messageDigest === binding.messageDigest &&
@@ -518,6 +569,9 @@ async function judge(
       typeof binding.ruleDigest === "string" &&
       binding.rule === recorded.matchedRule &&
       binding.rule === again.matchedRule;
+    // A pruned formation may have supplied the purpose that differs from the action's.
+    const missingPurpose = bound && purpose === undefined && held.purpose !== action.purpose;
+    const linked = bound && (held.purpose === (purpose ?? action.purpose) || missingPurpose);
     const pair = links?.find(
       ({ id, intent }) =>
         id === recorded.approval &&
@@ -547,7 +601,7 @@ async function judge(
               ? { heldRelease: { intent: held, ruleDigest: binding.ruleDigest } }
               : {}),
           }));
-    if (verified === undefined) return indeterminate;
+    if (verified === undefined || (verified && missingPurpose)) return indeterminate;
     approved = verified;
   }
   const inside = approved || (!again.approvals && again.outcome === "permit");

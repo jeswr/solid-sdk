@@ -94,7 +94,11 @@ export {
   SOLID_ODRL_MODULE,
   solidOdrlEngine,
 } from "./mechanisms/policy-engine.js";
-export { odrlPolicyToTurtle, sparqPolicyEngine } from "./mechanisms/sparq-policy.js";
+export {
+  askSparqPolicy,
+  odrlPolicyToTurtle,
+  sparqPolicyEngine,
+} from "./mechanisms/sparq-policy.js";
 export { signStatement, TYP, verifyStatement } from "./mechanisms/statements.js";
 export {
   type PinnedKey,
@@ -141,6 +145,7 @@ export {
   type RecordWork,
   RejectError,
   type StepResult,
+  UnsupportedHostAgreementVersion,
 } from "./runtime/agent.js";
 export type {
   EffectAdapter,
@@ -158,6 +163,8 @@ export {
   type ProviderSendResult,
   providerLookupResultOf,
   providerSendResultOf,
+  type ResponseReply,
+  respondWithReplies,
   type TransmissionIo,
   type TransmissionRecord,
   type TransmitRequest,

@@ -7,7 +7,7 @@ import { ResponseBodyTooLargeError } from "@jeswr/guarded-fetch";
 import { DEFAULT_LIMITS } from "../core/limits.js";
 import { createServer } from "../platform/index.js";
 import type { AgentRuntime, OutboundMessage, StepResult } from "../runtime/agent.js";
-import { type TransmitResult, wireDigest } from "../runtime/transmission.js";
+import { respondWithReplies, type TransmitResult, wireDigest } from "../runtime/transmission.js";
 import { carriageBytes, DOCUMENT_MEDIA_TYPE, LEGACY_MEDIA_TYPE } from "../wire/carriage.js";
 import type { ByteMessage } from "./bytes.js";
 
@@ -56,7 +56,7 @@ export class DirectHttpTransmissionError extends Error {
 
   constructor(result: TransmitResult) {
     const detail = "detail" in result ? result.detail : "Message already sent; nothing sent again";
-    const reason = result.status === "refused" ? result.reason : undefined;
+    const reason = "reason" in result ? result.reason : undefined;
     super(`Direct HTTP transmission ${reason ?? result.status}: ${detail}`);
     this.status = result.status;
     this.reason = reason;
@@ -135,7 +135,7 @@ function requestFrame(head: RequestHead, maxBytes: number) {
 
 type DirectHttpRuntime = Pick<
   AgentRuntime,
-  "receive" | "endpointsFor" | "disclosureHold" | "transmit"
+  "receive" | "endpointsFor" | "mayRepeatReply" | "transmit"
 >;
 
 export interface DirectHttpOptions {
@@ -200,6 +200,7 @@ export class DirectHttpBinding {
     head: RequestHead,
     read: (length: number, signal: AbortSignal) => Promise<Uint8Array>,
     remainingMs = this.deadlineMs,
+    write?: (response: DirectHttpResponse) => void,
   ): Promise<DirectHttpResponse> {
     if (remainingMs <= 0) return empty(408);
     const frame = requestFrame(head, this.maxEnvelopeBytes);
@@ -227,47 +228,57 @@ export class DirectHttpBinding {
       if (bytes.byteLength > this.maxEnvelopeBytes) return empty(413);
       if (bytes.byteLength !== frame.length) return empty(400);
       // Once dispatched, the runtime may act on the message. Return its completed result.
+      const directHttpResponse = this.options.deferReplies ? undefined : {};
       const result = await this.runtime.receive(
         { bytes, mediaType: frame.mediaType } satisfies ByteMessage,
-        { binding: DIRECT_HTTP_BINDING, directHttp: {} },
+        { binding: DIRECT_HTTP_BINDING, directHttp: {}, directHttpResponse },
       );
       this.options.onReceive?.(result);
       if (result.malformedCarriage) return empty(400);
       if (this.options.deferReplies || !result.messageId) return empty(202);
       const reply = result.outbound.find((out) => out.message.inReplyTo === result.messageId);
       if (!reply) return empty(202);
-      let message = carriageBytes(reply.wire);
-      if (message.bytes.byteLength > this.maxEnvelopeBytes) return empty(202);
-      const transmitted = await this.runtime.transmit(
-        {
-          messageId: reply.id,
-          binding: DIRECT_HTTP_BINDING,
-          externalId: `direct-http:${reply.id}`,
-          wireDigest: wireDigest(reply.wire),
-        },
-        {
-          idempotentResend: true,
-          send: async (outbound) => {
-            message = carriageBytes(outbound.wire);
-            if (message.bytes.byteLength > this.maxEnvelopeBytes)
-              return {
-                outcome: "rejected",
-                detail: "Direct HTTP reply exceeds the envelope limit",
-              };
-            return { outcome: "accepted", providerRef: "direct-http:200" };
-          },
-        },
-      );
-      if (
-        transmitted.status !== "sent" &&
-        (transmitted.status !== "duplicate" || !this.runtime.disclosureHold(reply.id).holds)
-      )
-        return empty(202);
-      return {
-        status: 200,
-        headers: bodyHeaders(message.bytes, message.mediaType),
-        body: new Uint8Array(message.bytes),
+      const responseFor = (outbound: OutboundMessage): DirectHttpResponse => {
+        const message = carriageBytes(outbound.wire);
+        return {
+          status: 200,
+          headers: bodyHeaders(message.bytes, message.mediaType),
+          body: new Uint8Array(message.bytes),
+        };
       };
+      // Socket carriage writes in the dispatch fence's own turn. Materialized
+      // carriage hands the checked response back to its caller there.
+      return await new Promise<DirectHttpResponse>((resolve, reject) => {
+        void respondWithReplies(
+          this.runtime,
+          [
+            {
+              request: {
+                messageId: reply.id,
+                binding: DIRECT_HTTP_BINDING,
+                externalId: `direct-http:${reply.id}`,
+                wireDigest: wireDigest(reply.wire),
+                directHttpResponse,
+              },
+              reply: responseFor(reply),
+              providerRef: "direct-http:200",
+              prepare: (outbound) => {
+                const response = responseFor(outbound);
+                return response.body.byteLength > this.maxEnvelopeBytes
+                  ? { rejected: "Direct HTTP reply exceeds the envelope limit" }
+                  : { reply: response };
+              },
+            },
+          ],
+          (included) => {
+            const reply = included[0];
+            const response =
+              reply && reply.body.byteLength <= this.maxEnvelopeBytes ? reply : empty(202);
+            write?.(response);
+            resolve(response);
+          },
+        ).catch(reject);
+      });
     } catch {
       return empty(500);
     } finally {
@@ -289,7 +300,7 @@ export class DirectHttpBinding {
         },
         {
           idempotentResend: true,
-          send: async (outbound) => {
+          send: async (outbound, lastCheck) => {
             let attempted = false;
             try {
               if (!outbound.toActor) throw new Error("Direct HTTP needs an addressed peer");
@@ -306,10 +317,12 @@ export class DirectHttpBinding {
                 throw new Error("Direct HTTP request exceeds the envelope limit");
               let received: DirectHttpResponse;
               if (exchange) {
+                lastCheck();
                 attempted = true;
                 received = await exchange(endpoint, request);
               } else
                 received = await this.guardedExchange(endpoint, request, () => {
+                  lastCheck();
                   attempted = true;
                 });
               this.responseMediaType(received);
@@ -389,8 +402,8 @@ export class DirectHttpBinding {
       timeoutMs: this.deadlineMs,
       maxRedirects: 0,
       beforeDispatch: () => {
-        attempted = true;
         beforeDispatch();
+        attempted = true;
       },
     });
     let response: Response;
@@ -470,15 +483,21 @@ async function listen(
     req.on("error", () => {
       /* The ensuing close aborts the read. */
     });
+    let written = false;
+    const write = (response: DirectHttpResponse) => {
+      if (res.destroyed) throw new Error("The response connection closed before dispatch");
+      written = true;
+      res
+        .writeHead(response.status, { ...response.headers, connection: "close" })
+        .end(response.body);
+    };
     const response = await binding.handleBody(
       { method: req.method ?? "", path: req.url ?? "", headers: req.headersDistinct },
       (length, signal) => readBody(req, length, signal),
       pending ? pending.expires - performance.now() : deadlineMs,
+      write,
     );
-    if (!res.destroyed)
-      res
-        .writeHead(response.status, { ...response.headers, connection: "close" })
-        .end(response.body);
+    if (!written && !res.destroyed) write(response);
   };
   const headerTimeoutMs = Math.min(deadlineMs, MAX_HEADER_MS);
   const server = createServer(

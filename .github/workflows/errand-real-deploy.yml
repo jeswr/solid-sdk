@@ -7,11 +7,13 @@ name: errand-real-deploy
 # Nothing here touches answerableagents.org or any other project: every deploy job names one
 # fixed project id, and the deny check refuses the public projects' ids.
 #
-# A deploy runs only when .github/errand-real-deploy.json changes on the Errand real branch, so
-# ordinary pushes create no Vercel deployments (the Hobby plan allows 100 a day).
+# A deploy runs only when .github/errand-real-deploy.json changes on claude/errand-real-deploy. That
+# branch is for deploys alone: start it from main, select the pieces in the JSON file and push.
+# On main every piece stays false, so ordinary pushes create no Vercel deployments (the Hobby plan
+# allows 100 a day). Each deploy needs Jesse's yes.
 on:
   push:
-    branches: [claude/project-thread-n5vj8k]
+    branches: [claude/errand-real-deploy]
     paths: [.github/errand-real-deploy.json]
 
 permissions:

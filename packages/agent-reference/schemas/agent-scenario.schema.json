@@ -6879,6 +6879,9 @@
                                         }
                                       }
                                     ]
+                                  },
+                                  "datatype": {
+                                    "type": "string"
                                   }
                                 },
                                 "required": [
@@ -6961,6 +6964,9 @@
                                         }
                                       }
                                     ]
+                                  },
+                                  "datatype": {
+                                    "type": "string"
                                   }
                                 },
                                 "required": [
@@ -7043,6 +7049,9 @@
                                         }
                                       }
                                     ]
+                                  },
+                                  "datatype": {
+                                    "type": "string"
                                   }
                                 },
                                 "required": [

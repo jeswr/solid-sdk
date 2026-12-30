@@ -49,6 +49,8 @@ import {
 } from "../mechanisms/access-pointer.js";
 import { Buffer } from "../platform/index.js";
 import { readCarried } from "../settlement/carried.js";
+import { profileVersion } from "../suites/registry.js";
+import { activeConfiguration } from "./common.js";
 
 // AUTHORED-BY Codex GPT-6
 
@@ -214,11 +216,14 @@ import {
 import { couldPass, type MadeUp, TRIAL_TASK, type Trial } from "./curable.js";
 import {
   acceptsOfferedTerms,
+  carriesDeletableItem,
+  copyTerms,
   evaluateItemTerms,
   type Fitness,
   fitnessOf,
   qualityTimesWellFormed,
   termsSummary,
+  withHolderTerms,
 } from "./quality.js";
 
 const QUERY_CONDITION_FALSE =
@@ -231,6 +236,7 @@ function isSubjectQueryAnswer(claim: Claim): boolean {
 export interface InboundDeps {
   readonly identity: { readonly actor: Iri; readonly party?: Iri };
   readonly trust: TrustStore;
+  readonly admittedItem?: (fact: AdmittedFact) => void;
   readonly limits: PilotLimits;
   readonly now: () => string;
   readonly record: (record: { readonly type: string }) => void;
@@ -249,17 +255,22 @@ export interface InboundDeps {
     taskId: string | undefined,
   ) => { issuer: string; subject: string; consent: string; taskMatches: boolean } | undefined;
   /** The purpose this agent named on a request it sent (for data delivered in answer). */
-  readonly requestPurpose?: (requestId: Iri) => Iri | undefined;
+  readonly requestPurpose?: (requestId: Iri, conversation?: Iri) => Iri | undefined;
   /** The verified message named by a reply or withdrawal. */
   readonly recordedMessage?: (id: Iri) => AnyMessage | undefined;
   /** The presentation in the last admitted authority-bearing message before this one. */
   readonly earlierRepresentation?: (
     conversation: ConversationState,
-    before: Iri,
+    before: Iri | number,
   ) => { readonly item: EvidenceItem; readonly party?: Iri } | undefined;
   /** Whom the peer acts for here, once known: a later mandate has to come from them (AU-7). */
-  readonly establishedPrincipal?: (conversation: ConversationState, before: Iri) => Iri | undefined;
+  readonly establishedPrincipal?: (
+    conversation: ConversationState,
+    before: Iri | number,
+  ) => Iri | undefined;
   readonly requiresRepresentation?: (operation: OperationRef) => boolean;
+  /** Whether an offer can wait for a reply to a provisional challenge of its acceptance. */
+  readonly canChallengeAcceptance?: (message: Extract<AnyMessage, { kind: "accept" }>) => boolean;
   readonly configurationFloor?: (message: AnyMessage) => string | undefined;
   readonly rememberConfiguration?: (party: Iri, configuration: string) => void;
   /** `mandate-signed` 0.2: a fresh, signed status for the mandate the sender showed. */
@@ -429,6 +440,19 @@ export class InboundGate {
       // A locator can identify a verified fetch, but it does not carry the fetched claim.
       ...(item.format === "origin-hosted" ? {} : { wireDigest: digestBytes(item.value) }),
     });
+  }
+
+  restoreCredentials(facts: Iterable<AdmittedFact>) {
+    for (const fact of facts) {
+      const value = fact.compactProof ?? fact.original?.evidence.value;
+      if (value && (fact.original || fact.compactProofDigest === digestOf(value)))
+        this.credentialBytes.set(credentialDigest(value), value);
+    }
+  }
+
+  forgetCredentials(contains: (value: unknown) => boolean) {
+    for (const [digest, value] of this.credentialBytes)
+      if (contains(value)) this.credentialBytes.delete(digest);
   }
 
   /** Capture the carried bytes before dispatch, and publish them only after admission. */
@@ -849,6 +873,10 @@ export class InboundGate {
         readonly forgotten?: Cutoff;
       }) => void;
       charge: (message: AnyMessage | undefined, kid?: string) => boolean;
+      /** Only a verified receipt or exact redelivery of an admitted acceptance can arrive late. */
+      late?: (message: AnyMessage) => boolean;
+      /** A verified receipt replay only needs the duplicate record. */
+      duplicateReceipt?: (message: AnyMessage) => boolean;
     },
     approvedKey?: PinnedKey,
   ): Promise<IntegrityResult> {
@@ -1094,12 +1122,21 @@ export class InboundGate {
       };
     }
 
+    const declared =
+      graphMessage?.configuration ??
+      (payload as { configuration?: unknown } | undefined)?.configuration;
+    const holderTerms =
+      profileVersion(
+        activeConfiguration(this.deps.gate, typeof declared === "string" ? declared : undefined),
+        "usage-control",
+      ) === "0.2";
     const checked = graphMessage
       ? { ok: true as const, message: graphMessage }
-      : validateMessage(payload);
+      : validateMessage(payload, holderTerms);
     if (rate && !rate.charge(checked.ok ? checked.message : undefined, signedBy?.kid))
       return INBOUND_RATE_REFUSAL;
-    this.deps.record(verification);
+    if (!checked.ok || !signedBy || !rate?.duplicateReceipt?.(checked.message))
+      this.deps.record(verification);
     if (!checked.ok) return { ok: false, reason: checked.reason, detail: checked.detail };
     const msg = checked.message;
     const envelope = msg instanceof MessageNode ? msg : MessageEnvelopeNode.fromMessage(msg);
@@ -1196,6 +1233,29 @@ export class InboundGate {
           return fail("evidence-invalid", "original-credential-projection-mismatch");
       }
     }
+    if (msg.evidence?.some((item) => item.terms !== undefined)) {
+      const items = msg.evidence.map((item) =>
+        item instanceof EvidenceItemNode ? item.toObject() : item,
+      );
+      if (!holderTerms) {
+        const legacy = validateMessage({ ...msg, evidence: items }, false);
+        if (!legacy.ok) return fail(legacy.reason, legacy.detail);
+      }
+      for (const item of items) {
+        if (item.terms === undefined) continue;
+        if (
+          !isClaimEvidence(item) ||
+          items.some((other) => other !== item && other.value === item.value)
+        )
+          return fail("malformed", "Holder terms require one signed statement.");
+        try {
+          if (typeof unverifiedEvidenceClaim(item).claimType !== "string")
+            return fail("malformed", "Holder terms require a signed statement.");
+        } catch {
+          return fail("malformed", "Holder terms require a signed statement.");
+        }
+      }
+    }
     for (const item of msg.evidence ?? [])
       if (item.format === "selective-disclosure+jws") {
         const verified = await verifySelectivePresentation(
@@ -1234,7 +1294,8 @@ export class InboundGate {
     if (!Number.isFinite(now)) return fail("malformed", "invalid receiving clock");
     if (created > now + limits.maxClockSkewMs)
       return fail("not-yet-valid", "createdAt is in the future");
-    if (expires <= now - limits.maxClockSkewMs) return fail("expired", "message expired");
+    if (expires <= now - limits.maxClockSkewMs && !(signedBy && rate?.late?.(msg)))
+      return fail("expired", "message expired");
     if (expires - created > limits.maxMessageLifetimeMs || expires <= created) {
       return fail("lifetime-too-long", "message lifetime out of bounds");
     }
@@ -1632,7 +1693,7 @@ export class InboundGate {
     };
     if (!msg.from.actor || !msg.from.onBehalfOf || (recheck && (!kid || !evidence.length)))
       return done({ ...base, outcome: "not-accepted", reason: "representation-missing" });
-    const principal = this.principalOf(conv, msg);
+    const principal = this.principalOf(conv, msg.id);
     if (principal && principal !== msg.from.onBehalfOf)
       return done({ ...base, outcome: "not-accepted", reason: "representation-invalid" });
     if (
@@ -1733,8 +1794,8 @@ export class InboundGate {
     );
   }
 
-  principalOf(conv: ConversationState, msg: AnyMessage): Iri | undefined {
-    return conv.peer.party ?? this.deps.establishedPrincipal?.(conv, msg.id);
+  principalOf(conv: ConversationState, before: Iri | number): Iri | undefined {
+    return conv.peer.party ?? this.deps.establishedPrincipal?.(conv, before);
   }
 
   /** The first accepted statement, or the last tried. A status check ends the search. */
@@ -1797,7 +1858,9 @@ export class InboundGate {
     }
     const request = conv.requests?.[ref];
     const requested =
-      original?.kind === "invoke" ? original.body.purpose : this.deps.requestPurpose?.(ref);
+      original?.kind === "invoke"
+        ? original.body.purpose
+        : this.deps.requestPurpose?.(ref, conv.id);
     return {
       operation: request?.operation ?? operation,
       purpose: requested ?? referencePurpose ?? purpose,
@@ -1808,11 +1871,11 @@ export class InboundGate {
   async recheckRepresentation(
     conv: ConversationState,
     msg: AnyMessage,
-    scope: { operation: OperationRef; purpose: Iri | undefined },
+    scope: { operation: OperationRef; purpose: Iri | undefined; historyEnd?: number },
     kid: string | undefined,
     accepted?: (shown: ShownMandate) => void,
   ): Promise<RepresentationAssessment> {
-    const earlier = this.deps.earlierRepresentation?.(conv, msg.id);
+    const earlier = this.deps.earlierRepresentation?.(conv, scope.historyEnd ?? msg.id);
     return this.evaluateRepresentation(
       conv,
       msg,
@@ -1841,12 +1904,19 @@ export class InboundGate {
     )
       return { usable: false };
     if (
-      evaluateItemTerms(fact.terms, {
-        ...request,
-        agent: identity.actor,
-        action: "use",
-        target: fact.id,
-      }).verdict !== "pass"
+      evaluateItemTerms(
+        fact.terms,
+        {
+          admittedAt: fact.admittedAt,
+          ...request,
+          agent: identity.actor,
+          party: identity.party,
+          action: "use",
+          target: fact.id,
+        },
+        undefined,
+        activeConfiguration(this.deps.gate),
+      ).verdict !== "pass"
     )
       return { usable: false };
 
@@ -2158,9 +2228,11 @@ export class InboundGate {
       this.deps.gate.proofIssuerKeys ?? [],
       {
         agent: this.deps.identity.actor,
+        party: this.deps.identity.party,
         purpose,
         at: this.deps.now(),
         reliance: this.deps.gate.reliance,
+        configuration: activeConfiguration(this.deps.gate),
       },
     );
   }
@@ -3024,6 +3096,7 @@ export class InboundGate {
       jointOperation?: string;
       messageEvidence?: readonly EvidenceItem[];
       referenceTermsChecked?: "read" | "translated-read";
+      copyDeleteBy?: string;
       /** The task a content statement admitted without a task id may later be relayed in. */
       contentTask?: string;
       /** A message's statement gains its relay scope only when the message is admitted. */
@@ -3327,6 +3400,7 @@ export class InboundGate {
     }
     if (phase === "source" && c?.derivation && !opaque) {
       const derived = verifyDerivation(c as JsonObject, {
+        configuration: activeConfiguration(this.deps.gate),
         rules: this.deps.gate.rules ?? [],
         attestedDerivers: this.deps.gate.attestedDerivers,
         sources: this.deps.gate.sourceAliases,
@@ -3461,17 +3535,58 @@ export class InboundGate {
     const receivedClaim = c;
     const authorities = new Set(sourceAuthorities(r));
     const at = need.at ?? this.deps.now();
-    const terms = c.terms as ItemTerms | undefined;
+    const configuration = activeConfiguration(this.deps.gate);
+    const current = profileVersion(configuration, "usage-control") === "0.2";
+    const originalDigest = digestOf(c);
+    const active = this.deps.memory.facts.get(c.id ?? originalDigest);
+    const previous = current
+      ? [
+          active,
+          ...this.deps.memory.facts.values(),
+          ...Object.values(this.deps.memory.contexts).flat(),
+        ].find(
+          (fact) =>
+            fact?.statement &&
+            (fact.digest === originalDigest || fact.original?.digest === originalDigest),
+        )
+      : active;
+    const same =
+      previous &&
+      (current || previous.admittedAt) &&
+      (previous.digest === originalDigest || previous.original?.digest === originalDigest)
+        ? previous
+        : undefined;
+    const signed = (current && c.terms ? copyData(c.terms) : c.terms) as ItemTerms | undefined;
+    const holder =
+      current && item.terms
+        ? ((item instanceof EvidenceItemNode
+            ? item.toObject().terms
+            : item.terms) as unknown as ItemTerms)
+        : undefined;
+    let terms = holder ? withHolderTerms(c.id ?? digestOf(c), signed, holder) : signed;
+    if (current && need.copyDeleteBy && signed)
+      terms = copyTerms(c.id ?? digestOf(c), signed, need.copyDeleteBy);
+    const refresh =
+      current && need.authenticatedSender === receivedClaim.issuer && !holder && !need.copyDeleteBy;
+    const admittedAt = refresh ? at : (same?.admittedAt ?? at);
     if (phase === "terms") {
-      const t = evaluateItemTerms(terms, {
-        name: this.deps.gate.name,
-        agent: this.deps.identity.actor,
-        action: "use",
-        target: c.id ?? "",
-        ...(need.purpose ? { purpose: need.purpose } : {}),
-        ...(need.retentionDays !== undefined ? { retentionDays: need.retentionDays } : {}),
-        at,
-      });
+      const t = evaluateItemTerms(
+        terms,
+        {
+          admittedAt,
+          name: this.deps.gate.name,
+          agent: this.deps.identity.actor,
+          party: this.deps.identity.party,
+          action: "use",
+          target: c.id ?? (current ? originalDigest : ""),
+          ...(need.purpose ? { purpose: need.purpose } : {}),
+          ...(need.retentionDays !== undefined ? { retentionDays: need.retentionDays } : {}),
+          ...(current && need.copyDeleteBy && { until: need.copyDeleteBy }),
+          at,
+        },
+        undefined,
+        configuration,
+      );
       const access =
         need.referenceTermsChecked === "translated-read"
           ? " The pod reports Read only, and the rule cites permissions in the signed terms."
@@ -3484,7 +3599,7 @@ export class InboundGate {
         `${label}: ${t.text.charAt(0).toLowerCase()}${t.text.slice(1)}${t.verdict === "pass" ? access : ""}`,
         {
           ...(t.reason ? { reason: t.reason } : {}),
-          rule: { id: terms?.policy?.id ?? "default-terms", text: t.text },
+          rule: { id: t.rule ?? terms?.policy?.id ?? "default-terms", text: t.text },
           ...termsLinks(this.deps.gate.sink?.linked, terms),
         },
       );
@@ -3648,6 +3763,7 @@ export class InboundGate {
         c,
         candidates.map(({ claim }) => claim),
         {
+          configuration: activeConfiguration(this.deps.gate),
           settings: this.deps.gate.incomeCorroboration,
           trust: this.deps.trust,
           reliance: this.deps.gate.reliance,
@@ -3827,6 +3943,24 @@ export class InboundGate {
       });
       return false;
     }
+    const digest = digestOf(c);
+    if (mapped && terms) {
+      // The policy still addresses the signed input, including any holder limits.
+      const target = receivedClaim.id ?? originalDigest;
+      terms = {
+        policy: (c.terms as ItemTerms | undefined)?.policy ?? {
+          id: `urn:mapped-terms:${digestOf(c.id).slice(8)}`,
+        },
+        inherited: [{ target, terms }],
+      };
+    }
+    if (
+      same &&
+      !refresh &&
+      same.digest === digest &&
+      (need.authenticatedSender !== receivedClaim.issuer || holder || need.copyDeleteBy)
+    )
+      terms = same.terms;
     const fact: AdmittedFact = {
       ...(original ? { original } : {}),
       ...(this.deps.memory.receivingReceipt && {
@@ -3839,6 +3973,7 @@ export class InboundGate {
         },
       }),
       admittedPurpose: need.purpose,
+      ...((current || same?.admittedAt) && { admittedAt }),
       ...(typeof c.contentDigest === "string" && {
         contentAdmission: {
           scopes: need.deferContentScope
@@ -3849,10 +3984,10 @@ export class InboundGate {
       }),
       statement: c as JsonObject,
       identifiers: identifiersIn(c),
-      id: c.id ?? digestOf(c),
-      digest: digestOf(c),
-      ...(item.format === "jws-compact" && !mapped
-        ? { compactProofDigest: digestOf(item.value) }
+      id: c.id ?? digest,
+      digest,
+      ...((item.format === "jws-compact" || (current && isClaimEvidence(item))) && !mapped
+        ? { compactProofDigest: digestOf(item.value), ...(current && { compactProof: item.value }) }
         : {}),
       label,
       claimType: c.claimType,
@@ -3860,10 +3995,11 @@ export class InboundGate {
       subject: c.subject ?? "unknown",
       ...((r.methodOverride ?? c.method) ? { method: r.methodOverride ?? c.method } : {}),
       ...(c.asOf ? { asOf: c.asOf } : {}),
-      ...(c.terms ? { terms: c.terms as ItemTerms } : {}),
+      ...(terms && { terms }),
     };
     if (certifier) this.certifiedAt.set(fact, at);
     this.deps.memory.facts.set(fact.id, fact);
+    if (current) this.deps.admittedItem?.(fact);
     if (mapped)
       this.deps.memory.enter(this.deps.gate.taskId ?? need.taskId ?? need.task, {
         ...fact,
@@ -3946,8 +4082,8 @@ export class InboundGate {
 
   /** The memory event for an admitted claim, labelled with source, method, age and terms. */
   storeEvent(c: Claim, chat?: string, includeAnswer = false): void {
-    const terms = c.terms as ItemTerms | undefined;
     const stored = this.deps.memory.facts.get(c.id ?? digestOf(c));
+    const terms = stored?.terms ?? (c.terms as ItemTerms | undefined);
     const method = stored?.method ?? c.method;
     this.emit(
       {
@@ -4307,6 +4443,7 @@ export class InboundGate {
       const termsNeed = reference
         ? {
             ...opts,
+            copyDeleteBy: reference.pointer.copy.deleteBy,
             referenceTermsChecked:
               this.deps.gate.configuration?.layers["usage-control"] === "solid-access-control"
                 ? ("translated-read" as const)
@@ -4334,7 +4471,7 @@ export class InboundGate {
             statement,
             ev,
             opts.subject,
-            opts,
+            termsNeed,
             "fitness",
             checked,
             termsOk,
@@ -4613,6 +4750,10 @@ export class Admission {
     this.refuse("not-authorised", caption);
   }
 
+  failAgreementTerms(reason: ReasonCode, detail: string): void {
+    this.gate.verdictEvent("terms", "fail", detail, { reason });
+  }
+
   failCapacity(detail: string): void {
     this.gate.verdictEvent("authority", "fail", detail, { reason: "capacity" });
   }
@@ -4671,12 +4812,14 @@ export class Admission {
     );
   }
 
-  private need(conv: ConversationState, msg?: AnyMessage) {
+  private need(conv: Pick<ConversationState, "id" | "operation">, msg?: AnyMessage) {
     const t = this.deps.agreementTerms(conv.id);
     const ref = msg?.kind === "deliver" ? msg.body.ref : undefined;
-    const asked = ref ? this.deps.requestPurpose?.(ref) : undefined;
-    // The agreement's purpose or the agent's own request's, never one the peer states alone.
-    const requestPurpose = typeof t?.purpose === "string" ? t.purpose : asked;
+    const current = profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2";
+    const asked = ref ? this.deps.requestPurpose?.(ref, current ? conv.id : undefined) : undefined;
+    // For a 0.2 reply the request takes priority over the agreement.
+    const requestPurpose =
+      current && ref && asked ? asked : typeof t?.purpose === "string" ? t.purpose : asked;
     const purpose = requestPurpose ?? (msg?.kind === "invoke" ? msg.body.purpose : undefined);
     return {
       taskId: conv.id,
@@ -4720,7 +4863,14 @@ export class Admission {
         fact,
         // A request that states no purpose reads a held statement for the purpose it was
         // admitted for.
-        fact === held && !request.purpose ? { ...request, purpose: fact.admittedPurpose } : request,
+        fact === held &&
+          !request.purpose &&
+          !(
+            msg.kind === "deliver" &&
+            profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2"
+          )
+          ? { ...request, purpose: fact.admittedPurpose }
+          : request,
         fresh,
       );
       if (!use.usable) {
@@ -4961,14 +5111,7 @@ export class Admission {
               : undefined,
           jointOperation,
           messageEvidence: msg.evidence,
-          purpose:
-            typeof this.deps.agreementTerms(msg.conversation)?.purpose === "string"
-              ? String(this.deps.agreementTerms(msg.conversation)?.purpose)
-              : msg.kind === "invoke"
-                ? msg.body.purpose
-                : msg.kind === "deliver"
-                  ? this.deps.requestPurpose?.(msg.body.ref)
-                  : undefined,
+          purpose: this.need({ id: msg.conversation }, msg).purpose,
         },
         "source",
         this.claimCache,
@@ -5134,14 +5277,25 @@ export class Admission {
           r.claim.subject === rep.party &&
           (r.claim as JsonObject).level === need.level &&
           this.gate.statementFitness(StatementQualityNode.from(r.claim), at).verdict === "pass" &&
-          evaluateItemTerms(r.claim.terms as ItemTerms | undefined, {
-            name: this.deps.gate.name,
-            agent: this.deps.identity.actor,
-            action: "use",
-            target: r.claim.id ?? "",
-            purpose: this.need(conv, msg).purpose,
-            at,
-          }).verdict === "pass" &&
+          evaluateItemTerms(
+            r.claim.terms as ItemTerms | undefined,
+            {
+              admittedAt: at,
+              name: this.deps.gate.name,
+              agent: this.deps.identity.actor,
+              party: this.deps.identity.party,
+              action: "use",
+              target:
+                r.claim.id ??
+                (profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2"
+                  ? digestOf(r.claim)
+                  : ""),
+              purpose: this.need(conv, msg).purpose,
+              at,
+            },
+            undefined,
+            activeConfiguration(this.deps.gate),
+          ).verdict === "pass" &&
           (!conv.challenge ||
             (() => {
               const approves = (r.claim as JsonObject).approves as JsonObject | undefined;
@@ -5315,7 +5469,7 @@ export class Admission {
     party: Iri,
   ) {
     const { actor } = msg.from;
-    if (!actor || (this.gate.principalOf(conv, msg) ?? party) !== party) return undefined;
+    if (!actor || (this.gate.principalOf(conv, msg.id) ?? party) !== party) return undefined;
     const evidence = msg.evidence ?? [];
     const items = evidence.filter((e) => e.role === "representation" && e.format === "jws-compact");
     const kid = this.signedBy?.kid;
@@ -5347,11 +5501,12 @@ export class Admission {
     msg: AnyMessage,
     operation: OperationRef,
     purpose: Iri | undefined,
+    before: Iri | number,
   ): Promise<RepresentationAssessment | undefined> {
     const evidence = msg.evidence ?? [];
     // The one accepted earlier, shown again, is checked as the earlier one. A new statement can
     // also carry the same mandate, and then nobody is asked about that mandate again.
-    const earlier = this.deps.earlierRepresentation?.(conv, msg.id)?.item.value;
+    const earlier = this.deps.earlierRepresentation?.(conv, before)?.item.value;
     const known = mandateDigest(earlier && decodeJws(earlier).payload?.mandate);
     const others = evidence.filter((e) => e.role === "representation" && e.value !== earlier);
     if (!others.length) return undefined;
@@ -5412,7 +5567,10 @@ export class Admission {
     detail: string,
     extra?: { claim: string; incomplete?: string },
   ) {
-    if (!challengeTarget(conv, msg)) {
+    if (
+      !challengeTarget(conv, msg) &&
+      !(msg.kind === "accept" && this.deps.canChallengeAcceptance?.(msg))
+    ) {
       this.refuse(reason, detail);
       return { ok: false as const, reason, detail };
     }
@@ -5428,6 +5586,7 @@ export class Admission {
   async complete(
     conv: ConversationState,
     msg: AnyMessage,
+    historyEnd?: number,
   ): Promise<
     | { ok: true }
     | {
@@ -5516,7 +5675,7 @@ export class Admission {
       // A lasting action was tried above. Any other later message can show a new mandate too.
       const replacement =
         needsAuthority && operation && !first && !lasting
-          ? await this.replacementAuthority(conv, msg, operation, purpose)
+          ? await this.replacementAuthority(conv, msg, operation, purpose, historyEnd ?? msg.id)
           : undefined;
       const earlier =
         needsAuthority && operation && !replacement
@@ -5537,7 +5696,7 @@ export class Admission {
             : await this.gate.recheckRepresentation(
                 conv,
                 msg,
-                { operation, purpose },
+                { operation, purpose, historyEnd },
                 this.signedBy?.kid,
                 (shown) => {
                   this.shownMandate = shown;
@@ -5628,11 +5787,18 @@ export class Admission {
     }
     this.useAt ??= this.deps.now();
     const at = this.useAt;
-    const need = { ...this.need(conv, msg), at, deferContentScope: true as const };
+    const need = {
+      ...this.need(conv, msg),
+      authenticatedSender:
+        this.establishedParty(msg) ?? this.signedBy?.party ?? this.signedBy?.subject,
+      at,
+      deferContentScope: true as const,
+    };
     const terms = this.messageTerms(conv, msg, claims.length > 0, at);
     if (terms.verdict === "fail") {
-      this.refuse(terms.reason, "no agreement covers this exchange");
-      return { ok: false, reason: terms.reason, detail: "no agreement covers this exchange" };
+      const detail = terms.detail ?? "no agreement covers this exchange";
+      this.refuse(terms.reason, detail);
+      return { ok: false, reason: terms.reason, detail };
     }
     this.done.add("terms");
     this.done.add("fitness");
@@ -5664,14 +5830,22 @@ export class Admission {
           this.about,
           item,
           msg.from.onBehalfOf,
-          need,
+          this.pointers.has(item.value)
+            ? { ...need, copyDeleteBy: this.pointers.get(item.value)!.copy.deleteBy }
+            : need,
           "terms",
           this.claimCache,
           termsOk,
         );
       for (const item of passed) {
         if (this.pointers.has(item.value) && termsOk.get(item.value) !== true) {
-          const reason = "terms-not-acceptable";
+          const claim = this.claimCache.get(item.value)?.claim;
+          const reason =
+            profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2" && claim
+              ? ((this.deps.memory.refusals[`statement:${claim.id ?? digestOf(claim)}`] as
+                  | ReasonCode
+                  | undefined) ?? "terms-not-acceptable")
+              : "terms-not-acceptable";
           const detail = "The reference carries supplier terms the receiver cannot accept.";
           this.refuse(reason, detail);
           return { ok: false, reason, detail };
@@ -5750,7 +5924,7 @@ export class Admission {
       msg.kind === "deliver" &&
       conv.phase === "agreed" &&
       msg.body.basis.kind === "agreement" &&
-      msg.body.ref === msg.body.basis.agreement
+      msg.body.ref === (conv.agreement ?? msg.body.basis.agreement)
         ? this.deps.agreementTerms(conv.id)?.evidenceRequest
         : undefined;
     const letterFor = (kind: string) =>
@@ -6049,10 +6223,20 @@ export class Admission {
     msg: AnyMessage,
     hasClaims: boolean,
     at: string,
-  ): { verdict: "pass" | "not-applicable" } | { verdict: "fail"; reason: ReasonCode } {
+  ):
+    | { verdict: "pass" | "not-applicable" }
+    | { verdict: "fail"; reason: ReasonCode; detail?: string } {
     const body = msg.body as unknown as JsonObject;
+    if (carriesDeletableItem(msg, activeConfiguration(this.deps.gate))) {
+      const detail = "The proof of an agreement cannot carry a statement due for deletion.";
+      this.gate.verdictEvent("terms", "fail", detail, { reason: "terms-not-acceptable" });
+      return { verdict: "fail", reason: "terms-not-acceptable", detail };
+    }
     const basis = body.basis as JsonObject | undefined;
-    if (basis?.kind === "agreement" && basis.agreement !== conv.agreement) {
+    if (
+      basis?.kind === "agreement" &&
+      basis.agreement !== (conv.agreementDigest ?? conv.agreement)
+    ) {
       this.gate.verdictEvent("terms", "fail", "No agreement covers this exchange.", {
         reason: "no-agreement",
       });
@@ -6073,41 +6257,65 @@ export class Admission {
     }
     const offered = msg.kind === "invoke" ? msg.body.input.terms : undefined;
     if (offered !== undefined) {
-      const evaluated = evaluateItemTerms(offered as unknown as ItemTerms, {
-        name: this.deps.gate.name,
-        agent: this.deps.identity.actor,
-        action: "use",
-        target: "",
-        purpose: msg.kind === "invoke" ? msg.body.purpose : undefined,
-        at,
-      });
-      const unsupported =
-        evaluated.reason === "unsupported-term" || evaluated.reason === "indeterminate-policy";
+      const configuration = activeConfiguration(this.deps.gate);
+      const current = profileVersion(configuration, "usage-control") === "0.2";
+      const evaluated = evaluateItemTerms(
+        offered as unknown as ItemTerms,
+        {
+          admittedAt: at,
+          name: this.deps.gate.name,
+          agent: this.deps.identity.actor,
+          party: this.deps.identity.party,
+          action: "use",
+          target: current ? msg.id : "",
+          purpose: msg.kind === "invoke" ? msg.body.purpose : undefined,
+          retentionDays: current ? this.need(conv, msg).retentionDays : undefined,
+          at,
+        },
+        undefined,
+        configuration,
+      );
+      // A legacy offer can omit a permission for this use. A matching prohibition
+      // or an undecided policy still stops the request with the evaluator's reason.
+      if (
+        evaluated.verdict === "indeterminate" ||
+        evaluated.reason === "prohibited" ||
+        (current && evaluated.verdict === "fail")
+      ) {
+        const reason = (evaluated.reason ?? "terms-not-acceptable") as ReasonCode;
+        this.gate.verdictEvent("terms", evaluated.verdict, evaluated.text, {
+          reason,
+          rule: {
+            id: evaluated.rule ?? (offered as unknown as ItemTerms)?.policy?.id ?? "CORE-IN-10",
+            text: evaluated.text,
+          },
+        });
+        return { verdict: "fail", reason, detail: evaluated.text };
+      }
       const acceptable =
-        !unsupported &&
-        (!this.deps.gate.termsAcceptance ||
-          acceptsOfferedTerms(
-            offered as unknown as ItemTerms,
-            this.deps.gate.termsAcceptance.purposes,
-          ));
+        !this.deps.gate.termsAcceptance ||
+        acceptsOfferedTerms(
+          offered as unknown as ItemTerms,
+          this.deps.gate.termsAcceptance.purposes,
+          configuration,
+        );
       this.gate.verdictEvent(
         "terms",
-        acceptable ? "pass" : unsupported ? "indeterminate" : "fail",
+        acceptable ? "pass" : "fail",
         acceptable
           ? "The principal accepts the uses in the request's terms."
           : "The request's terms allow uses the principal does not accept.",
         {
-          reason: acceptable
-            ? "terms-acceptable"
-            : unsupported
-              ? "unsupported-term"
-              : "terms-not-acceptable",
+          reason: acceptable ? "terms-acceptable" : "terms-not-acceptable",
         },
       );
       if (!acceptable)
         return {
           verdict: "fail",
-          reason: unsupported ? "unsupported-term" : "terms-not-acceptable",
+          ...(current && {
+            detail: "The request's terms allow uses the principal does not accept.",
+          }),
+          reason: "terms-not-acceptable",
         };
       if (!hasClaims) return { verdict: "pass" };
     }

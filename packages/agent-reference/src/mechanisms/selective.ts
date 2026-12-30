@@ -92,6 +92,14 @@ export function unverifiedEvidenceClaim(item: EvidenceItem): JsonObject {
     selectiveCredentialDigest: digestBytes(presentation.credential),
   } as JsonObject);
 }
+/** Read retained credential bytes with the same projection as admission. */
+export function retainedEvidenceItem(value: string): EvidenceItem {
+  return {
+    role: "credential",
+    format: value.trimStart().startsWith("{") ? "selective-disclosure+jws" : "jws-compact",
+    value,
+  };
+}
 export async function verifySelectivePresentation(
   item: EvidenceItem,
   trust: TrustStore,

@@ -11,7 +11,7 @@ import {
   CONFIG_TRANSPORT_MCP,
 } from "@jeswr/agent-reference/profile/configurations";
 import { PURPOSE } from "@jeswr/agent-reference/profile/vocabulary";
-import { AgentRuntime } from "@jeswr/agent-reference/runtime/agent";
+import { AgentRuntime, type AgentRuntimeOptions } from "@jeswr/agent-reference/runtime/agent";
 import { cliPinOptions, pinCliError } from "@jeswr/agent-reference/setup";
 import { FileLedger } from "@jeswr/agent-reference/store/ledger";
 import { FileStateStore } from "@jeswr/agent-reference/store/state";
@@ -174,7 +174,7 @@ export async function adapterCli(args: string[]) {
         allowedOnward: values["allow-onward"] ?? [],
       });
       const ledger = new FileLedger(ledgerFile(dir), { allowIncompleteTail: true });
-      runtime = await AgentRuntime.create({
+      const runtimeOptions: AgentRuntimeOptions = {
         identity: stored.identity,
         actorKeys: [stored.actorKey],
         accepted: [configuration],
@@ -194,7 +194,9 @@ export async function adapterCli(args: string[]) {
             name: String,
           }),
         },
-      });
+      };
+      AgentRuntime.assertHostAgreementSupport(runtimeOptions.gates);
+      runtime = await AgentRuntime.create(runtimeOptions);
       if (wallet.length)
         await runtime.admitStatements(wallet, {
           task: "mortgage application",

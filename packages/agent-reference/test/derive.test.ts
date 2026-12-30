@@ -10,6 +10,7 @@ import { evaluateItemTerms } from "../src/gates/quality.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { testKey } from "../src/reference/keys.js";
 import { Cast, mandateOf, signClaim } from "../src/scenarios/common.js";
+import { BASELINE } from "../src/suites/baseline.js";
 
 const at = "2026-11-13T09:00:00.000Z",
   source = "urn:source:payroll",
@@ -23,7 +24,8 @@ const baseRule = {
   output: "annual-income",
   inputsFrom: [source],
 };
-async function fixture() {
+async function fixture(configuration?: import("../src/suites/registry.js").Configuration) {
+  let clock = at;
   const key = await testKey("derive/payroll");
   const memory = new GateMemory();
   const rules = [ruleSchema.parse(baseRule)];
@@ -56,12 +58,13 @@ async function fixture() {
     identity: { actor: "urn:actor:receiver", party: "urn:owner:receiver" },
     trust,
     limits: DEFAULT_LIMITS,
-    now: () => at,
+    now: () => clock,
     record: () => {},
     memory,
     agreementTerms: () => undefined,
     gate: {
       taskId: task,
+      configuration,
       rules,
       reliance: {
         id: "urn:reliance",
@@ -113,7 +116,18 @@ async function fixture() {
     at,
     purpose,
   };
-  return { options, memory, statement, admit, gate, key, events };
+  return {
+    options,
+    memory,
+    statement,
+    admit,
+    gate,
+    key,
+    events,
+    setNow: (now: string) => {
+      clock = now;
+    },
+  };
 }
 const without = (statement: JsonObject, key: string): JsonObject =>
   Object.fromEntries(Object.entries(statement).filter(([name]) => name !== key));
@@ -603,6 +617,93 @@ it("by-source assurance cannot upgrade a disallowed input method", async () => {
     }),
   ).toEqual({ admitted: 0, refused: 1 });
   expect(memory.facts.has(String(result.statement.id))).toBe(false);
+});
+
+it("fixes inherited time limits at the first admission, including after a second delivery", async () => {
+  const configuration = {
+    ...BASELINE,
+    versions: { "usage-control": "0.2" },
+    vocabularies: ["uses", "purposes"].map(
+      (name) => `https://answerableagents.org/ns/vocab/${name}/0.1`,
+    ),
+  };
+  const purpose = "https://answerableagents.org/ns/purpose/marketing";
+  const { options, memory, statement, key: gateKey, gate, setNow } = await fixture(configuration);
+  memory.facts.clear();
+  memory.contexts[task] = [];
+  const limit = {
+    leftOperand: "elapsedTime",
+    operator: "lteq",
+    rightOperand: "P7D",
+    datatype: "http://www.w3.org/2001/XMLSchema#duration",
+  };
+  const input = {
+    ...statement,
+    terms: {
+      policy: {
+        id: "urn:test:terms",
+        permissions: [{ type: "permission", action: "use" }],
+        obligations: [{ action: "delete", constraints: [limit] }],
+      },
+    },
+  };
+  const admission = async (now: string) => {
+    setNow(now);
+    return gate.admitStatements([{ jws: await signClaim(gateKey, input) }], {
+      subject,
+      task,
+      taskId: task,
+      purpose,
+    });
+  };
+  expect(await admission(at)).toMatchObject({ admitted: 1 });
+  const later = "2026-11-14T09:00:00.000Z";
+  expect(await admission(later)).toMatchObject({ admitted: 1 });
+  expect(memory.facts.get(String(statement.id))?.admittedAt).toBe(at);
+  const stored = memory.facts.get(String(statement.id))!;
+  const prior = memory.contexts[task]!;
+  memory.contexts[task] = prior.map((i) => ({
+    ...i,
+    terms: {
+      policy: {
+        ...stored.terms!.policy,
+        prohibitions: [{ type: "prohibition", action: "http://www.w3.org/ns/odrl/2/derive" }],
+      },
+    },
+  }));
+  expect(evaluateRule({ ...options, configuration, at: later, purpose })).toMatchObject({
+    ok: false,
+    reason: "terms-not-acceptable",
+  });
+  memory.contexts[task] = prior;
+  const derived = evaluateRule({ ...options, configuration, at: later, purpose });
+  expect(derived).toMatchObject({
+    ok: true,
+    statement: {
+      terms: {
+        inherited: [
+          {
+            terms: {
+              policy: {
+                obligations: [
+                  {
+                    constraints: [
+                      { leftOperand: "dateTime", rightOperand: "2026-11-20T09:00:00.000Z" },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      },
+    },
+  });
+  expect(input.terms.policy.obligations[0]?.constraints[0]).toEqual(limit);
+  expect(evaluateRule({ ...options, at: later, purpose })).toMatchObject({
+    ok: false,
+    reason: "purpose-not-permitted",
+  });
 });
 
 it("carries the shortest input expiry so a source-derived claim cannot outlive it", async () => {

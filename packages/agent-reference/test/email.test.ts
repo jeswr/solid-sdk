@@ -29,6 +29,7 @@ import {
   MemoryLedger,
 } from "../src/store/ledger.js";
 import { FileStateStore, MemoryStateStore } from "../src/store/state.js";
+import { BASELINE } from "../src/suites/baseline.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
 import { TrustResolver } from "../src/trust/resolver.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
@@ -39,6 +40,8 @@ const address = "mailto:shop@fictional.example",
   op = "urn:op:email";
 const publication = "urn:op:publication";
 const host = "urn:test:host";
+const recipientRole = "urn:role:registered";
+const registrationAuthority = "urn:test:register";
 async function fixture({
   mailTrust = true,
   uncertainDelivery = false,
@@ -46,6 +49,7 @@ async function fixture({
   emailApprovalOnly = false,
   prohibitEmail = false,
   approvePublication = false,
+  blockRegistration = false,
   ledgerBounds,
 }: {
   mailTrust?: boolean;
@@ -54,6 +58,7 @@ async function fixture({
   emailApprovalOnly?: boolean;
   prohibitEmail?: boolean;
   approvePublication?: boolean;
+  blockRegistration?: boolean;
   ledgerBounds?: FileLedgerOptions;
 } = {}) {
   let at = new Date("2026-11-13T09:00:00.000Z");
@@ -169,6 +174,9 @@ async function fixture({
     accepted: [CONFIG_EMAIL],
     gates: {
       taskId: "urn:task",
+      ...(blockRegistration && {
+        configuration: { ...BASELINE, versions: { "usage-control": "0.2" as const } },
+      }),
       reliance: {
         id: "urn:private-reliance",
         rules: [
@@ -198,7 +206,31 @@ async function fixture({
         ownList: [
           { party: address, tasks: [op, "urn:op:email-bind"] },
           { party: host, tasks: [publication] },
+          ...(blockRegistration ? [{ party: registrationAuthority, tasks: [], block: true }] : []),
         ],
+        ...(blockRegistration && {
+          root: {
+            id: "urn:test:root",
+            name: "Test root",
+            delegates: [
+              {
+                id: registrationAuthority,
+                name: "Recipient register",
+                answersFor: "recipients",
+                answerTtlMs: 60_000,
+                entries: [
+                  {
+                    id: "urn:test:registration",
+                    party: address,
+                    authorizedFor: [recipientRole],
+                    claimTypes: [],
+                    status: "authorized" as const,
+                  },
+                ],
+              },
+            ],
+          },
+        }),
       }),
       sink: recorder.sink("a"),
       email: {
@@ -682,14 +714,15 @@ it("stops an exactly approved email when the repeated value requires inherited r
 });
 
 it.each([
-  ["text", "SYNTHETIC SENSITIVE RÉFÉRENCE"],
-  ["UTF-8 bytes", "SYNTHETIC SENSITIVE RÉFÉRENCE"],
-  ["text", "X"],
-  ["text", "QZ"],
-  ["UTF-8 bytes", "QZX"],
-  ["UTF-8 bytes", "é"],
-] as const)("stops an exactly approved email repeating retained raw content as %s (%s) with inherited registration", async (encoding, raw) => {
-  const f = await fixture();
+  ["text", "SYNTHETIC SENSITIVE RÉFÉRENCE", false],
+  ["UTF-8 bytes", "SYNTHETIC SENSITIVE RÉFÉRENCE", false],
+  ["text", "X", false],
+  ["text", "QZ", false],
+  ["UTF-8 bytes", "QZX", false],
+  ["UTF-8 bytes", "é", false],
+  ["text", "SECRET-1234", true],
+] as const)("stops approved email repeating %s (%s) with inherited registration", async (encoding, raw, blockRegistration) => {
+  const f = await fixture({ blockRegistration });
   const bytes = encoding === "text" ? raw : [...new TextEncoder().encode(raw)];
   await f.send("urn:raw-registration-email", `The reference is ${raw}.`);
   expect(f.runtime.pendingApprovals()).toHaveLength(1);
@@ -715,7 +748,7 @@ it.each([
               id: "urn:source:terms",
               permissions: [{ type: "permission", action: "distribute" }],
             },
-            recipientMustBe: { task: "urn:role:registered", label: "a registered recipient" },
+            recipientMustBe: { task: recipientRole, label: "a registered recipient" },
           },
         },
       ],
@@ -725,11 +758,25 @@ it.each([
   await f.approve();
   expect(f.mailbox.inbox()).toEqual([]);
   expect(f.recorder.events()).toContainEqual(
-    expect.objectContaining({ check: "data-terms", verdict: "fail", reason: "not-authorised" }),
+    expect.objectContaining({
+      check: "data-terms",
+      verdict: "fail",
+      reason: blockRegistration ? "terms-not-acceptable" : "not-authorised",
+      ...(blockRegistration && {
+        resolution: expect.objectContaining({
+          answer: "Blocked.",
+          path: expect.arrayContaining([
+            expect.objectContaining({
+              says: "The principal blocked Recipient register as a register.",
+            }),
+          ]),
+        }),
+      }),
+    }),
   );
   expect(f.recorder.events().findLast(({ kind }) => kind === "decision")).toMatchObject({
     outcome: "stop",
-    reason: "not-authorised",
+    reason: blockRegistration ? "terms-not-acceptable" : "not-authorised",
   });
 });
 

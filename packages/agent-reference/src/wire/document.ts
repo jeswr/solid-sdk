@@ -15,6 +15,7 @@ import { IndexedStore } from "../model/indexed-store.js";
 import { Buffer, packageText } from "../platform/index.js";
 import { AWP } from "../profile/vocabulary.js";
 import {
+  ANSWERABLE_CHANGE_CONTEXT,
   ANSWERABLE_CONTEXT,
   ANSWERABLE_REFUSAL_CONTEXT,
   checkDocumentTerms,
@@ -122,6 +123,22 @@ export function assertBlankNodeLimit(dataset: Store): void {
 // Pure conversion only: never cache signature/key attribution or a mutable graph.
 // The exact JSON bytes and all expansion/parser limits form the cache key.
 const convertedDocuments = new Map<string, Store>();
+function usesChangeContext(dataset: Store): boolean {
+  return (
+    ["replaces", "nothingFurtherDue"].some((name) =>
+      dataset.countQuads(
+        null,
+        namedNode("https://schema.org/propertyID"),
+        namedNode(AWP + name),
+        null,
+      ),
+    ) ||
+    dataset
+      .getSubjects(namedNode(RDF_TYPE), namedNode(AWP + "EvidenceItem"), null)
+      .some((item) => dataset.countQuads(item, namedNode(AWP + "terms"), null, null))
+  );
+}
+
 export async function documentDataset(
   document: JsonLdDocument,
   limits: PilotLimits = DEFAULT_LIMITS,
@@ -169,6 +186,8 @@ async function datasetOfDocument(document: JsonLdDocument, bytes: string, limits
       DataFactory.quad(term(q.subject), q.predicate, term(q.object), term(q.graph)),
     ),
   );
+  if (usesChangeContext(dataset) && document["@context"] !== ANSWERABLE_CHANGE_CONTEXT)
+    throw new DocumentError("context-not-accepted");
   if (convertedDocuments.size >= 16)
     convertedDocuments.delete(convertedDocuments.keys().next().value!);
   convertedDocuments.set(key, new IndexedStore([...dataset]));
@@ -196,6 +215,31 @@ export async function validateRoot(dataset: Store, root: string): Promise<void> 
   if (required.length === 0) throw new DocumentError(`shape=${AWP}MessageShape;path=${RDF_TYPE}`);
   const validator = validators.pop() ?? new SHACLValidator(shapeGraph, { maxErrors: 8 });
   try {
+    // Only change offers need the extra checks on their ordered terms. Applying the
+    // nested shape to unrelated domain values would consume their SHACL work budget.
+    if (kinds.includes(AWP + "Propose")) {
+      const body = dataset.getObjects(namedNode(root), namedNode(AWP + "body"), null)[0];
+      const terms = body && dataset.getObjects(body, namedNode(AWP + "terms"), null)[0];
+      if (
+        terms &&
+        dataset
+          .getObjects(terms, namedNode("https://schema.org/itemListElement"), null)
+          .some((item) =>
+            ["replaces", "nothingFurtherDue"].some((name) =>
+              dataset.countQuads(
+                item,
+                namedNode("https://schema.org/propertyID"),
+                namedNode(AWP + name),
+                null,
+              ),
+            ),
+          )
+      ) {
+        const shape = namedNode(AWP + "ChangeTermsShape");
+        const report = await validator.validateNode(dataset, terms, shape);
+        if (!report.conforms) throw new DocumentError(`shape=${shape.value};path=${AWP}terms`);
+      }
+    }
     for (const type of required) {
       const targets = shapeGraph.getSubjects(
         namedNode("http://www.w3.org/ns/shacl#targetClass"),
@@ -325,9 +369,11 @@ export async function writeDocument(
     throw new DocumentError("invalid-root-iri");
   const dataset = new IndexedStore([...node.dataset]);
   const expanded = JSON.parse(await serialize([...dataset], { format: "application/ld+json" }));
-  const context = dataset.countQuads(null, namedNode(`${AWP}acceptedConfigurations`), null, null)
-    ? ANSWERABLE_REFUSAL_CONTEXT
-    : ANSWERABLE_CONTEXT;
+  const context = usesChangeContext(dataset)
+    ? ANSWERABLE_CHANGE_CONTEXT
+    : dataset.countQuads(null, namedNode(AWP + "acceptedConfigurations"), null, null)
+      ? ANSWERABLE_REFUSAL_CONTEXT
+      : ANSWERABLE_CONTEXT;
   const compacted = await jsonld.compact(
     expanded,
     context as unknown as NonNullable<Parameters<typeof jsonld.compact>[1]>,

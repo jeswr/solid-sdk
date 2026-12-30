@@ -1022,6 +1022,22 @@ awp:memoryItem a rdf:Property; rdfs:label "memory item";
     rdfs:comment "Records the memory item in a durable store projection.";
     rdfs:domain awp:MemoryScope; rdfs:range rdfs:Resource .
 
+awp:compactProof a rdf:Property; rdfs:label "admitted compact proof";
+    rdfs:comment "The signed statement bytes retained independently of its delivery.";
+    rdfs:domain awp:MemoryItem; rdfs:range xsd:string .
+
+awp:compactProofBytesDigest a rdf:Property; rdfs:label "compact proof bytes digest";
+    rdfs:comment "The digest of the retained compact proof bytes.";
+    rdfs:domain awp:MemoryItem; rdfs:range xsd:string .
+
+awp:erasedProofDigest a rdf:Property; rdfs:label "erased proof digest";
+    rdfs:comment "The proof digest left after the message content is erased.";
+    rdfs:domain awp:RecordedMessage; rdfs:range xsd:string .
+
+awp:erasedMessageKind a rdf:Property; rdfs:label "erased message kind";
+    rdfs:comment "The kind of the message whose content was erased.";
+    rdfs:domain awp:RecordedMessage; rdfs:range xsd:string .
+
 awp:compactProofDigest a rdf:Property; rdfs:label "compact proof digest";
     rdfs:comment "Records the compact proof digest in a durable store projection.";
     rdfs:domain awp:MemoryItem; rdfs:range xsd:string .
@@ -1221,6 +1237,46 @@ awp:recordJws a rdf:Property; rdfs:label "record jws";
 awp:recordJwsDigest a rdf:Property; rdfs:label "record jws digest";
     rdfs:comment "Records the record jws digest in a durable store projection.";
     rdfs:domain awp:RecordedMessage; rdfs:range xsd:string .
+
+awp:settledAccept a rdf:Property; rdfs:label "settled acceptance";
+    rdfs:comment "The acceptance that received the first final decision on this offer.";
+    rdfs:domain awp:RecordedMessage; rdfs:range rdfs:Resource .
+
+awp:settledDigest a rdf:Property; rdfs:label "acceptance digest";
+    rdfs:comment "The digest of the acceptance that settled this offer.";
+    rdfs:domain awp:RecordedMessage; rdfs:range xsd:string .
+
+awp:settledWire a rdf:Property; rdfs:label "acceptance wire digest";
+    rdfs:comment "The digest of the acceptance as received.";
+    rdfs:domain awp:RecordedMessage; rdfs:range xsd:string .
+
+awp:settledConfiguration a rdf:Property; rdfs:label "acceptance configuration";
+    rdfs:comment "The configuration used to admit or refuse the acceptance.";
+    rdfs:domain awp:RecordedMessage; rdfs:range rdfs:Resource .
+
+awp:settledUsage a rdf:Property; rdfs:label "usage control selection digest";
+    rdfs:comment "The digest of the usage control version and vocabularies at admission.";
+    rdfs:domain awp:RecordedMessage; rdfs:range xsd:string .
+
+awp:recordedRequestPurpose a rdf:Property; rdfs:label "recorded request purpose";
+    rdfs:comment "The purpose stated by a request whose content was erased.";
+    rdfs:domain awp:RecordedMessage; rdfs:range rdfs:Resource .
+
+awp:performancePending a rdf:Property; rdfs:label "performance pending";
+    rdfs:comment "The offeror still owes its agreement plan for the admitted acceptance.";
+    rdfs:domain awp:RecordedMessage; rdfs:range xsd:boolean .
+
+awp:settledUntil a rdf:Property; rdfs:label "acceptance validity";
+    rdfs:comment "The original validity deadline of the acceptance.";
+    rdfs:domain awp:RecordedMessage; rdfs:range xsd:dateTime .
+
+awp:refusalReason a rdf:Property; rdfs:label "refusal reason";
+    rdfs:comment "The reason for a final refusal. Absence records an admission when the offer is settled.";
+    rdfs:domain awp:RecordedMessage; rdfs:range xsd:string .
+
+awp:settlementAnswer a rdf:Property; rdfs:label "settlement answer";
+    rdfs:comment "The identifier of the signed final answer once it is available.";
+    rdfs:domain awp:RecordedMessage; rdfs:range rdfs:Resource .
 
 awp:credentialsAdmitted a rdf:Property; rdfs:label "credentials admitted";
     rdfs:comment "Records the credentials admitted in a durable store projection.";
@@ -1581,6 +1637,33 @@ ans:witnessReceipt a rdf:Property;
     rdfs:domain ans:WitnessReceiptHeld;
     rdfs:range xsd:string.
 
+# AUTHORED-BY OpenAI Codex GPT-6
+awp:ItemDeletionDutyRecord a owl:Class;
+    rdfs:label "Item deletion duty record";
+    rdfs:comment "The schedule, cancellation, missed deadline or discharge of a duty to erase a specific version of an item.".
+
+awp:deletionWork a rdf:Property; rdfs:label "deletion work";
+    rdfs:comment "The identifier of this scheduled deletion.";
+    rdfs:domain awp:ItemDeletionDutyRecord; rdfs:range xsd:string.
+awp:deletionKind a rdf:Property; rdfs:label "deletion kind";
+    rdfs:comment "The kind of work required by the duty.";
+    rdfs:domain awp:ItemDeletionDutyRecord; rdfs:range xsd:string.
+awp:deletionDuty a rdf:Property; rdfs:label "deletion duty";
+    rdfs:comment "The rule or policy that requires deletion.";
+    rdfs:domain awp:ItemDeletionDutyRecord; rdfs:range xsd:string.
+awp:deletionDigests a rdf:Property; rdfs:label "deletion digests";
+    rdfs:comment "The signed statements this duty covers, identified by claim digest.";
+    rdfs:domain awp:ItemDeletionDutyRecord; rdfs:range schema:ItemList.
+awp:deletionDue a rdf:Property; rdfs:label "deletion due";
+    rdfs:comment "The deadline for erasure.";
+    rdfs:domain awp:ItemDeletionDutyRecord; rdfs:range xsd:dateTime.
+awp:deletionStatus a rdf:Property; rdfs:label "deletion status";
+    rdfs:comment "The recorded state of this deletion.";
+    rdfs:domain awp:ItemDeletionDutyRecord; rdfs:range xsd:string.
+awp:deletionMissedAt a rdf:Property; rdfs:label "deletion missed at";
+    rdfs:comment "The time the runtime found that the deadline had passed.";
+    rdfs:domain awp:ItemDeletionDutyRecord; rdfs:range xsd:dateTime.
+
 awp:ItemsDeletedRecord a owl:Class;
     rdfs:label "Items deleted record";
     rdfs:comment "The agent deleted the payloads of the listed items and retained their digest tombstones.".
@@ -1617,4 +1700,79 @@ awp:recordStatementDigest a rdf:Property;
     rdfs:label "Recorded statement digest";
     rdfs:comment "The digest of the bytes of the one statement a gate check is about. A check that finds a held statement superseded gives the digest of its content, as the entry that says what replaced it does. Absent when the check is about the whole message or action.";
     rdfs:domain awp:GateCheckRecord;
+    rdfs:range xsd:string.
+
+# AUTHORED-BY OpenAI Codex GPT-6
+awp:AgreementRecord a owl:Class;
+    rdfs:label "Agreement record";
+    rdfs:comment "The signed terms, parties and time of formation under the recorded commitments profile.".
+
+awp:AgreementPendingRecord a owl:Class;
+    rdfs:label "Pending agreement change";
+    rdfs:comment "The acceptor sent its acceptance and awaits the offeror's answer.".
+
+awp:AgreementSettledRecord a owl:Class;
+    rdfs:label "Settled agreement change";
+    rdfs:comment "The offeror admitted the acceptance or the acceptor verified its receipt.".
+
+awp:AgreementConditionTermsRecord a owl:Class;
+    rdfs:label "Agreement condition terms";
+    rdfs:comment "The service did not establish permission to use a claim for an agreement condition.".
+
+awp:QueryRefusalRecord a owl:Class;
+    rdfs:label "Query refusal";
+    rdfs:comment "The service recorded the internal and public reasons for refusing a query.".
+
+awp:commitmentsVersion a rdf:Property;
+    rdfs:label "Commitments version";
+    rdfs:comment "The version under which the agreement was formed.";
+    rdfs:domain awp:AgreementRecord;
+    rdfs:range xsd:string.
+
+awp:acceptDigest a rdf:Property;
+    rdfs:label "Acceptance digest";
+    rdfs:comment "The digest of the acceptance that identifies this change.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:string.
+
+awp:replacedTerms a rdf:Property;
+    rdfs:label "Replaced terms";
+    rdfs:comment "The ordered terms digests named in the change.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range schema:ItemList.
+
+awp:replacedConversations a rdf:Property;
+    rdfs:label "Replaced conversations";
+    rdfs:comment "The conversations selected in this record for the named parties and terms.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range schema:ItemList.
+
+awp:effectiveAt a rdf:Property;
+    rdfs:label "Effective at";
+    rdfs:comment "The time of admission of the acceptance at the offeror.";
+    rdfs:domain awp:AgreementSettledRecord;
+    rdfs:range xsd:dateTime.
+
+awp:recordClaim a rdf:Property;
+    rdfs:label "Recorded claim";
+    rdfs:comment "The claim considered for the agreement condition.";
+    rdfs:domain awp:AgreementConditionTermsRecord;
+    rdfs:range xsd:string.
+
+awp:recordVerdict a rdf:Property;
+    rdfs:label "Recorded verdict";
+    rdfs:comment "The outcome of checking the terms of a claim.";
+    rdfs:domain awp:AgreementConditionTermsRecord;
+    rdfs:range xsd:string.
+
+awp:publicReason a rdf:Property;
+    rdfs:label "Public reason";
+    rdfs:comment "The reason the service may disclose to the requester.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:string.
+
+awp:admittedAt a rdf:Property;
+    rdfs:label "Admitted at";
+    rdfs:comment "The original admission time used to evaluate relative limits on the item.";
+    rdfs:domain awp:MemoryItem;
     rdfs:range xsd:string.

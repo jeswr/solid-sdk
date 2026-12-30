@@ -77,8 +77,38 @@ const gateCheck = {
   reason: "intact",
   at,
 };
+const formation = {
+  type: "agreement",
+  id: "urn:agreement",
+  conversation: "urn:conversation",
+  operation: { id: "urn:operation", version: "0.1" },
+  offer: "urn:offer",
+  acceptance: "urn:acceptance",
+  termsDigest: digest,
+  terms: { replaces: [digest], purpose: "urn:purpose" },
+  selection: { option: 1 },
+  offeror: { actor: "urn:offeror", onBehalfOf: "urn:party:one" },
+  acceptor: { actor: "urn:acceptor", onBehalfOf: "urn:party:two" },
+  formedAt: at,
+  commitmentsVersion: "0.2",
+  expiresAt: at,
+};
 const records = [
   gateCheck,
+  {
+    type: "message-out",
+    id: "urn:message:reply",
+    kind: "deliver",
+    conversation: "urn:conversation",
+    digest,
+    approvalBinding: {
+      type: "approval-message-binding",
+      message: "urn:message:reply",
+      messageDigest: digest,
+      replyContext: { request: "urn:message:request", requestPurpose: "urn:purpose:request" },
+    },
+    at,
+  },
   {
     type: "gate-decision",
     agent: "urn:actor",
@@ -149,6 +179,53 @@ const records = [
     duties: [{ kind: "delete", items: ["urn:item"] }],
     at,
   })),
+  formation,
+  ...["agreement-pending", "agreement-settled"].map((type) => ({
+    type,
+    agreement: "urn:agreement",
+    conversation: "urn:conversation",
+    acceptDigest: digest,
+    replaces: [digest, digestOf("other")],
+    replacedConversations: ["urn:old", "urn:other"],
+    nothingFurtherDue: true,
+    ...(type === "agreement-settled" && { effectiveAt: at }),
+  })),
+  {
+    type: "agreement-settled",
+    agreement: "urn:agreement",
+    conversation: "urn:conversation",
+    acceptDigest: digest,
+    replaces: [digest],
+    effectiveAt: at,
+  },
+  {
+    type: "agreement-condition-terms",
+    agreement: "urn:agreement",
+    claim: "claim:one",
+    reason: "purpose-not-permitted",
+    verdict: "fail",
+  },
+  {
+    type: "query-refusal",
+    gateRun: 1,
+    reason: "purpose-not-permitted",
+    publicReason: "not-authorised",
+  },
+  {
+    type: "subject-query-consent",
+    grant: digest,
+    consent: digest,
+    reason: "purpose-not-permitted",
+    publicReason: "not-authorised",
+  },
+  {
+    type: "question-dropped",
+    conversation: "urn:conversation",
+    actionDigest: digest,
+    reason: "expired",
+    expiresAt: at,
+    at,
+  },
   {
     type: "agreement-voided",
     agreement: "urn:agreement",
@@ -162,7 +239,13 @@ const records = [
   { type: "approval-requested", actionDigest: digest, conversation: "urn:conversation", at },
   { type: "approval", jws: "exact.compact.jws" },
   { type: "approval", decision: "approve", actionDigest: digest, late: true, at },
-  { type: "approval-refused", reason: "expired", conversation: "urn:conversation", at },
+  {
+    type: "approval-refused",
+    reason: "expired",
+    conversation: "urn:conversation",
+    signer: "urn:signer",
+    at,
+  },
   {
     type: "items-deleted",
     items: ["urn:item:2", "urn:item:1"],
@@ -207,7 +290,10 @@ it.each(records)("round-trips and shape-validates $type", async (record) => {
   const graph = recordGraphIri(entry.hash);
   const dataset = recordEntryDataset(entry);
   expect(dataset.getGraphs(null, null, null).map((term) => term.value)).toEqual([graph]);
-  const payloadType = REQUIRED_TYPED_RECORDS.get(record.type) ?? awp + "UntypedRecord";
+  const payloadType =
+    record.type === "agreement"
+      ? awp + "AgreementRecord"
+      : (REQUIRED_TYPED_RECORDS.get(record.type) ?? awp + "UntypedRecord");
   const payload = dataset.getObjects(graph, awp + "record", graph)[0]!;
   expect(dataset.countQuads(payload, rdfType, payloadType, graph)).toBe(1);
   const decoded = recordEntryFrom(readNQuads(writeNQuads(dataset)), graph);
@@ -594,6 +680,7 @@ it.each([
 });
 
 const legacyRecords: (JsonObject & { type: string })[] = [
+  formation,
   { type: "duplicate", message: "urn:message", interrupted: false, at },
   { type: "items-deleted", items: ["urn:item:1"], at },
   { ...gateCheck, conversation: "urn:conversation" },

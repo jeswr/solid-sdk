@@ -77,7 +77,7 @@
     }
   ],
   "generated": {
-    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
+    "commit": "1dceaf42ea6c261a4aeeb878634a7eb47d13542c",
     "core": "scripted",
     "statement": "sha-256:8b62712a01ff5d45cd5da38eb9bdb137768f9d6814e977ba561dbe0c4c365ebf"
   },
@@ -1199,14 +1199,13 @@
       "seq": 25,
       "step": 3,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:d374687c55a7fd4930b84aa3ed7020aeff55fc609b95edb784359348e3c3f091",
+      "actionDigest": "sha-256:8e59ae9d37d6f2ec928f0e0315a43bdc3cbf3949b62b8f8fd7974c50a190976c",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:agent-handoff",
-        "operation": "urn:op:agent-handoff",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-agent-handoff-branch-2:owner-agent:0001",
         "recipient": "urn:fictional:agent-handoff:subject",
-        "purpose": "urn:purpose:delivery",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -1233,14 +1232,13 @@
       "seq": 26,
       "step": 3,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:d374687c55a7fd4930b84aa3ed7020aeff55fc609b95edb784359348e3c3f091",
+      "actionDigest": "sha-256:8e59ae9d37d6f2ec928f0e0315a43bdc3cbf3949b62b8f8fd7974c50a190976c",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:agent-handoff",
-        "operation": "urn:op:agent-handoff",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-agent-handoff-branch-2:owner-agent:0001",
         "recipient": "urn:fictional:agent-handoff:subject",
-        "purpose": "urn:purpose:delivery",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -1259,36 +1257,21 @@
           "clause": "CORE-OUT-3"
         }
       ],
-      "resolution": {
-        "question": "Is A taxpayer a party I can send A service agent hands a customer to a partner's agent to?",
-        "path": [
-          {
-            "at": "The tax authority's own list",
-            "kind": "own-list",
-            "says": "A taxpayer is accepted for A service agent hands a customer to a partner's agent."
-          }
-        ],
-        "answer": "Accepted, for A service agent hands a customer to a partner's agent only."
-      },
       "reason": "recipient-established",
-      "caption": "A taxpayer: Accepted, for A service agent hands a customer to a partner's agent only.",
-      "gateRun": 1,
-      "linked": [
-        "sha-256:583d5b38ae4fec9e2c8928dc17f253059d55f26a1798684aededc01791764d38"
-      ]
+      "caption": "A taxpayer's agent is reached through the key pinned when the two were introduced.",
+      "gateRun": 1
     },
     {
       "seq": 27,
       "step": 3,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:d374687c55a7fd4930b84aa3ed7020aeff55fc609b95edb784359348e3c3f091",
+      "actionDigest": "sha-256:8e59ae9d37d6f2ec928f0e0315a43bdc3cbf3949b62b8f8fd7974c50a190976c",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:agent-handoff",
-        "operation": "urn:op:agent-handoff",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-agent-handoff-branch-2:owner-agent:0001",
         "recipient": "urn:fictional:agent-handoff:subject",
-        "purpose": "urn:purpose:delivery",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -1310,14 +1293,13 @@
       "seq": 28,
       "step": 3,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:d374687c55a7fd4930b84aa3ed7020aeff55fc609b95edb784359348e3c3f091",
+      "actionDigest": "sha-256:8e59ae9d37d6f2ec928f0e0315a43bdc3cbf3949b62b8f8fd7974c50a190976c",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:agent-handoff",
-        "operation": "urn:op:agent-handoff",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-agent-handoff-branch-2:owner-agent:0001",
         "recipient": "urn:fictional:agent-handoff:subject",
-        "purpose": "urn:purpose:delivery",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -1339,14 +1321,13 @@
       "seq": 29,
       "step": 3,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:d374687c55a7fd4930b84aa3ed7020aeff55fc609b95edb784359348e3c3f091",
+      "actionDigest": "sha-256:8e59ae9d37d6f2ec928f0e0315a43bdc3cbf3949b62b8f8fd7974c50a190976c",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:agent-handoff",
-        "operation": "urn:op:agent-handoff",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-agent-handoff-branch-2:owner-agent:0001",
         "recipient": "urn:fictional:agent-handoff:subject",
-        "purpose": "urn:purpose:delivery",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -1368,14 +1349,13 @@
       "seq": 30,
       "step": 3,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:d374687c55a7fd4930b84aa3ed7020aeff55fc609b95edb784359348e3c3f091",
+      "actionDigest": "sha-256:8e59ae9d37d6f2ec928f0e0315a43bdc3cbf3949b62b8f8fd7974c50a190976c",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:agent-handoff",
-        "operation": "urn:op:agent-handoff",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-agent-handoff-branch-2:owner-agent:0001",
         "recipient": "urn:fictional:agent-handoff:subject",
-        "purpose": "urn:purpose:delivery",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -1406,14 +1386,13 @@
       "seq": 31,
       "step": 3,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:d374687c55a7fd4930b84aa3ed7020aeff55fc609b95edb784359348e3c3f091",
+      "actionDigest": "sha-256:8e59ae9d37d6f2ec928f0e0315a43bdc3cbf3949b62b8f8fd7974c50a190976c",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:agent-handoff",
-        "operation": "urn:op:agent-handoff",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-agent-handoff-branch-2:owner-agent:0001",
         "recipient": "urn:fictional:agent-handoff:subject",
-        "purpose": "urn:purpose:delivery",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -1432,14 +1411,13 @@
       "seq": 32,
       "step": 3,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:d374687c55a7fd4930b84aa3ed7020aeff55fc609b95edb784359348e3c3f091",
+      "actionDigest": "sha-256:8e59ae9d37d6f2ec928f0e0315a43bdc3cbf3949b62b8f8fd7974c50a190976c",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:agent-handoff",
-        "operation": "urn:op:agent-handoff",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-agent-handoff-branch-2:owner-agent:0001",
         "recipient": "urn:fictional:agent-handoff:subject",
-        "purpose": "urn:purpose:delivery",
         "evidence": []
       },
       "part": "transport",

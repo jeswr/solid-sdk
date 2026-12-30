@@ -68,6 +68,12 @@ import type { TransmissionRecord } from "../runtime/transmission.js";
 import { decodeSnapshotEntry, readLocalStoreFile } from "../wire/store-quads.js";
 
 export interface SeenEntry {
+  /** The profile selection that governed this delivery, fixed across restarts. */
+  readonly usageControl?: {
+    readonly configuration: string;
+    readonly version: string;
+    readonly vocabularies: readonly string[];
+  };
   readonly digest: string;
   /** Digest of the received wire bytes for replay budgeting. */
   readonly wireDigest?: string;
@@ -157,6 +163,9 @@ export interface EffectState {
   readonly conversation: Iri;
   readonly basis: Iri;
   readonly params: Json;
+  readonly erasedParamsDigest?: string;
+  /** Outbound message that closed the conversation before this agreement plan finished. */
+  readonly closedBy?: Iri;
   readonly intentDigest: string;
   /** Parties whose identities or authority were checked before executing this effect. */
   readonly authorities?: readonly Iri[];
@@ -286,7 +295,10 @@ export interface RuntimeState {
       direction: "in" | "out";
       conversation: string;
       digest: string;
-      jws: string;
+      /** A deletion leaves only the message metadata and proof digest. */
+      jws?: string;
+      proofDigest?: string;
+      kind?: string;
       /** Local recording time and digest of the original envelope bytes. */
       recordedAt?: string;
       envelopeDigest?: string;
@@ -294,6 +306,19 @@ export interface RuntimeState {
       credentialsAdmitted?: boolean;
       /** Which presentation passed when the message offered several. */
       representationIndex?: number;
+      requestPurpose?: Iri;
+      performancePending?: boolean;
+      /** The first final decision on this offer, checkpointed before release. */
+      settledAccept?: Iri;
+      settledDigest?: string;
+      settledWire?: string;
+      settledConfiguration?: string;
+      settledUsage?: string;
+      settledUntil?: string;
+      refusalReason?: import("../core/types.js").ReasonCode;
+      /** A verified answer to an acceptance, even after the conversation is compacted. */
+      answer?: Iri;
+      acceptanceReceipt?: boolean;
     }
   >;
   precedenceHolds: Record<string, import("../gates/common.js").AdmittedFact>;

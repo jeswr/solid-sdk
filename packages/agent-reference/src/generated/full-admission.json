@@ -2,1406 +2,8 @@
   {
     "code": "invalid-invariant",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#9b14e5325fa2acc2cfbb559582f1dec02a271f80fdc5f748a534418a7067ae37-Accept-kind",
-    "message": "property hasValue requires an admitted scalar or enum field"
-  },
-  {
-    "code": "invalid-invariant",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#d12e0009ca461db7185ae7c412196bdf342028125ac907bd17f31a1828ab90c2-Challenge-kind",
-    "message": "property hasValue requires an admitted scalar or enum field"
-  },
-  {
-    "code": "invalid-invariant",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#bbc7e2ecb881f71c1a4b0d318b10e64328775198a824a5e34015dd446535bcf5-Deliver-kind",
-    "message": "property hasValue requires an admitted scalar or enum field"
-  },
-  {
-    "code": "invalid-invariant",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#fa4dd41eaf956c65a0f7ab3180934e6f495f53755f56f9e6818c2b2202d0b508-Describe-kind",
-    "message": "property hasValue requires an admitted scalar or enum field"
-  },
-  {
-    "code": "invalid-invariant",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#f38a41cbef4c3a624153a8a7f815d33dde6fb6fa46e6d3e30242a7d79c85f73d-Description-kind",
-    "message": "property hasValue requires an admitted scalar or enum field"
-  },
-  {
-    "code": "invalid-invariant",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#c59abddb68e742c0273f322f27e8d6b3cdd51b236234e2a2498e41f372c86dcf-Indeterminate-kind",
-    "message": "property hasValue requires an admitted scalar or enum field"
-  },
-  {
-    "code": "invalid-invariant",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#77c6b2ba1403b0afc9ca638b083d748bd70ce90489e53ded74dfce1d424e7d66-Invoke-kind",
-    "message": "property hasValue requires an admitted scalar or enum field"
-  },
-  {
-    "code": "invalid-invariant",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#b1585caf3775cfe52c004d93fdc8dcc504ef31e3427e369d5b2a9a672f9a8262-Propose-kind",
-    "message": "property hasValue requires an admitted scalar or enum field"
-  },
-  {
-    "code": "invalid-invariant",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#6f1b3418877d3d7cada3b893a8c07459dc3f9df7a1fab0d13110b9a9492c87cc-Receipt-kind",
-    "message": "property hasValue requires an admitted scalar or enum field"
-  },
-  {
-    "code": "invalid-invariant",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#741b67882d88fbdd4441a53d71b94612e6e66de332263a3ccd8a98ae73dbe26b-Refuse-kind",
-    "message": "property hasValue requires an admitted scalar or enum field"
-  },
-  {
-    "code": "invalid-invariant",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#75cdb8d61c1bbda5e856fee2a3a8fac6dbab238febaaf97f712cef585ed74d63-Unsupported-kind",
-    "message": "property hasValue requires an admitted scalar or enum field"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#ParticipantRefShape",
-    "message": "http://www.w3.org/ns/shacl#closed: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#ParticipantRefShape",
-    "message": "http://www.w3.org/ns/shacl#ignoredProperties: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#AudienceRefShape",
-    "message": "http://www.w3.org/ns/shacl#closed: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#AudienceRefShape",
-    "message": "http://www.w3.org/ns/shacl#ignoredProperties: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#OperationRefShape",
-    "message": "http://www.w3.org/ns/shacl#closed: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#OperationRefShape",
-    "message": "http://www.w3.org/ns/shacl#ignoredProperties: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
     "subject": "https://w3id.org/jeswr/awp#EvidenceItemShape",
-    "message": "http://www.w3.org/ns/shacl#xone: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#c9868799a92f1e9d4992902530ef2eadae53743c290f4ca8f67d946e0c3b1628-EvidenceItem-verifiableCredential",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#c9868799a92f1e9d4992902530ef2eadae53743c290f4ca8f67d946e0c3b1628-EvidenceItem-verifiableCredential",
-    "message": "http://www.w3.org/ns/shacl#node: inline or unprojected sh:node reference"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#c9868799a92f1e9d4992902530ef2eadae53743c290f4ca8f67d946e0c3b1628-EvidenceItem-verifiableCredential",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#84d3820cf35e1cb5f95cc944a3322fb3d5b42803bf87036f5e2e9faf9cc7e735-VerifiableCredential-credentialSubject",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#473a8d160d81856db2a647087f1e5abf58fe578f98e2a243e01c7184ebf8ebdd-VerifiableCredential-credentialStatus",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#ea763ee986922a3d58e35f6902f929e508ceb3976ae5c4c83cdbd63edfc79857-VerifiableCredential-proof",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#DescribeBodyShape",
-    "message": "http://www.w3.org/ns/shacl#closed: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#DescribeBodyShape",
-    "message": "http://www.w3.org/ns/shacl#ignoredProperties: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#627270dc6a3f0dfdf2f25042118127ddf4718a9a76ea701c23a62bba4b4bc7b9-DescribeBody-want",
-    "message": "http://www.w3.org/ns/shacl#or: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#e774d0bec4e4a5970f161d1a3b57d99e5a79b730ea0c26ca5a662e8965ff931b-n217",
-    "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#bf27e6db86d67321e7a13b8cac09702d00c51c01eadc974b5e737b775528f669-n467",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#bf27e6db86d67321e7a13b8cac09702d00c51c01eadc974b5e737b775528f669-n467",
-    "message": "http://www.w3.org/ns/shacl#node: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#DescriptionBodyShape",
-    "message": "http://www.w3.org/ns/shacl#closed: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#DescriptionBodyShape",
-    "message": "http://www.w3.org/ns/shacl#ignoredProperties: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#6021fabd3fe83dc8978f749ad896ca1a3a348862e3f3301475d3eabd1e6af60e-DescriptionBody-description",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#6021fabd3fe83dc8978f749ad896ca1a3a348862e3f3301475d3eabd1e6af60e-DescriptionBody-description",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#ProposeBodyShape",
-    "message": "http://www.w3.org/ns/shacl#closed: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#ProposeBodyShape",
-    "message": "http://www.w3.org/ns/shacl#ignoredProperties: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#e4c5d634f2e9ea393a27bc84fd126a314b0fe1efdcbab5d3ca4b764ab9eb5c71-ProposeBody-operation",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#e4c5d634f2e9ea393a27bc84fd126a314b0fe1efdcbab5d3ca4b764ab9eb5c71-ProposeBody-operation",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#0d31fbaf2972e1e7b59925464b9029be86353d7020c9b0c5bdaa144561d5001d-ProposeBody-terms",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#0d31fbaf2972e1e7b59925464b9029be86353d7020c9b0c5bdaa144561d5001d-ProposeBody-terms",
-    "message": "http://www.w3.org/ns/shacl#or: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#f7454c521854270b269163ff6ae8a7bbec84d7798c62d9da3404696cd5a8c315-n396",
-    "message": "http://www.w3.org/ns/shacl#node: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#AcceptBodyShape",
-    "message": "http://www.w3.org/ns/shacl#closed: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#AcceptBodyShape",
-    "message": "http://www.w3.org/ns/shacl#ignoredProperties: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#795b4064ae30ed0a09db6d4b6e4d92bf09c50119c65a10cd5da816156f225483-AcceptBody-selection",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#795b4064ae30ed0a09db6d4b6e4d92bf09c50119c65a10cd5da816156f225483-AcceptBody-selection",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#ChallengeBodyShape",
-    "message": "http://www.w3.org/ns/shacl#closed: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#ChallengeBodyShape",
-    "message": "http://www.w3.org/ns/shacl#ignoredProperties: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#1b8ee3c7eb2578c2d87f7cad14843c9a3f77c6fd824cc4f8bea232bb6e1bf121-ChallengeBody-needs",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#RefuseBodyShape",
-    "message": "http://www.w3.org/ns/shacl#closed: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#RefuseBodyShape",
-    "message": "http://www.w3.org/ns/shacl#ignoredProperties: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#InvokeBodyShape",
-    "message": "http://www.w3.org/ns/shacl#closed: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#InvokeBodyShape",
-    "message": "http://www.w3.org/ns/shacl#ignoredProperties: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#55b7d274ba221a4cf1ace2a2a8d3d0bb538470f7e4801ebb9ad2394e3b309d62-InvokeBody-challenge",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#55b7d274ba221a4cf1ace2a2a8d3d0bb538470f7e4801ebb9ad2394e3b309d62-InvokeBody-challenge",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#19442a7a75f04cb24f07e7d743cb60ce11f2748090e7bcef166c3909cbb997c2-InvokeBody-operation",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#19442a7a75f04cb24f07e7d743cb60ce11f2748090e7bcef166c3909cbb997c2-InvokeBody-operation",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#d7c7d7d633c115c696b4c4b6edce7d39b8b503b2b7a857eb68a88e5ec87a9633-InvokeBody-input",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#d7c7d7d633c115c696b4c4b6edce7d39b8b503b2b7a857eb68a88e5ec87a9633-InvokeBody-input",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#1a650f6067b6229504b1dbb27c14bb9c6148488cbce342c92d351245f311ecc1-InvokeBody-basis",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#1a650f6067b6229504b1dbb27c14bb9c6148488cbce342c92d351245f311ecc1-InvokeBody-basis",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#RequestBasisShape",
-    "message": "http://www.w3.org/ns/shacl#xone: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#DeliverBodyShape",
-    "message": "http://www.w3.org/ns/shacl#closed: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#DeliverBodyShape",
-    "message": "http://www.w3.org/ns/shacl#ignoredProperties: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#513475dcba57c80044d42d16c026ebfbc1d184b38b775922ad5c5b92a209e179-DeliverBody-basis",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#513475dcba57c80044d42d16c026ebfbc1d184b38b775922ad5c5b92a209e179-DeliverBody-basis",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#d249e396bd84fe1537e6da7759e404b829c480603dbc8a8e16abcd1e8625ed49-DeliverBody-operation",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#d249e396bd84fe1537e6da7759e404b829c480603dbc8a8e16abcd1e8625ed49-DeliverBody-operation",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#9aff6cab208bf08d7577635b028416795cb8fdc9625b0efb8b7731b9697a3e6d-DeliverBody-output",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#9aff6cab208bf08d7577635b028416795cb8fdc9625b0efb8b7731b9697a3e6d-DeliverBody-output",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#ReceiptBodyShape",
-    "message": "http://www.w3.org/ns/shacl#closed: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#ReceiptBodyShape",
-    "message": "http://www.w3.org/ns/shacl#ignoredProperties: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#4931ff26cae7fee439521a0e166bc161151afb05558fff2a734d0dd93acdc46a-ReceiptBody-observed",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#4931ff26cae7fee439521a0e166bc161151afb05558fff2a734d0dd93acdc46a-ReceiptBody-observed",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#UnsupportedBodyShape",
-    "message": "http://www.w3.org/ns/shacl#closed: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#UnsupportedBodyShape",
-    "message": "http://www.w3.org/ns/shacl#ignoredProperties: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#IndeterminateBodyShape",
-    "message": "http://www.w3.org/ns/shacl#closed: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#IndeterminateBodyShape",
-    "message": "http://www.w3.org/ns/shacl#ignoredProperties: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#15eec47c0dc06cffb1f473d331bc50aae34bc37858a5c23314313f38bd8e1a49-ContentPart-bytes",
-    "message": "http://www.w3.org/ns/shacl#or: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#MessageShape",
-    "message": "http://www.w3.org/ns/shacl#closed: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#MessageShape",
-    "message": "http://www.w3.org/ns/shacl#ignoredProperties: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#5c6581356e9892f8cec0107a845a73d77edb54ee685eb7300d1522c2d80ed4d4-Message-from",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#5c6581356e9892f8cec0107a845a73d77edb54ee685eb7300d1522c2d80ed4d4-Message-from",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#786ae38bbdab1d617c716d1fe18972ec6e11d8bb5afd172ba3724f19dbd046be-Message-to",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#786ae38bbdab1d617c716d1fe18972ec6e11d8bb5afd172ba3724f19dbd046be-Message-to",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#e05e8b6da53771b47d1054cdc4e30e1121e8ef696a3a9f2a1e7d4acbec4b3114-Message-authorship",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#e05e8b6da53771b47d1054cdc4e30e1121e8ef696a3a9f2a1e7d4acbec4b3114-Message-authorship",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#0735c4f02f864cedb4bbeee4872175c296aab7eb959b97c56968e95429212931-Message-body",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#0fd071d46dbeaa7de5b11f5681624081cd8cb335c31c177019dc9d306fdb8b86-Message-evidence",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#0fd071d46dbeaa7de5b11f5681624081cd8cb335c31c177019dc9d306fdb8b86-Message-evidence",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#a3fca7b7333882c087faf5985bea9b4dcc4ad0b2c3a205f7cb09938c3c89ac29-Message-content",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#a3fca7b7333882c087faf5985bea9b4dcc4ad0b2c3a205f7cb09938c3c89ac29-Message-content",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#3af9ec1a737e453534a61479d59ec9844a0ee9890a2642b222445d9d520d43ce-Message-proof",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#8735fdb9d80cb89b29e95bd72d03f7e8d97277eb0349bb1ddf521702b0f1a212-SourceAuthorityAssessment-rule",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#8735fdb9d80cb89b29e95bd72d03f7e8d97277eb0349bb1ddf521702b0f1a212-SourceAuthorityAssessment-rule",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#68492381fd2d51bec133f7254737482048b1a62af3101bdb055e98f8f5c22f7d-ActionIntent-parameters",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#68492381fd2d51bec133f7254737482048b1a62af3101bdb055e98f8f5c22f7d-ActionIntent-parameters",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#05c0360f68ffa57453f7134ae3f3cae788a726467612e9a646832695b02cba39-AuthorisationDecision-action",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#05c0360f68ffa57453f7134ae3f3cae788a726467612e9a646832695b02cba39-AuthorisationDecision-action",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#832ba73c97183190effb0562d5eb97024cb06f9eb652c1bcff4ecf6306c38ae4-AuthorisationDecision-policy",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#832ba73c97183190effb0562d5eb97024cb06f9eb652c1bcff4ecf6306c38ae4-AuthorisationDecision-policy",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#8145f23d00d04ff0bb993c83774b40a493c8ffbdb9d2066473740ed0f36f401f-Agreement-operation",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#8145f23d00d04ff0bb993c83774b40a493c8ffbdb9d2066473740ed0f36f401f-Agreement-operation",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#803dda6b515e9502398b362af0daaf2b0f2772dd7029891f4d359ce455cb5664-Agreement-terms",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#803dda6b515e9502398b362af0daaf2b0f2772dd7029891f4d359ce455cb5664-Agreement-terms",
-    "message": "http://www.w3.org/ns/shacl#or: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#4e5b9d0202a529a37f6814e642379150d278b0e14a9f25eee7f994aeee2558ea-n486",
-    "message": "http://www.w3.org/ns/shacl#node: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#385956897482ecec4e55c3ad1c79450116a3f3e3c5a8eb7682985c1e4e2c48d7-Agreement-selection",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#385956897482ecec4e55c3ad1c79450116a3f3e3c5a8eb7682985c1e4e2c48d7-Agreement-selection",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#4e362c93aff9639e230c8194acfda5aab10f40103be475bf890b0c9152f56ad5-Agreement-offeror",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#4e362c93aff9639e230c8194acfda5aab10f40103be475bf890b0c9152f56ad5-Agreement-offeror",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#46598eef08a5b09dc1553c618905711a1f0258376a91a80a4cef5cddaa96d7c8-Agreement-acceptor",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#46598eef08a5b09dc1553c618905711a1f0258376a91a80a4cef5cddaa96d7c8-Agreement-acceptor",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#10873e1d80c85381054d84c8180c06735e980716cf534367c5592f6d6b31a831-OutcomeRecord-observed",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#e881d68fcc71f6406cd796146b4e98f10aa615d51f25fd955301b404793423a5-StatementSubject-value",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#a2c986f15e7ac6df8decc3f1fead6fc05e305f493455d951bed49569b1d34fb1-StatementSubject-terms",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#PayActionShape",
-    "message": "http://www.w3.org/ns/shacl#closed: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#PayActionShape",
-    "message": "http://www.w3.org/ns/shacl#ignoredProperties: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#InvoiceShape",
-    "message": "http://www.w3.org/ns/shacl#closed: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#InvoiceShape",
-    "message": "http://www.w3.org/ns/shacl#ignoredProperties: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#fa520d998fa6420bc67616daae08e6b60cb2746d4987de88fcf9828baf30f1b9-Policy-permission",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#5de809ebed7e98af90f5cf288b081f7577aaccaf2eb82bca7ed56c949abe0e2f-Policy-prohibition",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#3ca8689be636d20b7db7efd07ba2cbd49909fdd39a568c38a26edd166785af6e-Policy-duty",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#c3c82e04d715a2447722cd99439c32d7ce06dbffd281902b4ead99ac0cd9e8d4-Describe-body",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#c3c82e04d715a2447722cd99439c32d7ce06dbffd281902b4ead99ac0cd9e8d4-Describe-body",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#5d82556c2f3b00b3fc50f28cb2b3bf89a5e40176414ee6478a60cccd71a37349-Description-body",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#5d82556c2f3b00b3fc50f28cb2b3bf89a5e40176414ee6478a60cccd71a37349-Description-body",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#079f23627e13298737292af1d7e6f863c7c731013850396e60cdf4c8da3ea0ab-Propose-body",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#079f23627e13298737292af1d7e6f863c7c731013850396e60cdf4c8da3ea0ab-Propose-body",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#ec1f303cb09f2609c2e904620f691b39ed3de884a5f22a731bf09fd2436816d0-Accept-body",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#ec1f303cb09f2609c2e904620f691b39ed3de884a5f22a731bf09fd2436816d0-Accept-body",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#503ace43dee725c9407ed7e42432ad97bb68f09cd2a05e9823dcd4dd0543e5f9-Refuse-body",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#503ace43dee725c9407ed7e42432ad97bb68f09cd2a05e9823dcd4dd0543e5f9-Refuse-body",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#3db3d58f2837007da407395124feefe6109d139cba376f34f2770c8752fad4ef-Challenge-body",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#3db3d58f2837007da407395124feefe6109d139cba376f34f2770c8752fad4ef-Challenge-body",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#b925884efbf4a17be08c367729162cc32a645f3274c3cd95f04c561e47c1baea-Invoke-body",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#b925884efbf4a17be08c367729162cc32a645f3274c3cd95f04c561e47c1baea-Invoke-body",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#a3e1649b9ab6d2b628f7eb1e550971fa6b8d168e57cb642a631b07b7c03c5262-Deliver-body",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#a3e1649b9ab6d2b628f7eb1e550971fa6b8d168e57cb642a631b07b7c03c5262-Deliver-body",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#3f7d8a1e5548551b3d309eecc04ed8f3327416272c46cfdcf4da56df4e18372c-Receipt-body",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#3f7d8a1e5548551b3d309eecc04ed8f3327416272c46cfdcf4da56df4e18372c-Receipt-body",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#d86bd67d5626fcd1b6368f23496626e3af12e443673dcffc1dfa20e2009f8292-Unsupported-body",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#d86bd67d5626fcd1b6368f23496626e3af12e443673dcffc1dfa20e2009f8292-Unsupported-body",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#50be10e433f2cda28200270ddd1d28c782a5c648e8e5e3b11afeabfa61a29d0d-Indeterminate-body",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#50be10e433f2cda28200270ddd1d28c782a5c648e8e5e3b11afeabfa61a29d0d-Indeterminate-body",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#b42e1ccaaa0bec64d0a0011373d0d29239640fbba19dafc92d7c78b6ab689712-StatementSubject-temporal",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#b42e1ccaaa0bec64d0a0011373d0d29239640fbba19dafc92d7c78b6ab689712-StatementSubject-temporal",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#StatementPeriodShape",
-    "message": "http://www.w3.org/ns/shacl#closed: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#StatementPeriodShape",
-    "message": "http://www.w3.org/ns/shacl#ignoredProperties: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#c733af061e852a81bb3edbc1c3499e0e444ac0f4662a44c96b74eab165cbc169-PayAction-price",
-    "message": "http://www.w3.org/ns/shacl#minExclusive: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#881b52ff5e305bd195696822d2441c4c2e7bc3b9fc6c180308c2e5a91ca6121a-PayAction-instalment",
-    "message": "http://www.w3.org/ns/shacl#pattern: unknown pattern; no reviewed closed guard"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#ddfee968c8045ae34aa0dd197167aa71caf879b72d7acea601eb32329384b4eb-PayAction-agreement",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#84d16926512f90e789f2f54f7278f91093519d065d43da03e6360bc5f1e9e440-Invoice-totalPaymentDue",
-    "message": "http://www.w3.org/ns/shacl#minExclusive: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#PaymentReceiptShape",
-    "message": "http://www.w3.org/ns/shacl#closed: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#PaymentReceiptShape",
-    "message": "http://www.w3.org/ns/shacl#ignoredProperties: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#51942a2bd662f17d433308b9af791efac7298ddef884e36bb4e6359482b84927-PaymentReceipt-about",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#8c02e83431af59118dd6b2e8de8d352efdcfe6461e802666acbce63fe878295a-PaymentReceipt-price",
-    "message": "http://www.w3.org/ns/shacl#minExclusive: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#CompensationOfferShape",
-    "message": "http://www.w3.org/ns/shacl#closed: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#CompensationOfferShape",
-    "message": "http://www.w3.org/ns/shacl#ignoredProperties: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#4f7c6d0755a4f003fc87f278c2cf8cff8422da19f7e823459306c396a8e0d7d5-Offer-permission",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#d8da439d656ad975e1130e0c4c8cbd1130fb876fe140b5315484ae2aa25bdcd5-Offer-duty",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#92adc8d1c3ed308ade72191b0bef759a0332dbb605250e9f0d30648456bfb8d7-Offer-instalment",
-    "message": "http://www.w3.org/ns/shacl#pattern: unknown pattern; no reviewed closed guard"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#CompensationDutyShape",
-    "message": "http://www.w3.org/ns/shacl#closed: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#CompensationDutyShape",
-    "message": "http://www.w3.org/ns/shacl#ignoredProperties: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#7aab3bbc7ae5f29a5b66deb67dfffbbdf06e0411f7e503c2ae5e7af3041ecbe0-Duty-constraint",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#CompensationConstraintShape",
-    "message": "http://www.w3.org/ns/shacl#closed: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#CompensationConstraintShape",
-    "message": "http://www.w3.org/ns/shacl#ignoredProperties: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#87805da332b163c6c0d25dbc2dc07d16c3e1ee48de71249694deec768b24a60a-Constraint-rightOperand",
-    "message": "http://www.w3.org/ns/shacl#minExclusive: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#ServicePermissionShape",
-    "message": "http://www.w3.org/ns/shacl#closed: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#ServicePermissionShape",
-    "message": "http://www.w3.org/ns/shacl#ignoredProperties: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#0cc678a5ac79041ca61b255e7c71718e55d9bc77e87b309edab79abcbf46f119-EvidenceItem-credentialDigest",
-    "message": "http://www.w3.org/ns/shacl#pattern: unknown pattern; no reviewed closed guard"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#NamedValueCollectionShape",
-    "message": "http://www.w3.org/ns/shacl#node: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#NamedValueCollectionShape",
-    "message": "http://www.w3.org/ns/shacl#class: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#ItemListShape",
-    "message": "http://www.w3.org/ns/shacl#closed: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#ItemListShape",
-    "message": "http://www.w3.org/ns/shacl#ignoredProperties: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#46c92cfd0768ddcd2be741d0faca8d85cfa13ac0d3bf069554475652d9471c3b-ItemList-itemListElement",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#NamedValueShape",
-    "message": "http://www.w3.org/ns/shacl#closed: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#NamedValueShape",
-    "message": "http://www.w3.org/ns/shacl#ignoredProperties: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#NamedValueShape",
-    "message": "http://www.w3.org/ns/shacl#class: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#48a8dbc0fe3d6028d1249996631b438f2e13f6c6eae4057a703cc94941f6c2c6-PropertyValue-value",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: only IRI and Literal node kinds are projected"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#ListItemShape",
-    "message": "http://www.w3.org/ns/shacl#node: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#NullValueShape",
-    "message": "http://www.w3.org/ns/shacl#closed: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#NullValueShape",
-    "message": "http://www.w3.org/ns/shacl#ignoredProperties: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#ChallengeNeedsShape",
-    "message": "http://www.w3.org/ns/shacl#closed: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#ChallengeNeedsShape",
-    "message": "http://www.w3.org/ns/shacl#ignoredProperties: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#ChallengeNeedsShape",
-    "message": "http://www.w3.org/ns/shacl#xone: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#fe6b29965e6b1e9d037a01e838f62a911b5ce1b9601ff7d22f286023106ab7a5-LegacyCredentialSubject-statementPayload",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#e10173a30a1ba8f3316ee52db33d37c2dc9e19205b85af4ce77d8ebfa620b3b9-n66",
-    "message": "http://www.w3.org/ns/shacl#hasValue: hasValue requires a projected property"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#815fdf915599419f5f69ed526e87f462c1cd71c2dbe6ca7877885759ed10d9ab-n160",
-    "message": "http://www.w3.org/ns/shacl#hasValue: hasValue requires a projected property"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#dd381f35f17dc6ae7d47b7cf2cfb040b257544be13a80e99990316f2e96b6a3b-n248",
-    "message": "http://www.w3.org/ns/shacl#hasValue: hasValue requires a projected property"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#ee6d9df386bd146e09c2660a8934d8ed19ea8f484be242c083766842fb35c7fb-n429",
-    "message": "http://www.w3.org/ns/shacl#hasValue: hasValue requires a projected property"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#0f2ca0220671164f45d422a9dfc9c6330666767d28530cd1bf1e46ab001c02e0-n436",
-    "message": "http://www.w3.org/ns/shacl#hasValue: hasValue requires a projected property"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#EmbeddedEvidenceShape",
-    "message": "http://www.w3.org/ns/shacl#or: logical constraints require a projected NodeShape"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#e29bb262867361df66ddc76700f6274d2bd3dd843ccceb3e7d7edff0d2bd828f-n505",
-    "message": "http://www.w3.org/ns/shacl#node: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#e29bb262867361df66ddc76700f6274d2bd3dd843ccceb3e7d7edff0d2bd828f-n505",
-    "message": "http://www.w3.org/ns/shacl#class: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#4a7986c628b070404dfe68d6952cbd589602c1b6734fb66c29314bed8a866083-n500",
-    "message": "http://www.w3.org/ns/shacl#node: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#4a7986c628b070404dfe68d6952cbd589602c1b6734fb66c29314bed8a866083-n500",
-    "message": "http://www.w3.org/ns/shacl#class: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#a06c0d3320175762c1be5e224651666f62e49ef9c53145ffe0e52d0cd8a2f4d6-VerifiablePresentation-verifiableCredential",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#962840a47fb9d8900eca116c6e563bbec7294e02acb0834af8dd62ed6cf46023-ActionIntent-evidence",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#IntentEvidenceRefShape",
-    "message": "http://www.w3.org/ns/shacl#closed: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#IntentEvidenceRefShape",
-    "message": "http://www.w3.org/ns/shacl#ignoredProperties: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#0455d25e9ab9b6f6a2eb109544e286d5be27215ab1a1206c008f9d2507bb353c-n471",
-    "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#184c467e80d2167876eb14e2e673b0b31da09671a791045c5ffaa371f46ef928-n325",
-    "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#184c467e80d2167876eb14e2e673b0b31da09671a791045c5ffaa371f46ef928-n325",
-    "message": "http://www.w3.org/ns/shacl#node: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#ByteListShape",
-    "message": "http://www.w3.org/ns/shacl#node: no runtime projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#9fa8ea4352c350126e224c17839eaa99f5bde909466ab8b2403a581a344bd282-n460",
-    "message": "http://www.w3.org/ns/shacl#node: inline or unprojected sh:node reference"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#9fa8ea4352c350126e224c17839eaa99f5bde909466ab8b2403a581a344bd282-n460",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#479342f1fcf4a577ba6039590d9a2b1a83aa093ca6aacff9287aafe0ba1c1e59-n384",
-    "message": "http://www.w3.org/ns/shacl#minInclusive: numeric bounds require a numeric projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#479342f1fcf4a577ba6039590d9a2b1a83aa093ca6aacff9287aafe0ba1c1e59-n384",
-    "message": "http://www.w3.org/ns/shacl#maxInclusive: numeric bounds require a numeric projection"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#60ccb8128088b488b9b68d65ba2f704fe9f66e48b9bb5a4d8703d88282b8e4a1-Attachment-attachmentDigest",
-    "message": "http://www.w3.org/ns/shacl#pattern: unknown pattern; no reviewed closed guard"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#3435334f117bf41d2f309fcbd7c46898b501090b54787c3eaac15683d1e80381-VerifiableCredential-mandateCredential",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#AcceptedConfigurationsProperty",
-    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
-  },
-  {
-    "code": "unsupported-constraint",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#AcceptedConfigurationsProperty",
-    "message": "http://www.w3.org/ns/shacl#class: class conformance requires a composite link; advisory flat hints are omitted"
-  },
-  {
-    "code": "missing-cardinality",
-    "severity": "warning",
-    "subject": "http://www.w3.org/ns/odrl/2/duty",
-    "message": "property in https://w3id.org/jeswr/awp#PolicyShape states neither sh:minCount nor sh:maxCount (unbounded set — advisory)"
-  },
-  {
-    "code": "missing-cardinality",
-    "severity": "warning",
-    "subject": "http://www.w3.org/ns/odrl/2/permission",
-    "message": "property in https://w3id.org/jeswr/awp#PolicyShape states neither sh:minCount nor sh:maxCount (unbounded set — advisory)"
-  },
-  {
-    "code": "missing-cardinality",
-    "severity": "warning",
-    "subject": "http://www.w3.org/ns/odrl/2/prohibition",
-    "message": "property in https://w3id.org/jeswr/awp#PolicyShape states neither sh:minCount nor sh:maxCount (unbounded set — advisory)"
-  },
-  {
-    "code": "missing-cardinality",
-    "severity": "warning",
-    "subject": "https://schema.org/itemListElement",
-    "message": "property in https://w3id.org/jeswr/awp#ItemListShape states neither sh:minCount nor sh:maxCount (unbounded set — advisory)"
-  },
-  {
-    "code": "missing-cardinality",
-    "severity": "warning",
-    "subject": "https://w3id.org/jeswr/awp#kind",
-    "message": "property in https://w3id.org/jeswr/awp#AcceptShape states neither sh:minCount nor sh:maxCount (unbounded set — advisory)"
-  },
-  {
-    "code": "missing-cardinality",
-    "severity": "warning",
-    "subject": "https://w3id.org/jeswr/awp#evidence",
-    "message": "property in https://w3id.org/jeswr/awp#ActionIntentShape states neither sh:minCount nor sh:maxCount (unbounded set — advisory)"
-  },
-  {
-    "code": "missing-cardinality",
-    "severity": "warning",
-    "subject": "https://w3id.org/jeswr/awp#presentFields",
-    "message": "property in https://w3id.org/jeswr/awp#ActionIntentShape states neither sh:minCount nor sh:maxCount (unbounded set — advisory)"
-  },
-  {
-    "code": "missing-cardinality",
-    "severity": "warning",
-    "subject": "https://w3id.org/jeswr/awp#proofBinds",
-    "message": "property in https://w3id.org/jeswr/awp#AssuranceShape states neither sh:minCount nor sh:maxCount (unbounded set — advisory)"
-  },
-  {
-    "code": "missing-cardinality",
-    "severity": "warning",
-    "subject": "https://w3id.org/jeswr/awp#kind",
-    "message": "property in https://w3id.org/jeswr/awp#ChallengeShape states neither sh:minCount nor sh:maxCount (unbounded set — advisory)"
-  },
-  {
-    "code": "missing-cardinality",
-    "severity": "warning",
-    "subject": "https://w3id.org/jeswr/awp#kind",
-    "message": "property in https://w3id.org/jeswr/awp#DeliverShape states neither sh:minCount nor sh:maxCount (unbounded set — advisory)"
-  },
-  {
-    "code": "missing-cardinality",
-    "severity": "warning",
-    "subject": "https://w3id.org/jeswr/awp#kind",
-    "message": "property in https://w3id.org/jeswr/awp#DescribeShape states neither sh:minCount nor sh:maxCount (unbounded set — advisory)"
-  },
-  {
-    "code": "missing-cardinality",
-    "severity": "warning",
-    "subject": "https://w3id.org/jeswr/awp#presentFields",
-    "message": "property in https://w3id.org/jeswr/awp#DescribeBodyShape states neither sh:minCount nor sh:maxCount (unbounded set — advisory)"
-  },
-  {
-    "code": "missing-cardinality",
-    "severity": "warning",
-    "subject": "https://w3id.org/jeswr/awp#want",
-    "message": "property in https://w3id.org/jeswr/awp#DescribeBodyShape states neither sh:minCount nor sh:maxCount (unbounded set — advisory)"
-  },
-  {
-    "code": "missing-cardinality",
-    "severity": "warning",
-    "subject": "https://w3id.org/jeswr/awp#kind",
-    "message": "property in https://w3id.org/jeswr/awp#DescriptionShape states neither sh:minCount nor sh:maxCount (unbounded set — advisory)"
-  },
-  {
-    "code": "missing-cardinality",
-    "severity": "warning",
-    "subject": "https://w3id.org/jeswr/awp#kind",
-    "message": "property in https://w3id.org/jeswr/awp#IndeterminateShape states neither sh:minCount nor sh:maxCount (unbounded set — advisory)"
-  },
-  {
-    "code": "missing-cardinality",
-    "severity": "warning",
-    "subject": "https://w3id.org/jeswr/awp#kind",
-    "message": "property in https://w3id.org/jeswr/awp#InvokeShape states neither sh:minCount nor sh:maxCount (unbounded set — advisory)"
-  },
-  {
-    "code": "missing-cardinality",
-    "severity": "warning",
-    "subject": "https://w3id.org/jeswr/awp#content",
-    "message": "property in https://w3id.org/jeswr/awp#MessageShape states neither sh:minCount nor sh:maxCount (unbounded set — advisory)"
-  },
-  {
-    "code": "missing-cardinality",
-    "severity": "warning",
-    "subject": "https://w3id.org/jeswr/awp#evidence",
-    "message": "property in https://w3id.org/jeswr/awp#MessageShape states neither sh:minCount nor sh:maxCount (unbounded set — advisory)"
-  },
-  {
-    "code": "missing-cardinality",
-    "severity": "warning",
-    "subject": "https://w3id.org/jeswr/awp#presentFields",
-    "message": "property in https://w3id.org/jeswr/awp#MessageShape states neither sh:minCount nor sh:maxCount (unbounded set — advisory)"
-  },
-  {
-    "code": "missing-cardinality",
-    "severity": "warning",
-    "subject": "https://w3id.org/jeswr/awp#kind",
-    "message": "property in https://w3id.org/jeswr/awp#ProposeShape states neither sh:minCount nor sh:maxCount (unbounded set — advisory)"
-  },
-  {
-    "code": "missing-cardinality",
-    "severity": "warning",
-    "subject": "https://w3id.org/jeswr/awp#kind",
-    "message": "property in https://w3id.org/jeswr/awp#ReceiptShape states neither sh:minCount nor sh:maxCount (unbounded set — advisory)"
-  },
-  {
-    "code": "missing-cardinality",
-    "severity": "warning",
-    "subject": "https://w3id.org/jeswr/awp#kind",
-    "message": "property in https://w3id.org/jeswr/awp#RefuseShape states neither sh:minCount nor sh:maxCount (unbounded set — advisory)"
-  },
-  {
-    "code": "missing-cardinality",
-    "severity": "warning",
-    "subject": "https://w3id.org/jeswr/awp#kind",
-    "message": "property in https://w3id.org/jeswr/awp#UnsupportedShape states neither sh:minCount nor sh:maxCount (unbounded set — advisory)"
+    "message": "unsupported expression predicate http://www.w3.org/ns/shacl#name"
   },
   {
     "code": "unsupported-constraint",
@@ -1418,31 +20,31 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#7a9ab1329c551f7768cf9f03c0bf576834273d9295b5e82a68652f198c9ca689-n251",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#d0ffcba1734f7c843c53462458989eb4e81fd01bc1b9779837a76d9c4d1bc0ca-n245",
     "message": "http://www.w3.org/ns/shacl#pattern: unknown pattern; no reviewed closed guard"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#3a09228f49b00a47bfca6e9cb295d3f02740f59c781e1bb5b0f946f78b36fdbd-n34",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#a2575cd460e7208b83652504e859336df0a61c68a61e7b9b9a78180e91962f61-n43",
     "message": "http://www.w3.org/ns/shacl#minLength: minLength requires a string-valued projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#0fb7a50269b3384124cc90fa625e8f67ca0e6ef8183e8bdcbf03244a2f084777-n142",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#14426a67470ea63ab9b3feae6cf08b9d7b0d32cedfa3de63b991e3368e00d3ef-n231",
     "message": "http://www.w3.org/ns/shacl#and: logical constraints require a projected NodeShape"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#4c444ab10af7f222d46d8d812bc4605705eb0ab191b24031c88d1502c042e861-n212",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#25a257d1de7cd7c246168d2b9aa72f89398d43dff4d578cb077c17237e8b8cbb-n205",
     "message": "http://www.w3.org/ns/shacl#pattern: unknown pattern; no reviewed closed guard"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#9731e529c4c92e6b02cd22b14e2fa8241ca0155fb0ff1fa59739de697d29037d-n114",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#e5cd06274009d66a2ff2fa902101f04df4c2e32b21495e138b032e489dea44cb-n115",
     "message": "http://www.w3.org/ns/shacl#pattern: unknown pattern; no reviewed closed guard"
   },
   {
@@ -1616,13 +218,13 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#b48e9b1a128816e586ae346b27ed82156bb26e858594a72a952a80798c397470-n250",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#a1eb27cb9859d76fa43280db43acd2f052fa749c88294c009e38e77f0cfa42b2-n21",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#cae1845ffe0f90e9483f6f54aebbd21a3333b4ce29308f280dc7bb1c68c938b4-n1",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#acd49ad1cf37e08a4f8e18208c527bfdc7746e2ce5d00e0535db485ec5a34835-n34",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
@@ -1658,13 +260,13 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#6c2e2e4b98a43821d4b3a9d042311f755d6c95fb0c23036342040ee14d1ef751-n55",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#ce1cb4226b6e187a9f2c2690638b21490af1166dc48245214641b059896bf22b-n157",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#beec5b6da09c928a6844724ee9f09b6e9975d16002476af07cc40b8720ee5a0e-n222",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#7aabfcd2111014f2ee3a82f732bb6dc209ac9956c9a338979921d9142af48fc2-n4",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
@@ -1790,13 +392,13 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#7c00de4ea901ffffceb33b14c275faf586b41aba099c94caf373b04a1fd3a7c8-n171",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#44a0c8bf3ea12def3e1bc226edab4c81be006b52c2f716eb2e8b02456258cdd5-n172",
     "message": "http://www.w3.org/ns/shacl#node: inline or unprojected sh:node reference"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#7c00de4ea901ffffceb33b14c275faf586b41aba099c94caf373b04a1fd3a7c8-n171",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#44a0c8bf3ea12def3e1bc226edab4c81be006b52c2f716eb2e8b02456258cdd5-n172",
     "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
   },
   {
@@ -1808,19 +410,19 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#0a7b6242bf075e296e52bc5448cd44e9e8c70c2ffa26ac516db2c063c1738501-n133",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#86c1fe78293b1d365eab4c9c0d4380940cc55a3f62564fb0e8069dd161ff6b30-n195",
     "message": "http://www.w3.org/ns/shacl#or: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#9eec03cca98514d6e966ee88232cfce7cedff5d5c4aa96c09217201df8af457a-n221",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#f9bb05ad1ba1e0047a3664a4a7c96b7178cafb632809248a76923ea156497a8c-n230",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#589e793afdca305d8ce96dc797990a94fd863c69460795ccc794088d66765c5f-n151",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#dd1659f2d360ec9e1dc0cb4646d318211c05a9b286e9dac8d8f19a30eed74985-n252",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
@@ -1838,13 +440,13 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#749776a628973ad269726d5f4595c1bf2785e2952bb43a6cdc545952baad4e25-n76",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#0168af6f234d8e5a51e55924972e56840b2ed0fbc72fca0d2dc9711114060323-n144",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#a63ec7bb07213f1f8dc829cb2771031af4595e11af2dca172e1faf7f06f02214-n130",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#e41069cfef68ff9f841027d01d8ec800ca729b11603934da075109f0bc02bdab-n90",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
@@ -1856,13 +458,13 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#776c10da077f0da8c0240e4ae783d02e1378d0d747228ddf5e1faa5e0f0f74b0-n165",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#63caca60e053cd3b3ab31afb29e2267113f826f3066e78d5e4fd9119a3d3e48f-n63",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#4b52628645c6bf77dbdd05460b6f22ea1956301ec1f70e037380aadd4ae420c4-n100",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#70fb3166486a8ea88e9c2c65412e02b8ebaee920d387addc244e372887421d62-n154",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
@@ -1880,13 +482,13 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#a8fd355ee04368ce28785a40d18d1662581606c28d8f889ac921fb432fc0b8c2-n44",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#126b6e4ffdbeda6c616435d0ad411371615e1230107578b03eb8536668d088ec-n129",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#b9c6f64083db97fee8ade1f75036edd25c9d6af79bf89b318a8709100abee5a9-n54",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#7eb60b275945dc730b9bcb05ca18d1aadb3fdc015dd02f6a527ae9f3b7fbfeef-n133",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
@@ -1898,13 +500,13 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#0284d7cf1606e30cdf9013db18cfa6f0a5a8f7f87ec57129e67b479de011b408-n92",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#22fa11c3328f8f6e59eeec1a9947e0248ab69e978c34f3c65f7dc20fef99e792-n16",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#1c29ff73535ad5893909672fb06735c0f0dc2a7b6ddb476029a2f4c2bcc7a985-n260",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#61357496717549afd0f7deec0b44d136539124d4d3c0d37b7d6aa4cef2b8b22d-n29",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
@@ -1916,19 +518,19 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#18bd765b43ab6a6fd77db2be00398e9e6b8d8184f56ecaa3b5d3537c825e61dd-n256",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#dc48e344ec113e58786264b816d1e492c20ef9d32a5327bed3f746dcb8a94507-n103",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#70f61146d82ec9030ddaec70ff9115fc7214b6284d38435a5e9895f2c7f3f594-n193",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#2e278c62c540632c64eccc2cd3ffc16abe1f5dbf7eff10ed7e688ad06f2bb4a4-n255",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#4def2626b2eacd7615972854e6dd05c66496a1affd4aab5ca1615f47b5c963ff-n84",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#728866b61740a2770ceef1a76ab4ede8565e4e80f95e1d1f5a3a36417b6fd01d-n165",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
@@ -1964,19 +566,19 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#ea7f28083cc90fa6fcf9fa3a7598364bbeea1e197951ee55f65d90aff9a0ab2a-n5",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#09c8cf7652f2be88f47d2cad4217ae5c3fcfa2ae8334384ad4aca6ec8402199d-n137",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#812b29be2b4fa8e663194562f4bb23ee95b64165c649df9c8a7a1439870ba8c8-n248",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#fb644936f3e53031a18f609460a397cb432201f80153a93c26ddd201105baf66-n217",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#4fcea4b28a27df35e939379d33e23347fc474e6605971b2f3b2717424da4ba19-n242",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#a695f1ee4eb9665c2e75d8f98c5f637bf88c1be5f5cbce336d474a2ff1bf3aab-n88",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
@@ -1988,19 +590,19 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#3e69e09e726fae766093bbb35f76ea9ab74d0bfe3490fb511ac6870f8b5e861c-n128",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#ff70d7954ac879742a1632d47be1370ade67ca1f84f2a1c5fb7f57e3012972eb-n0",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#a884a203288cac48b7bb9db10dfbbb69c39b868f09201c8f311331baeffa027f-n139",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#b96cb7ea6762fbdddfadccc25175bcc6cc5b21d8a4784ef4b862fde4531c2747-n45",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#f0929e4e8ffacce3c8a75878f79fda5ffb0f2cbf14839d618dd271c8da69f709-n118",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#705c98978ecf09be75acf7826ba5c72b4b6519158b81896d92bb8e18a7cdaaea-n143",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
@@ -2012,13 +614,13 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#d571a936a39788eb87339d734f8b134b25a6cec8bd4cf977f3c274d5fb37e977-n115",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#d8a409db59482d45d88fa3d4fe41d2840cd13fd52dd134a30002cf3c7422c83d-n74",
     "message": "http://www.w3.org/ns/shacl#node: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#7c9946a9214d67b2148eacd6f299e4d7404e411b85b46c6d1879e79d7553d635-n67",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#95cd2f059350711247c18f6810e0ffc11ac4696e74caa297bdb75970ab4af803-n258",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
@@ -2030,13 +632,13 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#2f5de54765e478fa9dda31e21513c62751b4c02ae75efdc62e516aa50053c766-n154",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#bcfc41c6d3b70b9a6b6adce03debf12af8a23e422007aca6cb26ad2c691a4263-n79",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#0f2539667b9b77edee539db2426ce1cfd0b1f330b4be42cb930f3f50234476fb-n216",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#99d5ee1dfc171b677fd8cfc1186829c482eb2740edb3372bcbdca63fc92f90bf-n59",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
@@ -2054,19 +656,19 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#1cbb67a6f96af41324147ba75d4ea4797ebab31edc02616066f8cbdd8a34d183-n35",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#b9cad7a8967dff6d1672e7f768931db725ef10dd72d301d175278f713f29be77-n7",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#f2bc6372be72f478a61557dd669ddf2f3a11455fdcb9453c9316e88d0480a8ad-n129",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#3d9fa7a28f06a6fca9467d31ff1f2d05cd6e9058de25e6d255691fbd74ffaaf4-n185",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#21d6cdff771c6ed381437be9415d1d0ac3916ee01179cdfd88333e79befd73dd-n127",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#f0b6abe8b72fb13b072a9d74b562701c53a5a8aac00ac35f44d98b55a9f1c682-n224",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
@@ -2078,13 +680,13 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#1644cea140cabe315851c84f64d6ebdc314a78ffb037cf340c4802fbb8f31f2a-n18",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#ca9e58e50a3ce9624791bd113fb5dc1e99f1bc7a8ab265d50c291a64ceb4d435-n2",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#525b51ca7354c56ea40dcce9d3f243e404d4e4ecedf44be5f662812260727c59-n30",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#7c6f880a7f000fb2bdc6de0118d771cdf0a70a53f48a161cb551a1b7f90deaa9-n73",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
@@ -2096,19 +698,19 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#91b2e5556a5556c3f334ef393cf7fc66f19aec1b9d5fdd61ed08b449bbfcddea-n20",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#269249a9fc37d09b7de7d0cb031dcf3a4091ea1410aeb4225b4af95cd5709f40-n114",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#7d83b8cd7d509124a4d02608716193736c4808ac7b63f931a5ee286b9a09c28c-n123",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#0475f08f1363779619a478c04fba7c46fe52e438229f9a1ce22563f7a667c313-n155",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#f0ba02d8c9d98bcaf8e105876993b83c1199a0e1b49ef5fb145c40a41cd3b51c-n80",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#22b1e4e7e90fa2fcb1b3d40fd0ade7436f67ae274af6df82d8f1897aa85efaf9-n153",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
@@ -2120,13 +722,13 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#c1f003e09db59263ad8362b09090a78ea6ba2bf784d9b88d2bc212ab7ea80a8c-n240",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#ab496635fb742a5ce6228e00ef525a62b57e911cadd8078d8bb74e7252fa55d1-n147",
     "message": "http://www.w3.org/ns/shacl#node: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#c149aa3626f2bce8765273fdb75947f993bdf1457a090ffcd791458fd6dfa7f6-n93",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#22ddcf2dd2cb1af1d801b47f3033a79d5b7459e2b29821da513d5d86169ca482-n240",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
@@ -2138,13 +740,13 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#34eef3a8d82ab755a689f8bf235596ebe3111b34ad14fa7577dd243933ecf3ce-n175",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#004753289fb8d5fcd6b246835342b07bcde006857c387cd2d41b240505f82597-n130",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#9cea5ea417286bf9d6e8b35099e55eaf5939218b941da79a59a9fbc11274f9ee-n173",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#5cc8f81128e3ab84ff7021515b07aba7e531f872d3e073442ce61fc32ae59f7b-n264",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
@@ -2156,13 +758,13 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#b3e75fa73c385d350317145386692dede74564fdece865ab58267f8862c8c3a2-n255",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#bf31e80c0b708e5cfdd401bbeb2fcefb2e8f1a333441f30a100e12a4cec94439-n83",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#4acff44602fea70b8907d08f9052361014570edb64cdbd5a081b806c06c00927-n157",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#81a12c68c38f4bc54ac6ba3461ba7afc79a1cfd3c5bb643e1d5f11338bfb553b-n136",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
@@ -2174,13 +776,13 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#5730c6bf98ade41b959d5548b0845ce1ef7f1d2f9480e7bec860e1de770d7152-n79",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#36e5cbc0b7d7fd7df3b08d7693c44f3a95b34db963d81503ac3d3dc0175ad60b-n190",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#e29975e79ac163b39df554368a5a9b89c1b7777c3949305f2aff2a5c9b28e9d6-n263",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#074388cc7c89c227bdeb2386cec4caa6f1a00ab23c6ce36603bbb45a612a1778-n77",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
@@ -2192,13 +794,13 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#7b1968d294d4dba6aae18112799abc36682ca1d19b618c3a9664c6cb9c8d86eb-n197",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#6ce1b6a9edc7a0263ca662298e50929e027d61afd54757fd665eb0e04c79ef91-n37",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#e08ade4f25083af92a9f26c11c4c1d734525f2a4b0f0f9df428367299d40f8fd-n177",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#ca133969418ca269202a7524c3d9a9bddcc9594e3da158dc4756c8f1376dc267-n139",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
@@ -2216,13 +818,13 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#70041a965f99500d5322bcee3dcced3d169369ab0fb096228d1238530f698f39-n85",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#8f77a2295c96028fcac06d878f4d57a3a8feb2924226c16a2dc0f4869cd76df7-n78",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#97ab4386f43f66e5f68553826164e0615ad3d3d02de143b09fdc4be580ded7ac-n50",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#7b221e7c460c7747da931aea091ff55b10c2cb232c9bc24de3233171a453f21e-n101",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
@@ -2234,19 +836,19 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#22c7bb26a3910842fac27f2364e9f67eafc59a1a88878e261d0638209672be70-n207",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#00d73fd7dc0e659b5e8ea663ba2180147c51f584a86c7ddb1e03519fa1e54dbe-n181",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#3fd3db5092e38496e8f3543bd9b718f7cb6ae9d9db0257589e668d9caccfaedc-n7",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#734679bc9018b4469b861409320c2d99ceb59825bb745e059909b384aa1f3946-n14",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#e3c32f36f161b671272197cbdacc10cc51b83accb28145cdefdea159c145685a-n149",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#dbbed1ca8bdfb0eda02afa0aeca1978c67d943e22b1e04a9976f811cf0cdd1ce-n212",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
@@ -2264,13 +866,13 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#5b103fa4c276a14790437eee994dc52658082d74e1abd8ec2972382243143ef9-n265",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#3849791a50ee4417da8f8d48a5fb14e728fbb5a52f45056a351f8fbe5c0b6be6-n189",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#841335e7ae33a953de1b97da1d690c41290f589d7764e2032a1595b88e02ca37-n104",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#75860f425c59681d8316b22259ddd57bf3036ae10340ca893b850e21d4a1da88-n32",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
@@ -2282,19 +884,19 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#02a19e4511ad7639e5c39725d9b0e69082425fcfb6f7cc5f40b9120c71e55329-n63",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#89562f76c683cf7f0ad03addb8a2e82354ccd4fa3201becb6be4f06a10a00868-n104",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#7ff18a27d208ef9239f7760d4979bcf3b4ee98f35bacf92ad7cd602279fa7862-n125",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#eeebbae18663d2b025e569030cdc2f20f7488266e4a90786ae8d2c459955dda6-n67",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#5391e10c5a38f1b3791778ee99822fdaac74c322ee69ccaa0cdbafc29dd9bfc9-n134",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#0ed850bacd25482aef5447b69c9714b6cc85fc53b99cfd7d859978e89fc27a25-n89",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
@@ -2306,19 +908,19 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#db961488fd749c2ddbe4b21e09641fe2a1d2cd83d10917f7d0d56813633880ca-n225",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#acd9365fa0125d296d1010189d9d3b40c9b6ba750b1a4ad9ba7320d55c5faf32-n72",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#2790df2923265e42560be387134583e6c32fd06c6d268f1684363e83a3c012ef-n147",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#c4b4d5a38cac5922149906720443d98dbd0bfd0b0941ece04bc0ee89a86da159-n39",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#8176a4c469e08d26b057367a77eccb5495a099b58856b7cb195572e7bce7a8be-n264",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#57c7d639e24c9d1f84fba3a21078c197af1dec3bf216f94e4e41336e64f0ca76-n170",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
@@ -2360,13 +962,13 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#17ec3f9bdab709cfa4631682d2560d00dc07c70722e7d01ad45d743f16924324-n99",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#fc215f09f0e3ec04d703687c9fd1b759d6a5ad42c4f4af30c5b033200719ebc7-n187",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#f9599bf26f830b9c6fd81e3665dbf4e980a94ec957c6863c56e569e2e302c3cc-n169",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#3f0f7aea3495a90828f6141369613740a2cf753d8d25b6ab85a3c5c7d0058a2f-n268",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
@@ -2432,13 +1034,13 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#2d68645969eeec846039f4ee6e8755aa480fb311bde5152939085bb2eef0070a-n89",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#29f97e203d0e86e29b766544b11df228ba66fe0dd8b7fafa92462e06fad637b5-n263",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#ca134785018b9b7a50f2267ba7652619ae05b3e9879988cdea52d91964b69a27-n236",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#d47ddd2e3a4d981366a33f8883ebcb2036607c4e14ed16fa5405f7caf6b250ab-n197",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
@@ -2462,13 +1064,13 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#066fee77f985b7ca232045a57c1bb1cf3915b8534e9354c0a6cd40fd6169b7e4-n37",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#7bcb9585611141da128b599dda7b4727d5ff556b448b4edf8d1253e50ccfdac7-n121",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#24df4cf1b88c4467d65cca007bf16a81480aac0ca7a7314da1de533573c564f4-n224",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#37327781f4c4f31c98162d506f3ce91d28e512e67a673eb09f8c2b5d70998c1f-n272",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
@@ -2480,13 +1082,13 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#c707418d57301845323d3ac75498f05100df916d435c62a8f6587d0fb8e92b40-n56",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#2bb8a8c52b1fa51ed571fd455109bedd43808ae41886830ccbdff707839a31ef-n66",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#c22ff241a3989872f6244f2724188c23036b31533d68d9efa939717225302aa9-n98",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#afc29a8cd0683b7f8d732c0fa1dadc34a0390a3aea6832036569c44ee92b1c22-n246",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
@@ -2498,13 +1100,13 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#d82e92b08fa1672fb9eb6d8e06a2a2afa9305173430e4f953318f3947530881c-n45",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#9de0e43d93daee1ea7653f1b6348f685a5e7180234d50e59a2346c549aa9d870-n161",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#ad08405a99b3a12d6f255a60543f02a049911256b81f28a5ac6384f32c09f28c-n214",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#a97e135f2ff7484fb6f24d713933235807436d2f6a25a1d9e59bc631912a8722-n106",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
@@ -2588,13 +1190,13 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#6d7ec227720245e007f3c326dec0c71803c2408ada669d907c1df96fec1deaf0-n41",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#d8d6052bbe0ebb2487abfc7619bfd1d77c5a5232a65ace4cdc252a928c537ce9-n191",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#056adc408d0d263b97fd2bc6fa71a487f83f9b31a434d48d34c6a626d892fbc4-n28",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#6fb8d21f0ba86fd29f327f5c7a23435523944b8f16e496988cae3355d269744a-n23",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
@@ -2654,13 +1256,13 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#9af7aa95d0c0bcaf362a8fd39bab91f8c45c156af2ddfd9d965eaf9b52173d32-n116",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#01b78040d979fe6cdb65ca67b422ee3a885ccd898d8dd1f5f7d0399cacfc6c02-n238",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#d23846e415c83fdcc23ed8d2a78ec7c6f3db1265f2d0ed94f68bc9214f87041d-n217",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#e21f5041b91117f0f94ad3da89379e75b39953decc89c5318e6017f1d8e19334-n162",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
@@ -2768,13 +1370,13 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#fa2847c995c7b4757d8c32ca66a8d4f5f6732a242c928272f1c155f2dea36176-n180",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#80dc64351513f56ea22884256e89683563db7e87f9a2fe63677a2ecb568f7b50-n140",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#330352ae561465c5f4f8b5a476d7d75cc5d0c9afd6888876f74d19b0b120029c-n107",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#c95c6524114f1a13ee928b4b1ad4b396ef30bf541f944333bf094d0fddf7aa2f-n125",
     "message": "http://www.w3.org/ns/shacl#nodeKind: no runtime projection"
   },
   {
@@ -2786,13 +1388,13 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#21bc1fe8f3a724f3dc1c65cec19b8df75c2d4e3862c6ef63e6dee49b40e7aea7-n182",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#ad10e328fcd1e1becefb98a57e6f2c30661b94d3a1f4d34d52d9b64f36c721dd-n71",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#f4b56f8fcde82d3bd9a87a982250ad7c58ca236e3d4b0b8c682af6c7810cceeb-n187",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#784782fa036e5d1b54d5579528cec51a3505bbf11827df3598f474ce31a51aa6-n228",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
@@ -2828,13 +1430,13 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#d5be38423019e8f1a5cc1b63ae50df3124a1c9ce9c6148d277e6b0c17a558382-n243",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#47a52a5c5a6cec5c61f4628f3e6c412575669e923e3294c42a381a78983c6aaa-n26",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#18d9980a4b083aa35e17c3d2937798297c21ca92eda0db02456838c4c664d093-n110",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#0a8d6ff600435d7397a4c77ef229668abd1a6768a5b2284562375201e2bc2814-n41",
     "message": "http://www.w3.org/ns/shacl#datatype: no runtime projection"
   },
   {
@@ -3032,13 +1634,13 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#0015297a683aabdea85a79320d7cdd1aec6d410b78f0eec7ad91fe849b301b53-n188",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#b1e95a08298ed9cd7b5a5ce31934434aa32884eb8ae75930dad8654288836890-n169",
     "message": "http://www.w3.org/ns/shacl#hasValue: hasValue requires a projected property"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#9e1a24a152f977d816961f40499a1784a8c181e7987d651e43816071c0081dce-n49",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#003f8ac1030ba7da74c6e1c15bc7b0bdbe29d4d07e10d1a628ed51fa3ba97633-n259",
     "message": "http://www.w3.org/ns/shacl#hasValue: hasValue requires a projected property"
   },
   {
@@ -3050,49 +1652,49 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#60288b82c511c52d79142fc0438d338807c1962a814f38e60f2172d0c77c4bb5-n208",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#675d5b2d2de4655629142df177394d9b6c7c413f5461fe8a3f6d0e4ffc990c5c-n55",
     "message": "http://www.w3.org/ns/shacl#hasValue: hasValue requires a projected property"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#79d9fc47d7522c66d0ff951d69f056cba3eb2e1ded7043d7322b981c29a5f9ef-n210",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#7ccd84649426e6d04e163600ae6625b95e932d4af551969f5d18ea49218c6011-n44",
     "message": "http://www.w3.org/ns/shacl#hasValue: hasValue requires a projected property"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#c98bd1cc21c1f3140930fc4517fbbf5f59c26f9c61edae1a92cd185f7c390622-n237",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#792a1bee1d84e90359a7a84a6b4fec8393b05478061ff7030813a02e845acaee-n49",
     "message": "http://www.w3.org/ns/shacl#hasValue: hasValue requires a projected property"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#af4ef42b39e3cd76e98d39996f46470a6dea4d1540f7ad821f2ab3116814f5ea-n86",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#48865d0f2a03a482a83f73db95b56bd2a2039d2e3caf816c6c1adb2afb306b8a-n243",
     "message": "http://www.w3.org/ns/shacl#hasValue: hasValue requires a projected property"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#bac3e84b0cfb812ce18e7ddc4d3b12d50d931c7fefb27098b11451446311dfa1-n238",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#a1806f1e1b3e0b638afed7dce517e43efe2eae9bc35a4fa8ebefd38ae2580c22-n54",
     "message": "http://www.w3.org/ns/shacl#hasValue: hasValue requires a projected property"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#56a0cfc5091c85843922f72fa57a8d59187c993038013764d426df1158d73281-n106",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#49cc88f22ccb1c0d7a07b7ebe101a4972cff72d0b59adbbc9d3cb624897db16f-n202",
     "message": "http://www.w3.org/ns/shacl#hasValue: hasValue requires a projected property"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#5571cc8c6b65e18091e8002158aabca05fa0d8614feec150f3bfef37d92abf15-n71",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#20e2872ae2d9883fd4f5885cebf12f8112bf37743ebb853fae2135a1bf80b634-n180",
     "message": "http://www.w3.org/ns/shacl#hasValue: hasValue requires a projected property"
   },
   {
     "code": "unsupported-constraint",
     "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp/shapes/v1#6f1f7bdd1208b7ced2c54b9fd72d22b7465aa5e16b8f7e47f4f71153208c15a4-n178",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#7407cd6e636a9f0856f70bc0be71034b4a29eb0617faa7be9d7775419f25d8b1-n107",
     "message": "http://www.w3.org/ns/shacl#hasValue: hasValue requires a projected property"
   },
   {
@@ -3164,6 +1766,42 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#39865368772492f041a606848b06b2241b5a75f80ce0ac5218fb9edef6ec50af-ItemDeletionDutyRecord-deletedItems",
+    "message": "http://www.w3.org/ns/shacl#node: inline or unprojected sh:node reference"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#39865368772492f041a606848b06b2241b5a75f80ce0ac5218fb9edef6ec50af-ItemDeletionDutyRecord-deletedItems",
+    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#7bc71613220bbe6e1f60aa109ce083f20b2308b392c5b3edf51e945b29dbfbb7-ItemDeletionDutyRecord-deletionDigests",
+    "message": "http://www.w3.org/ns/shacl#node: inline or unprojected sh:node reference"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#7bc71613220bbe6e1f60aa109ce083f20b2308b392c5b3edf51e945b29dbfbb7-ItemDeletionDutyRecord-deletionDigests",
+    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#83ca2f19fcbb1435cc926e4db1e7921ff41b1122659442a78f363bf58446ef18-ItemDeletionDutyRecord-recordFieldOrder",
+    "message": "http://www.w3.org/ns/shacl#node: inline or unprojected sh:node reference"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#83ca2f19fcbb1435cc926e4db1e7921ff41b1122659442a78f363bf58446ef18-ItemDeletionDutyRecord-recordFieldOrder",
+    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
     "subject": "https://w3id.org/jeswr/awp/shapes/v1#05bf7186c2afb42aa339bd969909633111d6e35e2260438a47c4c90c9e905f15-ItemsDeletedRecord-deletedItems",
     "message": "http://www.w3.org/ns/shacl#node: inline or unprojected sh:node reference"
   },
@@ -3214,6 +1852,102 @@
     "severity": "error",
     "subject": "https://w3id.org/jeswr/awp#RecordedStatementDigestShape",
     "message": "http://www.w3.org/ns/shacl#pattern: unknown pattern; no reviewed closed guard"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#85c64e083740f915cd966e42b61ce0aa838c3735cf47c0583c4f46bd5e276f8f-AgreementRecord-operation",
+    "message": "http://www.w3.org/ns/shacl#node: inline or unprojected sh:node reference"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#85c64e083740f915cd966e42b61ce0aa838c3735cf47c0583c4f46bd5e276f8f-AgreementRecord-operation",
+    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#4386d2c89a1b8d7573bd81a1c98fe6dfeae44ace59f936ac9f770b29a32b1809-AgreementRecord-terms",
+    "message": "http://www.w3.org/ns/shacl#node: inline or unprojected sh:node reference"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#4386d2c89a1b8d7573bd81a1c98fe6dfeae44ace59f936ac9f770b29a32b1809-AgreementRecord-terms",
+    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#7fc0870f47c5105f8eddf70a1b483170da3e6fab682e357eb3b7e3e3e89152f0-AgreementRecord-selection",
+    "message": "http://www.w3.org/ns/shacl#node: inline or unprojected sh:node reference"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#7fc0870f47c5105f8eddf70a1b483170da3e6fab682e357eb3b7e3e3e89152f0-AgreementRecord-selection",
+    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#1ab9ed1ad1c21da827e61a927b0ca46e1d1fd1f2c59f578c7007296ab8479aef-AgreementRecord-offeror",
+    "message": "http://www.w3.org/ns/shacl#node: inline or unprojected sh:node reference"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#1ab9ed1ad1c21da827e61a927b0ca46e1d1fd1f2c59f578c7007296ab8479aef-AgreementRecord-offeror",
+    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#76245bd02b9a42529931fc7054b7cc0d6ef09c5ac739f46a45dd8a8607ee31c4-AgreementRecord-acceptor",
+    "message": "http://www.w3.org/ns/shacl#node: inline or unprojected sh:node reference"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#76245bd02b9a42529931fc7054b7cc0d6ef09c5ac739f46a45dd8a8607ee31c4-AgreementRecord-acceptor",
+    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#efc1787479b96f12195f1dea349b88e40a5be725b260a85feb05ced3a30c8bdc-n119",
+    "message": "http://www.w3.org/ns/shacl#node: inline or unprojected sh:node reference"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#efc1787479b96f12195f1dea349b88e40a5be725b260a85feb05ced3a30c8bdc-n119",
+    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#fee38daa0e323bfac0354dee8e900da4d85616ef6bd595e4b220f819f94c2297-n85",
+    "message": "http://www.w3.org/ns/shacl#node: inline or unprojected sh:node reference"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#fee38daa0e323bfac0354dee8e900da4d85616ef6bd595e4b220f819f94c2297-n85",
+    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp#AgreementPendingRecordShape",
+    "message": "http://www.w3.org/ns/shacl#node: no runtime projection"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp#AgreementSettledRecordShape",
+    "message": "http://www.w3.org/ns/shacl#node: no runtime projection"
   },
   {
     "code": "missing-shape",
@@ -3339,12 +2073,6 @@
     "code": "missing-shape",
     "severity": "error",
     "subject": "https://w3id.org/jeswr/awp#ActionIntent",
-    "message": "instance-data class has no SHACL NodeShape (sh:targetClass)"
-  },
-  {
-    "code": "missing-shape",
-    "severity": "error",
-    "subject": "https://w3id.org/jeswr/awp#AgreementRecord",
     "message": "instance-data class has no SHACL NodeShape (sh:targetClass)"
   },
   {

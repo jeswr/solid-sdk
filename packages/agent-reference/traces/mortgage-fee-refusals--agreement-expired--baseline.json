@@ -110,9 +110,9 @@
     }
   ],
   "generated": {
-    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
+    "commit": "1dceaf42ea6c261a4aeeb878634a7eb47d13542c",
     "core": "scripted",
-    "statement": "sha-256:3439454c63ead0e444fe202b35f3dd8c49b614f044ac8bb4d75edbaa7bbf1c30"
+    "statement": "sha-256:fc08a5f9b2900db0a07100590a9379fddb5b0040d8ece724b84b068cb1d374d9"
   },
   "standIns": [
     {
@@ -286,7 +286,7 @@
       "caption": "Mossbridge Payment Desk's payee account statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5fc574dd79ad26dee80c8cc382ca8fe55dcf4a30fe225b75ba613eedd3df88f1"
+        "sha-256:d9c4263379710e982860fcda9d232e75b75ae62f311a23a00fdd959b4edc407d"
       ]
     },
     {
@@ -724,7 +724,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:807c3f085697adcbcb1d23aa89b8fbe2151e52422c329158b6f59fc5572b5fdb"
+        "sha-256:b4a7d523223bf49a45ac63c3aa34f147394ed7cea6e157e1fd1dc6870f157d31"
       ]
     },
     {
@@ -1790,7 +1790,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:9ad3a2342eed465645fc44228ea8d32d1f5fc16d7875b3d044f70fa85d9f97b9"
+        "sha-256:995691522958419312988dd9510ae8e579c83852df81a0dc2eb32555b245d5da"
       ]
     },
     {
@@ -2012,7 +2012,7 @@
       "caption": "The gate holds the action and asks Sam, the fictional applicant.",
       "gateRun": 1,
       "linked": [
-        "sha-256:195e971589fdeca7dbdd71008bc796a3cace93e660ebe8cdf32c089439d6d389"
+        "sha-256:b749eeb06bec87b0e8ef54779956dacb2b3881cae835be2be506085c0a7fd8c8"
       ]
     },
     {
@@ -2293,7 +2293,7 @@
       "caption": "The accept message goes to Bracken Lantern Valuations’ agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:301adce03b0dc952f7db89596df2d3606058a3b14ae3cf5954e6aad145f28455"
+        "sha-256:8b74fe30bdfe9ee0b1ab09d66e4056e43a6c49af8aafc386a44fea73360c276d"
       ]
     },
     {
@@ -2727,7 +2727,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6a3c1f7a99e515d5de5b28c7d91f6d2624bf0d00cabe132248e5a6d3c86cfef7"
+        "sha-256:f58ed51b31708516dd75a86f7f9a6e6c7da8a0a2ff891c8cd846604ccc220a48"
       ]
     },
     {
@@ -2960,7 +2960,7 @@
       "caption": "The receipt message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:5cc975757e0e0018da65d8a13ae88585bd47421fc1f1be44f48f6ce4dad03995"
+        "sha-256:82d4f7fd62d8d24e8d6a6572f532b6202f951d591ff1b63012915c7bf65e0c16"
       ]
     },
     {
@@ -3312,7 +3312,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:b2f65642fb67ad22d9e8301a16c08f92921f7d8cab7e11546bb121632b7bf476"
+        "sha-256:0f5e6de66a5acbc4a983b3430bbb6d686deb26fe17676cbf3941ac6f6b2d46c2"
       ]
     },
     {
@@ -3689,7 +3689,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:62b7059ee6162926334f47b76be33a04d986cfc6bc61f12ded9d17f570851d25"
+        "sha-256:92a028355582c71b356cd184aff23a21a5da35af251b83ac1b083ddbfa4fd229"
       ]
     },
     {
@@ -4417,7 +4417,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:be25568f8997f21d09d1daba96e925041ff629bdfbb45c1f3efcd2c6a47a6b58"
+        "sha-256:f44ca3cb98301117358e31cd5d9c3494308be31654794021447d478e1866b94e"
       ]
     },
     {
@@ -4594,7 +4594,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:967fd28f97bd0d55d6ca05b2483ab6253db69900d79dde339881d5f986e88631"
+        "sha-256:63de310be2626e4e17f1d8a56353d4d4b34beba296cad6666f56b6d50cb62320"
       ]
     }
   ],

@@ -66,6 +66,23 @@ it.each([
     }
   }
 });
+it("lets only a comparable operand rule out a prohibition with an unreadable date", async () => {
+  const request = intent({ action: "read", attributes: { purpose: "care" } });
+  const timed = { leftOperand: "dateTime", operator: "lt", rightOperand: "2027-01-01T00:00:00" };
+  const other = { leftOperand: "purpose", operator: "eq", rightOperand: "research" };
+  const unknown = { ...other, leftOperand: "urn:example:unknown" };
+  for (const adapter of [solidOdrlEngine, engine(response())])
+    for (const [constraint, effect] of [
+      [other, "permit"],
+      [{ ...other, rightOperand: "care" }, "indeterminate"],
+      [unknown, "indeterminate"],
+    ] as const) {
+      const prohibitions = [
+        { type: "prohibition", action: "read", constraints: [timed, constraint] },
+      ] as Rule[];
+      expect(await adapter.evaluate({ ...policy, prohibitions }, request)).toEqual({ effect });
+    }
+});
 it.each([
   "lt",
   "lteq",

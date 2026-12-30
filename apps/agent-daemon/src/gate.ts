@@ -38,6 +38,7 @@ import {
   signCompact,
   TrustStore,
   type TrustStoreData,
+  UnsupportedHostAgreementVersion,
   verifyCompact,
   verifyLedger,
 } from "@jeswr/agent-reference";
@@ -63,6 +64,7 @@ import { basename, dirname, join, resolve } from "path";
 import { z } from "zod";
 import { readPrivate, syncDirectory, writePrivate } from "./local.js";
 import { createOutboundGate, type OutboundMapping } from "./outbound.js";
+import { AwpError } from "./settings.js";
 import {
   type AdmissionBasis,
   admissionBases,
@@ -490,6 +492,7 @@ function inboundDecision(step: GateStep): Decision {
 type GateRuntime = Pick<
   AgentRuntime,
   | "identity"
+  | "assertHostAgreementSupport"
   | "commitBindingEvent"
   | "admittedFacts"
   | "publicKeys"
@@ -710,6 +713,7 @@ export function createGate(
   basisHolds?: (basis: AdmissionBasis | undefined) => boolean,
   admissions?: Admissions,
 ) {
+  rt.assertHostAgreementSupport();
   let pending: Promise<unknown> = Promise.resolve();
   let closed = false;
   let releaseAudit: ReleaseAudit | undefined;
@@ -1390,6 +1394,7 @@ function registerRuntime(
   ledger: FileLedger,
 ): GateRuntime {
   return {
+    assertHostAgreementSupport: () => runtime.assertHostAgreementSupport(),
     get identity() {
       return runtime.identity;
     },
@@ -1527,7 +1532,7 @@ async function openRuntime(
     // Verify the same saved prefix that the offline auditor uses before rolling back writes.
     if (savedGateLedger(ledger, saved).hasSuffix && saved) ledger.recoverUncommittedSuffix(saved);
     lookups.restore(ledger.entries());
-    const runtime = await AgentRuntime.create({
+    const runtimeOptions: AgentRuntimeOptions = {
       identity: stored.identity,
       actorKeys: [stored.actorKey],
       trust,
@@ -1544,10 +1549,13 @@ async function openRuntime(
       store,
       ledger,
       now,
-    });
+    };
+    AgentRuntime.assertHostAgreementSupport(runtimeOptions.gates);
+    const runtime = await AgentRuntime.create(runtimeOptions);
     return { runtime, ledger, lookups };
   } catch (error) {
     store.close();
+    if (error instanceof UnsupportedHostAgreementVersion) throw new AwpError(error.message);
     throw error;
   }
 }

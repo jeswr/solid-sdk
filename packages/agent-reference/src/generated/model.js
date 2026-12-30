@@ -413,6 +413,14 @@ const manifest = {
       },
       "fields": [
         {
+          "name": "publicReason",
+          "predicate": "https://w3id.org/jeswr/awp#publicReason",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
           "name": "grant",
           "predicate": "https://w3id.org/jeswr/awp#queryGrantDigest",
           "kind": "literal",

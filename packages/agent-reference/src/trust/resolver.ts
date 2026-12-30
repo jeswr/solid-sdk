@@ -298,6 +298,19 @@ export class TrustResolver {
     return `${this.opts.principal}'s own list`;
   }
 
+  knowsParty(iri: string): boolean {
+    const { trust, ownList } = this.opts;
+    return (
+      ownList?.some((entry) => entry.party === iri) === true ||
+      trust.data.keys.some(
+        (key) => key.party === iri || (key.role === "party" && key.subject === iri),
+      ) ||
+      trust.data.sourceAuthority.some((rule) => rule.source === iri) ||
+      this.pinnedRegistrations.some(({ entry }) => entry.party === iri) ||
+      this.answers().some(({ entry }) => entry.party === iri)
+    );
+  }
+
   protected blockingEntry(party: Iri, at: string): OwnListEntry | undefined {
     return ownListBlock(this.opts.ownList, party, at);
   }
