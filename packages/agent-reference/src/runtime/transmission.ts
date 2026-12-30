@@ -74,7 +74,12 @@ export interface TransmissionRecord {
   /** Digest of the exact MIME submitted to Gmail. Absent on pre-digest attempts. */
   readonly mimeDigest?: string;
   readonly status: TransmissionStatus;
+  /** The number of the latest attempt. It is never given twice. */
   readonly attempts: number;
+  /** How many of these attempts ended before the provider call. The limit leaves them out. */
+  readonly unsent?: number;
+  /** The latest attempt among them. */
+  readonly unsentAttempt?: number;
   readonly providerRef?: string;
   readonly detail?: string;
   readonly createdAt: string;
@@ -165,6 +170,7 @@ export function providerLookupResultOf(value: unknown): ProviderLookupResult | u
 export type TransmissionRefusal =
   | import("../trust/roots/question.js").RootReason
   | "unsupported-operation"
+  | "unsupported-configuration"
   | "stopped-by-principal"
   | "unknown-message"
   | "wire-mismatch"
