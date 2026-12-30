@@ -349,7 +349,14 @@ describe("the plan of a pull request", () => {
     expect(packages).toEqual([]);
     expect(left).toEqual([]);
     const { on, jobs } = load(read(".github/workflows/answerable-spec.yml"));
-    expect(on.pull_request.paths).toContain("tools/answerable-spec/**");
+    expect(on.pull_request.paths).toEqual(
+      expect.arrayContaining([
+        "tools/answerable-spec/**",
+        "pnpm-lock.yaml",
+        "tsconfig.base.json",
+        "biome.json",
+      ]),
+    );
     const runs = jobs.text.steps.map(({ run }) => run);
     for (const task of ["lint", "typecheck", "check", "test"])
       expect(runs).toContain(`pnpm --filter @jeswr/answerable-spec ${task}`);

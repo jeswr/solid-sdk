@@ -15,6 +15,12 @@ on:
       - packages/fetch-rdf/**
       - tools/answerable-spec/**
       - .github/workflows/answerable-spec.yml
+      # What the tool is installed, built and checked with.
+      - .github/actions/setup/**
+      - biome.json
+      - packages/agent-reference/package.json
+      - pnpm-lock.yaml
+      - tsconfig.base.json
   workflow_dispatch:
 
 permissions:
