@@ -22,7 +22,7 @@ it.each([
   ["directly", "<urn:x:flow> ans:appliesRule rule:free-text-asked."],
   [
     "in a list",
-    "<urn:x:flow> ans:appliesRule ( rule:reading-method-unlisted rule:free-text-asked ).",
+    "<urn:x:flow> ans:appliesRule ( rule:derivation-failed rule:free-text-asked ).",
   ],
   ["in a node without a name", "<urn:x:flow> ans:appliesRule [ ans:rule rule:free-text-asked ]."],
 ])("refuses anything else that names one %s", async (_, statement) => {
@@ -32,7 +32,7 @@ it.each([
 });
 
 it("accepts a rule that isn't a draft", async () => {
-  expect(await faults("<urn:x:flow> ans:appliesRule rule:reading-method-unlisted.")).toEqual([]);
+  expect(await faults("<urn:x:flow> ans:appliesRule rule:derivation-failed.")).toEqual([]);
 });
 
 it("counts a reviewed rule as a draft when one of its cases is a draft", async () => {
