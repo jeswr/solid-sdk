@@ -60,7 +60,7 @@ rule:terms-of-message-renegotiated a ans:CheckRule; ans:appliesUnder under:usage
     ans:outcome o:ask-more;
     ans:givesWayTo rule:deletion-duty-in-agreement;
     rdfs:comment "The allowed alternative to rule:terms-of-message. The message is intact, the commitments profile in force lets terms be proposed again and the limit on rounds is not reached: the receiver may ask for different terms, naming the term it cannot accept or what it would need. The verdict and its reason stay as the evaluation gave them (UC-4b, CORE-IN-10).".
-rule:terms-of-item a ans:CheckRule; ans:appliesUnder under:usage-control-revised; vs:term_status "testing";
+rule:terms-of-item a ans:CheckRule; ans:appliesUnder under:usage-control-revised; vs:term_status "unstable";
     ans:itemCheck check:terms;
     rdfs:comment "An item whose terms give anything but permitted, including an item that triggers a separate refusal of the message: the failure is recorded against the item with the reason the evaluation kept, and the item is withheld and stays out of memory. By itself this failure does not hold the message up. The message outcome follows rule:items in its stated order; use rule:uncovered only when the coverage case is reached (UC-4b, CORE-C-1b).".
 rule:item-terms-unreadable a ans:CheckRule; ans:appliesUnder under:usage-control-revised; vs:term_status "unstable";
@@ -69,7 +69,7 @@ rule:item-terms-unreadable a ans:CheckRule; ans:appliesUnder under:usage-control
     ans:outcome o:refuse;
     ans:recordReason r:unsupported-term;
     rdfs:comment "An item's terms use a term the receiver cannot read, so it cannot keep them. It is a case of rule:precondition: the message is refused only when no case that rule:items puts before that one applies, and the coverage rule is one of those. The reply carries the same code, except where rule:terms-reply-limited or another limit on what a refusal may reveal applies (UC-4b, CORE-X-1).".
-rule:deletion-duty-in-agreement a ans:CheckRule; ans:appliesUnder under:odrl-rules-0.2; vs:term_status "testing";
+rule:deletion-duty-in-agreement a ans:CheckRule; ans:appliesUnder under:odrl-rules-0.2; vs:term_status "unstable";
     ans:noOrderWith rule:item-terms-unreadable;
     ans:atCheck check:terms;
     ans:outcome o:refuse;
