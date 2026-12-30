@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-25b)
 import { expect, it, vi } from "vitest";
+import { digestOf } from "../src/core/canonical.js";
 import { openConversation, transition } from "../src/core/conversation.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { Message } from "../src/core/types.js";
@@ -388,6 +389,11 @@ it.each([
     true,
     { configuration: fixing("0.1"), configurations: { [CONFIG_ED25519]: fixing("0.2") } },
   ],
+  [
+    "version 0.2 under a default that the message does not name",
+    false,
+    { configuration: { ...fixing("0.2"), pilotConfiguration: CONFIG_PUBLIC } },
+  ],
 ])("uses the conversation check only when selected (%s)", async (_, conversationCheck, gates) => {
   const f = await controlsFixture();
   const runtime = await f.make({ gates: { ...gates, sink: f.trace.sink("receiver") } });
@@ -402,6 +408,47 @@ it.each([
     });
   else expect(checks.some((e) => e.check === "conversation")).toBe(false);
   runtime.close();
+});
+
+it("answers an opening proposal that names an earlier offer as before", async () => {
+  const replies = [];
+  for (const version of ["0.1", "0.2"]) {
+    const f = await controlsFixture();
+    const runtime = await f.make({
+      gates: { configuration: fixing(version), sink: f.trace.sink("receiver") },
+      handlers: [
+        {
+          ...f.handler,
+          description: { ...f.handler.description, pattern: "negotiate" },
+          onProposal: () => ({ type: "none" }),
+        },
+      ],
+    });
+    const terms = {};
+    const { outbound, ...result } = await runtime.receive(
+      await craftSigned(f.peer, {
+        ...f.message(1),
+        kind: "propose",
+        body: { operation, terms, termsDigest: digestOf(terms), round: 1, counters: "urn:absent" },
+      }),
+    );
+    // The explanation in words stays local under 0.2, as with every other refusal of this check.
+    replies.push([
+      result,
+      outbound.map(({ kind, message }) => [kind, { ...message.body, detail: undefined }]),
+    ]);
+    expect(outbound).toHaveLength(1);
+    const checks = f.trace.events().filter(({ check }) => check === "conversation");
+    expect(checks.map(({ verdict, reason }) => [verdict, reason])).toEqual(
+      version === "0.2" ? [["fail", "protocol-violation"]] : [],
+    );
+    runtime.close();
+  }
+  expect(replies[0]).toMatchObject([
+    { reason: "protocol-violation", phase: "refused" },
+    [["refuse", { reason: "protocol-violation" }]],
+  ]);
+  expect(replies[1]).toEqual(replies[0]);
 });
 
 it("keeps an active conversation open past its original idle deadline", async () => {

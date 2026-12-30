@@ -509,6 +509,7 @@ async function fixture({
   const submit = async (change: Partial<typeof payload> = {}, key = reviewer.actorKey) =>
     runtime.submitOrganisationApproval(await sign(change, key));
   return {
+    cast,
     held,
     runtime,
     publisher,
@@ -741,6 +742,27 @@ async function sendRequest(runtime: AgentRuntime, request: NamedApprovalRequest)
   const result = await runtime.transmit(request, { send });
   return { result, send };
 }
+
+it("checks that a request for a named approval fits its conversation (CORE-C-4)", async () => {
+  const f = await fixture();
+  const { runtime: reviewer, ledger } = await f.cast.runtime("reviewer", [], [], undefined, {
+    gates: { conversationCheck: true },
+  });
+  const [request] = await f.runtime.pendingNamedApprovalRequests();
+  expect(await reviewer.receive(f.store.load().outbox[request!.messageId]!.wire)).toMatchObject({
+    disposition: "accepted",
+    admitted: true,
+  });
+  expect(ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({
+      type: "gate-check",
+      check: "conversation",
+      verdict: "pass",
+      reason: "fits-conversation",
+    }),
+  );
+  expect(reviewer.pendingIncomingNamedApprovals()).toHaveLength(1);
+});
 
 it("delivers a typed approval request to the named person's runtime and releases once", async () => {
   const f = await fixture();

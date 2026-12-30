@@ -175,6 +175,9 @@ ans:ConfigurationShape a sh:NodeShape ;
         sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/checks> ] ] ;
         sh:qualifiedMaxCount 1 ;
         sh:message "A configuration fixes at most one version of the checks (CORE-L-16)." ] ;
+    # Decision Semantics 5.2: version 0.2 of the checks needs the reason code of its new check.
+    sh:or ( [ sh:not [ sh:property [ sh:path ans:vocabulary ; sh:hasValue <https://answerableagents.org/ns/vocab/checks/0.2> ] ] ]
+            [ sh:property [ sh:path ans:vocabulary ; sh:hasValue <https://answerableagents.org/ns/vocab/reason-codes/0.2> ] ] ) ;
     sh:property [ sh:path ans:vocabulary ;
         sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/layers> ] ] ;
         sh:qualifiedMaxCount 1 ;

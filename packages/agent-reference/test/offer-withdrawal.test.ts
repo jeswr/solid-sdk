@@ -4044,6 +4044,53 @@ it("answers an acceptance first received after the closed offer was compacted", 
   f.b.close();
 });
 
+it("records whether another acceptance fits the conversation (CORE-C-4)", async () => {
+  const verdicts = (f: Awaited<ReturnType<typeof fixture>>) =>
+    required(f.stores.get(offeror.name))
+      .ledger.entries()
+      .flatMap(({ record }) =>
+        record.type === "gate-check" && record.check === "conversation"
+          ? [[record.verdict, record.reason]]
+          : [],
+      );
+  const settled = await pair(true);
+  Object.assign(settled.a["options"].gates!, { conversationCheck: true });
+  const again = { ...settled.accept.message, id: "urn:test:other-accept" };
+  const wire = await craftSigned(settled.cast.get(offeree.name), again);
+  expect((await settled.a.receive(wire)).outbound[0]?.message).toMatchObject({
+    kind: "refuse",
+    body: { reason: "protocol-violation" },
+  });
+  expect(verdicts(settled)).toEqual([["fail", "protocol-violation"]]);
+
+  // The first acceptance waits for a decision, so the second one is not wrong.
+  const f = await fixture(quote, undefined, false, true);
+  Object.assign(f.a["options"].gates!, { conversationCheck: true });
+  const accept = await f.approveAccept();
+  vi.spyOn(f.a["inbound"], "checkRepresentation").mockResolvedValue({
+    type: "representation-assessment",
+    evaluator: offeror.actor,
+    actor: offeree.actor,
+    party: offeree.party,
+    operation: operation.id,
+    at: f.now().toISOString(),
+    outcome: "unresolved",
+    reason: "approval-required",
+    deciderRole: "urn:test:decider",
+  });
+  expect((await f.a.receive(accept.wire)).disposition).toBe("pending-approval");
+  const before = verdicts(f).length;
+  const other = await craftSigned(f.cast.get(offeree.name), {
+    ...accept.message,
+    id: "urn:test:other-accept",
+  });
+  expect((await f.a.receive(other)).outbound[0]?.message).toMatchObject({
+    kind: "indeterminate",
+    body: { reason: "missing-context" },
+  });
+  expect(verdicts(f).slice(before)).toEqual([["pass", "fits-conversation"]]);
+});
+
 // AUTHORED-BY Codex GPT-6.2 Sol
 it("settles once, even across restart and sixty competing acceptances", async () => {
   const f = await pair(true);

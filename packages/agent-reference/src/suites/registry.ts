@@ -128,6 +128,12 @@ export interface Configuration {
 export const CHECKS_WITH_CONVERSATION = "https://answerableagents.org/ns/vocab/checks/0.2";
 /** The version of the reason codes that adds its pass code, `fits-conversation`. */
 export const REASONS_WITH_CONVERSATION = "https://answerableagents.org/ns/vocab/reason-codes/0.2";
+const CHECKS_VERSIONS: readonly string[] = [
+  "https://answerableagents.org/ns/vocab/checks/0.1",
+  CHECKS_WITH_CONVERSATION,
+];
+/** Any way of naming a version of the list of checks, also a short or an unknown one. */
+const CHECKS_LIST = /(^|[/:#])checks([/@#]|$)/;
 
 export function profileVersion(
   configuration: Pick<Configuration, "versions"> | undefined,
@@ -141,7 +147,11 @@ export type ConfigurationProblem =
   | { readonly layer: LayerId; readonly problem: "unknown-suite"; readonly suite: SuiteId }
   | { readonly layer: LayerId; readonly problem: "wrong-layer"; readonly suite: SuiteId }
   | { readonly layer: string; readonly problem: "unknown-layer" }
-  | { readonly layer: LayerId; readonly problem: "constraint"; readonly detail: string };
+  | {
+      readonly layer: LayerId | "vocabularies";
+      readonly problem: "constraint";
+      readonly detail: string;
+    };
 
 /** A rule that rules out a combination of suites (e.g. a proof suite needing a credential form). */
 export interface SuiteConstraint {
@@ -216,6 +226,23 @@ export class SuiteRegistry {
       const elsewhere = [...this.suites.values()].some((s) => s.id === id);
       problems.push({ layer, problem: elsewhere ? "wrong-layer" : "unknown-suite", suite: id });
     }
+    const lists = config.vocabularies?.filter((id) => CHECKS_LIST.test(id)) ?? [];
+    if (lists.length > 1 || lists.some((id) => !CHECKS_VERSIONS.includes(id)))
+      problems.push({
+        layer: "vocabularies",
+        problem: "constraint",
+        detail: `this engine runs one list of checks: ${CHECKS_VERSIONS.join(" or ")}`,
+      });
+    // Decision Semantics 5.2: the check and its pass code come together.
+    else if (
+      lists.includes(CHECKS_WITH_CONVERSATION) &&
+      !config.vocabularies?.includes(REASONS_WITH_CONVERSATION)
+    )
+      problems.push({
+        layer: "vocabularies",
+        problem: "constraint",
+        detail: `${CHECKS_WITH_CONVERSATION} needs ${REASONS_WITH_CONVERSATION}`,
+      });
     if (problems.length === 0) {
       const layers = config.layers as Readonly<Record<LayerId, SuiteId>>;
       for (const c of this.constraints) {
@@ -231,14 +258,6 @@ export class SuiteRegistry {
     const problems = this.check(config);
     if (problems.length > 0)
       throw new Error(`configuration ${config.id} is invalid: ${JSON.stringify(problems)}`);
-    // Decision Semantics 5.2: the check and its pass code come together.
-    if (
-      config.vocabularies?.includes(CHECKS_WITH_CONVERSATION) &&
-      !config.vocabularies.includes(REASONS_WITH_CONVERSATION)
-    )
-      throw new Error(
-        `configuration ${config.id} is invalid: ${CHECKS_WITH_CONVERSATION} needs ${REASONS_WITH_CONVERSATION}`,
-      );
     if (this.configurations.has(config.id))
       throw new Error(`configuration ${config.id} is already registered`);
     const frozen = Object.freeze({

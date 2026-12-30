@@ -15,8 +15,8 @@ defines an evaluator.
 ## 1. Scope
 
 This document defines an engine that could run inside an agent. It covers the verdicts a
-check can give, how verdicts combine into an outcome, the five inbound checks, the five
-outbound checks, the order they run in, and what each check must do.
+check can give, how verdicts combine into an outcome, the five numbered inbound checks and
+`conversation`, the five outbound checks, the order they run in, and what each check must do.
 
 It does not say where the engine runs, what surrounds it, or how the rest of the agent is
 built. The [reference architecture](02-reference-architecture.md) describes one way to build

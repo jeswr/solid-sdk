@@ -1017,9 +1017,13 @@ export function activeConfiguration(
 
 /** Whether this configuration has the inbound check `conversation` (Decision Semantics 5.2). */
 export function hasConversationCheck(ctx: GateContext | undefined, wireId: string): boolean {
+  // The receiver's own configuration speaks only for messages that name it.
+  const own = ctx?.configuration;
+  const configuration =
+    ctx?.configurations?.[wireId] ?? (own?.pilotConfiguration === wireId ? own : undefined);
   return (
     ctx?.conversationCheck ||
-    activeConfiguration(ctx, wireId)?.vocabularies?.includes(CHECKS_WITH_CONVERSATION) ||
+    configuration?.vocabularies?.includes(CHECKS_WITH_CONVERSATION) ||
     false
   );
 }

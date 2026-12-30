@@ -180,7 +180,7 @@ the audience and the time window for a public request (CORE-IN-1), and mixed ver
 - **§5.2 and the check `conversation`.** Version 0.2 of the checks scheme adds this inbound
   check. A trace does not say which version its configuration fixes, so the checker accepts a
   run with a verdict of this check, in its place, and a run without one. It therefore does not
-  report a run that skipped the check under version 0.2. `ans:checkOrder` leaves the check out,
+  report a run that skipped the check under version 0.2, or one that has it under version 0.1. `ans:checkOrder` leaves the check out,
   because the numbered table of §5.2 does.
 - **CORE-C-7 and a hold that ends without an answer.** CORE-C-7 closes a hold with
   `stopped-by-principal` or `status-withdrawn` in a run that holds one decision. The checker

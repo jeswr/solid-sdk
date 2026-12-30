@@ -630,6 +630,18 @@ describe("profiles and configurations in RDF", () => {
     expect(report.conforms).toBe(true);
   });
 
+  it("accepts version 0.2 of the checks only with version 0.2 of the reason codes", async () => {
+    const list = (name: string, version: string) => `<${NS}vocab/${name}/${version}>`;
+    const fixing = (reasons: string) =>
+      configuration(
+        `; ans:vocabulary ${list("checks", "0.2")} ; ans:selects ${ten}, <${NS}profile/identity/pinned-key/0.1>`,
+        Test,
+        Fixed.replace(list("reason-codes", "0.1"), list("reason-codes", reasons)),
+      );
+    expect((await validate(fixing("0.2"))).conforms).toBe(true);
+    expect((await validate(fixing("0.1"))).conforms).toBe(false);
+  });
+
   it("refuses a configuration with a layer unresolved", async () => {
     const report = await validate(configuration(`; ans:selects ${ten}`));
     expect(report.conforms).toBe(false);

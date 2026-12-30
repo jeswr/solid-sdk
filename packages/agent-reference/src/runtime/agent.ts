@@ -10865,8 +10865,12 @@ export class AgentRuntime {
           ? "missing-context"
           : undefined;
       if (reason) {
+        const detail = "The offer already has an acceptance.";
         admission.passIntegrity(checked);
-        admission.refuse(reason, "The offer already has an acceptance.");
+        // The message fits while the first acceptance still waits for its answer.
+        if (hasConversationCheck(this.options.gates, msg.configuration))
+          this.conversationVerdict(reason === "missing-context" ? undefined : { reason, detail });
+        admission.refuse(reason, detail);
         const temporary = !this.state.conversations[msg.conversation];
         if (temporary) this.restoreClosedOffer(msg);
         try {
@@ -12509,8 +12513,12 @@ export class AgentRuntime {
       return fail("conversation-closed", "The conversation has ended.");
     const operation = interactionOperation(msg);
     const handler = operation && this.handlers.get(operationKey(operation));
+    // Every agent receives a request for a named person's approval, without a handler.
+    const namedApproval =
+      msg.kind === "invoke" && msg.body.operation.id === NAMED_APPROVAL_OPERATION.id;
     if (
       operation &&
+      !namedApproval &&
       (!handler ||
         (msg.kind === "invoke" && !handler.onInvoke) ||
         (msg.kind === "propose" &&
@@ -12554,35 +12562,41 @@ export class AgentRuntime {
   private gateConversation(msg: AnyMessage) {
     if (
       !hasConversationCheck(this.options.gates, msg.configuration) ||
-      !this.options.accepted.includes(msg.configuration) ||
-      (msg.kind === "invoke" && msg.body.operation.id === NAMED_APPROVAL_OPERATION.id)
+      !this.options.accepted.includes(msg.configuration)
     )
       return;
     const failure = this.checkConversation(msg);
+    this.conversationVerdict(failure);
+    return failure;
+  }
+
+  private conversationVerdict(failure?: { reason: ReasonCode; detail: string }) {
     this.inbound.verdictEvent(
       "conversation",
       failure ? "fail" : "pass",
       failure?.detail ?? "The message fits its conversation.",
       failure ? { reason: failure.reason, decidesMessage: true } : {},
     );
-    return failure;
   }
 
   private async refuseConversation(
     msg: AnyMessage,
     { reason, detail }: { reason: ReasonCode; detail: string },
   ) {
+    const current = this.state.conversations[msg.conversation];
+    // As in dispatch, a signed opening that breaks the protocol gets one refusal.
+    const opening = !current && msg.kind === "propose" && !!msg.from.actor;
     if (
       reason !== "unsupported-operation" &&
-      !(reason === "terms-digest-mismatch" && msg.kind === "propose")
+      !(reason === "terms-digest-mismatch" && msg.kind === "propose") &&
+      !(reason === "protocol-violation" && opening)
     )
       this.reject(reason, detail);
-    const current = this.state.conversations[msg.conversation];
     const conv = current ?? this.createResponder(msg);
     // As in dispatch, the candidate is used for the reply without admitting the message.
     const candidate = this.inboundTransition(conv, msg, undefined);
     return this.replyClose(
-      candidate.ok ? candidate.state : conv,
+      candidate.ok ? candidate.state : opening ? { ...conv } : conv,
       msg,
       reason === "unsupported-operation" ? "unsupported" : "refuse",
       reason,

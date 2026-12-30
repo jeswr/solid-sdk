@@ -129,6 +129,16 @@ export function phaseOf(gate: Gate, check: string, earlier: readonly string[]) {
   return found;
 }
 
+/** How many checks of the numbered order have their turn up to and including this one. A check
+ * without a number, such as `conversation`, follows the checks of the earlier phases. */
+function placeOf(gate: Gate, check: string) {
+  const index = gate.order.indexOf(check);
+  if (index >= 0) return index + 1;
+  const phase = gate.phases.findIndex((item) => item.checks.includes(check));
+  const earlier = gate.phases.slice(0, Math.max(phase, 0)).flatMap((item) => item.checks);
+  return Math.max(0, ...earlier.map((item) => gate.order.indexOf(item) + 1));
+}
+
 export interface Violation {
   kind: string;
   index: number;
@@ -231,7 +241,7 @@ export function checkOutline(outline: Outline, model: Semantics): Violation[] {
     const success = model.outcomes.some((o) => o.id === outcome && o.verdict === "pass");
     const last = success
       ? gate.order.length
-      : Math.max(-1, ...run.ordered.map((item) => gate.order.indexOf(item))) + 1;
+      : Math.max(0, ...run.ordered.map((item) => placeOf(gate, item)));
     const missing = gate.order.slice(0, last).filter((item) => !run.ordered.includes(item));
     if (missing.length && run.checks.length) report("missing-check", missing.join(", "));
     // CORE-C-7: a hold ends in a decision of its own when denied or closed.

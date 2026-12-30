@@ -71,7 +71,17 @@ describe("suite registry", () => {
     const vocab = "https://answerableagents.org/ns/vocab";
     const next = { ...BASELINE, id: "next", vocabularies: [`${vocab}/checks/0.2`] };
     expect(() => r.configure(next)).toThrow(/needs .*reason-codes\/0\.2/);
+    expect(r.check(next)).toMatchObject([{ layer: "vocabularies", problem: "constraint" }]);
     next.vocabularies.push(`${vocab}/reason-codes/0.2`);
+    // A version that this engine does not have would leave the check off without a word.
+    for (const other of ["checks/0.2", "checks/0.3", `${vocab}/checks/0.3`, `${vocab}/checks/0.1`])
+      expect(
+        r.check({ ...next, vocabularies: [...next.vocabularies.slice(1), other] }),
+        other,
+      ).toHaveLength(other === `${vocab}/checks/0.1` ? 0 : 1);
+    expect(
+      r.check({ ...next, vocabularies: [...next.vocabularies, `${vocab}/checks/0.1`] }),
+    ).toHaveLength(1);
     expect(r.configure(next).vocabularies).toEqual(next.vocabularies);
     expect(r.settle(["baseline"], ["other", "baseline"])?.id).toBe("baseline");
     expect(r.settle(["baseline"], ["other"])).toBeUndefined();
