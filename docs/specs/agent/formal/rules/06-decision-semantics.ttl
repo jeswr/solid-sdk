@@ -173,23 +173,44 @@ rule:mandate ans:givesWayTo rule:end-own-access.
 under:conversation-check a ans:Applicability; rdfs:label "The check conversation";
     dcterms:conformsTo <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
     ans:excludesVersion <https://answerableagents.org/ns/config/baseline/0.1>, <https://answerableagents.org/ns/config/public-read/0.1>, <https://answerableagents.org/ns/config/entry-email/0.1>;
-    rdfs:comment "A configuration that fixes a version of the list of checks with the check conversation, and of the reason codes with fits-conversation. Under one that fixes the versions published before them, a gate run has no verdict of this check.".
-rule:conversation-fits a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:conversation-check; ans:quotes "One more named check runs after integrity and before the trust framework check.", "A public request opens a conversation.",
-        "The message opens a conversation, or it belongs to one that its sender is a party to and that is still open. It is of a kind that can come next, and the message it refers to exists. The operation it names is one the receiver offers, and a digest of terms it gives is the digest of those terms.",
-        "The next version of the list of checks (`https://answerableagents.org/ns/checks`) adds `conversation`, and the next version of the reason codes adds its pass code, `fits-conversation`.";
+    rdfs:comment "A configuration that fixes version 0.2 of the list of checks, which has the check conversation. It then also fixes version 0.2 of the reason codes, which has fits-conversation, and the list of codes that profiles add. Under one that fixes version 0.1 of the list of checks, or none, a gate run has no verdict of this check.".
+rule:conversation-fits a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:conversation-check;
+    ans:quotes "Under version 0.2 of the list of checks, one more named check runs after integrity has passed and before the trust framework check.",
+        "The message fits when it may come next in the exchange: it opens one, or its sender is a party to one that is still open, its kind can follow, what it refers to is known, the receiver offers the operation it names, and a digest of terms it gives is the digest of those terms.",
+        "Three messages fit whatever has become of the conversation: the final answer to an acceptance, a withdrawal where the commitments profile allows it, and a request for the approval of a named person, which goes to that person's inbox.",
+        "Version 0.2 of the list of checks (`https://answerableagents.org/ns/checks`) adds `conversation`, and version 0.2 of the reason codes adds its pass code, `fits-conversation`.";
+    ans:atCheck check:conversation;
     ans:givesVerdict v:pass;
-    rdfs:comment "The inbound check conversation. The message opens a conversation, or it belongs to one that its sender is a party to and that is still open. It is of a kind that can come next, the message it refers to exists, the receiver offers the operation it names, and a digest of terms it gives is the digest of those terms. A public request opens a conversation. The reason is fits-conversation, which the next version of the registry adds. The check has no address in a published list yet, so this rule names it only here.".
-rule:conversation-misfit a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:conversation-check; ans:quotes "Anything else gives `fail`, and the outcome is refuse. The code is the first of these that applies: `protocol-violation` when the sender is not a party to the conversation or it does not exist, `conversation-closed` when it has ended, `unsupported-operation` when the receiver does not offer the operation, `terms-digest-mismatch` when the digest is not that of the terms, and `protocol-violation` for any other misfit.";
+    rdfs:comment "The inbound check conversation. The message opens an exchange, or its sender is a party to one that is still open. Its kind can follow, what it refers to is known, the receiver offers the operation it names, and a digest of terms it gives is the digest of those terms. The final answer to an acceptance, a withdrawal that the commitments profile allows and a request for the approval of a named person fit in any state of the conversation. The reason is fits-conversation.".
+rule:conversation-waits a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:conversation-check;
+    ans:quotes "One case gives `indeterminate` with `missing-context`: an `accept` of an offer while another `accept` of it waits for a decision.";
+    ans:atCheck check:conversation;
+    ans:givesVerdict v:indeterminate;
+    ans:verdictReason r:missing-context;
+    rdfs:comment "The inbound check conversation, for an accept of an offer while another accept of the same offer waits for a decision. It is the only case in which this check gives indeterminate.".
+rule:conversation-misfit a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:conversation-check;
+    ans:quotes "Anything else gives `fail`, and the outcome is refuse. The code is the first of these that applies:",
+        "`capacity`, when the receiver has no room for the conversation that this message would open;",
+        "`protocol-violation`, when the sender is not a party to the conversation, or it does not exist;",
+        "`conversation-closed`, when it has ended;",
+        "`unsupported-operation`, when the receiver does not offer the operation;",
+        "`terms-digest-mismatch`, when the digest is not that of the terms;",
+        "`no-agreement`, when it is a request under an agreement that this conversation does not have;",
+        "`protocol-violation`, for any other misfit.",
+        "The commitments profile in force can name another code for a case of its own, and that code then comes first.";
+    ans:atCheck check:conversation;
     ans:givesVerdict v:fail;
     ans:outcome o:refuse;
     ans:orderedCases (
+        [ ans:verdictReason r:capacity; rdfs:comment "The receiver has no room for the conversation that this message would open." ]
         [ ans:verdictReason r:protocol-violation; rdfs:comment "The sender is not a party to the conversation, or it does not exist." ]
         [ ans:verdictReason r:conversation-closed; rdfs:comment "The conversation has ended." ]
         [ ans:verdictReason r:unsupported-operation; rdfs:comment "The receiver does not offer the operation." ]
         [ ans:verdictReason r:terms-digest-mismatch; rdfs:comment "The digest is not that of the terms." ]
+        [ ans:verdictReason r:no-agreement; rdfs:comment "It is a request under an agreement that this conversation does not have." ]
         [ ans:verdictReason r:protocol-violation; rdfs:comment "Any other misfit." ]
     );
-    rdfs:comment "The inbound check conversation, where rule:conversation-fits does not hold. The first case that applies gives the reason. The commitments profile in force can name another code for a case of its own, such as expired for an acceptance after the offer's time, and it says when a withdrawal still fits. A stranger gets the same code for a conversation of others as for one that does not exist. Only a message that opens a conversation under an identifier already in use shows that it is in use. A kind or a configuration that the receiver does not support, a step down and the limit on rounds are not part of this check.".
+    rdfs:comment "The inbound check conversation, where neither rule:conversation-fits nor rule:conversation-waits holds. The first case that applies gives the reason. The commitments profile in force can name another code for a case of its own, such as expired for an acceptance after the offer's time, and that code comes first. The record gives the same code for a conversation of another peer as for one that does not exist. The sender of an opening can still tell the two apart, when one gets a reply and the other gets none. A repeat of a message, a kind or a configuration that the receiver does not support, a step down and the limit on rounds are not part of this check. It does not decide whether a refusal is sent.".
 rule:source-not-yet-registered a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-29-december; ans:quotes "A list that names a source which no one the agent trusts has registered yet is not empty: the failure, with `source-unknown`, is replaceable, because the other side may be able to get that source registered.";
     ans:outcome o:ask-more;
     ans:replyReason r:source-unknown;

@@ -14,6 +14,8 @@ deriving DecidableEq, Repr
 inductive Check where
   /-- Is the message intact, in its time window, not a changed copy of one seen before, meant for me, and whose key signed it? -/
   | integrity
+  /-- Does this message fit the conversation? -/
+  | conversation
   /-- Do I accept this source for this kind of claim, for the task in hand? -/
   | source
   /-- Is the sending agent acting for who it says, and may that party deal with me in this context? -/
@@ -55,7 +57,7 @@ inductive Check where
 deriving DecidableEq, Repr
 
 /-- Every member of `Check`. -/
-def Check.all : List Check := [.integrity, .source, .authority, .terms, .fitness, .mandate, .recipient, .disclosure, .dataTerms, .limitsApproval, .evidence, .p1, .p2, .p3, .p4, .p5, .p6, .p7, .p8, .receipt]
+def Check.all : List Check := [.integrity, .conversation, .source, .authority, .terms, .fitness, .mandate, .recipient, .disclosure, .dataTerms, .limitsApproval, .evidence, .p1, .p2, .p3, .p4, .p5, .p6, .p7, .p8, .receipt]
 
 /-- What a check says (section 5.1). -/
 inductive Verdict where
@@ -102,7 +104,7 @@ def checkOrder : Gate → List Check
 
 /-- The phases of CORE-C-1c. Within a run the phase of each verdict does not decrease. -/
 def phases : Gate → List (List Check)
-  | .inbound => [[.integrity], [.source], [.authority], [.terms], [.fitness]]
+  | .inbound => [[.integrity], [.conversation], [.source], [.authority], [.terms], [.fitness]]
   | .outbound => [[.fitness, .mandate], [.recipient], [.disclosure, .dataTerms], [.limitsApproval], [.disclosure, .dataTerms], [.evidence]]
 
 /-- The check that has to pass before a later check runs (CORE-C-1). -/
@@ -149,6 +151,11 @@ def decisionRules : List DecisionRule := [
     gate := .inbound, outcome := .refuse, precedence := 5,
     anyVerdict := [.fail], allVerdicts := [],
     atCheck := some .integrity,
+    curable := none, canApprove := none, necessaryOnly := false },
+  { id := "conversation", clause := "CORE-E-9",
+    gate := .inbound, outcome := .refuse, precedence := 4,
+    anyVerdict := [.fail], allVerdicts := [],
+    atCheck := some .conversation,
     curable := none, canApprove := none, necessaryOnly := false },
   { id := "refuse", clause := "CORE-IN-20",
     gate := .inbound, outcome := .refuse, precedence := 4,

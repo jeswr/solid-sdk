@@ -166,7 +166,8 @@ g:other-receipt a ans:Guard ; rdfs:label "other-receipt" ;
 g:every-message a ans:Guard ; rdfs:label "every message" ;
     rdfs:comment "What holds for every message event, whatever its kind. The rules that ans:decidedBefore names are evaluated earlier, at the gate. The link gives no order among them and does not evaluate them. Each rule says itself in which versions it applies. The limit on rounds and the use of a value only once are decided before too." ;
     ans:guard g:same-conversation, g:from-the-peer ;
-    ans:decidedBefore rule:unsupported-kind, rule:conversation-fits, rule:conversation-misfit,
+    ans:decidedBefore rule:unsupported-kind, rule:conversation-fits, rule:conversation-waits,
+        rule:conversation-misfit,
         rule:window-not-open, rule:window-closed, rule:identical-retry, rule:conflicting-reuse,
         rule:reply-to-broken-message, rule:notice-reference, rule:notice-without-authority,
         rule:hold-approved, rule:held-message-expired, rule:held-message-denied,
