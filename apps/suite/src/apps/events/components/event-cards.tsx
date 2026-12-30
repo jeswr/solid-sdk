@@ -24,7 +24,7 @@ import { useReplies } from "../state/replies";
 import { firstDate } from "./event-dates";
 import { statusOf } from "./event-view";
 
-function Card({
+export function Card({
   id,
   name,
   href,

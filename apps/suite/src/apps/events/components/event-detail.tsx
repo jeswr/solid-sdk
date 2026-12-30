@@ -163,12 +163,14 @@ export function OrganiserDetail({
   back,
   focus = false,
   onDuplicate,
+  onHostTogether,
   onEditing,
   onDeleted,
 }: {
   event: Invitation;
   back?: ReactNode;
   focus?: boolean;
+  onHostTogether?: ((event: Invitation) => void) | undefined;
   onDuplicate(event: Invitation, invitees: readonly InviteeData[]): void;
   /** The version whose form is open; undefined once it is closed. */
   onEditing?: ((event: Invitation | undefined) => void) | undefined;
@@ -647,6 +649,12 @@ export function OrganiserDetail({
                   <CopyPlus aria-hidden="true" />
                   Duplicate
                 </DropdownMenuItem>
+                {onHostTogether && (
+                  <DropdownMenuItem onSelect={() => onHostTogether(event)}>
+                    <CopyPlus aria-hidden="true" />
+                    Copy details to host together
+                  </DropdownMenuItem>
+                )}
                 {live && (
                   <>
                     <DropdownMenuItem

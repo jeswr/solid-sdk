@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
@@ -12,6 +13,7 @@ import {
   History,
   Mail,
   Plus,
+  UsersRound,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -35,10 +37,19 @@ import { sessionGuard } from "../lib/reply-session";
 import { EventsProvider, useEvents } from "../state/events-context";
 import { useInvited } from "../state/invited";
 import { ownEventFetch } from "../state/transport";
+import { CoHostPage } from "./co-host-page";
+import { HostDetail } from "./co-hosts";
 import { EventCard, InvitedCard } from "./event-cards";
 import { OrganiserDetail } from "./event-detail";
 import { EventForm } from "./event-form";
 import { GuestInvitation } from "./guest-invitation";
+import { HostedCard, HostingLink, hostingLists } from "./hosting-cards";
+import {
+  HostedDraft,
+  HostingListError,
+  invitationOf,
+  useHostingWorkspace,
+} from "./hosting-workspace";
 import { Opening } from "./opening";
 import { sendInvitations } from "./send-invitations";
 import "./events.css";
@@ -97,6 +108,10 @@ function EventsWorkspace() {
   const query = useSearchParams();
   const router = useRouter();
   const place = readPlace(query);
+  const offer = query.get("cohost") || undefined;
+  const work = useHostingWorkspace(session, !loading);
+  const [together, setTogether] = useState<Invitation | true>();
+  const hosted = work.rows.find((c) => c.url === place.event);
   const [creating, setCreating] = useState<{
     /** The new event's own for as long as its form is open, so that saving it again after a lost
      * answer never makes a second one. */
@@ -178,24 +193,26 @@ function EventsWorkspace() {
     ? (events.find((row) => row.url === place.event) ??
       (editing?.url === place.event ? editing : undefined))
     : undefined;
+  const all = [...events, ...work.rows.map(invitationOf)];
+  const { saved, offers } = hostingLists(work, invited.offers ?? []);
   const lists = {
-    upcoming: filterInvitations(events, "upcoming", now),
-    past: filterInvitations(events, "past", now),
-    drafts: filterInvitations(events, "drafts", now),
-    cancelled: filterInvitations(events, "cancelled", now),
+    upcoming: filterInvitations(all, "upcoming", now),
+    past: filterInvitations(all, "past", now),
+    drafts: filterInvitations(all, "drafts", now),
+    cancelled: filterInvitations(all, "cancelled", now),
   };
   const counts = loading
     ? undefined
     : {
-        upcoming: lists.upcoming.length,
-        invited: invited.rows.length,
+        upcoming: lists.upcoming.length + saved.length,
+        invited: invited.rows.length + offers.length,
         past: lists.past.length,
         drafts: lists.drafts.length,
         cancelled: lists.cancelled.length,
       };
   const waiting = invited.rows.filter((row) => !row.response && !row.over).length;
   const changed = invited.rows.filter((row) => row.response && row.news && !row.over).length;
-  const open = place.invitation ?? place.event;
+  const open = offer ?? place.invitation ?? place.event;
   // Opening moves focus to the event's title, and Back returns it to the card it came from.
   const last = useRef(open);
   const arrived = useRef(false);
@@ -240,7 +257,24 @@ function EventsWorkspace() {
         <p className="ev-saving" role="status">
           {saving > 0 ? "Saving…" : ""}
         </p>
-        {place.invitation ? (
+        {offer ? (
+          <>
+            {saved.some((c) => c.brief === offer)
+              ? back("upcoming", "Upcoming")
+              : back("invited", "Invited")}
+            <CoHostPage
+              key={offer}
+              session={session}
+              work={work}
+              url={offer}
+              sender={
+                saved.find((c) => c.brief === offer)?.owner ??
+                offers.find((c) => c.url === offer)?.sender
+              }
+              hide={() => invited.hide({ url: offer, known: undefined }, true)}
+            />
+          </>
+        ) : place.invitation ? (
           <>
             {back("invited", "Invited")}
             <GuestInvitation
@@ -252,6 +286,20 @@ function EventsWorkspace() {
               focus={arrived.current}
             />
           </>
+        ) : hosted && work.account ? (
+          <HostDetail
+            key={hosted.url}
+            card={hosted}
+            session={session}
+            work={work}
+            account={work.account}
+            back={back(
+              filterOf(invitationOf(hosted), now),
+              labelOf(filterOf(invitationOf(hosted), now)),
+            )}
+            copy={setTogether}
+            deleted={() => router.replace(eventsHref({ view: place.view }))}
+          />
         ) : event ? (
           <OrganiserDetail
             key={event.url}
@@ -261,12 +309,22 @@ function EventsWorkspace() {
             onDuplicate={(source, invitees) =>
               create({ template: duplicateOf(source, now), invitees, copy: true })
             }
+            onHostTogether={
+              work.account
+                ? (source) => {
+                    setTogether(source);
+                    go({ view: place.view });
+                  }
+                : undefined
+            }
             onEditing={setEditing}
             onDeleted={() => router.replace(eventsHref({ view: place.view }))}
           />
         ) : place.event ? (
-          loading ? (
+          loading || work.loading ? (
             <LoadingSkeleton preset="list" />
+          ) : work.failed.includes(place.event) || work.failed.includes("") ? (
+            <HostingListError work={work} />
           ) : (
             <EmptyState
               variant="no-access"
@@ -285,12 +343,28 @@ function EventsWorkspace() {
             <Views place={place.view} counts={counts} className="ev-tabs" />
             <div className="ev-list-heading">
               <AppHeading>{VIEWS.find(({ view }) => view === place.view)?.heading}</AppHeading>
-              {/* For a window too narrow for the sidebar, or with it closed. */}
-              <Button className="ev-new suite-in-sidebar" onClick={createNew}>
-                <Plus size={16} aria-hidden="true" />
-                New event
-              </Button>
+              <div className="ev-actions">
+                {work.account && (place.view === "upcoming" || place.view === "drafts") && (
+                  <Button variant="outline" onClick={() => setTogether(true)}>
+                    <UsersRound size={16} aria-hidden="true" />
+                    Host together
+                  </Button>
+                )}
+                {/* For a window too narrow for the sidebar, or with it closed. */}
+                <Button className="ev-new suite-in-sidebar" onClick={createNew}>
+                  <Plus size={16} aria-hidden="true" />
+                  New event
+                </Button>
+              </div>
             </div>
+            <HostingListError work={work} />
+            {place.view === "upcoming" && offers.length > 0 && (
+              <p className="ev-notice">
+                <Link href={eventsHref({ view: "invited" })}>
+                  {count(offers.length, "invitation", "invitations")} to co-host
+                </Link>
+              </p>
+            )}
             {place.view === "upcoming" && waiting > 0 && (
               <p className="ev-notice">
                 <Link href={eventsHref({ view: "invited" })}>
@@ -306,7 +380,28 @@ function EventsWorkspace() {
               </p>
             )}
             {place.view === "invited" ? (
-              <InvitedList invited={invited} loading={loading} now={now} onHide={hide} />
+              <InvitedList
+                invited={invited}
+                loading={loading}
+                now={now}
+                onHide={hide}
+                offers={offers.map(({ url, sender }) => (
+                  <HostingLink
+                    key={url}
+                    url={url}
+                    sender={sender}
+                    work={work}
+                    now={now}
+                    hide={() => {
+                      const row = { url, known: undefined };
+                      invited.hide(row, true);
+                      toast("Co-host invitation hidden", {
+                        action: { label: "Undo", onClick: () => invited.hide(row, false) },
+                      });
+                    }}
+                  />
+                ))}
+              />
             ) : (
               <>
                 {error && (
@@ -319,19 +414,41 @@ function EventsWorkspace() {
                 )}
                 {loading ? (
                   <LoadingSkeleton preset="list" />
-                ) : lists[place.view].length ? (
+                ) : lists[place.view].length || (place.view === "upcoming" && saved.length) ? (
                   <div className="ev-cards">
-                    {lists[place.view].map((row) => (
-                      <EventCard
-                        key={row.url}
-                        event={row}
-                        fetch={fetch}
-                        controller={controller}
-                        now={now}
-                        href={eventsHref({ view: place.view, event: row.url })}
-                      />
-                    ))}
+                    {place.view === "upcoming" &&
+                      saved.map((c) => (
+                        <HostingLink
+                          key={c.brief}
+                          url={c.brief}
+                          sender={c.owner}
+                          work={work}
+                          now={now}
+                        />
+                      ))}
+                    {lists[place.view].map((row) => {
+                      const card = work.rows.find((c) => c.url === row.url);
+                      return card ? (
+                        <HostedCard
+                          key={row.url}
+                          card={card}
+                          now={now}
+                          href={eventsHref({ view: place.view, event: card.url })}
+                        />
+                      ) : (
+                        <EventCard
+                          key={row.url}
+                          event={row}
+                          fetch={fetch}
+                          controller={controller}
+                          now={now}
+                          href={eventsHref({ view: place.view, event: row.url })}
+                        />
+                      );
+                    })}
                   </div>
+                ) : work.loading ? (
+                  <LoadingSkeleton preset="list" />
                 ) : (
                   !error && (
                     <EmptyState
@@ -351,7 +468,21 @@ function EventsWorkspace() {
           </>
         )}
       </div>
-      {!open && !creating && <CreateButton label="New event" place="phone" onClick={createNew} />}
+      {together && work.account && (
+        <HostedDraft
+          session={session}
+          account={work.account}
+          source={together}
+          close={() => setTogether(undefined)}
+          created={(card) => {
+            work.update(card.url, card);
+            go({ view: "drafts", event: card.url });
+          }}
+        />
+      )}
+      {!open && !creating && !together && (
+        <CreateButton label="New event" place="phone" onClick={createNew} />
+      )}
       {creating && (
         <EventForm
           session={session}
@@ -418,11 +549,13 @@ function InvitedList({
   loading,
   now,
   onHide,
+  offers,
 }: {
   invited: ReturnType<typeof useInvited>;
   loading: boolean;
   now: Date;
   onHide(row: InvitedRow): void;
+  offers: React.ReactNode[];
 }) {
   const { rows, status, refresh } = invited;
   return (
@@ -432,8 +565,9 @@ function InvitedList({
           <p>Your inbox couldn't be read, so new invitations may be missing here.</p>
         </ErrorState>
       )}
-      {rows.length ? (
+      {rows.length || offers.length ? (
         <div className="ev-cards">
+          {offers}
           {rows.map((row) => (
             <InvitedCard
               key={row.url}
