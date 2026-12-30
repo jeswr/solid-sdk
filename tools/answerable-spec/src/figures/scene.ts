@@ -315,7 +315,7 @@ function labelPlaces(path: Path, lines: readonly string[]): LabelPlace[] {
       const options: [number, number, LabelPlace["anchor"]][] =
         a.y === b.y
           ? [
-              [x, y - 7 - (lines.length - 1) * LEADING, "middle"],
+              [x, y - 9 - (lines.length - 1) * LEADING, "middle"],
               [x, y + 17, "middle"],
             ]
           : [
@@ -435,7 +435,7 @@ export function layoutScene(
         cost += 10_000;
       for (const [a, b] of lines) {
         const isOwn = own.some(([c, d]) => c === a && d === b);
-        if (crossesRect(a, b, box, isOwn ? 2.5 : 3)) cost += 400;
+        if (crossesRect(a, b, box, isOwn ? 4 : 3)) cost += 400;
       }
       if (!best || cost < best.cost) best = { place, cost };
     }
