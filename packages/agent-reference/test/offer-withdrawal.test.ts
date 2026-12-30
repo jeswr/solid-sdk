@@ -7740,7 +7740,10 @@ it.each([
   f.b.close();
 });
 
-/** The next message is verified, but this agent has no adapter for its configuration. */
+/**
+ * The next message is verified, but this agent has no adapter for its configuration. Only the
+ * way in: without the adapter the outbound gate also keeps an answer back until it returns.
+ */
 const withoutAdapter = (a: AgentRuntime) => {
   const inbound = a["inbound"];
   const verify = inbound.verifyIntegrity.bind(inbound);
@@ -7788,6 +7791,63 @@ it("keeps an offer for the acceptance that waits when another one has no adapter
   f.b.close();
 });
 
+it.each([
+  "configuration",
+  "trust",
+  "named",
+])("keeps the place of an acceptance that waits when its adapter goes: %s", async (route) => {
+  const f = await fixture(quote, undefined, route === "trust", true, true, {
+    configurationApproval: route === "configuration",
+  });
+  const accept = await f.approveAccept();
+  const setup = (a: AgentRuntime) => {
+    if (route === "trust")
+      Object.assign(a["options"].gates!, {
+        trust: { levels: ["own-list"], onUnknown: "ask-principal" },
+      });
+    if (route === "named")
+      vi.spyOn(a["inbound"], "checkRepresentation").mockResolvedValue({
+        type: "representation-assessment",
+        evaluator: offeror.actor,
+        actor: offeree.actor,
+        party: offeree.party,
+        operation: operation.id,
+        at: f.now().toISOString(),
+        outcome: "unresolved",
+        reason: "approval-required",
+        deciderRole: "urn:test:role",
+      });
+  };
+  if (route === "configuration") weaker(f);
+  setup(f.a);
+  expect((await f.a.receive(accept.wire)).disposition).toBe("pending-approval");
+  f.a.close();
+  const a = await f.open(offeror);
+  setup(a);
+  const saved = () => {
+    const { trustHolds, configurationHolds, recordMessages } = a["state"];
+    return structuredClone({ trustHolds, configurationHolds, recordMessages });
+  };
+  const before = saved();
+  withoutAdapter(a);
+  expect(await a.receive(accept.wire)).toMatchObject({
+    disposition: "pending-approval",
+    outbound: [],
+  });
+  const changed = await craftSigned(f.cast.get(offeree.name), {
+    ...accept.message,
+    expiresAt: new Date(Date.parse(accept.message.expiresAt) - 1000).toISOString(),
+  });
+  withoutAdapter(a);
+  expect(await a.receive(changed)).toMatchObject({ reason: "replay-conflict", outbound: [] });
+  expect(saved()).toEqual(before);
+  f.advance(Date.parse(accept.message.expiresAt) - f.now().getTime());
+  await a.receive(accept.wire);
+  expect(a["state"].recordMessages[f.offer.id]?.refusalReason).toBe("expired");
+  a.close();
+  f.b.close();
+});
+
 it("settles nothing while there is no room for a question about the configuration", async () => {
   const f = await fixture(quote, undefined, false, true, true, { configurationApproval: true });
   const accept = await f.approveAccept();
@@ -7800,6 +7860,7 @@ it("settles nothing while there is no room for a question about the configuratio
   const full = await f.a.receive(accept.wire);
   expect(full).toMatchObject({ disposition: "pending-approval", outbound: [] });
   expect(full.pendingApproval).toBeUndefined();
+  expect(full.reason).toBe("missing-context");
   expect(f.a["state"].recordMessages[f.offer.id]?.settledAccept).toBeUndefined();
   Object.defineProperty(f.a, "limits", { value: limits });
   const { actionDigest } = required((await f.a.receive(accept.wire)).pendingApproval);
@@ -7813,13 +7874,15 @@ it("settles nothing while there is no room for a question about the configuratio
 
 it.each([
   ["withdrawn", "conversation-closed"],
+  ["withdrawn, then expired", "conversation-closed"],
   ["expired", "expired"],
 ])("gives the real reason for a late acceptance in a weaker configuration: %s", async (state, reason) => {
   const f = await fixture(quote, undefined, false, true, true, { configurationApproval: true });
   const accept = await f.approveAccept();
   weaker(f);
-  if (state === "withdrawn") await f.a.withdrawOffer(f.conversation);
-  else f.advance(Date.parse(accept.message.expiresAt) - f.now().getTime());
+  if (state.startsWith("withdrawn")) await f.a.withdrawOffer(f.conversation);
+  if (state.endsWith("expired"))
+    f.advance(Date.parse(accept.message.expiresAt) - f.now().getTime());
   expect((await f.a.receive(accept.wire)).outbound[0]?.message).toMatchObject({
     kind: "refuse",
     body: { reason, ref: accept.id },

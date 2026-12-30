@@ -10981,6 +10981,19 @@ export class AgentRuntime {
       admission.failIntegrity(checked.reason, checked.detail);
       const other = await this.answerOtherAcceptance(msg, admission);
       if (other) return other;
+      // One that waits here keeps its place, whatever became of the adapter since.
+      const waiting = ownOffer
+        ? (this.retainedMessageViews.get(msg.id) ??
+          Object.values(this.state.trustHolds).find(
+            ({ message }) => message.id === msg.id && message.from.actor === msg.from.actor,
+          )?.message)
+        : undefined;
+      if (waiting && digestOf(waiting) !== msgDigest) {
+        admission.failIntegrity("replay-conflict", "message id reused with different content");
+        this.reject("replay-conflict", "message id reused with different content");
+      }
+      if (waiting && instantBefore(at, msg.expiresAt))
+        return this.result("pending-approval", { reason: "missing-context", outbound: [] });
       const settled = await this.refuseAcceptanceConfiguration(msg, admission, replayIdentity);
       if (settled) return settled;
       return this.refuseConfiguration(
@@ -12320,8 +12333,10 @@ export class AgentRuntime {
         Object.keys(holds).length + Object.keys(refusals).length >= this.limits.maxSeenMessages
       ) {
         // A final answer would settle the offer. The same acceptance can be asked about later.
-        if (!ingress.settlement && msg.kind === "accept" && this.ownOffer(msg))
+        if (!ingress.settlement && msg.kind === "accept" && this.ownOffer(msg)) {
+          ingress.admission.refuse("missing-context", "There is no room for another question.");
           return this.result("pending-approval", { reason: "missing-context", outbound: [] });
+        }
         return this.refuseConfigurationStepDown(msg, ingress, sender.party, previous);
       }
       const hold: ConfigurationHold = {
@@ -12421,6 +12436,15 @@ export class AgentRuntime {
 
   /** Why an acceptance of an own offer comes too late, whatever its configuration. */
   private lateAcceptance(msg: Message<"accept">): ReasonCode | undefined {
+    const withdrawn = this.ledger
+      .entries()
+      .some(
+        ({ record }) =>
+          record.type === "offer-withdrawn" &&
+          record.by === "self" &&
+          record.offer === msg.body.proposal,
+      );
+    if (withdrawn) return "conversation-closed";
     if (!instantBefore(this.now(), msg.expiresAt) || this.offerLapsed(msg.body.proposal))
       return "expired";
     const conv = this.state.conversations[msg.conversation];
