@@ -111,6 +111,54 @@ it.each([
   expect(problems(held({ ...refused, go: end }))).not.toEqual([]);
 });
 
+describe("a message and the action it carries out", () => {
+  const M = { subject: { id: "M", digest: "sha-256:m" } };
+  const { subject: action } = question("q");
+  const carriesOut = action as { id: string; digest: string };
+  /** The action is held and approved, and the message that carries it out is then decided on. */
+  const sent = (taken: Partial<CoreRecordEntry>) =>
+    held({ go: M, action: { ...M, ...taken }, result: M });
+  const elsewhere = (drafts: readonly Draft[]) =>
+    check(drafts).findings.some(({ problem }) => problem === "question-elsewhere");
+
+  it("are one subject where the entry for the action taken names both", () => {
+    expect(problems(sent({ carriesOut }))).toEqual([]);
+    expect(problems([...sent({ carriesOut }), ...plain("2")])).toEqual([]);
+  });
+
+  it.each<[string, Draft[]]>([
+    ["no entry names both", sent({})],
+    ["it gives another digest", sent({ carriesOut: { ...carriesOut, digest: "sha-256:x" } })],
+    ["it names another action", sent({ carriesOut: { id: "B", digest: "sha-256:b" } })],
+    [
+      "two entries name different actions",
+      [
+        ...sent({ carriesOut }),
+        entry("action", { ...M, carriesOut: { id: "B", digest: "sha-256:b" } }),
+      ],
+    ],
+    [
+      "only a decision names both",
+      sent({}).map((e) => (e.kind === "outcome" ? { ...e, carriesOut } : e)),
+    ],
+  ])("are two subjects where %s", (_, drafts) => {
+    expect(elsewhere(drafts)).toBe(true);
+  });
+
+  it("do not go ahead after a no about the action", () => {
+    expect(problems(held({ ...refused, reply: { result: "deny" }, go: denial(M) }))).not.toEqual(
+      [],
+    );
+    const drafts = held({
+      reply: { result: "deny" },
+      go: M,
+      action: { ...M, carriesOut },
+      result: M,
+    });
+    expect(problems(drafts).join()).toContain("denial-not-followed");
+  });
+});
+
 describe("checkCoreRecord", () => {
   const complete: [string, readonly Draft[]][] = [
     ["held, approved, released, taken", held()],

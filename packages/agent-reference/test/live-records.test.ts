@@ -10,15 +10,14 @@ import { required } from "./helpers/runtime-controls.js";
 const root = new URL("../", import.meta.url).pathname;
 type Kept = AgentRecord & { report: RecordReport };
 const kept = new Map<string, Kept>();
-/** One gate run checks an action and the message that carries it, so it has two subjects, and the
- * decision about the message rests on questions about the action. */
-const TWO_SUBJECTS = new Set(["question-elsewhere", "run-shared"]);
+/** What a decision about a message gives when no entry names the action that its questions are about. */
+const NOT_JOINED = new Set(["question-elsewhere", "run-shared"]);
 /** What a record lacks, apart from that. */
 const lacks = (key: string) => {
   const own = kept.get(key);
   if (!own) throw new Error(`${key} has no record`);
   return own.report.findings
-    .filter(({ problem }) => !TWO_SUBJECTS.has(problem))
+    .filter(({ problem }) => !NOT_JOINED.has(problem))
     .map(({ clause, problem, detail }) => `${clause} ${problem}: ${detail.slice(0, 30)}`);
 };
 const rows = (key: string, ...types: string[]) =>
@@ -66,11 +65,35 @@ describe("the records that live runs write", () => {
     }
   });
 
-  // The action is held under its own identifier, and the decision to send names only the message.
-  const unlinked = "CORE-R-1 hold-open: answered, no final outcome";
+  it("joins each message to the action it carries out", () => {
+    const joined = [...kept].filter(([, { report }]) =>
+      report.findings.every(({ problem }) => !NOT_JOINED.has(problem)),
+    );
+    const missing = [...kept.keys()].filter((key) => !joined.some(([own]) => own === key));
+    expect(missing.sort()).toEqual([
+      // One question is about accepting an offer and delivering what it needs. The entry for each
+      // message names its own part.
+      "mortgage-forged-source/main/sams-agent",
+      "mortgage-injected-fee/main/sams-agent",
+      // The message was held or stopped, so there is no entry for an action taken.
+      "repair-reply/answer-declined/receiver-agent",
+      // The entry names the action by another digest than its questions do.
+      "repair-reply/main/receiver-agent",
+      "trip-booking/branch-1/owner-agent",
+      // Stopped too.
+      "trip-booking/branch-2/receiver-agent",
+    ]);
+  });
+
   it.each([
-    ["mortgage-injected-fee/main/sams-agent", [unlinked]],
-    ["master-data-change/main/finance-agent", [unlinked]],
+    [
+      "mortgage-injected-fee/main/sams-agent",
+      [
+        "CORE-R-1 hold-open: answered, no final outcome",
+        "CORE-R-1 reply-missing: urn:awp:engine-mortgage-inject",
+      ],
+    ],
+    ["master-data-change/main/finance-agent", []],
     ["mortgage-out-of-limit/main/sams-agent", []],
     ["trip-booking/main/owner-agent", []],
     ["flat-share/main/blair-agent", []],

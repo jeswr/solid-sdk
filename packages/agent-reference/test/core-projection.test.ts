@@ -1323,11 +1323,8 @@ describe("permitted reasons", () => {
       for (const { entries, head } of main.records?.values() ?? []) {
         const { clauses, findings } = verifyCoreRecord(entries, head);
         expect(clauses["CORE-R-3"]).toBe("holds");
-        // A decision about a message rests on questions about the action it carries out. No entry
-        // can say so yet, and both are in one gate run.
-        expect(new Set(findings.map(({ problem }) => problem))).toEqual(
-          new Set(["question-elsewhere", "run-shared"]),
-        );
+        // The entry for each message names the action it carries out.
+        expect(findings).toEqual([]);
       }
     }
   });

@@ -17,8 +17,10 @@
  *
  * 1. Every entry names one subject, a message or an action, by identifier and digest together. Two
  *    entries belong together only when both are the same. An entry that names no whole subject is
- *    linked to nothing. So a decision about a message that rests on questions about an action is
- *    reported, and so are two digests of one message in two forms.
+ *    linked to nothing, and two digests of one message in two forms are reported. A message and the
+ *    action it carries out count as one subject where the entry for the action taken names both, as
+ *    CORE-R-2 asks. Without that entry, a decision about a message that rests on questions about an
+ *    action is reported.
  * 2. An evaluation is the questions about one subject up to its outcome. Where entries say their
  *    gate run, it is the questions about one subject in one run, and evaluations can overlap. In a
  *    record without runs it is all the questions about the subject, so two that overlap count as
@@ -179,6 +181,9 @@ export interface CoreRecordEntry {
   /** The message or action the entry is about. An entry that gives two names neither. `of` says
    * what the digest is of, for a writer that takes more than one digest of a thing. */
   readonly subject?: { readonly id?: string; readonly digest?: string; readonly of?: string };
+  /** For an action taken by sending a message, which is then the subject, the action that the
+   * message carries out (CORE-R-2). */
+  readonly carriesOut?: { readonly id: string; readonly digest: string };
   /** Set when the digest stands in for one the writer did not have. */
   readonly placeholder?: string;
   /** For a question about one statement of the message, what identifies that statement. It counts
@@ -439,6 +444,7 @@ function readEntry(entry: LedgerEntry, activities: Activities): CoreRecordEntry 
   const names = kind === "outcome" && Array.isArray(record.checks) ? record.checks.map(String) : [];
   const activity = text("activity");
   const run = runIn(record, "gateRun");
+  const action = { id: text("actionId"), digest: text("actionDigest") };
   return {
     position: seq,
     kind,
@@ -447,6 +453,9 @@ function readEntry(entry: LedgerEntry, activities: Activities): CoreRecordEntry 
     id: kind === "question" ? digestOf(record) : text("id"),
     time: text("at") ?? text("startedAt") ?? at,
     ...(subjects.length === 1 ? { subject: subjects[0] } : {}),
+    ...(kind === "action" && action.id && action.digest && subjects[0]?.id !== action.id
+      ? { carriesOut: { id: action.id, digest: action.digest } }
+      : {}),
     ...(basis && PLACEHOLDERS.has(basis) ? { placeholder: basis } : {}),
     ...(kind === "question" && text("statementDigest") ? { part: text("statementDigest") } : {}),
     question: text("check"),
@@ -469,8 +478,22 @@ function readEntry(entry: LedgerEntry, activities: Activities): CoreRecordEntry 
 }
 
 /** What identifies a subject: its identifier and its digest, never one alone. */
-const keyOf = ({ subject }: CoreRecordEntry) =>
+const subjectKey = (subject: CoreRecordEntry["subject"]) =>
   subject?.id && subject.digest ? JSON.stringify([subject.id, subject.digest]) : undefined;
+/** The action of each message that an entry for the action taken names beside it. */
+function carriedActions(record: readonly CoreRecordEntry[]): ReadonlyMap<string, string> {
+  const actions = new Map<string, string>();
+  const unclear = new Set<string>();
+  for (const { kind, subject, carriesOut } of record) {
+    const message = subjectKey(subject);
+    const action = subjectKey(carriesOut);
+    if (kind !== "action" || !message || !action) continue;
+    if ((actions.get(message) ?? action) !== action) unclear.add(message);
+    actions.set(message, action);
+  }
+  for (const message of unclear) actions.delete(message);
+  return actions;
+}
 /** What ends a hold: the answer, or the entry that says none came in time. */
 const ANSWERS = new Set(["approve", "deny", "timeout"]);
 /** What the decision after a no or a timeout says, for an action and for a message. */
@@ -595,6 +618,11 @@ export function checkCoreRecord(
     if (pruned && keyOf(entry) !== undefined)
       unsure(clause, `${detail} (earlier entries removed)`, entry);
     else find(clause, problem, detail, entry);
+  };
+  const carried = carriedActions(record);
+  const keyOf = ({ subject }: CoreRecordEntry) => {
+    const own = subjectKey(subject);
+    return own && (carried.get(own) ?? own);
   };
   const subjects = new Map<string, About>();
   const aboutOf = (entry: CoreRecordEntry): About => {
