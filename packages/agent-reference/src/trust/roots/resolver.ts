@@ -25,6 +25,7 @@ import type { AcceptedRoot, RootStoreData } from "./entry.js";
 import { type Found, judged, lookUp } from "./lookup.js";
 import type {
   AuthorityAnswer,
+  ReplyProof,
   RootQuestion,
   RootResolution,
   UnexplainedChange,
@@ -177,7 +178,8 @@ export class RootResolver {
       methods: new Map(),
     };
     const lookup = this.options.dereferencer.begin(sender);
-    const found = await lookUp(
+    const proofs = new Map<Digest, ReplyProof>();
+    const looked = await lookUp(
       question,
       {
         roots: started.store.roots,
@@ -213,11 +215,17 @@ export class RootResolver {
             )
               this.#end(result, retained, "route-changed");
         },
+        proofs,
         routes: pending.routes,
         methods: pending.methods,
       },
       review && started.domain?.principalDecides === true,
     );
+    const { path } = looked.resolution.authority;
+    const found: Found = {
+      ...looked,
+      proofs: path.flatMap(({ evidence }) => (evidence && proofs.get(evidence)) ?? []),
+    };
     const retainedPaths = this.retained;
     if (retainedPaths && pending.documents.size)
       await this.#cache.checkRetainedMethods(pending, retainedPaths(), profile, at);
@@ -507,6 +515,15 @@ export class RootResolver {
         backing: held.found.backing,
         verifiedAt: held.verifiedAt,
       });
+  }
+
+  /** The acceptance and the signed replies under a path that is current, as they are now (TA-13). */
+  evidence(question: RootQuestion, result: RootResolution) {
+    const settings = this.#current();
+    const at = this.options.now();
+    if (this.#recheck(question, result, settings, at).verdict !== "pass") return;
+    const found = this.#cache.get(this.#names(question, settings, at), at, this.#answers)?.found;
+    if (found?.entry) return structuredClone({ root: found.entry, replies: found.proofs ?? [] });
   }
 
   /** Recheck every path after the last issuer lookup, before admitting any of the message. */

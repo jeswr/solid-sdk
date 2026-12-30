@@ -143,6 +143,13 @@ export interface RootResolution {
   readonly reused?: { readonly verifiedAt: string; readonly lookup?: "down" | "limited" };
 }
 
+/** A signed reply on a path as it was served, with the key that verified it (TA-13). */
+export interface ReplyProof {
+  readonly evidence: Digest;
+  readonly jwt: string;
+  readonly key: PublicKeyRecord;
+}
+
 /** What one lookup found, with what the caller has to remember. */
 export interface Looked {
   readonly resolution: RootResolution;

@@ -127,6 +127,11 @@ export class OutboundRoots {
     };
   }
 
+  /** The recipient's path, for the record of the release (TA-13). */
+  evidence() {
+    return this.path && this.roots.evidence(this.path);
+  }
+
   current(): RootResolution | undefined {
     return this.path && this.roots.current(this.path);
   }

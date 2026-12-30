@@ -26,8 +26,8 @@ import {
 } from "../../wire/message-packet.js";
 import { vetoOf } from "../material.js";
 import type { Continuity } from "./continuity.js";
-import { isRootIdentifier, ROOT_KINDS, rootSchema } from "./entry.js";
-import type { RootQuestion, RootResolution } from "./question.js";
+import { type AcceptedRoot, isRootIdentifier, ROOT_KINDS, rootSchema } from "./entry.js";
+import type { ReplyProof, RootQuestion, RootResolution } from "./question.js";
 import { type RetainedPath, RootResolver, type RootResolverOptions } from "./resolver.js";
 
 export interface InboundRoots extends Omit<RootResolverOptions, "now"> {
@@ -44,6 +44,13 @@ export interface Answer {
   readonly until?: string;
   readonly freshThrough?: string;
   readonly support?: readonly Answer[];
+}
+
+export interface PathEvidence {
+  readonly question: RootQuestion;
+  readonly path: RootResolution;
+  readonly root: AcceptedRoot;
+  readonly replies: readonly ReplyProof[];
 }
 
 export function proofExpired(
@@ -515,6 +522,19 @@ export class InboundRootResolver {
     };
     const bound = { ...answer, binding: digestOf([this.options.configuration, statement, answer]) };
     return validIssuerAnswer(bound, question.actions.length > 0) ? bound : undefined;
+  }
+
+  /**
+   * What the record keeps to check an item again after its keys have changed (TA-13): each path
+   * with its method, the principal's acceptance of its root, and the signed replies on it. A web
+   * document has no signature to check, so its digest and the method found in it stand for it.
+   */
+  evidence({ question, result, support }: Answer): readonly PathEvidence[] | undefined {
+    const kept = this.resolver.evidence(question, result);
+    const others = support?.map((path) => this.evidence(path));
+    if (!kept || others?.some((path) => !path)) return;
+    const { attempted: _attempted, ...path } = result;
+    return [{ question, path, ...kept }, ...(others ?? []).flatMap((path) => path ?? [])];
   }
 
   get hasUnsavedEnds() {

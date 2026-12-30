@@ -54,7 +54,8 @@ import { TraceRecorder } from "../src/trace/recorder.js";
 import { outlineOf } from "../src/trace/types.js";
 import type { Continuity } from "../src/trust/roots/continuity.js";
 import { LookupNotMade } from "../src/trust/roots/dereference.js";
-import { InboundRootResolver } from "../src/trust/roots/inbound.js";
+import { InboundRootResolver, type PathEvidence } from "../src/trust/roots/inbound.js";
+import { admitRegisterReply } from "../src/wire/federation.js";
 import { writeMessagePacket } from "../src/wire/message-packet.js";
 import { RecordedMessageRestore } from "../src/wire/recorded-message.js";
 import { deferred } from "./helpers/deferred.js";
@@ -331,6 +332,53 @@ describe("retained issuer answers", () => {
     await expect(pending).rejects.toThrow("closed");
     expect(f.store.revision).toBe(revision);
     expect(f.onInvoke).not.toHaveBeenCalled();
+  });
+
+  it("keeps the evidence under each item, so that it can be checked after a rotation (TA-13)", async () => {
+    const f = await setup();
+    const claim = await f.claim();
+    const rows = () =>
+      f.ledger.entries().flatMap(({ record }) => (record.type === "path-evidence" ? [record] : []));
+    expect(await f.send(1, claim)).toMatchObject({ admitted: true });
+    const messageIn = required(f.ledger.entries().find((e) => e.record.type === "message-in"));
+    expect(rows()).toMatchObject([
+      { itemKind: "message-in", item: messageIn.record.digest },
+      { itemKind: "statement", item: digestOf(claim.value) },
+    ]);
+    for (const row of rows()) {
+      expect(row).toMatchObject({
+        at: f.world.at,
+        principal: principal.party,
+        configuration: CONFIG_ED25519,
+        root: f.world.settings.store.roots[0],
+        path: { verdict: "pass", identity: { method: { publicJwk: expect.anything() } } },
+      });
+      // Each signed step of the path can be verified again, with the key that is kept beside it.
+      const { path, replies } = row as unknown as PathEvidence;
+      const signed = path.authority.path.filter(({ kind }) => kind === "reply");
+      expect(signed.length).toBeGreaterThan(0);
+      expect(replies.map(({ evidence }) => evidence)).toEqual(signed.map((s) => s.evidence));
+      for (const { jwt, key, evidence } of replies) {
+        expect(digestBytes(jwt)).toBe(evidence);
+        expect(await admitRegisterReply(jwt, [key], String(row.at))).toMatchObject({
+          kid: key.kid,
+        });
+      }
+    }
+    // A statement that is shown again is judged on a new path. A saved one that isn't shown is not.
+    expect(await f.send(2, claim)).toMatchObject({ admitted: true });
+    expect(
+      rows()
+        .slice(2)
+        .map(({ itemKind }) => itemKind),
+    ).toEqual(["message-in", "statement"]);
+    expect(await f.send(3)).toMatchObject({ admitted: true });
+    expect(
+      rows()
+        .slice(4)
+        .map(({ itemKind }) => itemKind),
+    ).toEqual(["message-in"]);
+    expect(rows().every(({ conversation, messageId }) => conversation && messageId)).toBe(true);
   });
 
   it("saves a path end seen before close, and takes back what the evaluation wrote", async () => {

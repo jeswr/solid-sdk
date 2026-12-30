@@ -427,9 +427,9 @@ import {
 import { memoryLink, recordLink, type TraceLinkedInput, termsLinks } from "../trace/linked.js";
 import { peekWire } from "../trace/packet.js";
 import { assessSourceAuthority, type SourceQuery } from "../trust/resolver.js";
-import { type Answer, rootTrace } from "../trust/roots/inbound.js";
+import { type Answer, type PathEvidence, rootTrace } from "../trust/roots/inbound.js";
 import { type FactRefusal, OutboundRoots } from "../trust/roots/outbound.js";
-import { mandatePaths, RootProofs } from "../trust/roots/proofs.js";
+import { mandatePaths, RootProofs, type SavedMandate } from "../trust/roots/proofs.js";
 import {
   type AnswerInUse,
   type Cutoff,
@@ -1136,6 +1136,9 @@ const KEEPS_QUESTION: ReadonlySet<string> = new Set([
   "stopped-by-principal",
   "capacity",
 ]);
+
+/** The evidence under one item that came in or left with trust roots (TA-13). */
+type PathRow = LedgerRecord & Pick<PathEvidence, keyof PathEvidence>;
 
 /** Why the same message can never come in, whatever is looked up or answered later. */
 const DEPENDS_ON_THE_MESSAGE: ReadonlySet<string> = new Set([
@@ -12123,6 +12126,7 @@ export class AgentRuntime {
           rootEvidence.credentials = Object.fromEntries([...saved].slice(-4096));
         }
         const publish = this.inbound.stageCredentials(msg, credentials);
+        const kept = this.admittedPaths(msg, conv, replay.digest, sender, memory, admission.mandate);
         if (askMore) {
           const state = { ...refused(), rootEvidence };
           return (decide, pendingContinuity) => {
@@ -12131,6 +12135,7 @@ export class AgentRuntime {
               state,
               () => {
                 decide();
+                for (const row of kept) this.record(row);
                 this.recordUnusedAnswer("missing-context");
                 for (const hold of closed) this.dropRootQuestion(hold, "missing-context");
               },
@@ -12164,6 +12169,7 @@ export class AgentRuntime {
             binding: meta.binding ?? "direct",
             at,
           },
+          ...kept,
         ];
         const state = {
           ...this.state,
@@ -12263,6 +12269,72 @@ export class AgentRuntime {
         };
       },
     };
+  }
+
+  /**
+   * The evidence under each item that comes in: the message, a mandate that it shows, and its
+   * statements (TA-13). A path that was saved before has its row already. A statement that is shown
+   * again is judged on a new path, which has a new row.
+   */
+  private admittedPaths(
+    msg: AnyMessage,
+    conv: ConversationState,
+    digest: string,
+    sender: Answer,
+    memory: GateMemory,
+    mandate: SavedMandate | undefined,
+  ): PathRow[] {
+    const about = { messageId: msg.id, conversation: conv.id };
+    const known = new Set<string>();
+    const saved = this.state.rootEvidence?.mandates?.[conv.id];
+    for (const path of [saved?.issuerAnswer, ...(saved?.support ?? [])])
+      if (path) known.add(path.binding);
+    for (const { issuerAnswer } of this.gateMemory.facts.values())
+      if (issuerAnswer) known.add(issuerAnswer.binding);
+    const proofs = new Set<string>((msg.evidence ?? []).map(({ value }) => digestOf(value)));
+    const statements = [...memory.facts.values()].flatMap(({ issuerAnswer }) =>
+      issuerAnswer && proofs.has(issuerAnswer.proof) ? [issuerAnswer] : [],
+    );
+    const mandates = [mandate?.issuerAnswer, ...(mandate?.support ?? [])];
+    const roots = this.inbound.roots!;
+    return [
+      ...this.pathRows({ item: digest, itemKind: "message-in", ...about }, roots.evidence(sender)),
+      ...mandates.flatMap((path) =>
+        path && !known.has(path.binding)
+          ? this.pathRows(
+              { item: path.proof, itemKind: "mandate", ...about },
+              roots.evidence(path),
+            )
+          : [],
+      ),
+      ...statements.flatMap((path) =>
+        known.has(path.binding)
+          ? []
+          : this.pathRows(
+              { item: path.proof, itemKind: "statement", ...about },
+              roots.evidence(path),
+            ),
+      ),
+    ];
+  }
+
+  /** One row for each path under an item. Without it nobody could check the item later. */
+  private pathRows(
+    item: { item: string; itemKind: string; messageId: Iri; conversation: Iri },
+    paths: readonly PathEvidence[] | undefined,
+  ): PathRow[] {
+    if (!paths)
+      throw new RejectError("lookup-failed", "The evidence under this item is no longer current.");
+    const { principal, configuration } = this.options.gates!.trustRoots!;
+    const at = this.now();
+    return paths.map((path) => ({
+      type: "path-evidence",
+      ...item,
+      principal,
+      configuration,
+      ...path,
+      at,
+    }));
   }
 
   /** The saved copy remains pending until the next checkpoint, even after a successful write. */
@@ -25178,6 +25250,12 @@ export class AgentRuntime {
         const { approvalBinding, ...sent } = deliveryRecord();
         recordedBasis = releaseBasis();
         const { id, conversation, digest, at } = sent;
+        const paths = this.outboundRoots
+          ? this.pathRows(
+              { item: digest, itemKind: "message-out", messageId: id, conversation },
+              this.outboundRoots.evidence(),
+            )
+          : [];
         const split = kind === "invoke" && approvalBinding;
         if (split)
           this.record({
@@ -25194,6 +25272,7 @@ export class AgentRuntime {
           ...sent,
           ...(!split && approvalBinding && { approvalBinding }),
         });
+        for (const row of paths) this.record(row);
       };
       // After the row is written, the release may not come to rest on something else.
       const basisRefusal = (): Refusal | undefined =>

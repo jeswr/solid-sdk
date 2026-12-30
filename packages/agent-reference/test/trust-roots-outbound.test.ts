@@ -2103,6 +2103,21 @@ describe("outbound trust roots", () => {
       expect(await f.agent.receive(await wire("bank"))).toMatchObject({ admitted: true });
       expect(f.onDeliver).toHaveBeenCalledTimes(1);
       expect(f.store.load().rootEvidence?.mandates?.[f.request.conversation]).toBeDefined();
+      // The record shows on what each item rested, also the request that went out (TA-13).
+      const rows = f.ledger
+        .entries()
+        .flatMap(({ record }) => (record.type === "path-evidence" ? [record] : []));
+      expect(rows.map(({ itemKind }) => itemKind)).toEqual([
+        "message-out",
+        "message-in",
+        "mandate",
+      ]);
+      expect(rows[0]).toMatchObject({
+        item: digestOf(f.request),
+        messageId: f.request.id,
+        path: { verdict: "pass" },
+        replies: expect.any(Array),
+      });
       expect(gateRunProblems(f.trace.events())).toEqual([]);
     });
 
