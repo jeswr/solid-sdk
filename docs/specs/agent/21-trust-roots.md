@@ -140,7 +140,9 @@ Under this draft the same fact is an entry in the continuity record.
   also when the message carries no mandate. A statement signed with an earlier key of the agent does
   not establish it. If the profile needs a local update, the principal MUST authorize the exact
   identifier, signing role and key, apart from the held message, before the message can pass when it
-  is tried again. A TA-11 approval of the held message alone is not enough.
+  is tried again. A TA-11 approval of the held message alone is not enough. If the change cannot be
+  established under ID-4, the gate MUST give the applicable integrity verdict under TA-9. An inbound
+  hold under TA-11 is available only after integrity passes and CORE-IN-19 permits it.
 - **TA-19. Fetching for a sender who is not yet verified.** Until integrity passes, an address
   taken from a message was chosen by someone unknown. The limits of CORE-IN-18 MUST be applied
   before anything is fetched. The gate MUST fetch over HTTPS, and only from public addresses. It

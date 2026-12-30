@@ -136,9 +136,9 @@ which keys the agent has. These rules hold.
   the message was the sender's, judged at the time ID-5 gives. Then the checker looks at the binding,
   the dates and the status, in this order. The binding holds only when the assignee and that sender
   are the same string. Otherwise the mandate check fails with `representation-invalid`. A mandate is
-  in force from its start until just before its end. That counts at the moment of the decision, also
-  when a message was held. A mandate that ends while the checker is still deciding cannot support the
-  decision.
+  in force from its start until just before its end. The mandate MUST be in force when
+  the decision relies on it. On a retry under CORE-C-7, this check is required even if the mandate was
+  in force when the run started.
 - *A change of key.* An ordinary change of the agent's key ends neither the mandate nor a
   conversation or an agreement. Every other check still applies to each message. A message signed
   with the old key, and first received at or after the end of that key, fails its integrity check,
@@ -163,7 +163,8 @@ which keys the agent has. These rules hold.
 **A stolen key.** When an operator learns that somebody else may be able to use a key of the agent, or
 to change its keys:
 
-- The operator MUST stop using the affected keys and whatever holds them. It MUST tell, without delay,
+- The operator MUST stop using the affected signing setup, including when the suspected compromise is
+  in the way its keys are changed. It MUST tell, without delay,
   whoever may change the agent's keys, so that the keys are ended or blocked, and every principal and
   issuer it knows of whose mandate names the agent.
 - A principal that learns of it SHOULD withdraw each of those mandates at once, also one that has not
@@ -174,10 +175,12 @@ to change its keys:
 
 *What stops the thief.* The stolen key is not a key of the new identifier, so it gives no use of the
 new mandate, whatever a receiver still believes about the old one. For the old mandate, three things
-count. A verified withdrawal stops all reliance on the mandate. A block of the key stops every use of
+count. A verified withdrawal ends the mandate's authority, except that CORE-E-11 still allows the agent
+to end access it granted under that mandate. A block of the key stops every use of
 that key, also for a message that was received earlier and is not decided. The end of the key, once
-learned, excludes it for messages first received at or after that end. If the thief can change the keys
-of the old identifier, another accepted key can still use its mandates that are in force.
+learned, excludes it for messages first received at or after that end. If the thief can
+establish another accepted key for the old identifier, a receiver can still accept it under an otherwise
+valid mandate whose withdrawal it has yet to verify.
 
 *What it costs.* The principal signs again. The others have to get to know the agent under its new
 identifier, which cannot continue conversations of the old one. Those conversations and their
@@ -268,8 +271,10 @@ service that is always online. These rules hold.
 - A withdrawal signed with either key counts, whatever the other key signs afterwards.
 - Every key that can answer for status, the mandate's own signing key included, MUST be kept apart
   from the agent's signing keys, because an agent that answered for itself could hide its own
-  withdrawal. The agent's software, and anyone who is only allowed to operate it, MUST NOT be able to
-  use such a key, now or later. The principal may directly hold both, as distinct keys. For an
+  withdrawal. The agent's software and anyone authorized only to operate it MUST NOT be able to use or
+  invoke a status-answer key. Anyone else who can sign as the agent is subject to the same prohibition
+  unless they qualify for the direct-custody exception below. The same custody rule applies to keys
+  authorized to sign a mandate credential's status list. It holds now and later. The principal may directly hold both, as distinct keys. For an
   organization this holds only for somebody with explicit authority to use the principal's powers over
   mandates and to sign as the agent. For the same reason any other holder of the status key SHOULD be
   independent of the agent's operator.
