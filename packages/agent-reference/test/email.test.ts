@@ -28,7 +28,7 @@ import {
   LEDGER_GENESIS,
   MemoryLedger,
 } from "../src/store/ledger.js";
-import { FileStateStore, MemoryStateStore } from "../src/store/state.js";
+import { FileStateStore, MemoryStateStore, SnapshotNotSyncedError } from "../src/store/state.js";
 import { BASELINE } from "../src/suites/baseline.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
 import { TrustResolver } from "../src/trust/resolver.js";
@@ -829,6 +829,34 @@ it("redacts private email action parameters from the exact range export bytes", 
   for (const { entry, proof } of segment.entries as { entry: unknown; proof: string }[]) {
     expect(entry).toMatchObject({ record: null, recordDigest: expect.any(String) });
     expect(decodeCompactPayload(proof)).toEqual(entry);
+  }
+});
+
+it("exports a witnessed record interval after a state sync failure", async () => {
+  const f = await fixture();
+  try {
+    const anchor = { ...f.runtime.recordHead(), receipt: "witnessed-start" };
+    await f.send();
+    const terminal = { ...f.runtime.recordHead(), receipt: "witnessed-end" };
+    const before = await f.runtime.exportRecord("urn:unrelated", anchor, terminal);
+    const failure = new SnapshotNotSyncedError(new Error("Directory sync failed"));
+    using save = vi.spyOn(f.memoryStore, "save").mockImplementationOnce(() => {
+      throw failure;
+    });
+    await expect(f.runtime.checkpoint()).rejects.toBe(failure);
+    const entries = f.ledger.entries();
+    const after = await f.runtime.exportRecord("urn:unrelated", anchor, terminal);
+    const segment = decodeCompactPayload(after.jws);
+    expect(segment).toMatchObject({ anchor, terminal });
+    expect(segment.entries).toEqual(
+      (decodeCompactPayload(before.jws).entries as { entry: unknown }[]).map(({ entry }) =>
+        expect.objectContaining({ entry }),
+      ),
+    );
+    expect(save).toHaveBeenCalledOnce();
+    expect(f.ledger.entries()).toEqual(entries);
+  } finally {
+    f.runtime.close();
   }
 });
 
