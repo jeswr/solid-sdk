@@ -17,11 +17,8 @@
  *
  * 1. Every entry names one subject, a message or an action, by identifier and digest together. Two
  *    entries belong together only when both are the same. An entry that names no whole subject is
- *    linked to nothing, and two digests of one message in two forms are reported. A message and the
- *    action it carries out count as one subject where the entry for the action taken names both, as
- *    CORE-R-2 asks, and no such entry gives the message another action, or the action another
- *    message or a way of its own. Otherwise a go for one message would cover something else. Without that entry, a decision
- *    about a message that rests on questions about an action is reported.
+ *    linked to nothing. So a decision about a message that rests on questions about an action is
+ *    reported, and so are two digests of one message in two forms. Rule 11 is the only exception.
  * 2. An evaluation is the questions about one subject up to its outcome. Where entries say their
  *    gate run, it is the questions about one subject in one run, and evaluations can overlap. In a
  *    record without runs it is all the questions about the subject, so two that overlap count as
@@ -54,6 +51,13 @@
  * 10. Where an entry says too little to judge a clause, the entry is in `unjudged` and the clause
  *    `cannot-be-judged`: a question under a name this check does not know, a reason in no group it
  *    knows, or `unsigned-public-request` under a configuration whose registry it does not know.
+ * 11. A decision to send a message can rest on questions about the action that the message carries
+ *    out. The entry for the action taken has to name both (CORE-R-2). It speaks only for the `go`
+ *    that it follows, and never for one of the `inbound-gate`. Then the questions that the same
+ *    gate asked about that action in the same run are no fault, nor is a run that has only these two
+ *    subjects, nor is a hold of the action that was approved, when the `go` came after the yes and
+ *    rests on a question about the action that was asked after it. Every other rule goes by the
+ *    exact subject.
  *
  * An entry has no field that says whether its subject is a message or an action, so after a no it
  * accepts `refuse` for an action and `stop` for a message.
@@ -482,27 +486,8 @@ function readEntry(entry: LedgerEntry, activities: Activities): CoreRecordEntry 
 }
 
 /** What identifies a subject: its identifier and its digest, never one alone. */
-const subjectKey = (subject: CoreRecordEntry["subject"]) =>
+const keyOf = ({ subject }: Pick<CoreRecordEntry, "subject">) =>
   subject?.id && subject.digest ? JSON.stringify([subject.id, subject.digest]) : undefined;
-/** The action of each message that an entry for the action taken names beside it, one to one. */
-function carriedActions(record: readonly CoreRecordEntry[]): ReadonlyMap<string, string> {
-  const actions = new Map<string, string>();
-  const messages = new Map<string, string>();
-  const unclear = new Set<string>();
-  for (const { kind, subject, carriesOut } of record) {
-    const message = subjectKey(subject);
-    // An entry with one subject has only itself.
-    const action = subjectKey(carriesOut) ?? message;
-    if (kind !== "action" || !message || !action) continue;
-    const other = messages.get(action) ?? message;
-    if (other !== message) unclear.add(message).add(other);
-    if ((actions.get(message) ?? action) !== action) unclear.add(message);
-    actions.set(message, action);
-    messages.set(action, message);
-  }
-  for (const message of unclear) actions.delete(message);
-  return actions;
-}
 /** What ends a hold: the answer, or the entry that says none came in time. */
 const ANSWERS = new Set(["approve", "deny", "timeout"]);
 /** What the decision after a no or a timeout says, for an action and for a message. */
@@ -513,6 +498,7 @@ const NOT_TAKEN = "not taken";
 const LETS_THROUGH = new Set(["go", "admit"]);
 const HOLD = "ask-principal";
 const INBOUND = "inbound-gate";
+const gateOf = ({ gate, run }: CoreRecordEntry) => gate ?? run?.gate;
 const runName = ({ run }: CoreRecordEntry) => (run ? `${run.gate} run ${run.id}` : "no run");
 const nameOf = ({ subject }: CoreRecordEntry) => subject?.id ?? subject?.digest ?? "no subject";
 const digestIn = ({ subject }: CoreRecordEntry) =>
@@ -526,7 +512,7 @@ interface About {
   /** A kept outcome supersedes an earlier hold. */
   hasOutcome?: boolean;
   /** A timeout or withdrawal ended the question most recently put to this subject. */
-  endedWithoutAnswer?: CoreRecordEntry;
+  endedWithoutAnswer?: boolean;
   /** Only a non-go outcome cancels unused permissions from the removed prefix. */
   cancelledPermissions?: boolean;
   /** The hold that waits for a person (CORE-E-14). */
@@ -537,10 +523,12 @@ interface About {
   readonly released: Release[];
   readonly results: CoreRecordEntry[];
   /** The outcomes that turned it down and that no result says more about. */
-  turnedDown: CoreRecordEntry[];
+  turnedDown: number;
 }
 interface OwnRun {
   subject?: string;
+  /** The subjects of all its questions and outcomes. */
+  subjects?: Set<string | undefined>;
   first?: CoreRecordEntry;
   last?: CoreRecordEntry;
   ended?: boolean;
@@ -601,13 +589,20 @@ export function checkCoreRecord(
     detail: string,
     entry?: CoreRecordEntry,
   ) => {
-    findings.push({
+    const finding = {
       clause,
       problem,
       ...(entry ? { seq: entry.position, type: entry.label } : {}),
       detail,
-    });
+    };
+    findings.push(finding);
+    return finding;
   };
+  /** Findings that rule 11 can take back, once the whole record is read. */
+  const elsewhere: { finding: RecordFinding; go: CoreRecordEntry; question: CoreRecordEntry }[] =
+    [];
+  const shared: { finding: RecordFinding; run: string }[] = [];
+  const open: { finding: RecordFinding; hold: NonNullable<About["hold"]> }[] = [];
 
   if (!integrity.ok || invalidPrefix)
     find(
@@ -628,16 +623,9 @@ export function checkCoreRecord(
       unsure(clause, `${detail} (earlier entries removed)`, entry);
     else find(clause, problem, detail, entry);
   };
-  const carried = carriedActions(record);
-  const keyOf = ({ subject, gate }: CoreRecordEntry) => {
-    const own = subjectKey(subject);
-    // The join is about sending, so a message that comes in keeps its own subject.
-    if (!own || gate === INBOUND) return own;
-    return carried.get(own) ?? own;
-  };
   const subjects = new Map<string, About>();
   const aboutOf = (entry: CoreRecordEntry): About => {
-    const about: About = { evaluations: new Map(), released: [], results: [], turnedDown: [] };
+    const about: About = { evaluations: new Map(), released: [], results: [], turnedDown: 0 };
     const key = keyOf(entry);
     if (key === undefined) return about;
     const known = subjects.get(key) ?? about;
@@ -661,10 +649,6 @@ export function checkCoreRecord(
   /** Actions with no decision before them. */
   const strays: CoreRecordEntry[] = [];
 
-  /** The join is for a send: the decision to act, the action and its result. All else, such as a
-   * request, an answer or a stopped try, counts only for exactly its own subject. */
-  const exact = (a: CoreRecordEntry, b: CoreRecordEntry) =>
-    subjectKey(a.subject) !== undefined && subjectKey(a.subject) === subjectKey(b.subject);
   const same = (a: CoreRecordEntry, b: CoreRecordEntry) =>
     keyOf(a) !== undefined && keyOf(a) === keyOf(b);
 
@@ -703,7 +687,9 @@ export function checkCoreRecord(
 
   const unanswered = ({ entry, request, reply }: NonNullable<About["hold"]>) => {
     if (!request) find("CORE-R-1", "request-missing", nameOf(entry), entry);
-    find("CORE-R-1", "hold-open", reply ? "answered, no final outcome" : "no answer", entry);
+    const detail = reply ? "answered, no final outcome" : "no answer";
+    const finding = find("CORE-R-1", "hold-open", detail, entry);
+    open.push({ finding, hold: { entry, request, reply } });
   };
 
   /** Ends the evaluation of an outcome and gives the questions it rests on: rule 2 above. */
@@ -756,7 +742,8 @@ export function checkCoreRecord(
         if (runOf(question) === runOf(outcome)) find("CORE-R-1", "question-stale", name, outcome);
       } else {
         const detail = `${nameOf(outcome)} rests on ${nameOf(question)}`;
-        find("CORE-R-1", "question-elsewhere", detail, outcome);
+        const finding = find("CORE-R-1", "question-elsewhere", detail, outcome);
+        elsewhere.push({ finding, go: outcome, question });
       }
     }
     if (covers || couldBeRemoved) for (const question of own) used.add(question);
@@ -777,7 +764,7 @@ export function checkCoreRecord(
     }
     const ahead = LETS_THROUGH.has(result);
     const turnsDown = result !== "" && result !== HOLD && !ahead;
-    if (turnsDown) about.turnedDown.push(outcome);
+    if (turnsDown) about.turnedDown++;
     const answer = hold?.reply;
     const denied = answer !== undefined && answer.result !== "approve";
     const closed =
@@ -843,15 +830,14 @@ export function checkCoreRecord(
       else if (missingEarlier) unsure(clause, "Earlier questions were removed", outcome);
     }
     if (hold && !answer && !follows) unanswered(hold);
-    if (closed && follows) about.endedWithoutAnswer = hold?.entry;
+    if (closed && follows) about.endedWithoutAnswer = true;
     about.hasOutcome = true;
     about.hold = result === HOLD ? { entry: outcome } : undefined;
-    if (about.hold) about.endedWithoutAnswer = undefined;
+    if (about.hold) about.endedWithoutAnswer = false;
     if (result === "go") about.released.push({ go: outcome });
     else {
       about.cancelledPermissions = true;
-      for (const release of about.released)
-        if (exact(release.go, outcome)) release.withdrawn ??= !release.action;
+      for (const release of about.released) release.withdrawn ??= !release.action;
     }
   };
 
@@ -929,7 +915,11 @@ export function checkCoreRecord(
       if (own.ended) {
         find("CORE-C-1d", "run-ended", runName(entry), entry);
       } else if (own.subject && subject && own.subject !== subject)
-        find("CORE-C-1d", "run-shared", `${runName(entry)}, ${nameOf(entry)}`, entry);
+        shared.push({
+          finding: find("CORE-C-1d", "run-shared", `${runName(entry)}, ${nameOf(entry)}`, entry),
+          run: runOf(entry),
+        });
+      own.subjects = (own.subjects ?? new Set()).add(subject);
       own.subject ??= subject;
       own.first ??= entry;
       own.last = entry;
@@ -945,7 +935,7 @@ export function checkCoreRecord(
       if (entry.id !== undefined) asked.set(entry.id, [...(asked.get(entry.id) ?? []), entry]);
     } else if (kind === "outcome") decide(entry, canLose);
     else if (kind === "request") {
-      if (hold && !hold.request && exact(hold.entry, entry)) hold.request = entry;
+      if (hold && !hold.request) hold.request = entry;
       else {
         const missing = about.hasOutcome ? find : predecessor;
         missing("CORE-R-1", "request-unmatched", nameOf(entry), entry);
@@ -955,15 +945,11 @@ export function checkCoreRecord(
         if (approvals.has(entry.id)) find("CORE-R-1", "approval-used", entry.id, entry);
         approvals.add(entry.id);
       }
-      const answers = (asked: CoreRecordEntry | undefined) =>
-        !!asked && exact(asked, entry) && ANSWERS.has(entry.result ?? "");
-      if (entry.late && answers(about.endedWithoutAnswer)) continue;
-      if (hold && !hold.reply && answers(hold.request)) {
+      if (entry.late && about.endedWithoutAnswer && ANSWERS.has(entry.result ?? "")) continue;
+      if (hold?.request && !hold.reply && ANSWERS.has(entry.result ?? "")) {
         hold.reply = entry;
         about.endedWithoutAnswer =
-          entry.result === "timeout" || (entry.result === "deny" && entry.id === undefined)
-            ? entry
-            : undefined;
+          entry.result === "timeout" || (entry.result === "deny" && entry.id === undefined);
         about.evaluations.clear();
       } else {
         const missing = about.hasOutcome || !ANSWERS.has(entry.result ?? "") ? find : predecessor;
@@ -978,10 +964,9 @@ export function checkCoreRecord(
         missing("CORE-E-4", "decision-missing", nameOf(entry), entry);
       }
     } else if (entry.result === NOT_TAKEN) {
-      const free = released.find((own) => !own.action && !own.notTaken && exact(own.go, entry));
-      const stopped = about.turnedDown.findIndex((own) => exact(own, entry));
+      const free = released.find((own) => !own.action && !own.notTaken);
       if (free) free.notTaken = true;
-      else if (stopped >= 0) about.turnedDown.splice(stopped, 1);
+      else if (about.turnedDown) about.turnedDown--;
       else predecessor("CORE-R-1", "result-unmatched", nameOf(entry), entry);
     } else {
       // One that names no whole subject has no other place to be reported.
@@ -1007,7 +992,37 @@ export function checkCoreRecord(
       if (!result) find("CORE-E-4", "result-missing", nameOf(go), go);
     }
   }
-  findings.sort((a, b) => (a.seq ?? -1) - (b.seq ?? -1));
+
+  // Rule 11: each send speaks for its own go, and takes back three findings about its action.
+  const excused = new Set<RecordFinding>();
+  for (const { go, action } of [...subjects.values()].flatMap(({ released }) => released)) {
+    const carried = action?.carriesOut && keyOf({ subject: action.carriesOut });
+    if (!carried || gateOf(go) === INBOUND) continue;
+    const own = elsewhere.filter(
+      ({ go: its, question }) =>
+        its === go &&
+        keyOf(question) === carried &&
+        gateOf(question) === gateOf(go) &&
+        runOf(question) === runOf(go),
+    );
+    for (const { finding } of own) excused.add(finding);
+    const both = [carried, keyOf(go)];
+    const { subjects: inRun = [] } = runs.get(runOf(go)) ?? {};
+    if ([...inRun].every((subject) => both.includes(subject)))
+      for (const { finding, run } of shared) if (run === runOf(go)) excused.add(finding);
+    for (const { finding, hold } of open) {
+      const { reply } = hold;
+      if (
+        reply?.result === "approve" &&
+        keyOf(hold.entry) === carried &&
+        before(reply, go) &&
+        own.some(({ question }) => before(reply, question))
+      )
+        excused.add(finding);
+    }
+  }
+  const kept = findings.filter((finding) => !excused.has(finding));
+  kept.sort((a, b) => (a.seq ?? -1) - (b.seq ?? -1));
 
   const counts = Object.fromEntries(
     ENTRY_KINDS.map((kind) => [kind, record.filter((entry) => entry.kind === kind).length]),
@@ -1029,7 +1044,7 @@ export function checkCoreRecord(
   const clauses = Object.fromEntries(
     RECORD_CLAUSES.map((clause): [RecordClause, ClauseResult] => [
       clause,
-      findings.some((finding) => finding.clause === clause)
+      kept.some((finding) => finding.clause === clause)
         ? "fails"
         : unjudged.some((entry) => entry.clause === clause)
           ? "cannot-be-judged"
@@ -1038,5 +1053,5 @@ export function checkCoreRecord(
             : "not-exercised",
     ]),
   ) as Record<RecordClause, ClauseResult>;
-  return { counts, findings, unjudged, clauses };
+  return { counts, findings: kept, unjudged, clauses };
 }

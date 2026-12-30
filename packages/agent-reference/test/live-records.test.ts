@@ -76,22 +76,17 @@ describe("the records that live runs write", () => {
       "mortgage-injected-fee/main/sams-agent": 8,
       // The message was held or stopped, so there is no entry for an action taken.
       "repair-reply/answer-declined/receiver-agent": 15,
-      // The entry names the action by another digest than its questions do.
-      "repair-reply/main/receiver-agent": 18,
-      "trip-booking/branch-1/owner-agent": 16,
+      // The entry names the action by the digest from before the approval, and the questions after
+      // the approval by the new one. The first run was held.
+      "repair-reply/main/receiver-agent": 33,
+      "trip-booking/branch-1/owner-agent": 29,
       // Stopped too.
       "trip-booking/branch-2/receiver-agent": 7,
     });
   });
 
   it.each([
-    [
-      "mortgage-injected-fee/main/sams-agent",
-      [
-        "CORE-R-1 hold-open: answered, no final outcome",
-        "CORE-R-1 reply-missing: urn:awp:engine-mortgage-inject",
-      ],
-    ],
+    ["mortgage-injected-fee/main/sams-agent", ["CORE-R-1 hold-open: answered, no final outcome"]],
     ["master-data-change/main/finance-agent", []],
     ["mortgage-out-of-limit/main/sams-agent", []],
     ["trip-booking/main/owner-agent", []],
