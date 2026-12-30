@@ -22268,9 +22268,10 @@ export class AgentRuntime {
       if (payment) {
         // The row names the rule that the payment is charged to. Without a mirror the row is
         // already written, and it keeps its own basis: a rule that changed since stops the
-        // release, and so does one that changes after this.
+        // release here, before the first rule can take over again. So does a later change.
         lastDecision = payment.decision;
         recordedBasis ??= releaseBasis();
+        refuseRelease(basisRefusal());
       }
       if (relayed) {
         this.recordItemTransfer(message, conv, false);

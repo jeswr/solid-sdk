@@ -1131,7 +1131,10 @@ it.each([
   expect(types.filter((type) => type === "payment-reservation-released")).toHaveLength(1);
 });
 
-it("stops a payment whose rule ends between its delivery row and its reservation", async () => {
+it.each([
+  ["ends", false],
+  ["gives way to another one only", true],
+])("stops a payment whose rule %s between its delivery row and its reservation", async (_, returns) => {
   const f = await fixture({ nextRule: true, payment: true });
   const evidence = await f.admit("urn:statement:catalogue", { subject });
   const before = f.store.load();
@@ -1149,8 +1152,16 @@ it("stops a payment whose rule ends between its delivery row and its reservation
     }
     return ensure(...args);
   });
+  // The first rule applies again right after the payment is charged to the other one.
+  const seal = gate.seal.bind(gate);
+  const reserve = vi.spyOn(gate, "seal").mockImplementation((...args) => {
+    const sealed = seal(...args);
+    if (returns && advanced && sealed.payment) f.advance(-1000);
+    return sealed;
+  });
   refused(await f.send(evidence), "approval-mismatch");
   wait.mockRestore();
+  reserve.mockRestore();
   expect(advanced).toBe(true);
   const after = f.store.load();
   for (const section of ["outbox", "paymentTotals", "paymentReservations"] as const)
