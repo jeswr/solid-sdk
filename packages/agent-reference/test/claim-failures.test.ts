@@ -3841,6 +3841,7 @@ it("0.2 copy with holder terms, then the same statement in a 0.1 conversation", 
   expect(two.terms).toEqual(one.terms);
   expect(two.admittedAt).toBe(AT);
   expect([w.verdict, v.verdict]).toEqual(["fail", "fail"]);
+  Object.assign(f.outbound["deps"], { mandate: () => ownMandate("permission", two.id) });
   expect(
     f.outbound.checkMessage(
       MessageNode.toNode({
@@ -4027,12 +4028,12 @@ it("accepts a request for a narrower purpose only under the selected scheme", as
   }
 });
 
-function ownMandate(rule?: "permission" | "prohibition" | "approval") {
+function ownMandate(rule?: "permission" | "prohibition" | "approval", target = OP) {
   const grant = {
     id: "urn:test:release",
     type: "permission" as const,
     action: "distribute" as const,
-    target: OP,
+    target,
   };
   return mandateOf(
     "own",
@@ -4051,6 +4052,9 @@ it("checks the issuer and a holder with and without an elapsed limit", async () 
   for (const own of [false, true])
     for (const timed of [false, true]) {
       const f = await fixture();
+      Object.assign(f.outbound["deps"], {
+        mandate: () => ownMandate("permission", String(f.claim.id)),
+      });
       const terms = {
         policy: {
           ...base,
@@ -4073,7 +4077,6 @@ it("checks the issuer and a holder with and without an elapsed limit", async () 
       const signed = await signClaim(f.key, { ...f.claim, terms });
       if (own)
         Object.assign(f.outbound["deps"], {
-          mandate: () => ownMandate("permission"),
           identity: { actor: "urn:test:receiver-agent", party: ISSUER },
         });
       else {
@@ -4159,6 +4162,9 @@ it.each([
   true,
 ])("checks the purpose and need for an issuer's own inform-duty statement, held=%s", async (held) => {
   const f = await fixture();
+  Object.assign(f.outbound["deps"], {
+    mandate: () => ownMandate("permission", String(f.claim.id)),
+  });
   Object.assign(f.gate, { configuration: odrl, purposes: { [marketing]: ["assessment"] } });
   const terms = { policy: { ...base, obligations: [{ action: "inform" }] } };
   const claim = { ...f.claim, terms };

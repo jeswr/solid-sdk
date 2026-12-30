@@ -51,7 +51,7 @@ async function fixture(
     { key: world.key("robin"), for: "assertionMethod" },
     { key: world.key("robinAgent"), for: "authentication" },
   ]);
-  const f = await controlsFixture(hold, !hold);
+  const f = await controlsFixture(hold, !hold, ["urn:claim:registration"]);
   const receiver =
     messageOnly || prose
       ? await reissue(f.receiver, {

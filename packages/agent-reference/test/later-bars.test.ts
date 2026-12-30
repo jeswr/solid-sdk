@@ -77,6 +77,17 @@ describe("supplier terms after disclosure passes", () => {
     const branch = world.branches.find((b) => b.id === "supplier-terms-hold")!;
     branch.change = patch(branch.change, {
       mandates: {
+        // Sam's own mandate lets the statement go, so that the supplier's terms decide.
+        "sam-agent": {
+          autonomous: {
+            "urn:rule:share:balance-copy": {
+              type: "permission",
+              action: "distribute",
+              target: "urn:awp:evidence:harbourbank-deposit-2026-10",
+              constraints: [{ leftOperand: "purpose", operator: "eq", rightOperand: credit }],
+            },
+          },
+        },
         "valuer-agent": {
           autonomous: {
             "urn:rule:use:balance-copy": {

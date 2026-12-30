@@ -101,7 +101,10 @@ it.each([
   const cast = new Cast(() => new Date(at));
   const sender = await cast.add(
     { name: "sender", actor: "urn:test:borrower-agent", party: owner },
-    mandateOf("structured-evidence", [{ type: "permission", action: "use", target: operation.id }]),
+    mandateOf("structured-evidence", [
+      { type: "permission", action: "use", target: operation.id },
+      { type: "permission", action: "distribute", target: "urn:test:income" },
+    ]),
     [operation.id],
   );
   await cast.add(

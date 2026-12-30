@@ -56,6 +56,14 @@ export function samMainMandate() {
   const extra = mandateOf("mortgage-main-extra", [
     permit("use", PRODUCT_SEARCH_OP.id, [PURPOSE.productSearch], [INDEX.party], "#product-search"),
     permit("use", BALANCE_OP.id, [PURPOSE.mortgageApplication], [HARBOUR], "#own-bank-statement"),
+    // The bank asks for a certified face check, and the agent passes it on with the request.
+    permit(
+      "distribute",
+      BALANCE_OP.id,
+      [PURPOSE.mortgageApplication],
+      [HARBOUR],
+      "#show-face-check",
+    ),
   ]);
   return (ids: Ids) => {
     const m = base(ids);

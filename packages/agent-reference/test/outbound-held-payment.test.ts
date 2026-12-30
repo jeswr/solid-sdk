@@ -96,7 +96,8 @@ function fixture(
   };
   const mandate = mandateOf(
     "pay",
-    [rule],
+    // The rule for passing data on covers the papers that go with the payment.
+    [rule, { ...permission, action: "distribute" }],
     [permission],
   )({
     owner,

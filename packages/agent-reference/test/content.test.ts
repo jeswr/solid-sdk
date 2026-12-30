@@ -1353,11 +1353,19 @@ it("checks a message carrying principal data against its declared purpose even w
     format: "jws-compact",
     value: `header.${Buffer.from(JSON.stringify({ id: "urn:test:balance", subject: SAM.party, claimType: "balance" })).toString("base64url")}.signature`,
   } as const;
+  const mandate = mandateOf("text", [
+    { type: "permission", action: "distribute", target: "urn:test:balance" },
+  ])({
+    owner: SAM.party,
+    actor: SAM.actor,
+    validFrom: AT,
+    validUntil: "2026-12-01T00:00:00Z",
+  });
   const gate = (purpose?: string) =>
     new OutboundGate({
       identity: { actor: SAM.actor, party: SAM.party },
       now: () => AT,
-      mandate: () => undefined,
+      mandate: () => mandate,
       memory,
       gate: { purposes: { [PURPOSE]: ["balance"] }, resolver: ownListResolver },
       isReplyTo: () => true,
@@ -1399,7 +1407,7 @@ it.each([
   }));
   const mandate = mandateOf(
     "text",
-    [],
+    ids.map((target) => ({ type: "permission" as const, action: "distribute" as const, target })),
     [],
     source === "mandate" ? prohibitions : [],
   )({

@@ -2236,7 +2236,12 @@ it("refuses invocation content whose attached statement is not the admitted bind
   const distribute = permit("distribute", operation.id, [purpose], [sender.party]);
   const runtime = await f.make({
     mandateJws: await signMandate(f.receiver.ownerKey, {
-      ...mandateOf("publish-content", [distribute])({
+      ...mandateOf("publish-content", [
+        distribute,
+        ...["first", "unrelated", "unadmitted"].map((name) =>
+          permit("distribute", `urn:test:catalogue:${name}`, [purpose], [sender.party]),
+        ),
+      ])({
         owner: principal.party,
         actor: principal.actor,
         validFrom: f.now().toISOString(),

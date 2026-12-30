@@ -4470,8 +4470,7 @@ export class OutboundGate {
           ? this.paperConveyance(id, scope)
           : this.conveyance(id, scope, targets);
         if (result.answer === "none") {
-          if (supporting || (id && this.principalDecidesUse(this.deps.memory.facts.get(id))))
-            continue;
+          if (supporting || (id && this.leftToPrincipal(id, item))) continue;
           if (action && this.actionCovers(action, item, id, scope)) continue;
         }
         yield {
@@ -4541,6 +4540,22 @@ export class OutboundGate {
     } catch {
       return [];
     }
+  }
+
+  /**
+   * Whether the use of this statement is a question for the principal. The agent may carry the
+   * principal's own statement without having admitted it; its signature is checked later.
+   */
+  private leftToPrincipal(id: string, item: EvidenceItem): boolean {
+    const fact = this.deps.memory.facts.get(id);
+    if (fact) return this.principalDecidesUse(fact);
+    if (
+      !this.deps.identity.party ||
+      !isClaimEvidence({ ...item, role: "credential" }) ||
+      profileVersion(activeConfiguration(this.deps.gate), "usage-control") !== "0.2"
+    )
+      return false;
+    return this.isIssuer(unverifiedEvidenceClaim(item));
   }
 
   /** Whether only the principal can decide the use of this item. */

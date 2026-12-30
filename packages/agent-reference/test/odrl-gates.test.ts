@@ -1079,7 +1079,7 @@ async function erasureFixture(
   withApproval = false,
   effects?: import("../src/runtime/agent.js").AgentRuntimeOptions["effects"],
 ) {
-  const f = await controlsFixture(withApproval, !withApproval);
+  const f = await controlsFixture(withApproval, !withApproval, [need.target, "urn:test:other"]);
   const bank = "urn:test:bank";
   const key = await testKey("usage:bank");
   f.cast.pinIssuer(principal.name, bank, key);

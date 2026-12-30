@@ -750,7 +750,10 @@ async function jointSender(options: { legacy?: boolean; requireCompleteness?: bo
   const operation = { id: "urn:op:joint:outcome", version: "0.1" };
   const sender = await cast.add(
     { name: "computer", actor: "urn:computer:agent", party: "urn:computer" },
-    mandateOf("computer", [permit("use", operation.id, [f.fixed.purpose])]),
+    mandateOf("computer", [
+      permit("use", operation.id, [f.fixed.purpose]),
+      permit("distribute", operation.id, [f.fixed.purpose]),
+    ]),
     [operation.id],
   );
   const peerKeys = await Promise.all(

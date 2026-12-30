@@ -68,7 +68,12 @@ const deliver = (ctx: HandlerContext) => ({
   intent: intent(ctx),
 });
 
-export async function controlsFixture(withApproval = false, autonomous = true) {
+export async function controlsFixture(
+  withApproval = false,
+  autonomous = true,
+  /** Statements that the mandate lets the receiver pass on. */
+  shares: readonly string[] = [],
+) {
   let time = Date.parse("2026-11-13T09:00:00.000Z");
   const now = () => new Date(time);
   const cast = new Cast(now);
@@ -80,7 +85,18 @@ export async function controlsFixture(withApproval = false, autonomous = true) {
   };
   const receiver = await cast.add(
     principal,
-    mandateOf("receiver", autonomous ? [permission] : [], withApproval ? [permission] : []),
+    mandateOf(
+      "receiver",
+      [
+        ...(autonomous ? [permission] : []),
+        ...shares.map((target) => ({
+          type: "permission" as const,
+          action: "distribute" as const,
+          target,
+        })),
+      ],
+      withApproval ? [permission] : [],
+    ),
     [operation.id],
   );
   const peer = await cast.add(sender, mandateOf("sender", [permission]), [operation.id]);
