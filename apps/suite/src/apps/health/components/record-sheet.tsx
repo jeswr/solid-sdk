@@ -404,6 +404,9 @@ export function RecordSheet({
           </p>
           {kind === "medications" && (
             <>
+              {frequency === "monthly" && (
+                <p className="hlt-muted hlt-small">Months without this date are skipped.</p>
+              )}
               {frequency === "weekly" && (
                 <p className="hlt-muted hlt-small">Repeats every seven days from this date.</p>
               )}

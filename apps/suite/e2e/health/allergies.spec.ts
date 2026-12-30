@@ -68,7 +68,7 @@ test("an active allergy appears on Medicines and the appointment sheet with a se
 
 test("a refused allergy save keeps every field and lets the person retry", async ({ page }) => {
   await page.evaluate(() => {
-    const pod = (window as Window & { __suiteDemoPod?: { fetch: typeof fetch } }).__suiteDemoPod;
+    const pod = Reflect.get(window, "__suiteDemoPod") as { fetch: typeof fetch } | undefined;
     if (!pod) throw new Error("Demo not ready");
     const send = pod.fetch;
     let refuse = true;

@@ -71,6 +71,8 @@ test("alternate days, weeks and a month without the 31st", async ({ page }) => {
     /31 Jan.*21 Feb.*14 Mar/,
   );
   await schedule.selectOption("monthly");
+  await expect(form).toContainText("Monthly on day 31");
+  await expect(form).toContainText("Months without this date are skipped.");
   await expect(form.getByRole("status").filter({ hasText: "Next dates" })).toContainText(
     /31 Jan.*31 Mar.*31 May/,
   );

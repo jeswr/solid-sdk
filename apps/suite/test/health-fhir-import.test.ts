@@ -550,6 +550,8 @@ describe("FHIR dose dates", () => {
     { frequency: "weekdays", weekdays: [1, 3, 5] },
     { frequency: "days", interval: 2 },
     { frequency: "weeks", interval: 3 },
+    { frequency: "weeks", interval: 1 },
+    { frequency: "days", interval: 1 },
     { frequency: "weekly" },
     { frequency: "monthly" },
     { frequency: "daily" },

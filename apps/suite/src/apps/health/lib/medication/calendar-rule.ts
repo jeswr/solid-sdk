@@ -22,12 +22,18 @@ export function ruleText({ frequency, weekdays, interval }: CalendarRule) {
       return "";
   }
 }
-export function ruleLabel({ frequency, weekdays, interval }: CalendarRule) {
+export function ruleLabel({
+  frequency,
+  weekdays,
+  interval,
+  date,
+}: CalendarRule & { date?: string }) {
   if (frequency === "weekdays")
     return new Intl.ListFormat("en-GB").format(
       (weekdays as number[]).map((day) => DAYS[day - 1] as string),
     );
-  if (frequency === "monthly") return "Monthly on the start date’s day of the month";
+  if (frequency === "monthly")
+    return date ? `Monthly on day ${Number(date.slice(8))}` : "Monthly by date";
   return `Every ${interval} ${interval === 1 ? frequency.slice(0, -1) : frequency}`;
 }
 export function readRule(rule: string): CalendarRule {

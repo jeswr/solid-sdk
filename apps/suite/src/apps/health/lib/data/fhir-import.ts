@@ -169,6 +169,17 @@ function medicine(resource: MedicationStatementResource, draft: RecordDraft): bo
     }
     const zone = /\(([^()]+)\)$/.exec(text)?.[1];
     if (zone) {
+      // A one-day or one-week interval shares FHIR timing with the daily and
+      // weekly presets. Keep the original choice only for our exact readback.
+      if (period === 1 && periodUnit !== "mo") {
+        const rule = {
+          frequency: periodUnit === "wk" ? ("weeks" as const) : ("days" as const),
+          interval: 1,
+        };
+        const intervalLabel = schedule({ ...draft, ...rule, timeZone: zone });
+        if (text === intervalLabel || text.endsWith(`, ${intervalLabel}`))
+          Object.assign(draft, rule);
+      }
       const label = schedule({ ...draft, timeZone: zone });
       if (text === label || text.endsWith(`, ${label}`)) {
         draft.timeZone = zone;
