@@ -1,0 +1,65 @@
+# AUTHORED-BY Claude Opus 5.6
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix c: <https://answerableagents.org/ns/clause/>.
+@prefix gate: <https://answerableagents.org/ns/checks/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix awp: <https://w3id.org/jeswr/awp#>.
+
+c:AC-1 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:RecordEntryShape;
+    ans:proseOnlyBecause "The shape gives the form of an entry. What a profile records beyond the core's minimum is stated in its text.".
+
+c:AC-2 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:RecordEntryShape;
+    ans:proseOnlyBecause "The shape requires the hash of the entry and of the one before it. That the chain is unbroken has to be computed, and what that shows is a statement about evidence.".
+
+c:AC-3 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Who holds a record, and what happens when an operator disappears, are arrangements between parties.".
+
+c:AC-4 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:RecordPolicyShape, ans:RecordReaderShape;
+    ans:proseOnlyBecause "The shapes give the form of the policy. That a reader got only the entries the policy allows needs the record of each reading.".
+
+c:AC-4a ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:RecordPolicyShape, ans:RecordReaderShape;
+    ans:proseOnlyBecause "The shapes require the four fields, with the values local-ledger fixes. That the policy is published in the agent's description, and is kept to, is not checked.".
+
+c:AC-5 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Reaching the same verdicts again needs the record, the rules in force and the messages, and an engine that runs them.".
+
+c:AC-6 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Who answers for an act is a conclusion of a person or a forum from what the record shows.".
+
+c:AC-7 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:RecordRangeFiledShape, ans:ForumClaimClosedShape;
+    ans:proseOnlyBecause "The shapes give the records of a filed range and of a closed claim. The forum, and what the other side must produce, are defined by the profile.".
+
+c:AC-8 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Whether an outcome is published or scored, and how the party it concerns can answer, are matters of policy.".
+
+c:AC-9 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:stopped, awp:PrincipalInstructionRecordShape, awp:ActionStoppedRecordShape;
+    ans:proseOnlyBecause "The rule and the shapes cover a stop by the principal. A stop by an operator or an authority has no record of its own in the graph.".
+
+c:AC-10 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:WitnessReceiptHeldShape;
+    ans:proseOnlyBecause "The shape gives the witness, the sequence and the hash. What a verifier may conclude from a receipt is a limit on its reasoning.".
+
+c:AC-11 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "What a range shows follows from verified receipts and an unbroken chain, which have to be computed.".
+
+c:AC-12 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The clause limits what a verifier may conclude, and a conclusion that was not drawn leaves no trace.".
+
+c:AC-13 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The statement in force along a range has to be worked out from its entries, and the rest limits what a verifier may conclude.".
+
+c:AC-14 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "That the signed statement in an activation entry is valid needs the statement's signature and the keys pinned for the subject.".
+
+c:AC-15 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Whether an activation was withheld cannot be seen in the range that was shown, as the clause itself says.".
+
+c:AC-16 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The digest in the terminal receipt has to be compared with the last entry of the range.".

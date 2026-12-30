@@ -1,0 +1,19 @@
+# AUTHORED-BY Claude Opus 5.6
+# Check rules that the clauses of ../../30-profile-mortgage.md state. DRAFT, NOT PUBLISHED: the terms are
+# those of ../answerable-decision-semantics.ttl. Conditions that need facts a trace does
+# not carry are stated in rdfs:comment only.
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix check: <https://w3id.org/jeswr/awp#check/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix o: <https://w3id.org/jeswr/awp#gate-outcome/>.
+@prefix r: <https://w3id.org/jeswr/awp#reason/>.
+@prefix ok: <https://w3id.org/jeswr/awp#result/>.
+@prefix kind: <https://w3id.org/jeswr/awp#kind/>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+rule:mortgage-purpose-unlisted a ans:CheckRule; ans:givesVerdict v:indeterminate; ans:verdictReason r:unsupported-term;
+    rdfs:comment "A receiver under baseline/0.1 meets a mortgage purpose: the check that meets it gives this verdict (MG-5).".
+rule:mortgage-rate-limit a ans:CheckRule; ans:atCheck check:mandate; ans:givesVerdict v:fail; ans:verdictReason r:limit-exceeded; ans:outcome o:stop;
+    rdfs:comment "In mortgage-out-of-limit the rate of the offer, 6.1 percent, is above the mandate's limit of 5.5 percent: the proposed acceptance stops (MG-8, MG-10).".

@@ -1,0 +1,77 @@
+# AUTHORED-BY Claude Opus 5.6
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix c: <https://answerableagents.org/ns/clause/>.
+@prefix gate: <https://answerableagents.org/ns/checks/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix awp: <https://w3id.org/jeswr/awp#>.
+
+c:TA-1 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:RootStoreShape, rule:resolution-unavailable;
+    ans:proseOnlyBecause "The store of a principal's roots has a shape, and the rule gives the verdict when a bound is reached. The bounds themselves, and the isolation between principals, are not in the graph.".
+
+c:TA-2 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:AcceptedRootShape, rule:resolution-key;
+    ans:proseOnlyBecause "The shape allows a root to name its only key, and the rule gives the verdict on another one. How each kind of root is authenticated is defined by the profile.".
+
+c:TA-3 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Authenticating a hop, and keeping its scope within the scope it received, need the signed delegations.".
+
+c:TA-4 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "That the method came from the authenticated path and not from the message needs the path and the message compared.".
+
+c:TA-5 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "How a scope applies to an operation, a kind of claim, a subject and a purpose needs the policy in force.".
+
+c:TA-18 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:key-change, rule:key-change-shown, rule:key-change-asked, rule:key-change-refused;
+    ans:proseOnlyBecause "The verdicts are in the graph. The continuity record, the evidence of a change and what the question showed are not in a trace.".
+
+c:TA-19 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:resolution-unavailable;
+    ans:proseOnlyBecause "The rule gives the verdict on a lookup that a bound or an address rule prevents. The rules for fetching are about network requests, which the graph does not describe.".
+
+c:TA-6 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The bindings of a cache entry are internal state of the gate.".
+
+c:TA-7 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The end of reuse is computed from every expiry on a path, and the longest times are stated by each profile.".
+
+c:TA-8 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:resolution, rule:resolution-unavailable;
+    ans:proseOnlyBecause "The rules give the order of denials, conflicts and outages, and the verdict. Whether the domain profile permits reuse, and whether an entry is still current, are not in a trace.".
+
+c:TA-9 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:resolution, rule:resolution-denied, rule:resolution-key, rule:resolution-first-contact, rule:resolution-no-route, rule:resolution-unavailable;
+    ans:proseOnlyBecause "Each row of the table is a rule with its verdict and reasons. The condition of a row is stated in a comment.".
+
+c:TA-10 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:resolution-conflict, rule:resolution-unavailable;
+    ans:proseOnlyBecause "The verdicts are in the graph. The order of the routes is defined by the profile, and that affected content was withheld needs the dependencies between items.".
+
+c:TA-20 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "That no replay key was recorded is not visible in a trace.".
+
+c:TA-11 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:hold-sender, rule:resolution-first-contact, rule:first-contact-expired;
+    ans:proseOnlyBecause "The hold and its reasons are in the graph. What the question showed the principal, and how control of the identifier was established, are not in a trace.".
+
+c:TA-12 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:reliance-by-choice;
+    ans:proseOnlyBecause "The rule covers relying on one statement for one action. What the question about an issuer showed is not in a trace.".
+
+c:TA-13 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Checking a recorded item again needs the recorded path, keys and acceptance.".
+
+c:TA-14 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Resolving an approver needs the organization's records and the approval's signature.".
+
+c:TA-15 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:ConfigurationShape;
+    ans:proseOnlyBecause "The shape gives every configuration version its own identifier and description. Publishing the new versions and migrating a deployment are acts.".
+
+c:TA-16 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The resolution field of a check is not in the published trace shapes.".
+
+c:TA-17 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "That a run used fixtures and an injected clock is a property of the run.".

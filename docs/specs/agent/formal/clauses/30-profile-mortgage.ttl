@@ -1,0 +1,43 @@
+# AUTHORED-BY Claude Opus 5.6
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix c: <https://answerableagents.org/ns/clause/>.
+@prefix gate: <https://answerableagents.org/ns/checks/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix awp: <https://w3id.org/jeswr/awp#>.
+
+c:MG-4 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:ConfigurationShape, <https://answerableagents.org/ns/vocab/purposes/mortgage/0.1>;
+    ans:proseOnlyBecause "Neither configuration has a published description, as the clause says, so the table has nothing in the graph to be compared with.".
+
+c:MG-5 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:mortgage-purpose-unlisted, <https://answerableagents.org/ns/purposes/mortgage>;
+    ans:proseOnlyBecause "The rule gives the verdict under the baseline. Which configuration each exchange names is a fact about the scenario.".
+
+c:MG-6 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy <https://answerableagents.org/ns/purposes/mortgage>, ns:purposes;
+    ans:proseOnlyBecause "The purposes and their broader purposes are in the graph. The test reads the scenario definitions, which are not.".
+
+c:MG-1 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The terms are a policy that has no description in the graph.".
+
+c:MG-2 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The terms are a policy that has no description in the graph, and that they are never looser than the source's needs a comparison of two policies.".
+
+c:MG-3 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:default-terms, rule:restricted;
+    ans:proseOnlyBecause "The rule for restricted terms has the same content. That a receiver inferred nothing from the source terms is internal to it.".
+
+c:MG-7 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The steps of one scenario are shown by its trace, and the content they compare is not in the graph.".
+
+c:MG-8 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:mortgage-rate-limit;
+    ans:proseOnlyBecause "The rule has the check, the verdict, the reason and the outcome. The rate and what the record holds need the content of the run.".
+
+c:MG-9 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Two scenarios are described in words, and their mandates have no description in the graph.".
+
+c:MG-10 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:comparison, rule:mortgage-rate-limit;
+    ans:proseOnlyBecause "The outline is compared by the rule of CF-7. The assertions on the content of a trace need the messages.".

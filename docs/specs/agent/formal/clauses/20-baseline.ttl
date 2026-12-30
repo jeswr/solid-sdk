@@ -1,0 +1,57 @@
+# AUTHORED-BY Claude Opus 5.6
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix c: <https://answerableagents.org/ns/clause/>.
+@prefix gate: <https://answerableagents.org/ns/checks/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix awp: <https://w3id.org/jeswr/awp#>.
+
+c:BL-14 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy <https://answerableagents.org/ns/config/public-read/0.1>, rule:public-request;
+    ans:proseOnlyBecause "The configuration is described, but its description does not carry the list of kinds that may travel without a proof. The two known gaps are statements about published versions.".
+
+c:BL-1 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy <https://answerableagents.org/ns/config/baseline/0.1>, <https://answerableagents.org/ns/config/public-read/0.1>, ans:ConfigurationShape;
+    ans:proseOnlyBecause "The descriptions name every profile version that has to be implemented. That an agent implements them and passes the scenarios is shown by a claim, and no shape checks what a domain configuration may change.".
+
+c:BL-2 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:unsupported-configuration;
+    ans:proseOnlyBecause "The rule gives the reason. What the principal's policy forbids, and the list of what is accepted, are not in a trace.".
+
+c:BL-3 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The words of the footer are text for a person to read.".
+
+c:BL-4 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Whether the footer may appear, and in which form, depends on the message it is attached to and on the sender's signed statement.".
+
+c:BL-5 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The clause limits what the words of the footer may claim.".
+
+c:BL-6 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:AgentDescriptionShape;
+    ans:proseOnlyBecause "The shape covers a description once it is obtained. The mail header, and that nothing acts on it, are outside the messages the graph describes.".
+
+c:BL-7 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The content of a page on the web is not described by the graph.".
+
+c:BL-8 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:unsupported-configuration, ans:AgentDescriptionShape;
+    ans:proseOnlyBecause "Which configuration is the strongest that both accept needs an order of configurations, which the graph does not define.".
+
+c:BL-9 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:configuration-floor, rule:configuration-memory, rule:configuration-memory-full, awp:ConfigurationMemoryEvictionShape;
+    ans:proseOnlyBecause "The verdicts and the record of an eviction are in the graph. The order of configurations, and how the memory is kept, migrated and repaired, stay in prose.".
+
+c:BL-10 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy gate:inbound, gate:outbound;
+    ans:proseOnlyBecause "The gates and their checks are defined once and no configuration changes them. That records are read the same way is a statement about readers.".
+
+c:BL-11 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:mail-without-structure, rule:mail-signature-first;
+    ans:proseOnlyBecause "The rules give the reasons. The comparison of the footer's wording needs the mail itself.".
+
+c:BL-12 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "How the footer is derived from the signed message is a comparison of text.".
+
+c:BL-13 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "That the link and the message are the same for every recipient, and fetch nothing, needs the mails that were sent.".

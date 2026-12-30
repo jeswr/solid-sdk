@@ -1,0 +1,38 @@
+# AUTHORED-BY Claude Opus 5.6
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix c: <https://answerableagents.org/ns/clause/>.
+@prefix gate: <https://answerableagents.org/ns/checks/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix awp: <https://w3id.org/jeswr/awp#>.
+
+c:AU-1 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:StoredMandateShape;
+    ans:proseOnlyBecause "The shape requires a policy for what the agent may do alone and one for what needs approval. The purposes, parties, limits, period and approvers inside those policies are not checked.".
+
+c:AU-2 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Whether a signature makes a mandate effective depends on evidence that ties its key to the principal, which the profile names in prose.".
+
+c:AU-3 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "How a mandate is bound to the agent is a choice each profile makes, and showing that a copied mandate is useless needs a model of who holds which key.".
+
+c:AU-4 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The levels of approval are set by each profile and are not a published scheme.".
+
+c:AU-5 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:weak-approval;
+    ans:proseOnlyBecause "The rule gives the verdict and the reply. How the receiver states the level and how a stronger approval is obtained and presented stay with the profile.".
+
+c:AU-6 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "That what is passed on is never wider than what is held needs a comparison of two policies, which the graph does not define.".
+
+c:AU-7 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:mandate-status, awp:MandateStatusAnswerRecordShape;
+    ans:proseOnlyBecause "The graph has the verdicts on a status and the fields of a recorded answer. How a mandate is suspended or withdrawn is left to the profile.".
+
+c:AU-7a ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:mandate-status, rule:mandate-status-unusable, rule:mandate-status-withdrawn, awp:MandateStatusAnswerRecordShape;
+    ans:proseOnlyBecause "When an answer is fresh is stated in the comment of the rule: it compares the time of the answer with the time the check began, which a trace does not carry.".
+
+c:AU-8 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "What a receiver learns beyond what the action needs is a judgement about each profile.".

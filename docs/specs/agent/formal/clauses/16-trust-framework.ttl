@@ -1,0 +1,38 @@
+# AUTHORED-BY Claude Opus 5.6
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix c: <https://answerableagents.org/ns/clause/>.
+@prefix gate: <https://answerableagents.org/ns/checks/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix awp: <https://w3id.org/jeswr/awp#>.
+
+c:TF-1 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The questions a framework answers are fixed by its profile and are not a published scheme.".
+
+c:TF-2 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:OwnListEntryShape;
+    ans:proseOnlyBecause "The shape requires the party and what it is accepted for, and allows an end and a block. The party's key is kept in another entry, and the shape does not require it.".
+
+c:TF-3 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:AcceptedRootShape, awp:RootStoreShape;
+    ans:proseOnlyBecause "The shapes give the form of an accepted root and of a principal's store. That the acceptance was the principal's own decision needs the approval behind it.".
+
+c:TF-4 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "That a register answers only within what was delegated to it needs the delegation and the answer compared, and neither is in a trace.".
+
+c:TF-5 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:RegisterEntryShape, rule:answer-without-accepted-status;
+    ans:proseOnlyBecause "The rule gives the verdict and the shape requires a status in a register's entry. The signature, the time and the expiry of an answer are not in either.".
+
+c:TF-6 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The path of a lookup is kept with the decision, and its fields are not in the published trace shapes.".
+
+c:TF-7 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:register-unreachable;
+    ans:proseOnlyBecause "The rule covers a register that cannot be reached. The order of the sources, and what a disagreement gives, are left to the profile.".
+
+c:TF-8 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Who runs a framework, how a party is listed and where a complaint goes are matters of governance.".
+
+c:TF-9 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "What a register learns from a question depends on the transport and on who asks.".

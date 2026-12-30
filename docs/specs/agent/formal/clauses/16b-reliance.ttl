@@ -1,0 +1,39 @@
+# AUTHORED-BY Claude Opus 5.6
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix c: <https://answerableagents.org/ns/clause/>.
+@prefix gate: <https://answerableagents.org/ns/checks/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix awp: <https://w3id.org/jeswr/awp#>.
+
+c:RL-1 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:StatementSubjectShape, ns:methods;
+    ans:proseOnlyBecause "The shape allows a method, a time and a period, and the scheme lists the methods. Neither requires them, and the source's confidence has no field in the shape.".
+
+c:RL-2 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Which party states an item of quality information is fixed by the profile, and that the receiver worked out the age itself is not visible in a statement.".
+
+c:RL-3 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:method-accepted-exactly, rule:confidence;
+    ans:proseOnlyBecause "The rules cover accepted methods and minimum confidence. The thresholds themselves, and the maximum age, come from a domain profile or the receiver's policy.".
+
+c:RL-4 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The rule between conflicting statements is defined by each profile.".
+
+c:RL-5 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "How a principal marks facts of their own, and which source is believed over them, is defined by each profile.".
+
+c:RL-6 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "How quality follows a fact through memory, sending and derivation is a relation between runs, which a trace does not carry.".
+
+c:RL-7 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:confidence;
+    ans:proseOnlyBecause "The rule covers a stated confidence with no accepted method of calibration. How the number was arrived at is a fact about the source.".
+
+c:RL-8 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:reliance-by-choice, rule:support, rule:dependent-action;
+    ans:proseOnlyBecause "The kinds of claim a domain profile names, the mandate's permission and what the approver was shown are not in a trace. The last sentence is guidance to authors of domain profiles.".
+
+c:RL-9 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ns:methods, rule:method-accepted-exactly, ans:ConfigurationShape;
+    ans:proseOnlyBecause "The scheme is versioned and the shape makes a configuration fix one version. The receiver's lists of accepted and excluded methods are its own policy.".

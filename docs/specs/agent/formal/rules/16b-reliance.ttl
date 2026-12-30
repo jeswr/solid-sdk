@@ -1,0 +1,19 @@
+# AUTHORED-BY Claude Opus 5.6
+# Check rules that the clauses of ../../16b-reliance.md state. DRAFT, NOT PUBLISHED: the terms are
+# those of ../answerable-decision-semantics.ttl. Conditions that need facts a trace does
+# not carry are stated in rdfs:comment only.
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix check: <https://w3id.org/jeswr/awp#check/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix o: <https://w3id.org/jeswr/awp#gate-outcome/>.
+@prefix r: <https://w3id.org/jeswr/awp#reason/>.
+@prefix ok: <https://w3id.org/jeswr/awp#result/>.
+@prefix kind: <https://w3id.org/jeswr/awp#kind/>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+rule:reliance-by-choice a ans:CheckRule; ans:atCheck check:limits-approval; ans:givesVerdict v:ask-principal; ans:verdictReason r:method-not-accepted;
+    rdfs:comment "An action depends on a statement of a kind the domain profile lets a person choose to rely on, and the mandate lets someone decide (RL-8). The statement is not admitted and never reaches the core. The approver sees the statement, who made it and that nobody vouches for it. A yes covers that action only.".
+rule:method-accepted-exactly a ans:CheckRule; ans:atCheck check:fitness; ans:givesVerdict v:fail; ans:verdictReason r:method-not-accepted;
+    rdfs:comment "The method of a statement is not itself on the list of accepted methods, a broader method being on the list or not, or the receiver does not know the method, or its policy excludes the method or one of its broader methods (RL-3, RL-9).".

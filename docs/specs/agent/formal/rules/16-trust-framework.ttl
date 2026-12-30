@@ -1,0 +1,19 @@
+# AUTHORED-BY Claude Opus 5.6
+# Check rules that the clauses of ../../16-trust-framework.md state. DRAFT, NOT PUBLISHED: the terms are
+# those of ../answerable-decision-semantics.ttl. Conditions that need facts a trace does
+# not carry are stated in rdfs:comment only.
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix check: <https://w3id.org/jeswr/awp#check/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix o: <https://w3id.org/jeswr/awp#gate-outcome/>.
+@prefix r: <https://w3id.org/jeswr/awp#reason/>.
+@prefix ok: <https://w3id.org/jeswr/awp#result/>.
+@prefix kind: <https://w3id.org/jeswr/awp#kind/>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+rule:answer-without-accepted-status a ans:CheckRule; ans:atCheck check:source; ans:givesVerdict v:fail; ans:verdictReason r:source-not-authoritative;
+    rdfs:comment "A register's answer states no status, or one the profile does not define: it does not establish the party (TF-5).".
+rule:register-unreachable a ans:CheckRule; ans:givesVerdict v:indeterminate; ans:verdictReason r:lookup-failed;
+    rdfs:comment "A register that the lookup needs cannot be reached. Never acceptance (TF-7).".

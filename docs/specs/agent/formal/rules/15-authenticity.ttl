@@ -1,0 +1,17 @@
+# AUTHORED-BY Claude Opus 5.6
+# Check rules that the clauses of ../../15-authenticity.md state. DRAFT, NOT PUBLISHED: the terms are
+# those of ../answerable-decision-semantics.ttl. Conditions that need facts a trace does
+# not carry are stated in rdfs:comment only.
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix check: <https://w3id.org/jeswr/awp#check/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix o: <https://w3id.org/jeswr/awp#gate-outcome/>.
+@prefix r: <https://w3id.org/jeswr/awp#reason/>.
+@prefix ok: <https://w3id.org/jeswr/awp#result/>.
+@prefix kind: <https://w3id.org/jeswr/awp#kind/>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+rule:unlisted-unsigned a ans:CheckRule; ans:atCheck check:integrity; ans:givesVerdict v:fail; ans:verdictReason r:unsigned-not-allowed;
+    rdfs:comment "A message with no proof that is of a kind the configuration does not list, or that names or carries what CORE-M-13 forbids (AY-8).".

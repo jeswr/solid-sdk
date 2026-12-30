@@ -1,0 +1,69 @@
+# AUTHORED-BY Claude Opus 5.6
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix c: <https://answerableagents.org/ns/clause/>.
+@prefix gate: <https://answerableagents.org/ns/checks/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix awp: <https://w3id.org/jeswr/awp#>.
+
+c:CF-1 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Which code wrote an event is a property of the implementation.".
+
+c:CF-2 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:reasons;
+    ans:proseOnlyBecause "The rule requires a reason with every verdict. A check that ran and was left out of the trace cannot be seen in it.".
+
+c:CF-3 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "How the text shown to a person was made is a property of the implementation.".
+
+c:CF-4 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "That two runs give the same bytes is a relation between runs.".
+
+c:CF-5 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The clause concerns the origin of a trace and how it is displayed.".
+
+c:CF-6 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Whether data is about a real person cannot be decided from a trace.".
+
+c:CF-13 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The compact form is a JSON format that the graph does not describe.".
+
+c:CF-14 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Checking keys against digests, and refusing a trace, are steps of a reader.".
+
+c:CF-15 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Expansion is a computation on JSON.".
+
+c:CF-16 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "How a writer compacts a trace is a computation on JSON.".
+
+c:CF-17 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The limits on size are steps of a reader.".
+
+c:CF-7 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:comparison, rule:gate-run, gate:inbound, gate:outbound;
+    ans:proseOnlyBecause "The kinds of event, the fields, the phases and the outcome table are in the graph, and the checker applies them to the traces. Which claim is tested is stated in prose.".
+
+c:CF-8 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "That nothing the refusal was meant to prevent happened later needs content to be followed through the run.".
+
+c:CF-9 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:comparison;
+    ans:proseOnlyBecause "The rule gives what is compared. How expectations are kept, recorded and reviewed is a process.".
+
+c:CF-18 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:comparison;
+    ans:proseOnlyBecause "The rule gives the fields of an outline. Added segments and the common projection are computed from marks on the events that the graph does not define.".
+
+c:CF-10 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The content of a claim has no shape in the graph.".
+
+c:CF-11 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:AgentDescriptionShape;
+    ans:proseOnlyBecause "The shape covers a description. That it carries the claim is not checked, and whether to rely on it is up to the receiver.".
+
+c:CF-12 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Whether a scenario was failed is a result of running it.".
+
+c:CF-12a ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The entries of a claim have no shape in the graph, and the digests have to be computed.".

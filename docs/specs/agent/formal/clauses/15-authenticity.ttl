@@ -1,0 +1,35 @@
+# AUTHORED-BY Claude Opus 5.6
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix c: <https://answerableagents.org/ns/clause/>.
+@prefix gate: <https://answerableagents.org/ns/checks/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix awp: <https://w3id.org/jeswr/awp#>.
+
+c:AY-1 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The protected bytes and their canonical form are defined by each profile and need the signed bytes to check.".
+
+c:AY-2 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The algorithm in a proof's header and the one the configuration names have to be compared on the signed bytes.".
+
+c:AY-3 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:MessageShape, awp:EvidenceItemShape;
+    ans:proseOnlyBecause "The shapes state the parts of a message and that an evidence item holds a statement or its digest. That the proof covers them needs the signed bytes.".
+
+c:AY-4 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:VerificationResultShape;
+    ans:proseOnlyBecause "The shape requires the object by digest, the property, the mechanism, the verifier and the time. It cannot show that the limits it reports are the right ones.".
+
+c:AY-5 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "What a verifier can conclude from a partial showing, and whether two showings can be linked, are properties of a proof scheme.".
+
+c:AY-6 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "What a proof establishes about a derived statement is a property of the proof scheme and of the rule it proves.".
+
+c:AY-7 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:integrity;
+    ans:proseOnlyBecause "The rule refuses a message that fails integrity. The reason for each way verification can fail is a table of the profile.".
+
+c:AY-8 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:public-request, rule:public-request-integrity, rule:unlisted-unsigned;
+    ans:proseOnlyBecause "The configuration's list of kinds is not in a trace, and unsigned-public-request is not in the published registry.".

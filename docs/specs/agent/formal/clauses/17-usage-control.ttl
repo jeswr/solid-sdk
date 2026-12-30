@@ -1,0 +1,59 @@
+# AUTHORED-BY Claude Opus 5.6
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix c: <https://answerableagents.org/ns/clause/>.
+@prefix gate: <https://answerableagents.org/ns/checks/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix awp: <https://w3id.org/jeswr/awp#>.
+
+c:UC-1 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ns:uses, rule:terms-not-decided;
+    ans:proseOnlyBecause "The scheme lists the actions and the rule covers a term outside the subset. The meaning of each constraint in the subset is prose.".
+
+c:UC-2 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "That terms cannot be swapped rests on the digest of the content and the message proof, which need the signed bytes.".
+
+c:UC-3 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:ItemTermsShape, awp:InheritedItemTermsShape;
+    ans:proseOnlyBecause "The shapes let an item in memory carry its terms and the terms of each input. That a derived fact carries them all, unless they grant lighter ones, needs the derivation.".
+
+c:UC-4 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:terms-evaluation, rule:terms-permitted, rule:terms-prohibited, rule:terms-not-decided;
+    ans:proseOnlyBecause "The three results and their verdicts are in the graph. How the policy language reaches one is defined by each profile.".
+
+c:UC-4a ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:terms-evaluation, rule:terms-not-decided;
+    ans:proseOnlyBecause "The order of the reasons is in the graph. Which facts and terms lead to each reason is stated in comments, and what the record keeps is not in a trace.".
+
+c:UC-4b ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:terms-evaluation, rule:terms-prohibited, rule:terms-not-decided, rule:terms-of-message, rule:terms-of-item, rule:item-terms-unreadable, rule:terms-reply-limited;
+    ans:proseOnlyBecause "Whether terms belong to the message or to an item, whether another round is allowed and what the reply revealed are not in a trace.".
+
+c:UC-5 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Whether a model took part in a decision, and made it more permissive, is internal to the agent.".
+
+c:UC-6 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Where a decision is enforced is a property of the deployment.".
+
+c:UC-7 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:DutyRuleShape;
+    ans:proseOnlyBecause "The shape gives the form of a duty a store keeps. How a duty is discharged and shown is defined by the profile.".
+
+c:UC-7a ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:ItemDeletionDutyRecordShape, awp:ItemsDeletedRecordShape;
+    ans:proseOnlyBecause "The shapes cover the record of a duty to delete: the duty, the items by digest, the time due and its state. Other duties, and the signed receipt to the assigner, are not covered.".
+
+c:UC-8 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:default-terms, rule:domain-default, rule:restricted;
+    ans:proseOnlyBecause "The graph has the order in which the defaults apply. That a domain's default is at least as strict needs a comparison of two policies.".
+
+c:UC-9 ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The stricter of two sets of terms needs a comparison of two policies, which the graph does not define.".
+
+c:UC-10 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ns:uses, <https://answerableagents.org/ns/uses/explicit>, rule:prohibition-reads-up, rule:permission-reads-down, ans:ConfigurationShape;
+    ans:proseOnlyBecause "The scheme, the collection of explicit actions and the fixed version are in the graph. The reading of terms along the hierarchy is stated in the comments of two rules.".
+
+c:UC-11 ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ns:purposes, rule:prohibition-reads-up, rule:permission-reads-down, rule:terms-not-decided, ans:ConfigurationShape;
+    ans:proseOnlyBecause "The schemes and the fixed versions are in the graph. The reading of terms along the hierarchy is stated in the comments of two rules.".

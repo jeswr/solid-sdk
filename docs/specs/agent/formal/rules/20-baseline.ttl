@@ -1,0 +1,28 @@
+# AUTHORED-BY Claude Opus 5.6
+# Check rules that the clauses of ../../20-baseline.md state. DRAFT, NOT PUBLISHED: the terms are
+# those of ../answerable-decision-semantics.ttl. Conditions that need facts a trace does
+# not carry are stated in rdfs:comment only.
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix check: <https://w3id.org/jeswr/awp#check/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix o: <https://w3id.org/jeswr/awp#gate-outcome/>.
+@prefix r: <https://w3id.org/jeswr/awp#reason/>.
+@prefix ok: <https://w3id.org/jeswr/awp#result/>.
+@prefix kind: <https://w3id.org/jeswr/awp#kind/>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+rule:unsupported-configuration a ans:CheckRule; ans:replyReason r:unsupported-configuration;
+    rdfs:comment "An implementation refuses a configuration: the reply lists the configurations it does accept (BL-2).".
+rule:configuration-floor a ans:CheckRule; ans:atCheck check:integrity; ans:givesVerdict v:fail; ans:verdictReason r:configuration-mismatch;
+    rdfs:comment "Within a conversation, a message under a configuration weaker than the one in force, or unordered with it (BL-9).".
+rule:configuration-memory a ans:CheckRule;
+    rdfs:comment "A message in a new conversation under a configuration weaker than the one remembered for the party, or unordered with it, or from a party whose remembered floor is unknown, needs the principal's approval. An approval covers the offered message and does not lower the floor, and time alone never expires an entry (BL-9).".
+rule:configuration-memory-full a ans:CheckRule; ans:outcome o:refuse; ans:replyReason r:capacity;
+    rdfs:comment "The memory of configurations is full, a new verified party needs an entry, and no entry is older than the replay window. The refusal comes before any question to the principal (BL-9).".
+rule:mail-without-structure a ans:CheckRule; ans:atCheck check:integrity; ans:givesVerdict v:fail; ans:verdictReason r:no-structured-content;
+    rdfs:comment "Mail with no structured part (BL-11).".
+rule:mail-signature-first a ans:CheckRule; ans:atCheck check:integrity; ans:givesVerdict v:fail;
+    ans:reasonOrder ( r:bad-signature r:human-parity-mismatch );
+    rdfs:comment "The readable copy, footer included, is compared after the signature is verified, so an invalid signature gives bad-signature even when the footer was also altered (BL-11, TR-3).".

@@ -1,0 +1,48 @@
+# AUTHORED-BY Claude Opus 5.6
+# Check rules that the clauses of ../../21-trust-roots.md state. DRAFT, NOT PUBLISHED: the terms are
+# those of ../answerable-decision-semantics.ttl. Conditions that need facts a trace does
+# not carry are stated in rdfs:comment only.
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix check: <https://w3id.org/jeswr/awp#check/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix o: <https://w3id.org/jeswr/awp#gate-outcome/>.
+@prefix r: <https://w3id.org/jeswr/awp#reason/>.
+@prefix ok: <https://w3id.org/jeswr/awp#result/>.
+@prefix kind: <https://w3id.org/jeswr/awp#kind/>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+rule:resolution a ans:CheckRule;
+    ans:orderedCases ( rule:resolution-denied rule:resolution-conflict rule:resolution-unavailable rule:resolution-key rule:resolution-first-contact rule:resolution-no-route );
+    rdfs:comment "What a check gives when it needs a resolution that did not establish its answer (TA-9, TA-10). Current denials, withdrawals and unresolved conflicts come before a cached positive answer and before an outage (TA-8). The order of the last three cases is a reading: their conditions exclude one another.".
+rule:resolution-denied a ans:CheckRule; ans:givesVerdict v:fail;
+    ans:checkVerdict [ ans:givesVerdict v:fail; ans:verdictReason r:source-not-authoritative; rdfs:comment "A denial, or a register answer whose status is not the accepted one." ],
+        [ ans:givesVerdict v:fail; ans:verdictReason r:status-withdrawn; rdfs:comment "A delegation or a credential was withdrawn." ],
+        [ ans:givesVerdict v:fail; ans:verdictReason r:prohibited; rdfs:comment "A current policy veto." ];
+    rdfs:comment "An authenticated answer denies the requested authority or shows it was withdrawn.".
+rule:resolution-conflict a ans:CheckRule; ans:givesVerdict v:indeterminate; ans:verdictReason r:indeterminate-policy;
+    rdfs:comment "Conflicting authenticated answers remain unresolved under the profile's order of routes (TA-10).".
+rule:resolution-unavailable a ans:CheckRule; ans:givesVerdict v:indeterminate; ans:verdictReason r:lookup-failed;
+    rdfs:comment "A required lookup is unavailable, or a bound or an address rule prevents it (TA-1, TA-19), and no current entry qualifies for reuse (TA-6 to TA-8).".
+rule:resolution-key a ans:CheckRule; ans:givesVerdict v:fail;
+    ans:checkVerdict [ ans:givesVerdict v:fail; ans:verdictReason r:unknown-key; rdfs:comment "The identity path does not establish the key." ],
+        [ ans:givesVerdict v:fail; ans:verdictReason r:sender-key-mismatch; rdfs:comment "The authenticated identity binding contradicts the claimed signer, or a root shows another key than the one its entry names (TA-2)." ],
+        [ ans:givesVerdict v:fail; ans:verdictReason r:evidence-invalid; rdfs:comment "The evidence of a delegation or of authority is invalid." ];
+    rdfs:comment "The identity path cannot establish the requested key, or the fetched binding is invalid.".
+rule:resolution-first-contact a ans:CheckRule; ans:atCheck check:source; ans:givesVerdict v:ask-principal; ans:verdictReason r:source-unknown;
+    rdfs:comment "No route from an accepted root covers the sender, and the domain profile lets the principal decide (CORE-IN-19). The run ends in a hold (CORE-C-7), and TA-11 applies.".
+rule:resolution-no-route a ans:CheckRule; ans:givesVerdict v:fail; ans:verdictReason r:source-unknown;
+    rdfs:comment "No route from an accepted root covers the party and scope, and the domain profile does not let the principal decide.".
+rule:key-change a ans:CheckRule;
+    ans:orderedCases ( rule:key-change-shown rule:key-change-asked rule:key-change-refused );
+    rdfs:comment "Resolution gives a method for a known party and role that the continuity record does not hold (TA-18).".
+rule:key-change-shown a ans:CheckRule;
+    rdfs:comment "Authenticated evidence explains the change: a statement signed with an earlier method of the party that was verified, is not blocked and was still valid on receipt, or a current signed answer, from a register that an accepted root covers, that binds the party to the new method. The new method is used and the record updated.".
+rule:key-change-asked a ans:CheckRule; ans:givesVerdict v:ask-principal; ans:verdictReason r:source-unknown;
+    ans:atCheck check:source, check:recipient;
+    rdfs:comment "No such evidence, and the mandate or the domain profile lets the principal decide. The question says that the key of a known party changed and that nothing signed explains it, and shows both fingerprints and when the earlier one was last verified.".
+rule:key-change-refused a ans:CheckRule; ans:givesVerdict v:fail; ans:verdictReason r:source-unknown;
+    rdfs:comment "No such evidence, and nobody may decide.".
+rule:first-contact-expired a ans:CheckRule; ans:outcome o:refuse; ans:replyReason r:expired;
+    rdfs:comment "A held message whose time window has closed when its retry starts (TA-11).".
