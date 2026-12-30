@@ -6933,3 +6933,58 @@ it.each([
   a.close();
   f.b.close();
 });
+
+it("repeats a delivery that already went after the agreement is carried out, and sends nothing new", async () => {
+  const f = await fixture(quote, undefined, false, false, true, {
+    allowRelease: true,
+    trackHandOff: true,
+    onAgreement: () => ({ requiredOutcomes: ["peer"], messages: [] }),
+    onInvoke: (ctx) => ({
+      type: "deliver",
+      output: {},
+      intent: {
+        ...f.deliveryIntent,
+        conversation: ctx.conversation.id,
+        parameters: {},
+        purpose: undefined,
+      },
+    }),
+  });
+  const agreement = required(
+    (await f.a.receive((await f.approveAccept()).wire)) &&
+      f.a.conversation(f.conversation)?.agreement,
+  );
+  const from = (id: string, kind: "invoke" | "receipt", body: object) =>
+    craftSigned(f.cast.get(offeror.name), { ...f.offer.message, id, kind, body } as never);
+  const request = (id: string) =>
+    from(id, "invoke", { operation, input: {}, basis: { kind: "agreement", agreement } });
+  const [answered, open] = [
+    await request("urn:test:request-1"),
+    await request("urn:test:request-2"),
+  ];
+  const delivery = required((await f.b.receive(answered)).outbound[0]);
+  const waiting = required((await f.b.receive(open)).outbound[0]);
+  expect([delivery.kind, waiting.kind]).toEqual(["deliver", "deliver"]);
+  await f.b.markHandedOff([delivery.id]);
+  const done = await f.b.receive(
+    await from("urn:test:done", "receipt", {
+      ref: digestOf(delivery.message),
+      activity: "urn:test:delivery",
+      outcome: "completed",
+      final: true,
+    }),
+  );
+  expect(done.disposition).toBe("accepted");
+  expect(f.b.conversation(f.conversation)?.phase).toBe("completed");
+  const repeated = await f.b.receive(answered);
+  expect(repeated.disposition).toBe("duplicate");
+  expect(repeated.outbound.map(({ wire }) => wire)).toEqual([delivery.wire]);
+  // The second delivery never left, so the finished agreement no longer lets it go.
+  expect((await f.b.receive(open)).outbound).toEqual([]);
+  expect(f.b.undeliveredOutbound().map(({ id }) => id)).not.toContain(waiting.id);
+  // Once the agreement has ended, not even the repeat goes.
+  await f.b.recordAgreementEnded(agreement, "Ended");
+  expect((await f.b.receive(answered)).outbound).toEqual([]);
+  f.a.close();
+  f.b.close();
+});
