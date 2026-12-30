@@ -68,7 +68,7 @@ c:TR-5 a ans:Clause;
     dcterms:references c:CORE-IN-2a, c:CORE-OUT-12, reason:expired, reason:replay-conflict;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:delivery-order;
-    ans:proseOnlyBecause "The rule has the order of the checks on a delivery, and that an identical retry gives no verdict once its proof, audience and time window have passed. That a retry has to be the same message and should be the same bytes, that no effect is repeated, and that the earlier reply goes out unchanged and only through today's outbound gate, are only in the text.".
+    ans:proseOnlyBecause "The rule has the order of the checks on a delivery, and that an identical retry gives no verdict once reading, the proof where there is one, the audience and the time window have passed. That a retry has to be the same message and should be the same bytes, that no effect is repeated, and that the earlier reply goes out unchanged and only through today's outbound gate, are only in the text.".
 
 c:TR-6 a ans:Clause;
     ans:clauseId "TR-6";

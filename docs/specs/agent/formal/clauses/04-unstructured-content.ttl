@@ -79,7 +79,7 @@ c:UNS-5 a ans:Clause;
     dcterms:references c:CORE-IN-21, c:CORE-OUT-12, c:CORE-OUT-15, <https://w3id.org/jeswr/awp#kind/challenge>, reason:source-not-authoritative, reason:structured-form-required;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:ask-other-party, rule:support, rule:uncovered, rule:unstructured;
-    ans:proseOnlyBecause "The rules have the reply to the sender, with the condition that the content came from an accepted source, and the stop of an action that needs the claim. For the outbound side, that the source is accepted, that the statement still fits, that this case comes before the general stop, and that asking the source is a separate action under the mandate, are only in the text.".
+    ans:proseOnlyBecause "The rules have the reply to the sender, with the condition that the content came from an accepted source, and the stop of an action that needs the claim. For the outbound side, that the source is accepted, that the statement still fits, that this case comes before the general stop, which party the gate names as the one to ask, that asking it is a separate action that needs the mandate and passes the outbound checks itself, and that the agent should ask the source where the source and the sender differ, are only in the text.".
 
 c:UNS-6 a ans:Clause;
     ans:clauseId "UNS-6";
