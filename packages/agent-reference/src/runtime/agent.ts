@@ -12148,8 +12148,10 @@ export class AgentRuntime {
     if (!result.ok)
       return refuse(
         result,
-        closed.length > 0 &&
-          ["approval-denied", "stopped-by-principal", "lookup-failed"].includes(result.reason),
+        // A saved statement's issuer that can't be looked up now can be known later, too.
+        result.undecided ||
+          (closed.length > 0 &&
+            ["approval-denied", "stopped-by-principal", "lookup-failed"].includes(result.reason)),
       );
     const outbound = await this.invokeHandler(conv, msg, handler, admission.representation).catch(
       (error) => {
@@ -17782,7 +17784,7 @@ export class AgentRuntime {
       intent.recipient,
       "party",
       undefined,
-      this.outbound.restsOn(intent),
+      [this.outbound.restsOn(intent)],
     );
     if (
       reason ||
@@ -22060,7 +22062,16 @@ export class AgentRuntime {
                         ? { kind: cont.type, body: cont }
                         : undefined;
               if (!payload) return this.unsupportedRoots();
-              await this.prepareRecipient(conv, pending.intent, evidence, payload);
+              await this.prepareRecipient(
+                conv,
+                pending.intent,
+                evidence,
+                payload,
+                undefined,
+                cont.type === "release-message"
+                  ? (cont.intent ?? (cont.heldByRule || cont.undecidedUse ? null : undefined))
+                  : undefined,
+              );
             }
             if (actionDigest(pending.intent) !== pending.actionDigest)
               return this.result("rejected", { reason: "approval-mismatch", outbound: [] });
@@ -22071,10 +22082,19 @@ export class AgentRuntime {
               return this.result("rejected", { reason, outbound: [] });
             }
             // The question stays open, so the same yes can be tried again.
-            const waits = this.outboundRoots!.waits(pending.intent.purpose);
+            const waits = this.outboundRoots!.waits();
             if (waits) {
               this.outbound.refuseUnansweredFact(pending.intent, waits);
               return this.result("rejected", { reason: waits.reason, outbound: [] });
+            }
+            try {
+              const released = await this.submitApprovalInner(jws, extra);
+              this.keepWaitingQuestion(pending, released);
+              return released;
+            } catch (error) {
+              if (error instanceof MessageReleaseError)
+                this.keepWaitingQuestion(pending, error.result);
+              throw error;
             }
           }
         }
@@ -22083,6 +22103,23 @@ export class AgentRuntime {
         this.resuming = false;
       }
     });
+  }
+
+  /** A lookup became unanswered while the yes was recorded, and nothing left. The question stays
+   * open, as it does when the outage is known before. */
+  private keepWaitingQuestion(pending: PendingAction, result: StepResult): void {
+    const conv = this.state.conversations[pending.conversation];
+    if (
+      result.disposition !== "rejected" ||
+      result.outbound.length > 0 ||
+      this.state.pending[pending.actionDigest] ||
+      (conv && isTerminal(conv.phase)) ||
+      this.stopped ||
+      !this.outboundRoots!.waits()
+    )
+      return;
+    this.state.pending[pending.actionDigest] = pending;
+    this.persist();
   }
 
   private matchesApprovalAttestation(
@@ -23193,6 +23230,8 @@ export class AgentRuntime {
     intent: ActionIntent,
     evidence: readonly EvidenceItem[] | undefined,
     payload: { kind: MessageKind; body: object },
+    address?: ConversationState["peer"],
+    action?: ActionIntent | null,
   ): Promise<ActionIntent>;
   private async prepareRecipient(
     conv: ConversationState,
@@ -23200,6 +23239,7 @@ export class AgentRuntime {
     evidence: readonly EvidenceItem[] | undefined,
     payload: { kind: MessageKind; body: object },
     address?: ConversationState["peer"],
+    action?: ActionIntent | null,
   ): Promise<ActionIntent | undefined>;
   private async prepareRecipient(
     conv: ConversationState,
@@ -23207,6 +23247,8 @@ export class AgentRuntime {
     evidence: readonly EvidenceItem[] = [],
     payload: { kind: MessageKind; body: object },
     address = conv.peer,
+    /** The action that the gate judges again, when the intent is only about the message. */
+    action: ActionIntent | null | undefined = intent,
   ) {
     const roots = this.outboundRoots!;
     const operation = intent?.operation ?? this.operationOf(conv);
@@ -23232,7 +23274,7 @@ export class AgentRuntime {
           intent?.recipient,
           "actor",
           { ...payload, ...this.releaseContent(conv, payload.body, payload.kind) },
-          intent && this.outbound.restsOn(intent),
+          action ? [this.outbound.restsOn(action, this.releaseEvidence(evidence))] : [],
         );
     if (reason) throw new MessageReleaseError(this.result("rejected", { reason, outbound: [] }));
     if (intent?.recipientKey && !roots.matches(intent)) {
@@ -24666,7 +24708,7 @@ export class AgentRuntime {
         lapse: () =>
           opts.intent &&
           !permittedNow(opts.intent) && {
-            reason: "not-authorised",
+            reason: this.outboundRoots?.waits()?.reason ?? "not-authorised",
             detail: "The action was no longer permitted when the message could be released.",
           },
       },

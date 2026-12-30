@@ -152,6 +152,7 @@ async function fixture(
           dereferencer: world.web,
           saveContinuity: (continuity) => world.set({ continuity }),
         },
+        ...extra.gates,
       },
     });
   const runtime = await make();
@@ -531,22 +532,30 @@ describe("outbound trust roots", () => {
     expect((await f.approve()).outbound).toHaveLength(1);
   });
 
-  const statement = async (w: TrustWorld) => ({
+  const statement = async (
+    w: TrustWorld,
+    {
+      by = "bank",
+      id = "urn:claim:registration",
+      subject = WEB.bank,
+      asOf = START,
+    }: { by?: "bank" | "robin" | "fourth"; id?: string; subject?: string; asOf?: string } = {},
+  ) => ({
     role: "credential" as const,
     format: "jws-compact",
-    value: await signCompact(w.key("bank"), TYP.statement, {
-      id: "urn:claim:registration",
-      issuer: WEB.bank,
+    value: await signCompact(w.key(by), TYP.statement, {
+      id,
+      issuer: WEB[by],
       claimType: CLAIM,
-      subject: WEB.bank,
+      subject,
       method: "observed",
-      asOf: START,
+      asOf,
       terms: {
         policy: {
-          id: "urn:terms:registration",
+          id: `urn:terms:${id}`,
           permissions: [
-            permit("use", "urn:claim:registration", [PURPOSE]),
-            permit("distribute", "urn:claim:registration", [PURPOSE], [WEB.robin]),
+            permit("use", id, [PURPOSE]),
+            permit("distribute", id, [PURPOSE], [WEB.robin, WEB.bank]),
           ],
         },
       },
@@ -966,6 +975,118 @@ describe("outbound trust roots", () => {
     w.web.outage(WEB.body, undefined);
     expect((await f.approve()).outbound).toHaveLength(1);
     expect(f.runtime.pendingApprovals()).toEqual([]);
+  });
+
+  /** The sector body is asked before the root that vouches for the bank, and is down for a while. */
+  const waitForBank = async (f: Awaited<ReturnType<typeof fixture>>, agent = f.runtime) => {
+    f.world.web.outage(WEB.body, "down");
+    const roots = required(agent["inbound"].roots);
+    await roots.issuer(f.world.ask("bank", { role: "issuer", askAgain: true }), WEB.bank);
+  };
+  const support = "urn:claim:support";
+  const accept = async (w: TrustWorld) => {
+    await w.web.publish(WEB.fourth, [{ key: w.key("fourth"), for: "assertionMethod" }]);
+    w.accept(
+      direct,
+      robinRoot({ root: WEB.fourth, actions: [operation.id] }),
+      { ...root, root: WEB.body, approval: "urn:approval:sector-body" },
+      root,
+    );
+  };
+
+  it.each([
+    "before the answer",
+    "while the answer is recorded",
+  ])("keeps the question about a message open when a statement of its action waits %s", async (when) => {
+    let during: (() => Promise<void>) | undefined;
+    const flush = async () => {
+      await during?.();
+      during = undefined;
+      return true;
+    };
+    const late = when !== "before the answer";
+    const f = await fixture(false, 16, late ? flush : undefined, false, true);
+    const w = f.world;
+    await accept(w);
+    const carried = await statement(w, { by: "robin" });
+    f.onInvoke.mockImplementationOnce((ctx) => {
+      const intent = required(f.handler.intentForInvoke?.(ctx, {}));
+      return {
+        type: "deliver",
+        output: {},
+        evidence: [carried],
+        intent: {
+          ...intent,
+          purpose: PURPOSE,
+          parameters: { ...intent.parameters, support: [support] },
+        },
+      };
+    });
+    const wire = await f.wire([carried, await statement(w, { id: support })]);
+    expect((await f.runtime.receive(wire)).pendingApproval).toBeDefined();
+    if (late) during = () => waitForBank(f);
+    else await waitForBank(f);
+    expect(await f.approve()).toMatchObject({ reason: "lookup-failed", outbound: [] });
+    expect(f.runtime.pendingApprovals()).toHaveLength(1);
+    expect(gateRunProblems(f.trace.events())).toEqual([]);
+    w.web.outage(WEB.body, undefined);
+    expect((await f.approve()).outbound).toHaveLength(1);
+    expect(f.runtime.pendingApprovals()).toEqual([]);
+  });
+
+  it("lets a refusal of one statement go before the outage of another", async () => {
+    const f = await fixture(true);
+    const w = f.world;
+    await accept(w);
+    const other = "urn:claim:other";
+    f.onInvoke.mockImplementationOnce((ctx) => {
+      const intent = required(f.handler.intentForInvoke?.(ctx, {}));
+      return {
+        type: "deliver",
+        output: {},
+        intent: {
+          ...intent,
+          purpose: PURPOSE,
+          parameters: { ...intent.parameters, support: [support, other] },
+        },
+      };
+    });
+    const items = [
+      await statement(w, { id: support }),
+      await statement(w, { by: "fourth", id: other }),
+    ];
+    expect((await f.runtime.receive(await f.wire(items))).pendingApproval).toBeDefined();
+    w.set({
+      policy: { ...w.settings.policy, ownList: [{ party: WEB.fourth, tasks: [], block: true }] },
+    });
+    await waitForBank(f);
+    expect(await f.approve()).toMatchObject({ outbound: [] });
+    const stop = f.trace.events().findLast((e) => e.outcome);
+    expect(stop).toMatchObject({ outcome: "stop", reason: "prohibited" });
+    expect(f.runtime.pendingApprovals()).toEqual([]);
+    expect(gateRunProblems(f.trace.events())).toEqual([]);
+  });
+
+  it("asks about the statement that fits when another of its kind has become too old", async () => {
+    const f = await fixture();
+    const w = f.world;
+    await accept(w);
+    const agent = await f.make({ gates: { actionClaims: [{ action: "use", claims: [CLAIM] }] } });
+    const old = later(START, 400 - 2 * 86_400);
+    const items = [
+      await statement(w, { by: "fourth", id: "urn:claim:other", asOf: old }),
+      await statement(w, { id: support }),
+    ];
+    f.onInvoke.mockReturnValueOnce({ type: "none" }).mockImplementation((ctx) => {
+      const intent = required(f.handler.intentForInvoke?.(ctx, {}));
+      return { type: "deliver", output: {}, intent: { ...intent, purpose: PURPOSE } };
+    });
+    expect((await agent.receive(await f.wire(items))).admitted).toBe(true);
+    await waitForBank(f, agent);
+    w.pass(1000);
+    w.web.outage(WEB.body, undefined);
+    const next = await f.wire([], undefined, undefined, { number: 2 });
+    expect((await agent.receive(next)).outbound).toHaveLength(1);
   });
 
   it.each([

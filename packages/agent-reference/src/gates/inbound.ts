@@ -197,6 +197,7 @@ import {
   proofExpired,
   rootTrace,
 } from "../trust/roots/inbound.js";
+import { canWait, type FactRefusal } from "../trust/roots/outbound.js";
 import {
   AskedAgain,
   EvidenceLookups,
@@ -395,7 +396,14 @@ export const claimSchema = z
   );
 type Claim = z.infer<typeof claimSchema>;
 
-type FactUse = { usable: true } | { usable: false; authorityRefusal?: AuthorityRefusal };
+type FactUse =
+  | { usable: true }
+  | {
+      usable: false;
+      authorityRefusal?: AuthorityRefusal;
+      /** Only an unanswered lookup keeps the fact back (TA-10). */
+      waits?: FactRefusal;
+    };
 
 interface FactUseRequest {
   readonly purpose?: string;
@@ -2061,7 +2069,13 @@ export class InboundGate {
   }
 
   /** Check usability independently of task coverage or precedence holds. */
-  assessFactUse(fact: AdmittedFact, request: FactUseRequest, fresh = false): FactUse {
+  assessFactUse(
+    fact: AdmittedFact,
+    request: FactUseRequest,
+    fresh = false,
+    /** What the message at hand learned about saved paths. */
+    asked?: AskedAgain,
+  ): FactUse {
     const { gate, identity } = this.deps;
     if (!fact.statement || fact.digest !== digestOf(fact.statement)) return { usable: false };
     const quality = StatementQualityNode.from({
@@ -2094,17 +2108,19 @@ export class InboundGate {
     if (this.roots) {
       const answer = fact.issuerAnswer;
       const allowed = gate.claimSources?.[fact.claimType];
-      return {
-        usable: !!(
-          authorities &&
-          !fact.issuerPathEnded &&
-          answer &&
-          (!allowed || allowed.includes(fact.source)) &&
-          answer.question.purpose === request.purpose &&
-          this.roots.matchesFact(answer, fact) &&
-          this.roots.current(answer).verdict === "pass"
-        ),
-      };
+      if (
+        !authorities ||
+        fact.issuerPathEnded ||
+        !answer ||
+        (allowed && !allowed.includes(fact.source)) ||
+        answer.question.purpose !== request.purpose ||
+        !this.roots.matchesFact(answer, fact)
+      )
+        return { usable: false };
+      const path = asked ? asked.current(answer) : this.roots.current(answer);
+      if (path.verdict === "pass") return { usable: true };
+      const refusal: FactRefusal = { reason: path.reason ?? "lookup-failed", path };
+      return { usable: false, ...(canWait(refusal) && { waits: refusal }) };
     }
     // The current admission checked the source trust store even without an own-list resolver.
     if (fresh && !gate.resolver && authorities !== undefined) return { usable: true };
@@ -5253,7 +5269,7 @@ export class Admission {
         item.digest !== fact.digest
       )
         continue;
-      const use = this.gate.assessFactUse(fact, request);
+      const use = this.gate.assessFactUse(fact, request, false, this.asked);
       if (use.usable) {
         if (fact.issuerAnswer && required.includes(fact.claimType) && !covered.has(fact.claimType))
           this.reliedOn.add(fact.issuerAnswer);
@@ -5270,6 +5286,41 @@ export class Admission {
         });
     }
     return { missing, blocked };
+  }
+
+  /** The saved facts of a kind that only wait for an earlier route, for the task at hand. */
+  private waitingFacts(kind: string, task: string, request: FactUseRequest) {
+    return (this.deps.memory.contexts[task] ?? []).flatMap((item) => {
+      const fact = this.deps.memory.facts.get(item.id);
+      if (
+        fact?.claimType !== kind ||
+        !item.accepted ||
+        item.digest !== fact.digest ||
+        fact.supersededBy ||
+        fact.disputedWith?.length
+      )
+        return [];
+      const use = this.gate.assessFactUse(fact, request, false, this.asked);
+      return !use.usable && use.waits ? [{ fact, waits: use.waits }] : [];
+    });
+  }
+
+  /** Ask again about the saved facts that this operation needs and that wait (TA-10). */
+  private async askAboutSavedFacts(
+    required: readonly string[],
+    task: string,
+    request: FactUseRequest,
+  ) {
+    const { roots } = this.gate;
+    const sender = this.paths[0]?.question.identifier;
+    if (!roots || !sender || !this.lookups) return;
+    for (const kind of new Set(required)) {
+      if (this.admittedClaims.some(({ claimType }) => claimType === kind)) continue;
+      for (const { fact } of this.waitingFacts(kind, task, request)) {
+        this.asked ??= new AskedAgain(roots, this.lookups);
+        if (fact.issuerAnswer) await this.asked.ask([fact.issuerAnswer], sender);
+      }
+    }
   }
 
   /** The operation may concern a referenced item (for example a material lot), not its sender. */
@@ -5304,7 +5355,7 @@ export class Admission {
         fact.digest === item.digest &&
         fact.statement &&
         fact.digest === digestOf(fact.statement) &&
-        (!this.gate.roots || this.gate.assessFactUse(fact, request).usable)
+        (!this.gate.roots || this.gate.assessFactUse(fact, request, false, this.asked).usable)
       ) {
         if (fact.issuerAnswer && !subjects.has(fact.subject)) this.reliedOn.add(fact.issuerAnswer);
         subjects.add(fact.subject);
@@ -5757,7 +5808,7 @@ export class Admission {
       if (roots.blockedOwner(kid, now)) return "prohibited";
       if (!this.deps.trust.resolver("party", undefined, now)(kid)) return "unknown-key";
     }
-    this.asked = new AskedAgain(roots, this.lookups!);
+    this.asked ??= new AskedAgain(roots, this.lookups!);
     proofs.asked = this.asked;
     await this.asked.ask(mandatePaths(saved), sender.identifier);
     for (const path of mandatePaths(saved)) {
@@ -6601,7 +6652,11 @@ export class Admission {
     // Operation support remains admitted when claim coverage needs more evidence.
     // Other message paths keep their existing runtime admission boundary.
     const task = this.deps.gate.taskId ?? conv.id;
+    await this.askAboutSavedFacts(required, task, need);
     const subject = this.operationSubject(msg, required, task, need);
+    const waiting = (kind: string) =>
+      this.gate.roots &&
+      this.waitingFacts(kind, task, need).find(({ fact }) => fact.subject === subject);
     if (required.length > 0)
       for (const c of this.admittedClaims) {
         const fact = this.deps.memory.facts.get(c.id ?? digestOf(c));
@@ -6644,6 +6699,8 @@ export class Admission {
       // A kind that a statement in this message covers could be covered.
       if (subject && this.admittedClaims.some((c) => c.claimType === kind && c.subject === subject))
         continue;
+      // A saved statement covers it when its issuer can be looked up again.
+      if (waiting(kind)) continue;
       if (!(await this.gate.curable(kind, subject, need.purpose))) hopeless.push(kind);
     }
     let failedHopeless: Claim | undefined;
@@ -6759,6 +6816,14 @@ export class Admission {
     if (required.length > 0) {
       const { missing, blocked } = this.missingClaims(required, task, subject, need);
       if (refusedByTerms(missing)) return this.refuseUnreadableTerms();
+      // Whether these are covered isn't known, so a new statement isn't asked for (TA-9).
+      const unknown = missing.flatMap((kind) => waiting(kind) ?? [])[0];
+      if (unknown) {
+        const { reason, path } = unknown.waits;
+        const detail = "The issuer of a saved statement could not be looked up again.";
+        this.refuse(reason, detail, path && rootTrace(path).resolution);
+        return { ok: false, reason, detail, undecided: true };
+      }
       const content = new Map(
         missing.flatMap((kind) => {
           const letter = letterFor(kind);

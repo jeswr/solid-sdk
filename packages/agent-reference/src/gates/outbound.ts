@@ -153,7 +153,12 @@ import type { TraceObservation, TraceSink } from "../trace/recorder.js";
 import type { OutboundCheck, OutboundOutcome, TraceEventInput, Verdict } from "../trace/types.js";
 import { isAuthorityIri, type Resolution } from "../trust/resolver.js";
 import { rootTrace } from "../trust/roots/inbound.js";
-import type { FactRefusal, OutboundRoots, RestsOn } from "../trust/roots/outbound.js";
+import {
+  canWait,
+  type FactRefusal,
+  type OutboundRoots,
+  type RestsOn,
+} from "../trust/roots/outbound.js";
 import {
   type AdmittedFact,
   type AuthorityRefusal,
@@ -1519,16 +1524,60 @@ export class OutboundGate {
   }
 
   /** The saved facts that this action names or needs. Its check looks at the same ones. */
-  restsOn(intent: ActionIntent): RestsOn {
-    const { supportIds, requiredClaims } = this.actionSupport(intent);
-    const task = this.deps.memory.context(this.deps.gate.taskId ?? intent.conversation);
-    const facts = [...this.deps.memory.facts.values()].filter(({ id, digest }) =>
-      task.some((item) => item.id === id && item.accepted && item.digest === digest),
-    );
+  restsOn(intent: ActionIntent, evidence: readonly EvidenceItem[] = []): RestsOn {
+    const support = this.actionSupport(intent);
+    const { supportIds, requiredClaims } = support;
+    const own = this.personalReliance(intent, support).map(({ statement }) => statement);
+    const at = this.deps.now();
+    const groups = requiredClaims
+      .filter(
+        (type) =>
+          !own.some(({ claimType }) => claimType === type) &&
+          !evidence.some((item) => this.deps.authoredProofSupports?.(intent, item, type)),
+      )
+      .map((type) => this.supportingFacts(intent, type, at).map(({ fact }) => fact));
+    const named = supportIds
+      .filter((id) => !own.some((statement) => statement.id === id))
+      .map((id) => [this.disclosedFact(intent, id) ?? []].flat());
     return {
-      named: supportIds.flatMap((id) => this.disclosedFact(intent, id) ?? []),
-      groups: requiredClaims.map((type) => facts.filter(({ claimType }) => claimType === type)),
+      purpose: IntentScopeNode.fromIntent(intent).purpose,
+      groups: [...groups, ...named].filter(({ length }) => length > 0),
+      missing: [...groups, ...named].some(({ length }) => length === 0),
     };
+  }
+
+  /** The admitted facts of this kind that are fit, and whose terms permit this use. */
+  private supportingFacts(intent: ActionIntent, claimType: string, at: string) {
+    const ctx = this.deps.gate;
+    const { purpose, conversation } = IntentScopeNode.fromIntent(intent);
+    const task = this.deps.memory.context(ctx.taskId ?? conversation);
+    return [...this.deps.memory.facts.values()].flatMap((fact) => {
+      if (fact.claimType !== claimType || !fact.statement) return [];
+      if (
+        !task.some(
+          ({ id, accepted, digest }) => id === fact.id && accepted && digest === fact.digest,
+        )
+      )
+        return [];
+      const quality = { ...fact.statement, method: fact.method ?? fact.statement.method };
+      const fitness = fitnessOf(
+        StatementQualityNode.from(quality as unknown as import("./quality.js").QualityClaim),
+        ctx.reliance,
+        at,
+      );
+      if (fitness.verdict !== "pass") return [];
+      const use = {
+        admittedAt: fact.admittedAt,
+        name: ctx.name,
+        agent: this.deps.identity.actor,
+        action: "use" as const,
+        target: fact.id,
+        purpose,
+        at,
+      };
+      const terms = evaluateItemTerms(fact.terms, use, undefined, activeConfiguration(ctx));
+      return terms.verdict === "pass" ? [{ fact, until: fitness.until }] : [];
+    });
   }
 
   private personalReliance(
@@ -2902,42 +2951,14 @@ export class OutboundGate {
     // The first request for a structured form. It waits until every kind was checked, because a
     // kind that failed or never arrived stops the action (CORE-C-3a, CORE-OUT-15).
     let formRequest: { readonly source: string; readonly claimType: string } | undefined;
+    // Only an unanswered lookup keeps this action back, unless another check refuses it.
+    let waits: RetainedRefusal | undefined;
     for (const claimType of requiredClaims) {
       let blocked: RetainedRefusal | undefined;
-      const admitted = [...this.deps.memory.facts.values()].find((fact) => {
-        if (fact.claimType !== claimType || !fact.statement) return false;
-        const fitness = fitnessOf(
-          StatementQualityNode.from({
-            ...fact.statement,
-            method: fact.method ?? fact.statement.method,
-          } as unknown as import("./quality.js").QualityClaim),
-          ctx.reliance,
-          at,
-        );
-        if (
-          !taskItems.some(
-            (item) => item.id === fact.id && item.accepted && item.digest === fact.digest,
-          ) ||
-          fitness.verdict !== "pass" ||
-          evaluateItemTerms(
-            fact.terms,
-            {
-              admittedAt: fact.admittedAt,
-              name: this.deps.gate.name,
-              agent: this.deps.identity.actor,
-              action: "use",
-              target: fact.id,
-              purpose: scope.purpose,
-              at,
-            },
-            undefined,
-            activeConfiguration(this.deps.gate),
-          ).verdict !== "pass"
-        )
-          return false;
+      const admitted = this.supportingFacts(intent, claimType, at).some(({ fact, until }) => {
         const block = this.relyOnFact(fact, at, scope.purpose);
-        blocked ??= block;
-        if (!block) this.relyUntil(fitness.until);
+        if (block && (!blocked || (canWait(block) && !canWait(blocked)))) blocked = block;
+        if (!block) this.relyUntil(until);
         return !block;
       });
       if (
@@ -2949,6 +2970,10 @@ export class OutboundGate {
         })
       ) {
         if (reliance.some((h) => h.statement.claimType === claimType)) continue;
+        if (blocked && canWait(blocked)) {
+          waits ??= blocked;
+          continue;
+        }
         if (blocked) return denyRetainedSource(blocked);
         const refusal = Object.entries(this.deps.memory.refusals).find(([key]) =>
           key.startsWith(`${ctx.taskId ?? scope.conversation}|${claimType}|`),
@@ -3082,7 +3107,9 @@ export class OutboundGate {
       const fact = this.disclosedFact(intent, String(id));
       if (!fact) continue;
       const block = this.relyOnFact(fact, at, scope.purpose);
-      if (block) return denyRetainedSource(block);
+      if (!block) continue;
+      if (!canWait(block)) return denyRetainedSource(block);
+      waits ??= block;
     }
     if (
       support.some(
@@ -3118,6 +3145,7 @@ export class OutboundGate {
         decision: { ...decision, outcome: "deny", reason },
       };
     }
+    if (waits) return denyRetainedSource(waits);
 
     if (
       ctx.originHosted &&

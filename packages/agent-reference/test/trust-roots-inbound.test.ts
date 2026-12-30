@@ -1012,6 +1012,34 @@ describe("retained issuer answers", () => {
     expect(f.onInvoke).toHaveBeenCalledTimes(row.ends ? 1 : 2);
   });
 
+  it("asks again about a saved statement that a new request needs", async () => {
+    const f = await setup({ actionClaims });
+    const { world } = f;
+    const scope = { actions: [operation.id], claimTypes: [CLAIM] };
+    world.accept(direct, acceptedRoot({ ...scope, root: WEB.body }), acceptedRoot(scope));
+    world.web.present(WEB.body, WEB.bank, []);
+    await world.says("root", "bank");
+    expect(await f.send(1, await f.claim())).toMatchObject({ admitted: true });
+    const agent = await f.make();
+    const roots = required(agent["inbound"].roots);
+    const question = world.ask("bank", { role: "issuer", subject: WEB.bank, askAgain: true });
+    world.web.outage(WEB.body, "down");
+    expect((await roots.issuer(question, WEB.bank)).result.reason).toBe("lookup-failed");
+    const send = async (number: number) => {
+      const msg = f.message(number, robin);
+      const body = { ...msg.body, input: { subject: WEB.bank } };
+      const wire = await f.signed({ ...msg, body } as AnyMessage, world.key("robinAgent"));
+      return agent.receive(wire);
+    };
+    // Whether the statement counts isn't known, so no other one is asked for.
+    expect(await send(2)).toMatchObject({ reason: "lookup-failed", outbound: [] });
+    expect(f.onInvoke).toHaveBeenCalledTimes(1);
+    world.web.outage(WEB.body, undefined);
+    expect(await send(2)).toMatchObject({ admitted: true });
+    expect(f.onInvoke).toHaveBeenCalledTimes(2);
+    expect(gateRunProblems(f.events())).toEqual([]);
+  });
+
   async function laterPath(claimType = CLAIM, warm = true) {
     const f = await setup({
       purposes: { [PURPOSE]: [claimType] },
