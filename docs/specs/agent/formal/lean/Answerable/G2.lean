@@ -104,7 +104,7 @@ theorem g2_items
     intro hb
     simp only [Action.bare, Bool.and_eq_true, List.isEmpty_iff] at hb
     rw [hb.1.1] at hc; cases hc
-  have main : ∀ m, mandateOk env R (mem h) (env.clock t) m x.action = true →
+  have main : ∀ m, mandateOk env R (mem h) (env.clock t) m x.run x.action = true →
       itemsOk R (mem h) x.action = true →
         env.recipientOk x.action.to_ x.action.purpose = true ∧ ∀ t₀, Carries h c.item t₀ →
           t₀.allows x.action.to_ x.action.purpose = true ∧ c.terms.atLeast t₀ = true := by

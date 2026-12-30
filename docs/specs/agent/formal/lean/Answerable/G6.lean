@@ -36,7 +36,7 @@ open G4Needs (approval)
 theorem not_vacuous : follows world {} G4Needs.good = true ∧ AllBut [] world G4Needs.good
     ∧ ∃ h t, Occurs G4Needs.good h ⟨t, .verify 1 1 (.approval approval)⟩ :=
   ⟨G4Needs.not_vacuous.1, G4Needs.not_vacuous.2.1,
-    (runOf (given mandate ++ [.propose pay] ++ G4Needs.asked)).tail, 6, mem_hist.2 (by decide)⟩
+    (runOf (given mandate ++ [.propose 1 pay] ++ G4Needs.asked)).tail, 6, mem_hist.2 (by decide)⟩
 
 theorem breaks {R : Rules} {but : List Asm} (env : Env Action) (h : Run Action) (t : Time) (n : Party)
     (k : Key) (s : Statement Action) (f : follows env R (⟨t, .verify n k s⟩ :: h) = true)

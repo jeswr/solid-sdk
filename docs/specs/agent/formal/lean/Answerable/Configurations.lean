@@ -54,17 +54,12 @@ def last : Act Action := byMandate 1 finalPay noStatusKey
 /-- The principal signs an answer, and then withdraws the mandate. Whoever hosts the status serves the
 old answer, which hasn't expired. The agent proposes a payment only then, and it goes out. -/
 def oldAnswer : Run Action := runOf (given noStatusKey ++ [.sign 1 1 (.inForce 1 2 50), withdraws,
-  .propose finalPay, .status noStatusKey 1 (.inForce 1 2 50), .decide last, .act last true])
+  .propose 1 finalPay, .status noStatusKey 1 (.inForce 1 2 50), .decide last, .act last true])
 
 theorem old_answer_breaks (env : Env Action) (_principal : env.principal = 1)
     (_clock : env.clock = id) : ¬ G7Withdrawn env oldAnswer := fun g => by
-  obtain ⟨tb, hp, le⟩ := g oldAnswer.tail 7 last true noStatusKey 3 1 (List.suffix_refl _) rfl rfl
-    (by decide)
-  have : oldAnswer.tail.all (fun e => !decide (e.ev = .propose finalPay) || decide (3 < e.time)) = true := by
-    decide
-  have := List.all_eq_true.1 this _ hp
-  simp at this
-  exact absurd le (Nat.not_le.2 (this.resolve_left (· rfl)))
+  exact absurd ((g oldAnswer.tail 7 last true noStatusKey 3 1 (List.suffix_refl _) rfl rfl
+    (by decide)).2 4 finalPay (by decide)) (by decide)
 
 /-- **The baseline doesn't give the second half of G-7.** Every assumption holds, the entries are right
 and the agent follows version 0.1, and an action with lasting effect still goes out whose decision

@@ -146,12 +146,12 @@ proof:G-7-withdrawal a ans:ProofResult ;
     ans:resultFor guarantee:G-7 ;
     ans:ofStatement "The last sentence, at the gate of the agent itself" ;
     ans:proofStatus status:proved ;
-    ans:shows "When an action with lasting effect goes out under a mandate and the principal had signed its withdrawal, the core had proposed an equal action no later than that withdrawal" ;
+    ans:shows "When an action with lasting effect goes out under a mandate and the principal had signed its withdrawal, the decision that released it had begun no later than that withdrawal, and was not taken up again after it" ;
     ans:theorem "Answerable.g7_withdrawal" ;
     ans:satisfiedBy "Answerable.G7Needs.withdrawal_not_vacuous" ;
-    ans:underPremise premise:follows, premise:Ordered, premise:Mediated, premise:ClockTrue, premise:Unforgeable, premise:StatusHonest ;
+    ans:underPremise premise:follows, premise:Ordered, premise:Mediated, premise:StateKept, premise:ClockTrue, premise:Unforgeable, premise:StatusHonest ;
     ans:usesRule "statusFresh" ;
-    ans:leavesOut "That the proposal belongs to this decision: an earlier proposal of an equal action counts too, and so does its status answer. A withdrawal that is signed with the status key, and which keys may sign a status answer. The gate of a receiver" .
+    ans:leavesOut "A withdrawal that is signed with the status key, and which keys may sign a status answer. The gate of a receiver" .
 
 proof:TH-4-pinned a ans:ProofResult ;
     ans:resultFor threat:TH-4 ;

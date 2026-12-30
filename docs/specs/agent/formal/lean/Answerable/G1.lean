@@ -77,8 +77,8 @@ theorem in_force
     (rw' : R.mandateWindow = true) (rp : R.prohibited = true) (rl : R.limits = true)
     (rd : R.withdrawn = true) (a1 : Mediated run) (a8 : StateKept run) (a9 : ClockTrue env)
     (a14 : Unforgeable run) (a15 : KeysAreParties env run)
-    {h : Run D} (o : h <:+ run) {t : Time} {m : Mandate} {a : Action}
-    (c : mandateOk env R (mem h) (env.clock t) m a = true) : InForce env h t m a := by
+    {h : Run D} (o : h <:+ run) {t : Time} {m : Mandate} {r : Nat} {a : Action}
+    (c : mandateOk env R (mem h) (env.clock t) m r a = true) : InForce env h t m a := by
   simp only [mandateOk, rm, rw', rp, rl, rd, req_true, Bool.and_eq_true, decide_eq_true_eq,
     a9 t] at c
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨v, hp⟩, hs⟩, w⟩, pr⟩, li⟩, wd⟩, _⟩, _⟩ := c

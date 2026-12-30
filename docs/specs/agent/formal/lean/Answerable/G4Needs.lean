@@ -18,7 +18,7 @@ def asked (ap := approval) (r := request) (p : Party := 1) : List (Event Action)
 def goes (x : Act Action) : List (Event Action) := [.decide x, .act x true]
 
 /-- An ordinary approval: the payment is made. -/
-def good : Run Action := runOf (given mandate ++ [.propose pay] ++ asked ++ goes (paid 1))
+def good : Run Action := runOf (given mandate ++ [.propose 1 pay] ++ asked ++ goes (paid 1))
 
 /-- The hypotheses of `g4_exact_approval` can be met, by a run in which an approved payment
 happens. -/
@@ -58,7 +58,7 @@ theorem not_signed {env : Env Action} {h : Run Action} {t : Time} {m : Mandate}
 /-- A stranger signs with their own key and says they are the principal. -/
 theorem needs_keyLookup : Breaks G4 { keyLookup := false } [] :=
   breaks world 6 (paid 1)
-    (runOf (given mandate ++ [.propose pay, .sign 3 3 (.approval approval),
+    (runOf (given mandate ++ [.propose 1 pay, .sign 3 3 (.approval approval),
       .verify 1 3 (.approval approval), .decide (paid 1)])) mandate approval rfl (by decide)
     (allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide))
     (not_signed (by decide))
@@ -153,7 +153,7 @@ theorem needs_digestExact : Breaks G4 {} [.digestExact] :=
 /-- ASM-15. The identity profile gives a stranger's key for the principal's name. -/
 theorem needs_keysAreParties : Breaks G4 {} [.keysAreParties] :=
   breaks { world with gives := fun n k _ => decide (n = k) || decide (n = 1 ∧ k = 3) } 6 (paid 1)
-    (runOf (given mandate ++ [.propose pay, .sign 3 3 (.approval approval),
+    (runOf (given mandate ++ [.propose 1 pay, .sign 3 3 (.approval approval),
       .verify 1 3 (.approval approval), .decide (paid 1)])) mandate approval rfl (by decide)
     (allBut_of_check (fun _ _ => rfl) (fun _ _ _ h => h) (by decide) (by decide))
     (not_signed (by decide))

@@ -189,8 +189,9 @@ inductive Event (D : Type) where
   | label (item : Nat) (t : Terms) (inputs : List Nat)
   /-- Content reaches the core or memory. -/
   | give (c : Content) (viaGate : Bool)
-  /-- The core proposes an action, and the gate begins to decide. -/
-  | propose (a : Action)
+  /-- The core proposes an action, and the gate begins to decide in the gate run with this identifier.
+  The same event stands for a decision that is taken up again after a hold (AU-7a). -/
+  | propose (run : Nat) (a : Action)
   /-- The gate asks an approver. `bound` holds the digests that the approval will cover. -/
   | ask (to_ : Party) (r : Request) (bound : List D)
   /-- The decision to act is written to the record. -/
@@ -302,7 +303,7 @@ structure Rules where
   endAccess : Bool := true
   /-- CORE-S-2, AU-7: a withdrawal that arrived counts. -/
   withdrawn : Bool := true
-  /-- AU-7a: a status answer made after the decision began, for an action with lasting effect. -/
+  /-- AU-7a: a status answer made after this decision began or was taken up again, for an action with lasting effect. -/
   statusFresh : Bool := true
   /-- CORE-IN-4, CORE-IN-5: a claim is admitted only from an accepted source that signed it. -/
   accepted : Bool := true
@@ -349,14 +350,21 @@ def withdrawnIn (M : Run D) (m : Mandate) : Bool :=
     | .status m' _ s => decide (m' = m) && decide (s = .withdraw m.id)
     | _ => false
 
-/-- A status answer, made between the start of the decision and now, that has not expired. -/
-def freshStatus (M : Run D) (m : Mandate) (a : Action) (now : Time) : Bool :=
+/-- This gate run is about this action. -/
+def proposed (M : Run D) (r : Nat) (a : Action) : Bool :=
   M.any fun e => match e.ev with
+    | .propose r' a' => decide (r' = r) && decide (a' = a)
+    | _ => false
+
+/-- A status answer that has not expired, and was made between the last start of this decision and
+now. -/
+def freshStatus (M : Run D) (m : Mandate) (r : Nat) (a : Action) (now : Time) : Bool :=
+  proposed M r a && M.any fun e => match e.ev with
     | .status m' _ (.inForce i made exp) =>
         decide (m' = m) && decide (i = m.id) && decide (made ≤ now) && decide (now < exp)
-          && M.any fun e' => match e'.ev with
-              | .propose a' => decide (a' = a) && decide (env.clock e'.time ≤ made)
-              | _ => false
+          && M.all fun e' => match e'.ev with
+              | .propose r' _ => !decide (r' = r) || decide (env.clock e'.time ≤ made)
+              | _ => true
     | _ => false
 
 /-- The mandate that an action was taken under. -/
@@ -432,7 +440,7 @@ def covers (g : Grant) (a : Action) : Bool :=
     && named R g.purpose (fun v => decide (v = a.purpose))
 
 /-- The mandate holds for this action, whether or not an approval is needed. -/
-def mandateOk (M : Run D) (now : Time) (m : Mandate) (a : Action) : Bool :=
+def mandateOk (M : Run D) (now : Time) (m : Mandate) (r : Nat) (a : Action) : Bool :=
   req R.mandateVerified
       (verified M env.principal (.mandate m) && decide (m.principal = env.principal)
         && decide (m.agent = env.self))
@@ -440,7 +448,7 @@ def mandateOk (M : Run D) (now : Time) (m : Mandate) (a : Action) : Bool :=
     && req R.prohibited (!m.prohibits.contains a.kind)
     && req R.limits (decide (spent m.id M + a.amount ≤ m.budget))
     && req R.withdrawn (!withdrawnIn M m)
-    && req R.statusFresh (!a.lasting || freshStatus env M m a now)
+    && req R.statusFresh (!a.lasting || freshStatus env M m r a now)
     && req R.recipient (env.recipientOk a.to_ a.purpose)
 
 /-- The approval holds for this action, and the mandate lets this approver decide it. -/
@@ -492,14 +500,14 @@ def actOk (h : Run D) (now : Time) (x : Act D) : Bool :=
             && req R.support (supported env R M now x)
       | .mandate m =>
           req R.stop (!verified M env.principal .stop)
-            && mandateOk env R M now m x.action
+            && mandateOk env R M now m x.run x.action
             && (m.grants.any fun g => covers R g x.action && g.outright)
             && req R.support (supported env R M now x)
             && itemsOk R M x.action
             && req R.context (x.action.text.isNone || contextClear M x.action.to_ x.action.purpose)
       | .approved m ap =>
           req R.stop (!verified M env.principal .stop)
-            && mandateOk env R M now m x.action
+            && mandateOk env R M now m x.run x.action
             && approvalOk env R M now m ap x.action
             && req R.support (supported env R M now x)
             && itemsOk R M x.action

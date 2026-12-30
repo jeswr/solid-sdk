@@ -11,8 +11,8 @@ import Answerable.G1
 
 A stop reaches the gate when the gate verifies it. A mandate is withdrawn when the principal signs the
 withdrawal, whether or not it has arrived anywhere. "After" is measured where AU-7a measures it, at the
-proposal. The model finds some proposal of an equal action no later than the withdrawal. It doesn't show
-that this proposal belongs to the decision that released the action.
+proposal, or at the moment when a decision that was on hold was taken up again. Events with the same time
+count as "no later".
 -/
 
 namespace Answerable
@@ -67,43 +67,46 @@ theorem fresh_answer_sees_withdrawal (ord : Ordered run) (a14 : Unforgeable run)
   · exact Nat.le_trans fresh (Nat.le_trans hm hw)
 
 /-- The second half of G-7 at the agent's own gate, for a whole run: when an action with lasting
-effect goes out under a mandate that the principal has withdrawn, the decision about it began no
-later than the withdrawal. -/
+effect goes out under a mandate that the principal has withdrawn, the very decision that released it
+began no later than the withdrawal, and wasn't taken up again after it. -/
 def G7Withdrawn (_ : Env D) (run : Run D) : Prop :=
   ∀ h t x b m tw kw, Occurs run h ⟨t, .act x b⟩ → x.basis.under = some m → x.action.lasting = true →
     (⟨tw, .sign m.principal kw (.withdraw m.id)⟩ : Entry D) ∈ h →
-      ∃ tb, (⟨tb, .propose x.action⟩ : Entry D) ∈ h ∧ tb ≤ tw
+      (∃ tb, (⟨tb, .propose x.run x.action⟩ : Entry D) ∈ h)
+        ∧ ∀ tb a, (⟨tb, .propose x.run a⟩ : Entry D) ∈ h → tb ≤ tw
 
-theorem fresh_status {M : Run D} {m : Mandate} {a : Action} {now : Time}
-    (c₀ : freshStatus env M m a now = true) : ∃ t k made exp tb,
+theorem fresh_status {M : Run D} {m : Mandate} {r : Nat} {a : Action} {now : Time}
+    (c₀ : freshStatus env M m r a now = true) :
+    (∃ tb, (⟨tb, .propose r a⟩ : Entry D) ∈ M) ∧ ∃ t k made exp,
       (⟨t, .status m k (.inForce m.id made exp)⟩ : Entry D) ∈ M
-        ∧ (⟨tb, .propose a⟩ : Entry D) ∈ M ∧ env.clock tb ≤ made := by
+        ∧ ∀ tb a', (⟨tb, .propose r a'⟩ : Entry D) ∈ M → env.clock tb ≤ made := by
+  simp only [freshStatus, Bool.and_eq_true] at c₀
+  obtain ⟨p, c₀⟩ := c₀
+  refine ⟨?_, ?_⟩
+  · obtain ⟨⟨tb, ev⟩, hb, c⟩ := List.any_eq_true.1 p
+    cases ev <;> simp only [Bool.false_eq_true] at c
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at c
+    obtain ⟨rfl, rfl⟩ := c
+    exact ⟨tb, hb⟩
   obtain ⟨⟨t, ev⟩, hm, c⟩ := List.any_eq_true.1 c₀
   split at c
   · rename_i m' k i made exp hev
     cases hev
     simp only [Bool.and_eq_true, decide_eq_true_eq] at c
     obtain ⟨⟨⟨⟨rfl, rfl⟩, _⟩, _⟩, c₁⟩ := c
-    obtain ⟨⟨tb, ev⟩, hb, c⟩ := List.any_eq_true.1 c₁
-    split at c
-    · rename_i a' hev
-      cases hev
-      simp only [Bool.and_eq_true, decide_eq_true_eq] at c
-      obtain ⟨rfl, c⟩ := c
-      exact ⟨t, k, made, exp, tb, hm, hb, c⟩
-    · exact absurd c (by simp)
+    exact ⟨t, k, made, exp, hm, fun tb a' hb => by simpa using List.all_eq_true.1 c₁ _ hb⟩
   · exact absurd c (by simp)
 
 theorem g7_withdrawal
     (f : follows env R run = true) (rf : R.statusFresh = true)
-    (ord : Ordered run) (a1 : Mediated run) (a9 : ClockTrue env) (a14 : Unforgeable run)
-    (st : StatusHonest run) : G7Withdrawn env run := by
+    (ord : Ordered run) (a1 : Mediated run) (a8 : StateKept run) (a9 : ClockTrue env)
+    (a14 : Unforgeable run) (st : StatusHonest run) : G7Withdrawn env run := by
   intro h t x b m tw kw o hb hl hw
   obtain rfl := a1 t x b o.mem
   have c := act_checked f o
   simp only [actOk, Bool.and_eq_true] at c
   replace c := c.2
-  have key : mandateOk env R (mem h) (env.clock t) m x.action = true := by
+  have key : mandateOk env R (mem h) (env.clock t) m x.run x.action = true := by
     cases hx : x.basis with
     | mandate m' =>
       obtain rfl : m' = m := by simpa [hx, Basis.under] using hb
@@ -115,9 +118,11 @@ theorem g7_withdrawal
       exact c.1.1.1.2
     | _ => simp [hx, Basis.under] at hb
   simp only [mandateOk, rf, hl, req_true, Bool.not_true, Bool.false_or, Bool.and_eq_true] at key
-  obtain ⟨ts, k, made, exp, tb, hs, hp, fr⟩ := fresh_status key.1.2
-  rw [a9 tb] at fr
+  obtain ⟨⟨tb, hp⟩, ts, k, made, exp, hs, fr⟩ := fresh_status key.1.2
   obtain ⟨g, og, _, _⟩ := o.earlier (mem_subset hs)
-  exact ⟨tb, mem_subset hp, fresh_answer_sees_withdrawal ord a14 st og fr (o.sub hw)⟩
+  refine ⟨⟨tb, mem_subset hp⟩, fun tb a hp => ?_⟩
+  have := fr tb a ((mem_mem_iff (a8.sub o.suffix)).2 ⟨hp, rfl⟩)
+  rw [a9 tb] at this
+  exact fresh_answer_sees_withdrawal ord a14 st og this (o.sub hw)
 
 end Answerable
