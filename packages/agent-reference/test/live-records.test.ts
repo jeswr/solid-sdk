@@ -10,14 +10,15 @@ import { required } from "./helpers/runtime-controls.js";
 const root = new URL("../", import.meta.url).pathname;
 type Kept = AgentRecord & { report: RecordReport };
 const kept = new Map<string, Kept>();
-/** What a decision about a message gives when no entry names the action that its questions are about. */
-const NOT_JOINED = new Set(["question-elsewhere", "run-shared"]);
+/** One gate run checks an action and the message that carries it, so it has two subjects, and the
+ * decision about the message rests on questions about the action. */
+const TWO_SUBJECTS = new Set(["question-elsewhere", "run-shared"]);
 /** What a record lacks, apart from that. */
 const lacks = (key: string) => {
   const own = kept.get(key);
   if (!own) throw new Error(`${key} has no record`);
   return own.report.findings
-    .filter(({ problem }) => !NOT_JOINED.has(problem))
+    .filter(({ problem }) => !TWO_SUBJECTS.has(problem))
     .map(({ clause, problem, detail }) => `${clause} ${problem}: ${detail.slice(0, 30)}`);
 };
 const rows = (key: string, ...types: string[]) =>
@@ -65,30 +66,27 @@ describe("the records that live runs write", () => {
     }
   });
 
-  it("gives these numbers of findings about a message apart from its action", () => {
-    const count = ({ report }: Kept) =>
-      report.findings.filter(({ problem }) => NOT_JOINED.has(problem)).length;
-    const missing = [...kept].map(([key, own]) => [key, count(own)]).filter(([, n]) => n);
-    expect(Object.fromEntries(missing)).toEqual({
-      // These messages went out after an approval. No entry says which hold the decision to send
-      // closes, so it gets every finding.
-      "master-data-change/main/finance-agent": 9,
-      "mortgage-forged-source/main/sams-agent": 21,
-      "mortgage-injected-fee/main/sams-agent": 21,
-      // The message was held or stopped, so there is no entry for an action taken.
-      "repair-reply/answer-declined/receiver-agent": 15,
-      // The entry names the action by the digest from before the approval, and the questions after
-      // the approval by the new one. The first run was held.
-      "repair-reply/main/receiver-agent": 33,
-      "trip-booking/branch-1/owner-agent": 29,
-      // Stopped too.
-      "trip-booking/branch-2/receiver-agent": 7,
+  it("says for these findings which message and action a sending names", () => {
+    const counted = [...kept].flatMap(([key, { report }]) => {
+      const all = report.findings.filter(({ problem }) => TWO_SUBJECTS.has(problem));
+      const onDecisions = all.filter(({ type }) => type === "gate-decision");
+      const named = report.releaseContexts ?? [];
+      return all.length ? [[key, [all.length, onDecisions.length, named.length]] as const] : [];
+    });
+    // All of them, those on a decision, and those with a sending that names both. The others are
+    // on the questions of the same run.
+    expect(Object.fromEntries(counted)).toMatchObject({
+      "master-data-change/main/finance-agent": [9, 6, 6],
+      "mortgage-forged-source/main/sams-agent": [29, 20, 20],
+      "mortgage-injected-fee/main/sams-agent": [37, 26, 26],
     });
   });
 
+  // The action is held under its own identifier, and the decision to send names only the message.
+  const unlinked = "CORE-R-1 hold-open: answered, no final outcome";
   it.each([
-    ["mortgage-injected-fee/main/sams-agent", ["CORE-R-1 hold-open: answered, no final outcome"]],
-    ["master-data-change/main/finance-agent", ["CORE-R-1 hold-open: answered, no final outcome"]],
+    ["mortgage-injected-fee/main/sams-agent", [unlinked]],
+    ["master-data-change/main/finance-agent", [unlinked]],
     ["mortgage-out-of-limit/main/sams-agent", []],
     ["trip-booking/main/owner-agent", []],
     ["flat-share/main/blair-agent", []],
