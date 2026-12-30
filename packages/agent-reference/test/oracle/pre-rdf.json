@@ -42695,7 +42695,7 @@
       "kind": "check",
       "check": "terms",
       "verdict": "indeterminate",
-      "reason": "indeterminate-policy"
+      "reason": "missing-context"
     },
     {
       "agent": "business-agent",
@@ -44070,7 +44070,7 @@
       "kind": "check",
       "check": "terms",
       "verdict": "indeterminate",
-      "reason": "indeterminate-policy"
+      "reason": "missing-context"
     },
     {
       "agent": "business-agent",
