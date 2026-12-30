@@ -1,5 +1,6 @@
 # AUTHORED-BY Claude Opus 5.6
-# Flow: An offer is accepted and carried out. The trace mortgage-core--baseline recorded it. DRAFT, NOT PUBLISHED.
+# Flow: An offer is accepted and carried out. The trace mortgage-core--baseline recorded its
+# messages and their order. What each message carries follows the text. DRAFT, NOT PUBLISHED.
 @prefix ans: <https://answerableagents.org/ns#> .
 @prefix : <https://answerableagents.org/ns/flow/offer-and-acceptance/> .
 @prefix part: <https://answerableagents.org/ns/message-part/> .
@@ -99,7 +100,7 @@
         [ ans:messagePart part:provenance ] .
 :ask a ans:ApprovalRequestStep ; rdfs:label "May I accept North Bank's offer?" ;
     ans:agent :sams-agent ; ans:approver :sam ; ans:forAction :accept .
-:approve a ans:ApprovalStep ; rdfs:label "Yes, share them for the credit check" ;
+:approve a ans:ApprovalStep ; rdfs:label "Yes, accept this offer" ;
     ans:agent :sams-agent ; ans:approver :sam ; ans:forAction :accept ;
     ans:approved true ; ans:produces :approval .
 :accept a ans:MessageStep ; rdfs:label "I accept these terms" ;
@@ -107,7 +108,7 @@
     ans:signingKey :sams-agent-key ; ans:inReplyTo :offer ;
     ans:names :offer ;
     ans:part [ ans:messagePart part:header ],
-        [ ans:messagePart part:authority ; ans:carries :sams-mandate ],
+        [ ans:messagePart part:authority ; ans:carries :sams-mandate, :approval ],
         [ ans:messagePart part:content ; ans:drawnFrom :evidence-offer ],
         [ ans:messagePart part:terms ; ans:drawnFrom :evidence-offer ],
         [ ans:messagePart part:provenance ] .
