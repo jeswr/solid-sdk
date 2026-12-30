@@ -78,7 +78,7 @@ c:UC-4b a ans:Clause;
     dcterms:references c:CORE-C-1b, c:CORE-C-3, c:CORE-IN-10, c:CORE-X-1, c:DA-13, c:UC-4a, reason:evidence-missing, reason:rule-not-accepted, reason:terms-not-acceptable, reason:unsupported-term;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:blocked, rule:deletion-duty-in-agreement, rule:item-terms-unreadable, rule:items, rule:other-item, rule:precondition, rule:refer, rule:stop, rule:terms-evaluation, rule:terms-not-decided, rule:terms-of-item, rule:terms-of-message, rule:terms-of-message-renegotiated, rule:terms-prohibited, rule:terms-reply-limited, rule:uncovered;
-    ans:proseOnlyBecause "Whether terms belong to the message or to an item, whether another round is allowed and what the reply revealed are not in a trace. The outcome follows the verdict on the message after its items were processed: a configured case and a needed kind still count, and an ordinary failure that holds nothing up does not. The older decision rules read all verdicts of a run and do not say so yet.".
+    ans:proseOnlyBecause "Whether terms belong to the message or to an item, whether another round is allowed and what the reply revealed are not in a trace. The outcome follows the verdict on the message after its items were processed: a configured case and a needed kind still count, and an ordinary failure that holds nothing up does not.".
 
 c:UC-5 a ans:Clause;
     ans:clauseId "UC-5";
@@ -128,7 +128,7 @@ c:UC-8 a ans:Clause;
     dcterms:references c:CORE-E-3, c:CORE-IN-11, c:UC-2;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:default-terms, rule:domain-default, rule:restricted;
-    ans:proseOnlyBecause "The graph has the order in which the defaults apply. Three limits on a domain's default are not in it yet: no share, no storage beyond the interaction, and no purpose broader than current-interaction. That a default is at least as strict needs a comparison of two policies.".
+    ans:proseOnlyBecause "The graph has the order in which the defaults apply. The rule for a domain's default states the three limits on it. That a default is at least as strict needs a comparison of two policies.".
 
 c:UC-9 a ans:Clause;
     ans:clauseId "UC-9";

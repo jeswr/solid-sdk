@@ -16,6 +16,16 @@
 @prefix dcterms: <http://purl.org/dc/terms/>.
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
 
+under:decisions a ans:Applicability; rdfs:label "Decision Semantics, draft 0.1, every revision";
+    dcterms:conformsTo <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    rdfs:comment "An engine that claims draft 0.1. The text of 2 December 2026 already said this, and the later revisions kept it.".
+under:decisions-before-28-december a ans:Applicability; rdfs:label "Decision Semantics, draft 0.1, before the revision of 28 December 2026";
+    dcterms:conformsTo <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:coversVersion <https://answerableagents.org/ns/config/baseline/0.1>, <https://answerableagents.org/ns/config/public-read/0.1>, <https://answerableagents.org/ns/config/entry-email/0.1>;
+    rdfs:comment "A configuration that names draft 0.1 and was published before that revision. The draft number doesn't show the revision, so whether this holds is unknown where the date of publication is.".
+under:outline-17-december a ans:Applicability; rdfs:label "Conformance, draft 0.5, as revised on 17 December 2026";
+    dcterms:conformsTo <https://answerableagents.org/ns/spec/conformance/0.5>;
+    rdfs:comment "A comparison with an expected outline under the text of that revision or a later one. The committed outlines follow it.".
 under:decisions-14-december a ans:Applicability; rdfs:label "Decision Semantics, draft 0.1, as revised on 14 and 17 December 2026";
     dcterms:conformsTo <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
     rdfs:comment "An engine that claims draft 0.1 as revised on those dates. The document does not say whether a configuration published before them is bound, so for such a configuration this is unknown.".

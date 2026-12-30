@@ -225,8 +225,8 @@ ans:fields a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Fields" ;
 
 # ---- Section 4. Informative crosswalk ----
 # The verdict-to-result table is skos:broader in the registry.
-c:CORE-E-1 ans:carriedBy c:CORE-IN-1, c:CORE-IN-2, c:CORE-IN-3, c:CORE-IN-4, c:CORE-IN-5,
-    c:CORE-IN-6, c:CORE-IN-7, c:CORE-IN-8, c:CORE-IN-9, c:CORE-IN-10, c:CORE-IN-11,
+c:CORE-E-1 ans:carriedBy c:CORE-IN-1, c:CORE-IN-2, c:CORE-IN-2a, c:CORE-IN-3, c:CORE-IN-4,
+    c:CORE-IN-5, c:CORE-IN-6, c:CORE-IN-7, c:CORE-IN-8, c:CORE-IN-9, c:CORE-IN-10, c:CORE-IN-11,
     c:CORE-IN-12, c:CORE-IN-13, c:CORE-IN-14, c:CORE-IN-15 .
 c:CORE-E-1a ans:carriedBy c:CORE-IN-1, c:CORE-IN-9 .
 c:CORE-E-2 ans:carriedBy c:CORE-IN-3, c:CORE-IN-16, c:CORE-IN-17, c:CORE-IN-20 .
@@ -321,23 +321,32 @@ v:ask-principal ans:tableMeaning "The agent's own principal, or a designated app
 # An anyVerdict row needs one witness verdict, optionally at one check, that meets the
 # row's conditions. Curability and approval are properties of each verdict. The largest
 # precedence among matching rows wins, which is the order of CORE-C-3a.
+# Inbound, after integrity, the rows read the verdicts on the message. Section 5.2 forms them
+# from the results of the items and of what the message carries as a whole (rule:items). An
+# item's failure that does not hold the message up is no verdict in this sense. A trace does
+# not say which failures those are, so the checker can only test what the raw verdicts allow.
 # Inbound, 5: an integrity failure, which ends the run. 4: refuse. 3: the hold of a message.
 # 2: ask for more. 1: admit. Outbound, 4: stop. 3: stop and ask for more. 2: step-up
 # authorization. 1: go.
 rule:admit a ans:DecisionRule ; ans:gate gate:inbound ; ans:allVerdicts v:pass, v:not-applicable ;
-    ans:necessaryOnly true ; ans:outcome o:admit ; ans:precedence 1 ; ans:clause c:CORE-C-2 .
+    ans:necessaryOnly true ; ans:outcome o:admit ; ans:precedence 1 ; ans:clause c:CORE-C-2 ;
+    rdfs:comment "The verdict on the message counts, after rule:items. A failure of an item that does not hold the message up does not stop this outcome. The failed item is still not admitted." .
 rule:integrity a ans:DecisionRule ; ans:gate gate:inbound ; ans:atCheck check:integrity ;
     ans:anyVerdict v:fail ; ans:outcome o:refuse ; ans:precedence 5 ; ans:clause c:CORE-E-9 .
 rule:refuse a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:fail ;
-    ans:curable false ; ans:outcome o:refuse ; ans:precedence 4 ; ans:clause c:CORE-IN-20 .
+    ans:curable false ; ans:outcome o:refuse ; ans:precedence 4 ; ans:clause c:CORE-IN-20 ;
+    rdfs:comment "The verdict on the message counts, after rule:items. It applies where what holds the message up cannot be cured. An item failure that holds nothing up gives no refusal." .
 rule:unresolved a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:indeterminate ;
-    ans:curable false ; ans:outcome o:refuse ; ans:precedence 4 ; ans:clause c:CORE-C-3 .
+    ans:curable false ; ans:outcome o:refuse ; ans:precedence 4 ; ans:clause c:CORE-C-3 ;
+    rdfs:comment "The verdict on the message counts, after rule:items. An undecided result of an item that holds nothing up gives no refusal." .
 rule:challenge a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:ask-more ;
     ans:outcome o:ask-more ; ans:precedence 2 ; ans:clause c:CORE-E-9 .
 rule:replace a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:fail ;
-    ans:curable true ; ans:outcome o:ask-more ; ans:precedence 2 ; ans:clause c:CORE-IN-20 .
+    ans:curable true ; ans:outcome o:ask-more ; ans:precedence 2 ; ans:clause c:CORE-IN-20 ;
+    rdfs:comment "The verdict on the message counts, after rule:items. A configured case and a needed kind still count. An item failure that holds nothing up gives no request for more." .
 rule:resolve a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:indeterminate ;
-    ans:curable true ; ans:outcome o:ask-more ; ans:precedence 2 ; ans:clause c:CORE-C-3 .
+    ans:curable true ; ans:outcome o:ask-more ; ans:precedence 2 ; ans:clause c:CORE-C-3 ;
+    rdfs:comment "The verdict on the message counts, after rule:items. A configured case and a needed kind still count. An undecided result of an item that holds nothing up gives no request for more." .
 rule:hold-sender a ans:DecisionRule ; ans:gate gate:inbound ; ans:atCheck check:source ;
     ans:anyVerdict v:ask-principal ; ans:outcome o:ask-principal ; ans:precedence 3 ; ans:clause c:CORE-IN-19 .
 rule:hold-objection a ans:DecisionRule ; ans:gate gate:inbound ; ans:atCheck check:authority ;
@@ -359,8 +368,8 @@ rule:ask-other-party a ans:DecisionRule ; ans:gate gate:outbound ; ans:atCheck c
 
 # ---- Section 5.2. Check rules for inbound items and messages ----
 # Conditions that need facts a trace does not carry are stated in rdfs:comment only.
-rule:items a ans:CheckRule ; ans:itemCheck check:source, check:terms, check:fitness ;
-    rdfs:comment "A statement is an item. An item's failure is recorded against it, the failed item is never admitted, and a passing item stays admitted. Curability comes first: where one needed kind that is held up cannot be cured, the outcome is refuse whatever the others give. A failure whose reason is a candidate is replaceable only when the rules in force accept some statement the sender could supply. The reason missing-context is a candidate only at the fitness check." ;
+rule:items a ans:CheckRule ; vs:term_status "testing" ; ans:itemCheck check:source, check:terms, check:fitness ;
+    rdfs:comment "A statement is an item. An item's failure is recorded against it, the failed item is never admitted, and a passing item stays admitted. Curability comes first: where one needed kind that is held up cannot be cured, the outcome is refuse whatever the others give. A failure whose reason is a candidate is replaceable only when the rules in force accept some statement the sender could supply. The reason missing-context is a candidate only at the fitness check. The reasons assurance-insufficient and missing-context are candidates only since the revision of 28 December 2026. This rule decides on the items. A refusal of the whole message counts beside its result, and a refusal comes before a request for more (CORE-C-3a): under odrl-rules 0.2 an item under a duty to delete in a propose or an accept is such a refusal (rule:deletion-duty-in-agreement), so a missing kind does not turn it into ask-more. Findings about the items stay in the record." ;
     ans:candidateReason r:source-unknown, r:source-not-authoritative, r:method-not-accepted,
         r:stale-data, r:confidence-too-low, r:completeness-not-established,
         r:superseded-by-better-source, r:representation-out-of-scope, r:assurance-insufficient, r:missing-context ;
@@ -375,8 +384,8 @@ rule:corroboration a ans:CheckRule ; ans:replyReason r:evidence-missing ;
     rdfs:comment "A statement of the kind income.gross.monthly-series that lacks corroboration." .
 rule:meaning a ans:CheckRule ; ans:replyReason r:unsupported-term ;
     rdfs:comment "A statement of the kind income.gross.monthly-series with a term whose registry meaning is not accepted." .
-rule:needed-replaceable a ans:CheckRule ; ans:outcome o:ask-more ;
-    rdfs:comment "A replaceable failure of a kind the operation needs, even when another statement of that kind passed or is held. Its reason decides the reply." .
+rule:needed-replaceable a ans:CheckRule ; vs:term_status "testing" ; ans:outcome o:ask-more ;
+    rdfs:comment "A replaceable failure of a kind the operation needs, even when another statement of that kind passed or is held. Its reason decides the reply. A joint result that DER-14c refuses is not asked for again." .
 rule:uncovered a ans:CheckRule ; ans:outcome o:ask-more ;
     ans:orderedCases ( rule:source-blocked rule:unstructured rule:absent ) ;
     rdfs:comment "A needed kind that is not covered by a statement admitted from this message or one already held for this task and subject. One reply names every kind not covered." .
@@ -388,33 +397,33 @@ rule:absent a ans:CheckRule ; ans:replyReason r:evidence-missing ;
     rdfs:comment "Otherwise." .
 rule:precondition a ans:CheckRule ; ans:exampleCheck check:receipt ; ans:outcome o:refuse ;
     rdfs:comment "A statement the message carries as a precondition, such as a payment receipt, or an item whose terms use a term the receiver cannot read (UC-4b), failed. Refuse with that reason, after the coverage rule." .
-rule:other-item a ans:CheckRule ;
-    rdfs:comment "Any other failure of an item counts as a statement that did not arrive and does not hold the message up by itself." .
-rule:dependent-action a ans:CheckRule ; ans:outcome o:stop ;
-    rdfs:comment "An action that depends on a claim that was not admitted stops with that claim's reason, except the one action an approver approved under RL-8." .
-rule:weak-approval a ans:CheckRule ; ans:atCheck check:authority ; ans:givesVerdict v:ask-more ; ans:replyKind kind:challenge ;
-    rdfs:comment "The approval of the mandate presented is weaker than the receiver requires for the action." .
+rule:other-item a ans:CheckRule ; vs:term_status "testing" ;
+    rdfs:comment "Any other failure of an item counts as a statement that did not arrive and does not hold the message up by itself. A readable node that differs from its signed form is not such a failure: the message is refused (MW-24, rule:evidence-node-differs)." .
+rule:dependent-action a ans:CheckRule ; vs:term_status "testing" ; ans:outcome o:stop ;
+    rdfs:comment "An action that depends on a claim that was not admitted stops with that claim's reason. The branches of the support part for an approval, for a question to an approver and for unstructured content come first (CORE-OUT-15, RL-8)." .
+rule:weak-approval a ans:CheckRule ; vs:term_status "testing" ; ans:verdictReason r:assurance-insufficient ; ans:atCheck check:authority ; ans:givesVerdict v:ask-more ; ans:replyKind kind:challenge ;
+    rdfs:comment "The approval of the mandate presented is weaker than the receiver requires for the action (CORE-IN-8, AU-5)." .
 rule:no-principal a ans:CheckRule ; ans:atCheck check:authority ; ans:givesVerdict v:not-applicable ; ans:verdictReason ok:no-principal ;
     rdfs:comment "A request made on no one's behalf." .
-rule:public-request a ans:CheckRule ;
-    rdfs:comment "A message without a proof, of a kind the configuration lists, that meets CORE-M-13. Integrity gives pass with unsigned-public-request (not yet in the registry) and never intact. Otherwise the first reason of this order that applies is given (CORE-E-1a)." ;
-    ans:reasonOrder ( r:malformed r:unsigned-not-allowed r:wrong-audience r:expired r:replay-conflict ) ;
+rule:public-request a ans:CheckRule ; vs:term_status "testing" ;
+    rdfs:comment "A message without a proof. Integrity gives pass with unsigned-public-request, and never intact, only when all of CORE-E-1a holds: the message can be read and its header is complete, the configuration lists its kind, it meets CORE-M-13, it is meant for this agent or for anyone, it is inside its time window, and it is not a changed copy of a message already seen. A message that cannot be read, or whose header lacks a field, fails first with the code for that failure, whichever it is. Otherwise the first reason of this order that applies is given." ;
+    ans:reasonOrder ( r:unsigned-not-allowed r:wrong-audience r:expired r:replay-conflict ) ;
     ans:checkVerdict [ ans:atCheck check:authority ; ans:givesVerdict v:not-applicable ; ans:verdictReason ok:no-principal ],
         [ ans:atCheck check:source ; ans:givesVerdict v:not-applicable ; ans:verdictReason ok:no-claims ],
         [ ans:atCheck check:terms ; ans:givesVerdict v:not-applicable ; ans:verdictReason ok:no-data ],
         [ ans:atCheck check:fitness ; ans:givesVerdict v:not-applicable ; ans:verdictReason ok:no-claims ] .
-rule:public-request-integrity a ans:CheckRule ; ans:atCheck check:integrity ;
-    rdfs:comment "The order of failure codes CORE-IN-1 gives for the integrity check of a public request." ;
-    ans:reasonOrder ( r:malformed r:unsigned-not-allowed r:wrong-audience r:expired r:replay-conflict ) .
-rule:delivery-order a ans:CheckRule ; ans:atCheck check:integrity ;
-    rdfs:comment "The order of the integrity sub-checks for a delivery (CORE-IN-2a): the proof where there is one, then the audience, then the time window, then the replay key. An identical retry gives no verdict and no outcome." ;
+rule:public-request-integrity a ans:CheckRule ; vs:term_status "testing" ; ans:atCheck check:integrity ;
+    rdfs:comment "The order of failure codes CORE-IN-1 gives for the integrity check of a public request. A reading failure comes before all of them and keeps its own code, such as malformed or bounds-exceeded." ;
+    ans:reasonOrder ( r:unsigned-not-allowed r:wrong-audience r:expired r:replay-conflict ) .
+rule:delivery-order a ans:CheckRule ; vs:term_status "testing" ; ans:atCheck check:integrity ;
+    rdfs:comment "Apply the applicable reading stages, proof, audience, time window and replay in CORE-IN-2a order. An ordinary identical retry gives no inbound verdict or outcome. Under signed-offer-acceptance 0.2, apply rule:pending-step-at-resolution to a still-unused step. After reading, proof and audience pass, disregard envelope expiry for the offeror’s verified final answer to the matching accept, or for an exact repeat of an accept with a stored final answer. For that repeat, apply rule:accept-final-answer without a new inbound decision. Apply the reason order to failures of this delivery. A stored reply keeps its original reason." ;
     ans:reasonOrder ( r:bad-signature r:wrong-audience r:expired r:replay-conflict ) .
-rule:unknown-term a ans:CheckRule ; ans:atCheck check:terms ; ans:givesVerdict v:indeterminate ;
-    rdfs:comment "A term the receiver does not understand." .
+rule:unknown-term a ans:CheckRule ; vs:term_status "testing" ; ans:verdictReason r:unsupported-term ; ans:atCheck check:terms ; ans:givesVerdict v:indeterminate ;
+    rdfs:comment "A term that the receiver does not understand and that matters to the decision (CORE-IN-10, SM-3). A matching prohibition that can be read comes first, whatever else cannot be read (UC-4a)." .
 rule:default-terms a ans:CheckRule ; ans:orderedCases ( rule:domain-default rule:restricted ) ;
     rdfs:comment "Data that needs terms arrives with none." .
-rule:domain-default a ans:CheckRule ;
-    rdfs:comment "The default the domain profile sets." .
+rule:domain-default a ans:CheckRule ; vs:term_status "testing" ;
+    rdfs:comment "The default the domain profile sets. It is at least as strict as rule:restricted. It does not permit share, storage beyond the end of the interaction, or a purpose broader than current-interaction (UC-8). The three limits are in the revised UC-8. The text pinned for the usage control versions 0.1 has only the general floor." .
 rule:restricted a ans:CheckRule ;
     rdfs:comment "Use for the purpose of the current interaction only, no onward sharing, delete when that purpose ends." .
 
@@ -423,19 +432,19 @@ rule:mandate a ans:CheckRule ; ans:atCheck check:mandate ; ans:givesVerdict v:fa
     rdfs:comment "An action the mandate does not allow, or prohibits." .
 rule:scope a ans:CheckRule ;
     rdfs:comment "A grant covers an action only as far as it names its kind, object, counterparty, amount and data. Disclosing, moving or paying money, accepting or making an offer, deleting and passing authority on need a permission by name. A prohibition on a general action covers every action it includes; the same reading applies to terms." .
-rule:least a ans:CheckRule ; ans:atCheck check:disclosure ;
-    rdfs:comment "Prefer a derived statement to the statements it came from, and among derived statements the one that shows the fewest parties the least." .
+rule:least a ans:CheckRule ; vs:term_status "testing" ; ans:atCheck check:disclosure ;
+    rdfs:comment "Among the ways that the configuration allows and the recipient accepts, the gate must prefer the one that reveals least: a derived statement before the statements it came from, and among derived statements the one that shows the fewest parties the least (CORE-OUT-4, DER-21)." .
 rule:limits a ans:CheckRule ; ans:atCheck check:limits-approval ;
     rdfs:comment "Limits on spend, the rate of actions, the steps of one task and loops of asking for more. A task-budget exception is approved for the task and the current step limit, action limit and action-window duration." .
 rule:approval a ans:CheckRule ;
     rdfs:comment "Approval by the principal, a named person or a named role holder, bound to the exact action by digest, expiring and usable once, built from the action and the rule that requires it." .
-rule:support a ans:CheckRule ; ans:atCheck check:fitness ;
-    rdfs:comment "The support part of the mandate check (CORE-OUT-15). For each claim the action depends on, the first branch that applies: admitted (pass); approved under RL-8 (pass with approval-given, recorded under limits-approval); eligible under RL-8 (ask-principal with method-not-accepted, under limits-approval); unstructured only (ask-more with structured-form-required, under fitness); failed (fail with the claim's reason); absent (fail with evidence-missing)." .
+rule:support a ans:CheckRule ; vs:term_status "testing" ; ans:atCheck check:fitness ;
+    rdfs:comment "The support part of the mandate check (CORE-OUT-15). For each claim the action depends on, the first branch that applies: admitted and still fit (pass); approved under RL-8 (pass with approval-given, recorded under limits-approval); eligible under RL-8 (ask-principal with method-not-accepted, under limits-approval); only unstructured content from a source accepted for the claim, where the action needs it in structured form (ask-more with structured-form-required, under fitness); failed (fail with the claim's reason); absent (fail with evidence-missing)." .
 rule:record a ans:CheckRule ; ans:atCheck check:evidence ;
     rdfs:comment "Write the decision to the record before the action and the result after. A write that fails gives no verdict; the gate may wait, bounded by the profile, the action's window and every expiry a verdict relied on. A later success starts a new gate run; no success gives indeterminate with record-unavailable and stop (CORE-OUT-9a)." ;
     ans:recordReason r:record-unavailable .
-rule:stopped a ans:CheckRule ; ans:outcome o:stop ; ans:recordReason r:stopped-by-principal ;
-    rdfs:comment "The principal stopped the agent. An action that only ends access the agent gave itself is not stopped by this rule (CORE-E-11)." .
+rule:stopped a ans:CheckRule ; vs:term_status "testing" ; ans:outcome o:stop ; ans:recordReason r:stopped-by-principal ;
+    rdfs:comment "The principal stopped the agent, and it takes no action. This is the text before the revision of 28 December 2026. Since then rule:stopped-agent and rule:end-own-access hold." .
 rule:outgoing a ans:CheckRule ; ans:mandatoryCheck check:recipient, check:disclosure, check:evidence ;
     ans:onlyIfNoPrincipalData check:disclosure, check:data-terms ;
     rdfs:comment "Every message that leaves, whether or not it asks for anything." .
@@ -445,8 +454,8 @@ rule:gate-run a ans:CheckRule ; ans:fields ( "agent" "part" "gateRun" ) ;
     rdfs:comment "A gate run is keyed by agent, gate and gateRun (CORE-C-1d). It has at most one decision, no check after it, and starts at phase 1." .
 
 # ---- Section 6. The CF-7 comparison projection ----
-rule:comparison a ans:CheckRule ;
-    rdfs:comment "CF-7: the events of these kinds, in execution order, compared on these fields." ;
+rule:comparison a ans:CheckRule ; vs:term_status "testing" ;
+    rdfs:comment "CF-7: the events of these kinds, in execution order, compared on these fields. The value compared as reason is the event's contextReason where it has one, and its reason otherwise." ;
     ans:eventKinds ( "message-in" "message-out" "check" "decision" "ask-principal" ) ;
     ans:fields ( "agent" "part" "kind" "check" "verdict" "reason" ) .
 
