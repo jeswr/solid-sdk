@@ -104,6 +104,6 @@ describe("the files", () => {
     const page = openContext().read(`${FORMAL}/figures/drawn/mortgage-application.md`);
     expect(page).toContain("## Some of what the figure leaves out");
     expect(page).toContain("Rocket Mortgage's agent");
-    expect(page).toContain("The published rule names its key.");
+    expect(page).toContain("Version 0.1 names its key.");
   });
 });
