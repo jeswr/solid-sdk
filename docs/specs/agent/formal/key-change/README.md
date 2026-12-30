@@ -121,14 +121,14 @@ own signing key, which can answer too.
 - **12 Identity:** ID-4 says who may change keys and how long an ended key can still be used.
   `pinned-key` answers both for an agent.
 - **21 Trust roots:** TA-18, for an agent.
-- **06 Decision Semantics:** the words "names another key" in CORE-IN-9.
 - **07 Threat model:** TH-4, TH-7, TH-38 and ASM-15. **22:** one more gap of version 0.1.
 - **Versions.** It fits in version 0.2 of `mandate-signed`, `mandate-credential` and `pinned-key`,
   because the registry describes none of them yet. Version 0.1 of each keeps its text. So
   `baseline/0.1`, which selects version 0.1, does not change. A configuration can select the new rule
   only together with an identity profile that answers both questions of ID-4.
-- **Later, in changes of their own:** the engine and its recorded traces, and the row on ASI03 in
-  50 Requirements.
+- **Later, in changes of their own:** the engine and its recorded traces, the row on ASI03 in
+  50 Requirements, and the words "names another key" in CORE-IN-9, because another change to that
+  document and its clauses in RDF comes first.
 
 ## Decided by Claude
 
