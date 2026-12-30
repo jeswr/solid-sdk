@@ -1,9 +1,13 @@
 // AUTHORED-BY Claude Opus 5.6
+
+import { DataFactory } from "n3";
+import { drawCases } from "../figures/cases.ts";
 import { checksPage } from "../figures/checks.ts";
 import { drawFigure } from "../figures/figure.ts";
 import { flowFaults } from "../figures/flow-rules.ts";
 import { readFigures, readFlows, readRules } from "../figures/read.ts";
 import { checkOrder } from "../flows/flow.ts";
+import { KeyChange } from "../key-change/cases.ts";
 import type { Finding, GeneratedFile, Part } from "../model.ts";
 import { FORMAL } from "../names.ts";
 
@@ -23,10 +27,13 @@ const part: Part = {
     for (const flow of flows.values())
       for (const { what, clauses } of flowFaults(flow, rules))
         findings.push({ where: flow.id, what: say(what, clauses) });
+    const { cases } = new KeyChange(data, DataFactory);
     for (const figure of figures) {
-      const drawn = drawFigure(figure, flows, rules, (flow) =>
-        checkOrder(data, flow).map(({ what }) => ({ what, clauses: [] })),
-      );
+      const drawn = figure.cases.length
+        ? drawCases(figure, cases)
+        : drawFigure(figure, flows, rules, (flow) =>
+            checkOrder(data, flow).map(({ what }) => ({ what, clauses: [] })),
+          );
       for (const { what, clauses } of drawn.faults)
         findings.push({ where: figure.id, what: say(what, clauses) });
       if (drawn.faults.length || !drawn.svg || !drawn.markdown) continue;

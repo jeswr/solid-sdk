@@ -26,7 +26,7 @@ async function faultsWith(path: string, before: string, now: string) {
   const changed = openContext(undefined, { [path]: source.replace(before, () => now) });
   // The figures need these two folders. Parsing every graph for each test would take a minute.
   const data = parseRdfSync("");
-  for (const file of changed.list(`${FORMAL}/{flows,figures}/*.ttl`))
+  for (const file of changed.list(`${FORMAL}/{flows,figures,key-change}/*.ttl`))
     data.addQuads([...parseRdfSync(changed.read(file))]);
   return (await inspect([part], { ...pick(changed), data, shapes: data })).findings;
 }
@@ -83,6 +83,27 @@ describe("the order of a flow", () => {
     expect(findings.map(({ what }) => what).join("\n")).toContain(
       "is about an action that is not in the flow",
     );
+  });
+});
+
+describe("a figure of cases is refused", () => {
+  const Cases = `${FORMAL}/key-change/cases.ttl`;
+  const Figure = `${FORMAL}/figures/key-change.ttl`;
+  it.each<[string, string, string, string, string]>([
+    [
+      "when a case states a result that its rule does not give",
+      Cases,
+      'ans:publishedResult r:representation-invalid ; ans:proposedResult <https://w3id.org/jeswr/awp#result/authority-valid> ;\n    ans:relatedTheorem "change_witness"',
+      'ans:publishedResult r:unknown-key ; ans:proposedResult <https://w3id.org/jeswr/awp#result/authority-valid> ;\n    ans:relatedTheorem "change_witness"',
+      "the published rule gives another result",
+    ],
+    ["when no graph describes a case", Figure, "k:case-3", "k:case-99", "which no graph describes"],
+    ["when it shows a case twice", Figure, "k:case-3", "k:case-1", "shows a case twice"],
+    ["when it shows two new keys", Figure, "k:case-3", "k:case-18", "shows 2 new keys"],
+  ])("%s", async (_, path, before, now, what) => {
+    const findings = await faultsWith(path, before, now);
+    const said = findings.filter(({ where }) => where.endsWith("/figure/key-change"));
+    expect(said.map((finding) => finding.what).join("\n")).toContain(what);
   });
 });
 
