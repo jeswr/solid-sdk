@@ -16,6 +16,7 @@ import {
   removeAllergy,
   saveAllergy,
   statementName,
+  UnconfirmedAllergyRemoval,
 } from "../lib/data/allergies";
 import { diaryDay } from "../lib/diary-time";
 import { HealthPrivacyError } from "../lib/model/privacy";
@@ -26,11 +27,12 @@ import { HealthSheet, useFinish } from "./health-sheet";
 
 type Restore = () => Promise<void>;
 type Editor = { old?: Allergy; statement: boolean; earlier?: boolean };
-type Removed = { item: Allergy; undo: Restore; error?: string };
+type Removed = { item: Allergy; undo: Restore; error?: string; uncertain?: boolean };
 const statusOf = (error: unknown) =>
   error && typeof error === "object" && "status" in error ? error.status : undefined;
 class StatementConflict extends Error {}
 function writeFailure(error: unknown) {
+  if (error instanceof UnconfirmedAllergyRemoval) return error.message;
   if (error instanceof HealthPrivacyError) return error.message;
   if (error instanceof IncompleteAllergies)
     return "Check your allergy list before making a statement.";
@@ -118,6 +120,8 @@ function AllergySheet({
         );
       finish();
     } catch (error) {
+      if (old && error instanceof UnconfirmedAllergyRemoval)
+        onDelete({ item: old, undo: error.undo, uncertain: true });
       if (old && statusOf(error) === 412) {
         const list = await readAllergies(store).catch(() => null);
         const current = list?.items.find((item) => item.id === id);
@@ -350,7 +354,7 @@ export function Allergies({ state }: { state: AllergyState }) {
         <div role="status" key={change.item.id}>
           <span id={`hlt-removed-${change.item.id}`}>
             {change.item.kind === "none" ? `Statement from ${change.item.date}` : change.item.name}{" "}
-            deleted.
+            {change.uncertain ? "– deletion unconfirmed." : "deleted."}
           </span>{" "}
           <Button
             variant="outline"

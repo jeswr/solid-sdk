@@ -455,3 +455,133 @@ it("writes no medicine from a file if its accompanying allergy cannot be saved",
   ).rejects.toThrow("Denied");
   expect(await loadRecords(store, "medications")).toEqual([]);
 });
+
+describe("allergy writes whose replies are lost", () => {
+  const lost = new TypeError("Disconnected");
+  it("checks the stored edit and its access, even on a later retry", async () => {
+    const store = setup();
+    await saveAllergy(store, "one", sample);
+    const original = (await loadAllergies(store))[0] as Allergy;
+    let confirmations = 0;
+    const uncertain = {
+      ...store,
+      write: (async (...args) => {
+        await store.write(...args);
+        throw lost;
+      }) as typeof store.write,
+      confirm: (async (...args) => {
+        confirmations++;
+        await store.confirm(...args);
+      }) as typeof store.confirm,
+    };
+    const change = { ...sample, reaction: "New wording" };
+    await saveAllergy(uncertain, "one", change, original);
+    expect(confirmations).toBe(1);
+    await saveAllergy(uncertain, "one", change, original);
+    expect(confirmations).toBe(2);
+    await expect(saveAllergy(uncertain, "one", sample, original)).rejects.toMatchObject({
+      status: 412,
+    });
+    expect(await loadAllergies(store)).toMatchObject([change]);
+  });
+  it("does not turn a failed edit, a newer revision or a privacy refusal into success", async () => {
+    const { HealthPrivacyError } = await import("../src/apps/health/lib/model/privacy");
+    const store = setup();
+    await saveAllergy(store, "one", sample);
+    const old = (await loadAllergies(store))[0] as Allergy;
+    const change = { ...sample, note: "New note" };
+    await expect(
+      saveAllergy(
+        {
+          ...store,
+          write: async () => {
+            throw lost;
+          },
+        },
+        "one",
+        change,
+        old,
+      ),
+    ).rejects.toThrow("Disconnected");
+    await expect(
+      saveAllergy(
+        {
+          ...store,
+          write: async () => {
+            throw new HealthPrivacyError(false, true);
+          },
+        },
+        "one",
+        sample,
+        old,
+      ),
+    ).rejects.toBeInstanceOf(HealthPrivacyError);
+    await expect(
+      saveAllergy(
+        {
+          ...store,
+          write: async () => {
+            await saveAllergy(store, "one", { ...sample, note: "Newer change" }, old);
+            throw lost;
+          },
+        },
+        "one",
+        change,
+        old,
+      ),
+    ).rejects.toThrow("Disconnected");
+    expect((await loadAllergies(store))[0]?.note).toBe("Newer change");
+  });
+  it("offers a conditional Undo when the DELETE succeeded and its reply was lost", async () => {
+    const store = setup();
+    await saveAllergy(store, "one", sample);
+    const old = (await loadAllergies(store))[0] as Allergy;
+    const uncertain = {
+      ...store,
+      remove: (async (...args) => {
+        await store.remove(...args);
+        throw lost;
+      }) as typeof store.remove,
+    };
+    const undo = await removeAllergy(uncertain, old);
+    expect(await loadAllergies(store)).toHaveLength(0);
+    await undo();
+    expect(await loadAllergies(store)).toMatchObject([sample]);
+    await expect(
+      removeAllergy(
+        {
+          ...store,
+          remove: async () => {
+            throw lost;
+          },
+        },
+        (await loadAllergies(store))[0] as Allergy,
+      ),
+    ).rejects.toThrow("Disconnected");
+  });
+  it("retains the original for Undo if the network drops during DELETE and stays down", async () => {
+    const store = setup();
+    await saveAllergy(store, "one", sample);
+    const old = (await loadAllergies(store))[0] as Allergy;
+    let offline = false;
+    const uncertain = {
+      ...store,
+      remove: (async (...args) => {
+        await store.remove(...args);
+        offline = true;
+        throw lost;
+      }) as typeof store.remove,
+      read: (async (...args) => {
+        if (offline) throw lost;
+        return store.read(...args);
+      }) as typeof store.read,
+    };
+    const error = (await removeAllergy(uncertain, old).catch((error: unknown) => error)) as {
+      undo: () => Promise<void>;
+    };
+    expect(error.undo).toBeTypeOf("function");
+    offline = false;
+    await error.undo();
+    expect(await loadAllergies(store)).toMatchObject([sample]);
+  });
+});

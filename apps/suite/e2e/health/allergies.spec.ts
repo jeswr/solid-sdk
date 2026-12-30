@@ -224,3 +224,41 @@ test("a refused allergy check requires a decision and preserves a known warning"
   await expect(sheet).toContainText("Hives");
   await accessible(page);
 });
+
+test("a lost reply to an edit or deletion is checked against the pod and Undo is offered", async ({
+  page,
+}) => {
+  const sheet = page.getByRole("dialog");
+  const list = page.getByRole("region", { name: "Allergies and intolerances" });
+  await list.getByRole("button", { name: "Add allergy" }).press("Enter");
+  await sheet.getByLabel("Allergy or intolerance to").fill("Milk");
+  await sheet.getByRole("button", { name: "Save allergy" }).press("Enter");
+  const saved = list.getByRole("button", { name: /Milk ·/ });
+  await saved.press("Enter");
+  await page.evaluate(() => {
+    const pod = Reflect.get(window, "__suiteDemoPod") as { fetch: typeof fetch };
+    const send = pod.fetch;
+    const lose = new Set(["PUT", "DELETE"]);
+    pod.fetch = async (input, init) => {
+      const response = await send(input, init);
+      const url = input instanceof Request ? input.url : String(input);
+      if (
+        response.ok &&
+        url.includes("/health/records/allergy-") &&
+        lose.delete(init?.method ?? "GET")
+      )
+        throw new TypeError("Reply lost");
+      return response;
+    };
+  });
+  await sheet.getByLabel("Reaction").fill("Itching");
+  await sheet.getByRole("button", { name: "Save allergy" }).press("Enter");
+  await expect(sheet).toBeHidden();
+  await expect(saved).toContainText("Itching");
+  await saved.press("Enter");
+  await sheet.getByRole("button", { name: "Delete", exact: true }).press("Enter");
+  await sheet.getByRole("button", { name: "Yes, delete" }).press("Enter");
+  await expect(sheet).toBeHidden();
+  await list.getByRole("button", { name: "Undo" }).press("Enter");
+  await expect(saved).toContainText("Itching");
+});

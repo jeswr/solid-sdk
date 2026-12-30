@@ -1,10 +1,12 @@
 // AUTHORED-BY GPT-6.3 Astra
+import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { HealthAllergy, NoKnownAllergies } from "@jeswr/solid-health";
 import { NS } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
 import { mapConcurrent } from "@/lib/parallel";
 import { emptyHealthDocument, type HealthDocument, HealthIoError } from "../model";
 import { Details } from "../model/metrics";
+import { HealthPrivacyError } from "../model/privacy";
 import type { HealthStore } from "./metrics";
 import { isRecordDate } from "./records";
 
@@ -232,6 +234,30 @@ async function existing(store: HealthStore, id: string, old: Allergy) {
     throw new HealthIoError(412, "allergy changed");
   return result.document;
 }
+async function confirmAttempt(
+  store: HealthStore,
+  path: string,
+  draft: AllergyDraft,
+  error: unknown,
+) {
+  const read = await store.read(path).catch(() => undefined);
+  if (!read?.etag) throw error;
+  const stored = allergyIn(read.url, read.document);
+  const desired =
+    draft.kind === "none"
+      ? { ...blankAllergy, kind: "none", name: noneName, date: draft.date }
+      : { ...draft, name: draft.name.trim() };
+  if (
+    !stored ||
+    (Object.keys(blankAllergy) as (keyof AllergyDraft)[]).some(
+      (key) => stored[key] !== desired[key],
+    )
+  )
+    throw error;
+  // Reconciliation must pass the same owner-only check as a normal write.
+  await store.confirm(read.url, undefined);
+}
+
 export async function saveAllergy(
   store: HealthStore,
   id: string,
@@ -242,7 +268,14 @@ export async function saveAllergy(
     throw new TypeError("Changed record kind");
   const path = filename(id);
   const iri = `${store.base}${path}#it`;
-  const document = old ? await existing(store, id, old) : emptyHealthDocument();
+  let document: HealthDocument;
+  try {
+    document = old ? await existing(store, id, old) : emptyHealthDocument();
+  } catch (error) {
+    if (old?.etag && old.id === id && error instanceof HealthIoError && error.status === 412)
+      return confirmAttempt(store, path, draft, error);
+    throw error;
+  }
   if ((draft.date || draft.kind === "none") && !isRecordDate(draft.date))
     throw new TypeError("Choose a date");
   if (draft.kind === "none") {
@@ -265,7 +298,21 @@ export async function saveAllergy(
   }
   if (!allergyIn(store.base + path, document)) throw new TypeError("Invalid allergy record");
   await store.initialize();
-  await store.write(path, document, old ? { etag: old.etag as string } : { create: true });
+  try {
+    await store.write(path, document, old ? { etag: old.etag as string } : { create: true });
+  } catch (error) {
+    if (
+      error instanceof HealthPrivacyError ||
+      (error instanceof HealthIoError && error.status < 500)
+    )
+      throw error;
+    await confirmAttempt(store, path, draft, error);
+  }
+}
+export class UnconfirmedAllergyRemoval extends Error {
+  constructor(readonly undo: () => Promise<void>) {
+    super("Couldn't confirm deletion. Undo is available if the record was deleted.");
+  }
 }
 export async function removeAllergy(store: HealthStore, old: Allergy) {
   const document = await existing(store, old.id, old);
@@ -276,9 +323,21 @@ export async function removeAllergy(store: HealthStore, old: Allergy) {
     !allergyIn(store.base + path, document)
   )
     throw new TypeError("This file contains other data");
-  await store.remove(path, old.etag as string);
-  return async () => {
+  const undo = async () => {
     await store.initialize();
     await store.write(path, document, { create: true });
   };
+  try {
+    await store.remove(path, old.etag as string);
+  } catch (error) {
+    if (error instanceof HealthIoError && error.status < 500) throw error;
+    try {
+      await store.read(path);
+    } catch (readError) {
+      if (readError instanceof RdfFetchError && readError.status === 404) return undo;
+      throw new UnconfirmedAllergyRemoval(undo);
+    }
+    throw error;
+  }
+  return undo;
 }

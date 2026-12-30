@@ -373,6 +373,7 @@ it("keeps private workout notes out of the health app file", () => {
   const workout = {
     iri: "w",
     activity: "Run",
+    name: undefined,
     note: "My private diary",
     start: at("2026-10-05T07:00:00Z"),
     end: at("2026-10-05T07:31:30Z"),
