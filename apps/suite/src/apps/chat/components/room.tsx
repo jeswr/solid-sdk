@@ -4,6 +4,7 @@
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 "use client";
 import {
   AlertDialog,
@@ -355,7 +356,8 @@ export function RoomView({
     else if ([room, messages, joined].every(({ status }) => status !== "loading")) setCutOff(false);
   }, [failed, room, messages, joined]);
   const away = offline || failed || cutOff;
-  const member = room.data?.members.includes(session.webId);
+  // LongChat uses the server's access rules. Its list of participants is not a grant.
+  const member = room.data?.solidOs || room.data?.members.includes(session.webId);
   useEffect(() => {
     setCurrentRoom(url);
     // Leaving the room (to search or a new chat) drops its details toggle (#620 F5).
@@ -578,7 +580,8 @@ export function RoomView({
   const blockedPartner = partner && blocked.ids.has(partner) ? partner : undefined;
   // The list of rooms can't be read just now: a room open here is taken to be in it.
   const inList = isJoined || (away && !joined.data);
-  const canWrite = !data.solidOs && inList && !!member && !blockedPartner;
+  const preview = !!data.solidOs && !isJoined;
+  const canWrite = !preview && inList && !!member && !blockedPartner;
   /** Messages are there and may not be read, as opposed to a pod that doesn't answer. */
   const unread = messages.status === "error" && !offline && !unreachable(messages);
   /** The note says it already; a pod elsewhere that doesn't answer has its own message. */
@@ -588,10 +591,10 @@ export function RoomView({
     for (const result of [room, messages, joined, preferences])
       if (result.status === "error") result.retry();
   };
-  const canRewrite =
-    !data.solidOs &&
-    (data.creator === session.webId ||
-      !!data.memberContainers?.some((member) => member.owner === session.webId));
+  const canRewrite = data.solidOs
+    ? !preview
+    : data.creator === session.webId ||
+      !!data.memberContainers?.some((member) => member.owner === session.webId);
   const list = messages.data?.messages ?? [];
   const view = past ?? messages;
   // A delivered send stays in the outbox until the timeline rereads it; the shortcut must reach
@@ -762,7 +765,7 @@ export function RoomView({
           }
           canRewrite={canRewrite}
           canModerate={canModerate}
-          readOnly={!!data.solidOs}
+          readOnly={preview}
           direct={data.isDirect}
           onRendered={onRendered}
           loadOlder={view.loadOlder}
@@ -771,7 +774,7 @@ export function RoomView({
           onTask={(message) => setTask({ message, inThread: false })}
           retry={send.retry}
           discard={send.discard}
-          onThread={data.solidOs ? undefined : (root) => openRoom(roomHref(url, root))}
+          onThread={preview ? undefined : (root) => openRoom(roomHref(url, root))}
           onQuote={data.isDirect && canWrite && !unread ? quote : undefined}
           lastRead={past ? undefined : opened?.lastRead}
           seen={seen}
@@ -783,25 +786,21 @@ export function RoomView({
       )}
       {joined.status === "error" && !joined.data && !away ? (
         <ChatFailure error={joined.error} retry={joined.retry} />
-      ) : data.solidOs ? (
+      ) : preview ? (
         <div className="chat-join">
-          <p>
-            This chat was made in SolidOS. You can read it here; to post in it, open it in SolidOS.
-          </p>
-          {!isJoined && (
-            <Button
-              disabled={busy || joined.status !== "ready"}
-              onClick={() => {
-                setBusy(true);
-                void actions
-                  .join(url)
-                  .catch(() => toast.error("Couldn't add this chat to your list"))
-                  .finally(() => setBusy(false));
-              }}
-            >
-              {busy ? "Adding…" : "Add to my chats"}
-            </Button>
-          )}
+          <p>This chat was made in SolidOS. Add it to reply if you have permission.</p>
+          <Button
+            disabled={busy || joined.status !== "ready"}
+            onClick={() => {
+              setBusy(true);
+              void actions
+                .join(url)
+                .catch(() => toast.error("Couldn't add this chat to your list"))
+                .finally(() => setBusy(false));
+            }}
+          >
+            {busy ? "Adding…" : "Add to my chats"}
+          </Button>
         </div>
       ) : !inList || !member ? (
         <div className="chat-join">
@@ -836,6 +835,12 @@ export function RoomView({
         </div>
       ) : (
         <>
+          {data.solidOs && (
+            <p className="chat-hint">
+              Messages sent here are unsigned and appear in red in SolidOS. Chat does not check
+              signatures. Earlier versions stay on the pod.
+            </p>
+          )}
           {!past && <TypingNow people={typing.people} />}
           <Composer
             url={url}
@@ -890,8 +895,9 @@ export function RoomView({
               {deleteModeration ? "Remove message?" : "Delete message?"}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              The message text will be replaced with “Message deleted”. Replies keep their place.
-              This can't be undone.
+              {data.solidOs
+                ? "The chat will show a deletion. The original text stays on the pod."
+                : "The message text will be replaced with “Message deleted”. Replies keep their place. This can't be undone."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           {deleteError && <p role="alert">{deleteError}</p>}
@@ -961,8 +967,8 @@ export function RoomView({
         canRewrite={canRewrite}
         canModerate={canModerate}
         disabledReason={
-          data.solidOs
-            ? "Chat shows this SolidOS chat read-only."
+          preview
+            ? "Add this chat to reply."
             : !inList || !member
               ? "Join this room to reply."
               : blockedPartner

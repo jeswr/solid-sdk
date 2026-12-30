@@ -303,3 +303,42 @@ ${["old", "kept"]
   expect(view.host.querySelector(".chat-sidebar")?.textContent).toContain("kept chat");
   expect(section()?.querySelector("a")?.getAttribute("href")).toMatch(/^\/chat\/r\//);
 });
+
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
+it("lets a person join, send and edit in a SolidOS chat without being listed as its author", async () => {
+  const client = setup();
+  const pod = mocks.session as ChatSession;
+  const room = `${ROOT}Orchard/`;
+  await pod.fetch(`${room}index.ttl`, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: `<#this> a <http://www.w3.org/ns/pim/meeting#LongChat>; <http://purl.org/dc/elements/1.1/author> <${BOB}>.`,
+  });
+  const view = await mount(h(ChatApp, { children: h(RoomView, { url: room }) }));
+  await vi.waitFor(() => expect(buttons(view.host, "Add to my chats")).toHaveLength(1));
+  await click(buttons(view.host, "Add to my chats")[0] as Element);
+  await vi.waitFor(() => expect(view.host.querySelector("textarea")).not.toBeNull());
+  expect(view.host.textContent).toContain("unsigned");
+  const field = view.host.querySelector("textarea") as HTMLTextAreaElement;
+  const fill = async (value: string) => {
+    await act(() => {
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set?.call(
+        field,
+        value,
+      );
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await key(field, "Enter");
+  };
+  await fill("Hello there");
+  const first = async () => (await client.messages(room, { days: 1 })).messages[0];
+  await vi.waitFor(async () => expect((await first())?.content).toBe("Hello there"));
+  await vi.waitFor(() =>
+    expect(view.host.querySelector('button[aria-label="Add reaction"]')).not.toBeNull(),
+  );
+  expect((await first())?.id).toContain("/chat.ttl#");
+  await key(field, "ArrowUp");
+  expect(field.value).toBe("Hello there");
+  await fill("Edited here");
+  await vi.waitFor(async () => expect((await first())?.content).toBe("Edited here"));
+});

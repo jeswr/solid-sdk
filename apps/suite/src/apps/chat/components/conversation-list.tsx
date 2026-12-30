@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 "use client";
 import { Button, EmptyState, LoadingSkeleton, renderAsync } from "@jeswr/suite-ui";
 import { ChevronRight, MessageSquare, Plus } from "lucide-react";
@@ -130,7 +131,7 @@ function SolidOsChats({ joined, now }: { joined: readonly JoinedRoom[] | undefin
           <ConversationRow key={room.url} room={room} joined={false} now={now} />
         ))}
       </ul>
-      <p className="chat-hint">Read them here; reply in SolidOS.</p>
+      <p className="chat-hint">Open a chat and add it to reply.</p>
     </section>
   );
 }

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 /** A chat day document: `<container>YYYY/MM/DD.ttl`. */
 export const DAY_DOCUMENT = /\/\d{4}\/\d{2}\/\d{2}\.ttl$/;
 
@@ -28,7 +29,7 @@ export function landedAs(entry: PendingSend, stored: StoredMessage): boolean {
     fragment === entry.localId &&
     day !== undefined &&
     document.startsWith(entry.room) &&
-    document.endsWith(day)
+    (document.endsWith(day) || document === `${entry.room}${day.slice(1, -4)}/chat.ttl`)
   );
 }
 

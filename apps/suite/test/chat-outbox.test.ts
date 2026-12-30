@@ -225,3 +225,17 @@ it("keeps that a message was forwarded, and when it was written, through a reloa
     ["Mine", expect.not.objectContaining({ forwarded: expect.anything() })],
   ]);
 });
+
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
+it("retires a pending own-pod send once its SolidOS day is read back outside chat/", async () => {
+  const { queue, sdk, send } = box(undefined, () => false);
+  const elsewhere = "https://alice.example/Orchard/";
+  await queue.send(elsewhere, "Orchard");
+  const entry = required(queue.snapshot()[0]);
+  expect(sdk.pending()).toHaveLength(1);
+  const stored = { id: entry.id.replace(".ttl#", "/chat.ttl#"), author: webId };
+  await queue.acknowledge(new Set([stored.id]), [stored]);
+  expect(queue.snapshot()).toEqual([]);
+  expect(sdk.pending()).toEqual([]);
+  expect(send).not.toHaveBeenCalled();
+});

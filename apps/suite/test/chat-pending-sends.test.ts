@@ -50,3 +50,11 @@ describe("unlandedSends", () => {
     expect(unlandedSends([pending], [{ ...stored, author: BOB }])).toEqual([pending]);
   });
 });
+
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
+it("recognises the posted copy under the exact SolidOS day without widening the replay guard", () => {
+  const reply = { id: `${ROOM}2026/12/10/chat.ttl#${ID}`, author: ALICE };
+  expect(DAY_DOCUMENT.test(reply.id.split("#")[0] as string)).toBe(false);
+  expect(unlandedSends([{ ...row, status: "sending" }], [reply])).toEqual([]);
+  expect(landedAs(row, { id: reply.id.replace("2026/", "other/2026/") })).toBe(false);
+});
