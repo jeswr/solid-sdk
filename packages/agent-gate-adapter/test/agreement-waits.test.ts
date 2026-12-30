@@ -443,6 +443,48 @@ test("a step released just before a crash is sent after the restart", async () =
   expect(f.arrived.filter((kind) => kind === "invoke")).toHaveLength(1);
 });
 
+test.each([
+  "while the adapter runs",
+  "after a restart",
+])("an offer that could not leave is sent later, %s", async (when) => {
+  const f = await fixture();
+  const seen = f.arrived.length;
+  let down = true;
+  f.pin({
+    custom: (runtime) =>
+      runtime.startNegotiation({
+        peer: supplier,
+        operation,
+        terms: { ...quote, replaces: [f.digest] },
+        models: [],
+        discover: false,
+        configuration: CONFIG_TRANSPORT_A2A,
+      }),
+  });
+  const { options } = f.adapter as unknown as { options: { carry: Carriage } };
+  const { carry } = options;
+  options.carry = async (...args) => {
+    // For example the discovery of the peer's tools, before the message is sent.
+    if (down) throw new Error("unreachable");
+    return carry(...args);
+  };
+  const proposed = await f.adapter.propose("custom", {});
+  await f.adapter.pollApprovals();
+  const waiting = { outcome: "go", receipt: { delivery: "waiting" } };
+  expect(await f.adapter.status(proposed.id)).toMatchObject(waiting);
+  expect(f.arrived).toHaveLength(seen);
+  down = false;
+  if (when === "after a restart") await f.restart();
+  else {
+    f.advance(30_000);
+    await f.adapter.pollApprovals();
+  }
+  expect(f.arrived.slice(seen)).toEqual(["propose", "receipt"]);
+  f.advance(3_600_000);
+  await f.adapter.pollApprovals();
+  expect(f.arrived.filter((kind) => kind === "propose")).toHaveLength(1);
+});
+
 test("an uncertain send of a released step is reported as unresolved and not repeated", async () => {
   const f = await fixture();
   const { conversation, receipt } = await f.replace();

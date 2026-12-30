@@ -18814,7 +18814,7 @@ export class AgentRuntime {
         const { id, conversation } = entry;
         const message = this.outboundFromEntry(entry);
         const approval = entry.approval ? { approval: entry.approval } : approvalOf(entry.intent);
-        if (expired(message.message)) {
+        if (this.dueEnd(message.message)) {
           messages.push({ id, conversation, state: "retry", expired: true, ...approval });
           continue;
         }
@@ -20153,9 +20153,8 @@ export class AgentRuntime {
       const due = key.startsWith("_agreementDue:")
         ? this.state.outbox[key.slice("_agreementDue:".length)]
         : undefined;
-      // An expired message can no longer be sent, so it keeps nothing alive.
-      if (due && !instantBefore(this.now(), this.outboundFromEntry(due).message.expiresAt))
-        continue;
+      // A message that can no longer be sent keeps nothing alive.
+      if (due && this.dueEnd(this.outboundFromEntry(due).message)) continue;
       protectedAgreements.add(owner);
     }
     for (const { grant } of Object.values(this.state.pendingPodGrants)) {
@@ -24357,8 +24356,10 @@ export class AgentRuntime {
         // A change can overtake this step before a binding takes it, so a host must find it.
         const follow =
           !opts.provisional &&
-          !!conv.agreement &&
-          ["invoke", "deliver", "receipt", "challenge"].includes(message.kind) &&
+          // An offer needs no agreement, but nothing else would bring back one that never left.
+          (message.kind === "propose" ||
+            (!!conv.agreement &&
+              ["invoke", "deliver", "receipt", "challenge"].includes(message.kind))) &&
           this.commitments02(entry.conversation) &&
           !(message.kind === "receipt" && this.acceptanceAnswer(message));
         const followed = (domain: RuntimeState["domain"]) =>
@@ -25775,11 +25776,10 @@ export class AgentRuntime {
       const entry = this.state.outbox[id];
       if (!entry || this.inFlight.has(id) || (only && !only.has(id))) continue;
       const { message } = this.outboundFromEntry(entry);
-      if (instantBefore(this.now(), message.expiresAt)) continue;
-      this.outbound.refuseQueuedRelease(message, {
-        reason: "expired",
-        detail: `message expired at ${message.expiresAt}`,
-      });
+      const ended = this.dueEnd(message);
+      if (!ended) continue;
+      // An offer that was answered, withdrawn or closed has rows of its own.
+      if (ended !== "not-open") this.outbound.refuseQueuedRelease(message, ended);
       delete this.state.domain[key];
       this.persist();
     }
@@ -25790,6 +25790,25 @@ export class AgentRuntime {
       await this.runSavedPlan(key, plan, agreement, agreement.conversation, run);
     }
     return run;
+  }
+
+  /** Why a released message that no binding took must not go any more, if there is a reason. */
+  private dueEnd(
+    message: AnyMessage,
+  ): "not-open" | { reason: ReasonCode; detail: string } | undefined {
+    const conv = this.state.conversations[message.conversation];
+    if (
+      message.kind === "propose" &&
+      (!conv || isTerminal(conv.phase) || conv.openProposal?.id !== message.id)
+    )
+      return "not-open";
+    if (!instantBefore(this.now(), message.expiresAt))
+      return { reason: "expired", detail: `message expired at ${message.expiresAt}` };
+    if (
+      message.kind === "propose" &&
+      this.offerLapsed(this.offeredTerms(message.id, message.body.termsDigest))
+    )
+      return { reason: "expired", detail: "The offer has ended by its own terms." };
   }
 
   private recordedAgreements() {

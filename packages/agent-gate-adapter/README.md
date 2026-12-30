@@ -302,8 +302,8 @@ The adapter's own answer to an acceptance can wait as well, because its recipien
 because sealing it failed. The same check makes and sends it when that has passed, and refuses an
 acceptance whose question to the principal has expired.
 
-One case is not covered: when the process stops after an offer is saved and before it is sent,
-the offer is not sent after the restart. No agreement depends on it yet, so make it again.
+An offer that was saved and never left, for example because the process stopped or the peer could
+not be reached, is sent later in the same way, until it is withdrawn or expires.
 
 In a few rare cases the status is less exact than it could be. A proposal with several messages
 can stay `unresolved` after a restart, or when an approval leads to a second question that

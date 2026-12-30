@@ -5900,6 +5900,47 @@ it.each(
   (side === "offeror" ? f.b : f.a).close();
 });
 
+const unsent = (runtime: AgentRuntime) =>
+  runtime.agreementMessages().map(({ state, id }) => [state, id]);
+
+it("keeps an offer that never left through a restart, until a binding takes it", async () => {
+  const f = await fixture(quote, undefined, false, true);
+  expect(unsent(f.a)).toEqual([["due", f.offer.id]]);
+  f.a.close();
+  const a = await f.open(offeror);
+  expect(unsent(a)).toEqual([["due", f.offer.id]]);
+  expect(a.messageProgress(f.offer.id)).toEqual({ state: "kept", released: true });
+  await a.markHandedOff([f.offer.id]);
+  expect(unsent(a)).toEqual([]);
+  a.close();
+  f.b.close();
+});
+
+it.each([
+  "accepted",
+  "withdrawn",
+  "expired",
+  "lapsed",
+])("does not keep an offer to send once it is %s", async (end) => {
+  const terms = { ...quote, ...(end === "lapsed" && { validUntil: "2026-11-13T09:00:01.000Z" }) };
+  const f = await fixture(terms, undefined, false, true);
+  if (end === "accepted") await f.a.receive((await f.approveAccept()).wire);
+  else if (end === "withdrawn") await f.a.withdrawOffer(f.conversation);
+  else f.advance(end === "lapsed" ? 1000 : 400 * 24 * 3600_000);
+  expect(unsent(f.a)).toEqual([["retry", f.offer.id]]);
+  const { ledger } = required(f.stores.get(offeror.name));
+  const rows = () => records(ledger, "gate-decision").map(({ record }) => record);
+  const before = rows().length;
+  await f.a.releaseAgreementMessages([f.offer.id]);
+  expect(unsent(f.a)).toEqual([]);
+  // The record says why only where nothing else does.
+  expect(rows().slice(before)).toMatchObject(
+    end === "expired" || end === "lapsed" ? [{ outcome: "stop", reason: "expired" }] : [],
+  );
+  f.a.close();
+  f.b.close();
+});
+
 it("advances a saved plan past a forbidden message once", async () => {
   const f = await fixture(quote, undefined, false, true, true, {
     onAgreement: planWithApproval("urn:step:never"),
