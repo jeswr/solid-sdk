@@ -137,6 +137,8 @@ export function ChartWorkspace({
 }) {
   const [current, setCurrent] = useState(snapshot);
   const [draft, setDraft] = useState<ChartSpec>();
+  const [draftBook, setDraftBook] = useState<Snapshot["id"]>();
+  const earlier = current.id !== draftBook;
   const openedSource = useRef<ChartSpec | undefined>(undefined);
   const sourceWhenTyping = useRef<Pick<ChartSpec, "range"> | undefined>(undefined);
   const [inserting, setInserting] = useState(false);
@@ -185,7 +187,14 @@ export function ChartWorkspace({
   }, [engine, readOnly]);
   const store = (next: ChartSpec[], previous?: Snapshot["charts"]) => {
     if (readOnly || !engine?.setCharts) return false;
-    const updated = withCharts(engine.peek?.() ?? engine.snapshot(), next, previous);
+    // A restore starts a new workbook, even when chart and sheet IDs
+    // survive. A click or Undo can arrive before the next render.
+    const latest = engine.peek?.() ?? engine.snapshot();
+    if (latest.id !== current.id) {
+      setCurrent(latest);
+      return false;
+    }
+    const updated = withCharts(latest, next, previous);
     engine.setCharts(updated.charts);
     setCurrent(updated);
     return true;
@@ -243,6 +252,7 @@ export function ChartWorkspace({
   };
   const edit = (spec: ChartSpec) => {
     openedSource.current = spec;
+    setDraftBook(current.id);
     setDraft(spec);
     setInserting(false);
     setError("");
@@ -278,6 +288,7 @@ export function ChartWorkspace({
       series: "columns",
     };
     const latest = engine?.peek?.() ?? current;
+    setDraftBook(latest.id);
     setDraft({ ...spec, title: suggestTitle(spec, chartSourceValues(latest, spec).values) });
   };
   const startLatest = useRef(start);
@@ -346,15 +357,23 @@ export function ChartWorkspace({
         </p>
       )}
       <div className="sht-chart-layout">
-        {draft && readOnly && (
+        {draft && (readOnly || earlier) && (
           <div className="sht-chart-editor grid gap-2">
             <p role="status">
-              Your chart changes weren't applied. You can copy the title and range.
+              {earlier
+                ? "This draft belongs to an earlier version."
+                : "Your chart changes weren't applied."}{" "}
+              You can copy the title and range.
             </p>
             <label htmlFor={`${id}-draft-title`}>Draft title</label>
             <input id={`${id}-draft-title`} readOnly value={draft.title} />
             <label htmlFor={`${id}-draft-range`}>Draft data range</label>
             <input id={`${id}-draft-range`} readOnly value={draft.range ?? ""} />
+            {!readOnly && (
+              <Button variant="ghost" onClick={close}>
+                Dismiss draft
+              </Button>
+            )}
           </div>
         )}
         {count === 0 && !draft && (
@@ -369,7 +388,7 @@ export function ChartWorkspace({
             </p>
           </div>
         )}
-        {draft && !readOnly && (
+        {draft && !readOnly && !earlier && (
           <aside className="sht-chart-editor" aria-label="Chart editor">
             <form
               onSubmit={(event) => {

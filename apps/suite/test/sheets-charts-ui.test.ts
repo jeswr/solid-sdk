@@ -723,6 +723,53 @@ it("keeps a chart title available when the original range has gone", async () =>
   expect(field("Draft data range").value).toBe("");
   await ui.unmount();
 });
+
+it.each([
+  "Edit chart",
+  "Insert chart",
+])("keeps a draft with its original workbook when editing resumes after a restore from %s", async (action) => {
+  const initial = withCharts({ ...source(), id: "earlier" }, [spec]);
+  const f = fixture(initial);
+  const ui = await mount(h(ChartWorkspace, { engine: f.engine, snapshot: initial }));
+  await click(button(action));
+  await fill("Chart title", "Still to check");
+  await fill("Data range (A1)", "A1:B2");
+  const next = { ...initial, id: "replacement" };
+  const reader = fixture(next);
+  const props = { engine: reader.engine, snapshot: next };
+  await ui.render(h(ChartWorkspace, { ...props, readOnly: true }));
+  await ui.render(h(ChartWorkspace, props));
+  expect(document.querySelector("form")).toBeNull();
+  expect(document.querySelector('[role="status"]')?.textContent).toContain("earlier version");
+  expect(field("Draft title").value).toBe("Still to check");
+  expect(field("Draft data range").value).toBe("A1:B2");
+  await click(button("Dismiss draft"));
+  expect(document.activeElement).toBe(button("Insert chart"));
+  await click(button("Edit chart"));
+  expect(field("Chart title").value).toBe(spec.title);
+  expect(reader.engine.setCharts).not.toHaveBeenCalled();
+  await ui.unmount();
+});
+
+it.each([
+  "Apply",
+  "Delete chart",
+])("checks the workbook identity again on %s even if chart identifiers match", async (action) => {
+  const initial = withCharts({ ...source(), id: "earlier" }, [spec]);
+  const f = fixture(initial);
+  const ui = await mount(h(ChartWorkspace, { engine: f.engine, snapshot: initial }));
+  await click(button("Edit chart"));
+  await fill("Chart title", "Local draft");
+  const restored = { ...initial, id: "replacement" };
+  f.engine.load(restored);
+  if (action === "Apply") await submit();
+  else await click(button(action));
+  expect(f.engine.setCharts).not.toHaveBeenCalled();
+  expect(f.engine.snapshot()).toEqual(restored);
+  expect(field("Draft title").value).toBe("Local draft");
+  await ui.unmount();
+});
+
 it("keeps the draft available when another tab removes the chart", async () => {
   const initial = withCharts(source(), [spec]);
   const f = fixture(initial);
