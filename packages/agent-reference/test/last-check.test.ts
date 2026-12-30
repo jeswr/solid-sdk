@@ -1,8 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1 Sol
 import { expect, it, vi } from "vitest";
+import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { TransmissionLastCheckError, wireDigest } from "../src/runtime/transmission.js";
 import type { RuntimeState } from "../src/store/state.js";
-import { controlsFixture, required } from "./helpers/runtime-controls.js";
+import { controlsFixture, operation, required, sender } from "./helpers/runtime-controls.js";
 
 it.each([
   "throw",
@@ -38,6 +39,63 @@ it.each([
     expect(f.ledger.entries().some(({ record }) => record.type === "transmission-refused")).toBe(
       true,
     );
+  } finally {
+    rt.close();
+  }
+});
+
+it("keeps refusing an unsent attempt after its disclosure condition recovers", async () => {
+  const f = await controlsFixture();
+  let holds = true;
+  const rt = await f.make({
+    disclosureChecks: {
+      available: () => (holds ? { ok: true } : { ok: false, reason: "unavailable" }),
+    },
+  });
+  try {
+    const out = required(
+      (
+        await rt.startInvocation({
+          peer: sender,
+          operation,
+          input: {},
+          basis: { kind: "public" },
+          models: [],
+          configuration: CONFIG_ED25519,
+          discover: false,
+          conditions: [{ kind: "available", ref: {} }],
+        })
+      ).outbound[0],
+    );
+    const provider = vi.fn(() => ({ outcome: "accepted" as const, providerRef: "test" }));
+    const refusals: unknown[] = [];
+    const result = await rt.transmit(
+      { messageId: out.id, binding: "test", externalId: "test", wireDigest: wireDigest(out.wire) },
+      {
+        send: async (_, lastCheck) => {
+          holds = false;
+          try {
+            lastCheck();
+          } catch (error) {
+            refusals.push(error);
+          }
+          holds = true;
+          try {
+            lastCheck();
+          } catch (error) {
+            refusals.push(error);
+            throw error;
+          }
+          return provider();
+        },
+      },
+    );
+    expect(refusals).toHaveLength(2);
+    expect(refusals[0]).toBeInstanceOf(TransmissionLastCheckError);
+    expect(refusals[1]).toBe(refusals[0]);
+    expect(provider).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ status: "refused", reason: "condition-failed" });
+    expect(rt.transmissions()).toMatchObject([{ status: "not-sent", unsent: 1, unsentAttempt: 1 }]);
   } finally {
     rt.close();
   }
@@ -155,9 +213,10 @@ it("a resend refused at the fence leaves the earlier attempt unresolved", async 
 });
 
 it.each([
-  false,
-  true,
-])("settles a timed-out preparation as definitely unsent (resend: %s)", async (resend) => {
+  ["first send, refused late", false, false],
+  ["resend, refused late", true, false],
+  ["resend, refused before the time-out", true, true],
+] as const)("settles a timed-out preparation as definitely unsent (%s)", async (_, resend, early) => {
   const f = await controlsFixture();
   const rt = await f.make({ effectTimeoutMs: 20 });
   const wait = deferred();
@@ -175,23 +234,33 @@ it.each([
           throw new Error("lost");
         },
       });
+    const expire = () => f.advance(Date.parse(out.message.expiresAt) - f.now().getTime());
     const result = await rt.transmit(req, {
       idempotentResend: true,
       send: async (_, lastCheck) => {
-        await wait.promise;
-        lastCheck();
+        if (early) expire();
+        else await wait.promise;
+        try {
+          lastCheck();
+        } finally {
+          // The time-out then sees the refusal before the send promise settles.
+          if (early) await wait.promise;
+        }
         return { outcome: "accepted", providerRef: "test" };
       },
     });
-    expect(result.status).toBe("uncertain");
-    f.advance(Date.parse(out.message.expiresAt) - f.now().getTime());
+    expect(result.status).toBe(early ? "refused" : "uncertain");
+    if (!early) expire();
     wait.resolve();
-    await vi.waitFor(() =>
-      expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
-        expect.objectContaining({ type: "transmission-refused", reason: "expired" }),
-      ),
+    // Let the send promise queue its late settlement before the checkpoint.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await rt.checkpoint();
+    expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+      expect.objectContaining({ type: "transmission-refused", reason: "expired" }),
     );
-    expect(rt.transmissions()).toMatchObject([{ status: resend ? "uncertain" : "not-sent" }]);
+    expect(rt.transmissions()).toMatchObject([
+      { status: resend ? "uncertain" : "not-sent", attempts: resend ? 2 : 1, unsent: 1 },
+    ]);
   } finally {
     wait.resolve();
     rt.close();
