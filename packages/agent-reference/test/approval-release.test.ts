@@ -2,9 +2,9 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { mkdtempSync, readFileSync, rmSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
 import { expect, it, vi } from "vitest";
 import { digestBytes, digestOf } from "../src/core/canonical.js";
 import type { ActionIntent, AnyMessage, EvidenceItem } from "../src/core/types.js";
