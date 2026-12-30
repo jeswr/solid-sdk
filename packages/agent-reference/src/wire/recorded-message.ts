@@ -5,9 +5,10 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-42)
 /** Original full-document proofs carried inside payment contracts and record disclosures. */
 
-import { canonicalJson, digestBytes } from "../core/canonical.js";
+import { canonicalJson, digestBytes, digestOf } from "../core/canonical.js";
 import { DEFAULT_LIMITS } from "../core/limits.js";
 import { validateMessage } from "../core/schema.js";
+import type { AnyMessage } from "../core/types.js";
 import { TYP } from "../mechanisms/statements.js";
 import type { PinnedKey, TrustStore } from "../mechanisms/trust.js";
 import { cloneAttachmentDataset } from "../model/attachments.js";
@@ -119,6 +120,34 @@ export async function verifyRecordedMessage(
 ) {
   const read = await readRecordedMessage(proof, trust, at, ownKey, local);
   return read && { message: read.node.live, pinned: read.pinned };
+}
+
+/**
+ * Read a proof from the agent's own state again, without a new decision about its sender. The
+ * bytes were verified at admission, so they only have to be the ones that were saved then.
+ */
+export async function readSavedMessage(
+  proof: string,
+  saved: { readonly digest: string; readonly envelopeDigest?: string },
+): Promise<AnyMessage | undefined> {
+  const decoded = decodeRecordedProof(proof);
+  if (!decoded) return undefined;
+  const { packet } = decoded;
+  if (saved.envelopeDigest && saved.envelopeDigest !== digestBytes(packet ? packet.jsonld : proof))
+    return undefined;
+  let message: AnyMessage | undefined;
+  if (packet) message = await inspectMessagePacket(packet);
+  else {
+    try {
+      const parsed = validateMessage(
+        strictJson(Buffer.from(proof.split(".")[1] ?? "", "base64url"), CAP),
+      );
+      message = parsed.ok ? MessageNode.toNode(parsed.message).live : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return message && digestOf(message) === saved.digest ? message : undefined;
 }
 
 type VerifiedRecord = NonNullable<Awaited<ReturnType<typeof readRecordedMessage>>>;

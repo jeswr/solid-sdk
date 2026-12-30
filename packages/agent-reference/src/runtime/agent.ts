@@ -477,6 +477,7 @@ import {
 import {
   encodeMessageProof,
   type RecordedMessageRestore,
+  readSavedMessage,
   verifyRecordedMessage,
 } from "../wire/recorded-message.js";
 import { receiveCarriage } from "./carriage-gate.js";
@@ -2759,6 +2760,13 @@ export class AgentRuntime {
     if (roots) {
       if (!deferRecords && (!rt.ledger.requiresTrustedCheckpoint || rt.ledgerAuditTrusted))
         rt.persist();
+      // An answer in prose, an agreement and an approval that waits all need the messages again.
+      // Reading them is no fresh decision about their senders, so nothing is looked up.
+      for (const [id, { jws, ...saved }] of Object.entries(rt.state.recordMessages)) {
+        const message = jws && (await readSavedMessage(jws, saved));
+        if (message && message.id === id && message.conversation === saved.conversation)
+          rt.retainedMessageViews.set(id, message);
+      }
       return rt.inboundOnly();
     }
     for (const entry of Object.values(rt.state.outbox))

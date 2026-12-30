@@ -657,11 +657,18 @@ describe("outbound trust roots", () => {
     expect((await next.receive(wire)).outbound.map(({ id }) => id)).toEqual([reply]);
   });
 
-  it("sends a prose reply to a request that trust roots admitted", async () => {
+  it.each([
+    "before",
+    "after",
+    "between",
+  ] as const)("sends a prose reply to a request that trust roots admitted: %s a restart", async (when) => {
     const f = await fixture(false, 16, undefined, false, false, true);
     f.onInvoke.mockReturnValueOnce({ type: "none" });
     const incoming = await f.runtime.receive(await f.wire());
     expect(incoming).toMatchObject({ admitted: true });
+    const requests = f.world.web.requests.length;
+    const runtime = when === "after" ? await f.make() : f.runtime;
+    expect(f.world.web.requests).toHaveLength(requests);
     const text = "Thank you. We have your registration.";
     const id = required(incoming.messageId);
     const reply = () => ({
@@ -681,20 +688,56 @@ describe("outbound trust roots", () => {
     });
     // A reply that names another request than the admitted one stays refused.
     expect(
-      await f.runtime.sendMessage(required(incoming.conversation), {
+      await runtime.sendMessage(required(incoming.conversation), {
         ...reply(),
         digest: digestContent("another request"),
       }),
     ).toMatchObject({ reason: "protocol-violation", outbound: [] });
     // The principal sees the exact text first, as without trust roots.
-    expect(await f.runtime.sendMessage(required(incoming.conversation), reply())).toMatchObject({
+    expect(await runtime.sendMessage(required(incoming.conversation), reply())).toMatchObject({
       disposition: "pending-approval",
       reason: "context-not-clear",
     });
-    const sent = await f.approve(f.runtime, "approve", required(incoming.conversation));
+    const owner = when === "between" ? await f.make() : runtime;
+    const sent = await f.approve(owner, "approve", required(incoming.conversation));
     expect(sent.outbound, JSON.stringify([sent.reason, sent.detail])).toMatchObject([
       { kind: "deliver", message: { inReplyTo: id, content: [{ bytes: text }] } },
     ]);
+  });
+
+  it.each([
+    "erased",
+    "changed",
+  ])("sends no prose reply after a restart when the saved proof was %s", async (what) => {
+    const f = await fixture(false, 16, undefined, false, false, true);
+    f.onInvoke.mockReturnValueOnce({ type: "none" });
+    const incoming = await f.runtime.receive(await f.wire());
+    const id = required(incoming.messageId);
+    const conversation = required(incoming.conversation);
+    const saved = f.store.load();
+    const record = required(saved.recordMessages[id]);
+    if (what === "erased") delete record.jws;
+    else record.digest = digestContent("another request");
+    f.store.save(saved);
+    const runtime = await f.make();
+    const text = "Thank you.";
+    expect(
+      await runtime.sendMessage(conversation, {
+        kind: "reply",
+        inReplyTo: id,
+        digest: required(incoming.messageDigest),
+        text,
+        intent: {
+          action: "use",
+          operation: operation.id,
+          target: operation.id,
+          recipient: WEB.robin,
+          purpose: PURPOSE,
+          conversation,
+          parameters: { inReplyTo: id, contentDigest: digestContent(text) },
+        },
+      }),
+    ).toMatchObject({ reason: "protocol-violation", outbound: [] });
   });
 
   it("drops an approval still looking up its recipient when the runtime closes", async () => {

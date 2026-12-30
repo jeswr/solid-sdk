@@ -381,6 +381,20 @@ describe("retained issuer answers", () => {
     expect(rows().every(({ conversation, messageId }) => conversation && messageId)).toBe(true);
   });
 
+  it.each([
+    "signed",
+    "document",
+  ] as const)("reads a %s message again after a restart, without a lookup", async (form) => {
+    const f = await setup();
+    const { messageId } = await f.runtime.receive(await f[form](f.message()));
+    const id = required(messageId);
+    const before = required(f.runtime["retainedMessageViews"].get(id));
+    const requests = f.world.web.requests.length;
+    const next = await f.make();
+    expect(digestOf(required(next["retainedMessageViews"].get(id)))).toBe(digestOf(before));
+    expect(f.world.web.requests).toHaveLength(requests);
+  });
+
   it("saves a path end seen before close, and takes back what the evaluation wrote", async () => {
     const f = await setup();
     expect(await f.send(1, await f.claim())).toMatchObject({ admitted: true });
