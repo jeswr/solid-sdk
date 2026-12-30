@@ -83,4 +83,10 @@ describe("a rule that names its clause itself", () => {
       expect.stringContaining("gate-outcome/step-up, which no graph describes"),
     ]);
   });
+
+  it("is refused for a code in one of its unnamed cases", async () => {
+    expect(await faults(rules, RULES, "r:conversation-closed;", "r:stale-data;")).toEqual([
+      expect.stringContaining("conversation-misfit gives stale-data"),
+    ]);
+  });
 });

@@ -18,9 +18,14 @@ function withCases(data: Store, lists: ReturnType<Store["extractLists"]>, rule: 
   return rules;
 }
 
-/** The reason codes that a rule names itself: in its fields, its verdicts and its order. */
+/** The reason codes that a rule names itself: in its fields, verdicts, order and unnamed cases. */
 function reasonsOf(data: Store, lists: ReturnType<Store["extractLists"]>, rule: string) {
-  const nodes = [rule, ...data.getObjects(rule, `${ANS}checkVerdict`, null)];
+  const cases = values(data, rule, `${ANS}orderedCases`).flatMap((list) => lists[list] ?? []);
+  const nodes = [
+    rule,
+    ...data.getObjects(rule, `${ANS}checkVerdict`, null),
+    ...cases.filter(({ termType }) => termType === "BlankNode"),
+  ];
   const named = nodes.flatMap((node) =>
     CODES.flatMap((name) => data.getObjects(node, ANS + name, null)),
   );
