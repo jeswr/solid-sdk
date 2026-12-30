@@ -1,0 +1,302 @@
+# AUTHORED-BY Claude Opus 5.6
+# Terms for message kinds, the conversation and flows. DRAFT, NOT PUBLISHED: each term is
+# "unstable" and may be renamed or removed until a maintainer publishes it (MW-1).
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ans:MessagePart a owl:Class ; vs:term_status "unstable" ; rdfs:label "Message part" ;
+    rdfs:comment "A part of the verifiable message (Core section 4.1): the carriage, which is never trusted, or one of the six signed parts." .
+ans:ConversationState a owl:Class ; vs:term_status "unstable" ; rdfs:label "Conversation state" ;
+    rdfs:comment "Where one side of a conversation stands. Each side keeps its own state, and the two can differ while a message is on its way." .
+ans:LocalEvent a owl:Class ; vs:term_status "unstable" ; rdfs:label "Local event" ;
+    rdfs:comment "Something other than a message that changes the state of one side, such as an approval that is asked for." .
+ans:Transition a owl:Class ; vs:term_status "unstable" ; rdfs:label "Transition" ;
+    rdfs:comment "A change of state of one side that a message or a local event causes. A message that no transition allows is refused and leaves the state as it was." .
+ans:Guard a owl:Class ; vs:term_status "unstable" ; rdfs:label "Guard" ;
+    rdfs:comment "A condition on a message and on what this side remembers of the conversation. The interpreter in tools/answerable-spec decides it." .
+ans:Effect a owl:Class ; vs:term_status "unstable" ; rdfs:label "Effect" ;
+    rdfs:comment "What this side remembers after a transition, besides its state." .
+ans:Direction a owl:Class ; vs:term_status "unstable" ; rdfs:label "Direction" ;
+    rdfs:comment "Whether this side sent or received the message." .
+ans:Flow a owl:Class ; vs:term_status "unstable" ; rdfs:label "Flow" ;
+    rdfs:comment "An example of a conversation: its entities and its steps in order." .
+ans:Entity a owl:Class ; vs:term_status "unstable" ; rdfs:label "Entity" ;
+    rdfs:comment "A person, an organization, an agent or a register that takes part in a flow." .
+ans:Role a owl:Class ; vs:term_status "unstable" ; rdfs:label "Role" ;
+    rdfs:comment "What an entity is in a flow." .
+ans:Step a owl:Class ; vs:term_status "unstable" ; rdfs:label "Step" ;
+    rdfs:comment "One step of a flow." .
+ans:MessageStep a owl:Class ; vs:term_status "unstable" ; rdfs:label "Message step" ;
+    rdfs:comment "A step in which one agent sends a message to another." ;
+    rdfs:subClassOf ans:Step .
+ans:ApprovalRequestStep a owl:Class ; vs:term_status "unstable" ; rdfs:label "Approval request" ;
+    rdfs:comment "A step in which an agent asks an approver to approve one exact action (CORE-E-7)." ;
+    rdfs:subClassOf ans:Step .
+ans:ApprovalStep a owl:Class ; vs:term_status "unstable" ; rdfs:label "Approval" ;
+    rdfs:comment "A step in which an approver answers an approval request." ;
+    rdfs:subClassOf ans:Step .
+ans:LookupStep a owl:Class ; vs:term_status "unstable" ; rdfs:label "Lookup" ;
+    rdfs:comment "A step in which an agent looks a party or a fact up in a source of its own choice." ;
+    rdfs:subClassOf ans:Step .
+ans:ActionStep a owl:Class ; vs:term_status "unstable" ; rdfs:label "Action" ;
+    rdfs:comment "A step in which an agent takes an action that sends no message." ;
+    rdfs:subClassOf ans:Step .
+ans:Key a owl:Class ; vs:term_status "unstable" ; rdfs:label "Key" ;
+    rdfs:comment "A key pair that signs messages or documents. A flow names it and never holds it." .
+ans:StepPart a owl:Class ; vs:term_status "unstable" ; rdfs:label "Part of a step" ;
+    rdfs:comment "One part of the message of a step, with the documents that travel in it." .
+ans:Document a owl:Class ; vs:term_status "unstable" ; rdfs:label "Document" ;
+    rdfs:comment "Something signed that a message carries or that a step makes." .
+ans:DocumentType a owl:Class ; vs:term_status "unstable" ; rdfs:label "Document type" ;
+    rdfs:comment "What kind of document this is, which decides who can sign it." .
+
+ans:terminal a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Terminal" ;
+    rdfs:comment "True when the conversation is closed in this state." ;
+    rdfs:domain ans:ConversationState ;
+    rdfs:range xsd:boolean .
+ans:onKind a rdf:Property ; vs:term_status "unstable" ; rdfs:label "On kind" ;
+    rdfs:comment "The kind of message that causes the transition." ;
+    rdfs:domain ans:Transition ;
+    rdfs:range skos:Concept .
+ans:onEvent a rdf:Property ; vs:term_status "unstable" ; rdfs:label "On event" ;
+    rdfs:comment "The local event that causes the transition." ;
+    rdfs:domain ans:Transition ;
+    rdfs:range ans:LocalEvent .
+ans:direction a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Direction" ;
+    rdfs:comment "Whether this side sent or received the message that causes the transition." ;
+    rdfs:domain ans:Transition ;
+    rdfs:range ans:Direction .
+ans:from a rdf:Property ; vs:term_status "unstable" ; rdfs:label "From" ;
+    rdfs:comment "A state in which the transition can happen." ;
+    rdfs:domain ans:Transition ;
+    rdfs:range ans:ConversationState .
+ans:to a rdf:Property ; vs:term_status "unstable" ; rdfs:label "To" ;
+    rdfs:comment "The state after the transition. A transition without this property leaves the state as it was." ;
+    rdfs:domain ans:Transition ;
+    rdfs:range ans:ConversationState .
+ans:guard a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Guard" ;
+    rdfs:comment "A condition that must hold. All guards of a transition must hold." ;
+    rdfs:domain ans:Transition ;
+    rdfs:range ans:Guard .
+ans:effect a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Effect" ;
+    rdfs:comment "What this side remembers after the transition." ;
+    rdfs:domain ans:Transition ;
+    rdfs:range ans:Effect .
+ans:refusalReason a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Refusal reason" ;
+    rdfs:comment "The reason code for a message that fails this guard. A guard without one only chooses between transitions." ;
+    rdfs:domain ans:Guard ;
+    rdfs:range skos:Concept .
+ans:elsewhereReason a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Elsewhere reason" ;
+    rdfs:comment "The reason code for a message that means this transition, in a state where the transition does not start. Without it the code is protocol-violation." ;
+    rdfs:domain ans:Transition ;
+    rdfs:range skos:Concept .
+ans:statedBy a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Stated by" ;
+    rdfs:comment "A numbered clause that states this rule, or part of it." ;
+    rdfs:range ans:Clause .
+ans:statedIn a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Stated in" ;
+    rdfs:comment "The document and the heading of a section that states this rule without a clause number." ;
+    rdfs:range xsd:string .
+ans:engineOnly a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Engine only" ;
+    rdfs:comment "Why this rule is in the model although no specification text states it: the reference engine follows it." ;
+    rdfs:range xsd:string .
+ans:requiresPart a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Requires part" ;
+    rdfs:comment "A part that every message of this kind has." ;
+    rdfs:range ans:MessagePart .
+ans:requiresPartUnlessPublic a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Requires part unless public" ;
+    rdfs:comment "A part that every message of this kind has, except a public request (CORE-M-13)." ;
+    rdfs:range ans:MessagePart .
+ans:optionalPart a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Optional part" ;
+    rdfs:comment "A part that a message of this kind can have." ;
+    rdfs:range ans:MessagePart .
+ans:requiresField a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Requires field" ;
+    rdfs:comment "A field that the body of every message of this kind has." ;
+    rdfs:range rdf:Property .
+ans:optionalField a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Optional field" ;
+    rdfs:comment "A field that the body of a message of this kind can have." ;
+    rdfs:range rdf:Property .
+ans:answers a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Answers" ;
+    rdfs:comment "A kind of message that a message of this kind can answer." ;
+    rdfs:range skos:Concept .
+ans:signed a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Signed" ;
+    rdfs:comment "True when the proof over the message covers this part." ;
+    rdfs:domain ans:MessagePart ;
+    rdfs:range xsd:boolean .
+ans:partOrder a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Part order" ;
+    rdfs:comment "The place of the part in the table of Core section 4.1." ;
+    rdfs:domain ans:MessagePart ;
+    rdfs:range xsd:integer .
+ans:holds a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Holds" ;
+    rdfs:comment "What the part holds, in the words of the table of Core section 4.1." ;
+    rdfs:domain ans:MessagePart ;
+    rdfs:range xsd:string .
+ans:mayTravelIn a rdf:Property ; vs:term_status "unstable" ; rdfs:label "May travel in" ;
+    rdfs:comment "A part of the message in which a document of this type can travel." ;
+    rdfs:domain ans:DocumentType ;
+    rdfs:range ans:MessagePart .
+ans:signedByRole a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Signed by role" ;
+    rdfs:comment "A role whose key signs a document of this type." ;
+    rdfs:domain ans:DocumentType ;
+    rdfs:range ans:Role .
+ans:configuration a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Configuration" ;
+    rdfs:comment "The configuration that a flow runs under." ;
+    rdfs:domain ans:Flow .
+ans:entity a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Entity" ;
+    rdfs:comment "An entity that takes part in the flow." ;
+    rdfs:domain ans:Flow ;
+    rdfs:range ans:Entity .
+ans:steps a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Steps" ;
+    rdfs:comment "The steps of the flow in order." ;
+    rdfs:domain ans:Flow ;
+    rdfs:range rdf:List .
+ans:shows a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Shows" ;
+    rdfs:comment "A clause that the flow shows." ;
+    rdfs:domain ans:Flow ;
+    rdfs:range ans:Clause .
+ans:recordedIn a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Recorded in" ;
+    rdfs:comment "The name of a committed trace that recorded this flow." ;
+    rdfs:domain ans:Flow ;
+    rdfs:range xsd:string .
+ans:omits a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Omits" ;
+    rdfs:comment "What the recorded trace has and the flow leaves out, in words." ;
+    rdfs:domain ans:Flow ;
+    rdfs:range xsd:string .
+ans:role a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Role" ;
+    rdfs:comment "What the entity is in the flow." ;
+    rdfs:domain ans:Entity ;
+    rdfs:range ans:Role .
+ans:identifier a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Identifier" ;
+    rdfs:comment "The identifier that messages use for the entity." ;
+    rdfs:domain ans:Entity ;
+    rdfs:range rdfs:Resource .
+ans:traceAgent a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Trace agent" ;
+    rdfs:comment "The name of the entity in the recorded trace." ;
+    rdfs:domain ans:Entity ;
+    rdfs:range xsd:string .
+ans:key a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Key" ;
+    rdfs:comment "A key of the entity." ;
+    rdfs:domain ans:Entity ;
+    rdfs:range ans:Key .
+ans:actsFor a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Acts for" ;
+    rdfs:comment "The principal that an agent acts for." ;
+    rdfs:domain ans:Entity ;
+    rdfs:range ans:Entity .
+ans:sender a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Sender" ;
+    rdfs:comment "The agent that sends the message." ;
+    rdfs:domain ans:MessageStep ;
+    rdfs:range ans:Entity .
+ans:recipient a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Recipient" ;
+    rdfs:comment "The agent that the message is for." ;
+    rdfs:domain ans:MessageStep ;
+    rdfs:range ans:Entity .
+ans:kind a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Kind" ;
+    rdfs:comment "The kind of message." ;
+    rdfs:domain ans:MessageStep ;
+    rdfs:range skos:Concept .
+ans:inReplyTo a rdf:Property ; vs:term_status "unstable" ; rdfs:label "In reply to" ;
+    rdfs:comment "The step whose message this message answers." ;
+    rdfs:domain ans:MessageStep ;
+    rdfs:range ans:MessageStep .
+ans:names a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Names" ;
+    rdfs:comment "The step whose message the body names." ;
+    rdfs:domain ans:MessageStep ;
+    rdfs:range ans:MessageStep .
+ans:part a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Part" ;
+    rdfs:comment "A part of the message of a step." ;
+    rdfs:domain ans:MessageStep ;
+    rdfs:range ans:StepPart .
+ans:messagePart a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Message part" ;
+    rdfs:comment "Which part of the message this is." ;
+    rdfs:domain ans:StepPart ;
+    rdfs:range ans:MessagePart .
+ans:carries a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Carries" ;
+    rdfs:comment "A document that travels in this part." ;
+    rdfs:range ans:Document .
+ans:drawnFrom a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Drawn from" ;
+    rdfs:comment "A document that decides what this part says." ;
+    rdfs:domain ans:StepPart ;
+    rdfs:range ans:Document .
+ans:documentType a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Document type" ;
+    rdfs:comment "What kind of document this is." ;
+    rdfs:domain ans:Document ;
+    rdfs:range ans:DocumentType .
+ans:issuer a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Issuer" ;
+    rdfs:comment "The entity that signed the document." ;
+    rdfs:domain ans:Document ;
+    rdfs:range ans:Entity .
+ans:signingKey a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Signing key" ;
+    rdfs:comment "The key that signed a document or a message." ;
+    rdfs:range ans:Key .
+ans:refersTo a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Refers to" ;
+    rdfs:comment "Something that a document or a step names." ;
+    rdfs:range rdfs:Resource .
+ans:namesAgent a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Names agent" ;
+    rdfs:comment "The agent that a mandate is for, by its identifier." ;
+    rdfs:subPropertyOf ans:refersTo ;
+    rdfs:domain ans:Document ;
+    rdfs:range ans:Entity .
+ans:namesKey a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Names key" ;
+    rdfs:comment "The key that a mandate is bound to (AU-3), which is the published rule." ;
+    rdfs:subPropertyOf ans:refersTo ;
+    rdfs:domain ans:Document ;
+    rdfs:range ans:Key .
+ans:namesAction a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Names action" ;
+    rdfs:comment "The exact action that an approval is for (CORE-E-7)." ;
+    rdfs:subPropertyOf ans:refersTo ;
+    rdfs:domain ans:Document ;
+    rdfs:range ans:Step .
+ans:limitedBy a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Limited by" ;
+    rdfs:comment "The mandate that limits a document." ;
+    rdfs:subPropertyOf ans:refersTo ;
+    rdfs:domain ans:Document ;
+    rdfs:range ans:Document .
+ans:reliesOn a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Relies on" ;
+    rdfs:comment "A document that lets an agent take the action of this step." ;
+    rdfs:domain ans:Step ;
+    rdfs:range ans:Document .
+ans:agent a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Agent" ;
+    rdfs:comment "The agent that asks, looks up or acts in this step." ;
+    rdfs:domain ans:Step ;
+    rdfs:range ans:Entity .
+ans:approver a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Approver" ;
+    rdfs:comment "The person or organization that is asked for an approval, or gives it." ;
+    rdfs:domain ans:Step ;
+    rdfs:range ans:Entity .
+ans:forAction a rdf:Property ; vs:term_status "unstable" ; rdfs:label "For action" ;
+    rdfs:comment "The step that the approval is about." ;
+    rdfs:domain ans:Step ;
+    rdfs:range ans:Step .
+ans:produces a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Produces" ;
+    rdfs:comment "The document that a step makes." ;
+    rdfs:domain ans:Step ;
+    rdfs:range ans:Document .
+ans:approved a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Approved" ;
+    rdfs:comment "Whether the approver said yes." ;
+    rdfs:domain ans:ApprovalStep ;
+    rdfs:range xsd:boolean .
+ans:asker a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Asker" ;
+    rdfs:comment "The agent that looks something up." ;
+    rdfs:subPropertyOf ans:agent ;
+    rdfs:domain ans:LookupStep ;
+    rdfs:range ans:Entity .
+ans:register a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Register" ;
+    rdfs:comment "The register that is asked." ;
+    rdfs:domain ans:LookupStep ;
+    rdfs:range ans:Entity .
+ans:about a rdf:Property ; vs:term_status "unstable" ; rdfs:label "About" ;
+    rdfs:comment "What is looked up." ;
+    rdfs:domain ans:LookupStep ;
+    rdfs:range rdfs:Resource .
+
+ans:Sent a ans:Direction ; rdfs:label "Sent" ; rdfs:comment "This side sent the message." .
+ans:Received a ans:Direction ; rdfs:label "Received" ; rdfs:comment "This side received the message." .
+
+ans:Principal a ans:Role ; rdfs:label "Principal" ; rdfs:comment "The person or organization that an agent acts for." .
+ans:Approver a ans:Role ; rdfs:label "Approver" ; rdfs:comment "Who may approve an action: the principal, or the person or role that the mandate names (AU-1)." .
+ans:Agent a ans:Role ; rdfs:label "Agent" ; rdfs:comment "Software that acts for a principal." .
+ans:Source a ans:Role ; rdfs:label "Source" ; rdfs:comment "An organization that signs statements that others rely on." .
+ans:Register a ans:Role ; rdfs:label "Register" ; rdfs:comment "A register that an agent asks about a party." .
