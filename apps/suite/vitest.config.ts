@@ -28,7 +28,8 @@ export default defineConfig({
     environment: "node",
     server: {
       deps: {
-        inline: ["@jeswr/y-solid"],
+        // feedback-loop is inlined so that the tests can stand in for the SDK it loads.
+        inline: ["@jeswr/y-solid", "@jeswr/feedback-loop"],
         // Load workspace packages no test mocks into as plain Node modules; see
         // vitest.workspace-deps.ts.
         external: externalWorkspaceDists(

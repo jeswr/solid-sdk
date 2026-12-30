@@ -277,8 +277,10 @@ history; short plays are retained, matching the scrobble import's duration polic
 with typed answers and optional audio. The interview source of truth is
 [the pilot interview](docs/pilot-feedback-interview.md), encoded in `src/feedback/guide.ts`.
 The committed eight-stage guide takes precedence over earlier questionnaire drafts.
-The root agent layer guard permits the Anthropic SDK only in this app's manifest and
-`src/feedback/server.ts`; other app and browser SDK imports remain forbidden.
+Checking answers, calling the model, signing recordings and storing submissions are in
+`@jeswr/feedback-loop`, shared with other projects. `src/feedback/interview.ts` holds what this
+app decides, and `src/feedback/server.ts` its model and prompt. The package loads the Anthropic SDK
+from this app's manifest; the root agent layer guard forbids it in every other file here.
 The server-safe app-name projection in `src/feedback/apps.ts` is checked against every
 UI registry app by the guide integrity test because the UI registry is a client module.
 SEQ and both UMUX-Lite items use 1 to 7. The optional context of the walkthrough is read

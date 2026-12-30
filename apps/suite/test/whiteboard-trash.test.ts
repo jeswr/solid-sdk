@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { emptyScene, rectangle, type Scene } from "@jeswr/excalidraw-scene";
 import { createTypeIndex } from "@jeswr/pod-type-index";
 import { DRAW_SCENE_IRI, serializeScene as describeScene } from "@jeswr/solid-drawing";
@@ -14,7 +15,12 @@ import {
   purgeExpired,
   restoreItems,
 } from "../src/apps/drive/lib/operations/operations";
-import { serializeTrashIndex, trashIndexFrom } from "../src/apps/drive/lib/operations/trash-index";
+import {
+  addTrashRecord,
+  emptyTrashIndex,
+  serializeTrashIndex,
+  trashIndexFrom,
+} from "../src/apps/drive/lib/operations/trash-index";
 import { drawingDemoTransport } from "../src/apps/whiteboard/demo/transport";
 import { placeAt, saidSince, startThread } from "../src/apps/whiteboard/lib/comments";
 import { remarksOf } from "../src/apps/whiteboard/lib/remarks";
@@ -1815,6 +1821,63 @@ it.each([
   expect(await status(receipt)).toBe(404);
   if (then === "restored") expect((await boards.read(board.id)).scene).toEqual(board.scene);
   else for (const url of [board.id, ...parts]) expect(await status(url)).toBe(404);
+});
+
+it("settles a board receipt after an index outage without taking over a live lease", async () => {
+  const { boards, board, client, pod, status, trash, refusing } = await setup();
+  await boards.remove(board);
+  const [entry] = await trash();
+  const index = `${DRIVE}.trash/index.ttl`;
+  const current = await client.readRdf(index);
+  if (!entry || !current) throw new Error("Expected a board in Trash");
+  const receipt = new URL("partial.ttl", entry.url).href;
+  const data = trashIndexFrom(current.dataset);
+  const record = data.record(entry.url);
+  record.status = "pending";
+  record.leaseOwner = "urn:uuid:other-tab";
+  record.leaseUntil = new Date(Date.now() + 60_000);
+  // The other tab recorded completion beside the board while the index was unwritable.
+  const marker = emptyTrashIndex();
+  addTrashRecord(marker, entry);
+  marker.record(entry.url).status = "complete";
+  marker.record(entry.url).leaseOwner = record.leaseOwner;
+  for (const [url, contents] of [
+    [receipt, marker],
+    [index, data],
+  ] as const) {
+    const response = await pod.fetch(url, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: await serializeTrashIndex(contents),
+    });
+    expect(response.ok).toBe(true);
+  }
+  const outage = ["PUT", "GET"];
+  refusing.when = (method, url) => {
+    if (url !== index || method !== outage[0]) return false;
+    outage.shift();
+    return 503;
+  };
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  onTestFinished(() => warning.mockRestore());
+  const result = await restoreItems(client, DRIVE, [entry]);
+  expect(outage).toEqual([]);
+  expect(warning).toHaveBeenCalledWith(
+    expect.objectContaining({ kind: "trash-index-persistence" }),
+  );
+  expect(result.failed).toMatchObject([
+    { error: { kind: "conflict", status: 409, url: entry.url } },
+  ]);
+  const settled = await client.readRdf(index);
+  if (!settled) throw new Error("Missing Trash index");
+  expect(trashIndexFrom(settled.dataset).record(entry.url)).toMatchObject({
+    status: "complete",
+    leaseOwner: record.leaseOwner,
+  });
+  expect(await status(receipt)).toBe(404);
+  expect(await status(entry.url)).toBe(200);
+  expect(await status(board.blob)).toBe(200);
+  expect(await status(board.id)).toBe(404);
 });
 
 it("leaves no receipt of an earlier owner when another tab takes the record over", async () => {

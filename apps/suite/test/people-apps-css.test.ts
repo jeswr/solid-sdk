@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
@@ -49,7 +50,13 @@ it("keeps the buttons on an event apart", () => {
 it("gives a finger's 44px tick box in Contacts a column as wide, and draws it in the middle", () => {
   // Used to sit in a 40px column: cut off on the right, with the tick in its corner.
   const contacts = css("contacts/components/contacts.css");
-  const columns = [...contacts.matchAll(/grid-template-columns: (\S+) minmax[^;]*!important/g)];
+  expect(rules(contacts, ".con-table tr")).toContain(
+    "grid-template-columns: var(--con-columns) !important",
+  );
+  const columns = [
+    ...contacts.matchAll(/grid-template-columns: (\S+) minmax[^;]*!important/g),
+    ...contacts.matchAll(/--con-columns: (\S+) minmax[^;]*;/g),
+  ];
   expect(columns.length).toBeGreaterThan(3);
   for (const [, first] of columns.filter(([rule]) => !rule.includes(": minmax")))
     expect(first).toBe("var(--con-tick)");

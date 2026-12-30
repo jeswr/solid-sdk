@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
@@ -11,10 +12,13 @@ it.each([
     new URL(`../src/apps/${app}/components/${app}.css`, import.meta.url),
     "utf8",
   );
-  // Dialogs (32px all round) open over the bar.
-  const heights = (css.match(/height:\s*calc\(\s*100dvh[^;]*;/gu) ?? []).filter(
+  // Include heights with a minimum inside max(). Dialogs (32px all round) open over the bar.
+  const heights = (css.match(/height:[^;{}]*\b100dvh\b[^;{}]*;/gu) ?? []).filter(
     (height) => !height.includes("100dvh - 32px"),
   );
   expect(heights.length).toBeGreaterThan(1);
-  for (const height of heights) expect(height.match(/var\(--music-bar-h, 0px\)/gu)).toHaveLength(1);
+  for (const height of heights) {
+    expect(height).toMatch(/-\s*var\(--music-bar-h, 0px\)/u);
+    expect(height.match(/var\(--music-bar-h, 0px\)/gu)).toHaveLength(1);
+  }
 });

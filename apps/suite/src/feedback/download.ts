@@ -1,9 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+
+import { renderMarkdown, type Submission } from "@jeswr/feedback-loop/interview";
 import { strToU8, zipSync } from "fflate";
 import { saveBlob } from "@/lib/native/save-file";
-import { renderMarkdown } from "./markdown";
+import { interview } from "./interview";
 import type { VoiceClip } from "./speech";
-import type { Submission } from "./validation";
 export async function feedbackArchive(
   submission: Submission,
   clips: VoiceClip[],
@@ -14,7 +15,7 @@ export async function feedbackArchive(
   );
   const files: Record<string, Uint8Array> = {
     "submission.json": strToU8(JSON.stringify(submission, null, 2)),
-    "feedback.md": strToU8(renderMarkdown(submission, names)),
+    "feedback.md": strToU8(renderMarkdown(interview, submission, names)),
   };
   for (const [i, clip] of clips.entries())
     files[names[i] ?? `audio-${i + 1}.webm`] = new Uint8Array(await clip.blob.arrayBuffer());

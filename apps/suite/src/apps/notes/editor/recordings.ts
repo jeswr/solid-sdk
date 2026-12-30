@@ -1,12 +1,45 @@
 // AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
-import type { Extensions, Node, NodeViewRenderer } from "@tiptap/react";
-import { recordingNodeView } from "../components/recording-in-note";
+// AUTHORED-BY Codex GPT-6
+import {
+  type Extensions,
+  type Node,
+  type NodeViewProps,
+  type NodeViewRenderer,
+  NodeViewWrapper,
+  ReactNodeViewRenderer,
+} from "@tiptap/react";
+import { createElement } from "react";
+import { RecordingInNote } from "../components/recording-in-note";
 import { noteImageSource } from "../lib/images";
 import { isRecording } from "../lib/recordings";
 import type { RestoreBody } from "../state/use-note-draft";
 import { drawingImages } from "./drawing-images";
 import { notesExtensions } from "./extensions";
+
+// The list's capture bar also plays recordings. Only an open editor needs Tiptap.
+function recordingNodeView(fetchImpl: typeof fetch, restoreBody?: RestoreBody) {
+  return ReactNodeViewRenderer(
+    (props: NodeViewProps) =>
+      createElement(
+        NodeViewWrapper,
+        {
+          className: "notes-recording",
+          contentEditable: false,
+          "data-selected": props.selected || undefined,
+        },
+        createElement(RecordingInNote, { ...props, fetchImpl, restoreBody }),
+      ),
+    {
+      // Another recording in the same place is another player.
+      update: ({ oldNode, newNode, updateProps }) => {
+        if (newNode.type !== oldNode.type || newNode.attrs.src !== oldNode.attrs.src) return false;
+        updateProps();
+        return true;
+      },
+    },
+  );
+}
 
 /** The schema of `notesExtensions`, in which a stored recording shows as a player. */
 export function noteViewExtensions(

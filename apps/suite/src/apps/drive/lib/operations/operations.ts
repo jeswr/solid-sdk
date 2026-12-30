@@ -2798,3 +2798,7 @@ export async function measureUsage(
 ): Promise<number> {
   return (await surveyTree(client, root, options)).bytes;
 }
+
+/** @internal Recovery steps for callers already holding the source reservations.
+ * App actions use restoreItems, which also discovers pairs and acquires the locks. */
+export { markRecovery, restoreEntriesUnlocked };

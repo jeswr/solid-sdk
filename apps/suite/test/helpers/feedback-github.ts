@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
 import { createHash } from "node:crypto";
 
 // Model immutable Git objects and fast-forward CAS, including independent server instances.
@@ -31,7 +32,8 @@ export function feedbackGithub() {
     const path = url.pathname.replace("/repos/private/feedback", "");
     const body = options?.body ? JSON.parse(String(options.body)) : {};
     const method = options?.method;
-    if (path === "") return Response.json({ private: true, default_branch: "team/main" });
+    if (path === "")
+      return Response.json({ private: true, visibility: "private", default_branch: "team/main" });
     if (path === "/git/blobs") {
       const sha = hash(body.content);
       blobs.set(sha, body.content);

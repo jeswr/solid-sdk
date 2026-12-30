@@ -2653,6 +2653,9 @@ importers:
       '@jeswr/excalidraw-scene':
         specifier: workspace:*
         version: link:../../packages/excalidraw-scene
+      '@jeswr/feedback-loop':
+        specifier: file:vendor/jeswr-feedback-loop-0.1.0.tgz
+        version: file:apps/suite/vendor/jeswr-feedback-loop-0.1.0.tgz(@anthropic-ai/sdk@1.4.0(zod@4.6.6))(react@19.2.7)
       '@jeswr/fetch-rdf':
         specifier: workspace:*
         version: link:../../packages/fetch-rdf
@@ -11245,6 +11248,26 @@ packages:
     resolution: {tarball: https://codeload.github.com/jeswr/federation-registry/tar.gz/601e8a4b4981b2876adb760b3d92179e9326de54}
     version: 0.1.0
     engines: {node: '>=24'}
+
+  '@jeswr/feedback-loop@file:apps/suite/vendor/jeswr-feedback-loop-0.1.0.tgz':
+    resolution: {integrity: sha512-KBKPWMeImssGhvQ665ZvhUBJiVAeTeGjiVNKwzI4va7gOc/0iHfaPnw+UAXqUriwWkrA+ckSIWVrjB315CimXg==, tarball: file:apps/suite/vendor/jeswr-feedback-loop-0.1.0.tgz}
+    version: 0.1.0
+    engines: {node: '>=22'}
+    hasBin: true
+    peerDependencies:
+      '@anthropic-ai/sdk': '>=1.4.0'
+      react: '>=18'
+      tsx: ^4.23.15
+      vite: ^8.4.6
+    peerDependenciesMeta:
+      '@anthropic-ai/sdk':
+        optional: true
+      react:
+        optional: true
+      tsx:
+        optional: true
+      vite:
+        optional: true
 
   '@jeswr/prefixcc@1.2.1':
     resolution: {integrity: sha512-kBBXbqsaeh3Irp416h/RbelqJgIOp6X/OJJlYmLyr/9qlBYKTKSCuEv5/xjZ0Yf8Yec+QFRYBaOQ2JkMBSH7KA==}
@@ -27263,6 +27286,13 @@ snapshots:
       content-type: 1.0.5
       jsonld-streaming-parser: 5.0.1
       n3: 2.1.1
+
+  '@jeswr/feedback-loop@file:apps/suite/vendor/jeswr-feedback-loop-0.1.0.tgz(@anthropic-ai/sdk@1.4.0(zod@4.6.6))(react@19.2.7)':
+    dependencies:
+      zod: 4.6.6
+    optionalDependencies:
+      '@anthropic-ai/sdk': 1.4.0(zod@4.6.6)
+      react: 19.2.7
 
   '@jeswr/prefixcc@1.2.1':
     dependencies:

@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
+import type { AudioReceipt } from "@jeswr/feedback-loop/collect";
+import type { Answer, Answers, Message, Submission } from "@jeswr/feedback-loop/interview";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -36,8 +38,6 @@ import {
   withoutRecordings,
 } from "./draft";
 import {
-  type Answer,
-  type Answers,
   interviewPlan,
   opening,
   type Pathway,
@@ -46,9 +46,8 @@ import {
   readWalkthrough,
   stages,
 } from "./guide";
-import type { AudioReceipt } from "./receipts";
+import { interview } from "./interview";
 import { useVoice, type VoiceClip, voiceInThisBuild } from "./speech";
-import { type Message, type Submission, validateAnswers, validateSubmission } from "./validation";
 
 type TranscriptMessage = Message & { audio?: number[] };
 export function feedbackApiBase(): string {
@@ -294,12 +293,12 @@ function FeedbackForm({ owner }: { owner: string }) {
   function restoreDraft(draft: StoredDraft) {
     setPendingDraft(undefined);
     try {
-      const saved = validateSubmission(JSON.parse(draft.record));
+      const saved = interview.validateSubmission(JSON.parse(draft.record));
       submissionId.current = draft.submissionId;
       receipts.current = draft.receipts.map((receipt) => receipt ?? undefined);
       uncertain.current = draft.uncertain;
       setFrozenRecord(draft.record);
-      setPathway(saved.pathway);
+      setPathway(saved.pathway as Pathway);
       setAnswers(saved.answers);
       setMessages(saved.transcript.map(({ audio, ...m }) => (audio ? { ...m, audio } : m)));
       setName(saved.contact.name);
@@ -500,7 +499,7 @@ function FeedbackForm({ owner }: { owner: string }) {
         throw new Error("The interviewer couldn't reply.");
       const nextQuestion = result.question ? questionById(result.question.id) : undefined;
       if (!result.done && !nextQuestion) throw new Error("The next question is unavailable.");
-      setAnswers(validateAnswers(result.answers));
+      setAnswers(interview.validateAnswers(result.answers));
       setQuestion(nextQuestion);
       setDone(result.done === true);
       setMessages([...transcript, { role: "assistant", content: result.reply }]);

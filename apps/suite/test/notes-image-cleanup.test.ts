@@ -1175,6 +1175,25 @@ it("offers the image when Docs history does not mention it, and fails closed whe
   await expect(store.imageCleanup.scan()).rejects.toThrow("is too large to check");
 });
 
+it("stops before deleting an image if the final outbox check finishes offline", async () => {
+  const { store, http } = await fixture();
+  const plan = await store.imageCleanup.scan();
+  expect(plan.images.map(({ url }) => url)).toEqual([IMAGE]);
+  let online = true;
+  let checks = 0;
+  const waiting = () => {
+    if (++checks === 2) online = false;
+    return [];
+  };
+  expect(await store.imageCleanup.delete(plan, () => online, undefined, waiting)).toEqual({
+    deleted: 0,
+    kept: 0,
+    failed: 0,
+    stopped: "offline",
+  });
+  expect(deletes(http)).toEqual([]);
+});
+
 // sst-3nlb: changes waiting in the shell outbox cannot be read, so they protect every image.
 it("blocks while the shell outbox holds a write that may name an image, but not for deletes or media", async () => {
   const { store, http } = await fixture();

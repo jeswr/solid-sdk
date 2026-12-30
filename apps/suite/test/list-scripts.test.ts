@@ -1,4 +1,5 @@
 // AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY Codex GPT-6
 import { expect, it, vi } from "vitest";
 
 // Record what the real module graph opens, including code imported for side effects.
@@ -22,6 +23,10 @@ vi.mock("@jeswr/suite-sdk/chips/tiptap", async (original) => {
 });
 vi.mock("../src/apps/notes/components/note-dialog", async (original) => {
   editors.add("note");
+  return original();
+});
+vi.mock("../src/apps/notes/components/recording-in-note", async (original) => {
+  editors.add("in-note recording");
   return original();
 });
 vi.mock("../src/apps/notes/components/shared-note", async (original) => {

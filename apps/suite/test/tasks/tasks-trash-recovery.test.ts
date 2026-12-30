@@ -1,4 +1,5 @@
 // AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY Codex GPT-6
 import { describe, expect, it, vi } from "vitest";
 import { RdfIO } from "../../src/apps/tasks/lib/model/io";
 import { NS, node, type Store, serialize } from "../../src/apps/tasks/lib/model/rdf";
@@ -971,6 +972,18 @@ describe("a tab closed between the deletes", () => {
     await pod.fetch(url, { method: "DELETE", headers: { "if-match": etag ?? "" } });
     expect(pod.files.get(task.url)?.body).toContain("Order seeds");
     expect(pod.files.has(root.url)).toBe(true);
+  });
+
+  it("leaves an unfinished deletion alone until the pod can confirm its age", async () => {
+    const { pod } = await abandoned("task");
+    const fresh = visit(pod, 20);
+    pod.intercept = ({ method, url }) =>
+      method === "PUT" && url.startsWith(`${bin}.clock-`) ? refused(503) : undefined;
+    const [waiting] = (await fresh.loadTrash()).items;
+    expect(waiting?.phase).toBe("deleting");
+    expect((await visit(pod, 20).loadTrash()).items).toMatchObject([
+      { url: waiting?.url, phase: "interrupted" },
+    ]);
   });
 
   it("lets the project be deleted again", async () => {

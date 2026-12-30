@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 import { SetFrom, TermAs, TermFrom } from "@rdfjs/wrapper";
 import { describe, expect, it, vi } from "vitest";
+import { DriveContainer, DriveResource } from "../src/apps/drive/lib/model/model";
 import { chosenMusic } from "../src/apps/music/lib/data/chosen";
 import { importMusic, importProblem, NoLongerSharedError } from "../src/apps/music/lib/data/import";
 import {
@@ -412,6 +413,31 @@ describe("Owned music", () => {
 });
 
 describe("Drive audio", () => {
+  it("checks the scope and visits each folder once even if Drive returns duplicate or stray entries", async () => {
+    const pod = createDemoPod({ root });
+    const folder = `${root}drive/sounds/`;
+    const url = `${folder}chime.wav`;
+    await pod.fetch(url, {
+      method: "PUT",
+      headers: { "Content-Type": "audio/wav" },
+      body: sampleWav(),
+    });
+    const member = (url: string) => new DriveResource(url, new Store(), DataFactory);
+    // Exercise Music's own checks independently of Drive's listing filters.
+    const entries = vi
+      .spyOn(DriveContainer.prototype, "entries", "get")
+      .mockReturnValueOnce([member(folder), member(folder), member(`${root}outside.wav`)]);
+    const http = vi.fn(pod.fetch);
+    try {
+      expect(await listDriveAudio(http, root)).toEqual([
+        { url, name: "chime.wav", type: "audio/wav" },
+      ]);
+      expect(http.mock.calls.map(([input]) => String(input))).toEqual([`${root}drive/`, folder]);
+    } finally {
+      entries.mockRestore();
+    }
+  });
+
   it("lists nested audio only, picks by URL without copying or writing to Drive", async () => {
     const pod = createDemoPod({ root });
     expect(await listDriveAudio(pod.fetch, root)).toEqual([]);

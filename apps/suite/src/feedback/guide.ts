@@ -1,20 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import type { Answers, Question as InterviewQuestion } from "@jeswr/feedback-loop/interview";
 import { walkthroughSteps } from "../welcome/steps";
 import { feedbackApps } from "./apps";
 
 export type Pathway = "guided" | "quick";
-export type Answer = string | number | string[];
-export type Answers = Record<string, Answer>;
-export interface Question {
-  id: string;
-  stage: number;
-  text: string;
-  type: "text" | "scale" | "choice" | "multi";
-  options?: { value: string; label: string }[];
-  max?: number;
-  minLabel?: string;
-  maxLabel?: string;
-  optional?: boolean;
+export interface Question extends InterviewQuestion {
   app?: string;
 }
 export const stages = [
