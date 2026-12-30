@@ -276,7 +276,7 @@ export interface InboundDeps {
   ) => { issuer: string; subject: string; consent: string; taskMatches: boolean } | undefined;
   /** The purpose this agent named on a request it sent (for data delivered in answer). */
   readonly requestPurpose?: (requestId: Iri, conversation?: Iri) => Iri | undefined;
-  readonly conversationScope?: (id: Iri) => { purpose?: Iri; operation?: Iri };
+  readonly conversationScope?: import("../trust/roots/inbound.js").ConversationScope;
   /** The verified message named by a reply or withdrawal. */
   readonly recordedMessage?: (id: Iri) => AnyMessage | undefined;
   /** The presentation in the last admitted authority-bearing message before this one. */
@@ -417,7 +417,7 @@ const discoveryFailure = (reason: ReasonCode): string =>
 
 type ClaimAssessment = Awaited<ReturnType<InboundGate["assessClaim"]>>;
 type ClaimAssessments = Map<string, ClaimAssessment>;
-interface RootAdmission {
+export interface RootAdmission {
   readonly receipt?: string;
   stage(
     memory: GateMemory,
@@ -944,6 +944,8 @@ export class InboundGate {
       duplicateReceipt?: (message: AnyMessage) => boolean;
     },
     approvedKey?: PinnedKey,
+    /** With trust roots: look the sender up now, also while an earlier answer could be used. */
+    askAgain = false,
   ): Promise<IntegrityResult> {
     const { identity, limits } = this.deps;
     const at = this.deps.now();
@@ -963,7 +965,7 @@ export class InboundGate {
     let resolveRoot: ReturnType<typeof methodFor>;
     if (this.roots) {
       if (rate?.allowDiscovery?.() === false) return INBOUND_RATE_REFUSAL;
-      const sender = await this.roots.sender(wire, limits, this.deps.conversationScope);
+      const sender = await this.roots.sender(wire, limits, this.deps.conversationScope, askAgain);
       if (!sender.ok) return sender;
       roots = sender.answer;
       resolveRoot = methodFor(roots, roots.question.identifier, "actor");
@@ -5036,6 +5038,9 @@ export class Admission {
     if (gate.roots) this.lookups = new EvidenceLookups(deps.limits.maxEvidenceItems);
   }
 
+  /** Why the principal's answer about a changed sender no longer counts, asked at the last moment. */
+  senderAnswerEnded?: () => ReasonCode | undefined;
+
   get subject(): string {
     return this.about.messageId;
   }
@@ -5775,11 +5780,17 @@ export class Admission {
     return;
   }
 
-  async rootAuthority(conv: ConversationState, msg: AnyMessage, handler: OperationHandler) {
+  async rootAuthority(
+    conv: ConversationState,
+    msg: AnyMessage,
+    handler: OperationHandler,
+    /** This message shows its own mandate, and does not rest on the one of the exchange. */
+    shows = false,
+  ) {
     const roots = this.gate.roots!;
     const sender = this.paths[0]!.question;
     const operation = handler.description.id;
-    const saved = this.deps.mandates?.()?.[conv.id];
+    const saved = shows ? undefined : this.deps.mandates?.()?.[conv.id];
     const items = (msg.evidence ?? []).filter((item) => item.role === "representation");
     const proofs = new RootProofs(
       roots,
@@ -5836,7 +5847,9 @@ export class Admission {
       } else reason ??= "representation-invalid";
       this.paths.push(...proofs.paths);
     }
-    const need = handler.requiredApproval;
+    // What the principal approved is asked of who commits them, not of who answers this agent.
+    const need =
+      msg.kind === "invoke" || msg.kind === "accept" ? handler.requiredApproval : undefined;
     if (
       !reason &&
       need &&
@@ -6686,6 +6699,8 @@ export class Admission {
         return { ok: false as const, reason, detail };
       }
       const decide = () => this.gate.decisionEvent("ask-more", detail, reason);
+      const unanswered = this.answerEnded();
+      if (unanswered) return unanswered;
       if (transaction && this.admittedClaims.length) {
         const failure = this.commitRootEvidence(transaction, decide, true);
         if (failure) return failure;
@@ -6926,6 +6941,15 @@ export class Admission {
     return { ok: true };
   }
 
+  /** The principal's answer about the sender must still hold when anything rests on it. */
+  private answerEnded() {
+    const reason = this.senderAnswerEnded?.();
+    if (!reason) return undefined;
+    const detail = "The principal's answer about the sender ended before admission.";
+    this.refuse(reason, detail);
+    return { ok: false as const, reason, detail };
+  }
+
   /** One last check for either a complete admission or the statements that passed on their own. */
   private commitRootEvidence(transaction: RootAdmission, decide: () => void, askMore: boolean) {
     const credentials = new Set(
@@ -6949,7 +6973,12 @@ export class Admission {
             ),
         )
       : this.paths;
-    const admission = this.gate.roots!.admission(askMore ? paths : [...paths, ...this.reliedOn]);
+    const admission = this.gate.roots!.admission(
+      askMore ? paths : [...paths, ...this.reliedOn],
+      !askMore,
+    );
+    const unanswered = this.answerEnded();
+    if (unanswered) return unanswered;
     const expired =
       !askMore &&
       (this.mandateProofs?.current() ??

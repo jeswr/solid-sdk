@@ -790,8 +790,11 @@ roots come only from the roots file. No configuration reads the roots file yet.
 With `gates.trustRoots`, the gate refuses an outbound release with `source-unknown` when
 a recipient's key changes without a signed explanation. The outbound question is not
 implemented (sst-ans.404). With `principalDecides`, a verified incoming message from a
-sender whose key changed can be held for the principal. The runtime saves the question,
-but the principal cannot answer a held sender yet (sst-ans.405).
+sender whose key changed is held for the principal, who answers with `submitTrustDecision`.
+A yes counts for that message only. The runtime looks the sender up again, and the new key becomes
+known when the message is admitted. A yes that does not lead to an admission stays unused, and the
+question stays open when the lookup could not finish. A sender or an issuer that no accepted root
+covers is also held, but nobody can answer that question yet.
 Ordinary approvals bind the recipient and key in the signed intent's `recipientKey`
 field, outside the application's parameters. Dispatch checks that binding again.
 `close()` ends the runtime like stopping the process, so a step still waiting for a trust-root
@@ -800,8 +803,23 @@ A call to a provider that had begun stays `uncertain` after reopening, also when
 never reached. Reconciliation settles it, and nothing is sent twice.
 Trust roots cannot be combined with `signed-offer-acceptance` 0.2, `usage-control` 0.2 or signed
 mandate status answers yet. Creating such an agent fails before anything is written.
-A prose reply to a request that trust roots admitted works until the runtime closes. After reopening
-it is refused with `protocol-violation`, because the saved request cannot be verified again yet.
+After reopening, the agent reads its messages again from their saved proofs, without a lookup, so a
+prose reply still works. It is refused with `protocol-violation` when the proof was erased.
+
+An agent with trust roots also takes in the answers to its own requests: a delivery, a receipt, a challenge, a
+description and a notice that ends the exchange. Each needs a current path for its sender, and a
+delivery or a challenge needs a mandate when the actor acts for somebody else.
+
+Agreements under `signed-offer-acceptance` 0.1 work with trust roots, on both sides. Every offer,
+acceptance, request and withdrawal shows its own mandate when the actor acts for somebody else. When
+the agent accepts, it looks up the offeror and their mandate again. An agreement and the duty to call
+`onAgreement` are saved in one write, so `recover()` finishes the plan after a crash or an outage, and
+sends a receipt that is still owed. Terms with a payment, `replaces` or `nothingFurtherDue` are refused
+before any lookup, and the agent can't withdraw its own offer yet.
+The ledger keeps a `path-evidence` row for each path under an item that came in or left: the
+question, the path with its method, the accepted root as it was, and the signed replies with the key
+that verified them. A web document is not signed, so its digest and the method found in it stand
+for it.
 
 The mandate store projection reuses the loaded credential and preserves ODRL
 rule order and native supplements. The RDF vocabulary uses `awp:pay` for the

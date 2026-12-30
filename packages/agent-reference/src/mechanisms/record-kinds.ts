@@ -60,6 +60,7 @@ const KINDS: Readonly<Record<RecordKind, readonly string[]>> = {
     "offer-withdrawn",
     "organisation-approval",
     "outcome",
+    "path-evidence",
     "payment-reservation-released",
     "payment-reserved",
     "peer-outcome-report",
