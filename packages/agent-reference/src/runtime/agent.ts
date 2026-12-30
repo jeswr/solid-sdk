@@ -193,6 +193,7 @@ import {
 import {
   declaredPurpose,
   OutboundGate,
+  type PaymentRuleBasis,
   type ProposalOrigin,
   RecordRecovered,
   type Release,
@@ -2303,7 +2304,7 @@ export class AgentRuntime {
       consumeApproval: (intent, effect, kind) => this.useApproval(intent, effect, kind),
       reservePayment: (intent, releaseId) => {
         if (intent.action !== "pay" || this.state.paymentReleases[releaseId]) return;
-        const capture: { paymentRule?: Iri } = {};
+        const capture: PaymentRuleBasis = {};
         const decision = this.authorise(
           intent,
           false,
@@ -2376,6 +2377,8 @@ export class AgentRuntime {
         // The runtime serializes release attempts. Keep the reservation in this attempt's
         // state until its outcome is saved, and restore the previous values if it aborts.
         return {
+          ...capture,
+          paymentRule: rule,
           decision,
           undo,
           release: (reason) => {
@@ -4948,7 +4951,7 @@ export class AgentRuntime {
       matched = match;
     });
     if (decision.outcome === "approval-required" || decision.outcome === "permit")
-      return this.outbound.actionApprovalRule(pending.intent, matched, at);
+      return this.outbound.actionRules(pending.intent, matched, at).approvalRule;
   }
 
   private recordNamedApprovalHold(
@@ -15124,7 +15127,7 @@ export class AgentRuntime {
     owner: Iri = intent.conversation,
     phase: "proposal" | "approval" | "retry" = "proposal",
     actionApprovalUnavailable?: string,
-    capture?: { paymentRule?: Iri },
+    capture?: PaymentRuleBasis,
     /** The evaluation that decides runs elsewhere; a yes here leaves no gate run of its own. */
     recheck = quiet,
     heldRelease?: HeldRelease,
@@ -15173,7 +15176,10 @@ export class AgentRuntime {
         proseReply,
       );
       yesNeeded = release.yesNeeded;
-      if (capture) capture.paymentRule = release.paymentRule;
+      if (capture) {
+        const { paymentRule, paymentRuleDigest, paymentMatchedRuleDigest } = release;
+        Object.assign(capture, { paymentRule, paymentRuleDigest, paymentMatchedRuleDigest });
+      }
       effective = release.decision;
       if (release.outcome === "ask-principal") paymentBudget = release.paymentBudget;
       this.recordDecision(effective);
@@ -15210,7 +15216,7 @@ export class AgentRuntime {
     proseReply = false,
     withoutMandateStatus = false,
     approvalIntent?: ActionIntent,
-    decided?: (decision: AuthorisationDecision) => void,
+    decided?: (decision: AuthorisationDecision, payment: PaymentRuleBasis) => void,
   ): boolean {
     // This check may be the last one, so what an earlier decision counted no longer matters.
     this.countedApprovals.delete(actionDigest(intent));
@@ -15223,9 +15229,10 @@ export class AgentRuntime {
       heldRelease,
       approvalIntent,
     );
+    const wasReauthorising = this.reauthorising;
     this.reauthorising = true;
     try {
-      const { outcome, decision: checked } = this.outbound.checkEffectRelease(
+      const release = this.outbound.checkEffectRelease(
         intent,
         decision,
         this.releaseEvidence(evidence),
@@ -15237,14 +15244,15 @@ export class AgentRuntime {
         undefined,
         withoutMandateStatus,
       );
-      decided?.(checked);
+      const { outcome, decision: checked } = release;
+      decided?.(checked, release);
       return (
         outcome === "go" &&
         checked.outcome === "permit" &&
         (!proseReply || checked.basis !== "owner-approval" || !!heldRelease?.rule)
       );
     } finally {
-      this.reauthorising = false;
+      this.reauthorising = wasReauthorising;
     }
   }
 
@@ -16930,15 +16938,14 @@ export class AgentRuntime {
     const blocked = this.effectAgreementRefusal(saved);
     if (blocked) return blocked.reason;
     return {
-      approvalCurrent: this.approvalCurrent(
-        intent,
-        release.designatedApprovalRequired
-          ? this.outbound.actionApprovalRule(intent, matched, at, plan.key)
-          : undefined,
-        release.ownerApprovalRequired,
-        // An effect rests on exactly the answers counted here, which its rows name as used.
-        this.countedApprovals.get(digest)?.ids,
-      ),
+      approvalCurrent: this.approvalCurrent(intent, plan.key, {
+        decision,
+        matched,
+        withdrawal,
+        owner: release.ownerApprovalRequired,
+        // The attempt rows name exactly these approvals as used.
+        counted: this.countedApprovals.get(digest)?.ids,
+      }),
     };
   }
 
@@ -16952,29 +16959,82 @@ export class AgentRuntime {
     if (!approvalCurrent()) return "approval-denied";
   }
 
-  /** Recheck this release's approvals with the keys already resolved by this step. */
+  /**
+   * The rule that is in force right before the send or the effect decides, with the approvals and
+   * the keys that this step resolved. A payment also has to stay under the rules, the limits and the
+   * principal's yes that this attempt started with. `queuedReleaseRefusal` looks at the rest of a message.
+   */
   private approvalCurrent(
     intent: ActionIntent,
-    rule?: ApprovalsRule,
-    owner = false,
-    counted: ReadonlySet<Iri> = new Set(),
-  ) {
-    const actors = this.currentApprovalActors;
-    const approval = owner ? this.usableOwnerApproval(intent, this.now(), true) : undefined;
-    const people = (rule: ApprovalsRule) => {
-      const at = this.now();
-      const { state, valid } = this.designatedApprovals(intent, rule, at, {
+    releaseId: Iri,
+    effect?: {
+      readonly decision: AuthorisationDecision;
+      readonly matched: MatchedMandatePermission | undefined;
+      readonly withdrawal?: Parameters<AgentRuntime["actionDecision"]>[2];
+      readonly owner?: boolean;
+      readonly counted?: ReadonlySet<Iri>;
+    },
+  ): () => boolean {
+    // null: no key was resolved, so none that a later step resolves counts here.
+    const actors = this.currentApprovalActors ?? null;
+    const decide = (at: string) => this.actionDecision(intent, at, effect?.withdrawal, true, true);
+    const read = (
+      at: string,
+      { decision, matched }: Pick<ReturnType<typeof decide>, "decision" | "matched">,
+    ) => {
+      const { approvalRule, chargedRule, exception, paymentExceeded } = this.outbound.actionRules(
+        intent,
+        matched,
+        at,
+        releaseId,
+      );
+      const { outcome } = decision;
+      const payment =
+        intent.action === "pay" &&
+        digestOf([
+          approvalRule ?? null,
+          matched ?? null,
+          chargedRule ?? null,
+          exception ?? null,
+          paymentExceeded,
+          outcome,
+          exception || matched?.withApproval
+            ? (this.usableOwnerApproval(intent, at, true)?.id ?? null)
+            : null,
+        ]);
+      return { rule: approvalRule, outcome, payment };
+    };
+    const start = effect?.decision.at ?? this.now();
+    const first = read(start, effect ?? decide(start));
+    const approval = effect?.owner ? this.usableOwnerApproval(intent, start, true) : undefined;
+    const counted = [...(effect?.counted ?? [])];
+    return () => {
+      const now = this.now();
+      const { rule, outcome, payment } = read(now, decide(now));
+      if (payment !== first.payment) return false;
+      // The end of an access that was given is never held up by a mandate or a rule that changes meanwhile.
+      const judged = effect && !effect.withdrawal;
+      if (judged && outcome !== "permit" && !(outcome === "approval-required" && rule))
+        return false;
+      if (
+        effect?.owner &&
+        (!approval || this.usableOwnerApproval(intent, now, true)?.id !== approval.id)
+      )
+        return false;
+      if (!rule) return true;
+      const replaced = digestOf(rule) !== digestOf(first.rule ?? null);
+      if (effect?.withdrawal && replaced) return true;
+      // Another rule can need fewer people, so the answers that this step used only have to satisfy it.
+      const { state, valid } = this.designatedApprovals(intent, rule, now, {
         allowUsed: true,
         actors,
+        ...(replaced && counted.length > 0 && { only: counted }),
       });
       return (
-        state === "pass" && [...counted].every((id) => valid.some((answer) => answer.id === id))
+        state === "pass" &&
+        (replaced || counted.every((id) => valid.some((answer) => answer.id === id)))
       );
     };
-    return () =>
-      (!owner ||
-        (!!approval && this.usableOwnerApproval(intent, this.now(), true)?.id === approval.id)) &&
-      (!rule || people(rule));
   }
 
   /** Charge the payment to the rule and calendar month that actually authorised execution. */
@@ -18041,10 +18101,47 @@ export class AgentRuntime {
     if (entry.intent && actionDigest(entry.intent) === entry.approval) return entry.intent;
   }
 
+  /** Whether the current mandate still permits the action of a saved message. */
+  private queuedActionPermitted(
+    entry: OutboxEntry,
+    message: AnyMessage,
+    check: "send" | "repeat",
+    proseReply = false,
+  ): boolean {
+    const { intent } = entry;
+    if (!intent) return true;
+    const approval = this.queuedDeliveryApproval(entry, message);
+    const { decision, matched } = this.actionDecision(
+      intent,
+      this.now(),
+      undefined,
+      true,
+      true,
+      undefined,
+      approval,
+    );
+    // Named approvals need the current keys resolved by the transmission check.
+    if (
+      matched?.rule.approvals &&
+      (decision.outcome === "permit" || decision.outcome === "approval-required")
+    )
+      return true;
+    // The turn that gives a reply again has just looked at the status of its mandate.
+    const withoutStatus = check === "repeat";
+    return this.stillPermitted(
+      intent,
+      message.evidence,
+      undefined,
+      proseReply,
+      withoutStatus,
+      approval,
+    );
+  }
+
   private queuedReleaseRefusal(
     entry: OutboxEntry,
     message: AnyMessage,
-    check: "list" | "release" | "send" | "render" = "release",
+    check: "list" | "release" | "send" | "render" | "repeat" = "release",
   ) {
     this.selectConversation(entry.conversation);
     if (message.kind === "deliver") {
@@ -18120,10 +18217,16 @@ export class AgentRuntime {
               message.evidence,
               entry.heldRelease,
               true,
-              check === "render",
+              check === "render" || check === "repeat",
             )))
       )
         return { detail: "The approval no longer covers this document and action." };
+      if (
+        !entry.heldRelease.rule &&
+        (check === "send" || check === "repeat") &&
+        !this.queuedActionPermitted(entry, message, check, true)
+      )
+        return { detail: "The action is no longer permitted for this message." };
       return undefined;
     }
     if (this.isAuthored(entry, message)) {
@@ -18136,36 +18239,23 @@ export class AgentRuntime {
           "permit"
       )
         return { detail: "The text approval does not cover the action's required approval." };
+      if (
+        (check === "send" || check === "repeat") &&
+        !entry.approval &&
+        !this.queuedActionPermitted(entry, message, check, true)
+      )
+        return { detail: "The action is no longer permitted for this message." };
       return undefined;
     }
     // Callers with no later action check need it here. Effects have their own final checks.
     if (
-      check === "send" &&
-      entry.intent &&
-      entry.intent.action !== "pay" &&
-      !entry.intent.effectAdapter &&
-      !entry.namedApproval
-    ) {
-      const approval = this.queuedDeliveryApproval(entry, message);
-      const { decision, matched } = this.actionDecision(
-        entry.intent,
-        this.now(),
-        undefined,
-        true,
-        true,
-        undefined,
-        approval,
-      );
-      // Named approvals need the current keys resolved by the transmission check.
-      const designated =
-        !!matched?.rule.approvals &&
-        (decision.outcome === "permit" || decision.outcome === "approval-required");
-      if (
-        !designated &&
-        !this.stillPermitted(entry.intent, message.evidence, undefined, false, false, approval)
-      )
-        return { detail: "The action is no longer permitted for this message." };
-    }
+      (check === "send" || check === "repeat") &&
+      entry.intent?.action !== "pay" &&
+      !entry.intent?.effectAdapter &&
+      !entry.namedApproval &&
+      !this.queuedActionPermitted(entry, message, check)
+    )
+      return { detail: "The action is no longer permitted for this message." };
     const agreement = this.state.conversations[entry.conversation]?.agreement;
     const released = releasePurpose(
       entry.intent?.purpose,
@@ -18808,13 +18898,9 @@ export class AgentRuntime {
     return result;
   }
 
-  /** What tells, right before the send, whether the named approvals of this entry still hold. */
+  /** What tells, right before the send, whether the rule in force has the approvals it names. */
   private approvalAtSend({ id, intent }: OutboxEntry): (() => boolean) | undefined {
-    if (!intent) return undefined;
-    const at = this.now();
-    const { matched } = this.actionDecision(intent, at, undefined, true, true);
-    const rule = this.outbound.actionApprovalRule(intent, matched, at, id);
-    return rule ? this.approvalCurrent(intent, rule) : undefined;
+    return intent && this.approvalCurrent(intent, id);
   }
 
   /** The last check of a release, right before its send. Nothing may run between the two. */
@@ -19730,12 +19816,26 @@ export class AgentRuntime {
     const entry = this.state.outbox[messageId];
     if (!entry) return false;
     const { message } = this.outboundFromEntry(entry);
-    return (
-      !this.answeredAcceptance(message) &&
-      (instantBefore(this.now(), messageDeadline(message)) || this.repeatedCommitment(message)) &&
-      !this.messageAgreementRefusal(message) &&
-      this.disclosureHold(messageId).holds
-    );
+    const commitment = this.repeatedCommitment(message);
+    if (
+      this.answeredAcceptance(message) ||
+      (!commitment && !instantBefore(this.now(), messageDeadline(message))) ||
+      this.messageAgreementRefusal(message) ||
+      (!commitment && this.endedBasis(entry))
+    )
+      return false;
+    const { carriage, countedApprovals } = this;
+    this.countedApprovals = new Map(countedApprovals);
+    try {
+      // The receive turn checked the signed status and named approvers with fresh lookups.
+      return (
+        (commitment || !this.queuedReleaseRefusal(entry, message, "repeat")) &&
+        this.disclosureHold(messageId).holds
+      );
+    } finally {
+      this.countedApprovals = countedApprovals;
+      this.carriage = carriage;
+    }
   }
 
   /** Bound a provider call by the effect timeout (a timeout is treated as uncertain). */
@@ -20181,7 +20281,7 @@ export class AgentRuntime {
   }
 
   /** The approvals that the last decision about each action rests on. */
-  private readonly countedApprovals = new Map<
+  private countedApprovals = new Map<
     string,
     { readonly ids: ReadonlySet<Iri>; readonly about: RowAbout }
   >();
@@ -20228,20 +20328,24 @@ export class AgentRuntime {
       submitted,
       actors = this.currentApprovalActors,
       recorded,
+      only,
     }: {
       allowUsed?: boolean;
       submitted?: OrganisationApproval;
-      actors?: ResolvedApprovalActors;
+      actors?: ResolvedApprovalActors | null;
       /** Judge these answers of an earlier release. Later stops and blocks don't change them. */
       recorded?: readonly OrganisationApproval[];
+      /** Look at these answers alone. */
+      only?: readonly Iri[];
     } = {},
   ) {
     const { conversation } = scope;
     const digest = "answer" in scope ? scope.answer.actionDigest : actionDigest(scope);
     const requester = "answer" in scope ? scope.requester : this.approvalRequester(conversation);
-    const approvals =
+    const given =
       recorded ??
       ("answer" in scope ? [scope.answer] : (this.state.organisationApprovals[digest] ?? []));
+    const approvals = only ? given.filter((approval) => only.includes(approval.id)) : given;
     const gate = this.options.gates;
     const issuer = this.trust.resolver("issuer", undefined, at);
     const requesterParties = rule.distinctFromRequester
@@ -20377,7 +20481,7 @@ export class AgentRuntime {
     kid: string,
     conversation: Iri,
     at = this.now(),
-    resolved = this.currentApprovalActors,
+    resolved: ResolvedApprovalActors | null | undefined = this.currentApprovalActors,
   ) {
     const configuration = this.approvalConfiguration(conversation);
     if (this.approvalUsesCurrentIdentity(configuration)) {
@@ -23552,6 +23656,7 @@ export class AgentRuntime {
     // conversation as it was before: an acceptance has no saved agreement yet.
     const heldAction = opts.authoredText ? opts.held : undefined;
     let lastDecision: AuthorisationDecision | undefined;
+    let lastPayment: PaymentRuleBasis | undefined;
     const permittedNow = (intent: ActionIntent): boolean => {
       const staged = this.state.conversations[conv.id];
       this.state.conversations[conv.id] = conv;
@@ -23563,8 +23668,9 @@ export class AgentRuntime {
           !!opts.authoredText,
           false,
           opts.approvalIntent,
-          (decision) => {
+          (decision, payment) => {
             lastDecision = decision;
+            if (intent.action === "pay") lastPayment = payment;
           },
         );
       } finally {
@@ -24247,8 +24353,17 @@ export class AgentRuntime {
           links: used,
         };
       };
+      // A mandate renewal can preserve both rules a payment rests on.
       const releaseBasis = () =>
-        JSON.stringify([lastDecision && basisOf(lastDecision), ...(counted() ?? [])]);
+        JSON.stringify([
+          lastDecision &&
+            (lastPayment
+              ? [lastDecision.matchedRule, lastPayment.paymentMatchedRuleDigest]
+              : basisOf(lastDecision)),
+          lastPayment?.paymentRule,
+          lastPayment?.paymentRuleDigest,
+          ...(counted() ?? []),
+        ]);
       let recordedBasis: string | undefined;
       const stopped = opts.stoppedAction && actionSubject(actionDigest(opts.stoppedAction));
       const deliveryRecord = () => {
@@ -24369,6 +24484,7 @@ export class AgentRuntime {
         // already written, and it keeps its own basis: a rule that changed since stops the
         // release here, before the first rule can take over again. So does a later change.
         lastDecision = payment.decision;
+        lastPayment = payment;
         recordedBasis ??= releaseBasis();
         refuseRelease(basisRefusal());
       }
