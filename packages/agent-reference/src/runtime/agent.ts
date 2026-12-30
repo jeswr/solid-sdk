@@ -18319,6 +18319,13 @@ export class AgentRuntime {
     check: "list" | "release" | "send" | "render" | "repeat",
     actors: ResolvedApprovalActors | null,
   ): ReleaseRefusal | undefined {
+    // The saved message stays, so it can go when the adapter is installed again.
+    if (!alternativeInstalled(this.options.gates ?? {}, message.configuration))
+      return {
+        reason: "unsupported-configuration",
+        check: "mandate",
+        detail: "The adapter for this message's configuration is not installed.",
+      } as const;
     if (message.kind === "deliver") {
       const ended = this.deliveryAgreementRefusal(entry.conversation, message.body, message.id);
       if (ended) return ended;

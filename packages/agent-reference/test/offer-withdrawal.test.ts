@@ -68,6 +68,17 @@ import { readDocument } from "../src/wire/document.js";
 import { withPaymentOffer } from "../src/wire/payment.js";
 import { readNQuads, writeNQuads } from "../src/wire/store-quads.js";
 
+/** The configuration whose adapter this host lacks for now. */
+const adapter = vi.hoisted((): { missing?: string } => ({}));
+vi.mock("../src/gates/common.js", async (original) => {
+  const common = await original<typeof import("../src/gates/common.js")>();
+  return {
+    ...common,
+    alternativeInstalled: (...[gates, id]: Parameters<typeof common.alternativeInstalled>) =>
+      id !== adapter.missing && common.alternativeInstalled(gates, id),
+  };
+});
+
 const operation = { id: "urn:op:fictional-quote", version: "0.1" };
 const offeror = { name: "offeror", actor: "urn:agent:offeror", party: "urn:party:offeror" };
 const offeree = { name: "offeree", actor: "urn:agent:offeree", party: "urn:party:offeree" };
@@ -1655,6 +1666,29 @@ it.each([
   expect(send).toHaveBeenCalledTimes(1);
   f.a.close();
   f.b.close();
+});
+
+it("keeps an owed acceptance until the adapter for its configuration is back", async () => {
+  const f = await pair();
+  const change = await f.change();
+  const recovered = async () => (await f.b.recover()).outbound.map(({ id }) => id);
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "ref" }));
+  adapter.missing = CONFIG_ED25519;
+  try {
+    expect(await recovered()).not.toContain(change.id);
+    expect(await f.b.transmit(transmitRequest(change), { send })).toMatchObject({
+      status: "refused",
+      detail: "The adapter for this message's configuration is not installed.",
+    });
+    expect(send).not.toHaveBeenCalled();
+    adapter.missing = undefined;
+    expect(await recovered()).toContain(change.id);
+    expect(await f.b.transmit(transmitRequest(change), { send })).toMatchObject({ status: "sent" });
+  } finally {
+    adapter.missing = undefined;
+    f.a.close();
+    f.b.close();
+  }
 });
 
 it("lets the binding ask again right before it repeats an acceptance", async () => {
