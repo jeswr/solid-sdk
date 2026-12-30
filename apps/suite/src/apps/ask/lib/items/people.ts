@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Contacts, chats and email: who the people are, and what each of them wrote. */
 import type { PodItem } from "@jeswr/pod-ask";
-import { Folder, Message } from "@jeswr/solid-mail";
+import { Classes, Folder, Message } from "@jeswr/solid-mail";
 import { NS } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory } from "n3";
@@ -19,6 +19,7 @@ import { encodeContactRef } from "@/apps/contacts/state/data";
 import { folderKey } from "@/apps/mail/lib/client/keys";
 import { mailAddressName } from "@/apps/mail/lib/model/client-support";
 import { mailBodyText } from "@/apps/mail/lib/model/htmlText";
+import { sleepingMessages } from "@/apps/mail/lib/model/snooze";
 import { splitQuotedText } from "@/apps/mail/lib/quotes";
 import { encodeIdentifierRef, encodeRef } from "@/lib/refs";
 import type { ItemReader } from "./plans";
@@ -152,9 +153,23 @@ function mailFolder(iri: string): string {
 }
 export const email: ItemReader = ({ url, dataset, modified }, source) => {
   const message = new Message(`${url}#it`, dataset, DataFactory);
-  if (!message.types.has("http://schema.org/EmailMessage")) return [];
+  if (!message.types.has(Classes.EmailMessage)) return [];
   const folders = new Map([...message.folderIris].map((iri) => [mailFolder(iri), iri]));
   if (folders.has("trash") || folders.has("spam")) return [];
+  if (folders.has("inbox")) {
+    const sleeping = source.once("snoozed mail", "", () => {
+      const messages = source
+        .kept(["mail"], [Classes.EmailMessage])
+        .flatMap(({ url, dataset }) =>
+          dataset ? [new Message(`${url}#it`, dataset, DataFactory)] : [],
+        );
+      return sleepingMessages(
+        messages.filter((m) => m.types.has(Classes.EmailMessage)),
+        source.now.getTime(),
+      );
+    });
+    if (sleeping.has(message.value)) return [];
+  }
   const { owner } = source;
   // A draft was never sent, so nobody "wrote" it to anyone yet.
   const draft = folders.has("drafts");

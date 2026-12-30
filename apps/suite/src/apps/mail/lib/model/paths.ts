@@ -47,3 +47,6 @@ export function documentOf(iri: string): string {
   url.hash = "";
   return url.href;
 }
+
+/** The document is also the subject. It inherits the private Mail folder's access. */
+export const settingsDocument = (root: string) => new URL("settings.ttl", root).href;

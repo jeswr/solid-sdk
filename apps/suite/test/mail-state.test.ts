@@ -15,6 +15,7 @@ import { type ChangeResult, documentOf, MailError, type Place } from "../src/app
 import {
   MailProvider,
   mailAccountKey,
+  useFolders,
   useMail,
   useMailActions,
   useThreads,
@@ -687,5 +688,215 @@ it("shows the mail after a retry when the accounts could not be read at first", 
   await settle(() => threads.status === "ready");
   expect(context.account).toBe("work");
   expect(threads.data?.items).toHaveLength(1);
+  await view.unmount();
+});
+
+it("snoozes a selection optimistically and undoes every message without marking any read", async () => {
+  const { view, writer } = await setup(6);
+  const rows = threads.data!.items;
+  const before = await Promise.all(rows.map((row) => writer.filed(row.iri)));
+  let saved = Promise.resolve(false);
+  await act(() => {
+    saved = actions.snooze(rows, new Date(Date.now() + 3600000));
+  });
+  expect(threads.data?.items).toEqual([]);
+  await act(async () => {
+    expect(await saved).toBe(true);
+  });
+  await settle(() => threads.status === "ready" && threads.data?.items.length === 0);
+  const [, options] = notices.toast.mock.calls.at(-1)!;
+  expect(
+    (await writer.threads("imported", folderIriFromKey(writer.root("imported"), "snoozed"))).total,
+  ).toBe(2);
+  await act(() => options.action.onClick());
+  await settle(() => threads.data?.items.length === 2);
+  expect(await Promise.all(rows.map((row) => writer.filed(row.iri)))).toEqual(before);
+  await view.unmount();
+});
+it("restores a failed snooze, naming the conversation and keeping other successes", async () => {
+  const { view, writer } = await setup(6);
+  const rows = threads.data!.items;
+  const failure = rows[0]!;
+  const first = (await writer.filed(failure.iri))[0]!;
+  const save = context.client.store.save.bind(context.client.store);
+  vi.spyOn(context.client.store, "save").mockImplementation(async (loaded) => {
+    if (loaded.url === documentOf(first.iri)) throw new MailError("forbidden", 403);
+    return save(loaded);
+  });
+  await act(async () => {
+    expect(await actions.snooze(rows, new Date(Date.now() + 3600000))).toBe(false);
+  });
+  await settle(() => threads.data?.items.length === 1);
+  expect(threads.data?.items[0]?.iri).toBe(failure.iri);
+  expect(notices.error.mock.calls.at(-1)?.[0]).toContain(failure.subject);
+  expect(notices.error.mock.calls.at(-1)?.[0]).toContain("You don't have access");
+  expect((await writer.filed(failure.iri)).every((m) => !m.snoozedUntil)).toBe(true);
+  await view.unmount();
+});
+
+it.each([
+  "timer",
+  "pageshow",
+  "focus",
+  "visibilitychange",
+])("returns snoozed mail and its unread count without a reload on %s", async (signal) => {
+  const { view, pod, writer } = await setup(1);
+  const item = threads.data!.items[0]!;
+  const [one] = await writer.filed(item.iri);
+  await view.unmount();
+  const until = new Date(Date.now() + 120000);
+  await writer.change(new Map([[one!.iri, { snoozedUntil: until, read: false }]]));
+  let folders: ReturnType<typeof useFolders>["data"];
+  let snoozed: ReturnType<typeof useThreads>["data"];
+  function Watching() {
+    folders = useFolders().data;
+    threads = useThreads("inbox");
+    snoozed = useThreads("snoozed").data;
+    return null;
+  }
+  const session: PodSession = {
+    mode: "demo",
+    webId: `${pod.root}me`,
+    displayName: "Reader",
+    storageUrl: pod.root,
+    fetch: pod.fetch,
+    subscribe: pod.subscribe,
+    reset: async () => {},
+  };
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  const watching = await mount(h(MailProvider, { session, children: h(Watching) }));
+  try {
+    const flush = async () => {
+      for (let i = 0; i < 4; i++)
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(10);
+        });
+    };
+    await flush();
+    const counts = () => folders?.slice(0, 2).map((f) => [f.key, f.total, f.unread]);
+    expect(counts()).toEqual([
+      ["inbox", 0, 0],
+      ["snoozed", 1, 1],
+    ]);
+    expect(threads.data?.items).toHaveLength(0);
+    expect(snoozed?.items[0]?.iri).toBe(item.iri);
+    await act(async () => {
+      if (signal === "timer") await vi.advanceTimersByTimeAsync(125000);
+      else {
+        vi.setSystemTime(+until + 1);
+        (signal === "visibilitychange" ? document : window).dispatchEvent(new Event(signal));
+      }
+    });
+    await flush();
+    expect(counts()).toEqual([
+      ["inbox", 1, 1],
+      ["snoozed", 0, 0],
+    ]);
+    expect(snoozed?.items).toHaveLength(0);
+    expect(watching.host.querySelector('[role="status"]')?.textContent).toContain(
+      "back in your Inbox",
+    );
+    expect(threads.data?.items[0]).toMatchObject({
+      iri: item.iri,
+      unread: true,
+      snoozedUntil: until,
+    });
+  } finally {
+    await watching.unmount();
+    vi.useRealTimers();
+  }
+});
+
+it("keeps another device's choice if the snooze menu was already open", async () => {
+  const { view, writer } = await setup();
+  const row = threads.data!.items[0]!;
+  const [one] = await writer.filed(row.iri);
+  const changed = new Date(Date.now() + 3600000);
+  await act(async () => {
+    await writer.change(new Map([[one!.iri, { snoozedUntil: changed }]]));
+    expect(await actions.snooze([row], new Date(+changed + 100000))).toBe(false);
+  });
+  expect((await writer.filed(row.iri))[0]?.snoozedUntil).toEqual(changed);
+  expect(notices.error.mock.calls.at(-1)?.[0]).toContain(row.subject);
+  await view.unmount();
+});
+it("rolls back only the written members when one message of a conversation won't save", async () => {
+  const { view, writer } = await setup(5);
+  const row = threads.data!.items[0]!;
+  const before = await writer.filed(row.iri);
+  expect(before).toHaveLength(5);
+  const save = context.client.store.save.bind(context.client.store);
+  const writes = vi.spyOn(context.client.store, "save").mockImplementation(async (doc) => {
+    if (doc.url === documentOf(before[1]!.iri)) throw new MailError("forbidden", 403);
+    return save(doc);
+  });
+  await act(async () => {
+    expect(await actions.snooze([row], new Date(Date.now() + 3600000))).toBe(false);
+  });
+  await settle(() => threads.data?.items.length === 1);
+  expect(writes).toHaveBeenCalledTimes(9);
+  expect(await writer.filed(row.iri)).toEqual(before);
+  expect(notices.error.mock.calls.at(-1)?.[0]).toContain(row.subject);
+  await view.unmount();
+});
+it("lets a reader change or cancel a snooze and undo each change, including Archive", async () => {
+  const { view, writer } = await setup(3);
+  const row = threads.data!.items[0]!;
+  const target = new Date(Date.now() + 3600000);
+  const later = new Date(+target + 123456);
+  const current = async () =>
+    (await writer.threads("imported", folderIriFromKey(writer.root("imported"), "snoozed")))
+      .items[0]!;
+  const undo = async () => {
+    const [, options] = notices.toast.mock.calls.at(-1)!;
+    await act(() => options.action.onClick());
+    await settle(() => context.patches.every((patch) => patch.confirmedAt !== undefined));
+  };
+  await act(async () => {
+    expect(await actions.snooze([row], new Date(0))).toBe(false);
+    expect(await actions.snooze([row], target)).toBe(true);
+  });
+  expect((await current()).snoozedUntil).toEqual(target);
+  await act(async () => {
+    expect(await actions.snooze([await current()], later)).toBe(true);
+  });
+  expect((await current()).snoozedUntil).toEqual(later);
+  await undo();
+  expect((await current()).snoozedUntil).toEqual(target);
+  await act(async () => {
+    expect(await actions.snooze([await current()], null)).toBe(true);
+  });
+  expect(await current()).toBeUndefined();
+  await undo();
+  expect((await current()).snoozedUntil).toEqual(target);
+  await act(async () => {
+    expect(await actions.move([await current()], "archive", "snoozed")).toBe(true);
+  });
+  expect(await current()).toBeUndefined();
+  await undo();
+  expect((await current()).snoozedUntil).toEqual(target);
+  await view.unmount();
+});
+
+it("keeps the whole conversation snoozed if Undo fails on one of its messages", async () => {
+  const { view, writer } = await setup(4);
+  const row = threads.data!.items[0]!;
+  const when = new Date(Date.now() + 3600000);
+  await act(async () => {
+    expect(await actions.snooze([row], when)).toBe(true);
+  });
+  const before = await writer.filed(row.iri);
+  expect(before.every((m) => m.snoozedUntil?.getTime() === when.getTime())).toBe(true);
+  const save = context.client.store.save.bind(context.client.store);
+  vi.spyOn(context.client.store, "save").mockImplementation(async (doc) => {
+    if (doc.url === documentOf(before[1]!.iri)) throw new MailError("forbidden", 403);
+    return save(doc);
+  });
+  const [, options] = notices.toast.mock.calls.at(-1)!;
+  await act(() => options.action.onClick());
+  await settle(() => notices.error.mock.calls.length > 0);
+  expect(notices.error.mock.calls.at(-1)?.[0]).toContain(row.subject);
+  expect(await writer.filed(row.iri)).toEqual(before);
+  expect(threads.data?.items).toHaveLength(0);
   await view.unmount();
 });

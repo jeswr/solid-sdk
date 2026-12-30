@@ -30,6 +30,7 @@ import { encodeRef } from "@/lib/refs";
 import { sessionToast } from "@/lib/session/session-toast";
 import { fileChunks, leavesFolder, mailErrorMessage, type ThreadRow } from "../lib/client";
 import type { Place } from "../lib/model";
+import { snoozed } from "../lib/model/snooze";
 import { useFolders, useMail, useMailActions } from "../state/mail-context";
 import { MailEmptyState } from "./async";
 import { ConfirmDelete, ConfirmDeleteForever, FilingButtons, LabelMenu } from "./filing";
@@ -43,6 +44,7 @@ import {
   setComing,
   showRows,
 } from "./list-place";
+import { SnoozeButton, SnoozeDialog } from "./snooze";
 import { type RowSwipes, type SwipeWay, watchRowSwipes } from "./swipe-row";
 import { MailKey } from "./thread-shortcuts";
 
@@ -119,8 +121,10 @@ export function NoMail({ title, inbox = false }: { title: string; inbox?: boolea
           inbox
             ? "Bring a mailbox export into your pod to start reading."
             : title === "Inbox"
-              ? "Everything in it has been filed. Archive and your labels have the rest of your mail."
-              : "Messages in this folder will appear here."
+              ? "You can find filed mail in Archive and your labels. Snoozed mail will return here."
+              : title === "Snoozed"
+                ? "Snooze a conversation in your Inbox to bring it back later."
+                : "Messages in this folder will appear here."
         }
         primaryAction={
           inbox && (
@@ -153,6 +157,7 @@ function rowName(row: ThreadRow): string {
     row.subject,
     row.count > 1 && `${row.count} messages`,
     row.undated ? "No date" : dateLabel(row.latest),
+    row.snoozedUntil && `Snoozed until ${formatDateTime(row.snoozedUntil)}`,
     row.hasAttachment && "has attachment",
   ]
     .filter(Boolean)
@@ -162,7 +167,7 @@ const who = (row: ThreadRow) =>
   row.recipients
     ? `To: ${row.recipients.join(", ") || "nobody yet"}`
     : row.participants.join(", ") || "Unknown sender";
-const LIST_KEYS = ["j", "k", "o", "x", "s", "e", "!", "#", "Delete", "I", "U"];
+const LIST_KEYS = ["j", "k", "o", "x", "s", "b", "e", "!", "#", "Delete", "I", "U"];
 /** Keys for the list while no conversation is open. */
 function ListKeys({
   away,
@@ -180,7 +185,8 @@ function ListKeys({
   ];
   if (!drafts) {
     keys.push(["x", "x", "Tick or untick"], ["s", "s", "Star or unstar"]);
-    if (!away) keys.push(["e", "e", "Archive"], ["!", "shift+!", "Report spam"]);
+    if (!away)
+      keys.push(["b", "b", "Snooze"], ["e", "e", "Archive"], ["!", "shift+!", "Report spam"]);
     keys.push(
       ["#", "#", away ? "Delete for good" : "Delete"],
       ["I", "shift+i", "Mark read"],
@@ -235,6 +241,32 @@ export function ThreadList({
   const away = folder === "trash" || folder === "spam" ? folder : undefined;
   // Filing a conversation only affects sent and received mail. Drafts are discarded in Compose.
   const drafts = folder === "drafts";
+  const [choosing, setChoosing] = useState<ThreadRow[]>();
+  const eligible = (row: ThreadRow) =>
+    !drafts &&
+    !away &&
+    (folder === "inbox" ||
+      folder === "snoozed" ||
+      row.folders?.some((key) => key === "inbox" || key === "snoozed"));
+  const scheduled = (targets: ThreadRow[]) =>
+    targets.every((row) => snoozed(row.snoozedUntil)) ? targets[0]?.snoozedUntil : undefined;
+  const offer = (targets: ThreadRow[]) => {
+    if (targets.length && targets.every(eligible)) {
+      afterDialog.current = () => {
+        const first = targets[0];
+        if (first) settleOn(first);
+      };
+      setChoosing(targets);
+    } else setNote("Choose conversations in the Inbox or Snoozed.");
+  };
+  const pressTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const finger = useRef<{ x: number; y: number }>(undefined);
+  const pressed = useRef(false);
+  const cancelPress = () => {
+    finger.current = undefined;
+    clearTimeout(pressTimer.current);
+  };
+  useEffect(() => () => clearTimeout(pressTimer.current), []);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [focused, setFocused] = useState<string>();
   const refs = useRef(new Map<string, HTMLTableRowElement>());
@@ -348,7 +380,7 @@ export function ThreadList({
    * What to focus when these rows go: the row that takes their place, or the page's heading when
    * none is left. Without it the focus falls to the page and the keys stop working.
    */
-  const focusWithout = (going: readonly ThreadRow[]) => {
+  const focusWithout = (going: readonly ThreadRow[], openNext = true) => {
     const gone = new Set(going.map((row) => row.iri));
     const advance = openRow && gone.has(openRow.iri);
     const current = advance ? openRow.iri : document.activeElement?.closest("tr")?.dataset.thread;
@@ -361,8 +393,9 @@ export function ThreadList({
       rows.slice(0, start).findLast((row) => !gone.has(row.iri));
     if (advance) {
       // Stop keys reaching the old reader even before Next shows the new address.
-      setComing(next?.iri ?? "");
-      const href = listAddress(pathname, params, next?.iri);
+      const reader = openNext ? next?.iri : undefined;
+      setComing(reader ?? "");
+      const href = listAddress(pathname, params, reader);
       if (!changeQuery(href, "replace")) router.replace(href, { scroll: false });
     }
     const heading = list.current
@@ -406,7 +439,7 @@ export function ThreadList({
   const swipes = useRef<RowSwipes>(undefined);
   useEffect(() => {
     swipes.current = {
-      allowed: (way) => way === "forward" || !away,
+      allowed: (way) => !pressed.current && (way === "forward" || !away),
       show: (node, way) => setPulled(way && { iri: node.dataset.thread as string, way }),
       act: (node, way) => {
         const row = rows.find(({ iri }) => iri === node.dataset.thread);
@@ -463,6 +496,7 @@ export function ThreadList({
         "o",
         "x",
         "s",
+        "b",
         "e",
         "#",
         "Delete",
@@ -489,6 +523,7 @@ export function ThreadList({
     if (key === "x") toggle((openRow ?? row).iri);
     if (key === "s") void actions.forRows([row], "star", !row.starred);
     const targets = openRow ? [openRow] : selectedRows.length ? selectedRows : [row];
+    if (key === "b" && !away) offer(targets);
     if (key === "e" && !away) move(targets, "archive");
     if (key === "!" && !away) move(targets, "spam");
     if (key === "#" || key === "Delete") {
@@ -499,10 +534,12 @@ export function ThreadList({
   };
   const active = rows.some((row) => row.iri === focused) ? focused : rows[0]?.iri;
   /** Mail in Trash and Spam is neither archived nor reported. */
-  const allowed = (key: string) => !away || !["e", "!"].includes(key);
+  const allowed = (key: string) => !away || !["e", "!", "b"].includes(key);
   /** A key pressed outside the rows: for the ticked ones, else it brings the focus to the list. */
   const press = (key: string) => {
-    if (selectedRows.length && key === "e") move(selectedRows, "archive");
+    if (key === "b")
+      offer(selectedRows.length ? selectedRows : rows.filter((row) => row.iri === active));
+    else if (selectedRows.length && key === "e") move(selectedRows, "archive");
     else if (selectedRows.length && key === "!") move(selectedRows, "spam");
     else if (selectedRows.length && (key === "#" || key === "Delete"))
       away ? askDelete(selectedRows) : move(selectedRows, "trash");
@@ -511,6 +548,21 @@ export function ThreadList({
   };
   return (
     <div className="mail-list" ref={list}>
+      {choosing && (
+        <SnoozeDialog
+          until={scheduled(choosing)}
+          count={choosing.length}
+          close={() => setChoosing(undefined)}
+          onClosed={() => afterDialog.current?.()}
+          choose={(date) => {
+            setChoosing(undefined);
+            if ((folder === "inbox" && date) || (folder === "snoozed" && !date))
+              afterDialog.current = focusWithout(choosing, false);
+            keepOthers(choosing);
+            void actions.snooze(choosing, date);
+          }}
+        />
+      )}
       {!reading && <ListKeys away={!!away} drafts={drafts} press={press} />}
       <div className="mail-toolbar" role="toolbar" aria-label="Mail actions">
         {!drafts && (
@@ -543,6 +595,9 @@ export function ThreadList({
               onMove={(place) => move(selectedRows, place)}
               onDeleteForever={() => askDelete(selectedRows)}
             />
+            {selectedRows.every(eligible) && (
+              <SnoozeButton onClick={() => offer(selectedRows)} until={scheduled(selectedRows)} />
+            )}
             <IconButton label="Mark read" variant="ghost" onClick={() => mark(selectedRows, true)}>
               <MailCheck size={18} aria-hidden="true" />
             </IconButton>
@@ -644,6 +699,44 @@ export function ThreadList({
                 if (node) refs.current.set(row.iri, node);
                 else refs.current.delete(row.iri);
               }}
+              onContextMenu={(event) => {
+                if (!eligible(row) || (event.target as Element).closest("input,button")) return;
+                event.preventDefault();
+                if (finger.current) pressed.current = true;
+                cancelPress();
+                offer(selected.has(row.iri) ? selectedRows : [row]);
+              }}
+              onPointerDown={(event) => {
+                cancelPress();
+                pressed.current = false;
+                if (
+                  event.pointerType !== "touch" ||
+                  !event.isPrimary ||
+                  !eligible(row) ||
+                  (event.target as Element).closest("input,button")
+                )
+                  return;
+                finger.current = { x: event.clientX, y: event.clientY };
+                pressTimer.current = setTimeout(() => {
+                  pressed.current = true;
+                  offer(selected.has(row.iri) ? selectedRows : [row]);
+                }, 550);
+              }}
+              onPointerMove={(event) => {
+                const start = finger.current;
+                if (start && Math.hypot(start.x - event.clientX, start.y - event.clientY) > 8)
+                  cancelPress();
+              }}
+              onPointerUp={cancelPress}
+              onPointerCancel={cancelPress}
+              onClickCapture={(event) => {
+                // The click on lifting a finger belongs to the long press.
+                if (pressed.current && event.detail) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                }
+                pressed.current = false;
+              }}
               onFocus={() => setFocused(row.iri)}
               onKeyDown={(event) => keyDown(event, row, index)}
             >
@@ -696,6 +789,14 @@ export function ThreadList({
                     {row.snippet}
                   </span>
                 </Link>
+                {row.snoozedUntil && (
+                  <time
+                    className="mail-return mail-muted"
+                    dateTime={row.snoozedUntil.toISOString()}
+                  >
+                    Snoozed until {formatDateTime(row.snoozedUntil)}
+                  </time>
+                )}
               </td>
               <td className="mail-row-meta">
                 {row.undated ? (
@@ -708,6 +809,14 @@ export function ThreadList({
                 {row.hasAttachment && <Paperclip size={16} aria-label="Has attachment" />}
                 {!drafts && (
                   <div className="mail-row-quick">
+                    {eligible(row) && (
+                      <SnoozeButton
+                        tabIndex={row.iri === active ? 0 : -1}
+                        subject={row.subject}
+                        until={row.snoozedUntil}
+                        onClick={() => offer([row])}
+                      />
+                    )}
                     <IconButton
                       tabIndex={row.iri === active ? 0 : -1}
                       label={`${forwardLabel}: ${row.subject}`}

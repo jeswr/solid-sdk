@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   loadMore: vi.fn(),
   loadAll: vi.fn(),
   actions: {
+    snooze: vi.fn(),
     markRead: vi.fn(),
     markAllRead: vi.fn(),
     star: vi.fn(),
@@ -54,7 +55,8 @@ vi.mock("../src/apps/mail/state/mail-context", () => ({
     },
   }),
   useMailActions: () => mocks.actions,
-  useThread: (iri: string) => ready({ iri, subject: "Subject", messages }),
+  useThread: (iri: string) =>
+    ready({ iri, subject: "Subject", messages, ownAddresses: new Set(["me@example.org"]) }),
   useFolders: () =>
     ready(
       ["inbox", "drafts", "trash"].map((name) => ({
@@ -1231,4 +1233,68 @@ it("gives a formatted message its full height on white paper, and puts it back a
   window.dispatchEvent(new Event("beforeprint"));
   expect(frame.style.height).toBe("20px");
   frame.remove();
+});
+
+it("shows a different Reply-To from a connector's own saved file, never its display name", async () => {
+  const originalUrl = "https://mail.example/mail/imported/messages/1.eml";
+  messages = [message({ originalUrl, replyTo: [] })];
+  mocks.params.set("t", encodeRef(thread("A")));
+  mocks.binaryFetch.mockResolvedValueOnce(
+    new Response("Reply-To: Noel Hart <desk@example.org>\r\n\r\nReply-To: wrong@example.org"),
+  );
+  const view = await mount(page());
+  await vi.waitFor(() =>
+    expect(view.host.querySelector(".mail-reply-destination")?.textContent).toBe(
+      "Reply to: desk@example.org",
+    ),
+  );
+  expect(mocks.binaryFetch).toHaveBeenCalledExactlyOnceWith(originalUrl);
+  expect(view.host.querySelector(".mail-message-header")?.textContent).toContain("Noel Hart");
+});
+it("shows a reply destination that differs from the sender and does not warn on the same address", async () => {
+  messages = [message({ replyTo: ["noel@example.org"] })];
+  mocks.params.set("t", encodeRef(thread("A")));
+  const view = await mount(page());
+  expect(view.host.querySelector(".mail-reply-destination")).toBeNull();
+  messages = [message({ replyTo: ["noel@example.org", "elsewhere@example.org"] })];
+  await view.render(page());
+  expect(view.host.querySelector(".mail-reply-destination")?.textContent).toBe(
+    "Reply to: noel@example.org, elsewhere@example.org",
+  );
+  expect(mocks.binaryFetch).not.toHaveBeenCalled();
+});
+it("keeps the full header in details and shows the effective reply address above the message", async () => {
+  messages = [message({ replyTo: ["me@example.org", "rota@example.org"] })];
+  mocks.params.set("t", encodeRef(thread("A")));
+  const view = await mount(page());
+  const notice = () => view.host.querySelector(".mail-reply-destination bdi")?.textContent;
+  expect(notice()).toBe("rota@example.org");
+  await key(view.host.querySelector('[aria-label="More about this message"]')!, "Enter");
+  const details = [...document.querySelectorAll('[role="menuitem"]')].find(
+    (item) => item.textContent === "Show details",
+  );
+  await click(details!);
+  expect(view.host.querySelector(".mail-details")?.textContent).toContain(
+    "me@example.org, rota@example.org",
+  );
+  messages = [message({ replyTo: ["me@example.org"] })];
+  await view.render(page());
+  expect(notice()).toBe("noel@example.org");
+});
+it("lists the b shortcut in the reader and closes to the list without reading a neighbour", async () => {
+  mocks.params.set("t", encodeRef(thread("A")));
+  const view = await mount(page());
+  expect(registered).toContainEqual(expect.objectContaining({ keys: "b", label: "Snooze" }));
+  await key(document.body, "b");
+  const tomorrow = [...document.querySelectorAll('[role="dialog"] button')].find((b) =>
+    b.textContent?.startsWith("Tomorrow"),
+  );
+  expect(tomorrow).toBeDefined();
+  await click(tomorrow!);
+  expect(mocks.actions.snooze).toHaveBeenCalledExactlyOnceWith(
+    [{ iri: thread("A"), subject: "Subject" }],
+    expect.any(Date),
+  );
+  expect(mocks.actions.markRead).not.toHaveBeenCalled();
+  expect(view.host.querySelector(".mail-list")).toBeTruthy();
 });

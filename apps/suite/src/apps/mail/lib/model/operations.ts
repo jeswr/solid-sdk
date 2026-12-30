@@ -4,9 +4,10 @@
 // AUTHORED-BY GPT-6.3 Astra
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { DataFactory, Store } from "n3";
+import { createConcurrentMapper } from "@/lib/parallel";
 import { changeMessage, systemFolder } from "./changes.js";
 import { folderCounts, pageThreads, threadMessages } from "./helpers.js";
-import { MailError, type MailStore } from "./io.js";
+import { type LoadedMail, MailError, type MailStore } from "./io.js";
 import { MailboxDataset } from "./mailbox.js";
 import type { Message } from "./message.js";
 import { documentOf } from "./paths.js";
@@ -53,7 +54,13 @@ export async function loadFolders(store: MailStore, root: string) {
   const combined = combine([folders, messages, threads, members]);
   return folderCounts(combined);
 }
-export async function loadThreads(store: MailStore, folderIri: string, offset = 0, limit = 50) {
+export async function loadThreads(
+  store: MailStore,
+  folderIri: string,
+  offset = 0,
+  limit = 50,
+  sleeping = false,
+) {
   const folder = await store.recall(documentOf(folderIri));
   const messages = await snapshotPresent(
     store,
@@ -78,14 +85,21 @@ export async function loadThreads(store: MailStore, folderIri: string, offset = 
     folderIri,
     offset,
     limit,
+    sleeping,
   );
 }
+// Several conversation plans can be reading their members at once. Bound the
+// workers across snapshots, without queuing one promise per message in a mailbox.
+const readTogether = createConcurrentMapper(12);
+
 export async function loadThread(
   store: MailStore,
   threadIri: string,
   versions?: Map<string, string | null>,
 ) {
-  const thread = await store.recall(documentOf(threadIri));
+  const thread = (
+    await readTogether([threadIri], (iri) => store.recall(documentOf(iri)))
+  )[0] as LoadedMail;
   const message = thread.mailbox.findMessage(threadIri);
   if (message) {
     versions?.set(documentOf(threadIri), thread.etag);
@@ -156,7 +170,7 @@ export async function snapshotPresent(
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(12, unique.length) }, worker));
+  await readTogether(Array.from({ length: Math.min(12, unique.length) }), worker);
   return new MailboxDataset(dataset, DataFactory);
 }
 function combine(datasets: MailboxDataset[]): MailboxDataset {

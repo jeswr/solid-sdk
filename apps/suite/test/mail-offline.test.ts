@@ -259,3 +259,39 @@ it("keeps a saved draft usable when the connection drops during an autosave", as
   await client.saveDraft("personal", change, saved);
   expect(await (await pod.fetch(url)).text()).toContain("One and two");
 });
+
+it("shows due mail offline by the clock and never saves an edited time from the partial copy", async () => {
+  const { client } = await setup();
+  const seeds = (await inbox(client)).items.find((row) => row.subject === "Seeds");
+  if (!seeds) throw new Error("Missing Seeds");
+  const [message] = await client.filed(seeds.iri);
+  if (!message) throw new Error("Missing Seeds message");
+  const until = new Date(NOW + DAY);
+  expect((await client.change(new Map([[message.iri, { snoozedUntil: until }]]))).failed).toEqual(
+    [],
+  );
+  save(await client.recent("imported", since, 100_000));
+  const { client: offline } = away();
+  const sleeping = () =>
+    offline.threads("imported", folderIriFromKey(offline.root("imported"), "snoozed"));
+  expect((await sleeping()).items).toMatchObject([
+    { subject: "Seeds", unread: true, snoozedUntil: until },
+  ]);
+  expect((await inbox(offline)).items).toMatchObject([{ subject: "Re: Rota" }]);
+  expect(await offline.search("imported", "in:inbox Seeds")).toEqual([]);
+  const attempt = await offline.change(
+    new Map([[message.iri, { snoozedUntil: null, ifSnoozedUntil: until }]]),
+  );
+  expect(attempt.failed).toMatchObject([{ iri: message.iri, error: { code: "http" } }]);
+  expect((await sleeping()).total).toBe(1);
+  expect((await client.filed(seeds.iri))[0]?.snoozedUntil).toEqual(until);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(until);
+    expect((await sleeping()).total).toBe(0);
+    expect((await inbox(offline)).items[0]).toMatchObject({ subject: "Seeds", unread: true });
+    expect((await offline.folders("imported"))[0]?.unread).toBe(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});

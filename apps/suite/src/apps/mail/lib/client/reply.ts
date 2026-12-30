@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
 import PostalMime from "postal-mime";
+import { createConcurrentMapper } from "@/lib/parallel";
 import {
   ComposeError,
   forward,
@@ -30,6 +31,7 @@ export function isReplyMode(value: unknown): value is ReplyMode {
 }
 export interface ReplyPrefill extends DraftInput {
   account: string;
+  replyTo?: string[];
   /** Forward only: how many files the message carries, which the saved draft takes over. */
   carries?: number;
 }
@@ -64,35 +66,57 @@ function list(message: Message, iris: Iterable<string>): MailAddress[] {
 }
 /** Headers are read up to here; the rest of a message is of no use for answering it. */
 const MAX_HEADER_BYTES = 256 * 1024;
+// Expanding a long conversation can open many messages at once.
+const headerReads = createConcurrentMapper(4);
 /** The headers of a stored message: everything before its first empty line. */
 async function headersOf(response: Response): Promise<string> {
   if (!response.ok || !response.body) return "";
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
-  let text = "";
+  const blocks: string[] = [];
+  // Only a delimiter split over two chunks needs another look. A byte-at-a-time
+  // stream must not make us search the first quarter MiB over and over.
+  let tail = "";
+  let remaining = MAX_HEADER_BYTES;
   for (let part = await reader.read(); !part.done; part = await reader.read()) {
-    text += decoder.decode(part.value, { stream: true });
+    const text = tail + decoder.decode(part.value.subarray(0, remaining), { stream: true });
+    remaining -= part.value.byteLength;
     const end = /\r?\n\r?\n/.exec(text);
-    if (end || text.length > MAX_HEADER_BYTES) {
+    if (end || remaining < 0) {
       await reader.cancel();
-      return end ? text.slice(0, end.index) : "";
+      return end ? blocks.join("") + text.slice(0, end.index) : "";
     }
+    blocks.push(text.slice(0, -3));
+    tail = text.slice(-3);
   }
-  return text;
+  return blocks.join("") + tail + decoder.decode();
 }
-/** Older imports keep Reply-To only in the original message. */
-async function askedFor(client: MailClient, message: Message): Promise<MailAddress[]> {
-  const stored = list(message, message.replyTo);
-  if (stored.length) return stored;
+/** Usable addresses only. Display names cannot hide the destination. */
+export function storedReplyTo(message: Message) {
+  return [...new Set(list(message, message.replyTo).map((address) => address.email))];
+}
+/** Older imports and some connectors keep Reply-To only in the original message. */
+export async function legacyReplyTo(
+  client: MailClient,
+  iri: string,
+  encoding: string | undefined,
+): Promise<MailAddress[]> {
   // The message could name any address as its original; only its own file is read.
-  const original = documentOf(message.value).replace(/\.ttl$/, ".eml");
-  if (message.encoding !== original) return [];
+  const original = documentOf(iri).replace(/\.ttl$/, ".eml");
+  if (encoding !== original) return [];
   try {
-    const headers = await headersOf(await client.binaryFetch(original));
+    const [headers] = await headerReads([original], async (url) =>
+      headersOf(await client.binaryFetch(url)),
+    );
     const { replyTo = [] } = await PostalMime.parse(`${headers}\r\n\r\n`);
-    return replyTo
-      .flatMap((entry) => entry.group ?? [entry])
-      .flatMap(({ address, name }) => usable(address as string, name) ?? []);
+    const recipients = new Map<string, MailAddress>();
+    for (const entry of replyTo) {
+      for (const { address, name } of entry.group === undefined ? [entry] : entry.group) {
+        const target = usable(address.toLowerCase(), name);
+        if (target) recipients.set(target.email, target);
+      }
+    }
+    return [...recipients.values()];
   } catch {
     return [];
   }
@@ -167,18 +191,33 @@ export async function replyPrefill(
   const message = loaded.mailbox.findMessage(messageIri);
   if (!message) throw new MailError("not-found", 404);
   const identities = mode === "forward" ? [] : await client.ownerAddresses(account);
+  const ownerAddress = mailAddress(message, client.webId);
+  if (ownerAddress) identities.push(ownerAddress.email);
   // An answer to the person's own message goes to the people it was for.
   const own = new Set(identities.map((email) => email.toLowerCase()));
-  const answered = mode !== "forward" && !own.has(bareAddress(message.sender ?? "").toLowerCase());
-  const replyTo = answered ? await askedFor(client, message) : [];
-  const draft = replyDraft(originalOf(message, replyTo), mode, identities);
+  const sender = mailAddress(message, message.sender)?.email;
+  const answered = mode !== "forward" && !own.has(sender ?? "");
+  const stored = list(message, message.replyTo);
+  const replyTo = answered
+    ? stored.length
+      ? stored
+      : await legacyReplyTo(client, message.value, message.encoding)
+    : [];
+  // If every requested destination is the reader's own address, use the
+  // writer. Reply must never pick a bystander from To just to fill the field.
+  const others = replyTo.filter(({ email }) => !own.has(email));
+  const draft = replyDraft(originalOf(message, others), mode, identities);
+  const to = bare(draft.to);
+  const requested = new Set(others.map((value) => value.email));
+  const destinations = to.filter((email) => requested.has(email));
   // Without a date the quote says only who wrote.
   const text = message.dateSent
     ? draft.text
     : draft.text.replace(`On ${quotedDate(new Date(0))}, `, "");
   return {
     account,
-    to: bare(draft.to),
+    ...(destinations.some((email) => email !== sender) ? { replyTo: destinations } : {}),
+    to,
     cc: bare(draft.cc),
     subject: draft.subject,
     text: text.replace(/\r\n/g, "\n").replaceAll(PLACEHOLDER, "an unknown sender"),

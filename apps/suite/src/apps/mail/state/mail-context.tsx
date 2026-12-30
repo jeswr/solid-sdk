@@ -17,6 +17,7 @@ import {
   useState,
 } from "react";
 import { appFolderFetch } from "@/lib/app-folder";
+import { formatDateTime } from "@/lib/dates";
 import { createConcurrentMapper } from "@/lib/parallel";
 import type { PodSession } from "@/lib/session/pod-session";
 import { sessionToast } from "@/lib/session/session-toast";
@@ -46,7 +47,14 @@ import {
   type ThreadRow,
   type ThreadView,
 } from "../lib/client";
-import { MailError, type MessageChange, type Place } from "../lib/model";
+import {
+  inboxMember,
+  MailError,
+  type MessageChange,
+  type Place,
+  returnTime,
+  snoozed,
+} from "../lib/model";
 import { OFFLINE_CHARACTERS, OFFLINE_DAYS, OfflineMail } from "./offline-mail";
 import {
   type Change,
@@ -65,6 +73,8 @@ interface MailContextValue {
   client: MailClient;
   session: PodSession;
   account: string;
+  accountReady: boolean;
+  watchReturn: (at: number | undefined) => void;
   setAccount: (account: string) => void;
   /** The chosen account once the pod's accounts are known; `account` is a guess until then. */
   settledAccount: () => Promise<string>;
@@ -90,10 +100,19 @@ const Context = createContext<MailContextValue | null>(null);
  */
 export const mailAccountKey = (webId: string, accountId?: string) =>
   accountId ? accountPreferenceKey(MAIL_ACCOUNT_KEY, accountId) : legacyMailAccountKey(webId);
-function failure(failed: Failed, of: number): string {
-  const reason = mailErrorMessage(failed.values().next().value);
-  if (of === 1) return reason;
-  return `${failed.size === of ? "The" : `${failed.size} of the`} ${of} conversations couldn't be changed. ${reason}`;
+function failure(failed: Failed, changes: readonly Change[]): string {
+  const reasons = new Map<string, string[]>();
+  for (const { thread, subject } of changes) {
+    if (!failed.has(thread)) continue;
+    const reason = mailErrorMessage(failed.get(thread));
+    const names = reasons.get(reason) ?? [];
+    if (subject) names.push(subject);
+    reasons.set(reason, names);
+  }
+  const details = [...reasons].map(([reason, names]) => [reason, ...names].join(" · ")).join(" ");
+  const of = changes.length;
+  if (of === 1) return details;
+  return `${failed.size === of ? "The" : `${failed.size} of the`} ${of} conversations couldn't be changed. ${details}`;
 }
 /** How long Mail has been quiet before its copy for offline use is renewed. */
 const COPY_MS = 1500;
@@ -143,7 +162,6 @@ export function MailProvider({ session, children }: { session: PodSession; child
     return client;
   }, [session, copy]);
   const leftUnsaved = useLeftUnsaved(session);
-  const [account, choose] = useState("imported");
   const [version, setVersion] = useState(0);
   const versionRef = useRef(0);
   const nextId = useRef(0);
@@ -158,6 +176,38 @@ export function MailProvider({ session, children }: { session: PodSession; child
     versionRef.current++;
     setVersion(versionRef.current);
   }, []);
+  // Sidebar, list and reader can be mounted together. One timer wakes them all,
+  // including on a pageshow from the back-forward cache and after sleep.
+  const [due, watchReturn] = useState<number>();
+  const [returned, announceReturn] = useState<number>();
+  useEffect(() => {
+    if (returned === undefined) return;
+    const clear = setTimeout(() => announceReturn(undefined), 8000);
+    return () => clearTimeout(clear);
+  }, [returned]);
+  useEffect(() => {
+    if (due === undefined) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const check = () => {
+      clearTimeout(timer);
+      const delay = due - Date.now();
+      if (delay <= 0) {
+        announceReturn(due);
+        watchReturn(undefined);
+        invalidate();
+      } else timer = setTimeout(check, Math.min(delay, 60000));
+    };
+    check();
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("focus", check);
+    window.addEventListener("pageshow", check);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("focus", check);
+      window.removeEventListener("pageshow", check);
+    };
+  }, [due, invalidate]);
   // Only the active account this session is for (same WebID and storage) owns the choice: a
   // switch may publish the new active account a render before the new session arrives, and a
   // Solid and an extension account can share a WebID. With a provider but no owning account the
@@ -169,11 +219,24 @@ export function MailProvider({ session, children }: { session: PodSession; child
       ? active.id
       : undefined;
   const accountKey = accountId || !accounts ? mailAccountKey(session.webId, accountId) : undefined;
+  // A new session must settle its own mailbox before its signature can be
+  // loaded or migrated. The old selection can still be here for one render.
+  const [selected, choose] = useState<{
+    client: MailClient;
+    accountKey: string | undefined;
+    name: string;
+  }>();
+  const accountReady = selected?.client === client && selected.accountKey === accountKey;
+  const account = accountReady ? selected.name : "imported";
   const setAccount = useCallback(
     (value: string) => {
       accountChoice.current++;
+      if (settled.current !== value) {
+        watchReturn(undefined);
+        announceReturn(undefined);
+      }
       settled.current = value;
-      choose(value);
+      choose({ client, accountKey, name: value });
       if (!accountKey) return;
       try {
         localStorage.setItem(accountKey, value);
@@ -181,7 +244,7 @@ export function MailProvider({ session, children }: { session: PodSession; child
         /* Private browsing may disable storage. */
       }
     },
-    [accountKey],
+    [accountKey, client],
   );
   useEffect(() => {
     // An Undo or View toast raised for one pod account must not stay on screen under the next.
@@ -211,7 +274,7 @@ export function MailProvider({ session, children }: { session: PodSession; child
     // The person may have chosen one meanwhile, or this may be another person's session by now.
     if (accountChoice.current !== choice) return settled.current ?? name;
     settled.current = name;
-    choose(name);
+    choose({ client, accountKey, name });
     return name;
   }, [client, accountKey, accountId, session.webId]);
   useEffect(() => {
@@ -305,19 +368,25 @@ export function MailProvider({ session, children }: { session: PodSession; child
         const row = rows.get(thread);
         if (!row) continue;
         const { unread = row.unread, starred = row.starred, folders = row.folders } = fields;
-        rows.set(thread, { ...row, unread, starred, ...(folders ? { folders } : {}) });
+        rows.set(thread, {
+          ...row,
+          unread,
+          starred,
+          ...(folders ? { folders } : {}),
+          ...("snoozedUntil" in fields ? { snoozedUntil: fields.snoozedUntil } : {}),
+        });
       }
       setPatches((current) => [...current, ...added]);
       waiting.current++;
       const attempt = () =>
         work().catch((error: unknown): Failed => new Map(changes.map((c) => [c.thread, error])));
-      const lost = (failed: Failed): Unsaved | undefined =>
+      const lost = (failed: Failed): (Unsaved & { detail: string }) | undefined =>
         failed.size
           ? {
               app: "Mail",
               what: "mail",
               act,
-              detail: failure(failed, changes.length),
+              detail: failure(failed, changes),
               retry: () => attempt().then(lost),
             }
           : undefined;
@@ -331,8 +400,7 @@ export function MailProvider({ session, children }: { session: PodSession; child
           }),
         );
         const unsaved = lost(failed);
-        if (unsaved && mounted.current)
-          sessionToast(session).error(failure(failed, changes.length));
+        if (unsaved && mounted.current) sessionToast(session).error(unsaved.detail);
         else if (unsaved) leftUnsaved(unsaved);
         if (!--waiting.current) invalidate();
         return failed;
@@ -347,6 +415,8 @@ export function MailProvider({ session, children }: { session: PodSession; child
       client,
       session,
       account,
+      accountReady,
+      watchReturn,
       setAccount,
       settledAccount,
       version,
@@ -361,6 +431,7 @@ export function MailProvider({ session, children }: { session: PodSession; child
       client,
       session,
       account,
+      accountReady,
       setAccount,
       settledAccount,
       version,
@@ -372,7 +443,14 @@ export function MailProvider({ session, children }: { session: PodSession; child
       run,
     ],
   );
-  return <Context value={value}>{children}</Context>;
+  return (
+    <Context value={value}>
+      <span className="sr-only" role="status" aria-live="polite">
+        {returned !== undefined && <span key={returned}>Snoozed mail is back in your Inbox.</span>}
+      </span>
+      {children}
+    </Context>
+  );
 }
 export function useMail() {
   useDateRefresh();
@@ -456,13 +534,29 @@ function useSettled(): <T>(read: () => Promise<T>) => Promise<T> {
   };
 }
 export function useFolders() {
-  const { client, account, patches } = useMail();
+  const { client, account, patches, watchReturn } = useMail();
   const settled = useSettled();
   const result = useResource(() => settled(() => client.folders(account)), `folders:${account}`);
+  const inbox = result.data?.find((folder) => folder.key === "inbox");
+  const due = inbox?.nextReturn?.getTime();
+  useEffect(() => {
+    if (result.status === "ready") watchReturn(due);
+  }, [result.status, due, watchReturn]);
   const missing = missingFrom(patches, result.loadedVersion);
+  const folders = result.data?.slice();
+  // A virtual view, never a folder offered for filing.
+  folders?.splice(1, 0, {
+    key: "snoozed",
+    iri: folderIriFromKey(client.root(account), "snoozed"),
+    title: "Snoozed",
+    system: true,
+    stored: false,
+    total: inbox?.sleeping?.total ?? 0,
+    unread: inbox?.sleeping?.unread ?? 0,
+  });
   return {
     ...result,
-    data: result.data?.map((folder) => ({
+    data: folders?.map((folder) => ({
       ...folder,
       unread: patchedCount(folder.key, folder.unread, missing),
     })),
@@ -532,6 +626,7 @@ export function useThread(iri: string) {
     if (patch.thread === iri) Object.assign(fields, patch.fields);
   const data = result.data && {
     ...result.data,
+    ...("snoozedUntil" in fields ? { snoozedUntil: fields.snoozedUntil } : {}),
     messages: result.data.messages.map((message) => ({
       ...message,
       ...(fields.unread === undefined ? {} : { read: !fields.unread }),
@@ -549,7 +644,7 @@ export function useMailSearch(query: string) {
   );
   return { ...result, data: usePatchedRows(result.data, result.loadedVersion) };
 }
-type Conversation = Pick<ThreadRow, "iri" | "subject">;
+type Conversation = Pick<ThreadRow, "iri" | "subject" | "snoozedUntil">;
 const MOVED: Record<Place, string> = {
   inbox: "moved to Inbox",
   archive: "archived",
@@ -598,6 +693,7 @@ export function useMailActions() {
     threads: Iterable<string>,
     plan: (thread: string, messages: FiledMessage[]) => Iterable<readonly [string, MessageChange]>,
     planned?: () => void,
+    written?: Set<string>,
   ): Promise<Failed> => {
     const failed: Failed = new Map();
     const changes = new Map<string, MessageChange>();
@@ -614,7 +710,9 @@ export function useMailActions() {
       }
     });
     planned?.();
-    for (const { iri, error } of (await client.change(changes)).failed) {
+    const result = await client.change(changes);
+    if (written) for (const iri of result.done) written.add(iri);
+    for (const { iri, error } of result.failed) {
       const thread = threadOf.get(iri) as string;
       if (!failed.has(thread)) failed.set(thread, error);
     }
@@ -704,7 +802,7 @@ export function useMailActions() {
     if (from === "drafts") return false;
     const threads = conversations.map(({ iri }) => iri);
     const shown = new Map(threads.map((iri) => [iri, rows.get(iri)]));
-    const changes = threads.map((iri) => change(iri, { place }));
+    const changes = threads.map((iri) => change(iri, { place, snoozedUntil: undefined }));
     const before = new Map<string, Map<string, MessageChange>>();
     const id = `mail-move-${crypto.randomUUID()}`;
     let offered = false;
@@ -732,11 +830,16 @@ export function useMailActions() {
           threads,
           (thread, messages) => {
             const moves = placement(messages, place, from);
-            const original = new Map(messages.map(({ iri, labels }) => [iri, placesOf(labels)]));
+            const original = new Map(messages.map((message) => [message.iri, message]));
             const undo = new Map<string, MessageChange>();
             for (const { iri, placed, places } of moves) {
-              if (!placed)
-                undo.set(iri, { places: original.get(iri) as Place[], ifPlaces: places });
+              const message = original.get(iri);
+              if (!placed && message)
+                undo.set(iri, {
+                  places: placesOf(message.labels),
+                  ifPlaces: places,
+                  ...(message.snoozedUntil ? { snoozedUntil: message.snoozedUntil } : {}),
+                });
             }
             // Kept even when the move fails part way, so Undo can repair either outcome.
             if (undo.size) before.set(thread, undo);
@@ -858,6 +961,90 @@ export function useMailActions() {
     else if (name !== undefined && !failed.size) notify(`Already labelled “${name}”`);
     return !failed.size;
   };
+  const snooze = async (conversations: readonly Conversation[], until: Date | null) => {
+    if (until && !snoozed(until)) {
+      notify.error("Choose a time in the future.");
+      return false;
+    }
+    const expected = new Map(conversations.map((row) => [row.iri, row.snoozedUntil?.getTime()]));
+    const threads = [...expected.keys()];
+    const shown = new Map(threads.map((iri) => [iri, rows.get(iri)]));
+    const changes = conversations.map(({ iri, subject }) => {
+      const folders = shown
+        .get(iri)
+        ?.folders?.map((key) =>
+          key === "inbox" || key === "snoozed" ? (until ? "snoozed" : "inbox") : key,
+        );
+      return {
+        ...change(iri, { snoozedUntil: until ?? undefined, ...(folders ? { folders } : {}) }),
+        subject,
+      };
+    });
+    const previous = new Map<string, Map<string, MessageChange>>();
+    const next = new Map<string, Map<string, MessageChange>>();
+    const plan = (thread: string, messages: FiledMessage[]) => {
+      // A different device may have changed the time while the chooser was open.
+      // Also guard each member below against a change after this read.
+      const current = returnTime(
+        messages.map(({ labels, snoozedUntil }) => ({ folderIris: labels, snoozedUntil })),
+      );
+      if (current?.getTime() !== expected.get(thread)) throw new MailError("conflict", 412);
+      if (until && !snoozed(until)) throw new TypeError("Choose a time in the future.");
+      const back = new Map<string, MessageChange>();
+      const edits = new Map<string, MessageChange>();
+      for (const { iri, labels, snoozedUntil } of messages) {
+        if (!inboxMember(labels)) continue;
+        back.set(iri, { snoozedUntil: snoozedUntil ?? null, ifSnoozedUntil: until });
+        edits.set(iri, { snoozedUntil: until, ifSnoozedUntil: snoozedUntil ?? null });
+      }
+      if (!edits.size) throw new MailError("conflict", 412);
+      previous.set(thread, back);
+      next.set(thread, edits);
+      return edits;
+    };
+    const applyTimes = (patches: Change[], undo: boolean) => {
+      let pending = patches.map(({ thread }) => thread);
+      const restore = (thread: string) => previous.get(thread) as Map<string, MessageChange>;
+      const reverse = undo ? next : previous;
+      return run(
+        patches,
+        async () => {
+          const written = new Set<string>();
+          const failed = await save(pending, undo ? restore : plan, undefined, written);
+          // A retry after leaving Mail applies only to the failures. Already
+          // successful conversations may have been changed again since.
+          pending = [...failed.keys()];
+          // The same protection applies when Undo itself stops part way through.
+          const rollback = new Map(
+            pending
+              .flatMap((thread) => [...(reverse.get(thread) ?? [])])
+              .filter(([iri]) => written.has(iri)),
+          );
+          if (rollback.size) await client.change(rollback);
+          return failed;
+        },
+        undo ? "put back" : "save",
+      );
+    };
+    const failed = await applyTimes(changes, false);
+    const done = changes.filter((c) => !failed.has(c.thread));
+    if (done.length) {
+      const undo = async () => {
+        const restore = done.map((c) => {
+          const row = shown.get(c.thread);
+          return { ...undone(c, row), subject: c.subject };
+        });
+        const back = await applyTimes(restore, true);
+        if (back.size) throw new Error("Couldn't put the mail back.");
+      };
+      offerUndo(
+        said(until ? `snoozed until ${formatDateTime(until)}` : "returned to Inbox", done.length),
+        undo,
+        `mail-snooze-${crypto.randomUUID()}`,
+      );
+    }
+    return !failed.size;
+  };
   const forRows = async (shown: readonly ThreadRow[], kind: "read" | "star", on = true) => {
     const threads = shown.map(({ iri }) => iri);
     const changes = threads.map((iri) =>
@@ -873,6 +1060,7 @@ export function useMailActions() {
   return {
     markRead,
     markAllRead,
+    snooze,
     star,
     move,
     deleteForever,

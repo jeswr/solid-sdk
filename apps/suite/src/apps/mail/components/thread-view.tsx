@@ -24,7 +24,13 @@ import { encodeRef } from "@/lib/refs";
 import { sessionToast } from "@/lib/session/session-toast";
 import { AppHeading } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
-import { type AttachmentView, type MessageView, mailErrorMessage, placesOf } from "../lib/client";
+import {
+  type AttachmentView,
+  legacyReplyTo,
+  type MessageView,
+  mailErrorMessage,
+  placesOf,
+} from "../lib/client";
 import { PLACES, type Place } from "../lib/model";
 import { downloadMessage } from "../state/files";
 import { useFolders, useMail, useMailActions, useThread } from "../state/mail-context";
@@ -45,6 +51,7 @@ import { MailText } from "./mail-text";
 import { MessageHtml } from "./message-html";
 import { printWhenReady } from "./print";
 import { ReplyActions, replyHref } from "./reply-actions";
+import { SnoozeButton, SnoozeDialog } from "./snooze";
 import { ThreadShortcuts } from "./thread-shortcuts";
 
 const Invitation = lazy(() =>
@@ -91,6 +98,7 @@ function addressees({ to, cc, bcc = [] }: MessageView): string {
 
 function MessageCard({
   message,
+  ownAddresses,
   thread,
   last,
   expandAll,
@@ -98,6 +106,7 @@ function MessageCard({
   onPrint,
 }: {
   message: MessageView;
+  ownAddresses: ReadonlySet<string> | undefined;
   thread: string;
   last: boolean;
   expandAll: boolean | undefined;
@@ -105,13 +114,26 @@ function MessageCard({
   printing: boolean;
   onPrint: () => void;
 }) {
-  const { session } = useMail();
+  const { client, session } = useMail();
   const [open, setOpen] = useState(last || !message.read);
   /** For this visit only: whether images from the web are shown is not kept anywhere. */
   const [showImages, setShowImages] = useState(false);
   useEffect(() => {
     if (expandAll !== undefined) setOpen(expandAll);
   }, [expandAll]);
+  const [legacy, setLegacy] = useState<string[]>([]);
+  const stored = message.replyTo;
+  useEffect(() => {
+    if (!open || message.fromMe || stored?.length !== 0 || !message.originalUrl) return;
+    let live = true;
+    void legacyReplyTo(client, message.iri, message.originalUrl).then((addresses) => {
+      if (live) setLegacy(addresses.map((a) => a.email));
+    });
+    return () => {
+      live = false;
+    };
+  }, [client, open, message.fromMe, message.iri, message.originalUrl, stored?.length]);
+  const destinations = stored?.length ? stored : legacy;
   if (printing && message.draft) return null;
   const visible = printing || open;
   const said = message.quoted.segments
@@ -120,6 +142,14 @@ function MessageCard({
     .join("");
   const sender = person(message.from);
   const mine = message.fromMe;
+  // Details retain the original header. The notice above the message should
+  // agree with Reply even when the header includes one of my addresses.
+  const others = destinations.filter((value) => !ownAddresses?.has(value));
+  const different =
+    !mine &&
+    destinations.some(
+      (value) => value.toLowerCase() !== (sender.address ?? message.from).toLowerCase(),
+    );
   const initials = sender.name
     .split(/[\s@.]+/)
     .slice(0, 2)
@@ -166,6 +196,15 @@ function MessageCard({
           </time>
         )}
       </button>
+      {visible && different && (
+        <p className="mail-reply-destination">
+          Reply to:{" "}
+          <bdi dir="ltr">
+            {others.length ? others.join(", ") : (sender.address ?? message.from)}
+          </bdi>
+          {others.length < destinations.length && " (your own addresses are left out)"}
+        </p>
+      )}
       {visible && (
         <div className="mail-message-content">
           {message.html !== undefined ? (
@@ -240,6 +279,12 @@ function MessageCard({
                 <dl className="mail-details">
                   <dt>From</dt>
                   <dd>{message.from}</dd>
+                  {destinations.length > 0 && (
+                    <>
+                      <dt>Reply to</dt>
+                      <dd dir="ltr">{destinations.join(", ")}</dd>
+                    </>
+                  )}
                   <dt>To</dt>
                   <dd>{message.to.join(", ") || "Undisclosed recipients"}</dd>
                   {message.cc.length > 0 && (
@@ -313,6 +358,7 @@ export function ThreadView({
   const online = useConnectionState() === "online" && !offlineCopy;
   const actions = useMailActions();
   const router = useRouter();
+  const [choosing, setChoosing] = useState<{ iri: string; subject: string; snoozedUntil?: Date }>();
   const [deleting, setDeleting] = useState(false);
   const pathname = usePathname();
   const params = useSearchParams();
@@ -411,6 +457,12 @@ export function ThreadView({
           const sentLabels = new Set(sent.flatMap((m) => m.labels));
           const from = placeOf(sent, folder);
           const conversation = [{ iri, subject: thread.subject }];
+          const offerSnooze = () =>
+            setChoosing({
+              iri,
+              subject: thread.subject,
+              ...(thread.snoozedUntil ? { snoozedUntil: thread.snoozedUntil } : {}),
+            });
           const move = (place: Place) => {
             void actions.move(conversation, place, from);
             goOn();
@@ -429,6 +481,21 @@ export function ThreadView({
           };
           return (
             <>
+              {choosing?.iri === iri && (
+                <SnoozeDialog
+                  until={choosing.snoozedUntil}
+                  close={() => setChoosing(undefined)}
+                  choose={(date) => {
+                    setChoosing(undefined);
+                    void actions.snooze([choosing], date);
+                    // Opening the next message here would mark it read.
+                    if (folder !== "snoozed" || !date) close();
+                  }}
+                />
+              )}
+              {thread.snoozedUntil && (
+                <p className="mail-muted">Snoozed until {formatDateTime(thread.snoozedUntil)}</p>
+              )}
               <div className="mail-actions">
                 <Link
                   className="mail-back"
@@ -444,6 +511,9 @@ export function ThreadView({
                 </Link>
                 {sent.length > 0 && (
                   <>
+                    {from === "inbox" && (
+                      <SnoozeButton onClick={offerSnooze} until={thread.snoozedUntil} />
+                    )}
                     <FilingButtons
                       from={from}
                       onMove={move}
@@ -473,6 +543,7 @@ export function ThreadView({
                   previous={() => step(-1)}
                   close={close}
                   answer={(mode) => once(() => router.push(replyHref(latest.iri, mode)))()}
+                  {...(from === "inbox" ? { snooze: offerSnooze } : {})}
                   star={once(() => void actions.star(iris, !starred, iri))}
                   unread={once(() => void actions.markRead(iris, false, iri))}
                   {...(from === "trash" || from === "spam"
@@ -569,6 +640,7 @@ export function ThreadView({
                 <MessageCard
                   key={m.iri}
                   message={m}
+                  ownAddresses={thread.ownAddresses}
                   thread={thread.iri}
                   last={i === thread.messages.length - 1}
                   expandAll={expandAll}

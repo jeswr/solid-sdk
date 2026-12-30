@@ -9,7 +9,7 @@ import { act, click, h, key, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
-  actions: { forRows: vi.fn(), move: vi.fn(), deleteForever: vi.fn() },
+  actions: { snooze: vi.fn(), forRows: vi.fn(), move: vi.fn(), deleteForever: vi.fn() },
 }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mocks.push, replace: vi.fn() }),
@@ -23,6 +23,7 @@ vi.mock("../src/apps/mail/state/mail-context", () => ({
   useFolders: () => ({ status: "ready", data: [] }),
 }));
 
+import { localTime, presets } from "../src/apps/mail/components/snooze";
 import { ThreadList } from "../src/apps/mail/components/thread-list";
 
 const WIDTH = 300;
@@ -192,14 +193,19 @@ it("puts the buttons of only the active row in the Tab order", async () => {
     [...rowOf(host, name).querySelectorAll<HTMLElement>(".mail-row-quick button")].map(
       (each) => each.tabIndex,
     );
+  expect(
+    [...rowOf(host, "A").querySelectorAll(".mail-row-quick button")].map((control) =>
+      control.getAttribute("aria-label"),
+    ),
+  ).toEqual(["Snooze: A", "Archive: A", "Delete: A", "Mark read: A"]);
   expect([stops("A"), stops("B")]).toEqual([
-    [0, 0, 0],
-    [-1, -1, -1],
+    [0, 0, 0, 0],
+    [-1, -1, -1, -1],
   ]);
   await act(() => rowOf(host, "B").focus());
   expect([stops("A"), stops("B")]).toEqual([
-    [-1, -1, -1],
-    [0, 0, 0],
+    [-1, -1, -1, -1],
+    [0, 0, 0, 0],
   ]);
 });
 it("asks before a row's Delete for good, and offers the way back", async () => {
@@ -236,4 +242,134 @@ it("leaves Drafts to the editor, including swipes, row actions and filing keys",
   expect(document.activeElement).toBe(rowOf(host, "B"));
   await key(rowOf(host, "B"), "Enter");
   expect(mocks.push).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("/mail/t/"));
+});
+
+const picker = () => document.querySelector<HTMLElement>('[role="dialog"]')!;
+const pick = (name: string) =>
+  [...picker().querySelectorAll("button")].find((b) => b.textContent?.startsWith(name))!;
+it("offers all four times from the row and the b key, with no change to read state", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2027, 2, 27, 10));
+  try {
+    const { host } = await mount(list());
+    await click(button(host, "Snooze: B")!);
+    expect(
+      [...picker().querySelectorAll(".mail-preset")].map((b) => b.firstChild?.textContent),
+    ).toEqual(["Later today", "Tomorrow", "This weekend", "Next week"]);
+    await click(pick("Cancel"));
+    expect(mocks.actions.snooze).not.toHaveBeenCalled();
+    await key(rowOf(host, "B"), "b");
+    await click(pick("Tomorrow"));
+    expect(mocks.actions.snooze).toHaveBeenCalledExactlyOnceWith(
+      [rows[1]],
+      new Date(2027, 2, 28, 9),
+    );
+    expect(mocks.actions.forRows).not.toHaveBeenCalled();
+    expect(mocks.push).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("offers a selection via right click, with a way to remove its return time", async () => {
+  for (const row of rows) row.snoozedUntil = new Date(Date.now() + 3600000);
+  const { host } = await mount(list("snoozed", "Snoozed"));
+  const row = (name: string) => rowOf(host, name);
+  for (const name of ["A", "B"]) await click(row(name).querySelector("input")!);
+  expect(button(host, "Change snooze time")).toBeTruthy();
+  const menu = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+  await act(() => row("B").querySelector("a")!.dispatchEvent(menu));
+  expect(menu.defaultPrevented).toBe(true);
+  await click(pick("Unsnooze"));
+  expect(mocks.actions.snooze).toHaveBeenCalledExactlyOnceWith(rows.slice(0, 2), null);
+});
+it("opens on a steady long press without a following click or interfering with a swipe", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const { host } = await mount(list());
+    const link = rowOf(host, "B").querySelector("a")!;
+    const fire = (kind: string, x: number) =>
+      act(() =>
+        link.dispatchEvent(
+          Object.assign(new Event(kind, { bubbles: true }), {
+            isPrimary: true,
+            pointerType: "touch",
+            clientX: x,
+            clientY: 20,
+          }),
+        ),
+      );
+    await fire("pointerdown", 80);
+    await fire("pointermove", 110);
+    await act(() => vi.advanceTimersByTime(600));
+    expect(picker()).toBeNull();
+    await fire("pointerdown", 80);
+    await fire("pointermove", 83);
+    await act(() => vi.advanceTimersByTime(600));
+    expect(picker()).toBeTruthy();
+    await fire("pointerup", 84);
+    const clicked = new MouseEvent("click", { detail: 1, bubbles: true, cancelable: true });
+    await act(() => link.dispatchEvent(clicked));
+    expect(clicked.defaultPrevented).toBe(true);
+    await click(pick("Next week"));
+    expect(mocks.actions.snooze).toHaveBeenCalledWith([rows[1]], expect.any(Date));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("requires a future local date and time, and refuses the hour skipped in spring", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2027, 2, 27, 10));
+  try {
+    const { host } = await mount(list());
+    await click(button(host, "Snooze: A")!);
+    const field = picker().querySelector("input")!;
+    const submit = async (value: string) => {
+      await act(() => {
+        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(
+          field,
+          value,
+        );
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(() =>
+        field.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+      );
+    };
+    await submit("tomorrow");
+    expect(picker().textContent).toContain("Include a date and time");
+    await submit("yesterday 10am");
+    expect(picker().textContent).toContain("future");
+    await submit("tomorrow 1:30am");
+    expect(picker().textContent).toContain("clocks change");
+    expect(mocks.actions.snooze).not.toHaveBeenCalled();
+    await submit("tomorrow 5pm");
+    expect(mocks.actions.snooze).toHaveBeenCalledExactlyOnceWith(
+      [rows[0]],
+      new Date("2027-03-28T16:00:00Z"),
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("offers the current time when changing one snooze and closes on Escape without saving", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2027, 9, 25, 8));
+  try {
+    const first = rows[0]!;
+    first.snoozedUntil = new Date(2027, 9, 31, 10, 45);
+    const { host } = await mount(list("snoozed", "Snoozed"));
+    await click(button(host, "Change snooze time: A")!);
+    expect(picker().textContent).toContain("Back in the Inbox on");
+    expect(picker().querySelector("input")?.value).toContain("10:45");
+    await key(picker(), "Escape");
+    expect(picker()).toBeNull();
+    expect(mocks.actions.snooze).not.toHaveBeenCalled();
+    const nextMonday = presets(new Date()).find((option) => option.name === "Next week");
+    expect(nextMonday?.date).toEqual(new Date(2027, 10, 1, 9));
+    expect(localTime("bad date")).toBeNull();
+    expect(localTime("2027-10-31T01:30:00.000Z")?.toISOString()).toBe("2027-10-31T00:30:00.000Z");
+  } finally {
+    vi.useRealTimers();
+  }
 });

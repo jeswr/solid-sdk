@@ -769,7 +769,7 @@ test("Contacts keeps a new person's first contact, with a label, and Ask answers
   );
 });
 
-test("Mail keeps an imported mailbox", async ({ page }) => {
+test("Mail keeps an imported mailbox", async ({ page, browser }) => {
   await page.goto("/mail/inbox");
   await expect(page.getByRole("heading", { name: "Can't reach your storage" })).toHaveCount(0);
   await page.goto("/mail/import");
@@ -796,10 +796,72 @@ test("Mail keeps an imported mailbox", async ({ page }) => {
   await reload(page);
   await expect(main(page).getByText("Spare seedlings").first()).toBeVisible();
 
-  // Deleting moves it to Trash, on the server too; from there it can come back or go for good.
+  await page.goto("/mail/settings");
+  const signature = page.getByRole("textbox", { name: "Signature", exact: true });
+  const saveSignature = async (text: string) => {
+    const [written] = await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          response.request().method() === "PUT" &&
+          response.url().endsWith("/settings.ttl") &&
+          new URL(response.url()).pathname.includes("/mail/"),
+      ),
+      signature.fill(text),
+    ]);
+    expect(written.ok()).toBe(true);
+    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+    return written;
+  };
+  const settings = await saveSignature("Robin, plot 12");
+  expect(settings.request().headers()["if-none-match"]).toBe("*");
+  // Use the live browser's host mapping with a separate, signed-out context.
+  const visitor = await browser.newPage({ ignoreHTTPSErrors: true });
+  try {
+    expect([401, 403, 404]).toContain((await visitor.goto(settings.url()))?.status());
+  } finally {
+    await visitor.close();
+  }
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage))
+      if (key.startsWith("suite.mail.signature.copy.")) localStorage.removeItem(key);
+  });
+  await reload(page);
+  await expect(signature).toHaveValue("Robin, plot 12");
+  const changed = await saveSignature("Robin, plot 12\nGarden club");
+  expect(changed.url()).toBe(settings.url());
+  expect(changed.request().headers()["if-match"]).toBeTruthy();
+  await reload(page, "/mail/inbox");
   const row = page.locator("tr[data-thread]").filter({ hasText: "Spare seedlings" });
   const saved = () =>
     expect(page.getByRole("status", { name: "Mail save status", exact: true })).toHaveText("");
+  await row.getByRole("checkbox").check();
+  await button(page, "Snooze").click();
+  const [snooze] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === "PUT" &&
+        new URL(response.url()).pathname.includes("/messages/") &&
+        response.url().endsWith(".ttl"),
+    ),
+    page
+      .getByRole("dialog")
+      .getByRole("button", { name: /^Tomorrow/ })
+      .click(),
+  ]);
+  expect(snooze.ok()).toBe(true);
+  expect(snooze.request().headers()["if-match"]).toBeTruthy();
+  await expect(row).toHaveCount(0);
+  await saved();
+  await reload(page, "/mail/snoozed");
+  await expect(row).toContainText("Snoozed until");
+  await row.getByRole("checkbox").check();
+  await button(page, "Change snooze time").click();
+  await button(page, "Unsnooze").click();
+  await expect(row).toHaveCount(0);
+  await saved();
+  await reload(page, "/mail/inbox");
+  await expect(row).toBeVisible();
+  // Deleting moves it to Trash, on the server too; from there it can come back or go for good.
   await row.getByRole("checkbox").check();
   await button(page, "Delete").click();
   await expect(row).toHaveCount(0);

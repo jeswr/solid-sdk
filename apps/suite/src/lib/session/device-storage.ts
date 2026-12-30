@@ -55,6 +55,7 @@ export type DeviceStorage = Pick<Storage, "length" | "key" | "getItem" | "setIte
 /** The kinds of unsaved work counted from this list (see `KeptChanges`). */
 export type UnsavedKind =
   | "noteDrafts"
+  | "signatures"
   | "calendar"
   | "contacts"
   | "deletions"
@@ -211,7 +212,30 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     copy: "offline",
   },
   // Often a name, a job and a phone number.
-  { prefix: "suite.mail.signature.v1.", owns: byWebId, shared: true, atSignOut: "delete" },
+  {
+    prefix: "suite.mail.signature.v1.",
+    owns: byWebId,
+    shared: true,
+    atSignOut: "unsaved",
+    counts: "signatures",
+    items: (rest) => [rest],
+  },
+  {
+    prefix: "suite.mail.signature.pending.v1.",
+    owns: byJson,
+    shared: true,
+    atSignOut: "unsaved",
+    counts: "signatures",
+    items: (rest) => [rest],
+  },
+  {
+    prefix: "suite.mail.signature.copy.v1.",
+    owns: (rest, account, value) =>
+      byJson(rest, account, value) &&
+      (!account.storageUrl || (parsed(rest) as unknown[])[1] === account.storageUrl),
+    atSignOut: "delete",
+    copy: true,
+  },
   {
     prefix: "suite.mail.cache.v1.",
     owns: byWebId,

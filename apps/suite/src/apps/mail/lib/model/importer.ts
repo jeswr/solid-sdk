@@ -207,12 +207,19 @@ export async function parseEmail(
   const body = mailBodyText(email.text, email.html);
   message.body = body.body;
   message.sender = addresses(email.from ? [email.from] : [])[0];
+  // Keep this out of contentName and identity. A second export can have different headers.
+  for (const iri of addresses(email.replyTo)) message.replyTo.add(iri);
   for (const iri of addresses(email.to ?? [])) message.to.add(iri);
   for (const iri of addresses(email.cc ?? [])) message.cc.add(iri);
   for (const iri of addresses(email.bcc ?? [])) message.bcc.add(iri);
   const sent = sentDate(email);
   message.dateSent = sent ?? sentDate(email, hints.separator);
-  for (const entry of [email.from, ...(email.to ?? []), ...(email.cc ?? [])]) {
+  for (const entry of [
+    ...(email.replyTo ?? []),
+    email.from,
+    ...(email.to ?? []),
+    ...(email.cc ?? []),
+  ]) {
     if (!entry) continue;
     for (const contact of entry.group ?? [entry]) {
       const iri = addresses([contact])[0];

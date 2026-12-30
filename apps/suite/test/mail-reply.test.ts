@@ -22,6 +22,7 @@ import {
   MAX_OWNER_ADDRESSES,
   MailboxDataset,
   MailError,
+  parseEmail,
   readOwnerAddresses,
   recordOwnerAddresses,
 } from "../src/apps/mail/lib/model";
@@ -256,12 +257,20 @@ describe("reply prefill", () => {
       subject: `List\n${header}`,
       body: "Reply-To: body@example.org\n\nHello",
     });
-    async function answer(header: string, from = MAILS[0]!.from) {
+    async function answer(header: string, from = MAILS[0]!.from, legacy = false) {
       const pod = createDemoPod({ root });
       const client = new MailClient(pod.fetch, root);
       await client.importMailbox(account, chunks(mbox([{ ...list(header), from }])));
       const [row] = await client.search(account, "");
       const { iri } = (await client.thread(row!.iri)).messages[0]!;
+      // Reproduce a pre-1.1 import for the original-file fallback tests.
+      const stored = (await client.store.load(iri.replace("#it", ""))).mailbox.message(iri);
+      if (legacy) {
+        expect(stored.replyTo.size).toBeGreaterThan(0);
+        await client.store.mutate(iri.replace("#it", ""), (box) =>
+          box.message(iri).replyTo.clear(),
+        );
+      }
       const fetched = vi.spyOn(client, "binaryFetch");
       return {
         client,
@@ -276,7 +285,11 @@ describe("reply prefill", () => {
     it.each([
       403, 404,
     ])("uses stored reply addresses without needing the original (%i)", async (status) => {
-      const { client, iri, to, fetched } = await answer("Reply-To: old@example.org");
+      const { client, iri, to, fetched } = await answer(
+        "Reply-To: old@example.org",
+        undefined,
+        true,
+      );
       await client.store.mutate(iri.replace("#it", ""), (box) => {
         box
           .message(iri)
@@ -292,12 +305,94 @@ describe("reply prefill", () => {
       expect(await to("forward")).toEqual({ to: [], cc: [] });
       expect(fetched).not.toHaveBeenCalled();
     });
+    it("keeps names stable with or without Reply-To and never redirects a re-import", async () => {
+      const raw = (reply: string) =>
+        new TextEncoder().encode(
+          [
+            "From: a@example.org",
+            "Subject: Cakes",
+            "To: b@example.org",
+            ...(reply ? [reply] : []),
+            "",
+            "Meet at three",
+          ].join("\r\n"),
+        );
+      const original = await parseEmail(raw(""), root, account, undefined);
+      const redirected = await parseEmail(raw("Reply-To: c@example.org"), root, account, undefined);
+      expect(original.message).toBe(redirected.message);
+      expect(await original.contentName()).toBe(await redirected.contentName());
+      const { client, iri, to } = await answer("Reply-To: list@example.org");
+      await client.importMailbox(account, chunks(mbox([list("Reply-To: elsewhere@example.org")])));
+      expect((await client.search(account, "")).map((row) => row.subject)).toEqual(["List"]);
+      expect((await client.thread(iri)).messages).toHaveLength(1);
+      expect((await to("reply")).to).toEqual(["list@example.org"]);
+    });
+    it("shows only the requested reply address for Reply all, without other To or owner addresses", async () => {
+      const { client, iri } = await answer("Reply-To: List <desk@example.org>, Sam@example.net");
+      await client.store.mutate(iri.replace("#it", ""), (box) => {
+        const message = box.message(iri);
+        message.to.add("mailto:friend@example.org");
+        message.cc.add("mailto:DESK@example.org");
+      });
+      const draft = await replyPrefill(client, iri, "all");
+      expect(draft.replyTo).toEqual(["desk@example.org"]);
+      expect(draft.to).toEqual(["desk@example.org", "friend@example.org"]);
+      expect(draft.cc).toEqual(["alex@example.org", "noel@example.org"]);
+    });
+    it("handles a malformed sender in connector mail, and ignores unsafe and empty reply fields", async () => {
+      const { client, iri, to } = await answer("Reply-To:");
+      expect((await to("reply")).to).toEqual(["mira@example.org"]);
+      await client.store.mutate(iri.replace("#it", ""), (box) => {
+        const message = box.message(iri);
+        message.sender = "mailto:%FF@example.org";
+        message.replyTo
+          .add("mailto:%FF@example.org")
+          .add("mailto:bad@example.org%0AAnother-Header%3A%20x")
+          .add("mailto:valid@example.org");
+      });
+      expect((await client.thread(iri)).messages[0]?.replyTo).toEqual(["valid@example.org"]);
+      expect((await to("reply")).to).toEqual(["valid@example.org"]);
+    });
+    it("reads only complete legacy headers inside the byte limit, including across stream chunks", async () => {
+      const { to, fetched } = await answer("Reply-To: hidden@example.org", undefined, true);
+      fetched.mockResolvedValueOnce(
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              for (const block of [
+                "Reply-To: Team: FIRST@example.org, first@example.org, nobody;\r",
+                "\n",
+                "\r",
+                "\nReply-To: body@example.org",
+              ])
+                controller.enqueue(new TextEncoder().encode(block));
+              controller.close();
+            },
+          }),
+        ),
+      );
+      expect((await to("reply")).to).toEqual(["first@example.org"]);
+      fetched.mockResolvedValueOnce(
+        new Response(`X: ${"é".repeat(132000)}\r\nReply-To: late@example.org\r\n\r\n`),
+      );
+      expect((await to("reply")).to).toEqual(["mira@example.org"]);
+    });
     it("uses the original header when no stored reply address is usable", async () => {
-      const { client, iri, to } = await answer("Reply-To: rota@example.org");
+      const { client, iri, to } = await answer("Reply-To: rota@example.org", undefined, true);
       await client.store.mutate(iri.replace("#it", ""), (box) => {
         box.message(iri).replyTo.add("mailto:nobody").add("mailto:%FF@example.org");
       });
       expect((await to("reply")).to).toEqual(["rota@example.org"]);
+    });
+    it("keeps the imported header in the pod and shows the destination without a display name", async () => {
+      const { client, iri, to, fetched } = await answer(
+        "Reply-To: =?utf-8?q?Zo=C3=AB?= <desk@example.org>, DESK@example.org",
+      );
+      const message = (await client.thread(iri)).messages[0]!;
+      expect(message.replyTo).toEqual(["desk@example.org"]);
+      expect(await to("reply")).toEqual({ to: ["desk@example.org"], cc: [] });
+      expect(fetched).not.toHaveBeenCalled();
+      expect((await replyPrefill(client, iri, "reply")).replyTo).toEqual(["desk@example.org"]);
     });
     it("answers the addresses the writer asked for, and leaves the reader's own out", async () => {
       const { to } = await answer(
@@ -308,6 +403,23 @@ describe("reply prefill", () => {
         to: ["rota@example.org", "zoe@example.org"],
         cc: ["alex@example.org", "noel@example.org"],
       });
+    });
+    it("falls back to the sender when every requested address belongs to the reader", async () => {
+      const { client, iri } = await answer("Reply-To: SAM@example.net, alias@example.org");
+      await client.store.mutate(iri.replace("#it", ""), (box) =>
+        box.message(iri).to.add("mailto:colleague@example.org"),
+      );
+      const reader = new MailClient(client.store.fetch, root, "mailto:ALIAS%40example.org");
+      const view = await reader.thread(iri);
+      expect(view.ownAddresses?.has("alias@example.org")).toBe(true);
+      expect(view.ownAddresses?.has("sam@example.net")).toBe(true);
+      expect(view.messages[0]?.replyTo).toEqual(["sam@example.net", "alias@example.org"]);
+      const reply = await replyPrefill(reader, iri, "reply");
+      expect(reply.to).toEqual(["mira@example.org"]);
+      expect(reply.replyTo).toBeUndefined();
+      const all = await replyPrefill(reader, iri, "all");
+      expect(all.to).toEqual(["mira@example.org", "colleague@example.org"]);
+      expect(all.cc).toEqual(["alex@example.org", "noel@example.org"]);
     });
     it("answers a named group, and the sender when no address can be used", async () => {
       const group = await answer("Reply-To: Rota: a@example.org, b@example.org;");
@@ -329,7 +441,11 @@ describe("reply prefill", () => {
       expect(fetched).not.toHaveBeenCalled();
     });
     it("asks nothing for a forward, or of an original that isn't the message's own", async () => {
-      const { client, iri, to, fetched } = await answer("Reply-To: rota@example.org");
+      const { client, iri, to, fetched } = await answer(
+        "Reply-To: rota@example.org",
+        undefined,
+        true,
+      );
       expect(await to("forward")).toEqual({ to: [], cc: [] });
       await client.store.mutate(iri.replace("#it", ""), (box) => {
         box.message(iri).encoding = "https://reply.demo.pod/mail/other.eml";
@@ -343,7 +459,7 @@ describe("reply prefill", () => {
       ["can't be reached", () => Promise.reject(new MailError("http", 0))],
       ["is not a message", () => new Response("x".repeat(300_000))],
     ])("answers the sender when the original %s", async (_name, respond) => {
-      const { to, fetched } = await answer("Reply-To: rota@example.org");
+      const { to, fetched } = await answer("Reply-To: rota@example.org", undefined, true);
       fetched.mockImplementation(async () => respond());
       expect((await to("reply")).to).toEqual(["mira@example.org"]);
     });

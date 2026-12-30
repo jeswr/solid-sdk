@@ -150,3 +150,32 @@ test("saving a forward attaches the original file to the draft, and it is still 
   await expect(files.getByRole("listitem")).toHaveText(/^invoice-2026-031\.pdf · \d/);
   await expect(files.getByRole("button", { name: "Remove invoice-2026-031.pdf" })).toBeVisible();
 });
+
+test("Reply-To is visible before and after choosing Reply", async ({ page }) => {
+  await page.goto("/mail/import");
+  await page.getByLabel("Mailbox file", { exact: true }).setInputFiles({
+    name: "query.eml",
+    mimeType: "message/rfc822",
+    buffer: Buffer.from(
+      [
+        "From: Pat <pat@example.org>",
+        "To: Robin <robin@example.org>",
+        "Reply-To: Pat <desk@example.org>",
+        "Subject: A different desk",
+        "Message-ID: <desk@example.org>",
+        "",
+        "Question",
+      ].join("\r\n"),
+    ),
+  });
+  await page.getByRole("button", { name: "Import mailbox", exact: true }).click();
+  await page.getByRole("link", { name: "Open Inbox", exact: true }).click();
+  await openThread(page, "A different desk");
+  await expect(page.locator(".mail-reply-destination")).toHaveText("Reply to: desk@example.org");
+  await page.getByRole("button", { name: "More about this message", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Show details" }).click();
+  await expect(page.getByRole("definition").filter({ hasText: "desk@example.org" })).toBeVisible();
+  await answer(page, "Reply").click();
+  await expect(page.getByLabel("To", { exact: true })).toHaveValue("desk@example.org");
+  await expect(page.locator(".mail-reply-destination")).toContainText("desk@example.org");
+});

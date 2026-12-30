@@ -53,10 +53,13 @@ import {
   recentMail,
   recordOwnerAddresses,
   reportingLostConnection,
+  returnTime,
   type SavedDraft,
   type SentDemoDraft,
   sendDemoDraft,
+  sleepingMessages,
   snapshotPresent,
+  snoozed,
   systemFolder,
   updateDraft,
 } from "../model";
@@ -72,6 +75,7 @@ import { asksForPutAway, evaluateQuery, excerpt, parseQuery, wantedWords } from 
 import { isMissing } from "./errors";
 import { folderIriFromKey, folderKey, SYSTEM_KEYS } from "./keys";
 import { OwnerTally } from "./owner";
+import { storedReplyTo } from "./reply";
 import type {
   BatchResult,
   FiledMessage,
@@ -87,7 +91,13 @@ import type {
 } from "./types";
 
 function address(iri: string): string {
-  return decodeURIComponent(iri.replace(/^mailto:/i, ""));
+  const value = iri.replace(/^mailto:/i, "");
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    // Keep a malformed address visible. Reply validation still rejects it.
+    return value;
+  }
 }
 /** The reader's own addresses, lower case: the WebID and the account's recorded addresses. */
 type Own = ReadonlySet<string>;
@@ -171,6 +181,7 @@ function shownKeys(messages: readonly Message[]): string[] {
   ];
 }
 function row(iri: string, messages: Message[], owner: Own): ThreadRow {
+  const until = returnTime(messages);
   const newest = [...messages].sort(newestFirst);
   const latest = newest[0];
   return {
@@ -184,7 +195,10 @@ function row(iri: string, messages: Message[], owner: Own): ThreadRow {
     unread: messages.some((m) => !m.isRead),
     starred: messages.some((m) => keysOf(m).includes("starred")),
     hasAttachment: messages.some((m) => m.attachments.size > 0),
-    folders: shownKeys(messages),
+    ...(until ? { snoozedUntil: until } : {}),
+    folders: shownKeys(messages).map((key) =>
+      key === "inbox" && snoozed(until) ? "snoozed" : key,
+    ),
   };
 }
 function newestFirst(a: Message, b: Message): number {
@@ -308,7 +322,7 @@ export class MailClient {
   async folders(account: string): Promise<FolderView[]> {
     const root = this.root(account);
     const counts = await loadFolders(this.store, root);
-    const folders = counts.map(({ folder, total, unreadThreads }) => {
+    const folders = counts.map(({ folder, total, unreadThreads, nextReturn, sleeping }) => {
       const key = folderKey(folder.value);
       return {
         iri: folder.value,
@@ -318,6 +332,7 @@ export class MailClient {
         stored: true,
         total,
         unread: unreadThreads,
+        ...(nextReturn && sleeping ? { nextReturn, sleeping } : {}),
       };
     });
     // Always the same list, so a folder can be opened, or mail moved to it, before it is stored.
@@ -341,11 +356,13 @@ export class MailClient {
   async threads(account: string, folderIri: string, offset = 0, limit = 50): Promise<ThreadPage> {
     if (this.rootOf(folderIri) !== this.root(account))
       throw new TypeError("Invalid account folder");
+    const sleeping = folderIri.endsWith("#snoozed");
+    if (sleeping) folderIri = folderIriFromKey(this.root(account), "inbox");
     // Only the folder's 404 means an empty page; dangling members must surface errors.
     const folder = await this.store.recall(documentOf(folderIri), true);
     if (!folder.exists) return { items: [], total: 0, next: null };
     const [page, own] = await Promise.all([
-      loadThreads(this.store, folderIri, offset, limit),
+      loadThreads(this.store, folderIri, offset, limit, sleeping),
       this.own(this.root(account)),
     ]);
     return {
@@ -382,6 +399,7 @@ export class MailClient {
         iri: message.value,
         from: message.sender ? headerAddress(message, message.sender, own) : "Unknown sender",
         fromMe: isOwn(message.sender, own),
+        replyTo: storedReplyTo(message),
         to: [...message.to].map((iri) => headerAddress(message, iri, own)),
         cc: [...message.cc].map((iri) => headerAddress(message, iri, own)),
         ...(message.bcc.size
@@ -405,7 +423,13 @@ export class MailClient {
         attachments,
       });
     }
-    return { iri: threadIri, subject: views[0]?.subject ?? "(No subject)", messages: views };
+    return {
+      ownAddresses: own,
+      snoozedUntil: returnTime(messages),
+      iri: threadIri,
+      subject: views[0]?.subject ?? "(No subject)",
+      messages: views,
+    };
   }
   /** Changes messages of any accounts, each account in as few saves as possible. */
   async change(
@@ -427,7 +451,9 @@ export class MailClient {
     for (const iri of new Set(iris)) {
       try {
         const root = this.rootOf(iri);
-        accounts.set(root, [...(accounts.get(root) ?? []), iri]);
+        const group = accounts.get(root);
+        if (group) group.push(iri);
+        else accounts.set(root, [iri]);
       } catch (error) {
         result.failed.push({ iri, error });
       }
@@ -476,6 +502,7 @@ export class MailClient {
     return (await loadThread(this.store, threadIri)).map((message) => ({
       iri: message.value,
       labels: [...message.folderIris],
+      snoozedUntil: message.snoozedUntil,
       read: message.isRead,
       draft: isAppDraft(root, message.value) && isUnsentDraft(root, message),
     }));
@@ -711,7 +738,8 @@ export class MailClient {
       for (const document of loaded)
         messages.push(...[...document.mailbox.messages].filter((message) => !putAway(message)));
     }
-    return messages.sort(newestFirst);
+    const hidden = sleepingMessages(messages);
+    return messages.filter((message) => !hidden.has(message.value)).sort(newestFirst);
   }
   /**
    * Conversations with a message that fits the query, the latest first. Whole messages are
@@ -727,6 +755,7 @@ export class MailClient {
     ]);
     const titles = new Map([...folders.folders].map((f) => [f.value, f.title]));
     const everywhere = asksForPutAway(ast);
+    const sleeping = sleepingMessages(messages.messages);
     const matches = [...messages.messages]
       .sort(newestFirst)
       .slice(0, SEARCHED_MESSAGES)
@@ -738,7 +767,12 @@ export class MailClient {
             to: [...m.to, ...m.cc, ...m.bcc].map((iri) => searchAddress(m, iri)),
             subject: m.subjectLine ?? "",
             body: m.body ?? "",
-            folders: [...keysOf(m), ...[...m.folderIris].flatMap((iri) => titles.get(iri) ?? [])],
+            folders: [
+              ...keysOf(m),
+              ...[...m.folderIris].flatMap((iri) => titles.get(iri) ?? []),
+            ].map((name) =>
+              sleeping.has(m.value) && name.toLowerCase() === "inbox" ? "snoozed" : name,
+            ),
             hasAttachment: m.attachments.size > 0,
             unread: !m.isRead,
             starred: keysOf(m).includes("starred"),

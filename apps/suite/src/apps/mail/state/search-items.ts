@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+import { formatDateTime } from "@/lib/dates";
 import { encodeRef } from "@/lib/refs";
 import type { LocalSearchItem } from "@/shell/search/local-source";
 import type { ThreadRow } from "../lib/client";
@@ -28,6 +29,7 @@ export function searchItems(
       if (name !== "me" && (people.get(name)?.getTime() ?? -1) < row.latest.getTime())
         people.set(name, row.latest);
     const names = [...new Set([...row.participants, ...(row.recipients ?? [])])];
+    if (row.snoozedUntil) names.push(`Snoozed until ${formatDateTime(row.snoozedUntil)}`);
     return {
       id: row.iri,
       title: row.subject.toWellFormed(),

@@ -3,6 +3,9 @@
 import type { ChangeResult, Place, SavedDraft } from "../model";
 import type { QuotedText } from "../quotes";
 export interface FolderView {
+  /** The Inbox also supplies the virtual Snoozed view. */
+  nextReturn?: Date;
+  sleeping?: { total: number; unread: number };
   iri: string;
   key: string;
   title: string;
@@ -13,6 +16,7 @@ export interface FolderView {
   unread: number;
 }
 export interface ThreadRow {
+  snoozedUntil?: Date | undefined;
   iri: string;
   subject: string;
   /** Who wrote, the latest first; "me" for the reader. */
@@ -32,6 +36,7 @@ export interface ThreadRow {
 }
 /** A message of a conversation, as far as filing it goes. */
 export interface FiledMessage {
+  snoozedUntil?: Date | undefined;
   iri: string;
   labels: string[];
   read: boolean;
@@ -56,6 +61,7 @@ export interface MessageView {
   from: string;
   /** Sent from one of the reader's own addresses, whatever name the message gives its sender. */
   fromMe: boolean;
+  replyTo?: string[];
   to: string[];
   cc: string[];
   /** Only a copy of one's own message says so. */
@@ -83,6 +89,9 @@ export interface MessageView {
 /** Where each message is kept: its new places for a move, its old ones for Undo. */
 export type Placement = { iri: string; places: Place[] }[];
 export interface ThreadView {
+  /** Used to distinguish the header as sent from where Reply will go. */
+  ownAddresses?: ReadonlySet<string>;
+  snoozedUntil?: Date | undefined;
   iri: string;
   subject: string;
   messages: MessageView[];
