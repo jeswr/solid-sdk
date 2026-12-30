@@ -422,7 +422,6 @@ interface RootAdmission {
   stage(
     memory: GateMemory,
     credentials: ReadonlySet<string>,
-    askMore: boolean,
   ): (decide: () => void, continuity: import("../trust/roots/continuity.js").Continuity) => void;
 }
 
@@ -5038,8 +5037,8 @@ export class Admission {
     if (gate.roots) this.lookups = new EvidenceLookups(deps.limits.maxEvidenceItems);
   }
 
-  /** Why the principal's answer about a changed sender no longer counts, asked at the last moment. */
-  senderAnswerEnded?: () => ReasonCode | undefined;
+  /** Why the principal's question or answer about this message ended, asked at the last moment. */
+  questionEnded?: () => ReasonCode | undefined;
 
   get subject(): string {
     return this.about.messageId;
@@ -6683,24 +6682,19 @@ export class Admission {
       detail: string,
       extra?: { claim: string; incomplete?: string },
     ) => {
+      const ended = this.answerEnded();
+      if (ended) return ended;
+      // With trust roots no challenge can be answered yet, so nothing is asked.
       if (
-        !challengeTarget(conv, msg) &&
-        !(msg.kind === "accept" && this.deps.canChallengeAcceptance?.(msg))
+        this.gate.roots ||
+        (!challengeTarget(conv, msg) &&
+          !(msg.kind === "accept" && this.deps.canChallengeAcceptance?.(msg)))
       ) {
         this.refuse(reason, detail);
         return { ok: false as const, reason, detail };
       }
-      const decide = () => this.gate.decisionEvent("ask-more", detail, reason);
-      const unanswered = this.answerEnded();
-      if (unanswered) return unanswered;
-      if (transaction && this.admittedClaims.length) {
-        const failure = this.commitRootEvidence(transaction, decide, true);
-        if (failure) return failure;
-        for (const c of this.admittedClaims) this.gate.storeEvent(c);
-      } else {
-        this.outcome = "ask-more";
-        decide();
-      }
+      this.outcome = "ask-more";
+      this.gate.decisionEvent("ask-more", detail, reason);
       return { ok: false as const, reason, detail, askMore: true, ...extra };
     };
     for (const r of this.claimCache.values()) {
@@ -6919,7 +6913,7 @@ export class Admission {
     if (transaction) {
       for (const entry of this.peerContent) this.gate.admitPeerContent(entry);
       this.deps.memory.rememberIdentifiers(msg.conversation, msg);
-      const failure = this.commitRootEvidence(transaction, decide, false);
+      const failure = this.commitRootEvidence(transaction, decide);
       if (failure) return failure;
     } else {
       this.outcome = "admit";
@@ -6933,17 +6927,17 @@ export class Admission {
     return { ok: true };
   }
 
-  /** The principal's answer about the sender must still hold when anything rests on it. */
+  /** A question about this message, and the answer that it rests on, must still hold. */
   private answerEnded() {
-    const reason = this.senderAnswerEnded?.();
+    const reason = this.questionEnded?.();
     if (!reason) return undefined;
-    const detail = "The principal's answer about the sender ended before admission.";
+    const detail = "The principal's question or answer about this message ended first.";
     this.refuse(reason, detail);
     return { ok: false as const, reason, detail };
   }
 
-  /** One last check for either a complete admission or the statements that passed on their own. */
-  private commitRootEvidence(transaction: RootAdmission, decide: () => void, askMore: boolean) {
+  /** One last check before the admission. */
+  private commitRootEvidence(transaction: RootAdmission, decide: () => void) {
     const credentials = new Set(
       [...this.claimCache].flatMap(([value, { claim }]) =>
         claim &&
@@ -6954,29 +6948,15 @@ export class Admission {
           : [],
       ),
     );
-    const commit = transaction.stage(this.deps.memory, credentials, askMore);
-    const paths = askMore
-      ? this.paths.filter(
-          (path) =>
-            path === this.paths[0] ||
-            [...this.claimCache].some(
-              ([value, assessed]) =>
-                assessed.rootAnswer === path && credentials.has(credentialDigest(value)),
-            ),
-        )
-      : this.paths;
-    const admission = this.gate.roots!.admission(
-      askMore ? paths : [...paths, ...this.reliedOn],
-      !askMore,
-    );
+    const commit = transaction.stage(this.deps.memory, credentials);
+    const admission = this.gate.roots!.admission([...this.paths, ...this.reliedOn]);
     const unanswered = this.answerEnded();
     if (unanswered) return unanswered;
     const expired =
-      !askMore &&
-      (this.mandateProofs?.current() ??
-        (this.savedMandate && proofExpired(this.deps.now(), this.savedMandate)
-          ? "representation-expired"
-          : undefined));
+      this.mandateProofs?.current() ??
+      (this.savedMandate && proofExpired(this.deps.now(), this.savedMandate)
+        ? "representation-expired"
+        : undefined);
     if (expired) {
       const detail = "The mandate changed before admission.";
       this.refuse(expired, detail);
@@ -6992,7 +6972,7 @@ export class Admission {
     }
     commit(decide, admission.continuity);
     this.admittedCredentials = credentials;
-    this.outcome = askMore ? "ask-more" : "admit";
+    this.outcome = "admit";
     return undefined;
   }
 

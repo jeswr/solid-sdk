@@ -707,6 +707,8 @@ interface UnfinishedStop {
   readonly issuer: Iri;
   readonly digest: string;
   readonly verification: Awaited<ReturnType<typeof verifyStatement>>["verification"];
+  /** When the stop took effect. State saved by an earlier version lacks it. */
+  readonly at?: string;
 }
 
 /** Whether a delivery carries what was evaluated under its identifier before (CORE-IN-2a). */
@@ -1089,6 +1091,8 @@ type RecordQuestion = RecordWork & {
   messageDigest?: string;
   expiresAt?: string;
   drop?: (reason: string) => void;
+  /** The digest of the message that a question about its sender or its issuer holds. */
+  held?: string;
 };
 
 type ApprovalAnswer = Pick<OwnerApproval, "id" | "actionDigest" | "conversation" | "issuedAt"> &
@@ -1264,7 +1268,7 @@ export class AgentRuntime {
   /** The principal's yes to a sender's changed key, while the held message is evaluated again. */
   private senderAnswer?: SenderAnswer;
   /** With trust roots, the open questions about the message evaluated now, once it is verified. */
-  private heldNow?: readonly string[];
+  private heldNow?: { readonly key: string; readonly ids: readonly string[] };
   /** The message evaluated now was refused for something that can change. */
   private canRetry = false;
   private trustRetry?: {
@@ -1867,6 +1871,10 @@ export class AgentRuntime {
                 event.question &&
                 event.actionDigest &&
                 event.part === "outbound-gate" && { actionDigest: event.actionDigest }),
+              // The decision that closes a question about a message names that question.
+              ...(options.gates?.trustRoots &&
+                event.part === "inbound-gate" &&
+                event.actionDigest && { actionDigest: event.actionDigest }),
               checks: checks.map((check) => check.digest),
             };
             entry =
@@ -3178,7 +3186,7 @@ export class AgentRuntime {
       const at = this.now();
       const digest = check.verification.protectedObject;
       // Finish an earlier stop whose own step failed. A copy of that stop asks for no more.
-      const finished = this.finishStop(at);
+      const finished = this.finishStop();
       if (accepted && finished?.digest === digest) {
         if (waiting) this.waitingStops.delete(waiting);
         this.outbound.principalInstruction(action);
@@ -3223,11 +3231,11 @@ export class AgentRuntime {
       if (control.stopped) {
         // Save the stop with what it still has to do, so that it outlives a failure to do it.
         this.state.principalControl = control;
-        const pending: UnfinishedStop = { ...applied, verification: check.verification };
+        const pending: UnfinishedStop = { ...applied, verification: check.verification, at };
         this.setDomain(UNFINISHED_STOP_KEY, pending as unknown as Json);
         for (const stop of stops) this.waitingStops.delete(stop);
         this.saveState();
-        this.finishStop(at);
+        this.finishStop();
       } else {
         // A resume finishes this for a stop that failed before it could.
         if (this.stopped) this.cancelApprovals(at);
@@ -3259,12 +3267,12 @@ export class AgentRuntime {
     return this.state.domain[UNFINISHED_STOP_KEY] as unknown as UnfinishedStop | undefined;
   }
 
-  /** Cancel the approvals of a saved stop and record it, where its own step failed to. */
-  private finishStop(at: string): UnfinishedStop | undefined {
+  /** Cancel the approvals of a saved stop and record it, as of the time when it took effect. */
+  private finishStop(): UnfinishedStop | undefined {
     const stop = this.unfinishedStop();
     if (!stop) return undefined;
+    const { verification, at = verification.at, ...applied } = stop;
     this.cancelApprovals(at);
-    const { verification, ...applied } = stop;
     this.recordInstruction(applied, verification, at);
     delete this.state.domain[UNFINISHED_STOP_KEY];
     try {
@@ -3278,7 +3286,7 @@ export class AgentRuntime {
 
   /** Record an applied instruction. After a failed attempt this adds only the missing rows. */
   private recordInstruction(
-    applied: Omit<UnfinishedStop, "verification">,
+    applied: Omit<UnfinishedStop, "verification" | "at">,
     verification: UnfinishedStop["verification"],
     at: string,
   ): void {
@@ -3339,7 +3347,13 @@ export class AgentRuntime {
   }
 
   private cancelApprovals(at: string): void {
-    if (this.inbound.roots) this.state.seen = this.endedRootQuestions(at).seen;
+    if (this.inbound.roots) {
+      const { seen, trustHolds } = this.endedRootQuestions(at);
+      const open = Object.values(trustHolds).map((hold) =>
+        this.heldReplay(hold, "approval-dropped"),
+      );
+      this.state.seen = Object.assign(seen, ...open);
+    }
     this.dropQuestions("stopped-by-principal", undefined, false, undefined, true, at);
     this.state.trustHolds = {};
     for (const conv of Object.values(this.state.conversations))
@@ -6552,7 +6566,7 @@ export class AgentRuntime {
   }
 
   /** After a no the decision stands alone (CORE-C-7). Other messages may have come in since. */
-  private refuseHeldMessage({ message }: TrustHold): void {
+  private refuseHeldMessage({ message, digest: question }: TrustHold): void {
     const digest = digestOf(message);
     this.inbound.emit({
       part: "inbound-gate",
@@ -6562,6 +6576,7 @@ export class AgentRuntime {
       reason: "approval-denied",
       messageId: message.id,
       messageDigest: digest,
+      ...(this.inbound.roots && { actionDigest: question }),
       caption: "The held message is refused.",
       recordSubject: {
         ...messageSubject(digest, "message-object", message.id),
@@ -6613,7 +6628,7 @@ export class AgentRuntime {
         {
           ...this.state,
           trustHolds,
-          seen: { ...this.state.seen, ...this.refusedReplay(hold) },
+          seen: { ...this.state.seen, ...this.heldReplay(hold, "rejected") },
           usedApprovals: { ...this.state.usedApprovals, [approval.id]: true },
         },
         () => {
@@ -6696,22 +6711,41 @@ export class AgentRuntime {
       : undefined;
   }
 
-  /** The same message again is a retry of one that was refused, whoever its sender is by then. */
-  private refusedReplay({ message, wire, kid, expiresAt }: TrustHold): RuntimeState["seen"] {
+  /**
+   * The replay entry of a held message (CORE-IN-2a). It starts with the question. Until the message
+   * has a final decision, the same bytes may be judged again, whoever their sender is by then.
+   */
+  private heldReplay(
+    { message, wire, kid, expiresAt }: Pick<TrustHold, "message" | "wire" | "kid" | "expiresAt">,
+    disposition: "pending-approval" | "approval-dropped" | "rejected",
+  ): RuntimeState["seen"] {
+    const key = this.replayKeys(message, true).refused;
+    const digest = digestOf(message);
+    const saved = this.state.seen[key];
+    if (saved?.digest === digest) return { [key]: { ...saved, disposition } };
     const usageControl = this.usageControl(message.configuration);
     const wireDigest = this.inbound.replayDigest(wire);
     return {
-      [this.replayKeys(message, true).refused]: {
+      [key]: {
         ...(usageControl && { usageControl }),
-        digest: digestOf(message),
+        digest,
         ...(wireDigest && { wireDigest }),
         senderKid: kid,
         expiresAt: message.expiresAt ?? expiresAt,
         conversation: message.conversation,
-        disposition: "rejected",
+        disposition,
         responses: [],
       },
     };
+  }
+
+  /** Whether an entry only binds its identifier: its message has no final decision yet. */
+  private awaitsDecision(key: string, { disposition }: SeenEntry): boolean {
+    return (
+      !!this.inbound.roots &&
+      !isIri(key) &&
+      (disposition === "pending-approval" || disposition === "approval-dropped")
+    );
   }
 
   /** A yes that did not lead to an admission is not used up, and is recorded once. */
@@ -6740,24 +6774,27 @@ export class AgentRuntime {
   private closeQuestions(result: StepResult): void {
     const reason = result.reason ?? "approval-denied";
     const trustHolds = { ...this.state.trustHolds };
-    const ids =
-      result.disposition === "rejected" && !this.canRetry && !KEEPS_QUESTION.has(reason)
-        ? new Set([
-            ...(this.heldNow ?? []),
-            ...(this.senderAnswer ? [this.senderAnswer.requestId] : []),
-          ])
-        : [];
+    const final =
+      result.disposition === "rejected" && !this.canRetry && !KEEPS_QUESTION.has(reason);
+    const ids = final
+      ? new Set([
+          ...(this.heldNow?.ids ?? []),
+          ...(this.senderAnswer ? [this.senderAnswer.requestId] : []),
+        ])
+      : [];
     const closed = [...ids].flatMap((id) => trustHolds[id] ?? []);
     for (const id of ids) delete trustHolds[id];
-    // A delivery that was not verified is no retry of the held message (CORE-IN-2a).
-    const replays = this.heldNow ? closed.map((hold) => this.refusedReplay(hold)) : [];
-    this.commitInbound(
-      { ...this.state, trustHolds, seen: Object.assign({ ...this.state.seen }, ...replays) },
-      () => {
-        this.recordUnusedAnswer(reason);
-        for (const hold of closed) this.dropRootQuestion(hold, reason);
-      },
+    const seen: RuntimeState["seen"] = Object.assign(
+      { ...this.state.seen },
+      ...closed.map((hold) => this.heldReplay(hold, "rejected")),
     );
+    // A stop can have ended the question of a message that now gets its decision.
+    const key = final && this.heldNow?.key;
+    if (key && seen[key]) seen[key] = { ...seen[key], disposition: "rejected" };
+    this.commitInbound({ ...this.state, trustHolds, seen }, () => {
+      this.recordUnusedAnswer(reason);
+      for (const hold of closed) this.dropRootQuestion(hold, reason);
+    });
   }
 
   /** The questions whose time is over, with what ends their messages. */
@@ -6775,13 +6812,15 @@ export class AgentRuntime {
       trustHolds: Object.fromEntries(holds.filter(([, { digest }]) => !digests.has(digest))),
       seen: Object.assign(
         { ...this.state.seen },
-        ...ended.map(([, hold]) => this.refusedReplay(hold)),
+        ...ended.map(([, hold]) => this.heldReplay(hold, "rejected")),
       ) as RuntimeState["seen"],
     };
   }
 
   /** With trust roots, a question that nobody answered in time ends its message. */
   private expireRootHolds(): void {
+    // A stop that could not finish came first.
+    this.finishStop();
     const { questions, trustHolds, seen } = this.endedRootQuestions();
     if (!questions.length) return;
     this.commitAlone({ ...this.state, trustHolds, seen }, () => {
@@ -8596,6 +8635,7 @@ export class AgentRuntime {
         kind: "trust question",
         conversation: hold.message.conversation,
         actionDigest: hold.digest,
+        held: digestOf(hold.message),
         since,
         end: this.recordPolicy
           ? questionExpiry(this.recordPolicy, since, hold.expiresAt)
@@ -8764,43 +8804,47 @@ export class AgentRuntime {
 
   /** The last question on this subject, and only the entries that came after it. */
   private heldQuestion(
-    question: Pick<RecordQuestion, "actionDigest" | "messageDigest">,
+    question: Pick<RecordQuestion, "actionDigest" | "messageDigest" | "held">,
     closing = false,
   ) {
     const { actionDigest, messageDigest } = question;
     const subject = actionDigest ? { actionDigest } : { messageDigest };
     const entries = this.auditEntries();
     const request = entries.findLastIndex(({ record }) => this.isRequest(record, subject, closing));
-    const about = this.rowAbout(entries[request]?.record);
+    const asked = entries[request]?.record;
     const matches = (row: LedgerEntry["record"]) =>
       actionDigest ? row.actionDigest === actionDigest : row.messageDigest === messageDigest;
     const since = entries.slice(request + 1);
     const dropped = since.some(
       ({ record }) => record.type === "question-dropped" && matches(record),
     );
-    const answered = since.findIndex(({ record }) => record.type === "approval" && matches(record));
-    const answer = since[answered]?.record;
-    const asked = entries[request]?.record;
-    // With trust roots, a retry has a decision of its own and can leave the question open.
-    const open = !!this.inbound.roots && asked?.type === "trust-requested";
-    // Only the decision that closes the question follows an answer or names this rule. When its
-    // `question-dropped` could not be written, that row is all that is missing.
+    const answer = since.find(
+      ({ record }) => record.type === "approval" && matches(record),
+    )?.record;
+    // With trust roots, a retry has a decision of its own and can leave the question open. Only the
+    // decision that names the question closes it. When its `question-dropped` could not be written,
+    // that row is all that is missing.
+    const open =
+      !!this.inbound.roots && (asked ? asked.type === "trust-requested" : !!question.held);
     const closed =
       open &&
       since.some(
-        ({ record }, index) =>
+        ({ record }) =>
           record.type === "gate-decision" &&
+          record.producer !== "core" &&
           record.outcome !== "ask-principal" &&
-          record.messageDigest === about.messageDigest &&
-          (record.rule === "CORE-C-7" || (answered >= 0 && index > answered)),
+          matches(record),
       );
-    const hold = (open ? entries.slice(0, request) : entries).findLast(
+    const message = asked ? this.rowAbout(asked).messageDigest : question.held;
+    const hold = (open && asked ? entries.slice(0, request) : entries).findLast(
       ({ record }) =>
         !closed &&
         record.type === "gate-decision" &&
         (!open || record.outcome === "ask-principal") &&
-        (about.messageDigest ? record.messageDigest === about.messageDigest : matches(record)),
+        (message ? record.messageDigest === message : matches(record)),
     );
+    // A question saved by an earlier version has only the decision that asked it.
+    const about = this.rowAbout(asked ?? (open ? hold?.record : undefined));
     return { subject, about, dropped, answer, hold };
   }
 
@@ -10807,7 +10851,8 @@ export class AgentRuntime {
               ? this.inbound.replayDigest(recovered)
               : undefined;
             const id = digest ? this.seenByWireDigest.get(digest) : undefined;
-            const replay = id ? this.liveReplay(id, this.clock().getTime()) : undefined;
+            const known = id ? this.liveReplay(id, this.clock().getTime()) : undefined;
+            const replay = id && known && !this.awaitsDecision(id, known) ? known : undefined;
             replayId = replay ? id : undefined;
             return this.preflightSender(recovered, this.inbound, meta.binding, {
               replay,
@@ -11063,7 +11108,16 @@ export class AgentRuntime {
     };
     // Check for a live replay entry before refusing the profile or mutating replay state.
     const now = Date.parse(at);
-    const seen = this.liveMessageReplay(msg, !!signedBy, now);
+    const known = this.liveMessageReplay(msg, !!signedBy, now);
+    const refusedKey = this.replayKeys(msg, !!signedBy).refused;
+    const undecided =
+      !!known && known === this.state.seen[refusedKey] && this.awaitsDecision(refusedKey, known);
+    if (undecided && !sameDelivery(known, replayIdentity)) {
+      admission.failIntegrity("replay-conflict", "message id reused with different content");
+      this.reject("replay-conflict", "message id reused with different content");
+    }
+    // The same message may be judged again until it has its decision.
+    const seen = undecided ? undefined : known;
     if (
       !seen &&
       (this.sentMessageId(msg.id) ||
@@ -11274,8 +11328,9 @@ export class AgentRuntime {
       });
     }
     const replayFull = checked.roots
-      ? Object.keys(this.state.seen).filter((id) => this.liveReplay(id, now)).length >=
-        this.limits.maxSeenMessages
+      ? !undecided &&
+        Object.keys(this.state.seen).filter((id) => this.liveReplay(id, now)).length >=
+          this.limits.maxSeenMessages
       : !ownOffer && !this.finalAnswer(msg) && this.replaySetFull();
     if (replayFull) {
       admission.failIntegrity("capacity", "replay set is full; refusing new input");
@@ -11352,7 +11407,7 @@ export class AgentRuntime {
     )
       this.inbound.awaitChange();
     if (checked.roots) {
-      this.heldNow = heldAs;
+      this.heldNow = { key: this.replayKeys(msg, true).refused, ids: heldAs };
       const roots = this.senderAnswer
         ? this.answeredSender(checked.roots, this.senderAnswer, wire, admission)
         : checked.roots;
@@ -11785,7 +11840,7 @@ export class AgentRuntime {
       replay,
     });
     if (sender.result.verdict === "ask-principal")
-      return this.holdRootReview(sender, msg, wire, meta);
+      return this.holdRootReview(sender, msg, wire, meta, replay);
     const answer = this.senderAnswer?.accepted && this.senderAnswer;
     const trustHolds = { ...this.state.trustHolds };
     const closed = heldAs.flatMap((id) => trustHolds[id] ?? []);
@@ -11834,6 +11889,7 @@ export class AgentRuntime {
         msg,
         wire,
         meta,
+        replay,
         admission.issuerReview.claim,
       );
     if (msg.body.basis.kind === "public") {
@@ -11874,10 +11930,17 @@ export class AgentRuntime {
     );
     if (!next.ok) this.reject(next.reason, next.detail);
     const conv = next.state;
-    if (answer) admission.senderAnswerEnded = () => this.senderAnswerEnded(answer);
+    // A stop ends the question, so its message can't come in either, whatever explains its sender.
+    if (closed.length)
+      admission.questionEnded = () =>
+        this.waitingStops.size
+          ? "stopped-by-principal"
+          : answer
+            ? this.senderAnswerEnded(answer)
+            : undefined;
     const result = await admission.complete(conv, msg, undefined, {
       receipt: meta.admissionReceipt,
-      stage: (memory, credentials, askMore) => {
+      stage: (memory, credentials) => {
         const task = this.options.gates?.taskId ?? conv.id;
         const evidence = (msg.evidence ?? []).filter((item) =>
           credentials.has(digestBytes(item.value)),
@@ -11895,22 +11958,6 @@ export class AgentRuntime {
           rootEvidence.credentials = Object.fromEntries([...saved].slice(-4096));
         }
         const publish = this.inbound.stageCredentials(msg, credentials);
-        if (askMore) {
-          const state = { ...refused(), rootEvidence };
-          return (decide, pendingContinuity) => {
-            rootEvidence.pendingContinuity = pendingContinuity;
-            this.commitInbound(
-              state,
-              () => {
-                decide();
-                this.recordUnusedAnswer("missing-context");
-                for (const hold of closed) this.dropRootQuestion(hold, "missing-context");
-              },
-              publish,
-              memory,
-            );
-          };
-        }
         rootEvidence.senders = {
           ...rootEvidence.senders,
           [conv.id]: {
@@ -11996,6 +12043,7 @@ export class AgentRuntime {
           envelopeDigest: digestBytes(packet ? wire.jsonld : proof),
           admittedCredentials: [...credentials],
         };
+        delete state.seen[this.replayKeys(msg, true).refused];
         state.seen[msg.id] = { ...replay, disposition: "processing", responses: [] };
         return (decide, pendingContinuity) => {
           rootEvidence.pendingContinuity = pendingContinuity;
@@ -12026,11 +12074,11 @@ export class AgentRuntime {
         };
       },
     });
-    // The principal can answer again when only the answer or the lookup ended.
+    // The question stays when only the answer, the lookup or the agent's own work ended.
     if (!result.ok)
       return refuse(
         result,
-        !!answer &&
+        closed.length > 0 &&
           ["approval-denied", "stopped-by-principal", "lookup-failed"].includes(result.reason),
       );
     const outbound = await this.invokeHandler(conv, msg, handler, admission.representation).catch(
@@ -12196,6 +12244,7 @@ export class AgentRuntime {
     msg: AnyMessage,
     wire: WireMessage,
     meta: ReceiveMetadata,
+    replay: Omit<SeenEntry, "disposition" | "responses">,
     claim?: { id?: string; claimType: string; subject?: Iri },
   ) {
     const { party, kid, purpose, identifier, actions, claimTypes } = question;
@@ -12208,7 +12257,6 @@ export class AgentRuntime {
     // A message is still accepted for a moment after its expiry. No answer could reach it then.
     if (!instantBefore(this.now(), expiresAt))
       return this.refuseUnknownSource("The time to ask the principal about the source is over.");
-    const createdAt = this.now();
     const digest = (hold: Pick<TrustHold, "createdAt" | "expiresAt">) =>
       change && !claim
         ? this.senderReviewDigest(requestId, { question, result }, hold, wire)
@@ -12243,6 +12291,16 @@ export class AgentRuntime {
       ? `${text} The sender names ${identifier} as issuer of claim ${claim.id ?? digestOf(claim)} (${claim.claimType})${claim.subject ? ` about ${claim.subject}` : ""} for ${purpose}. May this statement be relied on for this action only?`
       : `${text} The sender says it acts for ${party} for ${purpose}, actions ${actions.join(", ")}, claims ${claimTypes.join(", ") || "none"}. A yes accepts whoever controls ${identifier} for this scope until ${expiresAt}. An unexplained key change will be asked about again.`;
     const trace = rootTrace(result);
+    // An answer fits one opening, also when the same question opens twice in a millisecond.
+    const before = new Set([
+      ...Object.values(this.state.trustHolds).map((hold) => hold.digest),
+      ...this.auditEntries().flatMap(({ record }) =>
+        record.type === "trust-requested" ? [record.digest] : [],
+      ),
+    ]);
+    let createdAt = this.now();
+    while (before.has(digest({ createdAt, expiresAt })))
+      createdAt = new Date(Date.parse(createdAt) + 1).toISOString();
     const asked = digest({ createdAt, expiresAt });
     holds[requestId] = {
       createdAt,
@@ -12261,7 +12319,15 @@ export class AgentRuntime {
       reason: "source-unknown",
       ...trace,
     });
-    this.commitInbound({ ...this.state, trustHolds: holds }, () => {
+    const seen = {
+      ...this.state.seen,
+      [this.replayKeys(msg, true).refused]: {
+        ...replay,
+        disposition: "pending-approval" as const,
+        responses: [],
+      },
+    };
+    this.commitInbound({ ...this.state, trustHolds: holds, seen }, () => {
       this.recordUnusedAnswer("source-unknown");
       for (const [, hold] of replaced) this.dropRootQuestion(hold, "superseded");
       this.inbound.decisionEvent(
@@ -12303,7 +12369,10 @@ export class AgentRuntime {
 
   /** The held message got its decision without an answer to this question. */
   private dropRootQuestion({ digest, message }: TrustHold, reason: string): void {
-    const { rule, configuration } = this.heldQuestion({ actionDigest: digest }).about;
+    const { rule, configuration } = this.heldQuestion({
+      actionDigest: digest,
+      held: digestOf(message),
+    }).about;
     this.record({
       type: "question-dropped",
       conversation: message.conversation,
@@ -27011,6 +27080,8 @@ export class AgentRuntime {
       const written =
         !!last &&
         last.seq > before &&
+        // A row after the head was not saved, and the next one takes its place.
+        last.seq <= this.ledger.head().seq &&
         Object.entries(jointLogView(record)).every(
           ([name, value]) =>
             value === undefined || digestOf(last.record[name] ?? null) === digestOf(value),
