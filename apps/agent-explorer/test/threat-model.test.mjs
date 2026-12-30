@@ -52,7 +52,7 @@ test("identifiers run in order without a gap", () => {
     ["ADV", adversaries, 7],
     ["ASM", assumptions, 16],
     ["G", guarantees, 7],
-    ["TH", threats, 46],
+    ["TH", threats, 55],
   ])
     assert.deepEqual(
       idsOf(table),
@@ -162,7 +162,7 @@ test("the counts of threats in the prose are right", () => {
   );
   assert.ok(
     flat(text).includes(
-      `For ${fixed} of those nothing is configurable, and ${others - fixed} vary only with the mandate or the deployment. The other ${byLayer.length} vary with a layer.`,
+      `For ${fixed} of those nothing is configurable, and ${others - fixed} vary only with the mandate, the domain profile or the deployment. The other ${byLayer.length} vary with a layer.`,
     ),
   );
   assert.ok(flat(baseline).includes(`and ${threats.length} threats (TH)`));

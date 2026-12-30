@@ -483,6 +483,58 @@
     ans:mechanism "The offeror answers an acceptance with a receipt";
     ans:remains "Until the receipt arrives, the side that accepted cannot tell or show whether its acceptance was admitted. Until the offeror admits the acceptance or withdraws, it can wait to see which it prefers".
 
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-47> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-47;
+    rdfs:label "Something that matters is left out";
+    ans:answerCases ([ ans:answer answer:bounded ]);
+    ans:mechanism "`precedence-rules` marks a result `partial` when a rule needs complete inputs and nobody signed that they are. The domain profile says whether a task accepts one";
+    ans:remains "A statement shown by itself. Nothing makes the sender mention another account".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-48> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-48;
+    rdfs:label "A stop or a withdrawal is held back";
+    ans:answerCases (
+        [
+            ans:answer answer:open;
+            ans:qualification "for a stop"
+        ]
+        [
+            ans:answer answer:bounded;
+            ans:qualification "for a withdrawal"
+        ]
+    );
+    ans:mechanism "Receivers check a mandate's status before an action with lasting effect";
+    ans:remains "What TH-7 leaves: an older status answer that has not expired. A stop that does not arrive changes nothing until the mandate ends";
+    ans:remainsSee threat:TH-7.
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-50> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-50;
+    rdfs:label "Shown by someone it was not given to";
+    ans:answerCases (
+        [
+            ans:answer answer:prevented;
+            ans:holdsWhile assumption:ASM-1, assumption:ASM-2, assumption:ASM-3, assumption:ASM-13, assumption:ASM-14, assumption:ASM-15;
+            ans:qualification "for a mandate"
+        ]
+        [
+            ans:answer answer:evidenced;
+            ans:qualification "for a statement, once the misuse comes to light"
+        ]
+    );
+    ans:mechanism "The mandate names the agent's key, and another key cannot use it. A statement comes with signed terms";
+    ans:remains "A signed statement is shown whole, and anyone who holds it can show it again".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-55> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-55;
+    rdfs:label "Kept or used too long";
+    ans:answerCases ([ ans:answer answer:evidenced ]);
+    ans:mechanism "`odrl-rules` states a duty to delete, and the record shows whether it was done in time";
+    ans:remains "The record is the agent's own. What the core has read stays in its context until the task ends".
+
 <https://answerableagents.org/ns/threat-model/baseline/0.1/weakness/receiver-sees-too-much> a ans:Weakness;
     ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
     ans:position 1;
