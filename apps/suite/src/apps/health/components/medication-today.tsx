@@ -6,8 +6,9 @@ import { CircleAlert } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { isCurrent, summaryDoses } from "../lib/data/doses";
-import { followsSchedule } from "../lib/data/records";
+import { followsSchedule, nextDose } from "../lib/data/records";
 import { shift } from "../lib/diary-time";
+import { momentLabel } from "../lib/format";
 import { useDoses } from "../state/doses";
 import { useHealth, useRecords } from "../state/health-context";
 import { AsNeededRow, active, asNeeded } from "./as-needed";
@@ -53,6 +54,21 @@ export function MedicationToday() {
           (record) =>
             isCurrent(record, clock) && (record.frequency === "other" || !followsSchedule(record)),
         );
+  const next =
+    failed || loading
+      ? undefined
+      : records.data
+          .flatMap((record) => {
+            if (
+              today.some(
+                (entry) => entry.record.iri === record.iri && entry.scheduledAt >= midnight,
+              )
+            )
+              return [];
+            const at = nextDose(record, clock);
+            return at ? [{ at, name: record.name }] : [];
+          })
+          .sort((a, b) => +a.at - +b.at)[0];
   return (
     <section className="hlt-panel hlt-medication" aria-label="Medicines">
       <div className="hlt-section-heading">
@@ -104,6 +120,11 @@ export function MedicationToday() {
               : "Nothing to take today."}
           </p>
         )
+      )}
+      {next && (
+        <p className="hlt-info-note">
+          Next · {next.name} · {momentLabel(next.at, clock)}
+        </p>
       )}
       {untimed.length > 0 && (
         <ul className="hlt-doses">

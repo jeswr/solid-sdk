@@ -2,19 +2,21 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { Button } from "@jeswr/suite-ui";
-import type { MouseEvent } from "react";
+import { type MouseEvent, useState } from "react";
 import { dateLocale } from "@/lib/dates";
 import {
   adherence,
   asNeededDoses,
   type DoseOutcome,
   doseHistory,
+  dosesToday,
   isCurrent,
   stopDay,
 } from "../lib/data/doses";
 import { type ClinicalRecord, followsSchedule } from "../lib/data/records";
 import { diaryDay, localZone, shift } from "../lib/diary-time";
 import { clockLabel, dateText, momentLabel, shortDay, timeLabel } from "../lib/format";
+import { ruleLabel, ruleText } from "../lib/medication/calendar-rule";
 import type { useDoses } from "../state/doses";
 import { useHealth } from "../state/health-context";
 import { active, lastTaken, takenText } from "./as-needed";
@@ -36,8 +38,9 @@ export function scheduleText(record: ClinicalRecord): string {
   if (record.frequency === "other") return "Schedule not supported here";
   if (record.frequency === "none") return "As needed";
   const start = new Date(`${record.date}T12:00:00`);
-  const days =
-    record.frequency === "weekly" && Number.isFinite(start.getTime())
+  const days = ruleText(record)
+    ? ruleLabel(record)
+    : record.frequency === "weekly" && Number.isFinite(start.getTime())
       ? `Every ${start.toLocaleDateString(dateLocale(), { weekday: "long" })}`
       : record.frequency === "weekly"
         ? "Every week"
@@ -71,6 +74,7 @@ export function MedicationDetail({
 }) {
   const { clock, save, saving, recordEdits, stopped } = useHealth();
   const press = usePress();
+  const [confirmExtra, setConfirmExtra] = useState(false);
   const logged = doses.doses ?? [];
   const history = doseHistory(
     record,
@@ -157,6 +161,35 @@ export function MedicationDetail({
           Log a dose now
         </Button>
       )}
+      {!unscheduled &&
+        active(record, clock) &&
+        doses.doses &&
+        !dosesToday([record], logged, clock).length && (
+          <div className="hlt-info-note">
+            <p role="status">
+              {confirmExtra
+                ? "No dose is scheduled today. Log an extra dose now?"
+                : "No dose scheduled today."}
+            </p>
+            <Button
+              variant="outline"
+              onClick={(event) => {
+                if (!confirmExtra) {
+                  setConfirmExtra(true);
+                  return;
+                }
+                if (press(event, () => doses.log(record, null, "taken"))) setConfirmExtra(false);
+              }}
+            >
+              {confirmExtra ? "Yes, log dose" : "Log an extra dose"}
+            </Button>
+            {confirmExtra && (
+              <Button variant="ghost" onClick={() => setConfirmExtra(false)}>
+                Cancel
+              </Button>
+            )}
+          </div>
+        )}
       <section aria-labelledby="hlt-dose-history">
         <h3 id="hlt-dose-history">Doses</h3>
         {doses.status === "error" ? (
@@ -252,7 +285,7 @@ export function MedicationDetail({
                 <li key={dose.iri} data-state={dose.outcome}>
                   <span>{momentLabel(dose.at, clock)}</span>
                   <span>
-                    {STATE_TEXT[dose.outcome]}
+                    {unscheduled ? STATE_TEXT[dose.outcome] : "Extra dose"}
                     {doses.local.has(dose.iri) && " · Waiting to send"}
                   </span>
                   <button

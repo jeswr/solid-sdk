@@ -16,9 +16,13 @@ import {
   isRecordDate,
   MAX_TIMES,
   type RecordDraft,
+  schedule,
+  timesOf,
+  upcoming,
 } from "../lib/data/records";
 import { diaryDay, localZone } from "../lib/diary-time";
 import { clockLabel } from "../lib/format";
+import { DAYS } from "../lib/medication/calendar-rule";
 import { HealthPrivacyError } from "../lib/model/privacy";
 import { useHealth } from "../state/health-context";
 import { HealthForm } from "./health-form";
@@ -54,7 +58,18 @@ export const recordSchema = (kind: ClinicalKind, kept?: string) =>
         .string()
         .refine((date) => !date || isRecordDate(date), "Choose a valid date")
         .optional(),
-      frequency: z.enum(["daily", "weekly", "none", "other"]),
+      frequency: z.enum([
+        "daily",
+        "weekly",
+        "weekdays",
+        "days",
+        "weeks",
+        "monthly",
+        "none",
+        "other",
+      ]),
+      interval: z.number().optional(),
+      weekdays: z.array(z.number()).optional(),
       times: z
         .array(z.string().regex(CLOCK, "Enter a valid time"))
         .min(1)
@@ -69,6 +84,16 @@ export const recordSchema = (kind: ClinicalKind, kept?: string) =>
         }),
       timeZone: z.string().min(1),
     })
+    .refine(({ frequency, weekdays }) => frequency !== "weekdays" || !!weekdays?.length, {
+      path: ["weekdays"],
+      message: "Choose at least one day",
+    })
+    .refine(
+      ({ frequency, interval }) =>
+        !(frequency === "days" || frequency === "weeks") ||
+        (Number.isInteger(interval) && Number(interval) > 0 && Number(interval) <= 99999),
+      { path: ["interval"], message: "Enter a whole number from 1 to 99999" },
+    )
     .refine(({ date, endDate }) => !endDate || endDate >= date, {
       path: ["endDate"],
       message: "Choose an end date on or after the start date",
@@ -78,7 +103,7 @@ const resolverFor = (kind: ClinicalKind, kept?: string): Resolver<RecordDraft> =
   const resolve = zodResolver(recordSchema(kind, kept));
   return (values, context, options) =>
     resolve(
-      values.frequency === "daily" || values.frequency === "weekly"
+      values.frequency !== "other" && values.frequency !== "none"
         ? values
         : { ...values, times: usableTimes(values.times) },
       context,
@@ -129,8 +154,26 @@ export function RecordSheet({
     },
   });
   const frequency = form.watch("frequency");
+  const weekdays = form.watch("weekdays") ?? [];
+  const timed = frequency !== "none" && frequency !== "other";
+  const date = form.watch("date");
+  const endDate = form.watch("endDate");
+  const interval = form.watch("interval") ?? 2;
   const timeZone = form.watch("timeZone");
   const times = form.watch("times");
+  const preview = {
+    date,
+    endDate,
+    frequency,
+    times,
+    timeZone,
+    weekdays,
+    interval,
+    name: "",
+    dose: "",
+    note: "",
+  };
+  const dates = timed ? upcoming(preview, new Date()) : [];
   const setTimes = (next: string[]) =>
     form.setValue("times", next, {
       shouldDirty: true,
@@ -205,6 +248,10 @@ export function RecordSheet({
               <select id="hlt-frequency" {...form.register("frequency")}>
                 <option value="daily">Every day</option>
                 <option value="weekly">Every week</option>
+                <option value="weekdays">Certain days of the week</option>
+                <option value="days">Every few days</option>
+                <option value="weeks">Every few weeks</option>
+                <option value="monthly">Monthly by date</option>
                 <option value="none">As needed</option>
                 {record?.frequency === "other" && (
                   <option value="other">Keep the current schedule</option>
@@ -216,7 +263,53 @@ export function RecordSheet({
                   another.
                 </p>
               )}
-              {(frequency === "daily" || frequency === "weekly") && (
+              {frequency === "weekdays" && (
+                <fieldset aria-describedby="hlt-weekdays-error" className="hlt-weekdays">
+                  <legend>Days of the week</legend>
+                  {DAYS.map((label, i) => (
+                    <label key={label}>
+                      <input
+                        type="checkbox"
+                        id={`hlt-weekday-${i + 1}`}
+                        checked={weekdays.includes(i + 1)}
+                        onChange={(event) =>
+                          form.setValue(
+                            "weekdays",
+                            event.target.checked
+                              ? [...weekdays, i + 1].sort()
+                              : weekdays.filter((day) => day !== i + 1),
+                            { shouldDirty: true, shouldValidate: true },
+                          )
+                        }
+                      />
+                      {label}
+                    </label>
+                  ))}
+                  <p id="hlt-weekdays-error" role="alert">
+                    {fieldError("weekdays")}
+                  </p>
+                </fieldset>
+              )}
+              {(frequency === "days" || frequency === "weeks") && (
+                <>
+                  <label htmlFor="hlt-interval">Number of {frequency} between doses</label>
+                  <Input
+                    id="hlt-interval"
+                    type="number"
+                    min="1"
+                    max="99999"
+                    step="1"
+                    defaultValue={interval}
+                    {...form.register("interval", { setValueAs: (n) => Number(n) })}
+                    aria-describedby="hlt-interval-error"
+                  />
+                  <p role="alert" id="hlt-interval-error">
+                    {fieldError("interval")}
+                  </p>
+                </>
+              )}
+              {frequency === "monthly" && <p>Months without that date are skipped.</p>}
+              {timed && (
                 <>
                   <p className="hlt-muted hlt-small" id="hlt-dose-note">
                     {DOSE_TIMES}
@@ -317,6 +410,29 @@ export function RecordSheet({
               <p id="hlt-record-end-error" role="alert">
                 {fieldError("endDate")}
               </p>
+              {timed && (
+                <div role="status" className="hlt-info-note">
+                  {dates.length ? (
+                    <>
+                      {schedule({ ...preview, times: timesOf(preview) })}.<br />
+                      Next dates ·{" "}
+                      {dates
+                        .map((d) =>
+                          d.toLocaleDateString("en-GB", {
+                            timeZone,
+                            weekday: "short",
+                            day: "numeric",
+                            month: "short",
+                            year: "numeric",
+                          }),
+                        )
+                        .join(" · ")}
+                    </>
+                  ) : (
+                    "No upcoming dates. Check the schedule and dates."
+                  )}
+                </div>
+              )}
             </>
           )}
           <label htmlFor="hlt-record-note">Notes (optional)</label>

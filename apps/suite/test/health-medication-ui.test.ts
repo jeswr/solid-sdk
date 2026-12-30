@@ -1022,3 +1022,33 @@ it("refuses a diary entry in the future", async () => {
   );
   expect(onClose).not.toHaveBeenCalled();
 });
+
+it("previews chosen weekdays and checks before logging an extra dose", async () => {
+  const { session, store } = await setup();
+  const view = await mount(
+    h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
+  );
+  await eventually(() => button("Add medicine", view.host));
+  await click(button("Add medicine", view.host));
+  await fill("#hlt-record-name", "Tuesday example");
+  const select = document.querySelector("#hlt-frequency") as HTMLSelectElement;
+  await act(async () => {
+    select.value = "weekdays";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await submit();
+  await eventually(() => expect(document.body.textContent).toContain("Choose at least one day"));
+  const day = (NOW.getDay() + 1) % 7 || 7;
+  await click(document.querySelector(`#hlt-weekday-${day}`) as HTMLInputElement);
+  await eventually(() => expect(document.body.textContent).toContain("Next dates"));
+  await submit();
+  await eventually(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+  expect(await loadRecords(store, "medications")).toMatchObject([
+    { frequency: "weekdays", weekdays: [day] },
+  ]);
+  await click(button("Tuesday example", view.host));
+  await click(button("Log an extra dose"));
+  expect(document.body.textContent).toContain("Log an extra dose now?");
+  await click(button("Yes, log dose"));
+  await eventually(() => expect(document.body.textContent).toContain("Extra dose"));
+});
