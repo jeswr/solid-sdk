@@ -519,6 +519,28 @@ it.each([
   }
 });
 
+it("clears every unused owner answer of a cancelled question", async () => {
+  const f = await fixture({ hold: true });
+  // biome-ignore lint/complexity/useLiteralKeys: put answers for two lists of evidence beside each other
+  const state = f.runtime["state"];
+  const saved = (id: string) => ({
+    id,
+    decision: "approve" as const,
+    validUntil: "2026-12-01T00:00:00Z",
+    jws: "test",
+  });
+  state.approvals = {
+    "sha256:a": saved("urn:approval:last"),
+    "sha256:a#urn:approval:kept": saved("urn:approval:kept"),
+    "sha256:a#urn:approval:used": saved("urn:approval:used"),
+    "sha256:b": saved("urn:approval:other"),
+  };
+  state.usedApprovals["urn:approval:used"] = true;
+  // biome-ignore lint/complexity/useLiteralKeys: the step that a cancelled question runs
+  f.runtime["clearUnusedApprovals"]("sha256:a");
+  expect(Object.keys(state.approvals)).toEqual(["sha256:a#urn:approval:used", "sha256:b"]);
+});
+
 it("keeps the direct HTTP outbox fallback before its history step is saved", async () => {
   const f = await fixture();
   const invocation = required(

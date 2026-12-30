@@ -3348,8 +3348,9 @@ export class AgentRuntime {
   }
 
   private clearUnusedApprovals(digest: string) {
-    const owner = this.state.approvals[digest];
-    if (owner && !this.state.usedApprovals[owner.id]) delete this.state.approvals[digest];
+    for (const [key, { id }] of Object.entries(this.state.approvals))
+      if ((key === digest || key.startsWith(`${digest}#`)) && !this.state.usedApprovals[id])
+        delete this.state.approvals[key];
     const used = this.state.organisationApprovals[digest]?.filter(
       (approval) => this.state.usedApprovals[approval.id],
     );
@@ -24393,7 +24394,9 @@ export class AgentRuntime {
         },
       },
       {
-        ends: opts.intent ? this.actionEnds(opts.intent, heldAction) : [],
+        ends: withReleaseAnswers(() =>
+          opts.intent ? this.actionEnds(opts.intent, heldAction) : [],
+        ),
         lapse: () =>
           opts.intent &&
           !permittedNow(opts.intent) && {
