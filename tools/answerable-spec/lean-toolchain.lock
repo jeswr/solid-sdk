@@ -1,0 +1,28 @@
+# AUTHORED-BY Claude Opus 5.6
+# Lean 4.33.0 and what it needs from conda-forge, for linux-64, each with its SHA-256.
+# micromamba create -p <folder> --file tools/answerable-spec/lean-toolchain.lock
+@EXPLICIT
+https://conda.anaconda.org/conda-forge/linux-64/_openmp_mutex-4.5-20_gnu.conda#sha256:1dd3fffd892081df9726d7eb7e0dea6198962ba775bd88842135a4ddb4deb3c9
+https://conda.anaconda.org/conda-forge/linux-64/binutils_impl_linux-64-2.46.1-default_hfdba357_103.conda#sha256:98f9ddc6dc5d56a824b7eaea5bab6ad4bb47642288fc70d6b1b4024ac39d5595
+https://conda.anaconda.org/conda-forge/linux-64/c-compiler-2.0.0-ha29393d_1.conda#sha256:5cd81412b7e1374836fd9f4b6a3665ea0f65d55b8ef82d497de010ff8f609bc8
+https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2026.11.20-hbd8a1cb_0.conda#sha256:8c104262bf331b14478e36c6cedd63b558d4b7ff96f218742a91878353edeed1
+https://conda.anaconda.org/conda-forge/linux-64/cadical-2.1.3-h171cf75_0.conda#sha256:53ef19423a2a4c0df9c438fbdf34efef57193f52cad87b17a2720066292f7e26
+https://conda.anaconda.org/conda-forge/linux-64/conda-gcc-specs-15.3.0-h8846f6e_10.conda#sha256:970dc85845b7bece28c83b200a5319acf6b6e8a6ad573a6ab4ce00faf3a39975
+https://conda.anaconda.org/conda-forge/linux-64/gcc-15.3.0-hc6a0c74_10.conda#sha256:0ca862d8b6393087648a62fbec81eb2198695c3e355610fed9df42036055490a
+https://conda.anaconda.org/conda-forge/linux-64/gcc_impl_linux-64-15.3.0-h56f04ad_10.conda#sha256:1bb9447c6767a2b958f1eeff2e4ad7127fcb0f8c3e9d0d36e8220a0d3bdd4c6a
+https://conda.anaconda.org/conda-forge/linux-64/gmp-6.3.0-hfd2156b_3.conda#sha256:f36c336efc874f346a53a9011f67e997f9faac505562cc18c13b6d399cfe61c7
+https://conda.anaconda.org/conda-forge/noarch/kernel-headers_linux-64-6.12.0-he073ed8_6.conda#sha256:73b11f31db6c9ebe63d900334fa4f46859aa1ddd8f37cfa5f25a043e0a59253c
+https://conda.anaconda.org/conda-forge/linux-64/ld_impl_linux-64-2.46.1-default_hbd61a6d_103.conda#sha256:901649b1edbe841fd4ee7e2d491a05184ed540eb01cdae506872f344babc1d28
+https://conda.anaconda.org/conda-forge/linux-64/lean4-4.33.0-h6c1889d_0.conda#sha256:cb623d648243b9668c8753fb2efd61a00163cf92eb133ccdfd51bc48c2023f29
+https://conda.anaconda.org/conda-forge/linux-64/libgcc-16.2.0-ha9f2e26_10.conda#sha256:33ebbb8512f7df4586553b20f8b3639cb7c317eff04f77157a24d5c5d9b7f108
+https://conda.anaconda.org/conda-forge/noarch/libgcc-devel_linux-64-15.3.0-h2b852eb_110.conda#sha256:4ca62d20af5af673db57c8c5a1802557dbd04215d50c09b23d555139cceff6a2
+https://conda.anaconda.org/conda-forge/linux-64/libgomp-16.2.0-he0feb66_10.conda#sha256:8f10809bcc745bca927dabc57eac358045e22aa1382a07af40253d2c55b9dfd8
+https://conda.anaconda.org/conda-forge/linux-64/libsanitizer-15.3.0-h54950a5_10.conda#sha256:5c8d98b0f4e8e4e55474a0eb3a214ec1c5a127dac3c6a17a660b298713d9af08
+https://conda.anaconda.org/conda-forge/linux-64/libstdcxx-16.2.0-h934c35e_10.conda#sha256:e1f2d7ab4cbb175629a609b0386d20db4ef0b7da3dcf2775c130fd0a994ddb44
+https://conda.anaconda.org/conda-forge/noarch/libstdcxx-devel_linux-64-15.3.0-hb2c5482_110.conda#sha256:ff18a97127a7e9e466f38f4abd41191c6ea9b98c7737057cefdb1df8d6925015
+https://conda.anaconda.org/conda-forge/linux-64/libuv-1.52.1-h280c20c_1.conda#sha256:67761d0206f84140047a367eaf9befe03a7e157a29ee25aee0047b40801cc6b6
+https://conda.anaconda.org/conda-forge/linux-64/libzlib-1.3.2-hc0fcb76_4.conda#sha256:0b0ff174da9faea7d76cbb844cc6bc566a1bb2ab7a03d1d4d2959ea984d247c3
+https://conda.anaconda.org/conda-forge/linux-64/openssl-3.6.5-h781a0a9_0.conda#sha256:9c1533f1cf784f0e250919c0c9762d0b0e6bc727a79290ffb7cea1ceca1d038c
+https://conda.anaconda.org/conda-forge/noarch/sysroot_linux-64-2.39-hc4b9eeb_6.conda#sha256:7d235e4337f122f3439d0196e1c1c6e715a5b88fcbf24f944510186c84168e45
+https://conda.anaconda.org/conda-forge/noarch/tzdata-2026e-h5d301ff_0.conda#sha256:2b7ca858879f183ce2dcc65b300f48a0133d5430550f35b23d80d405a0788dbf
+https://conda.anaconda.org/conda-forge/linux-64/zstd-1.5.7-hb78ec9c_7.conda#sha256:47d682b9f6d6ec9eb1a6e6c3e75ea6273e899e78fb7fc59f81d39745009fbc60
