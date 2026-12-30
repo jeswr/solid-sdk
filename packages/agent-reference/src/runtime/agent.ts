@@ -5123,8 +5123,10 @@ export class AgentRuntime {
       req: TransmitRequest,
       maxAttempts?: number,
     ): Promise<{ ok: true } | TransmitResult>;
+    readonly holdsForAgreement: boolean;
   } {
     return {
+      holdsForAgreement: this.holdsForAgreement,
       verifyOwnEnvelope: async (jws) => {
         if (isMessagePacket(jws)) {
           const { configuration } = documentConfiguration(jws, this.options.gates);

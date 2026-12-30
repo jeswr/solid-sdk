@@ -25,6 +25,52 @@ type Runtime = Pick<
   | "recover"
 >;
 
+function dueMessages(runtime: Pick<Runtime, "agreementMessages">): ReadonlySet<string> {
+  return new Set(
+    runtime.agreementMessages().flatMap(({ state, id }) => (state === "due" ? [id] : [])),
+  );
+}
+
+/**
+ * The conversations whose agreement in effect has a receipt that the peer may not have yet. The
+ * receipt settles the acceptance also after its own validity, and work that waits too long ends
+ * at its own expiry. An earlier agreement's receipt holds no work of the present one back.
+ */
+function owedReceipts(
+  runtime: Pick<Runtime, "owedCommitments" | "conversation">,
+  which: (id: string) => boolean = () => true,
+): ReadonlySet<string> {
+  return new Set(
+    runtime
+      .owedCommitments()
+      .flatMap(({ id, message }) =>
+        message.kind === "receipt" &&
+        message.body.activity === runtime.conversation(message.conversation)?.agreement &&
+        which(id)
+          ? [message.conversation]
+          : [],
+      ),
+  );
+}
+
+/**
+ * These messages without the work whose receipt has not gone yet, for a carrier that takes a list
+ * and may deliver only a part of it. That work stays due, and can go once its receipt has gone.
+ */
+export function afterReceipts<M extends { id: string; conversation: string }>(
+  runtime: Pick<
+    Runtime,
+    "holdsForAgreement" | "agreementMessages" | "owedCommitments" | "conversation"
+  >,
+  messages: readonly M[],
+): M[] {
+  if (!runtime.holdsForAgreement) return [...messages];
+  const owed = owedReceipts(runtime);
+  if (owed.size === 0) return [...messages];
+  const due = dueMessages(runtime);
+  return messages.filter(({ id, conversation }) => !(due.has(id) && owed.has(conversation)));
+}
+
 export class AgreementRetries {
   private readonly tries = new Map<string, { next: number; delay: number }>();
 
@@ -40,12 +86,13 @@ export class AgreementRetries {
 
   /**
    * Which of these messages can go now, in the order given: their pause has passed, and no receipt
-   * that the work follows is in its own pause. A peer without the receipt refuses that work.
+   * that the work follows is in its own pause. A peer without the receipt refuses that work. The
+   * carrier sends one by one and stops a conversation at a failure; others use {@link afterReceipts}.
    */
   sendable<M extends { id: string; conversation: string }>(messages: readonly M[]): M[] {
     if (!this.runtime.holdsForAgreement) return [...messages];
-    const paused = this.owedReceipts((id) => !this.ready(id));
-    const due = this.due();
+    const paused = owedReceipts(this.runtime, (id) => !this.ready(id));
+    const due = dueMessages(this.runtime);
     return messages.filter(
       ({ id, conversation }) => this.ready(id) && !(due.has(id) && paused.has(conversation)),
     );
@@ -104,13 +151,8 @@ export class AgreementRetries {
     for (const { id } of steps.outbound) this.forget(id);
     const pendingApproval = answers.pendingApproval ?? steps.pendingApproval;
     // Work whose receipt is still owed stays due, and goes after it.
-    const owed = this.owedReceipts();
-    const due = this.due();
-    const outbound = steps.outbound.filter(
-      ({ id, conversation }) => !(due.has(id) && owed.has(conversation)),
-    );
     return {
-      outbound: [...answers.outbound, ...outbound],
+      outbound: [...answers.outbound, ...afterReceipts(runtime, steps.outbound)],
       ...(pendingApproval && { pendingApproval }),
     };
   }
@@ -122,7 +164,7 @@ export class AgreementRetries {
    */
   nextDue(): OutboundMessage | undefined {
     if (!this.runtime.holdsForAgreement || this.stopped()) return;
-    const owed = this.owedReceipts();
+    const owed = owedReceipts(this.runtime);
     const next = this.runtime
       .agreementMessages()
       .find(
@@ -138,41 +180,16 @@ export class AgreementRetries {
     return this.runtime.owedCommitments().filter(({ id }) => this.ready(id));
   }
 
-  /** Drop the pauses of messages that the engine no longer keeps. */
-  prune(): void {
+  /** Drop the pauses of messages that neither the engine nor the host (`also`) keeps. */
+  prune(also: Iterable<string> = []): void {
     if (this.tries.size === 0) return;
     const kept = new Set([
+      ...also,
       ...this.runtime.agreementMessages().map(({ id }) => id),
       ...this.runtime.owedCommitments().map(({ id }) => id),
       ...this.runtime.waitingAnswers(),
     ]);
     for (const id of this.tries.keys()) if (!kept.has(id)) this.tries.delete(id);
-  }
-
-  private due(): ReadonlySet<string> {
-    return new Set(
-      this.runtime.agreementMessages().flatMap(({ state, id }) => (state === "due" ? [id] : [])),
-    );
-  }
-
-  /**
-   * The conversations whose agreement in effect has a receipt that the peer may not have yet. The
-   * receipt settles the acceptance also after its own validity, and work that waits too long ends
-   * at its own expiry. An earlier agreement's receipt holds no work of the present one back.
-   */
-  private owedReceipts(which: (id: string) => boolean = () => true): ReadonlySet<string> {
-    const { runtime } = this;
-    return new Set(
-      runtime
-        .owedCommitments()
-        .flatMap(({ id, message }) =>
-          message.kind === "receipt" &&
-          message.body.activity === runtime.conversation(message.conversation)?.agreement &&
-          which(id)
-            ? [message.conversation]
-            : [],
-        ),
-    );
   }
 
   private stopped(): boolean {

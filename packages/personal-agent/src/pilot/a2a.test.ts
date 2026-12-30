@@ -27,7 +27,7 @@ import { join } from "node:path";
 import { DEFAULT_LIMITS } from "@jeswr/agent-reference/core/limits";
 import { BASELINE } from "@jeswr/agent-reference/suites/baseline";
 import { readJson } from "@jeswr/agent-reference/wire/document";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { freePort } from "../test-support/free-port.js";
 import { needs } from "../test-support/requires.js";
 import {
@@ -333,7 +333,18 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
       r.a.rt.conversations()[0]?.phase === "completed" && r.h.undelivered().length === 0;
     await until(() => done(alice) && done(bob));
     // The offer's own final answer comes before the report of the outcome.
-    expect(received(bob.a.dir).filter((m) => m.startsWith("receipt"))).toHaveLength(2);
+    const receipts = new FileLedger(join(bob.a.dir, "ledger.jsonl"))
+      .entries()
+      .map(({ record }) => record as Record<string, unknown>)
+      .filter(({ type, kind }) => type === "message-in" && kind === "receipt")
+      .map(({ id }) => id);
+    const { state } = alice.a.rt as unknown as {
+      state: { recordMessages: Record<string, { answer?: string }> };
+    };
+    const answer = Object.values(state.recordMessages).find((m) => m.answer)?.answer;
+    expect(answer).toBeDefined();
+    expect(receipts).toEqual([answer, expect.any(String)]);
+    expect(receipts[1]).not.toBe(answer);
     expect(received(alice.a.dir).filter((m) => m.startsWith("accept"))).toHaveLength(1);
   }, 120_000);
 
@@ -370,6 +381,35 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
     await alice.dispatcher?.dispatch();
     await until(() => bob.h.undelivered().length === 0);
     for (const r of [alice, bob]) expect(Object.keys(r.a.calendar.data.holds)).toHaveLength(1);
+  }, 120_000);
+
+  it("sends no work, and the receipt again, when the peer did not admit the receipt", async (ctx) => {
+    await needs("listen")(ctx);
+    const env = await setup();
+    const alice = await host(env, "alice", { commitments: "0.2", auto: false });
+    const bob = await host(env, "bob", { commitments: "0.2" });
+    await queuedPropose(alice);
+    await alice.dispatcher?.dispatch();
+    await until(() => alice.h.undelivered().some((m) => m.kind === "receipt"));
+    await bob.dispatcher?.idle();
+    const listed = () => alice.h.undelivered().map(({ id }) => id);
+    const before = listed();
+    expect(before).toHaveLength(2);
+    const refused = vi.spyOn(bob.h, "deliver").mockResolvedValue({
+      step: { disposition: "rejected", reason: "bounds-exceeded" },
+      outbound: [],
+    } as unknown as Awaited<ReturnType<AgentHost["deliver"]>>);
+    expect(await alice.dispatcher?.dispatch()).toMatchObject({
+      delivered: [],
+      failed: [{ id: before[0], status: "not-sent" }, { status: "held" }],
+    });
+    expect(refused).toHaveBeenCalledTimes(1);
+    expect(listed()).toEqual(before);
+    refused.mockRestore();
+    expect(await alice.dispatcher?.dispatch()).toMatchObject({
+      delivered: before.map((id) => ({ id })),
+      failed: [],
+    });
   }, 120_000);
 
   it("services run without owner private material: separate custody leaves no owner key in any service directory", async (ctx) => {

@@ -24,7 +24,7 @@ import {
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { AgreementRetries } from "@jeswr/agent-reference/runtime/agreement-retries";
+import { AgreementRetries, afterReceipts } from "@jeswr/agent-reference/runtime/agreement-retries";
 import type { JWK } from "jose";
 import { AVAILABILITY_FILE, readAvailabilityOverlay } from "./availability.js";
 import { rawFromGmailMessage } from "./bindings/email.js";
@@ -558,7 +558,8 @@ export async function writeReleased(
 ): Promise<string[]> {
   if (!a.rt.holdsForAgreement) return [];
   await a.retries.release();
-  return writePending(a, outDir, a.retries.sendable(a.rt.undeliveredOutbound()), now);
+  const ready = afterReceipts(a.rt, a.retries.sendable(a.rt.undeliveredOutbound()));
+  return writePending(a, outDir, ready, now);
 }
 
 /** Finish interrupted work and re-emit anything never handed off (crash recovery). */
@@ -581,7 +582,8 @@ async function writePending(
     a.threads,
     now(),
   );
-  return writeAndHandOff(a, outDir, items);
+  // Work that waits for its receipt is left out, so nothing may be left to write.
+  return items.length === 0 ? [] : writeAndHandOff(a, outDir, items);
 }
 
 function reportWithoutRaw(report: ProcessReport) {
@@ -1423,8 +1425,10 @@ async function runCommand(
       const a = await openAgent(root, need(o, "name"), now);
       try {
         const files = await flushPending(a, need(o, "out"), now);
+        const released = await writeReleased(a, join(need(o, "out"), "released"), now);
         print({
           recovered: files,
+          ...(released.length > 0 ? { released } : {}),
           effects: a.rt
             .effectStates()
             .map((e) => ({ key: e.key, status: e.status, conclusion: e.conclusion })),
@@ -1681,8 +1685,11 @@ async function serve(
       }
       if (!once && !stopping) {
         await new Promise<void>((r) => {
-          wake = r;
-          setTimeout(r, Math.max(100, intervalMs));
+          const timer = setTimeout(r, Math.max(100, intervalMs));
+          wake = () => {
+            clearTimeout(timer);
+            r();
+          };
         });
       }
     } while (!once && !stopping);
