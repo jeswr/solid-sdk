@@ -1244,6 +1244,8 @@ export class AgentRuntime {
   };
   private currentApprovalActors?: ResolvedApprovalActors;
   private readonly approvalQuestions = new Map<string, string>();
+  /** What the action that is being authorised accepts, in words for the principal. */
+  private answeredOffer: string | undefined;
   private savedPending: Readonly<Record<string, PendingAction>> | undefined;
   private savedConfigurationHolds: RuntimeState["configurationHolds"];
   private inboundCheckpointPending = false;
@@ -2183,6 +2185,7 @@ export class AgentRuntime {
         const days = agreement ? this.state.agreements[agreement]?.terms.retentionDays : undefined;
         return typeof days === "number" ? days : undefined;
       },
+      answeredOffer: () => this.answeredOffer,
       offerTerms: (termsDigest) => {
         for (const [key, entry] of Object.entries(this.state.domain)) {
           if (!key.startsWith("_offer:")) continue;
@@ -14130,16 +14133,22 @@ export class AgentRuntime {
     }
     if (intent) {
       if (this.statusAnswers) await this.statusAnswers.readAction(intent, conv.id);
-      const decision = this.authorise(
-        intent,
-        false,
-        [
-          ...(reply.type === "deliver" ? [] : this.ownEvidence(conv.operation?.id)),
-          ...(("evidence" in reply && reply.evidence) || []),
-        ],
-        undefined,
-        conv.id,
-      );
+      this.answeredOffer = this.offerQuestion(conv, intent, reply, conv.openProposal?.id);
+      let decision: ReturnType<AgentRuntime["authorise"]>;
+      try {
+        decision = this.authorise(
+          intent,
+          false,
+          [
+            ...(reply.type === "deliver" ? [] : this.ownEvidence(conv.operation?.id)),
+            ...(("evidence" in reply && reply.evidence) || []),
+          ],
+          undefined,
+          conv.id,
+        );
+      } finally {
+        this.answeredOffer = undefined;
+      }
       this.refuseControlledAction(decision, conv.id);
       if (this.outboundRoots && decision.outcome === "deny")
         throw new MessageReleaseError(
@@ -14932,15 +14941,15 @@ export class AgentRuntime {
 
   /**
    * An attempt to send it decides. Without one, and without hand-off tracking, the host sends
-   * what it is given, so a saved message has left.
+   * what it is given, so a saved message has left unless its request to send was put off or
+   * refused. A hand-off says only that a binding took the message.
    */
   private hasLeft(id: Iri): boolean {
     const entry = this.state.outbox[id];
     const attempt = this.state.transmissions[id];
-    return (
-      !!entry &&
-      (!!entry.handedOff || (attempt ? attempt.status === "sent" : !this.options.trackHandOff))
-    );
+    if (!entry) return false;
+    if (attempt) return attempt.status === "sent";
+    return !entry.refusedSend && (!!entry.handedOff || !this.options.trackHandOff);
   }
 
   private requireDeliveryAgreement(conversation: Iri, body: { basis?: unknown }, sent?: Iri): void {
@@ -19134,12 +19143,25 @@ export class AgentRuntime {
     });
   }
 
+  /** Without an attempt, only this mark shows that a saved message did not leave. */
+  private markRefusedSend(req: TransmitRequest): void {
+    const entry = this.state.outbox[req.messageId];
+    if (
+      entry &&
+      !entry.refusedSend &&
+      !this.state.transmissions[req.messageId] &&
+      wireDigest(entry.wire) === req.wireDigest
+    )
+      this.state.outbox[req.messageId] = { ...entry, refusedSend: true };
+  }
+
   private refuseTransmission(
     req: TransmitRequest,
     reason: TransmissionRefusal,
     detail: string,
   ): TransmitResult {
     const due = `_agreementDue:${req.messageId}`;
+    this.markRefusedSend(req);
     if (reason === "pending-agreement") {
       this.setDomain(due, true, this.state.outbox[req.messageId]?.conversation);
       return { status: "waiting", reason, detail };
@@ -19206,8 +19228,10 @@ export class AgentRuntime {
           "The principal stopped the agent.",
         ),
       };
-    if (io.notReady !== undefined)
+    if (io.notReady !== undefined) {
+      this.markRefusedSend(req);
       return { result: { status: "waiting", reason: "not-ready", detail: io.notReady } };
+    }
     const rec = this.state.transmissions[req.messageId];
     if (rec && this.transmissionPayloadDiffers(rec, req)) {
       return {
@@ -20109,6 +20133,34 @@ export class AgentRuntime {
 
   // ---------------------------------------------------------------- approvals
 
+  /**
+   * The terms and the choice that an acceptance settles, for the question about its action.
+   * Under 0.1 of the commitments, a question about an action that names its acceptance has them.
+   */
+  private offerQuestion(
+    conv: ConversationState,
+    intent: ActionIntent,
+    { type, selection }: { readonly type: string; readonly selection?: object | null },
+    offer: unknown,
+  ): string | undefined {
+    if (type !== "accept") return undefined;
+    if (intent.parameters.acceptance && !this.commitments02(conv.id)) return undefined;
+    if (typeof offer !== "string") return undefined;
+    const terms = this.getDomain(`_offer:${offer}`);
+    if (!terms || typeof terms !== "object" || Array.isArray(terms)) return undefined;
+    const handler = conv.operation && this.handlers.get(operationKey(conv.operation));
+    const lines = (values: object) =>
+      Object.entries(values)
+        .map(
+          ([name, value]) =>
+            `${name} = ${typeof value === "string" ? value : canonicalJson(value)}`,
+        )
+        .join("\n");
+    const words = handler?.renderTerms?.(NamedValuesNode.from(terms, offer)) ?? lines(terms);
+    const choice = selection ? `\nThe choice:\n${lines(selection)}` : "";
+    return `Accept these terms from ${intent.recipient}? Their words (untrusted):\n${words}${choice}`;
+  }
+
   private park(
     ownerId: Iri,
     intent: ActionIntent,
@@ -20134,36 +20186,7 @@ export class AgentRuntime {
         : undefined,
     );
     if (paymentBudget) releaseBinding.paymentBudget = paymentBudget;
-    let prompt = this.approvalQuestions.get(digest);
-    // The question about an acceptance that the action names shows its terms and choice already.
-    const unnamed = !intent.parameters.acceptance;
-    if (
-      (unnamed || this.commitments02(ownerId)) &&
-      releaseBinding.kind === "accept" &&
-      releaseBinding.termsDigest
-    ) {
-      const offer = this.state.conversations[ownerId]?.openProposal;
-      const terms = offer && this.getDomain(`_offer:${offer.id}`);
-      if (offer && terms && typeof terms === "object" && !Array.isArray(terms)) {
-        const operation = this.state.conversations[ownerId]?.operation;
-        const handler = operation && this.handlers.get(operationKey(operation));
-        const lines = (values: object) =>
-          Object.entries(values)
-            .map(
-              ([name, value]) =>
-                `${name} = ${typeof value === "string" ? value : canonicalJson(value)}`,
-            )
-            .join("\n");
-        const words = handler?.renderTerms?.(NamedValuesNode.from(terms, offer.id)) ?? lines(terms);
-        const { selection } = releaseBinding.fields;
-        const choice =
-          unnamed && selection && typeof selection === "object"
-            ? `\nThe choice:\n${lines(selection)}`
-            : "";
-        const text = `Accept these terms from ${intent.recipient}? Their words (untrusted):\n${words}${choice}`;
-        prompt = prompt ? `${prompt} ${text}` : text;
-      }
-    }
+    const prompt = this.approvalQuestions.get(digest);
     this.approvalQuestions.delete(digest);
     const namedApproval = this.takeNamedApprovalQuestion(digest);
     const conv = this.state.conversations[ownerId];
@@ -20890,6 +20913,15 @@ export class AgentRuntime {
         this.submittedOrganisationApproval = submitted;
         let decision: AuthorisationDecision;
         try {
+          const conv = this.state.conversations[waiting.conversation];
+          if (conv && continuation.type === "reply")
+            this.answeredOffer = this.offerQuestion(
+              conv,
+              waiting.intent,
+              continuation.reply,
+              // The approval binds the offer that was held, also when another one is open now.
+              waiting.releaseBinding?.fields.proposal,
+            );
           const plan = this.getDomain(`_start:${waiting.conversation}`) as unknown as
             | StartPlan
             | undefined;
@@ -20917,6 +20949,7 @@ export class AgentRuntime {
             true,
           );
         } finally {
+          this.answeredOffer = undefined;
           this.submittedOrganisationApproval = undefined;
         }
         if (decision.outcome !== "permit") {
