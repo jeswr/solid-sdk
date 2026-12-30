@@ -1,0 +1,34 @@
+# AUTHORED-BY Claude Opus 5.6
+# Check rules that the clauses of ../../16b-reliance.md state. DRAFT, NOT PUBLISHED: the terms are
+# those of ../answerable-decision-semantics.ttl. Conditions that need facts a trace does
+# not carry are stated in rdfs:comment only.
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix check: <https://w3id.org/jeswr/awp#check/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix o: <https://w3id.org/jeswr/awp#gate-outcome/>.
+@prefix r: <https://w3id.org/jeswr/awp#reason/>.
+@prefix ok: <https://w3id.org/jeswr/awp#result/>.
+@prefix kind: <https://w3id.org/jeswr/awp#kind/>.
+@prefix under: <https://answerableagents.org/ns/applicability/>.
+@prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+under:reliance a ans:Applicability; rdfs:label "Reliance, every version";
+    ans:coversVersion <https://answerableagents.org/ns/profile/reliance/precedence-rules/0.1>, <https://answerableagents.org/ns/profile/reliance/stated-confidence/0.1>, <https://answerableagents.org/ns/profile/reliance/corroboration/0.1>, <https://answerableagents.org/ns/profile/reliance/quality-certificate/0.1>;
+    rdfs:comment "Every configuration that selects a reliance profile version. The pinned text of the versions 0.1 has RL-8 and RL-9 in the same words as the current text.".
+
+rule:reliance-by-choice a ans:CheckRule; ans:appliesUnder under:reliance; vs:term_status "unstable";
+    ans:atCheck check:limits-approval;
+    ans:givesVerdict v:ask-principal;
+    ans:verdictReason r:method-not-accepted;
+    rdfs:comment "An action depends on a claim that is not admitted, a statement of it arrived, the domain profile names its kind as one a person may choose to rely on, the mandate names someone who decides, no approval that CORE-OUT-7 accepts covers this exact action and names the statement, and this question has not been refused or left unanswered (RL-8, CORE-OUT-15). After a no, or no answer, the action is stopped. With an approval the approved branch of rule:support applies and nobody is asked again. The statement is not admitted and never reaches the core. The approver sees the statement, who made it and that nobody vouches for it. A yes covers that action only.".
+rule:method-accepted-exactly a ans:CheckRule; ans:appliesUnder under:reliance; vs:term_status "unstable";
+    ans:atCheck check:fitness;
+    ans:givesVerdict v:fail;
+    ans:verdictReason r:method-not-accepted;
+    rdfs:comment "The method of a statement is not itself on the list of accepted methods, a broader method being on the list or not, or the receiver does not know the method, or its policy excludes the method or one of its broader methods (RL-3, RL-9).".
+# Stated here and not beside the rule, because the rule stands in ../answerable-decision-semantics.ttl.
+# An action that depends on an unadmitted claim stops, unless the claim may be put to a person first.
+rule:dependent-action ans:givesWayTo rule:reliance-by-choice.

@@ -1,0 +1,46 @@
+# AUTHORED-BY Claude Opus 5.6
+# Check rules that the clauses of ../../16-trust-framework.md state. DRAFT, NOT PUBLISHED: the terms are
+# those of ../answerable-decision-semantics.ttl. Conditions that need facts a trace does
+# not carry are stated in rdfs:comment only.
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix check: <https://w3id.org/jeswr/awp#check/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix o: <https://w3id.org/jeswr/awp#gate-outcome/>.
+@prefix r: <https://w3id.org/jeswr/awp#reason/>.
+@prefix ok: <https://w3id.org/jeswr/awp#result/>.
+@prefix kind: <https://w3id.org/jeswr/awp#kind/>.
+@prefix under: <https://answerableagents.org/ns/applicability/>.
+@prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+under:register-status a ans:Applicability; rdfs:label "An answer states its status";
+    ans:excludesVersion <https://answerableagents.org/ns/profile/trust/register-chain/0.1>, <https://answerableagents.org/ns/profile/trust/pinned-list/0.1>, <https://answerableagents.org/ns/profile/trust/federation/0.1>, <https://answerableagents.org/ns/profile/trust/trusted-index/0.1>, <https://answerableagents.org/ns/profile/trust/reputation/0.1>;
+    rdfs:comment "Version 0.2 of the register-chain profile, and the other trust framework profiles from their next version. No version published before the change has this rule: baseline/0.1 selects version 0.1 of register-chain. Version 0.2 is not in the registry yet.".
+under:register-chain-0.2 a ans:Applicability; rdfs:label "Version 0.2 of register-chain";
+    ans:excludesVersion <https://answerableagents.org/ns/profile/trust/register-chain/0.1>, <https://answerableagents.org/ns/profile/trust/pinned-list/0.1>, <https://answerableagents.org/ns/profile/trust/federation/0.1>, <https://answerableagents.org/ns/profile/trust/trusted-index/0.1>, <https://answerableagents.org/ns/profile/trust/reputation/0.1>;
+    rdfs:comment "A configuration that selects version 0.2 of the register-chain profile, whether or not it adopts the draft Trust roots. Version 0.2 is not in the registry yet.".
+under:trust-framework a ans:Applicability; rdfs:label "Trust framework, every version";
+    ans:coversVersion <https://answerableagents.org/ns/profile/trust/register-chain/0.1>, <https://answerableagents.org/ns/profile/trust/pinned-list/0.1>, <https://answerableagents.org/ns/profile/trust/federation/0.1>, <https://answerableagents.org/ns/profile/trust/trusted-index/0.1>, <https://answerableagents.org/ns/profile/trust/reputation/0.1>;
+    rdfs:comment "Every trust framework profile. The pinned text of the versions 0.1 has this rule of TF-7 in the same words.".
+
+rule:answer-without-accepted-status a ans:CheckRule; ans:appliesUnder under:register-status; vs:term_status "unstable";
+    ans:givesVerdict v:fail;
+    ans:verdictReason r:source-not-authoritative;
+    ans:givesWayTo rule:resolution-veto;
+    rdfs:comment "A register's answer states no status, or one the profile does not define: it does not establish the party (TF-5). The verdict is recorded on the check that relied on the answer.".
+rule:answer-not-authorized a ans:CheckRule; ans:appliesUnder under:register-chain-0.2; vs:term_status "unstable";
+    ans:givesVerdict v:fail;
+    ans:verdictReason r:source-not-authoritative;
+    ans:givesWayTo rule:resolution-veto;
+    rdfs:comment "A register's answer states the status suspended or withdrawn. Only authorized means accepted (TF-5 and the register-chain profile). The verdict is recorded on the check that relied on the answer.".
+rule:register-unreachable a ans:CheckRule; ans:appliesUnder under:trust-framework; vs:term_status "unstable";
+    ans:givesVerdict v:indeterminate;
+    ans:verdictReason r:lookup-failed;
+    ans:givesWayTo rule:resolution;
+    rdfs:comment "A register that the lookup needs cannot be reached. The missing answer is never read as acceptance (TF-7). Under a configuration that adopts the draft Trust roots, rule:resolution applies to every lookup, also one that ends well through a saved entry, so it and its cases decide instead: they say when a current entry may be reused and that a later denial still counts.".
+rule:register-chain-cap a ans:CheckRule; ans:appliesUnder under:register-chain-0.2; vs:term_status "unstable";
+    ans:givesVerdict v:indeterminate;
+    ans:verdictReason r:lookup-failed;
+    rdfs:comment "A lookup would need a fourth signed reply, counted from the root's delegation to the answer about the party: it stops and is never read as acceptance (TF-7, TA-1). This is the result of the lookup. Under a configuration that adopts the draft Trust roots, rule:resolution and its cases give the final verdict of the check that needed it, for example when a current entry may be reused (TA-8). A configuration cannot change the cap.".

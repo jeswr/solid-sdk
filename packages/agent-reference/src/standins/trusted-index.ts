@@ -5,8 +5,15 @@ import type { EvidenceItem } from "../core/types.js";
 import type { SigningKey } from "../mechanisms/jws.js";
 import { consistencyProof, inclusionProof, treeHash } from "../mechanisms/merkle-log.js";
 import { signStatement } from "../mechanisms/statements.js";
-import type { OperationHandler } from "../runtime/operations.js";
+import type { HandlerReply, OperationHandler } from "../runtime/operations.js";
 import type { IndexPolicy } from "../suites/trust-index.js";
+
+const receiptCounts = new WeakMap<HandlerReply, number>();
+
+export function appendedIndexReceipts(reply: HandlerReply): number {
+  return receiptCounts.get(reply) ?? 0;
+}
+
 export async function buildIndexLog(input: {
   key: SigningKey;
   source: string;
@@ -70,16 +77,13 @@ export function withIndexReceipts(
           const reply = await target.onInvoke!(...args);
           if (reply.type !== "deliver") return reply;
           const evidence = reply.evidence ?? [];
-          return {
-            ...reply,
-            evidence: [
-              ...evidence,
-              ...evidence.flatMap((e) => {
-                const receipt = receipts.get(digestBytes(e.value));
-                return receipt ? [receipt] : [];
-              }),
-            ],
-          };
+          const appended = evidence.flatMap((e) => {
+            const receipt = receipts.get(digestBytes(e.value));
+            return receipt ? [receipt] : [];
+          });
+          const result = { ...reply, evidence: [...evidence, ...appended] };
+          receiptCounts.set(result, appended.length);
+          return result;
         };
       const value = Reflect.get(target, key, receiver);
       return typeof value === "function" ? value.bind(target) : value;
