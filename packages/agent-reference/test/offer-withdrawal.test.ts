@@ -7048,9 +7048,12 @@ const finished = (delivery: OutboundMessage) => ({
 });
 
 it.each([
-  true,
-  false,
-])("repeats a delivery that already went after the agreement is carried out, and sends nothing new (hand-off tracking: %s)", async (trackHandOff) => {
+  "never handed off",
+  "handed off, then not sent",
+  "not sent by a host without tracking",
+  "refused before any attempt, at a host without tracking",
+] as const)("repeats a delivery that already went after the agreement is carried out, and not one that was %s", async (fate) => {
+  const trackHandOff = !fate.endsWith("without tracking");
   const f = await fixture(quote, undefined, false, false, true, {
     allowRelease: true,
     trackHandOff,
@@ -7082,11 +7085,15 @@ it.each([
   const waiting = required((await f.b.receive(open)).outbound[0]);
   expect([delivery.kind, waiting.kind]).toEqual(["deliver", "deliver"]);
   if (trackHandOff) await f.b.markHandedOff([delivery.id]);
-  else {
-    // Without tracking, only an attempt shows that the second delivery did not leave.
+  if (fate.startsWith("handed off")) await f.b.markHandedOff([waiting.id]);
+  if (fate !== "never handed off") {
     const send = vi.fn(async () => ({ outcome: "rejected" as const, detail: "No" }));
-    await f.b.transmit(transmitRequest(waiting), { send });
-    expect(send).toHaveBeenCalledOnce();
+    const refused = fate.startsWith("refused");
+    await f.b.transmit(transmitRequest(waiting), {
+      send,
+      ...(refused && { sendRefusal: "The binding does not take it." }),
+    });
+    expect(send).toHaveBeenCalledTimes(refused ? 0 : 1);
   }
   const done = await f.b.receive(await from("urn:test:done", "receipt", finished(delivery)));
   expect(done.disposition).toBe("accepted");

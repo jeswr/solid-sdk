@@ -68,6 +68,7 @@ import { TrustResolver } from "../src/trust/resolver.js";
 import { readDocument, writeDocument } from "../src/wire/document.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
 import { readNQuads, writeNQuads } from "../src/wire/store-quads.js";
+import { meetingQuestion } from "./helpers/meeting.js";
 import { required } from "./helpers/runtime-controls.js";
 
 const at = "2026-11-13T09:00:00.000Z";
@@ -1194,42 +1195,21 @@ it("shows the tool input when a person decides, a role approves or a recipient a
 });
 
 it("shows the terms and the chosen slot in the question about a meeting", async () => {
-  const cast = new Cast(() => new Date(at));
-  const alice = { name: "alice", party: "https://alice.example/#me", actor: "urn:alice:agent" };
-  const bob = { name: "bob", party: "https://bob.example/#me", actor: "urn:bob:agent" };
-  await cast.add(alice, schedulingMandate([bob.party]), [SCHEDULE_OP.id]);
-  await cast.add(bob, schedulingMandate([]), [SCHEDULE_OP.id]);
-  cast.introduce("alice", "bob");
-  const calendar = new SyntheticCalendar({
-    timeZone: "UTC",
-    workingHours: { start: "09:00", end: "17:00", days: [5] },
-    busy: [],
-    holds: {},
+  const asked: unknown[] = [];
+  const { runtime, slot } = await meetingQuestion({
+    agent: "bob",
+    emit: (event) => {
+      if (event.kind === "ask-principal") asked.push(event.chat?.text);
+    },
   });
-  const terms = buildMeetingTerms({
-    title: "meeting",
-    calendar,
-    durationMinutes: 30,
-    window: { start: end, end: "2026-11-13T12:00:00.000Z" },
-    now: at,
-  });
-  const local = await cast.runtime("alice", [new SchedulingHandler(calendar)]);
-  const remote = await cast.runtime("bob", [new SchedulingHandler(calendar)], [], undefined, {
-    retainApprovalPrompts: true,
-  });
-  const start = await local.runtime.startNegotiation({
-    peer: { actor: bob.actor, party: bob.party },
-    operation: SCHEDULE_OP,
-    terms: terms as unknown as JsonObject,
-    models: [MEETING_MODEL],
-  });
-  await new DirectBus().register(local.runtime, remote.runtime).send(local.runtime, start).run();
-  const [pending] = remote.runtime.pendingApprovals();
+  const [pending] = runtime.pendingApprovals();
   // The approval binds the calendar action itself, so the action names no separate acceptance.
   expect(pending!.intent.parameters).not.toHaveProperty("acceptance");
-  const question = remote.runtime.approvalPrompt(pending!.actionDigest);
+  const question = runtime.approvalPrompt(pending!.actionDigest);
   expect(question).toContain("title = meeting");
-  expect(question?.split("The choice:")[1]).toContain(terms.candidates[0]!.start);
+  expect(question?.split("The choice:")[1]).toContain(slot);
+  // A host that reads the question from the trace shows the same text.
+  expect(asked).toEqual([question]);
 });
 
 it("refuses a calendar effect for a different offered slot than the one accepted", async () => {

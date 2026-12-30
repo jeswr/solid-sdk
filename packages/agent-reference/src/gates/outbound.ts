@@ -334,6 +334,8 @@ export interface OutboundDeps {
   readonly isReplyTo: (conversation: Iri, party: Iri) => boolean;
   /** The offered terms with this digest, as received in this agent's conversations. */
   readonly offerTerms: (termsDigest: string) => JsonObject | undefined;
+  /** The offer that the action under review accepts, in words for the principal. */
+  readonly answeredOffer?: () => string | undefined;
   readonly conversationPurpose?: (conversation: Iri, replyTo?: Iri) => Iri | undefined;
   /** The operation that a conversation is about. An action in it can be another operation. */
   readonly conversationOperation?: (conversation: Iri) => Iri | undefined;
@@ -1702,6 +1704,13 @@ export class OutboundGate {
     }.${p.output === undefined ? "" : ` Structured values are ${JSON.stringify(p.output)}.`}${limitText ? ` ${limitText}` : ""} May I go ahead?`;
   }
 
+  /** The offer that the action accepts. `approvalRequest` shows one that the action names. */
+  private offerDetails(intent: ActionIntent, asked?: "approvalRequest"): string {
+    const shown = asked && intent.parameters.acceptance;
+    const offer = shown ? undefined : this.deps.answeredOffer?.();
+    return offer ? ` ${offer}` : "";
+  }
+
   /**
    * What a tool would do, for the person who approves it (CORE-OUT-7). The parameters are the
    * checked input that the tool itself receives. Facts that only the rules read are named apart,
@@ -2136,7 +2145,10 @@ export class OutboundGate {
         reason,
         chat: {
           who: "agent",
-          text: this.approvalRequest(intent, text, evidence) + this.effectDetails(intent),
+          text:
+            this.approvalRequest(intent, text, evidence) +
+            this.effectDetails(intent) +
+            this.offerDetails(intent, "approvalRequest"),
         },
         caption: "The gate asks the principal to approve this exact action over the task budget.",
       });
@@ -2644,7 +2656,8 @@ export class OutboundGate {
         };
         const text =
           this.paymentApprovalRequest(facts, held?.agreement?.service, limit) +
-          this.effectDetails(intent);
+          this.effectDetails(intent) +
+          this.offerDetails(intent);
         const budgetNotice = budget
           ? `This also goes over the task budget of ${budget.maxSteps} proposal steps and ${budget.maxActions} actions per ${budget.actionWindowMs / 1000} seconds. This exception covers this exact payment once in any action window until the approval expires. Do you also approve this exception?`
           : undefined;
@@ -3403,6 +3416,7 @@ export class OutboundGate {
                 `Statement: ${JSON.stringify(h.statement)}. Made by: ${String(h.statement.issuer)}. Nobody vouches for this statement. It was not admitted. Statement digest: ${h.digest}.`,
             )
             .join(" ") +
+          this.offerDetails(intent) +
           " Do you choose to rely on it for this exact action only?";
         this.verdict(
           verdicts,
@@ -3470,7 +3484,7 @@ export class OutboundGate {
       const namedPrompt = people.length && this.namedApprovalPrompt(intent, approvals?.count ?? 1);
       const request =
         namedPrompt ||
-        `${roles.length ? `To ${roles.join(", ")}: ` : ""}${this.approvalRequest(intent, undefined, evidence)} Action digest: ${subject}.${this.effectDetails(intent) || ` Parameters: ${JSON.stringify(intent.parameters)}`}`;
+        `${roles.length ? `To ${roles.join(", ")}: ` : ""}${this.approvalRequest(intent, undefined, evidence)} Action digest: ${subject}.${this.effectDetails(intent) || ` Parameters: ${JSON.stringify(intent.parameters)}`}${this.offerDetails(intent, "approvalRequest")}`;
       if (namedPrompt) this.deps.requestNamedApproval?.(intent, people);
       this.verdict(
         verdicts,
@@ -3602,7 +3616,9 @@ export class OutboundGate {
       const request =
         (demandText && demanded
           ? this.strongerApprovalRequest(intent, demanded.label)
-          : this.approvalRequest(intent, ownerLimitText, evidence)) + this.effectDetails(intent);
+          : this.approvalRequest(intent, ownerLimitText, evidence)) +
+        this.effectDetails(intent) +
+        this.offerDetails(intent, demandText && demanded ? undefined : "approvalRequest");
       this.verdict(
         verdicts,
         subject,
