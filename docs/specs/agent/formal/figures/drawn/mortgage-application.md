@@ -3,7 +3,7 @@
 
 ![How one signed mortgage application fits together](mortgage-application.svg)
 
-**Caption.** Sam's agent puts documents from Sam and from Sam's bank into one message and signs it. The lender can check each document against the key of whoever signed it. That the mandate goes with its limits hidden is proposed. The color of an arrow or a document shows whose key signs. A dashed arrow is a step that only some receivers ask for. That the mandate names the agent by its identifier is proposed. The published rule names its key. The scenario is invented. The companies named took no part in it and may not offer these services.
+**Caption.** Sam's agent puts documents from Sam and from Sam's bank into one message and signs it. The lender can check each document against the key of whoever signed it. Each fact has its own source, and this message needs one from the bank. That the mandate goes with its limits hidden is proposed. The color of an arrow or a document shows whose key signs. The dashed arrows show another way to issue a mandate: an identity provider checks the person and issues the mandate with its own key, on their instruction (profile mandate-credential). That the mandate names the agent by its identifier is proposed. The published rule names its key. The scenario is invented. The companies named took no part in it and may not offer these services.
 
 **Clauses.** AU-1, AU-2, CORE-M-1, CORE-M-5, CORE-M-6, TF-4, TF-5
 
@@ -13,6 +13,7 @@
 
 - Chase controls Chase's key
 - GLEIF qualifies Provenant
+- GLEIF cites in its records the number given by FDIC
 - Sam controls Sam's key
 - Sam's agent controls Agent's key
 - Chase's key signs "Balance statement"
@@ -20,8 +21,8 @@
 - "vLEI credential" identifies Chase
 - Sam's key signs "Mandate"
 - "Mandate" names Sam's agent
-- Sam can pass a check by iProov
-- iProov can attest that its signer approved "Mandate"
+- Sam can instead pass a check by iProov
+- iProov can then issue, with its own key, "Mandate"
 - Sam's agent asks NMLS
 - NMLS lists Rocket Mortgage
 - Agent's key signs the message "Mortgage application"
@@ -41,7 +42,7 @@
 - Rocket Mortgage controls Rocket Mortgage's own key
 - Rocket Mortgage's agent controls Lender's key
 - Sam's key signs "Approval"
-- "Approval" names "Acceptance"
+- "Approval" describes the action of "Acceptance"
 - "Approval" is limited by "Mandate"
 - "Approval" names "Offer"
 - "Balance statement" refers to Sam

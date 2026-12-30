@@ -40,7 +40,8 @@
 :co-borrower a ans:Entity ; rdfs:label "Nadia" ; ans:role ans:Principal .
 :lender-register a ans:Entity ; rdfs:label "NMLS" ; ans:role ans:Register .
 :bank-register a ans:Entity ; rdfs:label "FDIC" ; ans:role ans:Register .
-:lei-root a ans:Entity ; rdfs:label "GLEIF" ; ans:role ans:Register ; ans:qualifies :lei-issuer .
+:lei-root a ans:Entity ; rdfs:label "GLEIF" ; ans:role ans:Register ; ans:qualifies :lei-issuer ;
+    ans:citesNumberIn :bank-register .
 :lei-issuer a ans:Entity ; rdfs:label "Provenant" ; ans:role ans:Source ; ans:key :issuers-key .
 
 :sams-key a ans:Key ; rdfs:label "Sam's key" .
@@ -55,7 +56,7 @@
 :mandate a ans:Document ; rdfs:label "Mandate" ;
     rdfs:comment "Borrow up to $400,000 at no more than 5.5 percent and $1,500 in fees. Share the balance for this mortgage only. Accept an offer only after an approval." ;
     ans:documentType ans:Mandate ; ans:issuer :sam ; ans:signingKey :sams-key ;
-    ans:namesAgent :sams-agent ; ans:attestedBy :identity-provider .
+    ans:namesAgent :sams-agent ; ans:canBeIssuedBy :identity-provider .
 :lenders-mandate a ans:Document ; rdfs:label "Lender's mandate" ;
     ans:documentType ans:Mandate ; ans:issuer :lender ; ans:signingKey :lenders-own-key ;
     ans:namesAgent :lenders-agent .

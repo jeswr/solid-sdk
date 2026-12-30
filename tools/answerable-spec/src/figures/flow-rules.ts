@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 /** What the specifications require of a flow, whatever a figure shows of it. */
+import { ANS } from "../names.ts";
 import { type Document, type Flow, localName, type Rules, type Step } from "./read.ts";
 
 export interface Fault {
@@ -37,6 +38,12 @@ export function flowFaults(flow: Flow, rules: Rules): Fault[] {
     for (const other of entity.qualifies)
       if (!entities.has(other))
         fault(`${entity.label} qualifies someone who is not in the flow`, "TF-4");
+    for (const other of entity.citesNumberIn)
+      if (!entities.get(other)?.roles.includes(`${ANS}Register`))
+        fault(
+          `${entity.label} cites a number in something that is no register of the flow`,
+          "TF-4",
+        );
   }
 
   for (const document of flow.documents) {
@@ -60,9 +67,14 @@ export function flowFaults(flow: Flow, rules: Rules): Fault[] {
       fault(`${about} is signed with a key that is not one of ${issuer.label}`, "CORE-D-2");
     for (const { target } of document.references)
       if (!known(target)) fault(`${about} names ${localName(target)}, which is not in the flow`);
-    for (const provider of document.attestedBy)
+    for (const provider of document.canBeIssuedBy) {
+      if (type(document) !== "Mandate")
+        fault(
+          `${about} is no mandate, so an identity provider cannot issue it for ${issuer.label}`,
+        );
       if (!entities.get(provider)?.keys.length)
-        fault(`${about} is attested by ${nameOf(provider)}, who has no key in the flow`, "AU-4");
+        fault(`${about} can be issued by ${nameOf(provider)}, who has no key in the flow`, "AU-1");
+    }
     const targets = (name: string) =>
       document.references.filter((one) => one.property === name).map((one) => one.target);
     if (type(document) === "Mandate") {

@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-import { describe, expect, it } from "vitest";
+
 import {
   type ConversationEvent,
   type ConversationState,
@@ -7,8 +7,9 @@ import {
   challengeTarget,
   openConversation as engineOpen,
   transition as engineStep,
-} from "../../../packages/agent-reference/src/core/conversation.ts";
-import type { AnyMessage } from "../../../packages/agent-reference/src/core/types.ts";
+} from "@jeswr/agent-reference/core/conversation";
+import type { AnyMessage } from "@jeswr/agent-reference/core/types";
+import { describe, expect, it } from "vitest";
 import { openContext } from "../src/context.ts";
 import {
   allowed,

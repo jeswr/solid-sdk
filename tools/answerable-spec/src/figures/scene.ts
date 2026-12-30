@@ -36,6 +36,8 @@ const LABEL = 14;
 const NAME = 15.5;
 const LEADING = 16;
 const GAP = 4;
+/** Free space between a text and the edge of the figure. */
+const EDGE = 6;
 
 interface Placed {
   readonly id: string;
@@ -88,6 +90,8 @@ interface Drawn {
   /** What arrows and labels keep clear of. */
   readonly boxes: readonly Rect[];
   readonly ports: ReadonlyMap<string, readonly Port[]>;
+  /** The lines of text that stand free, without a shape around them. */
+  readonly names?: readonly Rect[];
 }
 
 const ROW = 41;
@@ -121,13 +125,14 @@ function drawParty(node: PartyNode): Drawn {
   const { at, color, note, identifier } = node;
   const radius = 24;
   const boxes: Rect[] = [centred(at, 2 * radius, 2 * radius)];
+  const names: Rect[] = [];
   let body = circle(at, radius, "paper", color, 2.2) + icon(node.icon, at, radius * 1.08, color);
   const write = (y: number, value: string, bold: boolean) => {
     const style = { size: bold ? NAME : LABEL, bold };
     const x = node.beside ? at.x + radius + 7 : at.x;
     const anchor = node.beside ? "start" : "middle";
     body += text(x, y, value, { ...style, color: bold ? "ink" : "grey", anchor, halo: true });
-    boxes.push(textBox(x, y, value, style, anchor));
+    names.push(textBox(x, y, value, style, anchor));
   };
   let y = node.beside ? at.y + (note ? -3 : 5) : at.y + radius + 16;
   write(y, node.label, true);
@@ -163,7 +168,7 @@ function drawParty(node: PartyNode): Drawn {
   ];
   // Beside a name on the right, an arrow would run through the letters.
   const usable = node.beside ? ports.filter(({ side }) => side !== "right") : ports;
-  return { body, boxes, ports: new Map([[node.id, usable]]) };
+  return { body, boxes: [...boxes, ...names], names, ports: new Map([[node.id, usable]]) };
 }
 
 function drawKey(node: KeyNode): Drawn {
@@ -303,7 +308,7 @@ function labelPlaces(path: Path, lines: readonly string[]): LabelPlace[] {
   const places: LabelPlace[] = [];
   const height = lines.length * LEADING;
   for (const [a, b] of segments(path)) {
-    for (const share of [0.5, 0.35, 0.65, 0.2, 0.8]) {
+    for (const share of [0.5, 0.35, 0.65, 0.2, 0.8, 0.1, 0.25, 0.42, 0.58, 0.75, 0.9]) {
       const x = a.x + (b.x - a.x) * share;
       const y = a.y + (b.y - a.y) * share;
       const middle = y - height / 2 + 12;
@@ -316,7 +321,6 @@ function labelPlaces(path: Path, lines: readonly string[]): LabelPlace[] {
           : [
               [x + 8, middle, "start"],
               [x - 8, middle, "end"],
-              [x, middle, "middle"],
             ];
       for (const [px, py, anchor] of options)
         places.push({ x: px, y: py, anchor, box: labelBox(px, py, lines, anchor) });
@@ -354,6 +358,10 @@ export function layoutScene(
         problems.push(`"${one.node.label}" and "${other.node.label}" touch`);
   }
   const boxes = drawn.flatMap((one) => one.boxes);
+  const names = drawn.flatMap((one) => one.names ?? []);
+  for (const box of names)
+    if (box.x < EDGE || box.x + box.w > canvas.w - EDGE)
+      problems.push("the name or note of a thing is almost cut off at the edge");
   const ports = new Map(drawn.flatMap((one) => [...one.ports]));
 
   /** Add the ports of a side that stand exactly opposite the other end. */
@@ -412,24 +420,28 @@ export function layoutScene(
     for (const [index, place] of labelPlaces(path, words).entries()) {
       const { box } = place;
       let cost = index * 0.5;
-      const covered = [...boxes, ...labels].reduce((sum, other) => sum + area(box, other), 0);
-      cost += covered * 20;
-      if (box.x < 2 || box.y < 0 || box.x + box.w > canvas.w - 2 || box.y + box.h > canvas.h)
+      const near = { x: box.x - 3, y: box.y - 2, w: box.w + 6, h: box.h + 4 };
+      // Two lines of text that nearly touch read as one, so labels stay further apart.
+      const far = { x: box.x - 6, y: box.y - 7, w: box.w + 12, h: box.h + 14 };
+      for (const other of boxes) if (overlaps(near, other)) cost += 400 + area(box, other);
+      for (const other of [...labels, ...names])
+        if (overlaps(far, other)) cost += 400 + area(box, other);
+      if (
+        box.x < EDGE ||
+        box.y < 2 ||
+        box.x + box.w > canvas.w - EDGE ||
+        box.y + box.h > canvas.h - 2
+      )
         cost += 10_000;
       for (const [a, b] of lines) {
-        if (!crossesRect(a, b, box, 1)) continue;
-        // A label may sit on its own arrow, with the line broken by the halo, but not on another.
-        cost += own.some(([c, d]) => c === a && d === b) ? 25 : 400;
+        const isOwn = own.some(([c, d]) => c === a && d === b);
+        if (crossesRect(a, b, box, isOwn ? 2.5 : 3)) cost += 400;
       }
       if (!best || cost < best.cost) best = { place, cost };
     }
     if (!best) continue;
     if (best.cost >= 400) problems.push(`no free place for the label "${one.label}"`);
     labels.push(best.place.box);
-    // A label on its own arrow interrupts it.
-    const { box } = best.place;
-    if (own.some(([a, b]) => crossesRect(a, b, box)))
-      written += rect({ x: box.x - 3, y: box.y - 2, w: box.w + 6, h: box.h + 4 }, 0, "ground");
     for (const [index, word] of words.entries())
       written += text(best.place.x, best.place.y + index * LEADING, word, {
         size: LABEL,
