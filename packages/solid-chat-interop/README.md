@@ -29,10 +29,15 @@ const message = await parseAs2(
 );
 
 if (message) {
-  // `#it` is the subject IRI for this SolidOS LongChat message document.
+  // Older standalone message documents use #it.
   const longChatTurtle = await serializeLongChat(message, `${resourceUrl}#it`);
 }
 ```
+
+For a SolidOS day, pass the full `YYYY/MM/DD/chat.ttl#Msg…` subject to `parseLongChat`.
+It reads untyped `wf:message` entries and SIOC threads. When the message's `room` is the
+matching `index.ttl#this`, `serializeLongChat` includes the incoming `wf:message` link.
+Append those statements to the day. Replacing a day with one message would lose its history.
 
 The RDF conversion helpers transform data in memory. `ChatWriter` persists through an injected
 pod port; it does not acquire credentials or call global fetch. The canonical model

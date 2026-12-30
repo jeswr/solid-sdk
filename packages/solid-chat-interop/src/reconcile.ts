@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-5
 // AUTHORED-BY Codex GPT-6
 /**
@@ -103,13 +104,13 @@ export const MAPPING_TABLE: readonly MappingRow[] = [
     canonical: "room",
     as2: AS_CONTEXT,
     longChat: null,
-    note: "The room/thread (an IRI). AS2.0 links it via as:context; LongChat models the room by the message's CONTAINER, not a triple.",
+    note: "AS2.0 uses as:context. A SolidOS day has an incoming wf:message link from the room. Standalone messages omit it.",
   },
   {
     canonical: "inReplyTo",
     as2: AS_IN_REPLY_TO,
     longChat: AS_IN_REPLY_TO,
-    note: "Reply target (an IRI). Both AS2.0 and SolidOS LongChat use as:inReplyTo on the message (reply→parent). sioc:has_reply is the INVERSE (parent→reply) and is deliberately NOT written (it would reverse the thread).",
+    note: "The reply names its parent with as:inReplyTo. The reader also follows SolidOS sioc:has_reply and sioc:has_member links from the parent.",
   },
   {
     canonical: "replacedBy",

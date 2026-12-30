@@ -67,7 +67,7 @@ export async function findSolidOsChats(
             DataFactory.namedNode(LONG_CHAT),
             DataFactory.defaultGraph(),
           )) {
-            if (!dataset.match(subject, DataFactory.namedNode(RDF_TYPE)).size)
+            if (!doc.dataset.match(subject, DataFactory.namedNode(RDF_TYPE)).size)
               new ChatNode(subject, dataset, DataFactory).types.add(`${NS.SOLID}TypeRegistration`);
           }
           return { ...doc, dataset };

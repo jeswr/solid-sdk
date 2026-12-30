@@ -1,8 +1,9 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate.
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 /**
  * SolidOS `meeting:LongChat` ↔ canonical — the installed-base READ shape.
  *
- * A LongChat message is a `sioc:Note` carrying `sioc:content` (body),
+ * A LongChat message is linked by `wf:message` or marked as a `sioc:Note`, carrying `sioc:content` (body),
  * `foaf:maker` (author WebID) and `dct:created` (timestamp); a reply is
  * `sioc:has_reply` / `as:inReplyTo`; an edit is `dct:isReplacedBy`; a delete is a
  * `schema:dateDeleted` tombstone. This mirrors the SolidOS chat pane and the Pod
@@ -50,9 +51,12 @@ import {
   RDF_TYPE,
   SCHEMA_DATE_DELETED,
   SCHEMA_MESSAGE,
+  SIOC,
   SIOC_CONTENT,
+  SIOC_HAS_REPLY,
   SIOC_NOTE,
   TASK_CLASS,
+  WF,
   WF_ASSIGNEE,
   WF_CLOSED,
   WF_OPEN,
@@ -122,8 +126,8 @@ export class LongChatMessageDoc extends TermWrapper {
   }
   /**
    * The reply target — this message replies TO `inReplyTo`. The reply→parent edge
-   * is `as:inReplyTo` (used by AS2.0 AND by SolidOS LongChat on the message
-   * itself). We deliberately do NOT use `sioc:has_reply` here: `sioc:has_reply` is
+   * is `as:inReplyTo` in the suite. SolidOS threads are resolved separately.
+   * We deliberately do NOT use `sioc:has_reply` here: `sioc:has_reply` is
    * the INVERSE (parent→reply) direction, so writing it on this message pointing at
    * its parent would reverse the thread edge for sioc readers. Filtered http(s)-only
    * by the reconciler.
@@ -205,6 +209,52 @@ function readTypeSet(subject: string, dataset: DatasetCore): Set<string> {
   return types;
 }
 
+/** Named subjects of an incoming link. No links in a supplied day are dereferenced. */
+function incoming(dataset: DatasetCore, predicate: string, object: string): string[] {
+  const refs: string[] = [];
+  for (const q of dataset.match(
+    null,
+    DataFactory.namedNode(predicate),
+    DataFactory.namedNode(object),
+    DataFactory.defaultGraph(),
+  )) {
+    if (q.subject.termType !== "NamedNode") continue;
+    const iri = httpIriOrUndefined(q.subject.value);
+    if (iri !== undefined) refs.push(iri);
+  }
+  return refs;
+}
+
+const MESSAGE = `${WF}message`;
+const DAY_MESSAGE = /^\d{4}\/\d{2}\/\d{2}\/chat\.ttl#[\w-]+$/;
+
+function dayEntry(room: string, subject: string): boolean {
+  const base = room.slice(0, -"index.ttl#this".length);
+  return (
+    room.endsWith("/index.ttl#this") &&
+    subject.startsWith(base) &&
+    DAY_MESSAGE.test(subject.slice(base.length))
+  );
+}
+
+// solid-ui 5.1.0 chat/chatLogic.js:98–103,127–138. The parent and its edits
+// can all name the same thread. Only the original has a wf:message link.
+function replyParent(dataset: DatasetCore, subject: string, room?: string): string | undefined {
+  if (!room) return incoming(dataset, SIOC_HAS_REPLY, subject)[0];
+  for (const thread of incoming(dataset, `${SIOC}has_member`, subject)) {
+    const parents = incoming(dataset, SIOC_HAS_REPLY, thread);
+    const root = parents.find((parent) => incoming(dataset, MESSAGE, parent).includes(room));
+    if (root) return root;
+    // A later day's copy has only the membership. SolidOS names its thread
+    // after the parent. Infer the parent only within the same chat.
+    if (thread.endsWith("-thread") && dayEntry(room, subject)) {
+      const parent = thread.slice(0, -"-thread".length);
+      if (dayEntry(room, parent)) return parent;
+    }
+  }
+  return incoming(dataset, SIOC_HAS_REPLY, subject)[0];
+}
+
 function readTask(doc: LongChatMessageDoc, types: Set<string>): MessageTask | undefined {
   if (!types.has(TASK_CLASS)) return undefined;
   const state: TaskState = types.has(WF_CLOSED) ? "closed" : "open";
@@ -232,8 +282,7 @@ function readProvenance(doc: LongChatMessageDoc): MessageProvenance | undefined 
 
 /**
  * Parse a SolidOS LongChat message subject into a {@link CanonicalMessage}, or
- * `undefined` if the subject is not a `sioc:Note` (nor an `as:Note`, since a
- * suite-written message stamps both — accept either as the message marker).
+ * `undefined` unless it is a note or a SolidOS day entry linked by its room.
  *
  * Every IRI-valued object is filtered http(s)-only on read (untrusted input).
  *
@@ -245,7 +294,10 @@ export function parseLongChatMessage(
 ): CanonicalMessage | undefined {
   const doc = new LongChatMessageDoc(subject, dataset, DataFactory);
   const types = readTypeSet(subject, dataset);
-  if (!types.has(SIOC_NOTE) && !types.has(AS_NOTE)) return undefined;
+  const room = incoming(dataset, MESSAGE, subject)[0];
+  if (!types.has(SIOC_NOTE) && !types.has(AS_NOTE)) {
+    if (types.size || !room || doc.content === undefined) return undefined;
+  }
 
   const msg: CanonicalMessage = {
     id: subject,
@@ -257,7 +309,9 @@ export function parseLongChatMessage(
   if (author !== undefined) msg.author = author;
   const published = readIsoDate(() => doc.created);
   if (published !== undefined) msg.published = published;
-  const inReplyTo = httpIriOrUndefined(tryRead(() => doc.inReplyTo));
+  if (room !== undefined) msg.room = room;
+  const inReplyTo =
+    httpIriOrUndefined(tryRead(() => doc.inReplyTo)) ?? replyParent(dataset, subject, room);
   if (inReplyTo !== undefined) msg.inReplyTo = inReplyTo;
   const replacedBy = httpIriOrUndefined(tryRead(() => doc.replacedBy));
   if (replacedBy !== undefined) msg.replacedBy = replacedBy;
@@ -276,10 +330,9 @@ export function parseLongChatMessage(
  * is supplied the SAME subject is ALSO typed `wf:Task` with its lifecycle-state
  * class, `dct:title` and `wf:assignee` (the shared overlay).
  *
- * The canonical `room` and `mediaType` are NOT written: SolidOS LongChat models
- * the room by the message's CONTAINER (the `chat.ttl` it lives in), not an
- * `as:context` triple, and carries no per-message media type. They are preserved
- * across an AS2.0 round-trip but are not part of the LongChat wire shape.
+ * A day entry in the supplied SolidOS room gets its incoming `wf:message`
+ * link. Standalone resources keep their original shape. Neither carries
+ * a per-message media type.
  *
  * Every IRI-valued object is filtered http(s)-only on write. `created` defaults to
  * `now` when omitted.
@@ -297,6 +350,13 @@ export function buildLongChatMessage(subject: string, msg: CanonicalMessage): St
   }
   const store = new Store();
   const doc = new LongChatMessageDoc(safeSubject, store, DataFactory).mark();
+  const room = httpIriOrUndefined(msg.room);
+  if (room && dayEntry(room, safeSubject)) {
+    const channel = new TermWrapper(room, store, DataFactory);
+    SetFrom.subjectPredicate(channel, MESSAGE, NamedNodeAs.string, NamedNodeFrom.string).add(
+      safeSubject,
+    );
+  }
 
   // Bodies/titles are stored as PLAIN TEXT literals; strip smuggling-prone control
   // characters from untrusted text before persisting (see iri.ts `sanitizeText`).
