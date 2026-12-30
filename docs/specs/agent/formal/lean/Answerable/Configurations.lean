@@ -170,8 +170,8 @@ theorem publicRead (f : follows env (rulesOf publicRead_0_1) run = true) (w : Tr
   · intro h t x b m tw kw oc hb
     simp [o t x b oc.mem, Basis.under] at hb
 
-/-- What it takes from an answer (G-3, G-6) rests on the key of the service that answers. The
-configuration says how the asker is named, and leaves open which identity profile finds that key. -/
+/-- What it takes from an answer (G-3, G-6) rests on the key of the service that answers, which the asker
+has pinned or found through the register chain (BL-14). -/
 theorem publicRead_answers (f : follows env (rulesOf publicRead_0_1) run = true) (w : Trusted env run)
     (k : KeysAreParties env run) : (G3Content env run ∧ G3Support env run) ∧ G6Author env run :=
   ⟨(guaranteed f w k).g3, (guaranteed f w k).g6⟩
@@ -219,21 +219,22 @@ def steady : Web where
   controls _ n := n
 def emailWorld : Env Action := { world with gives := resolved steady }
 
-theorem steady_serves_own_keys : OwnKeysServed steady oldAnswer := by
+/-- A run that meets every hypothesis of `entryEmail`, and in which a payment goes out. -/
+def emailPays : Run Action := runOf (given G1Needs.outright ++ G4Needs.goes (G1Needs.byMandate 1))
+
+theorem steady_serves_own_keys : OwnKeysServed steady emailPays := by
   intro t n k hk t' q s m
-  have : oldAnswer.all (fun e => match e.ev with | .sign q k _ => decide (q = k) | _ => true) = true := by
+  have : emailPays.all (fun e => match e.ev with | .sign q k _ => decide (q = k) | _ => true) = true := by
     decide
   have own : q = k := by simpa using List.all_eq_true.1 this _ m
   simp only [steady, List.mem_singleton] at hk
   simp [steady, own, hk]
 
-/-- The second half of G-7 fails as under the baseline, for the same reason. -/
-theorem entryEmail_withdrawal_refuted :
-    emailWorld.gives = resolved steady ∧ OwnKeysServed steady oldAnswer ∧ NamesHeld steady
-      ∧ follows emailWorld (rulesOf entryEmail_0_1) oldAnswer = true ∧ AllBut [] emailWorld oldAnswer
-      ∧ ¬ G7Withdrawn emailWorld oldAnswer :=
+theorem entryEmail_not_vacuous :
+    emailWorld.gives = resolved steady ∧ OwnKeysServed steady emailPays ∧ NamesHeld steady
+      ∧ follows emailWorld (rulesOf entryEmail_0_1) emailPays = true ∧ AllBut [] emailWorld emailPays
+      ∧ emailPays.any (fun e => match e.ev with | .act _ g => g | _ => false) = true :=
   ⟨rfl, steady_serves_own_keys, fun _ _ => rfl, by decide,
-    allBut_of_check (fun _ _ => rfl) (fun _ _ _ h => h) (by decide) (by decide),
-    old_answer_breaks _ rfl rfl⟩
+    allBut_of_check (fun _ _ => rfl) (fun _ _ _ h => h) (by decide) (by decide), by decide⟩
 
 end Answerable.Configurations

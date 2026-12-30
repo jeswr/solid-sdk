@@ -25,7 +25,7 @@ is_theorem Answerable.Configurations.baseline
 is_theorem Answerable.Configurations.baseline_withdrawal_refuted
 is_theorem Answerable.Configurations.entryEmail
 is_theorem Answerable.Configurations.entryEmail_mailbox_passed_on
-is_theorem Answerable.Configurations.entryEmail_withdrawal_refuted
+is_theorem Answerable.Configurations.entryEmail_not_vacuous
 is_theorem Answerable.Configurations.publicRead
 is_theorem Answerable.Configurations.publicRead_answers
 is_theorem Answerable.Configurations.publicRead_not_vacuous

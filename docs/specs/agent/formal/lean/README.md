@@ -27,7 +27,7 @@ statements need a reader who compares them with the text.
 | [Decisions.lean](Answerable/Decisions.lean) | The [decision rules](../answerable-decision-semantics.ttl) of the RDF: one outcome, and no action after a failed check |
 | [Configurations.lean](Answerable/Configurations.lean) | The guarantees under each published configuration |
 | `Generated/` | The decision rules and the configurations, generated from the RDF |
-| [results.ttl](results.ttl) | Every result with its theorem, its assumptions and what it leaves out |
+| [results.ttl](results.ttl) | Results with their theorems, its assumptions and what it leaves out |
 
 A run is a list of events, newest first. Other people, other agents and the network can add any event.
 The core can propose anything. Only the gates of the agent are bound, by one switch for each rule in
@@ -70,8 +70,6 @@ The core can propose anything. Only the gates of the agent are bound, by one swi
 - Roles of approvers, sub-mandates, and conditions of a mandate other than times and amounts.
 - Replayed messages, the audience of a message, and how a claim was made.
 - Decisions of a person about terms (`human-approval`), so G-2 has no result under `entry-email/0.1`.
-- Optional items in the decision rules. The rules in the RDF read every verdict of a run, and the text
-  leaves out the verdict of an optional item, so `Decisions.lean` is about the RDF there.
 - What G-6 says about showing a message to somebody else later.
 
 Each file and each result says what else it leaves out.

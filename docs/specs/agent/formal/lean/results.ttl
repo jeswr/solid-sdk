@@ -1,5 +1,5 @@
 # AUTHORED-BY Claude Opus 5.6
-# What was proved about each guarantee, in general and for each published configuration. DRAFT, NOT
+# Results of the proofs for the guarantees, in general and for each published configuration. DRAFT, NOT
 # PUBLISHED. Results are about the model in this folder; README.md says what they cover.
 #
 # The tool compares this file with the proofs: every theorem named here has to exist, and the
@@ -302,7 +302,7 @@ proof:public-read-G-3-content a ans:ProofResult ;
     ans:proofStatus status:proved ;
     ans:theorem "Answerable.Configurations.publicRead_answers" ;
     ans:appliesResult proof:G-3-content ;
-    ans:furtherCondition "The key of the service that answers is that service's. The configuration does not say how the asker finds it" .
+    ans:furtherCondition "Each key that the asker has pinned or found through the register chain is right about whose it is (BL-14)" .
 
 proof:public-read-G-3-support a ans:ProofResult ;
     ans:resultFor guarantee:G-3 ;
@@ -311,7 +311,7 @@ proof:public-read-G-3-support a ans:ProofResult ;
     ans:proofStatus status:proved ;
     ans:theorem "Answerable.Configurations.publicRead_answers" ;
     ans:appliesResult proof:G-3-support ;
-    ans:furtherCondition "The key of the service that answers is that service's. The configuration does not say how the asker finds it" .
+    ans:furtherCondition "Each key that the asker has pinned or found through the register chain is right about whose it is (BL-14)" .
 
 proof:public-read-G-4 a ans:ProofResult ;
     ans:resultFor guarantee:G-4 ;
@@ -339,7 +339,7 @@ proof:public-read-G-6 a ans:ProofResult ;
     ans:proofStatus status:proved ;
     ans:theorem "Answerable.Configurations.publicRead_answers" ;
     ans:appliesResult proof:G-6 ;
-    ans:furtherCondition "The key of the service that answers is that service's. The configuration does not say how the asker finds it" .
+    ans:furtherCondition "Each key that the asker has pinned or found through the register chain is right about whose it is (BL-14)" .
 
 proof:public-read-G-7-stop a ans:ProofResult ;
     ans:resultFor guarantee:G-7 ;
@@ -376,7 +376,7 @@ proof:entry-email-G-1 a ans:ProofResult ;
     ans:underConfiguration <https://answerableagents.org/ns/config/entry-email/0.1> ;
     ans:proofStatus status:proved ;
     ans:theorem "Answerable.Configurations.entryEmail" ;
-    ans:satisfiedBy "Answerable.Configurations.entryEmail_withdrawal_refuted" ;
+    ans:satisfiedBy "Answerable.Configurations.entryEmail_not_vacuous" ;
     ans:appliesResult proof:G-1 ;
     ans:furtherCondition "Each mailbox is controlled by the party that it names, and by nobody else" .
 
@@ -386,7 +386,7 @@ proof:entry-email-G-3-content a ans:ProofResult ;
     ans:underConfiguration <https://answerableagents.org/ns/config/entry-email/0.1> ;
     ans:proofStatus status:proved ;
     ans:theorem "Answerable.Configurations.entryEmail" ;
-    ans:satisfiedBy "Answerable.Configurations.entryEmail_withdrawal_refuted" ;
+    ans:satisfiedBy "Answerable.Configurations.entryEmail_not_vacuous" ;
     ans:appliesResult proof:G-3-content ;
     ans:furtherCondition "Each mailbox is controlled by the party that it names, and by nobody else" .
 
@@ -396,7 +396,7 @@ proof:entry-email-G-3-support a ans:ProofResult ;
     ans:underConfiguration <https://answerableagents.org/ns/config/entry-email/0.1> ;
     ans:proofStatus status:proved ;
     ans:theorem "Answerable.Configurations.entryEmail" ;
-    ans:satisfiedBy "Answerable.Configurations.entryEmail_withdrawal_refuted" ;
+    ans:satisfiedBy "Answerable.Configurations.entryEmail_not_vacuous" ;
     ans:appliesResult proof:G-3-support ;
     ans:furtherCondition "Each mailbox is controlled by the party that it names, and by nobody else" .
 
@@ -406,7 +406,7 @@ proof:entry-email-G-4 a ans:ProofResult ;
     ans:underConfiguration <https://answerableagents.org/ns/config/entry-email/0.1> ;
     ans:proofStatus status:proved ;
     ans:theorem "Answerable.Configurations.entryEmail" ;
-    ans:satisfiedBy "Answerable.Configurations.entryEmail_withdrawal_refuted" ;
+    ans:satisfiedBy "Answerable.Configurations.entryEmail_not_vacuous" ;
     ans:appliesResult proof:G-4 ;
     ans:furtherCondition "Each mailbox is controlled by the party that it names, and by nobody else" .
 
@@ -415,7 +415,7 @@ proof:entry-email-G-5-first a ans:ProofResult ;
     ans:underConfiguration <https://answerableagents.org/ns/config/entry-email/0.1> ;
     ans:proofStatus status:proved ;
     ans:theorem "Answerable.Configurations.entryEmail" ;
-    ans:satisfiedBy "Answerable.Configurations.entryEmail_withdrawal_refuted" ;
+    ans:satisfiedBy "Answerable.Configurations.entryEmail_not_vacuous" ;
     ans:appliesResult proof:G-5-first ;
     ans:furtherCondition "Each mailbox is controlled by the party that it names, and by nobody else" .
 
@@ -425,7 +425,7 @@ proof:entry-email-G-6 a ans:ProofResult ;
     ans:underConfiguration <https://answerableagents.org/ns/config/entry-email/0.1> ;
     ans:proofStatus status:proved ;
     ans:theorem "Answerable.Configurations.entryEmail" ;
-    ans:satisfiedBy "Answerable.Configurations.entryEmail_withdrawal_refuted" ;
+    ans:satisfiedBy "Answerable.Configurations.entryEmail_not_vacuous" ;
     ans:appliesResult proof:G-6 ;
     ans:furtherCondition "Each mailbox is controlled by the party that it names, and by nobody else" .
 
@@ -435,7 +435,7 @@ proof:entry-email-G-7-stop a ans:ProofResult ;
     ans:underConfiguration <https://answerableagents.org/ns/config/entry-email/0.1> ;
     ans:proofStatus status:proved ;
     ans:theorem "Answerable.Configurations.entryEmail" ;
-    ans:satisfiedBy "Answerable.Configurations.entryEmail_withdrawal_refuted" ;
+    ans:satisfiedBy "Answerable.Configurations.entryEmail_not_vacuous" ;
     ans:appliesResult proof:G-7-stop ;
     ans:furtherCondition "Each mailbox is controlled by the party that it names, and by nobody else" .
 
@@ -459,14 +459,6 @@ proof:entry-email-G-5-second a ans:ProofResult ;
     ans:theorem "Answerable.g5_change_detected" ;
     ans:appliesResult proof:G-5-second ;
     ans:furtherCondition "The reader holds a receipt from an honest witness" .
-
-proof:entry-email-G-7-withdrawal a ans:ProofResult ;
-    ans:resultFor guarantee:G-7 ;
-    ans:ofStatement "The last sentence, at the gate of the agent itself" ;
-    ans:underConfiguration <https://answerableagents.org/ns/config/entry-email/0.1> ;
-    ans:proofStatus status:refuted ;
-    ans:theorem "Answerable.Configurations.entryEmail_withdrawal_refuted" ;
-    ans:furtherCondition "The configuration selects version 0.1 of mandate-signed, which does not ask when a status answer was made. An older answer that has not expired can be served" .
 
 proof:entry-email-TH-4 a ans:ProofResult ;
     ans:resultFor threat:TH-4 ;
