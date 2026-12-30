@@ -41,6 +41,71 @@ export function csrfFieldName(compiled: CompiledRequest, rule: CsrfRule): string
   return rule.target.kind === "header" ? name.toLowerCase() : name;
 }
 
+const CSRF_NAME =
+  /csrf|xsrf|authenticity|anti-?forgery|_token$|^token$|(?<!an)nonce|requestverification|form[_-]?key/i;
+/** The names that frameworks give only to form tokens; `token` or a nonce can also name a sale. */
+const PLAIN_FORM_TOKEN =
+  /csrf|xsrf|authenticity_?token|anti-?forgery|requestverificationtoken|^form[_-]?key$|^_token$|^_wpnonce$|^woocommerce-[a-z-]+-nonce$/i;
+
+const lastPart = (name: string): string =>
+  name
+    .split(/[[\]./]/)
+    .filter(Boolean)
+    .at(-1) ?? "";
+
+/** Whether a field's name says that it carries a form token. */
+export function isCsrfFieldName(name: string): boolean {
+  return CSRF_NAME.test(name) || CSRF_NAME.test(lastPart(name));
+}
+
+/** Whether a field's name can't mean anything but a form token, such as a checkout's key. */
+export const isPlainFormToken = (name: string): boolean => PLAIN_FORM_TOKEN.test(lastPart(name));
+
+const tokenLocation = (compiled: CompiledRequest, rule: CsrfRule): WireField["location"] =>
+  rule.target.kind === "header"
+    ? "header"
+    : rule.target.kind === "form"
+      ? "body"
+      : compiled.pathTokens?.names.includes(rule.target.name)
+        ? "path"
+        : "query";
+
+const carriesToken = (compiled: CompiledRequest, field: WireField): boolean =>
+  !!field.sessionToken ||
+  compiled.csrf.some(
+    (rule) =>
+      field.location === tokenLocation(compiled, rule) &&
+      field.name === csrfFieldName(compiled, rule),
+  );
+
+/** The request's fields and address with each token's place in it instead of its value. */
+export function withoutTokenValues(
+  compiled: CompiledRequest,
+  address: string,
+): { url: string; wire: WireField[] } {
+  const wire = effectiveWireFields(compiled);
+  const tokens = wire.filter((field) => carriesToken(compiled, field));
+  const url = new URL(address);
+  for (const { location, name, value } of tokens) {
+    if (location === "query" && url.searchParams.has(name)) url.searchParams.set(name, "{token}");
+    if (location === "path")
+      url.pathname = url.pathname
+        .split("/")
+        .map((part) => {
+          try {
+            return decodeURIComponent(part) === value ? "{token}" : part;
+          } catch {
+            return part;
+          }
+        })
+        .join("/");
+  }
+  return {
+    url: url.href,
+    wire: wire.map((field) => (tokens.includes(field) ? { ...field, value: "" } : field)),
+  };
+}
+
 /** Session/vault headers are attached by send(), so never appear in this inventory. */
 export function effectiveWireFields(compiled: CompiledRequest): WireField[] {
   const fields: WireField[] = [];
@@ -86,14 +151,7 @@ export function effectiveWireFields(compiled: CompiledRequest): WireField[] {
 export function transmittedCsrfSecrets(compiled: CompiledRequest): string[] {
   const fields = effectiveWireFields(compiled);
   return compiled.csrf.flatMap((rule) => {
-    const location =
-      rule.target.kind === "header"
-        ? "header"
-        : rule.target.kind === "form"
-          ? "body"
-          : compiled.pathTokens?.names.includes(rule.target.name)
-            ? "path"
-            : "query";
+    const location = tokenLocation(compiled, rule);
     return fields
       .filter(
         (field) => field.location === location && field.name === csrfFieldName(compiled, rule),

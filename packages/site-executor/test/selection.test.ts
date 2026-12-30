@@ -213,10 +213,12 @@ describe("filter selection approvals", () => {
     } else expect(result.error).toContain("completeness unknown");
   });
   it.each([
-    ["one session and address", "", "/products-b", "needs-approval"],
-    ["another cookie", "sid=other; Path=/products-c", "/products-c", "refused"],
-    ["another address", "", "/products-c", "refused"],
-  ])("compares the answers of both pages: %s", async (_name, set, nextAddress, status) => {
+    ["both as asked", "", undefined, undefined, "needs-approval"],
+    ["both redirected", "", "/products-b", "/products-b", "refused"],
+    ["the first redirected", "", "/products-b", undefined, "refused"],
+    ["the next redirected", "", undefined, "/products-c", "refused"],
+    ["another cookie", "sid=other; Path=/products", undefined, undefined, "refused"],
+  ])("compares the answers of both pages: %s", async (_name, set, first, second, status) => {
     const source = model();
     const read = required(source.operations[0]);
     delete read.extraction?.totalPath;
@@ -232,10 +234,7 @@ describe("filter selection approvals", () => {
       });
     const sessions = new InMemorySessions();
     sessions.set("https://shop.test", undefined, {
-      cookies: [
-        { name: "acct", value: "first", domain: "shop.test", path: "/" },
-        ...(set ? [{ name: "sid", value: "other", domain: "shop.test", path: "/products-c" }] : []),
-      ],
+      cookies: [{ name: "acct", value: "first", domain: "shop.test", path: "/" }],
     });
     const result = await createExecutor({
       model: source,
@@ -244,12 +243,13 @@ describe("filter selection approvals", () => {
       fetch: async (input) => {
         const url = new URL(String(input));
         const next = url.searchParams.get("page") === "2";
-        if (url.pathname === "/products")
-          return new Response(null, {
-            status: 302,
-            headers: { location: `${next ? nextAddress : "/products-b"}${url.search}` },
-          });
-        return Response.json({ items: next ? [] : [row("42")] });
+        const to = next ? second : first;
+        if (to && url.pathname === "/products")
+          return new Response(null, { status: 302, headers: { location: `${to}${url.search}` } });
+        return Response.json(
+          { items: next ? [] : [row("42")] },
+          { headers: set ? { "set-cookie": set } : {} },
+        );
       },
     }).execute(request());
     expect(result.status, result.error).toBe(status);

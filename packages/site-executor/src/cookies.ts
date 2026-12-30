@@ -137,10 +137,14 @@ export function cookiesFor(jar: readonly Cookie[], url: URL, now: Date): Cookie[
   });
 }
 
-/** Serialise cookies into a Cookie request header value (longer paths first, per RFC 6265). */
+/** Cookies in the order in which a request carries them (longer paths first, per RFC 6265). */
+export function inSendOrder(cookies: readonly Cookie[]): Cookie[] {
+  return [...cookies].sort((a, b) => (b.path || "/").length - (a.path || "/").length);
+}
+
+/** Serialise cookies into a Cookie request header value. */
 export function cookieHeader(cookies: readonly Cookie[]): string {
-  return [...cookies]
-    .sort((a, b) => (b.path || "/").length - (a.path || "/").length)
+  return inSendOrder(cookies)
     .map((c) => `${c.name}=${c.value}`)
     .join("; ");
 }
@@ -221,8 +225,8 @@ export function parseSetCookie(header: string, url: URL, now: Date): Cookie | un
 }
 
 /**
- * Merge Set-Cookie headers into the jar (replacing same name/domain/path, removing
- * expired cookies). Returns the new jar and whether anything changed.
+ * Merge Set-Cookie headers into the jar (replacing same name/domain/path in its place, as RFC
+ * 6265 keeps a renewed cookie's creation time, and removing expired cookies). Returns the new jar and whether anything changed.
  */
 export function applySetCookies(
   jar: readonly Cookie[],
@@ -240,8 +244,10 @@ export function applySetCookies(
       c.name === cookie.name &&
       normaliseDomain(c.domain) === cookie.domain &&
       (c.path || "/") === cookie.path;
-    next = next.filter((c) => !same(c));
-    if (!isExpired(cookie, nowSeconds)) next.push(cookie);
+    const at = next.findIndex(same);
+    const kept = isExpired(cookie, nowSeconds) ? [] : [cookie];
+    if (at < 0) next.push(...kept);
+    else next = [...next.slice(0, at), ...kept, ...next.slice(at + 1).filter((c) => !same(c))];
     changed = true;
   }
   return { jar: next, changed };

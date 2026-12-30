@@ -643,7 +643,8 @@ describe("review r2 execution regressions", () => {
       fetch: async () =>
         Response.json({ items: [product()] }, { headers: { "set-cookie": "sid=changed; Path=/" } }),
     }).execute(f.buy());
-    expect(update).toHaveBeenCalledTimes(2);
+    // The price is read again, because its first answer started the session.
+    expect(update).toHaveBeenCalledTimes(3);
     expect(update.mock.calls.every((call) => call[2].revision === "vault-version-7")).toBe(true);
   });
 
