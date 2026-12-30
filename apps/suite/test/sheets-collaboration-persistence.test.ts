@@ -1975,3 +1975,46 @@ it("reports interruptions to a reader and clears the notice when checks resume",
     await log.destroy();
   }
 });
+
+it("requires write access after waiting for the current workbook before appending", async () => {
+  const t = transport();
+  const store = new t.FakeStore();
+  const currency = vi.fn(async () => "current" as const);
+  const runtime = new WorkbookCollaboration(container, t.fetch, false, store, undefined, {
+    workbook: container,
+    currency,
+  });
+  await runtime.open(snapshot);
+  try {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.now() + 60000);
+    const answer = Promise.withResolvers<"current">();
+    currency.mockReturnValueOnce(answer.promise);
+    const append = store.appendUpdate(Y.encodeStateAsUpdate(runtime.doc));
+    expect(currency.mock.results.at(-1)?.value).toBe(answer.promise);
+    runtime.readOnly = true;
+    answer.resolve("current");
+    await expect(append).rejects.toThrow("view only");
+    expect(store.writes).toBe(0);
+  } finally {
+    await runtime.destroy();
+  }
+});
+
+it("keeps the change in access and reports an interrupted first pull as a reader", async () => {
+  const t = transport();
+  const { store, runtime } = await t.open();
+  const notice = vi.fn();
+  runtime.onReadStatus(notice);
+  try {
+    store.failRead = true;
+    await runtime.followReadOnly();
+    expect(runtime.readOnly).toBe(true);
+    expect(notice).toHaveBeenLastCalledWith(false);
+    store.failRead = false;
+    await runtime.sync(true);
+    expect(notice).toHaveBeenLastCalledWith(true);
+  } finally {
+    await runtime.destroy();
+  }
+});

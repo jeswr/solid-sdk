@@ -343,6 +343,7 @@ export class WorkbookCollaboration {
       if (Date.now() >= this.currentUntil) await this.checkCurrent();
       if (this.retired) throw this.retired;
       if (this.writeRefusal) throw this.writeRefusal;
+      if (this.readOnly) throw new Error("This spreadsheet is view only");
       const appended = append(update);
       this.appending.add(appended);
       try {
@@ -1126,6 +1127,17 @@ export class WorkbookCollaboration {
   private async persistFullState() {
     await this.assertCurrent();
     return this.provider.persistFullState();
+  }
+
+  /** A file read can reveal the change in access before any log request does.
+   * Lock first. Even an interrupted pull must let the file reach the reader. */
+  async followReadOnly() {
+    this.readOnly = true;
+    try {
+      await this.sync(true);
+    } catch {
+      this.readStatus("cells", false);
+    }
   }
 
   /** A refresh of the view needs only the read half of sync, even after an append failed. */

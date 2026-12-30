@@ -370,7 +370,9 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     }
     const opened = await (isOwn(container) ? read(checked(container)) : readShared(container));
     // The file first, then the log: every cell the file counts is then in the log read here.
-    await collaborations.get(opened.container)?.sync();
+    const active = collaborations.get(opened.container);
+    if (opened.readOnly) await active?.followReadOnly();
+    else await active?.sync();
     return opened;
   }
 

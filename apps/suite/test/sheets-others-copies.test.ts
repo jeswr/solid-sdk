@@ -1897,3 +1897,27 @@ it.each(["a new revision", "a refused file save"])(
     }
   },
 );
+
+it("pauses an editor before catching up with the cell log of a view-only file", async () => {
+  const here = await shared();
+  const { service, opened } = await here.visit();
+  const runtime = await service.collaborate?.(opened.container, opened.snapshot, false, true);
+  if (!runtime) throw new Error("Expected to edit this workbook");
+  let paused = false;
+  const pull = vi.spyOn(runtime, "sync").mockImplementationOnce(async () => {
+    paused = runtime.readOnly;
+    here.access.writes = true;
+    write(runtime, "Private");
+  });
+  try {
+    here.access.writes = false;
+    here.writes.length = 0;
+    expect(await service.latest?.(opened.container)).toMatchObject({ readOnly: true });
+    expect(pull).toHaveBeenCalledWith(true);
+    expect(paused).toBe(true);
+    await runtime.flush().catch(() => {});
+    expect(here.writes).toEqual([]);
+  } finally {
+    await runtime.destroy().catch(() => {});
+  }
+});
