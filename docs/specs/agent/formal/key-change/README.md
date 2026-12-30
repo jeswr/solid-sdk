@@ -74,12 +74,12 @@ thief out by itself. Under the proposed rule a new mandate for the same identifi
 receiver whose older answer still gives the stolen key (case 16). So the new mandate names a new
 identifier. The stolen key is not a key of that identifier, so the thief gains nothing from the new
 mandate, whatever a receiver still believes about the old one (case 17, `new_name_refuses_stolen_key`).
-Nobody has to wait (case 18). The others have to get to know the agent under its new identifier, and
-its open conversations end. An ordinary change of key costs none of this.
+Nobody has to wait for the old key to end (case 18). The others have to get to know the agent under its
+new identifier, which cannot continue the old conversations. A false alarm costs the same. An ordinary change of key costs none of this.
 
 | Threat | What changes |
 |---|---|
-| TH-4 | Taking over the agent's identifier also gives the use of its mandates |
+| TH-4 | Taking over the agent's identifier also gives the use of its mandates, where the identity profile then accepts a key of the person who took it over |
 | TH-7 | An older answer about the agent's keys lets an ended key go on using a mandate |
 | TH-11 | Nothing. The sender's key is looked up for integrity already, and the mandate adds no address |
 | TH-38 | An ordinary change of key no longer ends the mandate, so it no longer stops a thief who has the old key by itself. A new mandate has to name a new identifier |
@@ -89,11 +89,13 @@ its open conversations end. An ordinary change of key costs none of this.
 | Way | Who acts | When it takes effect at a receiver |
 |---|---|---|
 | **The mandate is withdrawn** | The principal, or the holder of the status key | As soon as the receiver has verified the withdrawal. For an action with lasting effect it asks for a new answer each time (AU-7a), and an answer made after the withdrawal reports it. One made just before does not |
-| **The key ends in the identity profile** | Whoever may change the agent's keys | As soon as the receiver has learned of it, and at the latest when the time of reuse that the profile states has passed |
+| **The key ends in the identity profile** | Whoever may change the agent's keys | As soon as the receiver has learned of it, and at the latest when the time of reuse that the profile states has passed. It excludes the key for messages first received at or after the end. One that was first received earlier can still pass |
 | **The receiver blocks the key** | The receiver's own principal | At once, also for messages that arrived earlier and are not decided |
 
 Somebody who is not told stays exposed: a principal or issuer that does not hear of the theft, and a
-receiver that still holds a usable answer from just before the withdrawal. No way undoes what was done
+receiver that still holds a usable answer from just before the withdrawal. If the thief can change the
+keys of the old identifier, another accepted key can still use its mandates that are in force, until
+they are withdrawn. No way undoes what was done
 before.
 
 ## Who may change the keys
@@ -110,9 +112,11 @@ a change (TA-18), so the change of wording corrects it for agents.
 The status key must not be a key of the agent, because the agent could then hide its own withdrawal.
 With keys that change, that has to hold for every key the agent has or has had. Looking only at the
 present ones lets an earlier key through (`status_key_witness`). A receiver can compare only the keys
-it knows of, so the comparison finds a known reuse and no more. Whoever can
-answer for status must therefore not be able to sign as the agent at all. That includes the mandate's
-own signing key, which can answer too.
+it knows of, so the comparison finds a known reuse and no more. The agent's
+software, and anyone who is only allowed to run the agent, must therefore not be able to use a key that
+answers for status. That includes the mandate's own signing key, which can answer too. The principal in
+person may hold both. Their mandate is what the status is about, so they gain nothing by hiding its
+withdrawal.
 
 ## Where it changes
 
