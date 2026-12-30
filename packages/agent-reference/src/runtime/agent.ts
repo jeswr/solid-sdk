@@ -341,12 +341,13 @@ import {
   CONFIG_WEBID,
   CONFIGURATION_NONE_SELECTED,
   CONFIGURATION_PREFERENCE,
+  configurationById,
   CONFIGURATIONS,
   configurationAtLeast,
-  configurationById,
   POLICY_PROFILE,
   UNKNOWN_EVICTED_CONFIGURATION,
 } from "../profile/configurations.js";
+import { configurationDefinition } from "../profile/local-configurations.js";
 import {
   CORE_CONTENT_VOCABULARY,
   type ContentProfile,
@@ -1698,7 +1699,7 @@ export class AgentRuntime {
               conversation,
               options.gates?.configuration?.pilotConfiguration,
               options.accepted.length === 1 ? options.accepted[0] : undefined,
-            ].find((id) => id && configurationById(id)?.status === "executable") ??
+            ].find((id) => id && configurationDefinition(id, options.gates)?.status === "executable") ??
             CONFIGURATION_NONE_SELECTED;
           const reason =
             event.reason ??
@@ -3461,7 +3462,7 @@ export class AgentRuntime {
     wire: unknown,
   ): Promise<string | undefined> {
     if (!isMessagePacket(wire)) return undefined;
-    const integrity = configurationById(configuration)?.integrity;
+    const integrity = this.definition(configuration)?.integrity;
     return packetDocumentDigest(
       wire,
       integrity?.status === "selected" && integrity.mechanism === "data-integrity"
@@ -4218,7 +4219,12 @@ export class AgentRuntime {
   }
 
   private buildRuntimeDescription(): ImplementationDescription {
-    const implemented = Object.values(CONFIGURATIONS)
+    // Those that this host registered under ids of their own, where it accepts them.
+    const own = this.options.accepted.flatMap((id) => {
+      const definition = configurationById(id) ? undefined : this.definition(id);
+      return definition ?? [];
+    });
+    const implemented = [...Object.values(CONFIGURATIONS), ...own]
       .filter((c) => alternativeInstalled(this.options.gates ?? {}, c.id))
       // Entry email is advertised only by hosts that explicitly enable it.
       .filter((c) => c.id !== CONFIG_ENTRY_EMAIL || this.options.accepted.includes(c.id))
@@ -4714,7 +4720,7 @@ export class AgentRuntime {
         return;
       }
       if (request.answer) return request.answer;
-      const integrity = configurationById(request.configuration)?.integrity;
+      const integrity = this.definition(request.configuration)?.integrity;
       const key = integrity?.status === "selected" && this.keysByAlg.get(integrity.alg);
       const signer = this.identity.party;
       if (!key || !signer) return;
@@ -4759,7 +4765,7 @@ export class AgentRuntime {
         });
         if (!input.success) continue;
         const configuration = this.approvalConfiguration(pending.conversation);
-        const integrity = configurationById(configuration ?? "")?.integrity;
+        const integrity = this.definition(configuration)?.integrity;
         const key = integrity?.status === "selected" && this.keysByAlg.get(integrity.alg);
         for (const party of new Set(rule.people)) {
           if (approvals.valid.some((approval) => approval.signer === party)) continue;
@@ -10181,7 +10187,7 @@ export class AgentRuntime {
     if (!handler) throw new Error(`no local handler for ${operationKey(plan.operation)}`);
     const ctx = this.context(conv);
     const anonymous =
-      configurationById(conv.configuration ?? "")?.requesterAuthentication === "not-applicable";
+      this.definition(conv.configuration)?.requesterAuthentication === "not-applicable";
     const evidence = anonymous
       ? []
       : [...this.ownEvidence(plan.operation.id), ...(plan.evidence ?? [])];
@@ -12444,6 +12450,12 @@ export class AgentRuntime {
     return this.result("rejected", { reason, outbound });
   }
 
+  /** What a wire id stands for here, also when the host registered it under an id of its own. */
+  private definition(id: string | undefined) {
+    return configurationDefinition(id, this.options.gates);
+  }
+
+  /** The listed configurations only: a peer reads no other id in a refusal. */
   private acceptedConfigurationList(operation?: OperationRef): string[] {
     const handler = operation && this.handlers.get(operationKey(operation));
     if (operation && !handler) return [];
@@ -12452,12 +12464,12 @@ export class AgentRuntime {
         this.options.accepted.includes(id) &&
         alternativeInstalled(this.options.gates ?? {}, id) &&
         (handler?.description.access !== "represented" ||
-          configurationById(id)?.requesterAuthentication === "selected"),
+          this.definition(id)?.requesterAuthentication === "selected"),
     );
   }
 
   private canReplyWithConfiguration(id: string): boolean {
-    const suite = configurationById(id)?.integrity;
+    const suite = this.definition(id)?.integrity;
     return (
       suite?.status === "selected" &&
       this.keysByAlg.has(suite.alg) &&
@@ -13004,12 +13016,12 @@ export class AgentRuntime {
   }
 
   private pickReplyConfiguration(msg: AnyMessage): string {
-    const cfg = configurationById(msg.configuration);
+    const cfg = this.definition(msg.configuration);
     if (cfg && this.options.accepted.includes(msg.configuration)) return msg.configuration;
     const alg = cfg?.integrity.status === "selected" ? cfg.integrity.alg : undefined;
     return (
       this.options.accepted.find((id) => {
-        const c = configurationById(id);
+        const c = this.definition(id);
         return c?.integrity.status === "selected" && c.integrity.alg === alg;
       }) ??
       this.options.accepted[0] ??
@@ -13095,6 +13107,7 @@ export class AgentRuntime {
       peer,
       operation: plan.operation,
       acceptedModels: plan.models,
+      local: this.options.gates,
     });
     const selected = this.record({
       type: "configuration-selection",
@@ -13103,7 +13116,7 @@ export class AgentRuntime {
       at: this.now(),
     });
     const anonymous =
-      configurationById(conv.configuration ?? "")?.requesterAuthentication === "not-applicable";
+      this.definition(conv.configuration)?.requesterAuthentication === "not-applicable";
     if (!selection.ok && anonymous) {
       // An anonymous requester never signs; it simply stops.
       this.closeLocally(conv.id, "unsupported", selection.reason);
@@ -20532,7 +20545,7 @@ export class AgentRuntime {
     return (
       configuration === CONFIG_WEBID ||
       (gate?.webId && configuration === gate.webId.configuration) ||
-      configurationById(configuration ?? "")?.acceptedDidMethods ||
+      this.definition(configuration)?.acceptedDidMethods ||
       gate?.organizations
     );
   }
@@ -20555,7 +20568,7 @@ export class AgentRuntime {
     }
     const key =
       this.trust.resolver("party", undefined, at)(kid) ?? this.trust.actorResolver(at)(kid);
-    const integrity = configurationById(configuration ?? "")?.integrity;
+    const integrity = this.definition(configuration)?.integrity;
     return integrity?.status === "selected" && key?.alg !== integrity.alg ? undefined : key;
   }
 
@@ -21841,7 +21854,7 @@ export class AgentRuntime {
           : cont.message.id;
         message = new MessageNode(root, prepared.dataset).live;
         this.requireMessageOperation(conv.id, message.kind, message.body);
-        const config = configurationById(message.configuration);
+        const config = this.definition(message.configuration);
         const suite =
           config?.integrity.status === "selected" && config.integrity.mechanism === "data-integrity"
             ? "data-integrity"
@@ -22742,7 +22755,7 @@ export class AgentRuntime {
     const configuration = opts.configuration ?? conv.configuration;
     if (!configuration) throw new Error("no configuration selected");
     this.carriage = configuration;
-    const cfg = configurationById(configuration);
+    const cfg = this.definition(configuration);
     if (cfg?.integrity.status !== "selected")
       throw new Error(`configuration ${configuration} is not executable`);
     const at = this.clock();

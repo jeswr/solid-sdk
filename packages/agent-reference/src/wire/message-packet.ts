@@ -9,7 +9,11 @@ import type { AnyMessage } from "../core/types.js";
 import { materializeAttachments } from "../model/attachments.js";
 import { type MessageNode, requireMessageNode } from "../model/message-nodes.js";
 import { Buffer } from "../platform/index.js";
-import { configurationById } from "../profile/configurations.js";
+import {
+  configurationDefinition,
+  type LocalConfigurations,
+  localConfiguration,
+} from "../profile/local-configurations.js";
 import { type Configuration, profileVersion } from "../suites/registry.js";
 import {
   type AttachmentDocument,
@@ -217,23 +221,11 @@ export async function verifyMessagePacket(
     return refusal(error);
   }
 }
-export interface LocalConfigurations {
-  readonly configuration?: Configuration;
-  readonly configurations?: Readonly<Record<string, Configuration>>;
-}
+export type { LocalConfigurations };
 
 /** Use the local definition of exactly the wire configuration, even during proof routing. */
 export function messageJwsVersion(wireId: string, local?: LocalConfigurations): string {
-  const mapped =
-    local?.configurations && Object.hasOwn(local.configurations, wireId)
-      ? local.configurations[wireId]
-      : undefined;
-  const selected =
-    mapped?.pilotConfiguration === wireId
-      ? mapped
-      : local?.configuration?.pilotConfiguration === wireId
-        ? local.configuration
-        : undefined;
+  const selected = localConfiguration(wireId, local);
   return profileVersion(
     selected?.layers.authenticity === "jws" ? selected : undefined,
     "authenticity",
@@ -241,7 +233,7 @@ export function messageJwsVersion(wireId: string, local?: LocalConfigurations): 
 }
 
 export function messageProofOptions(wireId: string, local?: LocalConfigurations) {
-  const integrity = configurationById(wireId)?.integrity;
+  const integrity = configurationDefinition(wireId, local)?.integrity;
   const suite: Authenticity =
     integrity?.status === "selected" && integrity.mechanism === "data-integrity"
       ? "data-integrity"

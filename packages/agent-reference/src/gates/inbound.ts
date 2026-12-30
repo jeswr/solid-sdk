@@ -176,11 +176,11 @@ import {
   CONFIG_WEBID,
   CONFIGURATION_STEP_DOWN,
   configurationAtLeast,
-  configurationById,
   ENTRY_EMAIL_LAYERS,
   UNKNOWN_EVICTED_CONFIGURATION,
 } from "../profile/configurations.js";
 import { identifiersIn } from "../profile/content.js";
+import { configurationDefinition } from "../profile/local-configurations.js";
 import { AWP } from "../profile/vocabulary.js";
 import { dutyRuleSchema } from "../runtime/duties.js";
 import type { OperationHandler } from "../runtime/operations.js";
@@ -608,7 +608,7 @@ export class InboundGate {
         ? await this.currentOrganizationActorKey(key.party, key)
         : undefined;
     if (gate.organizations && key.party && !organization?.ok) return undefined;
-    const config = configurationById(configuration ?? "");
+    const config = configurationDefinition(configuration, this.deps.gate);
     const integrity = config?.integrity;
     if (integrity?.status === "selected" && key.alg !== integrity.alg) return undefined;
     if (
@@ -1249,7 +1249,7 @@ export class InboundGate {
       ({ ok: false, reason, detail, ...bound, ...(roots && { roots }) }) as const;
 
     // Sender ↔ key binding and configuration ↔ mechanism binding.
-    const config = configurationById(envelope.configuration ?? "");
+    const config = configurationDefinition(envelope.configuration, this.deps.gate);
     const methods = config?.acceptedDidMethods;
     const unsupported = !alternativeInstalled(this.deps.gate, msg.configuration)
       ? "The selected identity or authority adapter is not installed."
@@ -1462,7 +1462,7 @@ export class InboundGate {
       for (const layer of Object.keys(layers) as (keyof typeof layers)[]) {
         if (name.startsWith(`${layer}-`)) layers[layer] = name.slice(layer.length + 1);
       }
-      const integrity = configurationById(id)?.integrity;
+      const integrity = configurationDefinition(id, this.deps.gate)?.integrity;
       if (integrity?.status === "selected" && integrity.alg !== "EdDSA")
         layers.authenticity = `${integrity.mechanism}/${integrity.alg}`;
       return layers;
