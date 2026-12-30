@@ -272,6 +272,11 @@ export interface AdmittedFact {
   readonly digest?: string;
   /** Exact compact statement admitted by the gate, when this fact was admitted directly. */
   readonly compactProofDigest?: string;
+  /** The issuer question and path that verified this exact revision under trust roots. */
+  readonly issuerAnswer?: import("../trust/roots/inbound.js").IssuerAnswer;
+  /** Later evidence ended the path. Keep the original answer for inspection. */
+  readonly issuerPathEnded?: true;
+  readonly issuerPathEnd?: "method-changed" | "route-changed";
   /** The admitted statement survives removal of its enclosing message. */
   readonly compactProof?: string;
   readonly subject?: string;
@@ -412,6 +417,24 @@ export class GateMemory {
     copied.receivingReceipt = this.receivingReceipt;
     copied.admissionOrder = this.admissionOrder;
     return copied;
+  }
+  /** Publish a successful evaluation into the maps shared with the runtime snapshot. */
+  commit(staged: GateMemory): void {
+    for (const key of [
+      "contexts",
+      "identifiers",
+      "refusals",
+      "relianceHolds",
+      "relianceBindings",
+      "precedenceHolds",
+    ] as const) {
+      const target = this[key];
+      for (const id of Object.keys(target)) if (!Object.hasOwn(staged[key], id)) delete target[id];
+      Object.assign(target, staged[key]);
+    }
+    this.facts.clear();
+    for (const [id, fact] of staged.facts) this.facts.set(id, fact);
+    this.admissionOrder = staged.admissionOrder;
   }
   restoreFacts(): void {
     const revisions = new Map<string, ContextItem>();
@@ -564,6 +587,8 @@ export interface GateContext {
    */
   readonly conversationCheck?: boolean;
 
+  /** Opt in to check-time trust roots for this gate. */
+  readonly trustRoots?: import("../trust/roots/inbound.js").InboundRoots;
   /** Current verified mandate for a peer, supplied by its authority resolver. */
   readonly representationMandate?: (
     party: string,

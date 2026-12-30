@@ -79,6 +79,7 @@ const KINDS: Readonly<Record<RecordKind, readonly string[]>> = {
     "transmission-duplicate",
     "transmission-late-response",
     "transmission-refused",
+    "transmission-repeated",
   ],
   sometimes: [
     "access-decision",

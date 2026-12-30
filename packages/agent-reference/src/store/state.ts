@@ -65,6 +65,9 @@ import {
   writeSync,
 } from "../platform/index.js";
 import type { TransmissionRecord } from "../runtime/transmission.js";
+import { isRootIdentifier } from "../trust/roots/entry.js";
+import { validIssuerAnswer } from "../trust/roots/inbound.js";
+import { missingChainDocuments, validMandate } from "../trust/roots/proofs.js";
 import { decodeSnapshotEntry, readLocalStoreFile } from "../wire/store-quads.js";
 
 export interface SeenEntry {
@@ -118,6 +121,8 @@ export interface OutboxEntry {
   readonly approval?: string;
   /** The digest of the message that this approval let go: its content and its recipient. */
   readonly approvedMessage?: string;
+  /** The exact message approval, including the verified recipient. */
+  readonly approvedIntent?: ActionIntent;
   /** The exact held prose release, with its action rule when that also needed a yes. */
   readonly heldRelease?: {
     readonly intent: ActionIntent;
@@ -272,6 +277,13 @@ export interface ConfigurationHold {
 export interface RuntimeState {
   principalControl?: PrincipalControl;
   senderWindows?: Record<string, number[]>;
+  /** Evidence retained by the opt-in roots gate without retaining a request. */
+  rootEvidence?: {
+    pendingContinuity?: import("../trust/roots/continuity.js").Continuity;
+    credentials?: Record<string, string>;
+    mandates?: Record<Iri, import("../trust/roots/proofs.js").SavedMandate>;
+    senders?: Record<Iri, { message: Iri; actor: Iri; party: Iri; kid: string }>;
+  };
   taskBudgets?: Record<Iri, TaskBudget>;
   strongestConfigurations?: Record<Iri, RememberedConfiguration>;
   /** Recent floor evictions, oldest first. */
@@ -304,6 +316,8 @@ export interface RuntimeState {
       envelopeDigest?: string;
       /** Inbound credential bytes are eligible for reuse only after completed admission. */
       credentialsAdmitted?: boolean;
+      /** Exact digests admitted by a roots gate, including a proper subset of the evidence. */
+      admittedCredentials?: string[];
       /** Which presentation passed when the message offered several. */
       representationIndex?: number;
       requestPurpose?: Iri;
@@ -399,6 +413,8 @@ export interface RuntimeState {
       purpose: string;
       expiresAt: string;
       verifiedKey?: PinnedKey;
+      question?: string;
+      resolution?: import("../trace/types.js").TraceEventInput["resolution"];
     }
   >;
   trustRefusals: Record<string, true>;
@@ -479,6 +495,58 @@ export function normaliseState(value: unknown): RuntimeState {
   const s = value as Partial<RuntimeState> & { version?: unknown };
   if (s.version !== 1) throw new Error(`unsupported state version ${String(s.version)}`);
   const state = { ...emptyState(), ...s } as RuntimeState;
+  if (state.rootEvidence) {
+    // The RDF memo may reuse verified entries. Copy before dropping older mandates
+    // that kept only the verdict and now require new evidence.
+    let migrated: typeof state.rootEvidence.mandates;
+    for (const [id, mandate] of Object.entries(state.rootEvidence.mandates ?? {})) {
+      if (missingChainDocuments(mandate)) {
+        migrated ??= { ...state.rootEvidence.mandates };
+        delete migrated[id];
+      } else if (!validMandate(mandate) || id !== mandate.conversation)
+        throw new TypeError("Invalid saved mandate");
+    }
+    if (migrated) state.rootEvidence = { ...state.rootEvidence, mandates: migrated };
+    const senders = state.rootEvidence.senders;
+    if (senders) {
+      const valid = Object.entries(senders).filter(([id, sender]) => {
+        if (
+          !sender ||
+          typeof sender !== "object" ||
+          ![sender.message, sender.actor, sender.party, sender.kid].every(
+            (value) => typeof value === "string" && value.length > 0,
+          )
+        )
+          return false;
+        const peer = state.conversations[id]?.peer;
+        const seen = state.seen[sender.message];
+        const recorded = state.recordMessages[sender.message];
+        return (
+          sender.actor.length <= 512 &&
+          sender.party.length <= 512 &&
+          /^[\w-]{43}$/.test(sender.kid) &&
+          isRootIdentifier(sender.actor) &&
+          isRootIdentifier(sender.party) &&
+          peer?.actor === sender.actor &&
+          (peer.party ?? peer.actor) === sender.party &&
+          seen?.conversation === id &&
+          seen.senderKid === sender.kid &&
+          recorded?.direction === "in" &&
+          recorded.conversation === id &&
+          recorded.digest === seen.digest
+        );
+      });
+      if (valid.length !== Object.keys(senders).length)
+        state.rootEvidence = { ...state.rootEvidence, senders: Object.fromEntries(valid) };
+    }
+    for (const fact of [
+      ...Object.values(state.contextItems).flat(),
+      ...Object.values(state.precedenceHolds),
+    ]) {
+      if (fact.issuerAnswer !== undefined && !validIssuerAnswer(fact.issuerAnswer))
+        throw new TypeError("Invalid saved issuer answer");
+    }
+  }
   if (state.strongestConfigurations) {
     state.strongestConfigurations = Object.fromEntries(
       Object.entries(state.strongestConfigurations).map(([party, entry]) => [
@@ -527,7 +595,7 @@ export class MemoryStateStore implements StateStore {
       this.save = (state) => {
         save.call(this, state);
         const expected = this.load();
-        const actual = memo.decode(memo.write(expected));
+        const actual = normaliseState(memo.decode(memo.write(expected)));
         assertSameSnapshot(expected, actual);
       };
     }
@@ -645,7 +713,7 @@ function loadRuntimeStateFile(path: string, readRdf: (text: string) => RuntimeSt
   }
   return text.trimStart().startsWith("{")
     ? normaliseState(decodeSnapshotEntry(text))
-    : readRdf(text);
+    : normaliseState(readRdf(text));
 }
 
 export class FileStateStore implements StateStore {
@@ -760,7 +828,7 @@ export class FileStateStore implements StateStore {
       this.memo ??= this.reader?.takeWriteMemo() ?? new SnapshotMemo();
       bytes = this.memo.write(state);
       const expected = normaliseState(decodeSnapshotEntry(JSON.stringify(state)));
-      assertSameSnapshot(expected, this.memo.decode(bytes));
+      assertSameSnapshot(expected, normaliseState(this.memo.decode(bytes)));
     } catch (cause) {
       this.memo = undefined;
       const detail = cause instanceof Error ? `: ${cause.message}` : "";

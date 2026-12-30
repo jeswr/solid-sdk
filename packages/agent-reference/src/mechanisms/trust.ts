@@ -18,6 +18,7 @@ import { z } from "zod";
 import { DEFAULT_LIMITS } from "../core/limits.js";
 import { instantAtOrBefore, instantBefore, isIsoInstant } from "../core/schema.js";
 import type { Iri, SourceAuthorityAssessment } from "../core/types.js";
+import { splitTrust, type TrustMaterial } from "../trust/material.js";
 import { checkPinnedRecord, type KeyAlg, type PublicKeyRecord, verifyCompact } from "./jws.js";
 
 export type KeyRole = "actor" | "party" | "issuer";
@@ -191,7 +192,6 @@ export function timestampRecordKeyDelegations(data: TrustStoreData, at: string):
 export class TrustStore {
   private readonly byKid = new Map<string, PinnedKey>();
   private readonly recordScopes = new Map<string, z.infer<typeof recordDelegation>>();
-  private readonly blockedKids: ReadonlySet<string>;
   private readonly windowed: boolean;
 
   private constructor(readonly data: TrustStoreData) {
@@ -199,7 +199,16 @@ export class TrustStore {
     this.windowed = data.keys.some(
       (key) => key.validFrom !== undefined || key.validUntil !== undefined,
     );
-    this.blockedKids = new Set((data.blockedKeys ?? []).map((b) => b.kid));
+  }
+
+  /**
+   * The present data in separate parts. It is read anew each time, because a host may replace a
+   * part of `data` while the store is in use. An old file gives no trust roots.
+   */
+  get material(): TrustMaterial {
+    const parts = splitTrust(this.data);
+    const { receivedAt } = this;
+    return receivedAt ? { ...parts, evidence: { ...parts.evidence, receivedAt } } : parts;
   }
 
   /**
@@ -320,7 +329,7 @@ export class TrustStore {
   resolverAnyTime(role: KeyRole, algs?: readonly KeyAlg[]): (kid: string) => PinnedKey | undefined {
     return (kid) => {
       const key = this.byKid.get(kid);
-      if (!key || key.role !== role || needsAcceptance(key) || this.blockedKids.has(kid))
+      if (!key || key.role !== role || needsAcceptance(key) || this.keyBlocked(kid))
         return undefined;
       if (algs && !algs.includes(key.alg)) return undefined;
       return key;
@@ -329,7 +338,7 @@ export class TrustStore {
 
   /** CORE-K-3: whether this key was reported lost or stolen. */
   keyBlocked(kid: string): boolean {
-    return this.blockedKids.has(kid);
+    return this.data.blockedKeys?.some((blocked) => blocked.kid === kid) ?? false;
   }
 
   /**
@@ -390,56 +399,73 @@ export class TrustStore {
     subject?: Iri;
     at: string;
   }): SourceAuthorityAssessment {
-    const at = Date.parse(input.at);
-    const candidates = this.data.sourceAuthority.filter((r) => r.source === input.source);
-    const base = {
-      type: "source-authority" as const,
-      evaluator: input.evaluator,
-      source: input.source,
-      claimType: input.claimType,
-      ...(input.subject ? { subject: input.subject } : {}),
-      at: input.at,
-    };
-    if (!isIsoInstant(input.at) || !Number.isFinite(at)) {
-      return { ...base, outcome: "unresolved", reason: "evaluation time is not a valid instant" };
-    }
-    if (candidates.length === 0) {
-      return { ...base, outcome: "not-accepted", reason: "no rule recognises this source" };
-    }
-    for (const rule of this.sourceRulesFor(input.claimType)) {
-      if (rule.source !== input.source) continue;
-      if (rule.subjects !== "any") {
-        if (!input.subject) {
-          return {
-            ...base,
-            rule: { id: rule.id, version: rule.version },
-            outcome: "unresolved",
-            reason: "rule is subject-scoped but the claim names no subject",
-          };
-        }
-        if (!rule.subjects.includes(input.subject)) continue;
-      }
-      // Fail closed on any date that does not parse (load() already rejects these; this
-      // guards stores built another way). validFrom is inclusive, validUntil exclusive.
-      const from =
-        rule.validFrom === undefined ? Number.NEGATIVE_INFINITY : Date.parse(rule.validFrom);
-      const until =
-        rule.validUntil === undefined ? Number.POSITIVE_INFINITY : Date.parse(rule.validUntil);
-      if (Number.isNaN(from) || Number.isNaN(until)) {
+    return assessSourceRules(this.data.sourceAuthority, input);
+  }
+}
+
+/** Assess whether `source` is accepted for `claimType` about `subject` at `at` (A7). */
+export function assessSourceRules(
+  rules: readonly SourceAuthorityRule[],
+  input: {
+    evaluator: Iri;
+    source: Iri;
+    claimType: string;
+    subject?: Iri;
+    at: string;
+  },
+): SourceAuthorityAssessment {
+  const at = Date.parse(input.at);
+  const candidates = rules.filter((r) => r.source === input.source);
+  const base = {
+    type: "source-authority" as const,
+    evaluator: input.evaluator,
+    source: input.source,
+    claimType: input.claimType,
+    ...(input.subject ? { subject: input.subject } : {}),
+    at: input.at,
+  };
+  if (!isIsoInstant(input.at) || !Number.isFinite(at)) {
+    return { ...base, outcome: "unresolved", reason: "evaluation time is not a valid instant" };
+  }
+  if (candidates.length === 0) {
+    return { ...base, outcome: "not-accepted", reason: "no rule recognises this source" };
+  }
+  for (const rule of candidates) {
+    const typeOk = rule.claimTypes.some((t) =>
+      t.endsWith(".*") ? input.claimType.startsWith(t.slice(0, -1)) : t === input.claimType,
+    );
+    if (!typeOk) continue;
+    if (rule.subjects !== "any") {
+      if (!input.subject) {
         return {
           ...base,
           rule: { id: rule.id, version: rule.version },
           outcome: "unresolved",
-          reason: "rule validity dates are malformed",
+          reason: "rule is subject-scoped but the claim names no subject",
         };
       }
-      if (at < from || at >= until) continue;
-      return { ...base, rule: { id: rule.id, version: rule.version }, outcome: "accepted" };
+      if (!rule.subjects.includes(input.subject)) continue;
     }
-    return {
-      ...base,
-      outcome: "not-accepted",
-      reason: "source is recognised, but not for this claim type/subject/period",
-    };
+    // Fail closed on any date that does not parse (load() already rejects these; this
+    // guards stores built another way). validFrom is inclusive, validUntil exclusive.
+    const from =
+      rule.validFrom === undefined ? Number.NEGATIVE_INFINITY : Date.parse(rule.validFrom);
+    const until =
+      rule.validUntil === undefined ? Number.POSITIVE_INFINITY : Date.parse(rule.validUntil);
+    if (Number.isNaN(from) || Number.isNaN(until)) {
+      return {
+        ...base,
+        rule: { id: rule.id, version: rule.version },
+        outcome: "unresolved",
+        reason: "rule validity dates are malformed",
+      };
+    }
+    if (at < from || at >= until) continue;
+    return { ...base, rule: { id: rule.id, version: rule.version }, outcome: "accepted" };
   }
+  return {
+    ...base,
+    outcome: "not-accepted",
+    reason: "source is recognised, but not for this claim type/subject/period",
+  };
 }

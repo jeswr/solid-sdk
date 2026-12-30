@@ -31,12 +31,15 @@ it.each([
     kind: "invoke",
     toActor: "urn:agent:peer",
     endpoints: [endpoint],
+    message: {},
     wire: { format: "awp-unsigned-json/0.1", payload: "{}" },
   } as unknown as OutboundMessage;
   const lastCheck = vi.fn(() => {
     throw new TransmissionLastCheckError("expired", "expired during discovery");
   });
   const rt = {
+    holdsForAgreementUnder: () => false,
+    principalControl: () => ({ stopped: false }),
     transmit: async (_req: unknown, io: TransmissionIo) => {
       await io.send(out, lastCheck);
       return { status: "sent", providerRef: "unused", reconciled: false };
@@ -74,12 +77,15 @@ it("fences the default HTTP exchange after DNS and before transport dispatch", a
     id: "urn:message:guarded",
     toActor: "urn:agent:peer",
     endpoints: [endpoint],
+    message: {},
     wire: { format: "awp-unsigned-json/0.1", payload: "{}" },
   } as unknown as OutboundMessage;
   const lastCheck = vi.fn(() => {
     throw new TransmissionLastCheckError("expired", "expired after DNS");
   });
   const rt = {
+    holdsForAgreementUnder: () => false,
+    principalControl: () => ({ stopped: false }),
     transmit: async (_req: unknown, io: TransmissionIo) => {
       await io.send(out, lastCheck);
       return { status: "sent", providerRef: "unused", reconciled: false };

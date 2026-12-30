@@ -411,6 +411,7 @@ export function declaredSender(
 /** Inspector metadata only; the gate independently verifies the indicated proof. */
 export function packetProofInfo(
   packet: MessagePacket,
+  actorKey = "pinned actor key",
 ): { summary: string; raw: Record<string, unknown> } | undefined {
   const document = readJson(packet.jsonld);
   const proof = document.proof as Record<string, unknown> | undefined;
@@ -419,7 +420,7 @@ export function packetProofInfo(
     if (node) {
       try {
         return {
-          summary: "signed (eddsa-rdfc-2022, pinned actor key)",
+          summary: `signed (eddsa-rdfc-2022, ${actorKey})`,
           raw: { ...outerProof(node.dataset, node.id).proof },
         };
       } catch {
@@ -430,9 +431,9 @@ export function packetProofInfo(
   }
   if (proof.type === "JwsProof" && typeof proof.jws === "string") {
     const raw = peekHeader(proof.jws);
-    return { summary: `signed (JWS ${raw.alg ?? "unknown"}, pinned actor key)`, raw };
+    return { summary: `signed (JWS ${raw.alg ?? "unknown"}, ${actorKey})`, raw };
   }
-  return { summary: "signed (eddsa-rdfc-2022, pinned actor key)", raw: { ...proof } };
+  return { summary: `signed (eddsa-rdfc-2022, ${actorKey})`, raw: { ...proof } };
 }
 
 export async function packetDocumentDigest(

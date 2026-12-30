@@ -781,6 +781,28 @@ Turtle preserves identifiers and timestamp spellings admitted by the verifier,
 using literals when a named node or XSD date-time cannot carry the original.
 `saveAgent` and `saveTrust` return promises so callers can wait for durable writes.
 
+Accepted trust roots have a file of their own, `trust-roots.ttl`, beside `trust.ttl`.
+`readRootsFile` and `writeRootsFile` in `src/setup.ts` handle it, and
+`src/trust/roots/entry.ts` says what a root must state. An old pin never becomes a root:
+`src/trust/material.ts` divides a trust file into policy, local keys and kept evidence, and
+roots come only from the roots file. No configuration reads the roots file yet.
+
+With `gates.trustRoots`, the gate refuses an outbound release with `source-unknown` when
+a recipient's key changes without a signed explanation. The outbound question is not
+implemented (sst-ans.404). With `principalDecides`, a verified incoming message from a
+sender whose key changed can be held for the principal. The runtime saves the question,
+but the principal cannot answer a held sender yet (sst-ans.405).
+Ordinary approvals bind the recipient and key in the signed intent's `recipientKey`
+field, outside the application's parameters. Dispatch checks that binding again.
+`close()` ends the runtime like stopping the process, so a step still waiting for a trust-root
+lookup releases and commits nothing, and the next lookup after reopening reads the evidence again.
+A call to a provider that had begun stays `uncertain` after reopening, also when the provider was
+never reached. Reconciliation settles it, and nothing is sent twice.
+Trust roots cannot be combined with `signed-offer-acceptance` 0.2, `usage-control` 0.2 or signed
+mandate status answers yet. Creating such an agent fails before anything is written.
+A prose reply to a request that trust roots admitted works until the runtime closes. After reopening
+it is refused with `protocol-violation`, because the saved request cannot be verified again yet.
+
 The mandate store projection reuses the loaded credential and preserves ODRL
 rule order and native supplements. The RDF vocabulary uses `awp:pay` for the
 pilot payment action pending an ODRL profile decision.

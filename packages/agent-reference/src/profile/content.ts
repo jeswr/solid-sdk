@@ -5,7 +5,12 @@ import { isClaimEvidence, unverifiedEvidenceClaim } from "../mechanisms/selectiv
 
 import type { z } from "zod";
 import { isIri } from "../core/canonical.js";
-import { type AnyMessage, REASON_CODES } from "../core/types.js";
+import {
+  type AnyMessage,
+  type EvidenceItem,
+  type MessageKind,
+  REASON_CODES,
+} from "../core/types.js";
 import { copyData } from "../model/copy.js";
 import { CONFIGURATION_PREFERENCE } from "./configurations.js";
 
@@ -279,6 +284,37 @@ export function dataClaims(
   };
   visit(value, prefix);
   return { claims: [...claims], unknown };
+}
+
+/** The recipient's scope and the disclosure check must cover the same release. */
+export function releaseClaims(
+  evidence: readonly EvidenceItem[],
+  kind: MessageKind | undefined,
+  body: object,
+  vocabulary: ContentVocabulary,
+  known?: KnownContent,
+) {
+  const key =
+    kind === "propose"
+      ? "terms"
+      : kind === "invoke"
+        ? "input"
+        : kind === "deliver"
+          ? "output"
+          : kind === "receipt"
+            ? "observed"
+            : undefined;
+  const value = key && (body as Record<string, unknown>)[key];
+  const payload = key && value ? dataClaims(value, vocabulary, key, known) : undefined;
+  const types = new Set(payload?.claims);
+  for (const item of evidence) {
+    if (!isClaimEvidence(item)) continue;
+    const { claimType } = unverifiedEvidenceClaim(item);
+    if (typeof claimType !== "string" || !claimType || claimType.length > 256)
+      return { payload, invalid: true as const };
+    types.add(claimType);
+  }
+  return { payload, claimTypes: [...types] };
 }
 
 /** Model-authored readings remain free text even when transported inside a signed credential. */

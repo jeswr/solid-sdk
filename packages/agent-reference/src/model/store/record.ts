@@ -468,6 +468,7 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
       ...gateAttribution,
       // The one statement of the message that the check is about.
       statementDigest: text("recordStatementDigest", true),
+      resolution: field("open", "trustResolution", true),
       check,
       verdict,
       reason,
@@ -492,6 +493,8 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
       ]),
       reason,
       checks: list("recordChecks"),
+      question: text("trustQuestion", true),
+      principal: iri("principal", true),
       // Only a decision that rests on no check of its own states its question here.
       check: { ...check, optional: true },
       at,

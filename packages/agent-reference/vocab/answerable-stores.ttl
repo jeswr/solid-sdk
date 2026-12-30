@@ -718,6 +718,14 @@ awp:TrustRoot a owl:Class;
     rdfs:label "trust root";
     rdfs:comment "A configured local root and the registers to which it delegates trust queries." .
 
+awp:RootStore a owl:Class;
+    rdfs:label "root store";
+    rdfs:comment "The trust roots that one principal accepts, apart from keys and blocks." .
+
+awp:AcceptedRoot a owl:Class;
+    rdfs:label "accepted root";
+    rdfs:comment "An identifier accepted as a starting point for trust lookups, for a stated scope and time." .
+
 awp:MemoryScope a owl:Class;
     rdfs:label "memory scope";
     rdfs:comment "A task scope, including the shared scope, whose admitted items retain their order." .
@@ -1018,6 +1026,58 @@ awp:trustRegister a rdf:Property; rdfs:label "trust register";
     rdfs:comment "Records the trust register in a durable store projection.";
     rdfs:domain awp:TrustRoot; rdfs:range rdfs:Resource .
 
+awp:rootStoreVersion a rdf:Property; rdfs:label "root store version";
+    rdfs:comment "The version of the root store's format.";
+    rdfs:domain awp:RootStore; rdfs:range xsd:integer .
+
+awp:rootPrincipal a rdf:Property; rdfs:label "root principal";
+    rdfs:comment "The one principal whose accepted roots the store holds.";
+    rdfs:domain awp:RootStore; rdfs:range rdfs:Resource .
+
+awp:acceptedRoot a rdf:Property; rdfs:label "accepted root";
+    rdfs:comment "A starting point for trust lookups that the principal accepts.";
+    rdfs:domain awp:RootStore; rdfs:range awp:AcceptedRoot .
+
+awp:rootIdentifier a rdf:Property; rdfs:label "root identifier";
+    rdfs:comment "The identifier that the principal accepts. It names no key.";
+    rdfs:domain awp:AcceptedRoot; rdfs:range rdfs:Resource .
+
+awp:rootKind a rdf:Property; rdfs:label "root kind";
+    rdfs:comment "Whether the root answers for itself only or may delegate.";
+    rdfs:domain awp:AcceptedRoot; rdfs:range rdfs:Resource .
+
+awp:rootPurposes a rdf:Property; rdfs:label "root purposes";
+    rdfs:comment "The purposes the root is accepted for.";
+    rdfs:domain awp:AcceptedRoot; rdfs:range rdfs:Resource .
+
+awp:rootClaimTypes a rdf:Property; rdfs:label "root claim types";
+    rdfs:comment "The exact kinds of claim the root is accepted for.";
+    rdfs:domain awp:AcceptedRoot; rdfs:range rdfs:Resource .
+
+awp:rootActions a rdf:Property; rdfs:label "root actions";
+    rdfs:comment "The kinds of action the root is accepted for.";
+    rdfs:domain awp:AcceptedRoot; rdfs:range rdfs:Resource .
+
+awp:rootExpiresAt a rdf:Property; rdfs:label "root expires at";
+    rdfs:comment "When the principal's acceptance ends.";
+    rdfs:domain awp:AcceptedRoot; rdfs:range rdfs:Literal .
+
+awp:rootAddedBy a rdf:Property; rdfs:label "root added by";
+    rdfs:comment "Who added the root.";
+    rdfs:domain awp:AcceptedRoot; rdfs:range rdfs:Resource .
+
+awp:rootAddedAt a rdf:Property; rdfs:label "root added at";
+    rdfs:comment "When the root was added.";
+    rdfs:domain awp:AcceptedRoot; rdfs:range rdfs:Literal .
+
+awp:rootApproval a rdf:Property; rdfs:label "root approval";
+    rdfs:comment "The approval that whoever added the root acted on.";
+    rdfs:domain awp:AcceptedRoot; rdfs:range xsd:string .
+
+awp:rootOnlyKey a rdf:Property; rdfs:label "root only key";
+    rdfs:comment "The thumbprint of the only key that may authenticate the root, in addition to its address.";
+    rdfs:domain awp:AcceptedRoot; rdfs:range xsd:string .
+
 awp:memoryItem a rdf:Property; rdfs:label "memory item";
     rdfs:comment "Records the memory item in a durable store projection.";
     rdfs:domain awp:MemoryScope; rdfs:range rdfs:Resource .
@@ -1296,6 +1356,18 @@ awp:credentialsAdmitted a rdf:Property; rdfs:label "credentials admitted";
 
 <https://w3id.org/jeswr/awp#key-role/issuer> a owl:NamedIndividual; rdfs:label "issuer";
     rdfs:comment "Public key pinned for the issuer role." .
+
+<https://w3id.org/jeswr/awp#root-kind/direct-party> a owl:NamedIndividual; rdfs:label "direct party";
+    rdfs:comment "A party accepted for itself. It cannot delegate." .
+
+<https://w3id.org/jeswr/awp#root-kind/trust-framework> a owl:NamedIndividual; rdfs:label "trust framework";
+    rdfs:comment "A framework whose members its signed answers name." .
+
+<https://w3id.org/jeswr/awp#root-kind/register> a owl:NamedIndividual; rdfs:label "register";
+    rdfs:comment "A register that answers for the parties it lists." .
+
+<https://w3id.org/jeswr/awp#root-kind/root-authority> a owl:NamedIndividual; rdfs:label "root authority";
+    rdfs:comment "An authority that delegates to registers." .
 
 <https://w3id.org/jeswr/awp#item-kind/statement> a owl:NamedIndividual; rdfs:label "statement";
     rdfs:comment "An item admitted under the statement memory kind." .
