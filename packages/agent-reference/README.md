@@ -803,8 +803,17 @@ A call to a provider that had begun stays `uncertain` after reopening, also when
 never reached. Reconciliation settles it, and nothing is sent twice.
 Trust roots cannot be combined with `signed-offer-acceptance` 0.2, `usage-control` 0.2 or signed
 mandate status answers yet. Creating such an agent fails before anything is written.
-A prose reply to a request that trust roots admitted works until the runtime closes. After reopening
-it is refused with `protocol-violation`, because the saved request cannot be verified again yet.
+After reopening, the agent reads its messages again from their saved proofs, without a lookup, so a
+prose reply still works. It is refused with `protocol-violation` when the proof was erased.
+
+An agent with trust roots also takes in the answers to its own requests: a delivery, a receipt, a challenge, a
+description and a notice that ends the exchange. Each needs a current path for its sender, and a
+delivery or a challenge needs a mandate when the actor acts for somebody else. Agreements still
+don't work with trust roots.
+The ledger keeps a `path-evidence` row for each path under an item that came in or left: the
+question, the path with its method, the accepted root as it was, and the signed replies with the key
+that verified them. A web document is not signed, so its digest and the method found in it stand
+for it.
 
 The mandate store projection reuses the loaded credential and preserves ODRL
 rule order and native supplements. The RDF vocabulary uses `awp:pay` for the
