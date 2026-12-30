@@ -7196,3 +7196,24 @@ it.each([
   f.a.close();
   reopened.close();
 });
+
+it("checks a replacement against the principal of the offer it accepts", async () => {
+  const f = await pair();
+  const change = await f.offerChange({ ...quote, replaces: [f.offerDigest] });
+  const answer = await f.approval(change.conversation);
+  f.b.close();
+  // We knew only the peer's agent when the exchange began. Its signed offer names the principal.
+  const { store } = required(f.stores.get(offeree.name));
+  const state = store.load();
+  const conv = required(state.conversations[change.conversation]);
+  state.conversations[conv.id] = { ...conv, peer: { actor: offeror.actor } };
+  store.save(state);
+  const reopened = await f.open(offeree);
+  const result = await reopened.submitApproval(answer);
+  expect(
+    result.outbound.map(({ kind }) => kind),
+    result.reason,
+  ).toEqual(["accept"]);
+  f.a.close();
+  reopened.close();
+});

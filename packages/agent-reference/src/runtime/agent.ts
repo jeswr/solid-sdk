@@ -12744,7 +12744,12 @@ export class AgentRuntime {
           agreement.offeror.onBehalfOf !== undefined &&
           !this.offeredByUs(agreement)))
     ) {
-      const refusal = await this.admitToCore(conv, msg, false);
+      // The answer is no part of the history, so the search for its mandate starts at the end.
+      const saved = conv;
+      const refusal = await this.admitToCore(conv, msg, false, {
+        historyEnd: conv.history.length,
+        finalState: () => saved,
+      });
       return refusal ?? { disposition: "accepted", outbound: [] };
     }
     if (
@@ -12846,7 +12851,11 @@ export class AgentRuntime {
           ["invoke", "deliver", "challenge", "receipt"].includes(h.kind),
       )
     ) {
-      const refusal = await this.admitToCore(conv, msg, false);
+      const saved = conv;
+      const refusal = await this.admitToCore(conv, msg, false, {
+        historyEnd: conv.history.length,
+        finalState: () => saved,
+      });
       return refusal ?? { disposition: "accepted", outbound: [] };
     }
     if (peerNotice) return this.onClosed(nextState, msg, crossing);
@@ -22377,7 +22386,7 @@ export class AgentRuntime {
             conversationId,
             acceptance.proposal,
             terms,
-            this.state.conversations[conversationId]?.peer.party,
+            this.offerorParty(conversationId, acceptance.proposal),
           )
         : "no-agreement";
       if (reason)
@@ -25117,7 +25126,7 @@ export class AgentRuntime {
         message.conversation,
         message.body.proposal,
         terms,
-        conv?.peer.party,
+        this.offerorParty(message.conversation, message.body.proposal),
       );
       return reason ? { reason, detail: "The offer can no longer be accepted." } : undefined;
     }
@@ -25402,8 +25411,7 @@ export class AgentRuntime {
     const terms = this.acceptanceTerms(accept.body, accept.id);
     if (!conv.operation || !terms) throw new Error("Missing accepted offer");
     // The admitted offer says for whom the peer made it, whatever we knew when we opened.
-    const offered = this.admittedOffer(conv.id, proposal);
-    const party = offered ? offered.party : conv.peer.party;
+    const party = this.offerorParty(conv.id, proposal);
     const agreement: Agreement = {
       type: "agreement",
       id,
@@ -25454,6 +25462,12 @@ export class AgentRuntime {
       | { offer: Iri; party?: Iri }
       | undefined;
     return saved?.offer === offer ? saved : undefined;
+  }
+
+  /** For whom the peer made this offer, whatever we knew when we opened the exchange. */
+  private offerorParty(conversation: Iri, offer: Iri): Iri | undefined {
+    const offered = this.admittedOffer(conversation, offer);
+    return offered ? offered.party : this.state.conversations[conversation]?.peer.party;
   }
 
   /** The parties tell the sides apart only when one actor is on both. */
