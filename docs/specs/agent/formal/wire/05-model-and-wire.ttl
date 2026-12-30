@@ -5,36 +5,39 @@
 @prefix limit: <https://answerableagents.org/ns/limit/>.
 @prefix typ: <https://answerableagents.org/ns/signature-type/>.
 @prefix table: <https://answerableagents.org/ns/table/>.
+@prefix under: <https://answerableagents.org/ns/applicability/>.
 @prefix r: <https://w3id.org/jeswr/awp#reason/>.
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
 @prefix skos: <http://www.w3.org/2004/02/skos/core#>.
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
 
-table:limits a ans:SpecTable; rdfs:label "Limits where a configuration states none (MW-13a)";
+table:limits a ans:SpecTable; rdfs:label "Limits where a configuration states none (MW-13a)"; ans:appliesUnder under:wire-limits;
+    rdfs:comment "A configuration that states a limit replaces the entry. A receiver may set a lower limit on messages from one key without that. Limits for the messages of a joint computation are an open question.";
     ans:rows ( limit:octets limit:depth limit:values limit:string-length limit:array-length limit:evidence-items
         limit:unnamed-nodes limit:lifetime limit:clock-allowance limit:messages-per-key ).
-limit:octets a ans:Limit; ans:atMost 65536; ans:replyReason r:bounds-exceeded;
+limit:octets a ans:Limit; ans:atMost 65536; ans:refusedWith ( r:bounds-exceeded );
     ans:limitsWhat "Octets of the signed document as received, attachments not counted (MW-26)".
-limit:depth a ans:Limit; ans:atMost 16; ans:replyReason r:bounds-exceeded;
+limit:depth a ans:Limit; ans:atMost 16; ans:refusedWith ( r:bounds-exceeded );
     ans:limitsWhat "Depth. The document is level 1, and each value inside an object or an array is one level deeper, plain values included".
-limit:values a ans:Limit; ans:atMost 5000; ans:replyReason r:bounds-exceeded;
+limit:values a ans:Limit; ans:atMost 5000; ans:refusedWith ( r:bounds-exceeded );
     ans:limitsWhat "Values in one document: every object, array and plain value".
-limit:string-length a ans:Limit; ans:atMost 16384; ans:replyReason r:bounds-exceeded;
+limit:string-length a ans:Limit; ans:atMost 16384; ans:refusedWith ( r:bounds-exceeded );
     ans:limitsWhat "Length of one string or one name, in UTF-16 code units".
-limit:array-length a ans:Limit; ans:atMost 512; ans:replyReason r:bounds-exceeded;
+limit:array-length a ans:Limit; ans:atMost 512; ans:refusedWith ( r:bounds-exceeded );
     ans:limitsWhat "Length of one array".
-limit:evidence-items a ans:Limit; ans:atMost 16; ans:replyReason r:bounds-exceeded;
+limit:evidence-items a ans:Limit; ans:atMost 16; ans:refusedWith ( r:bounds-exceeded );
     ans:limitsWhat "Items of evidence in one message".
-limit:unnamed-nodes a ans:Limit; ans:atMost 64; ans:replyReason r:malformed;
+limit:unnamed-nodes a ans:Limit; ans:atMost 64; ans:refusedWith ( r:malformed );
     ans:limitsWhat "Unnamed nodes in the graph (MW-13)".
-limit:lifetime a ans:Limit; ans:atMost "PT24H"^^xsd:duration; ans:replyReason r:lifetime-too-long;
+limit:lifetime a ans:Limit; ans:atMost "PT24H"^^xsd:duration; ans:refusedWith ( r:lifetime-too-long );
     ans:limitsWhat "Time from `createdAt` to `expiresAt`, which is more than zero".
-limit:clock-allowance a ans:Limit; ans:atMost "PT5M"^^xsd:duration; ans:reasonOrder ( r:not-yet-valid r:expired );
+limit:clock-allowance a ans:Limit; ans:atMost "PT5M"^^xsd:duration; ans:refusedWith ( r:not-yet-valid r:expired );
     ans:limitsWhat "Allowance for a difference between clocks, on both ends of the time window".
-limit:messages-per-key a ans:Limit; ans:atMost 64; ans:replyReason r:bounds-exceeded;
+limit:messages-per-key a ans:Limit; ans:atMost 64; ans:refusedWith ( r:bounds-exceeded );
     ans:limitsWhat "Messages from one key in any 60 seconds (CORE-E-12)".
 
-table:signature-types a ans:SpecTable; rdfs:label "Signature types (MW-25)";
+table:signature-types a ans:SpecTable; rdfs:label "Signature types (MW-25)"; ans:appliesUnder under:jws-0.2;
+    rdfs:comment "A profile that adds a signed statement of its own names its typ.";
     ans:rows ( typ:message typ:statement typ:mandate typ:approval typ:representation typ:principal-instruction ).
 typ:message a ans:SignatureType; rdfs:label "A message"; skos:notation "awp-jsonld+jws".
 typ:statement a ans:SignatureType; rdfs:label "A statement by a third party"; skos:notation "awp-statement+jws".

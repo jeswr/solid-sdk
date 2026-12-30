@@ -23,10 +23,6 @@ export function wireTables(data: Store) {
   const code = (reason: string) => `\`${one(reason, `${SKOS}notation`)}\``;
   const list = (subject: string, property: string) =>
     (lists[one(subject, property)] ?? []).map((term) => term.value);
-  const codes = (limit: string) =>
-    data.getObjects(limit, `${ANS}reasonOrder`, null).length
-      ? list(limit, `${ANS}reasonOrder`).map(code).join(" or ")
-      : code(one(limit, `${ANS}replyReason`));
   const table = (name: string, header: string[], cells: (row: string) => string[]) => {
     const rows = list(`${NS}table/${name}`, `${ANS}rows`).map(cells);
     const lines = [header, header.map(() => "---"), ...rows];
@@ -41,7 +37,7 @@ export function wireTables(data: Store) {
     table("limits", ["What is limited", "Limit", "Code"], (limit) => [
       one(limit, `${ANS}limitsWhat`),
       amount(one(limit, `${ANS}atMost`)),
-      codes(limit),
+      list(limit, `${ANS}refusedWith`).map(code).join(" or "),
     ]),
     table("signature-types", ["What is signed", "`typ`"], (type) => [
       one(type, `${RDFS}label`),

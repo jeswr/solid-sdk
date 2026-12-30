@@ -193,7 +193,7 @@ c:DER-14c a ans:Clause;
     dcterms:references c:DER-18, c:DER-20, assurance:joint, reason:completeness-not-established, reason:stale-data;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:joint-completeness-missing;
-    ans:proseOnlyBecause "The rule has the refusal for a missing statement of completeness. The quality of a joint result is worked out from the attestations, the receiver's policy and its reliance rules.".
+    ans:proseOnlyBecause "The rule has the refusal for a missing statement of completeness. The refusal of a reference that is too old, or that no reliance rule covers, is only in the text. The quality of a joint result is worked out from the attestations, the receiver's policy and its reliance rules.".
 
 c:DER-14d a ans:Clause;
     ans:clauseId "DER-14d";

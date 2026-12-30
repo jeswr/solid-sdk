@@ -12,10 +12,12 @@ ans:SpecTable a owl:Class; vs:term_status "unstable"; rdfs:label "Table of a spe
 ans:rows a rdf:Property; vs:term_status "unstable"; rdfs:label "Rows";
     rdfs:comment "The entries of a table, one for each row, as a list."; rdfs:domain ans:SpecTable.
 ans:Limit a owl:Class; vs:term_status "unstable"; rdfs:label "Limit";
-    rdfs:comment "A limit on a message that applies where a configuration states none. Its ans:replyReason or ans:reasonOrder is the code of the refusal.".
+    rdfs:comment "A limit on a message that applies where a configuration states none.".
 ans:limitsWhat a rdf:Property; vs:term_status "unstable"; rdfs:label "Limits what";
     rdfs:comment "What is counted or measured, verbatim from the table."; rdfs:domain ans:Limit.
 ans:atMost a rdf:Property; vs:term_status "unstable"; rdfs:label "At most";
     rdfs:comment "The highest value allowed: a whole number, or a duration."; rdfs:domain ans:Limit.
 ans:SignatureType a owl:Class; vs:term_status "unstable"; rdfs:label "Signature type";
     rdfs:comment "What a signature was made for, as the typ of its header says. Its skos:notation is the value of typ.".
+ans:refusedWith a rdf:Property; vs:term_status "unstable"; rdfs:label "Refused with";
+    rdfs:comment "The reason codes of a refusal for this limit, as a list in the order the table prints them. The order has no other meaning."; rdfs:domain ans:Limit.

@@ -3,12 +3,16 @@
 # those of ../answerable-decision-semantics.ttl. Conditions that need facts a trace does
 # not carry are stated in rdfs:comment only.
 @prefix ans: <https://answerableagents.org/ns#>.
+@prefix under: <https://answerableagents.org/ns/applicability/>.
 @prefix rule: <https://answerableagents.org/ns/rule/>.
 @prefix o: <https://w3id.org/jeswr/awp#gate-outcome/>.
 @prefix r: <https://w3id.org/jeswr/awp#reason/>.
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
 
-rule:name-form-unaccepted a ans:CheckRule; ans:outcome o:refuse; ans:replyReason r:unsupported-configuration;
+under:identity a ans:Applicability; rdfs:label "Identity, draft 0.5, as revised on 28 December 2026";
+    rdfs:comment "The code for a form of name that is not accepted was added on that date. The draft number is unchanged.".
+
+rule:name-form-unaccepted a ans:CheckRule; ans:appliesUnder under:identity; ans:outcome o:refuse; ans:replyReason r:unsupported-configuration;
     rdfs:comment "A message names a party in a form the configuration does not accept (ID-1).".
-rule:name-of-other-key a ans:CheckRule; ans:verdictReason r:sender-key-mismatch;
+rule:name-of-other-key a ans:CheckRule; ans:appliesUnder under:identity; ans:verdictReason r:sender-key-mismatch;
     rdfs:comment "A name in an accepted form whose key is another party's (ID-1). The clause names no check.".

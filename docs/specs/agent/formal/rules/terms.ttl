@@ -1,0 +1,14 @@
+# AUTHORED-BY Claude Opus 5.6
+# Which text or configuration a rule belongs to. DRAFT, NOT PUBLISHED: a term may be renamed or
+# removed until a maintainer decides to publish it (MW-1).
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+@prefix owl: <http://www.w3.org/2002/07/owl#>.
+@prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#>.
+
+ans:Applicability a owl:Class; vs:term_status "unstable"; rdfs:label "Applicability";
+    rdfs:comment "Which text, profile version or configuration a rule holds for. Its comment says for which published versions the rule doesn't hold.".
+ans:appliesUnder a rdf:Property; vs:term_status "unstable"; rdfs:label "Applies under";
+    rdfs:comment "Where this rule holds. Every rule in formal/rules/ has exactly one. Outside it the rule says nothing: a table, a figure or a proof that uses the rule has to show it.";
+    rdfs:range ans:Applicability.
