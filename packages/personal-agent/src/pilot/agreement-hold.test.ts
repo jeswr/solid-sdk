@@ -5,6 +5,7 @@
  * effect. An acceptance is offered again after a pause, until its final answer comes.
  */
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -17,6 +18,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { digestBytes } from "@jeswr/agent-reference/core/canonical";
 import { CONFIG_ED25519 } from "@jeswr/agent-reference/profile/configurations";
 import type { AgentRuntime, OutboundMessage } from "@jeswr/agent-reference/runtime/agent";
 import { AgreementRetries } from "@jeswr/agent-reference/runtime/agreement-retries";
@@ -489,6 +491,9 @@ it("gives work to a carrier only when the receipt that it follows has gone", asy
       waiting: [{ id: invoke.id, expiresAt: invoke.message.expiresAt }],
     },
   ]);
+  expect(await f.host.listOutbound({})).toMatchObject({
+    outbound: [{ id: receipt.id, wireDigest: wireDigest(receipt.wire) }],
+  });
   const report = join(f.root, "report.json");
   await f.peerReport(receipt.wire, report);
   expect(await confirmDelivered(f.agent, report)).toBe(receipt.id);
@@ -503,7 +508,7 @@ async function spooled() {
   const { offer, accepted } = await f.propose();
   await f.deliver(accepted.wire);
   await f.step(offer.conversation);
-  for (const name of ["delivered", "done", "rejected"]) mkdirSync(join(f.root, name));
+  mkdirSync(join(f.root, "delivered"));
   const out = join(f.root, "first");
   await writeReleased(f.agent, out, f.now);
   const envelope = required(readdirSync(out).find((name) => name.endsWith(".envelope.json")));
@@ -519,6 +524,15 @@ async function spooled() {
     report,
     print,
     delivered: join(f.root, "delivered"),
+    /** The names in `delivered/`, without its archive. */
+    left: () => readdirSync(join(f.root, "delivered")).filter((n) => !/^(done|rejected)$/.test(n)),
+    /** The names in this archive, without the digest that starts each of them. */
+    archived: (to: "done" | "rejected") => {
+      const folder = join(f.root, "delivered", to);
+      return (existsSync(folder) ? readdirSync(folder) : [])
+        .map((name) => name.slice(name.lastIndexOf("-") + 1))
+        .sort();
+    },
     step: required(f.host.undelivered().find(({ kind }) => kind === "invoke")),
     round: () => releaseRound(f.agent, f.root, f.now, print),
     /** The kinds of the messages that the rounds have written. */
@@ -547,6 +561,7 @@ it("takes the peer's report about a receipt from the spool, and nothing else", a
     f: { ...report, padding: "x".repeat(1024 * 1024) },
     g: JSON.parse(readFileSync(join(f.root, "first", ours), "utf8")),
     h: { ...report, step: { ...result, disposition: "duplicate" } },
+    m: { ...report, step: { ...result, disposition: "rejected", repeatsAdmittedAnswer: true } },
     i: { ...report, step: { ...result, disposition: "rejected" } },
     j: { input },
   };
@@ -557,14 +572,14 @@ it("takes the peer's report about a receipt from the spool, and nothing else", a
   writeFileSync(join(f.delivered, "half.json.part"), "{");
   await f.round();
   expect(f.print.mock.calls.map(([line]) => line.file)).toEqual(
-    [..."abcdefghijkl"].map((name) => `${name}.json`),
+    [..."abcdefghijklm"].map((name) => `${name}.json`),
   );
-  expect(readdirSync(join(f.root, "rejected"))).toHaveLength(12);
-  expect(readdirSync(f.delivered)).toEqual(["half.json.part"]);
+  expect(f.archived("rejected")).toHaveLength(13);
+  expect(f.left()).toEqual(["half.json.part"]);
   expect(f.written()).toEqual([]);
   renameSync(f.report, join(f.delivered, "z.json"));
   await f.round();
-  expect(readdirSync(join(f.root, "done"))).toEqual(["z.json"]);
+  expect(f.archived("done")).toEqual(["z.json"]);
   expect(f.written()).toEqual(["invoke"]);
 });
 
@@ -591,11 +606,11 @@ it("keeps a good report for the next round when the confirmation can't be saved"
   expect(f.print).toHaveBeenCalledWith({ file: "a.json", error: "disk full" });
   // The confirmation doesn't count in this process either.
   expect(f.rt.owedCommitments().map(({ id }) => id)).toEqual([f.receipt.id]);
-  expect(readdirSync(f.delivered)).toEqual(["a.json"]);
-  expect(readdirSync(join(f.root, "rejected"))).toEqual([]);
+  expect(f.left()).toEqual(["a.json"]);
+  expect(f.archived("rejected")).toEqual([]);
   expect(f.written()).toEqual([]);
   await f.round();
-  expect(readdirSync(join(f.root, "done"))).toEqual(["a.json"]);
+  expect(f.archived("done")).toEqual(["a.json"]);
   expect(f.written()).toEqual(["invoke"]);
 });
 
@@ -610,11 +625,11 @@ it.each([
   await f.round();
   failing[call] = "";
   expect(f.print).toHaveBeenCalledWith({ file: "busy.json", error: "EIO: i/o error" });
-  expect(readdirSync(f.delivered)).toEqual(["busy.json"]);
-  expect(readdirSync(join(f.root, "rejected"))).toEqual(["wrong.json"]);
+  expect(f.left()).toEqual(["busy.json"]);
+  expect(f.archived("rejected")).toEqual(["wrong.json"]);
   expect(f.written()).toEqual([]);
   await f.round();
-  expect(readdirSync(join(f.root, "done"))).toEqual(["busy.json"]);
+  expect(f.archived("done")).toEqual(["busy.json"]);
   expect(f.written()).toEqual(["invoke"]);
 });
 
@@ -635,15 +650,55 @@ it("announces work once its receipt has arrived", async () => {
   expect(kinds(f.host)).toEqual(["invoke"]);
 });
 
+it("keeps every confirmation file, also when two have the same name", async () => {
+  const f = await spooled();
+  for (const content of ["no JSON", "no JSON either", "no JSON"]) {
+    writeFileSync(join(f.delivered, "report.json"), content);
+    await f.round();
+  }
+  copyFileSync(f.report, join(f.delivered, "report.json"));
+  await f.round();
+  expect(f.left()).toEqual([]);
+  expect(f.archived("rejected")).toEqual(["report.json", "report.json"]);
+  expect(f.archived("done")).toEqual(["report.json"]);
+  // The folders of the files that came in are not used for this.
+  expect(["done", "rejected"].some((name) => existsSync(join(f.root, name)))).toBe(false);
+});
+
+it("keeps a saved confirmation when the clean-up after the save fails", async () => {
+  const f = await spooled();
+  const engine = f.rt as unknown as { ledger: object; ledgerAuditTrusted: boolean };
+  const ledger = engine.ledger;
+  engine.ledger = new Proxy(ledger, {
+    get(target, key) {
+      if (key === "requiresTrustedCheckpoint") return true;
+      if (key === "preparePruning")
+        return () => () => {
+          throw new Error("disk full");
+        };
+      const value = Reflect.get(target, key, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  await expect(f.rt.markHandedOff([f.receipt.id])).rejects.toThrow("disk full");
+  engine.ledger = ledger;
+  expect(f.rt.owedCommitments()).toEqual([]);
+});
+
 it("goes on after a confirmation file that can't be moved away", async () => {
   const f = await spooled();
   // The target is a folder with content, so the move fails.
-  mkdirSync(join(f.root, "rejected", "a.json", "full"), { recursive: true });
+  const block = (to: string, name: string) => {
+    const digest = digestBytes(readFileSync(join(f.delivered, name)));
+    const mark = digest.slice(digest.indexOf(":") + 1).slice(0, 16);
+    mkdirSync(join(f.delivered, to, `${mark}-${name}`, "full"), { recursive: true });
+  };
   writeFileSync(join(f.delivered, "a.json"), "no JSON");
+  block("rejected", "a.json");
   renameSync(f.report, join(f.delivered, "b.json"));
-  mkdirSync(join(f.root, "done", "b.json", "full"), { recursive: true });
+  block("done", "b.json");
   await f.round();
-  expect(readdirSync(f.delivered)).toEqual(["a.json", "b.json"]);
+  expect(f.left()).toEqual(["a.json", "b.json"]);
   expect(f.written()).toEqual(["invoke"]);
   // The receipt counts only once, and the work isn't written again.
   await f.round();
@@ -655,7 +710,7 @@ it("does not write work that expired while it waited for its receipt", async () 
   f.advance(Date.parse(f.step.message.expiresAt) - f.now().getTime());
   renameSync(f.report, join(f.delivered, "a.json"));
   await f.round();
-  expect(readdirSync(join(f.root, "done"))).toEqual(["a.json"]);
+  expect(f.archived("done")).toEqual(["a.json"]);
   expect(f.written()).toEqual([]);
   expect((await f.host.prepare(f.host.undelivered())).map(({ kind }) => kind)).toEqual([]);
 });
@@ -716,7 +771,10 @@ it.each([
   expect(kinds(f.host)).toEqual([]);
 });
 
-it("sends ready work over A2A although the repeat of an arrived receipt fails", async () => {
+it.each([
+  "behind",
+  "before",
+])("sends ready work over A2A although the repeat of an arrived receipt fails (listed %s it)", async (place) => {
   const f = await fixture();
   const { offer, accepted } = await f.propose();
   await f.deliver(accepted.wire);
@@ -724,6 +782,11 @@ it("sends ready work over A2A although the repeat of an arrived receipt fails", 
   await f.host.call(() => f.host.ack([id], true));
   await f.deliver(accepted.wire);
   await f.step(offer.conversation);
+  // After a restart the engine can list the repeat first.
+  if (place === "before") {
+    const list = f.host.undelivered.bind(f.host);
+    vi.spyOn(f.host, "undelivered").mockImplementation((actor) => list(actor).reverse());
+  }
   const sent: string[] = [];
   vi.spyOn(f.rt, "transmit").mockImplementation(async ({ messageId }) => {
     sent.push(messageId === id ? "receipt" : "work");
@@ -733,7 +796,7 @@ it("sends ready work over A2A although the repeat of an arrived receipt fails", 
   const peer = { actor: supplier.actor, url: "http://127.0.0.1:1/a2a/jsonrpc", token: "t" };
   const result = await new A2aDispatcher(f.host, [peer], () => undefined).dispatch();
   expect(result).toMatchObject({ delivered: [{ kind: "invoke" }], failed: [{ id }] });
-  expect(sent).toEqual(["work", "receipt"]);
+  expect(sent).toEqual(place === "before" ? ["receipt", "work"] : ["work", "receipt"]);
   expect(kinds(f.host)).toEqual(["receipt"]);
 });
 

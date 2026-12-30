@@ -270,10 +270,13 @@ its `process` prints it, and its `deliver_inbound` returns it. Carry it back unc
 as you carry the envelopes. With `serve`, put it in the `delivered/` folder of this agent's spool,
 under a name of its own that ends in `.json`, because every report has the same name at first. Write
 it under a name with another ending, and rename it on the same file system once it is complete, so
-that half a file is never read. A report that doesn't fit goes to `rejected/`. Without a running service, use `awp confirm-delivered --name N --file FILE --out DIR`. For
+that half a file is never read. A report that was taken goes to `delivered/done/`, and one that doesn't
+fit goes to `delivered/rejected/`. The start of the digest of its content comes before its name there,
+so no report replaces another. Without a running service, use `awp confirm-delivered --name N --file FILE --out DIR`. For
 `delivered/` and `awp confirm-delivered`, this agent checks that the report is about the very envelope
 that it wrote. `ack_outbound` gets no report and can't check that. So before you call it with
-`delivered`, compare the report with the entry of the receipt under `openReceipts` yourself: the peer
+`delivered`, compare the report with the entry of the receipt under `openReceipts` yourself, or in
+`list_outbound` for a repeat that isn't there: the peer
 that made the report is `toActor`, `step.messageId` is `id`, and `input.wireDigest` is `wireDigest`. With two open receipts, a mix-up confirms the wrong one. A report that you
 save from `deliver_inbound` is the value of `structuredContent`, not the whole answer of the tool. The
 report isn't signed, so whoever carries it is trusted to bring the right one.

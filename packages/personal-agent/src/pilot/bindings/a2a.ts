@@ -967,7 +967,8 @@ export class A2aDispatcher {
           ...(peerDisposition ? { peerDisposition } : {}),
         });
       } else {
-        held.add(m.conversation);
+        // The repeat of a receipt that has arrived holds nothing back.
+        if (!settles || settling(m)) held.add(m.conversation);
         const detail = "detail" in result ? result.detail : "";
         failed.push({
           id: m.id,

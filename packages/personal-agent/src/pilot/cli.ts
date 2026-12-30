@@ -11,6 +11,7 @@
  * Runtime state (including synthetic private keys) lives under `--dir` (default
  * `.awp-runtime/`, git-ignored).
  */
+import { randomUUID } from "node:crypto";
 import {
   closeSync,
   constants,
@@ -34,7 +35,7 @@ import { profileVersion } from "@jeswr/agent-reference/suites/registry";
 import type { JWK } from "jose";
 import { AVAILABILITY_FILE, readAvailabilityOverlay } from "./availability.js";
 import { rawFromGmailMessage } from "./bindings/email.js";
-import { digestOf, newUrn } from "./core/canonical.js";
+import { digestBytes, digestOf, newUrn } from "./core/canonical.js";
 import { SlotsClient, validateApiBase } from "./domains/conventional/adapter.js";
 import { AssociationStore, associationDigest } from "./domains/conventional/associations.js";
 import { REGISTRY } from "./domains/conventional/registry.js";
@@ -592,7 +593,7 @@ const MAX_CONFIRMATION_BYTES = 1024 * 1024;
 class WrongReport extends Error {}
 
 /** Read a regular file of at most this size, and no link or device. */
-function readRegularFile(path: string, limit: number): string {
+function readRegularFile(path: string, limit: number): Buffer {
   let fd: number;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -609,7 +610,7 @@ function readRegularFile(path: string, limit: number): string {
     for (let read = -1; read !== 0 && size <= limit; size += read)
       read = readSync(fd, buffer, size, buffer.length - size, null);
     if (size > limit) throw new WrongReport("file too large");
-    return buffer.toString("utf8", 0, size);
+    return buffer.subarray(0, size);
   } finally {
     closeSync(fd);
   }
@@ -620,7 +621,7 @@ function readRegularFile(path: string, limit: number): string {
  * the very envelope that is in the outbox here.
  */
 function admittedReceipt(a: OpenAgent, path: string): string {
-  const text = readRegularFile(path, MAX_CONFIRMATION_BYTES);
+  const text = readRegularFile(path, MAX_CONFIRMATION_BYTES).toString("utf8");
   let report: {
     input?: { wireDigest?: unknown };
     step?: { messageId?: unknown; disposition?: unknown; repeatsAdmittedAnswer?: unknown };
@@ -633,7 +634,10 @@ function admittedReceipt(a: OpenAgent, path: string): string {
   const { messageId: id, disposition, repeatsAdmittedAnswer } = report?.step ?? {};
   if (typeof id !== "string")
     throw new WrongReport("this is not the peer's report about a message");
-  if (disposition !== "accepted" && repeatsAdmittedAnswer !== true)
+  if (
+    disposition !== "accepted" &&
+    !(disposition === "duplicate" && repeatsAdmittedAnswer === true)
+  )
     throw new WrongReport("the peer did not accept this message");
   const receipt = a.rt.commitment(id);
   if (receipt?.kind !== "receipt") throw new WrongReport("this agent has no such receipt");
@@ -655,6 +659,22 @@ export async function confirmDelivered(a: OpenAgent, path: string): Promise<stri
   return id;
 }
 
+/**
+ * The name under which this file is kept. It starts with the digest of the content, so no other
+ * report is ever replaced. A file that can't be read as a report gets a name of its own.
+ */
+function archiveName(path: string): string {
+  let mark: string;
+  try {
+    const digest = digestBytes(readRegularFile(path, MAX_CONFIRMATION_BYTES));
+    mark = digest.slice(digest.indexOf(":") + 1).slice(0, 16);
+  } catch (error) {
+    if (!(error instanceof WrongReport)) throw error;
+    mark = randomUUID();
+  }
+  return `${mark}-${basename(path)}`;
+}
+
 /** Take the peer's reports that the supervisor put in `delivered/`, one for each receipt. */
 async function takeConfirmations(
   a: OpenAgent,
@@ -664,7 +684,10 @@ async function takeConfirmations(
   const from = join(spool, "delivered");
   const files = readdirSync(from).filter((file) => file.endsWith(".json"));
   for (const file of files.sort()) {
-    const move = (to: string) => renameSync(join(from, file), join(spool, to, file));
+    const move = (to: "done" | "rejected") => {
+      mkdirSync(join(from, to), { recursive: true });
+      renameSync(join(from, file), join(from, to, archiveName(join(from, file))));
+    };
     try {
       try {
         await receiptArrived(a, admittedReceipt(a, join(from, file)));

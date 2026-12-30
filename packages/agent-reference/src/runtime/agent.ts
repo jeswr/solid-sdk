@@ -18973,8 +18973,6 @@ export class AgentRuntime {
       }
       // Work can go after a receipt that arrived, so this counts only once it is saved.
       this.persist({ outbox, domain });
-      this.state.outbox = outbox;
-      this.state.domain = domain;
     });
   }
 
@@ -26690,6 +26688,7 @@ export class AgentRuntime {
     }
   }
   /** Save the state, with `changes` that the caller makes in it only after the save. */
+  /** Save the state with these changes, which count in this process only once they are saved. */
   private persist(changes?: Partial<RuntimeState>): void {
     this.assertOpen();
     this.throwIfSnapshotNotSynced();
@@ -26703,6 +26702,8 @@ export class AgentRuntime {
           )
         : undefined;
     this.saveState(changes);
+    // Before the pruning, because a later save would undo them if that fails.
+    Object.assign(this.state, changes);
     prune?.();
   }
 

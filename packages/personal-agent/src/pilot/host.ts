@@ -15,6 +15,7 @@
  * the accepted ones.
  */
 import { afterReceipts, waitsForReceipt } from "@jeswr/agent-reference/runtime/agreement-retries";
+import { wireDigest } from "@jeswr/agent-reference/runtime/transmission";
 import { MAX_DOCUMENT_CARRIAGE_BYTES } from "./bindings/message-packet.js";
 import type { OpenAgent } from "./cli.js";
 import { PILOT_PROFILE_VERSION } from "./profile/vocabulary.js";
@@ -485,6 +486,9 @@ export class AgentHost {
       if (hold.protected && !hold.holds)
         prepared = { ...prepared, status: "blocked", withheld: hold.reason ?? "condition fails" };
       let [item] = showOutbound([prepared]) as [Json];
+      // The peer's report about a receipt names this digest.
+      if (this.agent.rt.commitment(m.id)?.kind === "receipt")
+        item = { ...item, wireDigest: wireDigest(m.wire) };
       let size = Buffer.byteLength(JSON.stringify(item));
       if (page.length === 0 && used + size > MAX_RESULT_BYTES) {
         const { email: _dropped, ...rest } = item;

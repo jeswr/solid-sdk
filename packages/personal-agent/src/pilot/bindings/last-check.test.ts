@@ -33,6 +33,7 @@ it.each([
       dir,
       rt: {
         commitment: () => undefined,
+        owedCommitments: () => [],
         transmit: async (_req: unknown, io: TransmissionIo) => {
           await io.send(out, lastCheck);
           return { status: "uncertain", detail: "unused" };
