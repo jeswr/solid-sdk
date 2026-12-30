@@ -50,3 +50,11 @@ vocabularies `answerable`, `answerable-registries` and `answerable-profiles`. Th
 
 Terms that several areas share are declared in [`formal/terms.ttl`](../../docs/specs/agent/formal/terms.ttl).
 An area declares its own terms in its own folder.
+
+## The check rules
+
+A clause that says which verdict or reason a check gives has that part as an `ans:CheckRule` in
+`formal/rules/<document>.ttl`, written by hand, and links to it with `ans:formalisedBy`. A condition
+that needs facts a trace does not carry stands in the rule's comment. The part
+[`rules`](src/parts/rules.ts) refuses a rule that no clause links to, and a rule that gives a reason
+code none of its clauses prints. It lists the codes that stand only in the text.

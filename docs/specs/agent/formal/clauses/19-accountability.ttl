@@ -1,65 +1,183 @@
 # AUTHORED-BY Claude Opus 5.6
 @prefix ans: <https://answerableagents.org/ns#>.
-@prefix ns: <https://answerableagents.org/ns/>.
 @prefix c: <https://answerableagents.org/ns/clause/>.
+@prefix level: <https://answerableagents.org/ns/level/>.
+@prefix ns: <https://answerableagents.org/ns/>.
 @prefix gate: <https://answerableagents.org/ns/checks/>.
 @prefix rule: <https://answerableagents.org/ns/rule/>.
 @prefix awp: <https://w3id.org/jeswr/awp#>.
+@prefix reason: <https://w3id.org/jeswr/awp#reason/>.
+@prefix result: <https://w3id.org/jeswr/awp#result/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix assurance: <https://w3id.org/jeswr/awp#assurance/>.
+@prefix method: <https://answerableagents.org/ns/method/>.
+@prefix dcterms: <http://purl.org/dc/terms/>.
+@prefix owl: <http://www.w3.org/2002/07/owl#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
 
-c:AC-1 ans:formalisation ans:PartlyFormalised;
+c:AC-1 a ans:Clause;
+    ans:clauseId "AC-1";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/accountability/0.6>;
+    ans:section "What an accountability profile must define";
+    ans:level level:informative;
+    ans:text "The record. What is recorded beyond the core's minimum (CORE-R-1, CORE-R-2), and\n  the form of an entry.";
+    dcterms:references c:CORE-R-1, c:CORE-R-2;
+    ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy awp:RecordEntryShape;
     ans:proseOnlyBecause "The shape gives the form of an entry. What a profile records beyond the core's minimum is stated in its text.".
 
-c:AC-2 ans:formalisation ans:PartlyFormalised;
+c:AC-2 a ans:Clause;
+    ans:clauseId "AC-2";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/accountability/0.6>;
+    ans:section "What an accountability profile must define";
+    ans:level level:informative;
+    ans:text "Integrity of the record. How later alteration is made detectable (CORE-R-3), and\n  what that does and does not show (CORE-R-4): an intact record shows entries were not\n  changed, not that they were true when written.";
+    dcterms:references c:CORE-R-3, c:CORE-R-4;
+    ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy awp:RecordEntryShape;
     ans:proseOnlyBecause "The shape requires the hash of the entry and of the one before it. That the chain is unbroken has to be computed, and what that shows is a statement about evidence.".
 
-c:AC-3 ans:formalisation ans:ProseOnly;
+c:AC-3 a ans:Clause;
+    ans:clauseId "AC-3";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/accountability/0.6>;
+    ans:section "What an accountability profile must define";
+    ans:level level:informative;
+    ans:text "Where it is kept. Who holds the record, who else holds a copy or a commitment to\n  it, and what happens to it if the agent's operator disappears.";
+    ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "Who holds a record, and what happens when an operator disappears, are arrangements between parties.".
 
-c:AC-4 ans:formalisation ans:PartlyFormalised;
+c:AC-4 a ans:Clause;
+    ans:clauseId "AC-4";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/accountability/0.6>;
+    ans:section "What an accountability profile must define";
+    ans:level level:informative;
+    ans:text "Access. Who can read which entries, on what grounds, and how the principal can\n  read their own. The record holds personal data (CORE-R-6): retention, access and deletion\n  are stated.";
+    dcterms:references c:CORE-R-6;
+    ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy ans:RecordPolicyShape, ans:RecordReaderShape;
     ans:proseOnlyBecause "The shapes give the form of the policy. That a reader got only the entries the policy allows needs the record of each reading.".
 
-c:AC-4a ans:formalisation ans:PartlyFormalised;
+c:AC-4a a ans:Clause;
+    ans:clauseId "AC-4a";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/accountability/0.6>;
+    ans:section "What an accountability profile must define";
+    ans:level level:MUST-NOT;
+    ans:text "The record policy. CORE-R-6 asks three things of a profile: who may read the\n  record, for how long it is kept, and what is kept after the underlying data has been\n  deleted. A profile answers them with a record policy that has these fields, and an\n  agent publishes its policy in its description (CORE-L-9):\n  - *Readers.* Each class of reader and the entries it may read.\n  - *Period.* A duration, counted for each entry from a start the profile fixes for\n    every kind of entry, including an entry that belongs to no conversation and an\n    entry of a conversation that never closes. A profile sets the least an agent may\n    state.\n  - *After deletion.* What an entry still holds once the data it concerns is deleted.\n  - *End of period.* What happens to an entry when its period ends.\n\n  A policy is each agent's own. It is not a parameter of the configuration, because the\n  two sides of an exchange need not state the same one. An agent MUST NOT delete or\n  rewrite an entry before its period ends, and deleting the data an entry concerns never\n  deletes the entry.";
+    dcterms:references c:CORE-L-9, c:CORE-R-6;
+    ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy ans:RecordPolicyShape, ans:RecordReaderShape;
     ans:proseOnlyBecause "The shapes require the four fields, with the values local-ledger fixes. That the policy is published in the agent's description, and is kept to, is not checked.".
 
-c:AC-5 ans:formalisation ans:ProseOnly;
+c:AC-5 a ans:Clause;
+    ans:clauseId "AC-5";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/accountability/0.6>;
+    ans:section "What an accountability profile must define";
+    ans:level level:informative;
+    ans:text "Reconstruction. How a third party, given the record, the rules in force and the\n  messages, re-runs a decision and reaches the same verdicts (CORE-R-5).";
+    dcterms:references c:CORE-R-5;
+    ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "Reaching the same verdicts again needs the record, the rules in force and the messages, and an engine that runs them.".
 
-c:AC-6 ans:formalisation ans:ProseOnly;
+c:AC-6 a ans:Clause;
+    ans:clauseId "AC-6";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/accountability/0.6>;
+    ans:section "What an accountability profile must define";
+    ans:level level:informative;
+    ans:text "Who answers. The rule for who answers for an act, in terms of what the record\n  shows: within the mandate, outside it, or the mandate itself obtained by deception.";
+    ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "Who answers for an act is a conclusion of a person or a forum from what the record shows.".
 
-c:AC-7 ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy ans:RecordRangeFiledShape, ans:ForumClaimClosedShape;
+c:AC-7 a ans:Clause;
+    ans:clauseId "AC-7";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/accountability/0.6>;
+    ans:section "What an accountability profile must define";
+    ans:level level:informative;
+    ans:text "The route. Where a wronged party takes a claim, what it files, and what the\n  other side must then produce.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:ForumClaimClosedShape, ans:RecordRangeFiledShape;
     ans:proseOnlyBecause "The shapes give the records of a filed range and of a closed claim. The forum, and what the other side must produce, are defined by the profile.".
 
-c:AC-8 ans:formalisation ans:ProseOnly;
+c:AC-8 a ans:Clause;
+    ans:clauseId "AC-8";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/accountability/0.6>;
+    ans:section "What an accountability profile must define";
+    ans:level level:informative;
+    ans:text "Signals. Whether an outcome is published or scored, who may do so, and how the\n  party it concerns can answer.";
+    ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "Whether an outcome is published or scored, and how the party it concerns can answer, are matters of policy.".
 
-c:AC-9 ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy rule:stopped, awp:PrincipalInstructionRecordShape, awp:ActionStoppedRecordShape;
+c:AC-9 a ans:Clause;
+    ans:clauseId "AC-9";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/accountability/0.6>;
+    ans:section "What an accountability profile must define";
+    ans:level level:informative;
+    ans:text "Stopping. How a principal, an operator or an authority stops an agent, and how\n  that is recorded (CORE-OUT-10).";
+    dcterms:references c:CORE-OUT-10;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:stopped, awp:ActionStoppedRecordShape, awp:PrincipalInstructionRecordShape;
     ans:proseOnlyBecause "The rule and the shapes cover a stop by the principal. A stop by an operator or an authority has no record of its own in the graph.".
 
-c:AC-10 ans:formalisation ans:PartlyFormalised;
+c:AC-10 a ans:Clause;
+    ans:clauseId "AC-10";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/accountability/0.6>;
+    ans:section "`local-ledger`";
+    ans:level level:MUST-NOT;
+    ans:text "What the witness signs. A witness is shown a point, not the entries behind it.\n  Its receipt is the witness's own signed statement that the subject presented that point\n  to it, at or before the time in the receipt. It carries no signature of the subject, so it\n  is only as good as the witness: when the witness is a party to a dispute, its receipt is\n  that party's claim, and a verifier MUST NOT find fault on the subject for failing to\n  produce a range ending at a point that only that party's receipt attests. This applies when\n  the answer omits that point, arrives late, or never arrives. The reference forum leaves fault\n  unsettled and identifies the requested sequence and hash. A receipt from a pinned independent\n  witness can support a finding for a missing response. When a receipt carries a statement\n  digest, the digest is the subject's own claim about what was in force at the point. The witness\n  has not checked it and cannot. A verifier MUST NOT treat a receipt as the witness's opinion of\n  the subject's software, or of any entry.";
+    ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy ans:WitnessReceiptHeldShape;
     ans:proseOnlyBecause "The shape gives the witness, the sequence and the hash. What a verifier may conclude from a receipt is a limit on its reasoning.".
 
-c:AC-11 ans:formalisation ans:ProseOnly;
+c:AC-11 a ans:Clause;
+    ans:clauseId "AC-11";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/accountability/0.6>;
+    ans:section "`local-ledger`";
+    ans:level level:MUST;
+    ans:text "What a witnessed range shows. The anchor MUST precede the terminal. The verifier\n  MUST refuse the range and leave fault unsettled if the anchor fails that check or if the\n  evidence gives different verified receipts for the same sequence of the same subject's\n  record, including receipts naming different chain digests. Repeating the same signed receipt\n  is allowed.\n  When the receipts verify and the entries chain from the anchor to the terminal, a verifier\n  MAY conclude that:\n  1. the entries shown are the entries the subject's record held between the two points\n     when the terminal was witnessed, in that order, with none changed, added or removed\n     since;\n  2. the subject fixed the statement digest in the anchor receipt, or the absence of one,\n     no later than when the witness signed, and cannot change afterwards which statement\n     the entries after the anchor are attributed to;\n  3. every entry in the range names the statement in force at its position, as the range\n     itself establishes it: from the anchor receipt, then from each activation entry in turn.";
+    ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "What a range shows follows from verified receipts and an unbroken chain, which have to be computed.".
 
-c:AC-12 ans:formalisation ans:ProseOnly;
+c:AC-12 a ans:Clause;
+    ans:clauseId "AC-12";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/accountability/0.6>;
+    ans:section "`local-ledger`";
+    ans:level level:MUST-NOT;
+    ans:text "What it does not show. A verifier MUST NOT conclude from a witnessed range that:\n  1. an activation entry for the anchor's statement exists before the anchor, or that the\n     statement was ever signed. Only the subject's whole record shows that;\n  2. the statement in the anchor receipt was in force at the anchor, as opposed to being\n     what the subject said was in force;\n  3. any statement is true of the software that ran;\n  4. anything about entries before the anchor or after the terminal (CORE-R-4);\n  5. the record shown is the only record the subject keeps.";
+    dcterms:references c:CORE-R-4;
+    ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "The clause limits what a verifier may conclude, and a conclusion that was not drawn leaves no trace.".
 
-c:AC-13 ans:formalisation ans:ProseOnly;
+c:AC-13 a ans:Clause;
+    ans:clauseId "AC-13";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/accountability/0.6>;
+    ans:section "`local-ledger`";
+    ans:level level:MUST-NOT;
+    ans:text "An anchor receipt with no statement. When the anchor receipt carries no\n  statement digest, the range starts with nothing in force. Entries that name no statement\n  are then accepted up to the first activation entry in the range, and an entry that names\n  a statement before that activation makes the range fail. From such a range a verifier\n  MUST NOT conclude that no statement was in force at the anchor. A subject that had\n  already brought a statement into force can obtain a receipt without the digest. A verifier\n  that needs to rule this out MUST require the digest in the anchor receipt, or MUST refuse\n  a range in which an entry after the anchor names no statement. For verified ranges in a\n  signed decision, the reference forum reports the actor and party and the sequence, chain\n  digest and implementation statement digest at the anchor, first entry, terminal and any\n  record entries cited by the decision. A `null` statement digest means the range established\n  no digest at that point. The first entry shows whether the disclosed range starts with entries\n  that name no statement, even when a later activation supplies one.";
+    ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "The statement in force along a range has to be worked out from its entries, and the rest limits what a verifier may conclude.".
 
-c:AC-14 ans:formalisation ans:ProseOnly;
+c:AC-14 a ans:Clause;
+    ans:clauseId "AC-14";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/accountability/0.6>;
+    ans:section "`local-ledger`";
+    ans:level level:MUST;
+    ans:text "Activation entries in a range. Chain verification checks the form of an\n  activation entry: that it is sealed with the statement it brings into force, and that it is\n  not labelled as written by the core. That check does not show that the statement was signed. A verifier\n  that relies on which statement was in force, for example to decide who built or operates\n  the agent (`vendor-fault`), MUST also verify the signed statement in each activation\n  entry it relies on: that the signature is valid under the subject's statement key, that\n  the signed content has the digest the entry names, and that its issuer is the subject. A\n  verifier that has not done so MUST describe the statement as named by the subject, not as\n  signed. The reference forum verifies every disclosed activation entry using an actor key it\n  has pinned for the subject's actor and party. A subject that signs its statements with a\n  separate key (for example a dedicated gate key) MUST have that key pinned at the forum as\n  well, or its ranges that contain activation entries fail. A verified activation shows that\n  a key pinned for the subject signed a statement with that digest, identifier and issuer. It\n  does not show which component wrote the entry, or that the signed statement describes what\n  the agent actually ran. The reference forum also requires every entry proof to use a key\n  pinned for the segment's actor and party.";
+    ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "That the signed statement in an activation entry is valid needs the statement's signature and the keys pinned for the subject.".
 
-c:AC-15 ans:formalisation ans:ProseOnly;
+c:AC-15 a ans:Clause;
+    ans:clauseId "AC-15";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/accountability/0.6>;
+    ans:section "`local-ledger`";
+    ans:level level:MUST;
+    ans:text "Activation entries are shown. A subject that shows a range MUST show every\n  activation entry in it in full, and MAY withhold the content of other entries that the\n  case does not concern, leaving their seals. A range therefore shows each point between the\n  two receipts at which the statement in force changed. An activation entry whose content is\n  withheld does not bring a statement into force. A verifier cannot tell a withheld\n  activation that repeats the statement already in force from any other withheld entry, so\n  a range shows changes of statement, not every activation.";
+    ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "Whether an activation was withheld cannot be seen in the range that was shown, as the clause itself says.".
 
-c:AC-16 ans:formalisation ans:ProseOnly;
+c:AC-16 a ans:Clause;
+    ans:clauseId "AC-16";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/accountability/0.6>;
+    ans:section "`local-ledger`";
+    ans:level level:MUST;
+    ans:text "The terminal receipt. The statement in force at the end of a range is the one\n  the last entry names. A statement digest in a terminal receipt adds nothing to it. If a\n  terminal receipt carries one, the verifier MUST check that it equals the digest the last\n  entry names, and MUST refuse the range when it does not.";
+    ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "The digest in the terminal receipt has to be compared with the last entry of the range.".

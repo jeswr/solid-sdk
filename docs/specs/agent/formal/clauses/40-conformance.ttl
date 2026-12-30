@@ -1,69 +1,210 @@
 # AUTHORED-BY Claude Opus 5.6
 @prefix ans: <https://answerableagents.org/ns#>.
-@prefix ns: <https://answerableagents.org/ns/>.
 @prefix c: <https://answerableagents.org/ns/clause/>.
+@prefix level: <https://answerableagents.org/ns/level/>.
+@prefix ns: <https://answerableagents.org/ns/>.
 @prefix gate: <https://answerableagents.org/ns/checks/>.
 @prefix rule: <https://answerableagents.org/ns/rule/>.
 @prefix awp: <https://w3id.org/jeswr/awp#>.
+@prefix reason: <https://w3id.org/jeswr/awp#reason/>.
+@prefix result: <https://w3id.org/jeswr/awp#result/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix assurance: <https://w3id.org/jeswr/awp#assurance/>.
+@prefix method: <https://answerableagents.org/ns/method/>.
+@prefix dcterms: <http://purl.org/dc/terms/>.
+@prefix owl: <http://www.w3.org/2002/07/owl#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
 
-c:CF-1 ans:formalisation ans:ProseOnly;
+<https://answerableagents.org/ns/spec/conformance> a dcterms:Standard;
+    rdfs:label "Conformance";
+    dcterms:hasVersion <https://answerableagents.org/ns/spec/conformance/0.5>.
+
+<https://answerableagents.org/ns/spec/conformance/0.5> a dcterms:Standard;
+    rdfs:label "Conformance, draft 0.5";
+    dcterms:isVersionOf <https://answerableagents.org/ns/spec/conformance>;
+    owl:versionInfo "0.5";
+    rdfs:seeAlso <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/40-conformance.md>.
+
+c:CF-1 a ans:Clause;
+    ans:clauseId "CF-1";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/conformance/0.5>;
+    ans:section "1. The trace format, `agent-trace/0.1`";
+    ans:level level:MUST;
+    ans:text "Events MUST be emitted by the code that runs the checks. A scenario driver MUST\n  NOT write events on the gates' behalf.";
+    ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "Which code wrote an event is a property of the implementation.".
 
-c:CF-2 ans:formalisation ans:PartlyFormalised;
+c:CF-2 a ans:Clause;
+    ans:clauseId "CF-2";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/conformance/0.5>;
+    ans:section "1. The trace format, `agent-trace/0.1`";
+    ans:level level:MUST;
+    ans:text "Every check that ran MUST appear, including those with `not-applicable`\n  verdicts, each with its reason.";
+    ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:reasons;
     ans:proseOnlyBecause "The rule requires a reason with every verdict. A check that ran and was left out of the trace cannot be seen in it.".
 
-c:CF-3 ans:formalisation ans:ProseOnly;
+c:CF-3 a ans:Clause;
+    ans:clauseId "CF-3";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/conformance/0.5>;
+    ans:section "1. The trace format, `agent-trace/0.1`";
+    ans:level level:MUST;
+    ans:text "`rule.text`, `chat.text` shown to a principal, and `caption` MUST be generated\n  from the rule and the facts. They are not written by the core.";
+    ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "How the text shown to a person was made is a property of the implementation.".
 
-c:CF-4 ans:formalisation ans:ProseOnly;
+c:CF-4 a ans:Clause;
+    ans:clauseId "CF-4";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/conformance/0.5>;
+    ans:section "1. The trace format, `agent-trace/0.1`";
+    ans:level level:MUST;
+    ans:text "A trace MUST be reproducible: fixed test keys, a logical clock, and a core that\n  is scripted or replayed from a recording. Two runs of the same commit give the same\n  trace, byte for byte, whether they run in separate processes or one after the other in\n  the same process. The reference implementation partly meets CF-4: independent\n  cold-cache runs reproduce the checked traces byte for byte, but warm conversion caches\n  can still change RDF quad order within a process (sst-ans.74).";
+    ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "That two runs give the same bytes is a relation between runs.".
 
-c:CF-5 ans:formalisation ans:ProseOnly;
+c:CF-5 a ans:Clause;
+    ans:clauseId "CF-5";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/conformance/0.5>;
+    ans:section "1. The trace format, `agent-trace/0.1`";
+    ans:level level:MUST;
+    ans:text "A trace whose `generated.core` is `fixture` was written by hand or by a\n  generator for development. It is not evidence, and anything that displays it MUST say so.";
+    ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "The clause concerns the origin of a trace and how it is displayed.".
 
-c:CF-6 ans:formalisation ans:ProseOnly;
+c:CF-6 a ans:Clause;
+    ans:clauseId "CF-6";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/conformance/0.5>;
+    ans:section "1. The trace format, `agent-trace/0.1`";
+    ans:level level:MUST-NOT;
+    ans:text "A trace MUST NOT contain a private key, or personal data about a real person.";
+    ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "Whether data is about a real person cannot be decided from a trace.".
 
-c:CF-13 ans:formalisation ans:ProseOnly;
+c:CF-13 a ans:Clause;
+    ans:clauseId "CF-13";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/conformance/0.5>;
+    ans:section "1.1 The compact form, `agent-trace/0.2`";
+    ans:level level:MUST;
+    ans:text "A reference MUST appear only in the three places above, and its value MUST be a\n  key of `records`. A member with one of these names anywhere else is data.";
+    ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "The compact form is a JSON format that the graph does not describe.".
 
-c:CF-14 ans:formalisation ans:ProseOnly;
+c:CF-14 a ans:Clause;
+    ans:clauseId "CF-14";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/conformance/0.5>;
+    ans:section "1.1 The compact form, `agent-trace/0.2`";
+    ans:level level:MUST;
+    ans:text "Before it uses any event, a reader MUST check that every key is the digest of\n  its value, that every reference has a record, that every record is referenced, and that no\n  place holds both the inline member and the reference. If a check fails, the reader MUST\n  refuse the whole trace. A reader of trace text MUST also reject duplicate JSON member names.";
+    ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "Checking keys against digests, and refusing a trace, are steps of a reader.".
 
-c:CF-15 ans:formalisation ans:ProseOnly;
+c:CF-15 a ans:Clause;
+    ans:clauseId "CF-15";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/conformance/0.5>;
+    ans:section "1.1 The compact form, `agent-trace/0.2`";
+    ans:level level:MUST;
+    ans:text "Expanding a compact trace replaces each reference with its record and gives an\n  `agent-trace/0.1` trace. A compact trace is evidence of exactly what its expansion is\n  evidence of. CF-1 to CF-9 apply to the expansion. Compacting and expanding MUST preserve\n  the original JSON serialization, including member order. A reader MUST bound expansion\n  by materialised size, including every resolved occurrence.";
+    dcterms:references c:CF-1, c:CF-2, c:CF-3, c:CF-4, c:CF-5, c:CF-6, c:CF-7, c:CF-8, c:CF-9;
+    ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "Expansion is a computation on JSON.".
 
-c:CF-16 ans:formalisation ans:ProseOnly;
+c:CF-16 a ans:Clause;
+    ans:clauseId "CF-16";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/conformance/0.5>;
+    ans:section "1.1 The compact form, `agent-trace/0.2`";
+    ans:level level:MUST;
+    ans:text "A writer MUST produce a compact trace only by replacing values in a complete\n  trace. It MUST NOT leave out an event or a value. So that CF-4 holds, it replaces every\n  eligible value in the three places whose canonical JSON is 256 bytes or longer, and\n  writes `records` in key order. When a key already has a record, a writer MUST leave\n  the occurrence inline unless its `JSON.stringify` bytes equal the stored record's.\n  The packet document group remains inline if its members are separated by other members.\n  A writer MUST leave a value inline if replacing it would exceed the reader's default\n  size or nesting limit. A writer MUST leave a settlement inline if it is invalid as a\n  settlement record. Before measuring size or choosing records, the writer follows\n  `JSON.stringify` for JavaScript `undefined` values. It omits object members with those\n  values and serializes those array elements as `null`.";
+    dcterms:references c:CF-4;
+    ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "How a writer compacts a trace is a computation on JSON.".
 
-c:CF-17 ans:formalisation ans:ProseOnly;
+c:CF-17 a ans:Clause;
+    ans:clauseId "CF-17";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/conformance/0.5>;
+    ans:section "1.1 The compact form, `agent-trace/0.2`";
+    ans:level level:MUST;
+    ans:text "A reader that takes a trace from an untrusted source MUST work out the expanded\n  size before it expands, and MUST refuse a trace over its limit. The calculation MUST\n  account for each object, array and primitive value that expansion would materialise.\n  A text reader MUST check the input node count before parsing the full JSON document.\n  A reader MUST apply its nesting limit to both the input and the expanded trace,\n  including each record at the depth where it is placed.";
+    ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "The limits on size are steps of a reader.".
 
-c:CF-7 ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy rule:comparison, rule:gate-run, gate:inbound, gate:outbound;
+c:CF-7 a ans:Clause;
+    ans:clauseId "CF-7";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/conformance/0.5>;
+    ans:section "2. Scenarios and outlines";
+    ans:level level:informative;
+    ans:text "A trace matches its outline when its events of those kinds match the outline in\n  order and in every listed field. Matching the outline of every required scenario is one\n  of the three tests of the engine part of a claim to Answerable Decision Semantics. The\n  other two are the ordering assertion of CORE-C-1c, applied to every gate run by its\n  `gateRun` identifier, and the outcome table, applied to every `decision`. An outline\n  carries neither field, so a match does not show them. CF-7 is not a test\n  for Answerable Core, and so it is not the whole test for that claim. CF-7 applies only\n  to a claim that covers Answerable Decision Semantics: an agent that claims Answerable\n  Core alone is not compared with an outline.";
+    dcterms:references c:CORE-C-1c;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy gate:inbound, gate:outbound, rule:comparison, rule:gate-run;
     ans:proseOnlyBecause "The kinds of event, the fields, the phases and the outcome table are in the graph, and the checker applies them to the traces. Which claim is tested is stated in prose.".
 
-c:CF-8 ans:formalisation ans:ProseOnly;
+c:CF-8 a ans:Clause;
+    ans:clauseId "CF-8";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/conformance/0.5>;
+    ans:section "2. Scenarios and outlines";
+    ans:level level:MUST;
+    ans:text "For a scenario that ends in a refusal or a stop, the trace MUST also show that\n  nothing the refusal was meant to prevent happened afterwards: no later `message-out`\n  carrying the refused action, and no `store` of the refused content.\n  The reference implementation partly meets CF-8. It checks later releases and stores\n  using whole message and action digests, content digests, and statement identifiers where\n  available. Digest correlation cannot catch a stored field of refused content or a\n  re-wrapped forward. With no correlation key, the deciding agent may only send a\n  `refuse`, `challenge`, `unsupported`, or `indeterminate` reply bound to the refused\n  message or action. A minimum-group stop also permits the joint protocol's suppression\n  outcome in an `invoke` bound to the same session and requester. The broad check rejects\n  later stores and effect releases by the deciding agent.";
+    dcterms:references <https://w3id.org/jeswr/awp#kind/challenge>, <https://w3id.org/jeswr/awp#kind/invoke>, <https://w3id.org/jeswr/awp#kind/unsupported>;
+    ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "That nothing the refusal was meant to prevent happened later needs content to be followed through the run.".
 
-c:CF-9 ans:formalisation ans:PartlyFormalised;
+c:CF-9 a ans:Clause;
+    ans:clauseId "CF-9";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/conformance/0.5>;
+    ans:section "2. Scenarios and outlines";
+    ans:level level:MUST-NOT;
+    ans:text "Reviewed expectations. Expectations are published with the specification. An\n  implementation does not write its own. Which expectation applies depends on the claim.\n  For a claim to Answerable Core alone it is the Core projection (section 2.1), and no\n  outline is compared: such an agent can run any engine. For the engine part it is the\n  expected outline. For a claim to Answerable Decision Semantics it is both. Items 1 to 4\n  are written for outlines and apply in the same way to Core projections: read\n  \"projection\" for \"outline\" and the matching rule of section 2.1 for equality, which\n  admits the permitted reasons and the alternative courses that section gives. In full:\n  1. An expected outline is an expectation, not a result. It is kept apart from what a run\n     generates. A run writes its trace and the outline it observed to a results location.\n     A run MUST NOT write to the place where expectations are kept.\n  2. Every run is compared with the expectation for its scenario, branch and configuration.\n     Expectations are indexed by that tuple, and each has an identifier that names all\n     three.\n     That holds for every configuration, the baseline and every other one. A run MUST fail\n     when its observed outline differs from the expectation, and when there is no\n     expectation for it. An empty outline is no expectation.\n  3. An expectation is written or changed only by an explicit recording step. The step is\n     separate from an ordinary run, names the scenario, branch and configuration it\n     records, and is never taken as a side effect of a run or a build.\n  4. An expectation counts for this clause only once it has been reviewed against the\n     scenario's story and the clauses it exercises, by someone other than the run that\n     produced it. A recorded outline that has not been reviewed shows that the run repeats.\n     It is not evidence for a claim (CF-12).\n  A conformance test asserts that a deliberate change to one verdict under an alternative\n  configuration fails the run, that an ordinary run leaves the expectations unchanged, and\n  that a scenario with no expectation, or an empty one, fails.";
+    dcterms:references c:CF-12;
+    ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:comparison;
     ans:proseOnlyBecause "The rule gives what is compared. How expectations are kept, recorded and reviewed is a process.".
 
-c:CF-18 ans:formalisation ans:PartlyFormalised;
+c:CF-18 a ans:Clause;
+    ans:clauseId "CF-18";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/conformance/0.5>;
+    ans:section "2. Scenarios and outlines";
+    ans:level level:MUST;
+    ans:text "Comparing a configuration with the baseline. For a scenario under a\n  configuration that differs from the baseline only in transport or in data access. Items\n  2 to 4 compare checks and verdicts, and apply only to a claim that covers Answerable\n  Decision Semantics. For a claim to Answerable Core alone, item 6 applies in their place.\n  1. **Added segments.** A profile can require evaluations the baseline does not have.\n     The layer document lists them, one by one, and says which gate runs each adds and\n     which it shares with the baseline. DA-17 is that list for the by-reference profile,\n     and this clause does not restate it. An added segment is either a **message\n     exchange**, which has a `message-out` and the `message-in` that answers to it, or a\n     **non-message segment**, such as the evaluation of content read from a pod or an\n     entry made in the record alone. Every event of an added segment carries `addedBy`\n     and the identifier of its segment in `segment`. Every other event is a **shared**\n     event. A gate run that covers both a shared action and an added one, as when a\n     grant and its pointer are released as one action, is shared.\n  2. **The common projection.** The common projection of a trace is the ordered list of\n     `{ agent, part, check, verdict, reason }` for its shared `check` events, leaving out\n     the checks the changed layer feeds. The transport layer feeds no check. The data\n     access layer feeds `disclosure` and `data-terms` at the outbound gate and `source`\n     and `fitness` at the inbound gate, because those are the checks that look at the data\n     actually disclosed. The common projection of the run MUST equal the common projection\n     of the baseline run of the same scenario and branch, entry for entry. Where the\n     baseline has no run of that branch, because the branch exists only under the changed\n     layer, the scenario declares the baseline path the branch departs from and the last\n     shared step. The comparison is then made over the events up to and including that\n     step, and everything after it is a **configuration-specific segment**. A branch with\n     no declared path fails.\n  3. **The fed checks.** A shared verdict of a fed check MAY differ from the baseline's\n     only where the data disclosed at that point differs. The expected outline of the\n     configuration fixes what it is.\n  4. **The added outline.** Each added segment and each configuration-specific segment\n     has its own required outline: the ordered\n     list of `{ agent, part, kind, check, verdict, reason }` of its events. It is\n     published with the expectation for the configuration, as a list of segments in\n     order, each under its segment identifier, and it is reviewed as CF-9 requires. On\n     the main path every gate run\n     inside an added segment gives a verdict for every check of its gate, in the order of\n     CORE-C-1c, and ends in admit or go. A message exchange ends with the message the\n     scenario declares for it. A non-message segment has no closing message: it ends\n     with the `decision` of its last gate run or, where it has no gate run, with its\n     `record` event.\n  5. `message-in` and `message-out` events are not part of the common projection. Their\n     number and carriage can differ with the transport.\n  6. **For a claim to Answerable Core alone.** The Core projection of the run MUST match\n     the Core projection of the baseline for every shared subject, except in the\n     comparable content that the changed layer carries differently, such as a pointer in\n     place of a value. The added segments have their own entries in the projection for\n     the configuration. No check or verdict is compared.";
+    dcterms:references c:CF-9, c:CORE-C-1c, c:DA-17;
+    ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:comparison;
     ans:proseOnlyBecause "The rule gives the fields of an outline. Added segments and the common projection are computed from marks on the events that the graph does not define.".
 
-c:CF-10 ans:formalisation ans:ProseOnly;
+c:CF-10 a ans:Clause;
+    ans:clauseId "CF-10";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/conformance/0.5>;
+    ans:section "4. Making a claim";
+    ans:level level:MUST-NOT;
+    ans:text "A claim of conformance names the configuration and its version, the scenarios\n  run, the level of evidence, and the commit of the implementation. It also says which of\n  three things it claims: Answerable Core alone, Answerable Decision Semantics in full, or\n  the engine part of Answerable Decision Semantics only. A claim whose evidence is a match\n  with expected outlines is a claim to the engine part only, and MUST NOT be worded as\n  conformance to Answerable Core. A claim that does not say is read as a claim to the\n  engine part only. Every claim made before this distinction was drawn rested on outlines,\n  so that is all such a claim showed.";
+    ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "The content of a claim has no shape in the graph.".
 
-c:CF-11 ans:formalisation ans:PartlyFormalised;
+c:CF-11 a ans:Clause;
+    ans:clauseId "CF-11";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/conformance/0.5>;
+    ans:section "4. Making a claim";
+    ans:level level:informative;
+    ans:text "The claim is part of the agent's signed statement of what it runs (CORE-L-13)\n  and of its description (CORE-L-9). Like any description, it is a claim that a receiver\n  verifies and may decline to rely on.";
+    dcterms:references c:CORE-L-13, c:CORE-L-9;
+    ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy ans:AgentDescriptionShape;
     ans:proseOnlyBecause "The shape covers a description. That it carries the claim is not checked, and whether to rely on it is up to the receiver.".
 
-c:CF-12 ans:formalisation ans:ProseOnly;
+c:CF-12 a ans:Clause;
+    ans:clauseId "CF-12";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/conformance/0.5>;
+    ans:section "4. Making a claim";
+    ans:level level:MUST-NOT;
+    ans:text "An implementation that fails a required scenario MUST NOT claim the\n  configuration. There is no partial conformance.";
+    ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "Whether a scenario was failed is a result of running it.".
 
-c:CF-12a ans:formalisation ans:ProseOnly;
+c:CF-12a a ans:Clause;
+    ans:clauseId "CF-12a";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/conformance/0.5>;
+    ans:section "4. Making a claim";
+    ans:level level:MUST;
+    ans:text "A claim is bound to its evidence. A claim at level 1 or above has one entry for\n  each tuple of scenario, branch and configuration it covers. A scenario with branches has an\n  entry for each. The entry names the tuple, the trace that is its evidence by digest, the\n  identifier and digest of each reviewed expectation the trace matched (CF-9), and the version\n  of the configuration. The expectation is the Core projection for a claim to Answerable Core,\n  the expected outline with its added outlines (CF-18) for the engine part, and both for a\n  claim to Answerable Decision Semantics. A digest here is SHA-256 over the JSON\n  Canonicalization Scheme (RFC 8785) form of the JSON document, written as `sha-256:` and\n  lower-case hex. The digest of a trace is taken over its expanded form, `agent-trace/0.1`: a\n  compact trace is expanded first (CF-15), so that both forms of one trace have one digest. The\n  commit recorded in every such trace (`generated.commit`) MUST be the commit the claim names.\n  A validator MUST reject a claim where an entry or one of its fields is missing, where a\n  digest does not match the trace or the expectation it is given, where the `scenario` and\n  `configuration` of a trace, or the identifier of an expectation, do not name the entry's\n  tuple, where a trace comes from another commit, or where the trace does not match the\n  expectation when the validator makes the comparison itself. A status label without these is\n  not evidence for a claim. A claim at level 1 or above for a configuration other than the\n  baseline MUST also name a claim for `baseline/0.1` at level 1 or above, for the same commit,\n  by the digest of the signed claim. The baseline claim MUST cover at least the same of the\n  three things in CF-10. A run that changes one layer of the baseline exercises one or a few\n  scenarios, and says nothing about the refusals that the nine required scenarios show. A\n  validator MUST reject a claim that lacks this, or whose baseline claim it rejects.";
+    dcterms:references c:CF-10, c:CF-15, c:CF-18, c:CF-9;
+    ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "The entries of a claim have no shape in the graph, and the digests have to be computed.".
