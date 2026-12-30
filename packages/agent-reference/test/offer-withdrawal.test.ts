@@ -1555,10 +1555,17 @@ it("keeps a cut-off step due when a call for another binding comes first after a
   b.close();
 });
 
-it("keeps a step due when its send times out and the last check then refuses it", async () => {
+it.each([
+  "kept",
+  "removed",
+] as const)("a step whose send times out before the last check refuses it (message %s)", async (message) => {
   const f = await pair();
   const step = required((await f.step(f.conversation)).outbound[0]);
-  const engine = f.b as unknown as { options: { effectTimeoutMs?: number }; stopped: boolean };
+  const engine = f.b as unknown as {
+    options: { effectTimeoutMs?: number };
+    stopped: boolean;
+    state: { outbox: Record<string, unknown>; domain: Record<string, unknown> };
+  };
   engine.options = { ...engine.options, effectTimeoutMs: 20 };
   const dispatch = vi.fn();
   let prepared = () => {};
@@ -1576,6 +1583,7 @@ it("keeps a step due when its send times out and the last check then refuses it"
   });
   expect(listed(f.b)).toEqual([]);
   const stopped = vi.spyOn(engine, "stopped", "get").mockReturnValue(true);
+  if (message === "removed") delete engine.state.outbox[step.id];
   prepared();
   await vi.waitFor(() =>
     expect(f.b.transmissions()).toContainEqual(
@@ -1584,10 +1592,52 @@ it("keeps a step due when its send times out and the last check then refuses it"
   );
   stopped.mockRestore();
   expect(dispatch).not.toHaveBeenCalled();
-  expect(listed(f.b)).toEqual([{ id: step.id, state: "due" }]);
-  expect(await f.b.transmit(transmitRequest(step), { send })).toMatchObject({ status: "sent" });
+  if (message === "removed")
+    expect(engine.state.domain).not.toHaveProperty([`_agreementDue:${step.id}`]);
+  else {
+    expect(listed(f.b)).toEqual([{ id: step.id, state: "due" }]);
+    expect(await f.b.transmit(transmitRequest(step), { send })).toMatchObject({ status: "sent" });
+  }
   f.a.close();
   f.b.close();
+});
+
+it("finds a cut-off step again after a second restart when the last check held it back", async () => {
+  const f = await pair();
+  const cut = required((await f.step(f.conversation)).outbound[0]);
+  const engine = f.b as unknown as { sendOutside(...args: unknown[]): Promise<unknown> };
+  vi.spyOn(engine, "sendOutside").mockImplementationOnce(async () => {
+    f.b.close();
+    return { status: "uncertain" };
+  });
+  const dispatch = vi.fn();
+  let before = () => {};
+  const io = {
+    idempotentResend: true as const,
+    send: async (_: OutboundMessage, lastCheck: () => void) => {
+      before();
+      lastCheck();
+      dispatch();
+      return { outcome: "accepted" as const, providerRef: "ref" };
+    },
+  };
+  await f.b.transmit(transmitRequest(cut), io);
+  const second = await f.open(offeree);
+  before = () => {
+    vi.spyOn(second as unknown as { stopped: boolean }, "stopped", "get").mockReturnValue(true);
+  };
+  expect(await second.transmit(transmitRequest(cut), io)).toMatchObject({
+    status: "refused",
+    reason: "stopped-by-principal",
+  });
+  second.close();
+  before = () => {};
+  const third = await f.open(offeree);
+  expect(listed(third)).toEqual([{ id: cut.id, state: "due" }]);
+  expect(await third.transmit(transmitRequest(cut), io)).toMatchObject({ status: "sent" });
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  f.a.close();
+  third.close();
 });
 
 it("does not repeat an uncertain step, and repeats one that a stop of the process cut off", async () => {

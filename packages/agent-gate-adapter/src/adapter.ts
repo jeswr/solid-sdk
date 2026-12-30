@@ -861,15 +861,18 @@ export class Adapter {
           continue;
         }
         const answered = new Set<string>();
-        let arrived = replies.length === 0;
+        let arrived = false;
+        let refused = false;
         for (const reply of replies) {
           const step = await this.accept(reply);
           queue.push(...step.outbound);
-          arrived ||= hasArrived(step);
+          if (hasArrived(step)) arrived = true;
+          // A peer that has nothing to say can answer with a result that holds no message.
+          else if (step.reason !== "no-structured-content") refused = true;
           const parent = this.answers(step);
           if (parent) answered.add(parent);
         }
-        if (!arrived) delivery = "unresolved";
+        if (refused && !arrived) delivery = "unresolved";
         else if (!this.owed(message.id)) this.closeExchange(message.id, opened);
         // An exchange that was open before ends with the answer to its own message, whichever
         // message that answer came back for.

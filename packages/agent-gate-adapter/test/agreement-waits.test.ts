@@ -77,6 +77,19 @@ const request = (runtime: AgentRuntime, conversation: string) =>
     },
   });
 
+/** A message that waits for nothing: a step under 0.2, an offer under 0.1. */
+const ordinary = (runtime: AgentRuntime, version: string, conversation: string) =>
+  version === "0.2"
+    ? request(runtime, conversation)
+    : runtime.startNegotiation({
+        peer: supplier,
+        operation,
+        terms: quote,
+        models: [],
+        discover: false,
+        configuration: CONFIG_TRANSPORT_A2A,
+      });
+
 async function fixture({ ask = false, version = "0.2" }: { ask?: boolean; version?: string } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "gate-adapter-waits-"));
   const approvals = join(directory, "approvals");
@@ -1032,19 +1045,7 @@ test.each([
   "0.2",
 ])("a reply that is refused on its way back leaves the delivery unresolved (version %s)", async (version) => {
   const f = await fixture({ version });
-  f.pin({
-    custom: (runtime) =>
-      version === "0.2"
-        ? request(runtime, f.first.conversation)
-        : runtime.startNegotiation({
-            peer: supplier,
-            operation,
-            terms: quote,
-            models: [],
-            discover: false,
-            configuration: CONFIG_TRANSPORT_A2A,
-          }),
-  });
+  f.pin({ custom: (runtime) => ordinary(runtime, version, f.first.conversation) });
   vi.spyOn(f.runtime, "receive").mockResolvedValueOnce({
     decisions: [],
     disposition: "rejected",
@@ -1056,6 +1057,28 @@ test.each([
     outcome: "go",
     receipt: { delivery: "unresolved" },
   });
+});
+
+test.each([
+  "0.1",
+  "0.2",
+])("a result without a message is no reply, and completes the delivery (version %s)", async (version) => {
+  const f = await fixture({ version });
+  const { options } = f.adapter as unknown as Internals;
+  options.carry = peerCarriage(
+    { kind: "a2a", actor: supplier.actor, endpoint },
+    async (_url, frame) => {
+      const { id } = JSON.parse(Buffer.from(frame.body).toString());
+      return { ...frame, body: envelopeBytes({ jsonrpc: "2.0", id, result: {} }) };
+    },
+  );
+  const receive = vi.spyOn(f.runtime, "receive");
+  f.pin({ custom: (runtime) => ordinary(runtime, version, f.first.conversation) });
+  expect(await f.adapter.propose("custom", {})).toMatchObject({
+    outcome: "go",
+    receipt: { delivery: "completed" },
+  });
+  expect(await receive.mock.results[0]?.value).toMatchObject({ reason: "no-structured-content" });
 });
 
 test("another caller's question that names no message does not make an approval unknown", async () => {

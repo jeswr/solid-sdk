@@ -17580,9 +17580,12 @@ export class AgentRuntime {
       return;
     this.inFlight.delete(req.messageId);
     const due = this.state.domain[`_agreementDue:${req.messageId}`] ?? began;
-    this.noteTransmission(req, attempt.resend ? "uncertain" : "not-sent", { detail });
+    // A send that an earlier process left open is as open as before. The next start looks for it.
+    const open = due && this.interruptedSends.has(req.messageId) ? "attempting" : "uncertain";
+    this.noteTransmission(req, attempt.resend ? open : "not-sent", { detail });
     // This attempt sent nothing. The reason for the refusal decides whether the message stays due.
-    if (due) this.state.domain[`_agreementDue:${req.messageId}`] = due;
+    if (due && this.state.outbox[req.messageId])
+      this.state.domain[`_agreementDue:${req.messageId}`] = due;
   }
 
   /** The stop landed between the durable transmission decision and provider I/O. */
