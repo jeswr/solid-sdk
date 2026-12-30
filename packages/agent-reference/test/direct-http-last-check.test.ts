@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1 Sol
+// AUTHORED-BY Codex GPT-6
 import { createGuardedFetch, type GuardOptions } from "@jeswr/guarded-fetch";
 import { beforeEach, expect, it, vi } from "vitest";
 import {
@@ -7,10 +8,19 @@ import {
   directHttpRequest,
 } from "../src/bindings/direct-http.js";
 import { Admission } from "../src/gates/inbound.js";
-import { signApproval } from "../src/mechanisms/mandate.js";
+import {
+  actionDigest,
+  mandateSchema,
+  type OwnerMandate,
+  signApproval,
+  signMandate,
+} from "../src/mechanisms/mandate.js";
+import { wireDigest } from "../src/runtime/transmission.js";
 import { carriageBytes } from "../src/wire/carriage.js";
+import { decodeCompactPayload } from "../src/wire/inspect.js";
 import { statusFixture } from "./helpers/mandate-status.js";
-import { controlsFixture, principal, required } from "./helpers/runtime-controls.js";
+import { fixture as proseFixture, plan as prosePlan } from "./helpers/prose-reply.js";
+import { controlsFixture, operation, principal, required } from "./helpers/runtime-controls.js";
 
 const transport = vi.hoisted(() => ({
   fetch: vi.fn<NonNullable<GuardOptions["pinningFetch"]>>(),
@@ -202,6 +212,175 @@ it("withholds a sent challenge on retry after its own deadline", async () => {
     expect((await binding.handle(request)).status).toBe(202);
   } finally {
     complete.mockRestore();
+    rt.close();
+  }
+});
+
+it.each([
+  "mandate expiry",
+  "action permission",
+])("withholds a saved HTTP reply after %s changes after receive", async (change) => {
+  const f = await controlsFixture();
+  const original = mandateSchema.parse(
+    decodeCompactPayload(required(f.receiver.mandateJws)),
+  ) as OwnerMandate;
+  const mandate = { ...original, validUntil: new Date(f.now().getTime() + 1000).toISOString() };
+  const rt = await f.make({ mandateJws: await signMandate(f.receiver.ownerKey, mandate) });
+  try {
+    const request = directHttpRequest(carriageBytes(await f.signed(1)));
+    const binding = new DirectHttpBinding(rt);
+    const first = await binding.handle(request);
+    expect(first.status).toBe(200);
+    await vi.waitFor(() => expect(rt.transmissions()).toMatchObject([{ status: "sent" }]));
+    expect((await binding.handle(request)).body).toEqual(first.body);
+
+    const removed = await signMandate(f.receiver.ownerKey, {
+      ...mandate,
+      version: mandate.version + 1,
+      autonomous: { ...mandate.autonomous, permissions: [] },
+    });
+    const receive = rt.receive.bind(rt);
+    vi.spyOn(rt, "receive").mockImplementationOnce(async (...args) => {
+      const result = await receive(...args);
+      expect(result.outbound).toHaveLength(1);
+      const head = f.ledger.head();
+      const counts = [...rt["countedApprovals"]];
+      expect(rt.mayRepeatReply(required(result.outbound[0]).id)).toBe(true);
+      expect(f.ledger.head()).toEqual(head);
+      expect([...rt["countedApprovals"]]).toEqual(counts);
+      if (change === "mandate expiry") f.advance(1000);
+      else expect(await rt.reloadMandate(removed)).toMatchObject({ ok: true });
+      return result;
+    });
+
+    const repeat = await binding.handle(request);
+    expect(repeat.status).toBe(202);
+    expect(repeat.body).toEqual(new Uint8Array());
+  } finally {
+    rt.close();
+  }
+});
+
+it("repeats a mandate-signed 0.2 delivery in the HTTP response", async () => {
+  const f = await statusFixture();
+  const sam = await f.make("sam");
+  const bank = await f.make("bank", { trackHandOff: true });
+  try {
+    const out = required((await f.question(sam)).outbound[0]);
+    const request = directHttpRequest(carriageBytes(out.wire));
+    const binding = new DirectHttpBinding(bank, { maxEnvelopeBytes: 1024 * 1024 });
+    const first = await binding.handle(request);
+    expect(first.status).toBe(200);
+    await vi.waitFor(() => expect(bank.transmissions()).toMatchObject([{ status: "sent" }]));
+    const reads = f.asked.bank.length;
+    const repeat = await binding.handle(request);
+    expect(f.asked.bank.length).toBeGreaterThan(reads);
+    expect(repeat.status).toBe(200);
+    expect(repeat.body).toEqual(first.body);
+    expect(bank.transmissions()).toMatchObject([{ status: "sent", attempts: 1 }]);
+  } finally {
+    sam.close();
+    bank.close();
+  }
+});
+
+it.each([
+  ["after receive", false],
+  ["while saving the attempt", false],
+  ["after receive", true],
+  ["while saving the attempt", true],
+])("withholds a prose reply whose action is prohibited %s (text approved: %s)", async (when, approved) => {
+  const f = await proseFixture({ note: approved });
+  const rt = f.runtime;
+  try {
+    const incoming = await f.receive();
+    const planned = await rt.sendMessage(required(incoming.conversation), prosePlan(incoming));
+    const sent = approved ? await rt.submitApproval(await f.approve(planned)) : planned;
+    const out = required(sent.outbound[0]);
+    const entry = required(f.store.load().outbox[out.id]);
+    expect(entry.approval !== undefined).toBe(approved);
+    expect(entry.heldRelease?.rule).toBeUndefined();
+    expect(rt["isAuthored"](entry, out.message)).toBe(true);
+    const mandate = required(rt["mandate"]).mandate;
+    const prohibition = await signMandate(f.receiver.ownerKey, {
+      ...mandate,
+      version: mandate.version + 1,
+      autonomous: {
+        ...mandate.autonomous,
+        prohibitions: [
+          {
+            type: "prohibition",
+            action: "use",
+            target: operation.id,
+            constraints: [
+              {
+                leftOperand: "dateTime",
+                operator: "gteq",
+                rightOperand: new Date(f.now().getTime() + 1000).toISOString(),
+              },
+            ],
+          },
+        ],
+      },
+    });
+    expect(await rt.reloadMandate(prohibition)).toMatchObject({ ok: true });
+
+    if (when === "after receive") {
+      const request = directHttpRequest(carriageBytes(await f.signed(1)));
+      const binding = new DirectHttpBinding(rt);
+      expect((await binding.handle(request)).status).toBe(200);
+      await vi.waitFor(() => expect(rt.transmissions()).toMatchObject([{ status: "sent" }]));
+      const receive = rt.receive.bind(rt);
+      vi.spyOn(rt, "receive").mockImplementationOnce(async (...args) => {
+        const result = await receive(...args);
+        expect(result.outbound.map(({ id }) => id)).toEqual([out.id]);
+        f.advance(1000);
+        return result;
+      });
+      expect(await binding.handle(request)).toMatchObject({ status: 202, body: new Uint8Array() });
+    } else {
+      const save = f.store.save.bind(f.store);
+      let attempted = false;
+      using saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+        save(state);
+        if (!attempted && state.transmissions[out.id]?.status === "attempting") {
+          attempted = true;
+          f.advance(1000);
+        }
+      });
+      const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "prose" }));
+      expect(
+        await rt.transmit(
+          {
+            messageId: out.id,
+            binding: "test",
+            externalId: "prose",
+            wireDigest: wireDigest(out.wire),
+          },
+          { send },
+        ),
+      ).toMatchObject({ status: "refused", reason: "not-authorised" });
+      expect(attempted).toBe(true);
+      expect(send).not.toHaveBeenCalled();
+    }
+  } finally {
+    rt.close();
+  }
+});
+
+it("preserves the order of counted approvals when checking a saved reply", async () => {
+  const f = await controlsFixture();
+  const rt = await f.make();
+  try {
+    const out = required((await rt.receive(await f.signed(1))).outbound[0]);
+    const intent = required(f.store.load().outbox[out.id]?.intent);
+    const approvals = rt["countedApprovals"];
+    approvals.set(actionDigest(intent), { ids: new Set(["urn:approval:first"]), about: {} });
+    approvals.set("other-action", { ids: new Set(["urn:approval:second"]), about: {} });
+    const before = [...approvals];
+    expect(rt.mayRepeatReply(out.id)).toBe(true);
+    expect([...rt["countedApprovals"]]).toEqual(before);
+  } finally {
     rt.close();
   }
 });
