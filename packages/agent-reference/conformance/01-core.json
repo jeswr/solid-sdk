@@ -267,6 +267,33 @@
       "note": "The public read configuration lists describe and invoke as kinds that may arrive without a proof, and the inbound gate refuses an unsigned message that names a sender, a principal or an operator or carries evidence, but no test shows an unsigned request that carries an authority part or data of a principal being refused."
     },
     {
+      "id": "CORE-M-14",
+      "status": "not-met",
+      "code": [],
+      "tests": [],
+      "traces": [],
+      "reasons": [],
+      "note": "New in the revision of 30 December 2026. No published configuration identifies that revision, so this clause has not been assessed yet."
+    },
+    {
+      "id": "CORE-M-15",
+      "status": "not-met",
+      "code": [],
+      "tests": [],
+      "traces": [],
+      "reasons": [],
+      "note": "New in the revision of 30 December 2026. No published configuration identifies that revision, so this clause has not been assessed yet."
+    },
+    {
+      "id": "CORE-M-16",
+      "status": "not-met",
+      "code": [],
+      "tests": [],
+      "traces": [],
+      "reasons": [],
+      "note": "New in the revision of 30 December 2026. No published configuration identifies that revision, so this clause has not been assessed yet."
+    },
+    {
       "id": "CORE-E-1",
       "status": "partly",
       "code": [
@@ -681,6 +708,15 @@
       ],
       "reasons": [],
       "note": "Delegation verifies every link, enforces narrowing and carries the represented party separately from the agent."
+    },
+    {
+      "id": "CORE-S-4",
+      "status": "not-met",
+      "code": [],
+      "tests": [],
+      "traces": [],
+      "reasons": [],
+      "note": "New in the revision of 30 December 2026. No published configuration identifies that revision, so this clause has not been assessed yet."
     },
     {
       "id": "CORE-K-1",

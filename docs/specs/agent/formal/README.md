@@ -34,9 +34,9 @@ vocabulary changes.
 
 | Document | Formalised | PartlyFormalised | ProseOnly | Total |
 | --- | ---: | ---: | ---: | ---: |
-| Core | 0 | 32 | 38 | 70 |
+| Core | 0 | 32 | 42 | 74 |
 | Decision Semantics | 7 | 29 | 15 | 51 |
-| Both | 7 | 61 | 53 | 121 |
+| Both | 7 | 61 | 57 | 125 |
 
 [The clause graph](answerable-clauses.ttl) gives each numbered bullet one IRI under
 `https://answerableagents.org/ns/clause/`. Its document is the version IRI in the
@@ -249,7 +249,7 @@ first example of each kind with a zero-based event index.
 
 ```text
 SHACL: 0 findings
-Model: 121 clauses, 16 decision rules, 98 reason codes
+Model: 125 clauses, 16 decision rules, 98 reason codes
 Traces: 364 files, 8577 gate runs, 8508 gate decisions, 83 files with findings
   check-order: 130  age-check--baseline.json[45] owner-agent outbound-gate mandate after evidence
   context-reason: 42  mortgage-fee-refusals--receipt-differs--baseline.json[147] sams-agent inbound-gate check receipt-mismatch -> evidence-invalid

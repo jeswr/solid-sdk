@@ -1,13 +1,18 @@
-<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-46) --> <!-- AUTHORED-BY Claude Fable 5.2 (Brief
-60-45) --> <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) --> <!-- AUTHORED-BY Codex GPT-6.2
-Sol (Brief 60-39b) --> <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c) --> <!-- AUTHORED-BY
-Codex GPT-6.2 Sol (Brief 60-38b) --> <!-- AUTHORED-BY Claude Fable 5.2 --> <!-- AUTHORED-BY
-Codex GPT-6.2 Sol (Brief 60-25b) --> <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-38) --> <!--
-AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) --> <!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-46) -->
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-45) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39b) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b) -->
+<!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-25b) -->
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-38) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
+<!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
 # Answerable Core
 
-Draft 0.7, 2 December 2026, revised 14, 17, 28, 29 and 30 December 2026. Normative unless a section says
-otherwise. The revisions are listed at the end.
+Draft 0.7, 2 December 2026, revised 14, 17, 28, 29 and 30 December 2026. Normative unless
+a section says otherwise. The revisions are listed at the end.
 
 Answerable Core is the companion specification that ties the drafted specifications to
 existing standards, with "Core" used as in DID Core.
@@ -983,7 +988,7 @@ These changes apply to configurations that identify this revision.
   change in it, and until when it counts.
 - CORE-M-16 is new. It says that a receipt reports on one thing, and when it acknowledges an
   `accept`.
-- CORE-M-11 says what a structured `deliver` names. 
+- CORE-M-11 says what a structured `deliver` names.
 - CORE-M-12 says which notices do not close the conversation. CORE-E-1 points to it, and says
   when a final answer to an `accept` still counts after its time window.
 - CORE-S-4 is new. It says what an agent keeps of a conversation that has gone quiet.

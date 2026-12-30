@@ -23,7 +23,7 @@ const ns = "https://answerableagents.org/ns/";
 const ans = "https://answerableagents.org/ns#";
 const rule = `${ns}rule/`;
 const statusCounts = [
-  [0, 32, 38],
+  [0, 32, 42],
   [7, 29, 15],
 ];
 const changed = (before: string, after: string) => (path: string) =>
@@ -62,7 +62,7 @@ describe("Answerable formal graphs", () => {
       }
     }
     expect(model.clauses.filter((c) => c.carriedBy.length)).toHaveLength(15);
-    expect(new Set(model.clauses.map((c) => c.id)).size).toBe(121);
+    expect(new Set(model.clauses.map((c) => c.id)).size).toBe(125);
   });
   it("keeps the clause graph exactly as the generator writes it from the Markdown", async () => {
     const path = "../../docs/specs/agent/formal/answerable-clauses.ttl";
