@@ -69,9 +69,7 @@ describe("a rule that names its clause itself", () => {
 
   it("is refused without the clause", async () => {
     expect(await faults(rules, RULES, "ans:clause c:CORE-IN-19;", "")).toEqual([
-      expect.stringContaining(
-        "unknown-sender-asked no clause is linked to this rule",
-      ),
+      expect.stringContaining("unknown-sender-asked no clause is linked to this rule"),
     ]);
   });
 
