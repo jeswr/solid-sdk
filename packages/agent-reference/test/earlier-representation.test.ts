@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 import { expect, it, vi } from "vitest";
-import { digestOf } from "../src/core/canonical.js";
+import { derivedUrn, digestOf } from "../src/core/canonical.js";
 import type { AnyMessage, EvidenceItem, Message } from "../src/core/types.js";
 import type { GateContext } from "../src/gates/common.js";
 import { generateSigningKey } from "../src/mechanisms/jws.js";
@@ -8,6 +8,7 @@ import { LocalDocumentResolver } from "../src/mechanisms/organizations.js";
 import { signStatement, TYP } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { stateDataset, stateFromRdf } from "../src/model/store/state.js";
+import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import type { EffectAdapter, HandlerContext, OperationHandler } from "../src/runtime/operations.js";
 import { craftSigned, newIssuer, signClaim } from "../src/scenarios/common.js";
 import { BASELINE } from "../src/suites/baseline.js";
@@ -99,6 +100,553 @@ async function offered(...args: Parameters<typeof presentOffer>) {
   const agreement = required(runtime.conversation(offer.conversation)?.agreement);
   return { f, make, runtime, offer, accept, agreement };
 }
+
+/** We open the negotiation, knowing only this about the peer. */
+async function opened(peer: { actor: string; party?: string }, accepts = () => true) {
+  const f = await controlsFixture();
+  const intent = (ctx: HandlerContext) => required(f.handler.intentForInvoke?.(ctx, {}));
+  const handler: OperationHandler = {
+    ...f.handler,
+    description: { ...f.handler.description, pattern: "negotiate" },
+    intentForProposal: intent,
+    onProposal: (ctx) => (accepts() ? { type: "accept", intent: intent(ctx) } : { type: "none" }),
+  };
+  const make = (identity: { name?: string; actor: string; party?: string } = principal) =>
+    f.make({ handlers: [handler], identity });
+  const runtime = await make();
+  const start = await runtime.startNegotiation({
+    peer,
+    operation,
+    terms: {},
+    models: [],
+    discover: false,
+    configuration: CONFIG_ED25519,
+  });
+  expect(start.outbound.length, start.reason ?? start.detail).toBe(1);
+  return { f, make, runtime, offer: required(start.outbound[0]) };
+}
+
+async function acceptOpening(
+  f: Awaited<ReturnType<typeof opened>>["f"],
+  runtime: Awaited<ReturnType<typeof opened>>["runtime"],
+  offer: { id: string; conversation: string },
+  { party }: { party?: string } = {},
+) {
+  const termsDigest = digestOf({});
+  const agreement = derivedUrn("agreement", { proposal: offer.id, termsDigest, selection: null });
+  const accept: Message<"accept"> = {
+    ...f.message(1),
+    conversation: offer.conversation,
+    kind: "accept",
+    inReplyTo: offer.id,
+    from: { actor: sender.actor, ...(party && { onBehalfOf: party }) },
+    body: { proposal: offer.id, termsDigest, agreement },
+  };
+  const result = await runtime.receive(await craftSigned(f.peer, accept));
+  expect(result, result.reason ?? result.detail).toMatchObject({ admitted: true });
+  return agreement;
+}
+
+async function counterOpening(
+  f: Awaited<ReturnType<typeof opened>>["f"],
+  runtime: Awaited<ReturnType<typeof opened>>["runtime"],
+  offer: { id: string; conversation: string },
+  { party }: { party?: string } = {},
+) {
+  const terms = { purpose: "urn:purpose:quote" };
+  const counter: Message<"propose"> = {
+    ...f.message(1),
+    conversation: offer.conversation,
+    kind: "propose",
+    inReplyTo: offer.id,
+    from: { actor: sender.actor, ...(party && { onBehalfOf: party }) },
+    body: { operation, terms, termsDigest: digestOf(terms), round: 2, counters: offer.id },
+    ...(party && {
+      evidence: [
+        { role: "representation", format: "jws-compact", value: f.peer.representationJws },
+      ],
+    }),
+  };
+  const result = await runtime.receive(await craftSigned(f.peer, counter));
+  expect(result, result.reason ?? result.detail).toMatchObject({ admitted: true });
+  return required(runtime.conversation(offer.conversation)?.agreement);
+}
+
+it.each(
+  [
+    "receipt",
+    "acceptance receipt from another principal",
+    "deliver",
+    "challenge",
+    "withdrawal",
+    "acceptance receipt",
+  ].flatMap((kind) => [false, true].map((restart) => ({ kind, restart }))),
+)("checks the agreement principal for $kind (restart: $restart)", async ({ kind, restart }) => {
+  const acceptance = kind.startsWith("acceptance receipt");
+  const wrongPrincipal = kind === "acceptance receipt from another principal";
+  const gates = acceptance
+    ? { configuration: { ...BASELINE, versions: { commitments: "0.2" } } }
+    : {};
+  const {
+    f,
+    runtime: initial,
+    make,
+    offer,
+    accept,
+    agreement,
+  } = await offered(kind === "challenge", gates);
+  let runtime = initial;
+  try {
+    const conversation = offer.conversation;
+    const receipt: Message<"receipt"> = {
+      ...f.message(2),
+      conversation,
+      kind: "receipt",
+      inReplyTo: accept.id,
+      body: {
+        ref: acceptance ? digestOf(accept.message) : agreement,
+        activity: agreement,
+        outcome: "completed",
+        ...(!acceptance && { final: true }),
+      },
+    };
+    const from = wrongPrincipal
+      ? { actor: sender.actor, onBehalfOf: "urn:party:other" }
+      : { actor: sender.actor };
+    const envelope = { ...receipt, from };
+    let message: AnyMessage = envelope;
+    if (kind === "deliver")
+      message = {
+        ...envelope,
+        kind,
+        body: { ref: agreement, operation, basis: { kind: "agreement", agreement }, output: {} },
+      };
+    if (kind === "challenge") {
+      const delivery = await runtime.sendMessage(conversation, {
+        kind: "deliver",
+        body: { ref: agreement, operation, basis: { kind: "agreement", agreement }, output: {} },
+      });
+      const ref = required(delivery.outbound[0]).id;
+      message = {
+        ...envelope,
+        kind,
+        inReplyTo: ref,
+        body: {
+          ref,
+          reason: "structured-form-required",
+          needs: {
+            id: "urn:challenge:1",
+            nonce: "urn:nonce:1",
+            expiresAt: envelope.expiresAt,
+            claim: "inspection",
+          },
+        },
+      };
+    }
+    if (kind === "withdrawal")
+      message = {
+        ...envelope,
+        kind: "refuse",
+        body: { ref: offer.id, termsDigest: offer.body.termsDigest, reason: "not-authorised" },
+      };
+    const before = structuredClone(f.store.load().conversations[conversation]);
+    if (restart) {
+      runtime.close();
+      runtime = await make();
+    }
+
+    const reason = wrongPrincipal ? "representation-invalid" : "representation-missing";
+    const result = await runtime.receive(await craftSigned(f.peer, message));
+    expect(result.reason).toBe(reason);
+    expect(result.admitted).toBeUndefined();
+    expect(result.outbound.map(({ message }) => message.kind)).toEqual(
+      kind === "deliver" ? ["refuse"] : [],
+    );
+    expect(f.trace.events().findLast((e) => e.check === "authority")).toMatchObject({
+      verdict: "fail",
+      reason,
+    });
+    expect(
+      f.ledger
+        .entries()
+        .findLast(({ record }) => record.type === "gate-check" && record.check === "authority")
+        ?.record,
+    ).toMatchObject({ verdict: "fail", reason, messageId: message.id });
+    const after = f.store.load().conversations[conversation];
+    if (kind === "deliver") {
+      // A refused delivery ends the exchange for both sides, as any refused delivery does.
+      expect(after).toMatchObject({
+        phase: "refused",
+        agreement,
+        outcomes: required(before).outcomes,
+      });
+      return;
+    }
+    expect(after).toEqual(before);
+
+    const corrected = { ...receipt, id: f.message(3).id };
+    expect(await runtime.receive(await craftSigned(f.peer, corrected))).toMatchObject({
+      admitted: true,
+    });
+    if (acceptance)
+      expect(runtime.conversation(conversation)?.peerAcknowledgedAgreement).toBe(agreement);
+    else expect(runtime.conversation(conversation)?.outcomes.peer).toBe("completed");
+  } finally {
+    runtime.close();
+  }
+});
+
+it.each([
+  { formed: "acceptance", principal: undefined, reason: "representation-missing" },
+  { formed: "acceptance", principal: "urn:party:other", reason: "representation-invalid" },
+  { formed: "counteroffer", principal: undefined, reason: "representation-missing" },
+])("keeps the principal of the $formed when only the peer actor was known ($reason)", async (row) => {
+  const { f, runtime, offer } = await opened({ actor: sender.actor });
+  try {
+    const { conversation } = offer;
+    const form = row.formed === "acceptance" ? acceptOpening : counterOpening;
+    const agreement = await form(f, runtime, offer, sender);
+    const before = structuredClone(required(f.store.load().conversations[conversation]));
+    expect(before.peer).toEqual({ actor: sender.actor });
+    const saved = required(f.store.load().agreements[agreement]);
+    const side = row.formed === "acceptance" ? saved.acceptor : saved.offeror;
+    expect(side.onBehalfOf).toBe(sender.party);
+
+    const receipt: Message<"receipt"> = {
+      ...f.message(2),
+      conversation,
+      kind: "receipt",
+      from: { actor: sender.actor, ...(row.principal && { onBehalfOf: row.principal }) },
+      body: { ref: agreement, activity: agreement, outcome: "completed", final: true },
+    };
+    expect(await runtime.receive(await craftSigned(f.peer, receipt))).toMatchObject({
+      reason: row.reason,
+      outbound: [],
+    });
+    expect(f.store.load().conversations[conversation]).toEqual(before);
+  } finally {
+    runtime.close();
+  }
+});
+
+it.each([
+  { formed: "acceptance", form: acceptOpening },
+  { formed: "counteroffer", form: counterOpening },
+])("asks for no principal when the peer made the $formed for itself", async ({ form }) => {
+  const { f, runtime, offer } = await opened({ actor: sender.actor, party: sender.party });
+  try {
+    const agreement = await form(f, runtime, offer);
+    const saved = required(f.store.load().agreements[agreement]);
+    const side = form === acceptOpening ? saved.acceptor : saved.offeror;
+    expect(side).toEqual({ actor: sender.actor });
+    const receipt: Message<"receipt"> = {
+      ...f.message(2),
+      conversation: offer.conversation,
+      kind: "receipt",
+      from: { actor: sender.actor },
+      body: { ref: agreement, activity: agreement, outcome: "completed", final: true },
+    };
+    const result = await runtime.receive(await craftSigned(f.peer, receipt));
+    expect(result, result.reason ?? result.detail).toMatchObject({ admitted: true });
+  } finally {
+    runtime.close();
+  }
+});
+
+it("finds the peer's side by its actor when we reopen without a configured party", async () => {
+  const { f, make, runtime: initial, offer } = await opened({ actor: sender.actor });
+  let runtime = initial;
+  try {
+    const agreement = await acceptOpening(f, runtime, offer);
+    expect(f.store.load().agreements[agreement]?.offeror.onBehalfOf).toBe(principal.party);
+    runtime.close();
+    runtime = await make({ actor: principal.actor });
+    const receipt: Message<"receipt"> = {
+      ...f.message(2),
+      conversation: offer.conversation,
+      kind: "receipt",
+      from: { actor: sender.actor },
+      to: { actor: principal.actor },
+      body: { ref: agreement, activity: agreement, outcome: "completed", final: true },
+    };
+    const result = await runtime.receive(await craftSigned(f.peer, receipt));
+    expect(result, result.reason ?? result.detail).toMatchObject({ admitted: true });
+  } finally {
+    runtime.close();
+  }
+});
+
+it.each([
+  { first: "us", made: undefined, by: sender.party, reason: undefined },
+  { first: "us", made: undefined, by: sender.party, reason: undefined, sameId: true },
+  { first: "us", made: undefined, by: undefined, reason: "representation-missing" },
+  { first: "the peer", made: sender.party, by: undefined, reason: undefined },
+])("checks a withdrawal against the new offer it names (first offer by $first, reason: $reason, same ID: $sameId)", async ({
+  first,
+  made,
+  by,
+  reason,
+  sameId,
+}) => {
+  const offeredBy = reason ? sender.party : by;
+  let accepts = true;
+  const { f, runtime, offer } = await opened(
+    { actor: sender.actor, party: sender.party },
+    () => accepts,
+  );
+  try {
+    const { conversation } = offer;
+    const form = first === "us" ? acceptOpening : counterOpening;
+    const agreement = await form(f, runtime, offer, { party: made });
+    const invoked = await runtime.invokeUnderAgreement({ conversation, operation, input: {} });
+    expect(invoked.outbound.length, invoked.reason ?? invoked.detail).toBe(1);
+    const ref = required(invoked.outbound[0]).id;
+    const challenge: Message<"challenge"> = {
+      ...f.message(2),
+      conversation,
+      kind: "challenge",
+      from: { actor: sender.actor, ...(made && { onBehalfOf: made }) },
+      inReplyTo: ref,
+      body: {
+        ref,
+        reason: "structured-form-required",
+        needs: {
+          id: "urn:challenge:1",
+          nonce: "urn:nonce:1",
+          expiresAt: f.message(2).expiresAt,
+          claim: "inspection",
+        },
+      },
+    };
+    const challenged = await runtime.receive(await craftSigned(f.peer, challenge));
+    expect(challenged, `${challenged.reason} ${challenged.detail}`).toMatchObject({
+      admitted: true,
+    });
+    accepts = false;
+    const terms = { purpose: "urn:purpose:other" };
+    const proposal: Message<"propose"> = {
+      ...f.message(3),
+      ...(sameId && { id: required(f.store.load().agreements[agreement]).offer }),
+      conversation,
+      kind: "propose",
+      body: { operation, terms, termsDigest: digestOf(terms), round: 1 },
+      from: { actor: sender.actor, ...(offeredBy && { onBehalfOf: offeredBy }) },
+      ...(offeredBy && {
+        evidence: [
+          { role: "representation", format: "jws-compact", value: f.peer.representationJws },
+        ],
+      }),
+    };
+    const proposed = await runtime.receive(await craftSigned(f.peer, proposal));
+    expect(proposed, `${proposed.reason} ${proposed.detail}`).toMatchObject({ admitted: true });
+    const withdrawal: Message<"refuse"> = {
+      ...f.message(4),
+      conversation,
+      kind: "refuse",
+      from: { actor: sender.actor, ...(by && { onBehalfOf: by }) },
+      inReplyTo: proposal.id,
+      body: { ref: proposal.id, termsDigest: digestOf(terms), reason: "not-authorised" },
+    };
+    const result = await runtime.receive(await craftSigned(f.peer, withdrawal));
+    if (reason) expect(result.reason).toBe(reason);
+    else expect(result, result.reason ?? result.detail).toMatchObject({ admitted: true });
+    expect(f.store.load().agreements[agreement]).toBeDefined();
+    expect(f.ledger.entries().map(({ record }) => record.type)).not.toContain("agreement-voided");
+  } finally {
+    runtime.close();
+  }
+});
+
+it("refuses a withdrawal for a principal when the offeror acted for itself", async () => {
+  const { f, runtime, offer } = await opened({ actor: sender.actor, party: sender.party });
+  try {
+    const agreement = await counterOpening(f, runtime, offer);
+    const saved = required(f.store.load().agreements[agreement]);
+    const before = structuredClone(f.store.load().conversations[offer.conversation]);
+    const withdrawal: Message<"refuse"> = {
+      ...f.message(2),
+      conversation: offer.conversation,
+      from: { actor: sender.actor, onBehalfOf: "urn:party:other" },
+      inReplyTo: saved.acceptance,
+      kind: "refuse",
+      body: { ref: saved.offer, termsDigest: saved.termsDigest, reason: "not-authorised" },
+    };
+    expect(await runtime.receive(await craftSigned(f.peer, withdrawal))).toMatchObject({
+      reason: "representation-invalid",
+    });
+    expect(f.store.load().conversations[offer.conversation]).toEqual(before);
+  } finally {
+    runtime.close();
+  }
+});
+
+it.each([
+  {
+    made: "itself",
+    known: { actor: sender.actor, party: sender.party },
+    party: undefined,
+    kind: "receipt" as const,
+  },
+  {
+    made: "its principal",
+    known: { actor: sender.actor },
+    party: sender.party,
+    kind: "indeterminate" as const,
+  },
+  {
+    made: "itself",
+    known: { actor: sender.actor, party: sender.party },
+    party: undefined,
+    kind: "indeterminate" as const,
+    other: "urn:party:other",
+  },
+])("checks who answered before a withdrawal: made for $made, $kind, other principal: $other", async (row) => {
+  const { f, runtime, offer } = await opened(row.known);
+  try {
+    const agreement = await counterOpening(f, runtime, offer, { party: row.party });
+    const saved = required(f.store.load().agreements[agreement]);
+    const envelope = {
+      conversation: offer.conversation,
+      from: { actor: sender.actor },
+      inReplyTo: saved.acceptance,
+    };
+    const answer: AnyMessage =
+      row.kind === "receipt"
+        ? {
+            ...f.message(2),
+            ...envelope,
+            kind: "receipt",
+            body: { ref: agreement, activity: agreement, outcome: "completed", final: false },
+          }
+        : {
+            ...f.message(2),
+            ...envelope,
+            from: { actor: sender.actor, ...(row.other && { onBehalfOf: row.other }) },
+            kind: "indeterminate",
+            body: { ref: saved.acceptance, reason: "unsupported-term" },
+          };
+    const answered = await runtime.receive(await craftSigned(f.peer, answer));
+    expect(answered, answered.reason ?? answered.detail).toMatchObject({ admitted: true });
+    const withdrawal: Message<"refuse"> = {
+      ...f.message(3),
+      ...envelope,
+      from: { actor: sender.actor, ...(row.party && { onBehalfOf: row.party }) },
+      kind: "refuse",
+      body: { ref: saved.offer, termsDigest: saved.termsDigest, reason: "not-authorised" },
+    };
+    const result = await runtime.receive(await craftSigned(f.peer, withdrawal));
+    // Only an answer for a principal of the exchange keeps the agreement.
+    if (row.other) expect(result).toMatchObject({ admitted: true });
+    else
+      expect(result).toMatchObject({
+        reason: "protocol-violation",
+        detail: "the offeror already acknowledged the acceptance",
+      });
+  } finally {
+    runtime.close();
+  }
+});
+
+it.each([
+  { by: undefined, admitted: true },
+  { by: sender.party, admitted: false },
+])("counts an answer for $by when the agreement is not installed", async ({ by, admitted }) => {
+  const {
+    f,
+    make,
+    runtime: first,
+    offer,
+  } = await opened({
+    actor: sender.actor,
+    party: sender.party,
+  });
+  let runtime = first;
+  try {
+    const agreement = await counterOpening(f, runtime, offer, { party: sender.party });
+    runtime.close();
+    const state = f.store.load();
+    const saved = required(state.agreements[agreement]);
+    delete state.agreements[agreement];
+    f.store.save(state);
+    runtime = await make();
+    const { conversation } = offer;
+    const answer: Message<"indeterminate"> = {
+      ...f.message(2),
+      conversation,
+      kind: "indeterminate",
+      from: { actor: sender.actor, ...(by && { onBehalfOf: by }) },
+      inReplyTo: required(saved.acceptance),
+      body: { ref: required(saved.acceptance), reason: "unsupported-term" },
+    };
+    const answered = await runtime.receive(await craftSigned(f.peer, answer));
+    expect(answered, answered.reason ?? answered.detail).toMatchObject({ admitted: true });
+    const withdrawal: Message<"refuse"> = {
+      ...f.message(3),
+      conversation,
+      kind: "refuse",
+      inReplyTo: required(saved.acceptance),
+      body: { ref: saved.offer, termsDigest: saved.termsDigest, reason: "not-authorised" },
+    };
+    const result = await runtime.receive(await craftSigned(f.peer, withdrawal));
+    if (admitted) expect(result, result.reason ?? result.detail).toMatchObject({ admitted });
+    else
+      expect(result).toMatchObject({
+        detail: "the offeror already acknowledged the acceptance",
+      });
+  } finally {
+    runtime.close();
+  }
+});
+
+it.each([
+  "no statement",
+  "statement for another operation",
+  "statement",
+  "actor only",
+  "unsigned",
+])("checks representation for a public invocation with %s", async (mode) => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ handlers: [{ ...f.handler, requiresRepresentation: true }] });
+  try {
+    const statement =
+      mode === "statement"
+        ? f.peer.representationJws
+        : await signStatement(f.peer.ownerKey, TYP.representation, {
+            type: "RepresentationStatement",
+            id: "urn:representation:other",
+            party: sender.party,
+            actor: sender.actor,
+            actorKid: f.peer.actorKey.kid,
+            operations: ["urn:op:other"],
+            issuedAt: f.now().toISOString(),
+            validFrom: f.now().toISOString(),
+            validUntil: new Date(f.now().getTime() + 1000).toISOString(),
+          });
+    const message = {
+      ...f.message(1),
+      ...(mode === "actor only" && { from: { actor: sender.actor } }),
+      ...(mode.startsWith("statement") && {
+        evidence: [{ role: "representation", format: "jws-compact", value: statement }],
+      }),
+    };
+    const wire = mode === "unsigned" ? f.unsigned(1) : await craftSigned(f.peer, message);
+    const result = await runtime.receive(wire);
+    if (mode === "no statement" || mode === "statement for another operation") {
+      expect(result.reason).toBe(
+        mode === "no statement" ? "representation-missing" : "representation-out-of-scope",
+      );
+      expect(result.outbound[0]?.message.kind).toBe(
+        mode === "no statement" ? "refuse" : "challenge",
+      );
+      expect(f.onInvoke).not.toHaveBeenCalled();
+    } else {
+      expect(result, result.reason ?? result.detail).toMatchObject({ admitted: true });
+      expect(f.onInvoke).toHaveBeenCalledOnce();
+    }
+  } finally {
+    runtime.close();
+  }
+});
 
 it.each([
   "deliver",
