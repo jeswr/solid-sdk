@@ -681,7 +681,12 @@ describe.each(models)("%s helper rights", (model) => {
     await expect(access.checkRetired(idA)).rejects.toThrow();
     pod.reset();
     pod.hooks.before = ({ url, method, headers }) => {
-      if (url === request && method === "HEAD" && pod.get(request).body && headers.get("accept") !== "*/*")
+      if (
+        url === request &&
+        method === "HEAD" &&
+        pod.get(request).body &&
+        headers.get("accept") !== "*/*"
+      )
         return new Response(null, { status: 406 });
       if (url === request && method === "GET" && pod.get(request).body)
         throw new Error("Read untrusted request");
@@ -1267,4 +1272,158 @@ describe.each(models)("%s guest rights", (model) => {
     expect(pod.writes).toHaveLength(1);
     expect(pod.steps[0]?.grant).toBeUndefined();
   });
+});
+
+import { createTypeIndex } from "@jeswr/pod-type-index";
+import { createSolidBackend } from "@jeswr/storage-client/solid";
+import { type EventData, entities } from "../src/index.js";
+
+const settings = storageRoot + "settings/";
+const profile = storageRoot + "profile/card";
+const indexes = {
+  settings,
+  profile,
+  prefs: settings + "prefs.ttl",
+  index: settings + "privateTypeIndex.ttl",
+};
+async function stored(pod: HostingPod, custom: Partial<EventData> = {}) {
+  const data: EventData = {
+    ...eventData(),
+    visibility: "invitees",
+    publication: "draft",
+    ...custom,
+  };
+  const target = pod.paths.eventUrl;
+  const invitationEtag = pod.put(target, await entities.Event.serialize(target, data));
+  return { invitationEtag, logEtag: pod.get(pod.paths.log).etag };
+}
+function typeIndex(pod: HostingPod) {
+  const storage = createSolidBackend({ root: storageRoot, fetch: pod.fetch });
+  return createTypeIndex({ storage, features: storage.features, profile: host, fetch: pod.fetch });
+}
+async function registrations(pod: HostingPod) {
+  return typeIndex(pod).findRegistrations(entities.Event.typeIri, { sources: ["private"] });
+}
+
+describe.each(models)("%s private registration", (model) => {
+  it("adds only the verified invitation, keeps the index private and never changes a permission", async () => {
+    const pod = await draft(model);
+    const { access, guard, paths, suffix } = pod;
+    await stored(pod);
+    const initial = structuredClone(pod.files);
+    await access.register(guard);
+    expect(await registrations(pod)).toEqual([{ location: paths.eventUrl, source: "private" }]);
+    expect(
+      pod.writes.every(
+        ({ url, method }) => method === "PUT" && Object.values(indexes).includes(url),
+      ),
+    ).toBe(true);
+    expect(pod.writes.some(({ url }) => url.endsWith(suffix))).toBe(false);
+    for (const url of [settings, indexes.prefs, indexes.index]) {
+      expect((await observed(pod, url)).resource).toEqual([manager]);
+    }
+    expect(pod.get(indexes.index).body).not.toContain(paths.log);
+    expect(pod.get(profile).body).not.toContain(paths.folder);
+    for (const [url, file] of initial)
+      if (url !== storageRoot && url !== profile) expect(pod.get(url)).toEqual(file);
+    assertSteps(pod);
+    pod.reset();
+    await access.register(guard);
+    expect(pod.writes).toEqual([]);
+  }, 30000);
+
+  it("refuses substituted organisers, empty drafts, visible lists and changed invitation versions", async () => {
+    const pod = await draft(model);
+    const { access, paths, guard } = pod;
+    for (const custom of [
+      undefined,
+      { organizer: helperOne },
+      { guestListVisible: true },
+      { visibility: "link" as const },
+      {},
+    ]) {
+      if (custom) await stored(pod, custom);
+      if (custom && !Object.keys(custom).length)
+        pod.hooks.after = ({ url, method }, res) => {
+          if (url === paths.eventUrl && method === "GET") res?.headers.set("etag", '"changed"');
+        };
+      await expect(access.register(guard)).rejects.toThrow();
+    }
+    expect(pod.writes).toEqual([]);
+  }, 30000);
+
+  it("blocks an open, redirected or unverified index and a policy already waiting at a new name", async () => {
+    for (const who of [helperOne, helperTwo, guest, stranger, "public", "authenticated"]) {
+      const pod = await draft(model);
+      await stored(pod);
+      pod.put(settings);
+      await pod.policy(settings, rights(who, ["read"], "members"));
+      await expect(pod.access.register(pod.guard)).rejects.toThrow();
+      expect(pod.writes).toHaveLength(0);
+    }
+    for (const file of [settings, indexes.index, indexes.prefs]) {
+      const pod = await draft(model);
+      await stored(pod);
+      if (file !== settings) pod.put(settings);
+      await pod.policy(file, rights(stranger, ["read"]));
+      await expect(pod.access.register(pod.guard)).rejects.toThrow();
+      expect(pod.writes.some((write) => write.url === file)).toBe(false);
+    }
+    const pod = await draft(model);
+    await stored(pod);
+    pod.hooks.before = ({ url }) =>
+      url === indexes.index
+        ? new Response(null, { status: 301, headers: { location: pod.paths.log } })
+        : undefined;
+    await expect(pod.access.register(pod.guard)).rejects.toThrow();
+    expect(pod.writes).toEqual([]);
+  }, 30000);
+
+  it("keeps other events and refuses to fill or update public or unversioned profile and index data", async () => {
+    const pod = await draft(model);
+    const { access, guard } = pod;
+    await stored(pod);
+    const old = storageRoot + "events/example/index.ttl";
+    await typeIndex(pod).register(entities.Event.typeIri, { instance: old }, { index: "private" });
+    const snapshot = structuredClone(pod.files);
+    pod.reset();
+    for (const url of [profile, settings, indexes.prefs, indexes.index]) {
+      pod.restore(snapshot);
+      pod.get(url).etag = 'W/"weak"';
+      await expect(access.register(guard), url).rejects.toThrow();
+      pod.restore(snapshot);
+      await pod.policy(url, rights(stranger, url === profile ? ["write"] : ["read"]));
+      await expect(access.register(guard), url).rejects.toThrow();
+      expect(pod.writes).toEqual([]);
+    }
+    pod.restore(snapshot);
+    await access.register(guard);
+    expect((await registrations(pod)).map((x) => x.location).sort()).toEqual([
+      old,
+      pod.paths.eventUrl,
+    ]);
+    expect(pod.writes.map((w) => w.url)).toEqual([indexes.index]);
+  }, 30000);
+
+  it("reconciles lost registration responses without duplicating a pointer or consuming another event", async () => {
+    const baseline = await draft(model);
+    await stored(baseline);
+    await baseline.access.register(baseline.guard);
+    expect(baseline.writes.length).toBeGreaterThan(3);
+    for (let lost = 1; lost <= baseline.writes.length; lost++) {
+      const pod = await draft(model);
+      await stored(pod);
+      pod.hooks.after = ({ method }) => {
+        if (method === "PUT" && pod.writes.length === lost) throw new Error("Lost");
+      };
+      await expect(pod.access.register(pod.guard), String(lost)).rejects.toThrow();
+      pod.hooks.after = undefined;
+      await createHostingAccess(pod.config, pod.paths.eventUrl).register(pod.guard);
+      expect(await registrations(pod)).toEqual([
+        { location: pod.paths.eventUrl, source: "private" },
+      ]);
+      expect(pod.writes.length).toEqual(baseline.writes.length);
+      assertSteps(pod);
+    }
+  }, 60000);
 });
