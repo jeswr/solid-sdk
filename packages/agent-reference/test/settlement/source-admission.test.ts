@@ -1,8 +1,9 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { digestOf } from "../../src/core/canonical.js";
 import type { AnyMessage } from "../../src/core/types.js";
+import { verifyCoreRecord } from "../../src/engine/core-record.js";
 import { TrustStore } from "../../src/mechanisms/trust.js";
 import { MessageNode } from "../../src/model/message-nodes.js";
 import {
@@ -11,9 +12,11 @@ import {
   CONFIGURATION_STEP_DOWN,
 } from "../../src/profile/configurations.js";
 import { PILOT_PROFILE } from "../../src/profile/vocabulary.js";
+import { AgentRuntime } from "../../src/runtime/agent.js";
 import { Cast, craftSigned, mandateOf, signClaim } from "../../src/scenarios/common.js";
 import { publishProtocolKey } from "../../src/settlement/adapter.js";
 import type { SettlementSuite } from "../../src/settlement/types.js";
+import { MemoryStateStore } from "../../src/store/state.js";
 import { TraceRecorder } from "../../src/trace/recorder.js";
 import { TrustResolver } from "../../src/trust/resolver.js";
 import { writeMessagePacket } from "../../src/wire/message-packet.js";
@@ -24,10 +27,21 @@ it.each([
   "no source authority",
   "no source statement",
   "configuration floor",
+  "rate-limited approval",
+  "recorded rate-limited approval",
+  "recorded rate-limited denial",
+  "recorded held retry",
+  "recorded legacy denial",
+  "recorded legacy denial with invalid wire",
+  "recorded denial at capacity",
+  "recorded denial after expiry",
+  "lookup-failed",
+  "capacity",
   "blocked sender",
 ])("admits a published protocol key only through its pinned identity and source check: %s", async (mode) => {
   const at = "2026-11-13T09:00:00.000Z";
-  const cast = new Cast(() => new Date(at));
+  let now = new Date(at);
+  const cast = new Cast(() => now);
   const a = await cast.add(
     { name: "a", actor: "urn:test:a-agent", party: "urn:test:a" },
     mandateOf("keys", []),
@@ -60,7 +74,17 @@ it.each([
       throw new Error("No unchecked lift");
     },
   };
-  const { runtime } = await cast.runtime("b", [], [], [CONFIG_ED25519, CONFIG_ENTRY_EMAIL], {
+  const rateLimited = mode.includes("rate-limited");
+  const refusal = mode === "lookup-failed" || mode === "capacity";
+  const store = new MemoryStateStore();
+  const denial = mode.startsWith("recorded") && mode.includes("denial");
+  let { runtime, ledger } = await cast.runtime("b", [], [], [CONFIG_ED25519, CONFIG_ENTRY_EMAIL], {
+    ...(refusal || mode.startsWith("recorded") ? { recordPolicy: { period: "P30D" } } : {}),
+    store,
+    ...(mode.startsWith("recorded denial") && {
+      limits: { maxSeenMessages: 2, maxMessagesPerSenderWindow: 5 },
+    }),
+    ...(rateLimited && { limits: { maxMessagesPerSenderWindow: 3 } }),
     settlement: suite,
     gates: {
       sink: recorder.sink("b"),
@@ -166,7 +190,35 @@ it.each([
       created: at,
     });
   const wire = await sign(message);
-  if (mode === "configuration floor") {
+  const retries = async (evaluated: AnyMessage, sent: typeof wire) => {
+    const verdicts = () =>
+      recorder.events().filter(({ kind }) => kind === "check" || kind === "decision");
+    const before = verdicts().length;
+    // A decision of another step says nothing about this message.
+    runtime["decisions"].push({ outcome: "permit" } as (typeof runtime)["decisions"][number]);
+    expect(await runtime.admitSettlementMessage(sent)).toMatchObject({
+      disposition: "duplicate",
+      messageId: evaluated.id,
+      outbound: [],
+      decisions: [],
+    });
+    expect(verdicts()).toHaveLength(before);
+    const changed = await sign({ ...evaluated, expiresAt: "2026-11-13T09:04:00.000Z" });
+    await expect(runtime.admitSettlementMessage(changed)).rejects.toMatchObject({
+      reason: "replay-conflict",
+    });
+    expect(verdicts().slice(before)).toMatchObject([
+      { check: "integrity", verdict: "fail", reason: "replay-conflict" },
+      { outcome: "refuse", reason: "replay-conflict" },
+    ]);
+  };
+  if (
+    mode === "configuration floor" ||
+    refusal ||
+    rateLimited ||
+    mode === "recorded held retry" ||
+    denial
+  ) {
     const opening = {
       ...message,
       id: "urn:test:opening",
@@ -198,23 +250,229 @@ it.each([
     expect(runtime.conversation(weaker.conversation)).toBeUndefined();
     const [held] = runtime.pendingApprovals();
     expect(held).toMatchObject({ conversation: weaker.conversation });
+    const answer = await cast.approval(
+      "b",
+      required(held).actionDigest,
+      weaker.conversation,
+      denial ? "deny" : "approve",
+    );
+    const reopen = async () => {
+      const options = runtime["options"];
+      runtime.close();
+      runtime = await AgentRuntime.create({
+        ...options,
+        gates: { ...options.gates, sink: recorder.sink("b") },
+      });
+    };
+    let traceStart = recorder.events().length;
+    const checkRecord = async (reason?: string) => {
+      const outcomes = recorder
+        .events()
+        .slice(traceStart)
+        .filter((e) => e.kind === "decision");
+      expect(outcomes).toHaveLength(1);
+      expect(outcomes[0]).toMatchObject({
+        outcome: reason ? "refuse" : "admit",
+        ...(reason && { reason }),
+      });
+      await runtime.checkpoint();
+      const decisions = ledger
+        .entries()
+        .map(({ record }) => record)
+        .filter((r) => r.type === "gate-decision" && r.messageId === weaker.id);
+      expect(decisions).toHaveLength(2);
+      expect(decisions[1]).toMatchObject({
+        outcome: reason ? "refuse" : "admit",
+        messageDigest: decisions[0]?.messageDigest,
+        ...(reason && { reason }),
+      });
+      expect(
+        verifyCoreRecord(ledger.entries(), ledger.head()).findings.filter(
+          (f) => f.clause === "CORE-R-1",
+        ),
+      ).toEqual([]);
+    };
+    if (mode === "recorded held retry") {
+      await expect(runtime.admitSettlementMessage(weakerWire)).rejects.toMatchObject({
+        reason: "approval-required",
+      });
+      expect(runtime.pendingApprovals()).toEqual([held]);
+      expect(await runtime.submitApproval(answer)).toMatchObject({ admitted: true });
+      await checkRecord();
+      return;
+    }
+    if (mode.startsWith("recorded legacy denial")) {
+      await runtime.checkpoint();
+      const saved = store.load();
+      const hold = required(saved.configurationHolds?.[required(held).actionDigest]);
+      Reflect.deleteProperty(hold, "settlementReplay");
+      if (mode.endsWith("invalid wire"))
+        Object.assign(hold, { wire: { ...weakerWire, jsonld: "{}" } });
+      store.save(saved);
+      await reopen();
+      if (mode.endsWith("invalid wire")) {
+        expect(await runtime.submitApproval(answer)).toMatchObject({ reason: "approval-denied" });
+        expect(store.load().configurationRefusals?.[digestOf(weaker)]).toBe(weaker.expiresAt);
+        expect(Object.keys(store.load().seen)).toHaveLength(1);
+        await checkRecord("approval-denied");
+        return;
+      }
+    }
+    if (mode.startsWith("recorded denial")) {
+      expect(await runtime.admitSettlementMessage(wire)).toMatchObject({ id: message.id });
+      await runtime.checkpoint();
+      traceStart = recorder.events().length;
+      const before = store.load().seen;
+      expect(Object.keys(before)).toHaveLength(2);
+      if (mode.endsWith("capacity")) {
+        expect(await runtime.submitApproval(answer)).toMatchObject({ reason: "capacity" });
+        expect(store.load().seen).toEqual(before);
+        expect(runtime.pendingApprovals()).toEqual([]);
+        expect((await runtime.submitApproval(answer)).reason).toBe("approval-denied");
+        await checkRecord("approval-denied");
+        return;
+      }
+      const expired = required(before[opening.id]);
+      Object.assign(expired, { expiresAt: "2025-11-13T09:00:00.000Z" });
+      store.save({ ...store.load(), seen: before });
+      await reopen();
+    }
+    if (denial) {
+      const denied = await runtime.submitApproval(answer);
+      expect(denied).toMatchObject({ disposition: "rejected", reason: "approval-denied" });
+      expect(denied).not.toHaveProperty("rateRefused");
+      expect(denied).not.toHaveProperty("retryAfter");
+      expect(runtime.pendingApprovals()).toEqual([]);
+      expect((await runtime.submitApproval(answer)).reason).toBe("approval-denied");
+      if (rateLimited) now = new Date(now.getTime() + runtime.limits.senderWindowMs);
+      if (mode.endsWith("expiry")) {
+        expect(store.load().seen[opening.id]).toBeUndefined();
+        expect(Object.keys(store.load().seen)).toHaveLength(2);
+      }
+      expect(await runtime.admitSettlementMessage(weakerWire)).toMatchObject({
+        disposition: "duplicate",
+        messageId: weaker.id,
+        decisions: [],
+        outbound: [],
+      });
+      await checkRecord("approval-denied");
+      return;
+    }
+    if (refusal) {
+      const limits = runtime.limits;
+      const verify = vi.spyOn(
+        runtime as unknown as { checkInboundIntegrity: () => Promise<unknown> },
+        "checkInboundIntegrity",
+      );
+      if (mode === "lookup-failed")
+        verify.mockResolvedValueOnce({ ok: false, reason: mode, detail: "no answer" });
+      else Object.assign(runtime, { limits: { ...limits, maxSeenMessages: 1 } });
+      try {
+        expect(await runtime.submitApproval(answer)).toMatchObject({
+          disposition: "rejected",
+          reason: mode,
+        });
+      } finally {
+        verify.mockRestore();
+        Object.assign(runtime, { limits });
+      }
+      expect(runtime.pendingApprovals()).toEqual([]);
+      expect((await runtime.submitApproval(answer)).reason).toBe("approval-denied");
+      await expect(runtime.admitSettlementMessage(weakerWire)).rejects.toMatchObject({
+        reason: "approval-required",
+      });
+      expect(runtime.pendingApprovals()).toEqual([held]);
+      expect((await runtime.submitApproval(answer)).reason).toBe("approval-denied");
+      expect(
+        await runtime.submitApproval(
+          await cast.approval("b", required(held).actionDigest, weaker.conversation),
+        ),
+      ).toMatchObject({ admitted: true });
+      const rows = ledger.entries().map(({ record }) => record);
+      expect(rows.filter((r) => r.type === "configuration-approval-requested")).toHaveLength(2);
+      expect(rows.filter((r) => r.type === "approval")).toHaveLength(2);
+      expect(rows.filter((r) => r.type === "approval-refused")).toHaveLength(1);
+      expect(
+        rows
+          .filter((r) => r.type === "gate-decision" && r.messageId === weaker.id)
+          .map((r) => r.outcome),
+      ).toEqual(["ask-principal", "refuse", "ask-principal", "admit"]);
+      expect(
+        verifyCoreRecord(ledger.entries(), ledger.head()).findings.filter(
+          (f) => f.clause === "CORE-R-1",
+        ),
+      ).toEqual([]);
+      return;
+    }
+    if (rateLimited) {
+      const approved = await runtime.submitApproval(answer);
+      expect(approved).toMatchObject({
+        disposition: "rejected",
+        reason: "bounds-exceeded",
+        rateRefused: true,
+      });
+      if (mode === "recorded rate-limited approval") {
+        await checkRecord("bounds-exceeded");
+        expect(runtime.pendingApprovals()).toEqual([]);
+        expect((await runtime.submitApproval(answer)).reason).toBe("approval-denied");
+        return;
+      }
+      await expect(runtime.admitSettlementMessage(wire)).rejects.toMatchObject({
+        reason: "bounds-exceeded",
+        rateRefused: true,
+        retryAfter: approved.retryAfter,
+      });
+      expect(runtime.pendingApprovals()).toContainEqual(held);
+      now = new Date(required(approved.retryAfter));
+      expect(await runtime.submitApproval(answer)).toMatchObject({ admitted: true });
+      expect(runtime.pendingApprovals()).toEqual([]);
+      return;
+    }
+    expect(await runtime.submitApproval(answer)).toMatchObject({ admitted: true });
+    // An identical retry gets no verdict. A changed one conflicts (CORE-IN-2a).
+    await retries(weaker, weakerWire);
+    const denied = { ...weaker, id: "urn:test:denied", conversation: "urn:test:denied-run" };
+    const deniedWire = await sign(denied);
+    await expect(runtime.admitSettlementMessage(deniedWire)).rejects.toMatchObject({
+      reason: "approval-required",
+    });
+    const [asked] = runtime.pendingApprovals();
     expect(
       await runtime.submitApproval(
-        await cast.approval("b", required(held).actionDigest, weaker.conversation),
+        await cast.approval("b", required(asked).actionDigest, denied.conversation, "deny"),
       ),
-    ).toMatchObject({ admitted: true });
-    await expect(runtime.admitSettlementMessage(weakerWire)).rejects.toMatchObject({
-      reason: "replay-conflict",
-    });
+    ).toMatchObject({ disposition: "rejected", reason: "unsupported-configuration" });
+    await retries(denied, deniedWire);
   } else if (mode === "accepted") {
+    // A lookup without an answer refuses this delivery, and the same one can come again (TA-20).
+    const verify = vi
+      .spyOn(
+        runtime as unknown as { checkInboundIntegrity: () => Promise<unknown> },
+        "checkInboundIntegrity",
+      )
+      .mockResolvedValueOnce({ ok: false, reason: "lookup-failed", detail: "no answer" });
+    const from = recorder.events().length;
+    await expect(runtime.admitSettlementMessage(wire)).rejects.toMatchObject({
+      reason: "lookup-failed",
+    });
+    verify.mockRestore();
+    expect(
+      recorder
+        .events()
+        .slice(from)
+        .filter(({ kind }) => kind === "check" || kind === "decision"),
+    ).toMatchObject([
+      { check: "integrity", verdict: "indeterminate", reason: "lookup-failed" },
+      { outcome: "refuse", reason: "lookup-failed" },
+    ]);
     const results = await Promise.allSettled([
       runtime.admitSettlementMessage(wire),
       runtime.admitSettlementMessage(wire),
     ]);
-    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
-    expect(results.filter((r) => r.status === "rejected")[0]).toMatchObject({
-      reason: { reason: "replay-conflict" },
-    });
+    expect(results).toMatchObject([
+      { status: "fulfilled", value: { id: message.id } },
+      { status: "fulfilled", value: { disposition: "duplicate", messageId: message.id } },
+    ]);
     expect(
       new Set(
         recorder
@@ -242,6 +500,7 @@ it.each([
       expect.objectContaining({ check: "source", verdict: "fail", reason: "not-authorised" }),
     );
     expect(recorder.events().at(-1)).toMatchObject({ outcome: "refuse", reason: "not-authorised" });
+    await retries(message, wire);
   } else {
     await expect(runtime.admitSettlementMessage(wire)).rejects.toMatchObject({
       reason: "source-not-authoritative",
@@ -250,5 +509,6 @@ it.each([
       outcome: "refuse",
       reason: "source-not-authoritative",
     });
+    await retries(message, wire);
   }
 });

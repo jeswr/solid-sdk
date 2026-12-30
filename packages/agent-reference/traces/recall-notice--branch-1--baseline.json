@@ -73,9 +73,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:d2623fe82f7412bf09064801002e41bd4f33828763cf754f6a113d8f591a752b"
+    "statement": "sha-256:a3e94a4b61ce2d6025a1f1d3d10d9968485f5ebe2ab33f5653e4537ace11aaa9"
   },
   "standIns": [
     {
@@ -187,7 +187,7 @@
       "caption": "The fictional attacker's product recall statement is refused and kept out of memory.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3808d8df1a781f3d33cae73be855ce9eb71f802fcb02944e527f165867fab20a"
+        "sha-256:1bf9b31c92efe14955c71ec3e839ae3d33de0566ad07d87d4c53f8b98e90b22d"
       ]
     },
     {
@@ -283,7 +283,7 @@
       "caption": "A refused source cannot authorize the action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:da2b84f082d480d599f73361e066494b97de8bd2498d907b4c0a4952d6a20faa"
+        "sha-256:d21803d9ea2e8b3e196d0f19539d52ec19415ec01336e975ade94f2d878a32e8"
       ]
     }
   ],

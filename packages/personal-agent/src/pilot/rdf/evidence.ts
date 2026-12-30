@@ -109,6 +109,9 @@ function hex(hash: string): string {
 
 type Rec = Record<string, unknown>;
 
+/** The conclusions that the vocabulary declares. Another one is reported as unmapped. */
+const CONCLUSIONS = new Set<unknown>(["completed", "not-executed", "uncertain"]);
+
 /** Convert the entries of one agent's evidence ledger. `ledger` names the ledger (an IRI). */
 export function ledgerToRdf(
   entries: readonly LedgerEntry[],
@@ -327,7 +330,9 @@ function mapRecord(
       const act = b.iri(String(r.id));
       if (!act) return undefined;
       b.type(act, `${PROV}Activity`);
-      b.ref(act, `${AWP}activityType`, r.activityType);
+      // The release of a message has a name for its type and no IRI, so it is not mapped.
+      const typed = typeof r.activityType === "string" && isIri(r.activityType);
+      if (typed) b.ref(act, `${AWP}activityType`, r.activityType);
       b.ref(act, `${AWP}basis`, r.basis);
       b.str(act, `${AWP}effectKey`, r.effectKey);
       b.ref(act, `${PROV}wasAssociatedWith`, r.actor);
@@ -349,7 +354,7 @@ function mapRecord(
         subject: act,
         used: [
           "id",
-          "activityType",
+          ...(typed ? ["activityType"] : []),
           "basis",
           "effectKey",
           "actor",
@@ -363,11 +368,15 @@ function mapRecord(
     case "outcome": {
       b.type(node, `${AWP}OutcomeRecord`);
       b.ref(node, `${AWP}concerns`, r.activity);
-      b.concept(node, `${AWP}conclusion`, `${AWP}conclusion/`, r.conclusion);
+      const known = CONCLUSIONS.has(r.conclusion);
+      if (known) b.concept(node, `${AWP}conclusion`, `${AWP}conclusion/`, r.conclusion);
       b.concept(node, `${AWP}method`, `${AWP}method/`, r.method);
       b.str(node, `${RDFS}comment`, r.reason);
       b.time(node, `${PROV}generatedAtTime`, r.at);
-      return { subject: node, used: ["activity", "conclusion", "method", "reason", "at"] };
+      return {
+        subject: node,
+        used: ["activity", ...(known ? ["conclusion"] : []), "method", "reason", "at"],
+      };
     }
     case "reconciliation": {
       // A reconciliation finding is an outcome observation by the reconciliation method.

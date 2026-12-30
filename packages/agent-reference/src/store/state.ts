@@ -65,9 +65,18 @@ import {
   writeSync,
 } from "../platform/index.js";
 import type { TransmissionRecord } from "../runtime/transmission.js";
+import { isRootIdentifier } from "../trust/roots/entry.js";
+import { validIssuerAnswer } from "../trust/roots/inbound.js";
+import { missingChainDocuments, validMandate } from "../trust/roots/proofs.js";
 import { decodeSnapshotEntry, readLocalStoreFile } from "../wire/store-quads.js";
 
 export interface SeenEntry {
+  /** The profile selection that governed this delivery, fixed across restarts. */
+  readonly usageControl?: {
+    readonly configuration: string;
+    readonly version: string;
+    readonly vocabularies: readonly string[];
+  };
   readonly digest: string;
   /** Digest of the received wire bytes for replay budgeting. */
   readonly wireDigest?: string;
@@ -94,13 +103,46 @@ export interface OutboxEntry {
   readonly createdAt: string;
   /** Set when a binding confirmed it took the message (only with hand-off tracking). */
   readonly handedOff?: string;
+  /** Set when a request to send it was put off or refused before any attempt. */
+  readonly refusedSend?: true;
   /** Parties whose identities or authority this release relied on. */
   readonly authorities?: readonly Iri[];
+  /**
+   * What was asked about the sources behind the relayed parts, and answered yes. Each is asked
+   * again before the message leaves (CORE-S-2).
+   */
+  readonly sources?: readonly Omit<import("../trust/resolver.js").SourceQuery, "at">[];
   /**
    * The action authorised when this message was emitted (propose/accept/invoke/deliver
    * under the mandate). Provider transmission re-authorises exactly this intent.
    */
   readonly intent?: ActionIntent;
+  /** The evidence supplied for this action, for an answer that counts when the reply goes again. */
+  readonly approvalEvidence?: import("../gates/approval-release.js").ReleaseEvidence;
+  /** The scope and action approvals used to decide what the message carries. */
+  readonly conveyance?: {
+    readonly purpose?: Iri;
+    readonly retentionDays?: number;
+    readonly operation?: Iri;
+    readonly opening?: Pick<ActionIntent, "operation" | "purpose" | "target">;
+    readonly ownerApproval?: Iri;
+    readonly namedApprovals?: readonly Iri[];
+  };
+  /** The mandate this message was sent under. It must still stand before the message is sent again. */
+  readonly mandate?: Omit<MandateRevocation, "at"> & { readonly validUntil: string };
+  /** The action digest of the approval that let a held message go. */
+  readonly approval?: string;
+  /** The digest of the message that this approval let go: its content and its recipient. */
+  readonly approvedMessage?: string;
+  /** The exact message approval, including the verified recipient. */
+  readonly approvedIntent?: ActionIntent;
+  /** The exact held prose release, with its action rule when that also needed a yes. */
+  readonly heldRelease?: {
+    readonly intent: ActionIntent;
+    readonly rule?: string;
+    readonly ruleText?: string;
+    readonly ruleDigest?: string;
+  };
   /** Exact action digest of a private approval request. Its recipient is resolved at send time. */
   readonly namedApproval?: {
     readonly actionDigest: string;
@@ -139,6 +181,9 @@ export interface EffectState {
   readonly conversation: Iri;
   readonly basis: Iri;
   readonly params: Json;
+  readonly erasedParamsDigest?: string;
+  /** Outbound message that closed the conversation before this agreement plan finished. */
+  readonly closedBy?: Iri;
   readonly intentDigest: string;
   /** Parties whose identities or authority were checked before executing this effect. */
   readonly authorities?: readonly Iri[];
@@ -156,6 +201,18 @@ export interface EffectState {
    */
   readonly receiptDisposition?: "conversation-closed";
   readonly emailChallenge?: EmailChallenge;
+  /** An observed result of the latest attempt, until its row is in the record (CORE-R-1). */
+  readonly unrecorded?: {
+    readonly result: import("../runtime/operations.js").EffectResult & {
+      /** What the adapter said in its own words. */
+      readonly detail?: string;
+    };
+    readonly method: "direct-response" | "reconciliation" | "recovery";
+    readonly at: string;
+    /** Where the ledger stood before the row, so an earlier outcome is not taken for it. Absent
+     * in state saved before it was kept. */
+    readonly after?: number;
+  };
   readonly startedAt: string;
   readonly endedAt?: string;
 }
@@ -217,12 +274,15 @@ export interface ConfigurationMemoryEviction {
 
 /** A gate-only hold, bound to the exact wire and the principal's configuration decision. */
 export interface ConfigurationHold {
+  readonly createdAt?: string;
   readonly intent: ActionIntent;
   readonly prompt?: string;
   readonly wire: WireMessage;
   readonly binding?: string;
   readonly admissionReceipt?: string;
   readonly settlement?: boolean;
+  /** Verified delivery identity retained until the principal answers a settlement question. */
+  readonly settlementReplay?: { key: string; entry: SeenEntry };
   readonly messageId: Iri;
   readonly expiresAt: string;
 }
@@ -230,6 +290,13 @@ export interface ConfigurationHold {
 export interface RuntimeState {
   principalControl?: PrincipalControl;
   senderWindows?: Record<string, number[]>;
+  /** Evidence retained by the opt-in roots gate without retaining a request. */
+  rootEvidence?: {
+    pendingContinuity?: import("../trust/roots/continuity.js").Continuity;
+    credentials?: Record<string, string>;
+    mandates?: Record<Iri, import("../trust/roots/proofs.js").SavedMandate>;
+    senders?: Record<Iri, { message: Iri; actor: Iri; party: Iri; kid: string }>;
+  };
   taskBudgets?: Record<Iri, TaskBudget>;
   strongestConfigurations?: Record<Iri, RememberedConfiguration>;
   /** Recent floor evictions, oldest first. */
@@ -253,12 +320,32 @@ export interface RuntimeState {
       direction: "in" | "out";
       conversation: string;
       digest: string;
-      jws: string;
+      /** A deletion leaves only the message metadata and proof digest. */
+      jws?: string;
+      proofDigest?: string;
+      kind?: string;
       /** Local recording time and digest of the original envelope bytes. */
       recordedAt?: string;
       envelopeDigest?: string;
       /** Inbound credential bytes are eligible for reuse only after completed admission. */
       credentialsAdmitted?: boolean;
+      /** Exact digests admitted by a roots gate, including a proper subset of the evidence. */
+      admittedCredentials?: string[];
+      /** Which presentation passed when the message offered several. */
+      representationIndex?: number;
+      requestPurpose?: Iri;
+      performancePending?: boolean;
+      /** The first final decision on this offer, checkpointed before release. */
+      settledAccept?: Iri;
+      settledDigest?: string;
+      settledWire?: string;
+      settledConfiguration?: string;
+      settledUsage?: string;
+      settledUntil?: string;
+      refusalReason?: import("../core/types.js").ReasonCode;
+      /** A verified answer to an acceptance, even after the conversation is compacted. */
+      answer?: Iri;
+      acceptanceReceipt?: boolean;
     }
   >;
   precedenceHolds: Record<string, import("../gates/common.js").AdmittedFact>;
@@ -304,6 +391,8 @@ export interface RuntimeState {
   generatedConversations: Record<Iri, true>;
   /** Single-use approvals remain remembered after their permitted release. */
   usedApprovals: Record<Iri, true>;
+  /** Late answers that were refused, each with its end. Nothing left on them. */
+  refusedApprovals?: Record<Iri, string>;
   notificationDuties: Record<
     string,
     {
@@ -327,6 +416,7 @@ export interface RuntimeState {
   trustHolds: Record<
     string,
     {
+      readonly createdAt?: string;
       digest: string;
       message: import("../core/types.js").AnyMessage;
       wire: WireMessage;
@@ -336,6 +426,8 @@ export interface RuntimeState {
       purpose: string;
       expiresAt: string;
       verifiedKey?: PinnedKey;
+      question?: string;
+      resolution?: import("../trace/types.js").TraceEventInput["resolution"];
     }
   >;
   trustRefusals: Record<string, true>;
@@ -416,6 +508,58 @@ export function normaliseState(value: unknown): RuntimeState {
   const s = value as Partial<RuntimeState> & { version?: unknown };
   if (s.version !== 1) throw new Error(`unsupported state version ${String(s.version)}`);
   const state = { ...emptyState(), ...s } as RuntimeState;
+  if (state.rootEvidence) {
+    // The RDF memo may reuse verified entries. Copy before dropping older mandates
+    // that kept only the verdict and now require new evidence.
+    let migrated: typeof state.rootEvidence.mandates;
+    for (const [id, mandate] of Object.entries(state.rootEvidence.mandates ?? {})) {
+      if (missingChainDocuments(mandate)) {
+        migrated ??= { ...state.rootEvidence.mandates };
+        delete migrated[id];
+      } else if (!validMandate(mandate) || id !== mandate.conversation)
+        throw new TypeError("Invalid saved mandate");
+    }
+    if (migrated) state.rootEvidence = { ...state.rootEvidence, mandates: migrated };
+    const senders = state.rootEvidence.senders;
+    if (senders) {
+      const valid = Object.entries(senders).filter(([id, sender]) => {
+        if (
+          !sender ||
+          typeof sender !== "object" ||
+          ![sender.message, sender.actor, sender.party, sender.kid].every(
+            (value) => typeof value === "string" && value.length > 0,
+          )
+        )
+          return false;
+        const peer = state.conversations[id]?.peer;
+        const seen = state.seen[sender.message];
+        const recorded = state.recordMessages[sender.message];
+        return (
+          sender.actor.length <= 512 &&
+          sender.party.length <= 512 &&
+          /^[\w-]{43}$/.test(sender.kid) &&
+          isRootIdentifier(sender.actor) &&
+          isRootIdentifier(sender.party) &&
+          peer?.actor === sender.actor &&
+          (peer.party ?? peer.actor) === sender.party &&
+          seen?.conversation === id &&
+          seen.senderKid === sender.kid &&
+          recorded?.direction === "in" &&
+          recorded.conversation === id &&
+          recorded.digest === seen.digest
+        );
+      });
+      if (valid.length !== Object.keys(senders).length)
+        state.rootEvidence = { ...state.rootEvidence, senders: Object.fromEntries(valid) };
+    }
+    for (const fact of [
+      ...Object.values(state.contextItems).flat(),
+      ...Object.values(state.precedenceHolds),
+    ]) {
+      if (fact.issuerAnswer !== undefined && !validIssuerAnswer(fact.issuerAnswer))
+        throw new TypeError("Invalid saved issuer answer");
+    }
+  }
   if (state.strongestConfigurations) {
     state.strongestConfigurations = Object.fromEntries(
       Object.entries(state.strongestConfigurations).map(([party, entry]) => [
@@ -464,7 +608,7 @@ export class MemoryStateStore implements StateStore {
       this.save = (state) => {
         save.call(this, state);
         const expected = this.load();
-        const actual = memo.decode(memo.write(expected));
+        const actual = normaliseState(memo.decode(memo.write(expected)));
         assertSameSnapshot(expected, actual);
       };
     }
@@ -498,6 +642,24 @@ export class StateLockedError extends Error {
   ) {
     super(`state is locked: ${path} (${detail})`);
     this.name = "StateLockedError";
+  }
+}
+
+export class SnapshotNotSyncedError extends Error {
+  constructor(cause: unknown) {
+    super("State snapshot was replaced but could not be synced. Reopen the runtime.", { cause });
+    this.name = "SnapshotNotSyncedError";
+  }
+
+  static find(error: unknown): SnapshotNotSyncedError | undefined {
+    const seen = new Set<object>();
+    while (error && typeof error === "object" && !seen.has(error)) {
+      if (error instanceof SnapshotNotSyncedError) return error;
+      if (!("cause" in error)) break;
+      seen.add(error);
+      error = error.cause;
+    }
+    return undefined;
   }
 }
 
@@ -582,7 +744,7 @@ function loadRuntimeStateFile(path: string, readRdf: (text: string) => RuntimeSt
   }
   return text.trimStart().startsWith("{")
     ? normaliseState(decodeSnapshotEntry(text))
-    : readRdf(text);
+    : normaliseState(readRdf(text));
 }
 
 export class FileStateStore implements StateStore {
@@ -591,6 +753,7 @@ export class FileStateStore implements StateStore {
   private memo?: SnapshotMemo;
   private reader?: SnapshotReader;
   private token: string | undefined;
+  private snapshotNotSynced = false;
 
   constructor(private readonly path: string) {
     this.lockPath = `${path}.lock`;
@@ -690,6 +853,7 @@ export class FileStateStore implements StateStore {
   }
 
   save(state: RuntimeState): void {
+    if (this.snapshotNotSynced) throw new Error("Reopen the runtime before saving state again.");
     if (!this.token) throw new Error("state store is closed");
     const tmp = `${this.path}.tmp-${this.token}`;
     let bytes: string;
@@ -697,7 +861,7 @@ export class FileStateStore implements StateStore {
       this.memo ??= this.reader?.takeWriteMemo() ?? new SnapshotMemo();
       bytes = this.memo.write(state);
       const expected = normaliseState(decodeSnapshotEntry(JSON.stringify(state)));
-      assertSameSnapshot(expected, this.memo.decode(bytes));
+      assertSameSnapshot(expected, normaliseState(this.memo.decode(bytes)));
     } catch (cause) {
       this.memo = undefined;
       const detail = cause instanceof Error ? `: ${cause.message}` : "";
@@ -706,9 +870,15 @@ export class FileStateStore implements StateStore {
     try {
       writeFileDurable(tmp, bytes, "w");
       renameSync(tmp, this.path);
-      fsyncDir(dirname(this.path));
-    } finally {
+    } catch (error) {
       rmSync(tmp, { force: true });
+      throw error;
+    }
+    try {
+      fsyncDir(dirname(this.path));
+    } catch (cause) {
+      this.snapshotNotSynced = true;
+      throw new SnapshotNotSyncedError(cause);
     }
   }
 

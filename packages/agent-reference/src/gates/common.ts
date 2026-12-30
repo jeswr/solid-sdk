@@ -20,6 +20,7 @@
  */
 import type { Iri } from "../core/types.js";
 import type { LoadedMandate, MandateRule } from "../mechanisms/mandate.js";
+import { copyData } from "../model/copy.js";
 import { vocabularyLabel } from "../model/labels.js";
 import { alternativeWireId } from "../profile/configurations.js";
 import { type ContentVocabulary, identifiersIn } from "../profile/content.js";
@@ -31,6 +32,7 @@ import type { TraceSink } from "../trace/recorder.js";
 import type { Check, TraceEventInput, TraceRef, Verdict } from "../trace/types.js";
 import type { Resolution, TrustResolver } from "../trust/resolver.js";
 import type { AnswerInUse, Cutoff, SignedAnswer } from "../trust/signed-answers.js";
+import { CANDIDATE_REASONS } from "./ruled-out.js";
 
 /** The record each check returns. No check's verdict can make up for another's. */
 export interface CheckVerdict {
@@ -76,6 +78,7 @@ export const PASS_CODE: Readonly<Record<Check, string>> = {
   P8: "within-limits",
   receipt: "evidence-complete",
   integrity: "intact",
+  conversation: "fits-conversation",
   source: "source-accepted",
   authority: "authority-valid",
   terms: "terms-acceptable",
@@ -269,12 +272,21 @@ export interface AdmittedFact {
   readonly digest?: string;
   /** Exact compact statement admitted by the gate, when this fact was admitted directly. */
   readonly compactProofDigest?: string;
+  /** The issuer question and path that verified this exact revision under trust roots. */
+  readonly issuerAnswer?: import("../trust/roots/inbound.js").IssuerAnswer;
+  /** Later evidence ended the path. Keep the original answer for inspection. */
+  readonly issuerPathEnded?: true;
+  readonly issuerPathEnd?: "method-changed" | "route-changed";
+  /** The admitted statement survives removal of its enclosing message. */
+  readonly compactProof?: string;
   readonly subject?: string;
   readonly method?: string;
   readonly asOf?: string;
   readonly terms?: ItemTerms;
   readonly identifiers?: readonly string[];
   readonly admittedPurpose?: string;
+  /** First admission of these bytes, the origin of elapsed limits. */
+  readonly admittedAt?: string;
   /**
    * Admission scopes needed to recheck a relayed content statement (UNS-1). `task` and
    * `sourceSubject` without `scopes` is the single-scope shape saved before scopes were kept;
@@ -351,22 +363,18 @@ export function claimRequest(
   return `Required claim: ${label}. Accepted sources: ${(sources ?? []).join(", ") || "a source accepted by the trust profile"}. Accepted methods: ${rule?.methods.join(", ") || "a method accepted by the reliance profile"}.`;
 }
 
-export const CURABLE_CLAIM_FAILURES = new Set([
-  "source-unknown",
-  "source-not-authoritative",
-  "method-not-accepted",
-  "stale-data",
-  "confidence-too-low",
-  "completeness-not-established",
-  "superseded-by-better-source",
-  "representation-out-of-scope",
-]);
+export const CURABLE_CLAIM_FAILURES = CANDIDATE_REASONS;
 
 /** Core context or gate-only precedence history, retained across restarts. */
 export interface ContextItem extends AdmittedFact {
   readonly kind: "statement" | "memory" | "message" | "reading" | "content" | "precedence-hold";
   readonly accepted?: boolean;
   readonly digest: string;
+  /**
+   * On a message: the party its proof established as the sender, kept only when the message
+   * carried no terms of its own. A prose answer may tell that party what it said (UNS-9).
+   */
+  readonly answerableTo?: string;
   /** A describe hook saw this held revision, so its terms apply to outbound context. */
   readonly exposedToCore?: boolean;
   /** Admission sequence, independent of where a revision first appears in the context. */
@@ -394,6 +402,40 @@ export class GateMemory {
     readonly precedenceHolds: Record<string, AdmittedFact> = {},
     readonly descriptionAddresses: ReadonlySet<string> = new Set(),
   ) {}
+  /** A copy to evaluate against: what is written to it is never held for the agent. */
+  copy(): GateMemory {
+    const copied = new GateMemory(
+      Object.fromEntries(Object.entries(this.contexts).map(([task, items]) => [task, [...items]])),
+      { ...this.identifiers },
+      { ...this.refusals },
+      { ...this.relianceHolds },
+      { ...this.relianceBindings },
+      { ...this.precedenceHolds },
+      this.descriptionAddresses,
+    );
+    for (const [id, fact] of this.facts) copied.facts.set(id, fact);
+    copied.receivingReceipt = this.receivingReceipt;
+    copied.admissionOrder = this.admissionOrder;
+    return copied;
+  }
+  /** Publish a successful evaluation into the maps shared with the runtime snapshot. */
+  commit(staged: GateMemory): void {
+    for (const key of [
+      "contexts",
+      "identifiers",
+      "refusals",
+      "relianceHolds",
+      "relianceBindings",
+      "precedenceHolds",
+    ] as const) {
+      const target = this[key];
+      for (const id of Object.keys(target)) if (!Object.hasOwn(staged[key], id)) delete target[id];
+      Object.assign(target, staged[key]);
+    }
+    this.facts.clear();
+    for (const [id, fact] of staged.facts) this.facts.set(id, fact);
+    this.admissionOrder = staged.admissionOrder;
+  }
   restoreFacts(): void {
     const revisions = new Map<string, ContextItem>();
     for (const item of Object.values(this.contexts).flat()) {
@@ -406,9 +448,8 @@ export class GateMemory {
         item.statement &&
         (item.supersededBy || item.disputedWith?.length);
       if (!statement && !held && !(kind === "reading" && accepted === true)) continue;
-      const priorOrder = revisions.get(id)?.admissionOrder;
-      if (priorOrder !== undefined && admissionOrder !== undefined && priorOrder > admissionOrder)
-        continue;
+      // A revision saved before admissions were numbered is older than any numbered one.
+      if ((revisions.get(id)?.admissionOrder ?? 0) > (admissionOrder ?? 0)) continue;
       // Preserve the first position of each ID for precedence ties, even across task contexts.
       revisions.set(id, item);
     }
@@ -540,6 +581,11 @@ export class GateMemory {
 }
 
 export interface GateContext {
+  /** Local selection of the next inbound check list, pending versioned configuration support. */
+  readonly conversationCheck?: boolean;
+
+  /** Opt in to check-time trust roots for this gate. */
+  readonly trustRoots?: import("../trust/roots/inbound.js").InboundRoots;
   /** Current verified mandate for a peer, supplied by its authority resolver. */
   readonly representationMandate?: (
     party: string,
@@ -595,6 +641,7 @@ export interface GateContext {
       principal: string,
       kid: string,
       operation: string,
+      recheck?: boolean,
     ) => Promise<
       | "representation-invalid"
       | "representation-out-of-scope"
@@ -615,6 +662,7 @@ export interface GateContext {
       party: string,
       kid: string,
       operation: string,
+      recheck?: boolean,
     ) => Promise<import("../mechanisms/mandate-status.js").MandateStatusFailure | undefined>;
   };
   readonly mandateCredential?: {
@@ -624,8 +672,16 @@ export interface GateContext {
       actor: string,
       party: string,
       kid: string,
+      recheck?: boolean,
     ) => Promise<import("../mechanisms/mandate-status.js").MandateStatusFailure | undefined>;
   };
+  /**
+   * `mandate-signed` 0.2: signed status answers, fetched from the place each mandate names
+   * for every propose, accept, invoke and deliver message and every action the own gate
+   * authorises. Absent, version 0.1 applies: no status is asked for, and a mandate that names a
+   * place or a status key is refused as unknown. The resolver's own duties are on the type.
+   */
+  readonly mandateStatusAnswers?: import("../mechanisms/mandate-status-answer.js").MandateStatusOptions;
   readonly webId?: {
     readonly configuration?: string;
     readonly resolve: (jws: string) => Promise<
@@ -686,8 +742,11 @@ export interface GateContext {
   };
   /** Host-installed independent record store. Only the evidence gate decides release. */
   readonly recordMirror?: {
-    readonly flush: () => Promise<boolean>;
+    readonly flush: (check?: () => void) => Promise<boolean>;
+    /** Bring the store back, or wait for it. One more write is then tried. */
     readonly recover?: () => Promise<void>;
+    /** How long an action may wait for that (CORE-OUT-9a). Without a bound there is no wait. */
+    readonly maxWaitMs?: number;
   };
   readonly proofCache?: import("../derive/cache.js").ProofCache;
   readonly generateProofs?: boolean;
@@ -908,6 +967,7 @@ export const CHECK_CLAUSE: Readonly<Record<Check, string>> = {
   P8: "CM-14",
   receipt: "CM-15",
   integrity: "CORE-IN-1",
+  conversation: "CORE-C-1c",
   source: "CORE-IN-4",
   authority: "CORE-IN-7",
   terms: "CORE-IN-10",
@@ -932,6 +992,7 @@ export const CHECK_LAYERS: Readonly<Record<Check, readonly LayerId[]>> = {
   P8: ["settlement"],
   receipt: ["settlement", "accountability"],
   integrity: ["authenticity", "identity"],
+  conversation: ["commitments"],
   source: ["trust", "authenticity"],
   authority: ["authority"],
   terms: ["usage-control", "commitments"],
@@ -944,12 +1005,19 @@ export const CHECK_LAYERS: Readonly<Record<Check, readonly LayerId[]>> = {
   evidence: ["authenticity", "accountability"],
 };
 
+export function activeConfiguration(
+  ctx: GateContext | undefined,
+  wireId = ctx?.carriage?.(),
+): Configuration | undefined {
+  return (wireId && ctx?.configurations?.[wireId]) || ctx?.configuration;
+}
+
 export function refsFor(
   ctx: GateContext,
   layers: readonly LayerId[],
   clause?: string,
 ): { refs?: readonly TraceRef[] } {
-  const c = (ctx.carriage && ctx.configurations?.[ctx.carriage() ?? ""]) || ctx.configuration;
+  const c = activeConfiguration(ctx);
   return c
     ? {
         refs: layers.map((layer) => ({

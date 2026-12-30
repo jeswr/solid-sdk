@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 import { expect, it } from "vitest";
+import { digestOf } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import { GateMemory } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
@@ -9,6 +10,7 @@ import { TrustStore } from "../src/mechanisms/trust.js";
 import { testKey } from "../src/reference/keys.js";
 import { buildIndexLog } from "../src/standins/trusted-index.js";
 import { checkIndexReceipt } from "../src/suites/trust-index.js";
+import { messageSubject } from "../src/trace/gate-subject.js";
 import type { TraceEventInput } from "../src/trace/types.js";
 import { TrustResolver } from "../src/trust/resolver.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
@@ -139,7 +141,7 @@ it("attributes receipt and index authority failures to the index after verifying
     at,
   });
   const receipts = [...log.receipts.values()];
-  const check = async (withReceipt: boolean, blocked: boolean) => {
+  const check = async (withReceipt: boolean, blocked: boolean, outsideScope = false) => {
     const events: TraceEventInput[] = [];
     const gate = new InboundGate({
       identity: { actor: owner },
@@ -155,20 +157,44 @@ it("attributes receipt and index authority failures to the index after verifying
           trust,
           name: String,
           ownList: blocked ? [{ party: index, tasks: [], block: true }] : [],
+          ownListOnly: outsideScope,
         }),
-        trustedIndex: log.policy,
+        ...(outsideScope ? {} : { trustedIndex: log.policy }),
         sink: { agent: owner, emit: (event) => events.push(event) },
       },
     });
     const accepted = await gate.claimChecks(
-      product,
+      messageSubject(digestOf(receipts), "message-object"),
+      outsideScope
+        ? {
+            ...product,
+            value: await signStatement(lenderKey, TYP.statement, {
+              ...decodeCompactPayload(product.value),
+              claimType: "lender.other",
+            }),
+          }
+        : product,
       lender,
-      { task: "urn:task", carriedBy: index, messageEvidence: withReceipt ? receipts : [] },
+      {
+        task: "urn:task",
+        carriedBy: outsideScope ? lender : index,
+        messageEvidence: withReceipt ? receipts : [],
+      },
       "source",
       new Map(),
     );
     return { accepted, events };
   };
+  const outside = await check(false, false, true);
+  expect(outside.accepted).toBe(false);
+  expect(outside.events.some((event) => event.kind === "ask-principal")).toBe(false);
+  expect(outside.events).toContainEqual(
+    expect.objectContaining({
+      check: "source",
+      verdict: "fail",
+      reason: "source-not-authoritative",
+    }),
+  );
   expect((await check(true, false)).accepted).toBe(true);
   const missing = await check(false, false);
   expect(missing.accepted).toBe(false);

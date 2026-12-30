@@ -5,7 +5,7 @@
 import { assertJsonBounds, canonicalJson, digestBytes, validateMessage } from "@jeswr/agent-model";
 import type { CarriageProfile, ChannelBinding } from "../binding.js";
 import { accountId, assertGrant } from "../direct/shared.js";
-import { summaryLines } from "../email/bodies.js";
+import { proseLines, summaryLines } from "../email/bodies.js";
 import { assertFooter, decodeEmailProposal } from "../email-mime.js";
 import { ChannelParseError, ProviderRejectedError } from "../errors.js";
 import { createOriginScopedFetch, type OriginFetchOptions } from "../origins.js";
@@ -20,6 +20,11 @@ import type {
 } from "../types.js";
 import { preview } from "./preview.js";
 import { readJson, snowflake } from "./shared.js";
+
+const PREFIX = "Sent by a software agent.";
+function contentFits(text: string): boolean {
+  return text.length <= 2000 && !/[\p{Cc}\p{Cf}]/u.test(text.replaceAll("\n", ""));
+}
 
 export interface DiscordSendOptions {
   readonly account: AccountRef;
@@ -79,8 +84,8 @@ export function createDiscordSend(
     const message = decoded.message;
     const channel = message.to && recipients.get(message.to.actor);
     if (!channel) throw new ChannelParseError("no pinned Discord recipient");
-    const content = ["Sent by a software agent.", ...summaryLines(message)].join("\n");
-    if (content.length > 2000 || /[\p{Cc}\p{Cf}]/u.test(content.replaceAll("\n", "")))
+    const content = [PREFIX, ...summaryLines(message)].join("\n");
+    if (!contentFits(content))
       throw new ChannelParseError("Discord content exceeds limit or contains controls");
     const body = {
       content,
@@ -133,6 +138,9 @@ export function createDiscordSend(
     return (await prepare(proposal, context)).wire;
   }
   return {
+    carriesProse(text) {
+      return contentFits([PREFIX, ...proseLines(text, "")].join("\n"));
+    },
     render,
     preview,
     async validate(wire, proposal, context) {

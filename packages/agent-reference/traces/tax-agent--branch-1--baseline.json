@@ -76,7 +76,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:97f13e8a727818ab659721284f78def7443098ac96a49f4183d8c73dac6ea092"
   },
@@ -354,7 +354,7 @@
       "caption": "The invoke message goes to The receiving agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:34866344732bd48d46454c27c0923ade102f6a53a557bbb41a37f3aabc59514a"
+        "sha-256:950e0de0212b539986481bffda97f46f2d3fc047a9f04d427d78bb9ee8ec7196"
       ]
     },
     {
@@ -787,21 +787,20 @@
       "caption": "The message is refused (representation-out-of-scope: representation not accepted); the core never sees it.",
       "gateRun": 1,
       "linked": [
-        "sha-256:28f2718751116ea63d366ddca251368d6d9ab3c66474ea66ab48d61c6d95c398"
+        "sha-256:c12ec82022364183b6df536163e17191534de5b064da4de0d27dc2eccbf2336a"
       ]
     },
     {
       "seq": 16,
       "step": 2,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:9549ad9ea6bf291bdf3b0b7ab72c12288dd6251fe30c87fb04344e8aff6000cf",
+      "actionDigest": "sha-256:76e0a70f8d6d3df43ad0bc2d93e82b0fc1f4fe03ef62fd0cfc05faf71d472a8b",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:tax-agent",
-        "operation": "urn:op:tax-agent",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-tax-agent-branch-1:owner-agent:0001",
         "recipient": "urn:fictional:tax-agent:subject",
-        "purpose": "urn:purpose:tax-agent",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -828,14 +827,13 @@
       "seq": 17,
       "step": 2,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:9549ad9ea6bf291bdf3b0b7ab72c12288dd6251fe30c87fb04344e8aff6000cf",
+      "actionDigest": "sha-256:76e0a70f8d6d3df43ad0bc2d93e82b0fc1f4fe03ef62fd0cfc05faf71d472a8b",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:tax-agent",
-        "operation": "urn:op:tax-agent",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-tax-agent-branch-1:owner-agent:0001",
         "recipient": "urn:fictional:tax-agent:subject",
-        "purpose": "urn:purpose:tax-agent",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -854,36 +852,21 @@
           "clause": "CORE-OUT-3"
         }
       ],
-      "resolution": {
-        "question": "Is A taxpayer a party I can send An accountant files a tax return to?",
-        "path": [
-          {
-            "at": "The tax authority's own list",
-            "kind": "own-list",
-            "says": "A taxpayer is accepted for An accountant files a tax return."
-          }
-        ],
-        "answer": "Accepted, for An accountant files a tax return only."
-      },
       "reason": "recipient-established",
-      "caption": "A taxpayer: Accepted, for An accountant files a tax return only.",
-      "gateRun": 1,
-      "linked": [
-        "sha-256:634bc61d950a708c6283540ec818286921c2b19401ba3bb170480e24d36e9ca9"
-      ]
+      "caption": "A taxpayer's agent is reached through the key pinned when the two were introduced.",
+      "gateRun": 1
     },
     {
       "seq": 18,
       "step": 2,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:9549ad9ea6bf291bdf3b0b7ab72c12288dd6251fe30c87fb04344e8aff6000cf",
+      "actionDigest": "sha-256:76e0a70f8d6d3df43ad0bc2d93e82b0fc1f4fe03ef62fd0cfc05faf71d472a8b",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:tax-agent",
-        "operation": "urn:op:tax-agent",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-tax-agent-branch-1:owner-agent:0001",
         "recipient": "urn:fictional:tax-agent:subject",
-        "purpose": "urn:purpose:tax-agent",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -905,14 +888,13 @@
       "seq": 19,
       "step": 2,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:9549ad9ea6bf291bdf3b0b7ab72c12288dd6251fe30c87fb04344e8aff6000cf",
+      "actionDigest": "sha-256:76e0a70f8d6d3df43ad0bc2d93e82b0fc1f4fe03ef62fd0cfc05faf71d472a8b",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:tax-agent",
-        "operation": "urn:op:tax-agent",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-tax-agent-branch-1:owner-agent:0001",
         "recipient": "urn:fictional:tax-agent:subject",
-        "purpose": "urn:purpose:tax-agent",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -934,14 +916,13 @@
       "seq": 20,
       "step": 2,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:9549ad9ea6bf291bdf3b0b7ab72c12288dd6251fe30c87fb04344e8aff6000cf",
+      "actionDigest": "sha-256:76e0a70f8d6d3df43ad0bc2d93e82b0fc1f4fe03ef62fd0cfc05faf71d472a8b",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:tax-agent",
-        "operation": "urn:op:tax-agent",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-tax-agent-branch-1:owner-agent:0001",
         "recipient": "urn:fictional:tax-agent:subject",
-        "purpose": "urn:purpose:tax-agent",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -963,14 +944,13 @@
       "seq": 21,
       "step": 2,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:9549ad9ea6bf291bdf3b0b7ab72c12288dd6251fe30c87fb04344e8aff6000cf",
+      "actionDigest": "sha-256:76e0a70f8d6d3df43ad0bc2d93e82b0fc1f4fe03ef62fd0cfc05faf71d472a8b",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:tax-agent",
-        "operation": "urn:op:tax-agent",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-tax-agent-branch-1:owner-agent:0001",
         "recipient": "urn:fictional:tax-agent:subject",
-        "purpose": "urn:purpose:tax-agent",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -1001,14 +981,13 @@
       "seq": 22,
       "step": 2,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:9549ad9ea6bf291bdf3b0b7ab72c12288dd6251fe30c87fb04344e8aff6000cf",
+      "actionDigest": "sha-256:76e0a70f8d6d3df43ad0bc2d93e82b0fc1f4fe03ef62fd0cfc05faf71d472a8b",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:tax-agent",
-        "operation": "urn:op:tax-agent",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-tax-agent-branch-1:owner-agent:0001",
         "recipient": "urn:fictional:tax-agent:subject",
-        "purpose": "urn:purpose:tax-agent",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -1020,21 +999,20 @@
       "caption": "The refuse message goes to The representative’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:76e30e06a31a9c8c6162d148241341358f477e3cd3dd4c2c2d2b7f800929e677"
+        "sha-256:1b47258d80947cc7f06cc4c77893b52853ace690465bfcc4611b41577c199441"
       ]
     },
     {
       "seq": 23,
       "step": 2,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:9549ad9ea6bf291bdf3b0b7ab72c12288dd6251fe30c87fb04344e8aff6000cf",
+      "actionDigest": "sha-256:76e0a70f8d6d3df43ad0bc2d93e82b0fc1f4fe03ef62fd0cfc05faf71d472a8b",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:tax-agent",
-        "operation": "urn:op:tax-agent",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-tax-agent-branch-1:owner-agent:0001",
         "recipient": "urn:fictional:tax-agent:subject",
-        "purpose": "urn:purpose:tax-agent",
         "evidence": []
       },
       "part": "transport",

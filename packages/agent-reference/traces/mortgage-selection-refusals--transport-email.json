@@ -72,9 +72,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:c6c41f4bc43353326ef9428562c4d901f5a9ef0c80c220d44e206878656d9450"
+    "statement": "sha-256:860dbb2df2f488d41c516cba6434d0903b098125d8aec9395b1ba412938000f9"
   },
   "standIns": [
     {
@@ -340,7 +340,7 @@
       "caption": "The describe message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a4e791942fd53ee91be3bc8e1b98831964b68adef040f4290ac7f5617fe77aef"
+        "sha-256:9abfeaf0160a19c578ddae93839bdf4c7c152c40def11b4efacd842604cdb47f"
       ]
     },
     {
@@ -605,7 +605,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -613,8 +613,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 1
     },
     {
@@ -673,7 +673,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:92c2e3554dfa3275a97eb2847163f5b8d06bd0f7400ab9ac06cca802c6dfa4d7"
+        "sha-256:7ca1182f1174d9c3f06d12b2784af0441a24976d156e9420646dcfb5173f1a54"
       ]
     },
     {
@@ -885,7 +885,7 @@
       "caption": "The description message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a2bbd8603423e83cf41992586eec5460bf6b52a829ae2b1d110fb95b63bfd02a"
+        "sha-256:51ae7eebd0cc6454c3249e096a1b412708ed0ff47b28ee126b626ad17ba6e1ca"
       ]
     },
     {
@@ -1992,7 +1992,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -2000,8 +2000,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 1
     },
     {
@@ -2060,7 +2060,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c73cf530f8c273ac6532117919467852d023d77501caadab824d7f1d4e3c4bbd"
+        "sha-256:5bfc345ddd598b8e61927286361fd77971746c0b42ba7aa702690c21f3ac9f58"
       ]
     },
     {
@@ -2351,7 +2351,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:daf2075726d2703572d1f43920570bd8a660c113a2a37b0c72aadae8a891e5d1"
+        "sha-256:4a3a77fffc7ea779b3a742b51c3cf92750927bb90b56d3106f484f973f62a7e6"
       ]
     },
     {
@@ -2805,7 +2805,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:3862a66595d75eb32555653db3645df7c8263757c91679579b4fa061c157c834"
+        "sha-256:4bcd03de72ee9dfa46e9cead35a91cee0967d9b5b8f4c58c7c22197683eaf473"
       ]
     },
     {
@@ -3088,7 +3088,7 @@
       "caption": "The propose message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:796ab23dfaeacf85a750ace6a7b0111e40298297a2427a5086bb26748004bbbf"
+        "sha-256:9ee4f63723e98d920499ccef51a12c02ca03e8f6279aa953593ad012135ec889"
       ]
     },
     {
@@ -3335,9 +3335,9 @@
       "agent": "sams-agent",
       "part": "record",
       "kind": "record",
-      "caption": "29 entries in this agent's hash-chained record; the chain verifies.",
+      "caption": "33 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:daf2075726d2703572d1f43920570bd8a660c113a2a37b0c72aadae8a891e5d1"
+        "sha-256:c6c6e1a3fde95b572cc7d6d7d01db2e18ebc85be62bc49bea1702876bfbb1235"
       ]
     },
     {
@@ -3346,9 +3346,9 @@
       "agent": "lender",
       "part": "record",
       "kind": "record",
-      "caption": "38 entries in this agent's hash-chained record; the chain verifies.",
+      "caption": "42 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:796ab23dfaeacf85a750ace6a7b0111e40298297a2427a5086bb26748004bbbf"
+        "sha-256:c781ee0ef04601543dc218ffb4e7df015ba0484569977713d7af5275f46710ca"
       ]
     }
   ],

@@ -73,9 +73,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:60ac94f8163f22732f499ebc9aa0047d1c452f015b205b32c2b3765395e84a4f"
+    "statement": "sha-256:41a427fa2e62b0b0382b6f2154bbe9ec6c77d0b4121661fe28a204b819c7da49"
   },
   "standIns": [
     {
@@ -245,7 +245,7 @@
       "caption": "The device maker's activity weekly total statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e6f6823881fadaba0a430307275c987e7ba44bba6c7c75830dfe21156884e316"
+        "sha-256:d4fb088c160b747496bbf88b2d3fc8dfc5d071470d3ba28484bb657a83a5728e"
       ]
     },
     {
@@ -574,7 +574,7 @@
       "caption": "The invoke message goes to The person’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8e7dc41622d7f51c74cc4609512dfc13f9c28f697a01450b4738ce25db584086"
+        "sha-256:a1025d810fdf87d6b4bb1531a7ef2b1752a227d895ba3bbfa7d9bdae95989fd9"
       ]
     },
     {
@@ -1037,21 +1037,20 @@
       "caption": "The message is refused (terms-not-acceptable: no agreement covers this exchange); the core never sees it.",
       "gateRun": 2,
       "linked": [
-        "sha-256:3df6bdf5bc56b17f011157536a2f44cd8e2d55e87191ac8255271d0326496d97"
+        "sha-256:0e142d0bfb6f26dd4563eb39ba247e9e70fe0dc8f3c81db0079e0a0d7c4df54a"
       ]
     },
     {
       "seq": 25,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:65b55a7ce34627d6bd86bff84c9ae2f30dc561af3b468a9cf3f60c3fd9c6c880",
+      "actionDigest": "sha-256:7dc10f8ec553917c010c8b8cdaf4e98b4e5b2eef691009f8f0085ca4abe728e2",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:wearable-data:request",
-        "operation": "urn:op:wearable-data:request",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-wearable-data-branch-1:receiver-agent:0001",
         "recipient": "urn:fictional:wearable-data:receiver",
-        "purpose": "urn:purpose:wearable-data",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -1078,14 +1077,13 @@
       "seq": 26,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:65b55a7ce34627d6bd86bff84c9ae2f30dc561af3b468a9cf3f60c3fd9c6c880",
+      "actionDigest": "sha-256:7dc10f8ec553917c010c8b8cdaf4e98b4e5b2eef691009f8f0085ca4abe728e2",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:wearable-data:request",
-        "operation": "urn:op:wearable-data:request",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-wearable-data-branch-1:receiver-agent:0001",
         "recipient": "urn:fictional:wearable-data:receiver",
-        "purpose": "urn:purpose:wearable-data",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -1104,36 +1102,21 @@
           "clause": "CORE-OUT-3"
         }
       ],
-      "resolution": {
-        "question": "Is The insurer a party I can send Request the needed information to?",
-        "path": [
-          {
-            "at": "The person's own list",
-            "kind": "own-list",
-            "says": "The insurer is accepted for Request the needed information."
-          }
-        ],
-        "answer": "Accepted, for Request the needed information only."
-      },
       "reason": "recipient-established",
-      "caption": "The insurer: Accepted, for Request the needed information only.",
-      "gateRun": 1,
-      "linked": [
-        "sha-256:98122522371766f33d67c07b970495a52bde06fc08f416f7450d85fd5cd2c25c"
-      ]
+      "caption": "The insurer's agent is reached through the key pinned when the two were introduced.",
+      "gateRun": 1
     },
     {
       "seq": 27,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:65b55a7ce34627d6bd86bff84c9ae2f30dc561af3b468a9cf3f60c3fd9c6c880",
+      "actionDigest": "sha-256:7dc10f8ec553917c010c8b8cdaf4e98b4e5b2eef691009f8f0085ca4abe728e2",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:wearable-data:request",
-        "operation": "urn:op:wearable-data:request",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-wearable-data-branch-1:receiver-agent:0001",
         "recipient": "urn:fictional:wearable-data:receiver",
-        "purpose": "urn:purpose:wearable-data",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -1155,14 +1138,13 @@
       "seq": 28,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:65b55a7ce34627d6bd86bff84c9ae2f30dc561af3b468a9cf3f60c3fd9c6c880",
+      "actionDigest": "sha-256:7dc10f8ec553917c010c8b8cdaf4e98b4e5b2eef691009f8f0085ca4abe728e2",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:wearable-data:request",
-        "operation": "urn:op:wearable-data:request",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-wearable-data-branch-1:receiver-agent:0001",
         "recipient": "urn:fictional:wearable-data:receiver",
-        "purpose": "urn:purpose:wearable-data",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -1184,14 +1166,13 @@
       "seq": 29,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:65b55a7ce34627d6bd86bff84c9ae2f30dc561af3b468a9cf3f60c3fd9c6c880",
+      "actionDigest": "sha-256:7dc10f8ec553917c010c8b8cdaf4e98b4e5b2eef691009f8f0085ca4abe728e2",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:wearable-data:request",
-        "operation": "urn:op:wearable-data:request",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-wearable-data-branch-1:receiver-agent:0001",
         "recipient": "urn:fictional:wearable-data:receiver",
-        "purpose": "urn:purpose:wearable-data",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -1213,14 +1194,13 @@
       "seq": 30,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:65b55a7ce34627d6bd86bff84c9ae2f30dc561af3b468a9cf3f60c3fd9c6c880",
+      "actionDigest": "sha-256:7dc10f8ec553917c010c8b8cdaf4e98b4e5b2eef691009f8f0085ca4abe728e2",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:wearable-data:request",
-        "operation": "urn:op:wearable-data:request",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-wearable-data-branch-1:receiver-agent:0001",
         "recipient": "urn:fictional:wearable-data:receiver",
-        "purpose": "urn:purpose:wearable-data",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -1251,14 +1231,13 @@
       "seq": 31,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:65b55a7ce34627d6bd86bff84c9ae2f30dc561af3b468a9cf3f60c3fd9c6c880",
+      "actionDigest": "sha-256:7dc10f8ec553917c010c8b8cdaf4e98b4e5b2eef691009f8f0085ca4abe728e2",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:wearable-data:request",
-        "operation": "urn:op:wearable-data:request",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-wearable-data-branch-1:receiver-agent:0001",
         "recipient": "urn:fictional:wearable-data:receiver",
-        "purpose": "urn:purpose:wearable-data",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -1270,21 +1249,20 @@
       "caption": "The refuse message goes to The insurer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:fa8eaf46b9bebb9017b00c6e0686820d2f9fcb1401f13dc5c78572c1989d551a"
+        "sha-256:180e250d38df33a9b10926e3949fb9db84ffab45520c6b15338b31f80a179bdc"
       ]
     },
     {
       "seq": 32,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:65b55a7ce34627d6bd86bff84c9ae2f30dc561af3b468a9cf3f60c3fd9c6c880",
+      "actionDigest": "sha-256:7dc10f8ec553917c010c8b8cdaf4e98b4e5b2eef691009f8f0085ca4abe728e2",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:wearable-data:request",
-        "operation": "urn:op:wearable-data:request",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-wearable-data-branch-1:receiver-agent:0001",
         "recipient": "urn:fictional:wearable-data:receiver",
-        "purpose": "urn:purpose:wearable-data",
         "evidence": []
       },
       "part": "transport",

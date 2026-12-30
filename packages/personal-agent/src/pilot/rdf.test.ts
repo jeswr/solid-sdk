@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { JsonLdParser } from "jsonld-streaming-parser";
+import { parseRdf } from "@jeswr/fetch-rdf";
 import { DataFactory, type Quad, Store, Writer } from "n3";
 import { beforeAll, describe, expect, it } from "vitest";
 import { AWP, DPV, DPV_VALIDATION, FIXTURE } from "./profile/vocabulary.js";
@@ -23,16 +23,8 @@ function ntriples(quads: readonly Quad[]): string[] {
 }
 
 async function parseJsonLd(doc: unknown): Promise<Quad[]> {
-  const parser = new JsonLdParser();
-  const out: Quad[] = [];
-  await new Promise<void>((resolve, reject) => {
-    parser.on("data", (q: Quad) => out.push(q));
-    parser.on("error", reject);
-    parser.on("end", () => resolve());
-    parser.write(JSON.stringify(doc));
-    parser.end();
-  });
-  return out;
+  const store = await parseRdf(JSON.stringify(doc), "application/ld+json");
+  return store.getQuads(null, null, null, null);
 }
 
 let ev: RuntimeEvidence;
@@ -117,6 +109,9 @@ describe("RDF evidence from runtime ledgers", () => {
     for (const [id, r] of Object.entries(graph.reports)) {
       expect(r.entries, id).toBeGreaterThan(0);
       expect(r.mapped.verification, id).toBeGreaterThan(0);
+      // A message that went out has a type and a result that the vocabulary does not declare.
+      expect(r.unmappedFields["activity.activityType"], id).toBeGreaterThan(0);
+      expect(r.unmappedFields["outcome.conclusion"], id).toBeGreaterThan(0);
     }
   });
 
@@ -205,10 +200,18 @@ describe("competency queries over runtime evidence", () => {
 
   it("CT-05: each permitted action traces to a mandate by digest, ODRL action and DPV purpose", () => {
     const rows = runQuery(store, q("CQ-CT05"));
-    expect(rows.length).toBeGreaterThanOrEqual(2);
+    // A permission without an id is named by its digest, so the contracting mandate appears too.
+    const purposes = (kind: string) =>
+      new Set(rows.filter((r) => r.mandate?.endsWith(`:${kind}`)).map((r) => r.purpose));
+    expect(purposes("scheduling")).toEqual(new Set(["dpv:CommunicationManagement"]));
+    expect(purposes("contracting")).toEqual(
+      new Set([
+        "dpv:ResearchAndDevelopment",
+        "https://example.org/awp-fixture#PredictiveMaintenance",
+      ]),
+    );
     for (const r of rows) {
       expect(r.requested).toBe("odrl:use");
-      expect(r.purpose).toBe("dpv:CommunicationManagement");
       expect(r.basis).toBe("awpb:autonomous");
       expect(r.digest).toMatch(/^sha-256:[0-9a-f]{64}$/);
     }

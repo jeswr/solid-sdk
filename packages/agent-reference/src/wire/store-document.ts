@@ -8,7 +8,12 @@ import { XSD } from "../model/named-values.js";
 import { RDF_TYPE } from "../model/store/common.js";
 import { AWP, ODRL, PROV, SCHEMA } from "../profile/vocabulary.js";
 import { ODRL_CONTEXT } from "./contexts.js";
-import { STORE_CONTEXT, storeJsonLdLoader } from "./store-contexts.js";
+import {
+  REJECTION_CONTEXT,
+  RELEASE_CONTEXT,
+  STORE_CONTEXT,
+  storeJsonLdLoader,
+} from "./store-contexts.js";
 import { readNQuads, writeNQuads } from "./store-quads.js";
 
 const prefixes = {
@@ -141,7 +146,17 @@ export async function linkedViewOfProjection<Kind extends string>(
     );
   // The store context already aliases credential terms such as issuer. Adding the
   // VC context can redefine protected terms such as kid. Other terms keep their IRIs.
-  const context = uses(prefixes.odrl) ? [ODRL_CONTEXT, STORE_CONTEXT] : STORE_CONTEXT;
+  const has = (...terms: string[]) =>
+    quads.some(
+      ({ predicate }) =>
+        predicate.value.startsWith(AWP) && terms.includes(predicate.value.slice(AWP.length)),
+    );
+  const storeContext = has("stoppedActionId", "stoppedActionDigest", "releaseDecision")
+    ? RELEASE_CONTEXT
+    : has("rejectionFirstAt", "rejectionLastAt", "rejectionSizeCount")
+      ? REJECTION_CONTEXT
+      : STORE_CONTEXT;
+  const context = uses(prefixes.odrl) ? [ODRL_CONTEXT, storeContext] : storeContext;
   const compacted = await jsonld.compact(
     expandedStore(quads),
     context as unknown as NonNullable<Parameters<typeof jsonld.compact>[1]>,

@@ -67,7 +67,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:4a45f407a6976e9d47ba56665fb3bfd64e9d2447b671de595abc0547f389620d"
   },
@@ -247,7 +247,7 @@
       "caption": "The publisher's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:503953e8d6f30e9dc11a75caa4975695bf7390b0d7ead42c81acbdf66854fd00"
+        "sha-256:4cd596701e951767c494294c3d55cda82a2a212717586e761ee5bbefc43abcc5"
       ]
     },
     {
@@ -543,7 +543,7 @@
       "caption": "The invoke message goes to The publisher’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ced122237cffebeb0fac08827a4a598d39ad47cc82a130e642a612b1d0301d6f"
+        "sha-256:e9071c086523faf8d704876c54f5f5e9fd538bc8c0f82131012adeab3843494a"
       ]
     },
     {
@@ -961,7 +961,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:8ebffd959b03f899494c78167f0f575d3b0d49edc37a5e1ea47cd4295db847ac"
+        "sha-256:0033efdea3360198d3f7a50c5927b212afc34d0adf25cda5da00246358b1eb1e"
       ]
     },
     {
@@ -1393,7 +1393,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e69d1e68ff78f2d77e13a3fbc2e725679e08e31251f2917eeca9a28208aa1e4a"
+        "sha-256:39a4b3cdbf929166a4fc1509832909760ca245acda2f53aa402f2f7d7fc6cc00"
       ]
     },
     {
@@ -1402,10 +1402,15 @@
       "agent": "owner-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:d0a0908c308d0bddbf935814411491e112d88f00f49d29c4c2cae912c4a98bcc",
       "reason": "context-not-clear",
+      "rule": {
+        "id": "UNS-9",
+        "text": "Free text leaves without approval only when every item behind it could be sent too."
+      },
       "chat": {
         "who": "agent",
-        "text": "May I send this exact text to The model developer for No training terms?\nThis is a fictional article offered for reading. Its publisher does not grant permission to train models on this copy."
+        "text": "May I send this exact text to The model developer for No training terms?\n\nProposed text:\n> This is a fictional article offered for reading. Its publisher does not grant permission to train models on this copy.\n\nIt goes with urn:awp:representation:74809210e40e3b07f3702d8ebb555981:1794560400000, The publisher's unstructured content statement (urn:scenario:no-training-terms:original) and text/plain (urn:content:no-training-terms:original). The task context is not clear for this text, recipient and purpose."
       },
       "caption": "The text is held before release; approval binds message digest sha-256:8f3c5504d2165df60b495f7dd5f963635d773863f118722426f948698ef3848f."
     },
@@ -1941,7 +1946,7 @@
       "caption": "The invoke message goes to The model developer’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:b5517fd0db1645ad4c67c5468abdbe89836e58012d0d54a30d76d0888c62d98b"
+        "sha-256:baaa9e46943c9e888b24806c417f85f50890c094baa5954dce49092aad751302"
       ]
     },
     {
@@ -2572,7 +2577,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0baf7ac8436a6d6b36949391c27ead4c8b272fae92c9d16d6fd812fd8fe09ccc"
+        "sha-256:26b5e62251ddb8827db875cc87b41c739e149508b73a6311a2d2b2ff68ef25da"
       ]
     },
     {
@@ -2867,7 +2872,7 @@
       "caption": "The action goes: take the next step in A person decides on the original content with The model developer.",
       "gateRun": 2,
       "linked": [
-        "sha-256:7950f68e8b2334c01bf7a91474083ae3435e216f92595d03557503e306a90e36"
+        "sha-256:01f57ca275fe5a9edbadc1d59946d2faab03041d3a7d7cc4cee0e4adb007fd12"
       ]
     }
   ],

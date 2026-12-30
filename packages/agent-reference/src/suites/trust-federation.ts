@@ -11,6 +11,7 @@ import {
   type FederationKey,
   federationKeyCurrent,
   LAST_EXPIRY_SECONDS,
+  sharedScope,
 } from "../wire/federation.js";
 export interface FederationPolicy {
   readonly anchor: string;
@@ -108,8 +109,8 @@ export async function verifyFederationChain(
       claims: readonly string[],
       purposes: readonly string[],
     ) => ({
-      claims: allowed.claims.filter((type) => claims.includes(type)),
-      purposes: allowed.purposes.filter((purpose) => purposes.includes(purpose)),
+      claims: sharedScope(allowed.claims, claims),
+      purposes: sharedScope(allowed.purposes, purposes),
     });
     for (let i = 0; i < statements.length; i++) {
       const { value } = statements[i]!;
@@ -232,7 +233,13 @@ export async function verifyFederationChain(
   }
 }
 
-import { type Resolution, TrustResolver, type TrustResolverOptions } from "../trust/resolver.js";
+import {
+  type Resolution,
+  type SourceQuery,
+  type StatementKey,
+  TrustResolver,
+  type TrustResolverOptions,
+} from "../trust/resolver.js";
 export class PresentedFederationResolver extends TrustResolver {
   private checked?: Awaited<ReturnType<typeof verifyFederationChain>>;
   constructor(
@@ -307,9 +314,30 @@ export class PresentedFederationResolver extends TrustResolver {
   private covers(purpose: string | undefined): boolean {
     return purpose !== undefined && [this.policy.purpose].flat().includes(purpose);
   }
-  // CORE-K-3: the principal's own-list block prevails over a verified presented chain.
+  protected override registerStatement(input: SourceQuery): StatementKey | undefined {
+    const { key, expires } = this.checked ?? {};
+    if (
+      !key ||
+      expires === undefined ||
+      input.source !== this.policy.subject ||
+      !this.policy.claimTypes.includes(input.claimType)
+    )
+      return undefined;
+    const resolution = this.federationSource(input);
+    return {
+      key: { ...key, subject: input.source, role: "issuer" },
+      resolution: { ...resolution, expires: new Date(expires * 1000).toISOString() },
+    };
+  }
+
   override resolveSource(input: Parameters<TrustResolver["resolveSource"]>[0]): Resolution {
-    if (input.source !== this.policy.subject) return super.resolveSource(input);
+    if (this.pinnedOnly || input.source !== this.policy.subject || this.hasSourceRule(input))
+      return super.resolveSource(input);
+    return this.federationSource(input);
+  }
+
+  // A presented chain can verify a key while the principal's rules decide reliance.
+  private federationSource(input: SourceQuery): Resolution {
     const question = "Is the presented lender authoritative for this statement?";
     const covered = this.policy.claimTypes.includes(input.claimType) && this.covers(input.purpose);
     return (

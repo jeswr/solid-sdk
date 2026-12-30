@@ -63,9 +63,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:792637a45878c98d63b5dda82a90337b914b4828ae65329e84bcb753413e2a82"
+    "statement": "sha-256:d5c96b658835641600e443a80df88bf76788af041914ba5eb805333b42f2b91f"
   },
   "standIns": [
     {
@@ -240,7 +240,7 @@
       "caption": "The patient's health allergy statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0bcb89a30e06c79305d7c8b3c8ca77177f795224e25e21851f381663e04a761a"
+        "sha-256:a26166930f1fef8dcd2e362e428ee8aecd4f9907bce7464b5ec6350ce1c46c4d"
       ]
     },
     {
@@ -435,7 +435,7 @@
       "caption": "The clinician's health allergy statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:6132188a94c60c4b97c23f228db7d3aea86e974e67824f28b7b66f940109c978"
+        "sha-256:de3646423ebda2cf36e64406172e6b4624fc3a15b4f4e8b5cdefbde3b545f3fc"
       ]
     },
     {
@@ -471,7 +471,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "fitness",
-      "verdict": "pass",
+      "verdict": "fail",
       "refs": [
         {
           "layer": "reliance",
@@ -504,7 +504,7 @@
       "caption": "Both statements stay on record. The better source is used for this purpose.",
       "gateRun": 3,
       "linked": [
-        "sha-256:4878219ae75fa215abc4b4b41938d30bacb3408c24bf5381041a6ba10c9a1c15"
+        "sha-256:ce7048451696b80d8f2998e355e3bbd6c6cd1a48f0fcba9f72dc06da4f3ebab2"
       ]
     },
     {
@@ -668,7 +668,7 @@
       "caption": "The old practice holding original statements's old estimate statement is admitted.",
       "gateRun": 4,
       "linked": [
-        "sha-256:65bbce36cd9c728354c0fa4483e12398661e43c9308744fea4fc9fbb04999bdf"
+        "sha-256:b9626e73c5c54293e25d5ce79ca1f7cad4fd9ec5306c12f02e7f1d47bd0848fb"
       ]
     },
     {

@@ -81,9 +81,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:8d129da7fb7efdfea33e5f231057a9b8e6cf9abef4a4e94a8d3b0f183cd9a27e"
+    "statement": "sha-256:659e562cc58716a07f9a4520541b09b57629cc89a91a2db6ef9350fb6b353815"
   },
   "standIns": [
     {
@@ -262,7 +262,7 @@
       "caption": "The credit reference agency's payment status statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:85312ee5bf8dcef5aeeb6996c0f3a0d11b5f86a8625dab4effb9bcb9f11b9d40"
+        "sha-256:fdd897995815a4c2c52531ac12e18188f56d007e4233cf362275ea55da8cb038"
       ]
     },
     {
@@ -461,7 +461,7 @@
       "caption": "The lender which received the payment's payment status statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:11f194ce066bcc312effb1413181ac19724c4b360bc94fa73a7968d89a00f266"
+        "sha-256:f2b8e835bbc828c97aa01f20dc110e7bc848504cc4ad6abe289733428d0e8d6c"
       ]
     },
     {
@@ -501,7 +501,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "fitness",
-      "verdict": "pass",
+      "verdict": "fail",
       "refs": [
         {
           "layer": "reliance",
@@ -534,7 +534,7 @@
       "caption": "Both statements stay on record. The better source is used for this purpose.",
       "gateRun": 3,
       "linked": [
-        "sha-256:952518192746b5757c583a3dfc3515d625bd50ad7a3d6fed18b7aff2ba1a34dd"
+        "sha-256:083704a0989da8f9c3c9f102bb893a7318f652953a76ed7199f8ea1c126d1c18"
       ]
     },
     {
@@ -595,6 +595,40 @@
       },
       "part": "outbound-gate",
       "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-2"
+        },
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-2"
+        }
+      ],
+      "reason": "within-mandate",
+      "caption": "The lender which received the payment's payment status statement: The person's mandate lets it go.",
+      "gateRun": 1
+    },
+    {
+      "seq": 20,
+      "step": 2,
+      "agent": "owner-agent",
+      "actionDigest": "sha-256:58cccaf0d1c4c932adbe142d96dbb111660e7568dedeec231f24ce998b54410e",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:credit-file-dispute:agreement",
+        "operation": "urn:op:credit-file-dispute:agreement",
+        "conversation": "urn:awp:engine-credit-file-dispute-main:owner-agent:0001",
+        "recipient": "urn:fictional:credit-file-dispute:agency",
+        "purpose": "urn:purpose:credit-file-dispute",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
       "check": "recipient",
       "verdict": "pass",
       "refs": [
@@ -628,7 +662,7 @@
       ]
     },
     {
-      "seq": 20,
+      "seq": 21,
       "step": 2,
       "agent": "owner-agent",
       "actionDigest": "sha-256:58cccaf0d1c4c932adbe142d96dbb111660e7568dedeec231f24ce998b54410e",
@@ -657,7 +691,7 @@
       "gateRun": 1
     },
     {
-      "seq": 21,
+      "seq": 22,
       "step": 2,
       "agent": "owner-agent",
       "actionDigest": "sha-256:58cccaf0d1c4c932adbe142d96dbb111660e7568dedeec231f24ce998b54410e",
@@ -686,7 +720,7 @@
       "gateRun": 1
     },
     {
-      "seq": 22,
+      "seq": 23,
       "step": 2,
       "agent": "owner-agent",
       "actionDigest": "sha-256:58cccaf0d1c4c932adbe142d96dbb111660e7568dedeec231f24ce998b54410e",
@@ -715,7 +749,7 @@
       "gateRun": 1
     },
     {
-      "seq": 23,
+      "seq": 24,
       "step": 2,
       "agent": "owner-agent",
       "actionDigest": "sha-256:58cccaf0d1c4c932adbe142d96dbb111660e7568dedeec231f24ce998b54410e",
@@ -744,7 +778,7 @@
       "gateRun": 1
     },
     {
-      "seq": 24,
+      "seq": 25,
       "step": 2,
       "agent": "owner-agent",
       "actionDigest": "sha-256:58cccaf0d1c4c932adbe142d96dbb111660e7568dedeec231f24ce998b54410e",
@@ -780,7 +814,7 @@
       ]
     },
     {
-      "seq": 25,
+      "seq": 26,
       "step": 2,
       "agent": "owner-agent",
       "actionDigest": "sha-256:58cccaf0d1c4c932adbe142d96dbb111660e7568dedeec231f24ce998b54410e",
@@ -809,7 +843,7 @@
       "gateRun": 1
     },
     {
-      "seq": 26,
+      "seq": 27,
       "step": 2,
       "agent": "owner-agent",
       "actionDigest": "sha-256:58cccaf0d1c4c932adbe142d96dbb111660e7568dedeec231f24ce998b54410e",
@@ -847,7 +881,7 @@
       "gateRun": 1
     },
     {
-      "seq": 27,
+      "seq": 28,
       "step": 2,
       "agent": "owner-agent",
       "actionDigest": "sha-256:58cccaf0d1c4c932adbe142d96dbb111660e7568dedeec231f24ce998b54410e",
@@ -869,11 +903,11 @@
       "caption": "The propose message goes to The credit reference agency’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:69e968d318a94b6057c082c8c45655b6be6c6febfba474c4242e90da3ccbaa64"
+        "sha-256:173e5716b2aaf9b0efc97ccdfa652bf10a259af82dbd920db31d561905bb0791"
       ]
     },
     {
-      "seq": 28,
+      "seq": 29,
       "step": 2,
       "agent": "owner-agent",
       "actionDigest": "sha-256:58cccaf0d1c4c932adbe142d96dbb111660e7568dedeec231f24ce998b54410e",
@@ -1083,7 +1117,7 @@
       "gateRun": 1
     },
     {
-      "seq": 29,
+      "seq": 30,
       "step": 3,
       "agent": "agency-agent",
       "part": "transport",
@@ -1301,7 +1335,7 @@
       "gateRun": 1
     },
     {
-      "seq": 30,
+      "seq": 31,
       "step": 3,
       "agent": "agency-agent",
       "part": "inbound-gate",
@@ -1329,7 +1363,7 @@
       "gateRun": 1
     },
     {
-      "seq": 31,
+      "seq": 32,
       "step": 3,
       "agent": "agency-agent",
       "part": "inbound-gate",
@@ -1372,7 +1406,7 @@
       ]
     },
     {
-      "seq": 32,
+      "seq": 33,
       "step": 3,
       "agent": "agency-agent",
       "part": "inbound-gate",
@@ -1395,7 +1429,7 @@
       "gateRun": 1
     },
     {
-      "seq": 33,
+      "seq": 34,
       "step": 3,
       "agent": "agency-agent",
       "part": "inbound-gate",
@@ -1426,7 +1460,7 @@
       ]
     },
     {
-      "seq": 34,
+      "seq": 35,
       "step": 3,
       "agent": "agency-agent",
       "part": "inbound-gate",
@@ -1459,7 +1493,7 @@
       "gateRun": 1
     },
     {
-      "seq": 35,
+      "seq": 36,
       "step": 3,
       "agent": "agency-agent",
       "part": "inbound-gate",
@@ -1471,11 +1505,11 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1faf8622d1e609cad7c9a166109d96aa67cd71bdebd93f883280848c363462f2"
+        "sha-256:0fc10400fe2c5b19f8b0a0838fb97f25ae20fec629469be9e37491f71f5d68f0"
       ]
     },
     {
-      "seq": 36,
+      "seq": 37,
       "step": 3,
       "agent": "agency-agent",
       "part": "memory",
@@ -1505,7 +1539,7 @@
       ]
     },
     {
-      "seq": 37,
+      "seq": 38,
       "step": 3,
       "agent": "agency-agent",
       "part": "core",
@@ -1513,10 +1547,10 @@
       "caption": "The core proposes to take the next step in Form the data-use agreement with The person."
     },
     {
-      "seq": 38,
+      "seq": 39,
       "step": 3,
       "agent": "agency-agent",
-      "actionDigest": "sha-256:6602502628e98b07fd6d498bcfd833af0544ff58f80d991186b74cbabe8213ea",
+      "actionDigest": "sha-256:92a0fadac2156cd5ba6c17b6be76b87acaf76279a073cd18dc66a2627f623c1f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:credit-file-dispute:agreement",
@@ -1547,10 +1581,10 @@
       "gateRun": 1
     },
     {
-      "seq": 39,
+      "seq": 40,
       "step": 3,
       "agent": "agency-agent",
-      "actionDigest": "sha-256:6602502628e98b07fd6d498bcfd833af0544ff58f80d991186b74cbabe8213ea",
+      "actionDigest": "sha-256:92a0fadac2156cd5ba6c17b6be76b87acaf76279a073cd18dc66a2627f623c1f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:credit-file-dispute:agreement",
@@ -1595,10 +1629,10 @@
       ]
     },
     {
-      "seq": 40,
+      "seq": 41,
       "step": 3,
       "agent": "agency-agent",
-      "actionDigest": "sha-256:6602502628e98b07fd6d498bcfd833af0544ff58f80d991186b74cbabe8213ea",
+      "actionDigest": "sha-256:92a0fadac2156cd5ba6c17b6be76b87acaf76279a073cd18dc66a2627f623c1f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:credit-file-dispute:agreement",
@@ -1624,10 +1658,10 @@
       "gateRun": 1
     },
     {
-      "seq": 41,
+      "seq": 42,
       "step": 3,
       "agent": "agency-agent",
-      "actionDigest": "sha-256:6602502628e98b07fd6d498bcfd833af0544ff58f80d991186b74cbabe8213ea",
+      "actionDigest": "sha-256:92a0fadac2156cd5ba6c17b6be76b87acaf76279a073cd18dc66a2627f623c1f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:credit-file-dispute:agreement",
@@ -1653,10 +1687,10 @@
       "gateRun": 1
     },
     {
-      "seq": 42,
+      "seq": 43,
       "step": 3,
       "agent": "agency-agent",
-      "actionDigest": "sha-256:6602502628e98b07fd6d498bcfd833af0544ff58f80d991186b74cbabe8213ea",
+      "actionDigest": "sha-256:92a0fadac2156cd5ba6c17b6be76b87acaf76279a073cd18dc66a2627f623c1f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:credit-file-dispute:agreement",
@@ -1682,10 +1716,10 @@
       "gateRun": 1
     },
     {
-      "seq": 43,
+      "seq": 44,
       "step": 3,
       "agent": "agency-agent",
-      "actionDigest": "sha-256:6602502628e98b07fd6d498bcfd833af0544ff58f80d991186b74cbabe8213ea",
+      "actionDigest": "sha-256:92a0fadac2156cd5ba6c17b6be76b87acaf76279a073cd18dc66a2627f623c1f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:credit-file-dispute:agreement",
@@ -1720,10 +1754,10 @@
       "gateRun": 1
     },
     {
-      "seq": 44,
+      "seq": 45,
       "step": 3,
       "agent": "agency-agent",
-      "actionDigest": "sha-256:6602502628e98b07fd6d498bcfd833af0544ff58f80d991186b74cbabe8213ea",
+      "actionDigest": "sha-256:92a0fadac2156cd5ba6c17b6be76b87acaf76279a073cd18dc66a2627f623c1f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:credit-file-dispute:agreement",
@@ -1742,14 +1776,14 @@
       "caption": "The accept message goes to The person’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f35985af835f0ca0ccd1d42c758bcd6a5f5d2ae8036c1cec7d0a451a0d2ad645"
+        "sha-256:3c6160a41a502334b323ebb9ce1e86881ed974b7ee46128eb3e2c2cca1237de1"
       ]
     },
     {
-      "seq": 45,
+      "seq": 46,
       "step": 3,
       "agent": "agency-agent",
-      "actionDigest": "sha-256:6602502628e98b07fd6d498bcfd833af0544ff58f80d991186b74cbabe8213ea",
+      "actionDigest": "sha-256:92a0fadac2156cd5ba6c17b6be76b87acaf76279a073cd18dc66a2627f623c1f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:credit-file-dispute:agreement",
@@ -1884,7 +1918,7 @@
       "gateRun": 1
     },
     {
-      "seq": 46,
+      "seq": 47,
       "step": 4,
       "agent": "owner-agent",
       "part": "transport",
@@ -2026,7 +2060,7 @@
       "gateRun": 4
     },
     {
-      "seq": 47,
+      "seq": 48,
       "step": 4,
       "agent": "owner-agent",
       "part": "inbound-gate",
@@ -2054,7 +2088,7 @@
       "gateRun": 4
     },
     {
-      "seq": 48,
+      "seq": 49,
       "step": 4,
       "agent": "owner-agent",
       "part": "inbound-gate",
@@ -2078,7 +2112,7 @@
       "gateRun": 4
     },
     {
-      "seq": 49,
+      "seq": 50,
       "step": 4,
       "agent": "owner-agent",
       "part": "inbound-gate",
@@ -2101,7 +2135,7 @@
       "gateRun": 4
     },
     {
-      "seq": 50,
+      "seq": 51,
       "step": 4,
       "agent": "owner-agent",
       "part": "inbound-gate",
@@ -2125,7 +2159,7 @@
       "gateRun": 4
     },
     {
-      "seq": 51,
+      "seq": 52,
       "step": 4,
       "agent": "owner-agent",
       "part": "inbound-gate",
@@ -2144,7 +2178,7 @@
       "gateRun": 4
     },
     {
-      "seq": 52,
+      "seq": 53,
       "step": 4,
       "agent": "owner-agent",
       "part": "inbound-gate",
@@ -2156,18 +2190,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:dbd65949bf467dce02c0938af9a0c0c27c47b94b67ff258e7666acf300cc4c68"
-      ]
-    },
-    {
-      "seq": 53,
-      "step": 5,
-      "agent": "agency-agent",
-      "part": "record",
-      "kind": "record",
-      "caption": "Duty audit: Notification pending.",
-      "linked": [
-        "sha-256:cf48e6336a256cebdfc2c28ac4170f9b1d5cd17186ddf76064dcaedab9db8cd3"
+        "sha-256:8c485a61b0ca51740a840f2a4bb43e776f50f72eb031f0fae526cb548a47d3b8"
       ]
     },
     {
@@ -2178,11 +2201,22 @@
       "kind": "record",
       "caption": "Duty audit: Notification pending.",
       "linked": [
-        "sha-256:cf48e6336a256cebdfc2c28ac4170f9b1d5cd17186ddf76064dcaedab9db8cd3"
+        "sha-256:2360dbdb4567dce09a1dfac73e0aafaffa5814a8a5752fb333bf2037c0f7af30"
       ]
     },
     {
       "seq": 55,
+      "step": 5,
+      "agent": "agency-agent",
+      "part": "record",
+      "kind": "record",
+      "caption": "Duty audit: Notification pending.",
+      "linked": [
+        "sha-256:2360dbdb4567dce09a1dfac73e0aafaffa5814a8a5752fb333bf2037c0f7af30"
+      ]
+    },
+    {
+      "seq": 56,
       "step": 5,
       "agent": "agency-agent",
       "part": "core",
@@ -2190,7 +2224,7 @@
       "caption": "The core proposes to take the next step in Acknowledge an incident notice with The person."
     },
     {
-      "seq": 56,
+      "seq": 57,
       "step": 5,
       "agent": "agency-agent",
       "actionDigest": "sha-256:c972e05b0c97c477a37762520d888c79c6380750ec9bfbdf3b5eb13df9e4fe86",
@@ -2224,7 +2258,7 @@
       "gateRun": 2
     },
     {
-      "seq": 57,
+      "seq": 58,
       "step": 5,
       "agent": "agency-agent",
       "actionDigest": "sha-256:c972e05b0c97c477a37762520d888c79c6380750ec9bfbdf3b5eb13df9e4fe86",
@@ -2272,7 +2306,7 @@
       ]
     },
     {
-      "seq": 58,
+      "seq": 59,
       "step": 5,
       "agent": "agency-agent",
       "actionDigest": "sha-256:c972e05b0c97c477a37762520d888c79c6380750ec9bfbdf3b5eb13df9e4fe86",
@@ -2301,7 +2335,7 @@
       "gateRun": 2
     },
     {
-      "seq": 59,
+      "seq": 60,
       "step": 5,
       "agent": "agency-agent",
       "actionDigest": "sha-256:c972e05b0c97c477a37762520d888c79c6380750ec9bfbdf3b5eb13df9e4fe86",
@@ -2330,7 +2364,7 @@
       "gateRun": 2
     },
     {
-      "seq": 60,
+      "seq": 61,
       "step": 5,
       "agent": "agency-agent",
       "actionDigest": "sha-256:c972e05b0c97c477a37762520d888c79c6380750ec9bfbdf3b5eb13df9e4fe86",
@@ -2359,7 +2393,7 @@
       "gateRun": 2
     },
     {
-      "seq": 61,
+      "seq": 62,
       "step": 5,
       "agent": "agency-agent",
       "actionDigest": "sha-256:c972e05b0c97c477a37762520d888c79c6380750ec9bfbdf3b5eb13df9e4fe86",
@@ -2388,7 +2422,7 @@
       "gateRun": 2
     },
     {
-      "seq": 62,
+      "seq": 63,
       "step": 5,
       "agent": "agency-agent",
       "actionDigest": "sha-256:c972e05b0c97c477a37762520d888c79c6380750ec9bfbdf3b5eb13df9e4fe86",
@@ -2426,7 +2460,7 @@
       "gateRun": 2
     },
     {
-      "seq": 63,
+      "seq": 64,
       "step": 5,
       "agent": "agency-agent",
       "actionDigest": "sha-256:c972e05b0c97c477a37762520d888c79c6380750ec9bfbdf3b5eb13df9e4fe86",
@@ -2448,11 +2482,11 @@
       "caption": "The invoke message goes to The person’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:25f164c25b548f443c213f56270c5a0a0435fbad9873aaed17bca0b02ff7c4cd"
+        "sha-256:9d52d889ab503dcf0e8b5af4e3a63676438c4c90f9d680e79994e884c415fad1"
       ]
     },
     {
-      "seq": 64,
+      "seq": 65,
       "step": 5,
       "agent": "agency-agent",
       "actionDigest": "sha-256:c972e05b0c97c477a37762520d888c79c6380750ec9bfbdf3b5eb13df9e4fe86",
@@ -2597,7 +2631,7 @@
       "gateRun": 2
     },
     {
-      "seq": 65,
+      "seq": 66,
       "step": 6,
       "agent": "owner-agent",
       "part": "transport",
@@ -2746,7 +2780,7 @@
       "gateRun": 5
     },
     {
-      "seq": 66,
+      "seq": 67,
       "step": 6,
       "agent": "owner-agent",
       "part": "inbound-gate",
@@ -2774,7 +2808,7 @@
       "gateRun": 5
     },
     {
-      "seq": 67,
+      "seq": 68,
       "step": 6,
       "agent": "owner-agent",
       "part": "inbound-gate",
@@ -2798,7 +2832,7 @@
       "gateRun": 5
     },
     {
-      "seq": 68,
+      "seq": 69,
       "step": 6,
       "agent": "owner-agent",
       "part": "inbound-gate",
@@ -2821,7 +2855,7 @@
       "gateRun": 5
     },
     {
-      "seq": 69,
+      "seq": 70,
       "step": 6,
       "agent": "owner-agent",
       "part": "inbound-gate",
@@ -2845,7 +2879,7 @@
       "gateRun": 5
     },
     {
-      "seq": 70,
+      "seq": 71,
       "step": 6,
       "agent": "owner-agent",
       "part": "inbound-gate",
@@ -2864,7 +2898,7 @@
       "gateRun": 5
     },
     {
-      "seq": 71,
+      "seq": 72,
       "step": 6,
       "agent": "owner-agent",
       "part": "inbound-gate",
@@ -2876,11 +2910,11 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 5,
       "linked": [
-        "sha-256:09271b2d24ace3db11feb164b6ccdab0cd4740190ce44669d6cce11a74a23cae"
+        "sha-256:56fb05d2e9eb480b79d5a1ce0d0eba48c3dfaa621667662b86855b284d22498c"
       ]
     },
     {
-      "seq": 72,
+      "seq": 73,
       "step": 6,
       "agent": "owner-agent",
       "actionDigest": "sha-256:631db51d6ec99b4d6f7690c0958ca253099035bf44f6c14c77fa0249d4764af5",
@@ -2914,7 +2948,7 @@
       "gateRun": 2
     },
     {
-      "seq": 73,
+      "seq": 74,
       "step": 6,
       "agent": "owner-agent",
       "actionDigest": "sha-256:631db51d6ec99b4d6f7690c0958ca253099035bf44f6c14c77fa0249d4764af5",
@@ -2962,7 +2996,7 @@
       ]
     },
     {
-      "seq": 74,
+      "seq": 75,
       "step": 6,
       "agent": "owner-agent",
       "actionDigest": "sha-256:631db51d6ec99b4d6f7690c0958ca253099035bf44f6c14c77fa0249d4764af5",
@@ -2991,7 +3025,7 @@
       "gateRun": 2
     },
     {
-      "seq": 75,
+      "seq": 76,
       "step": 6,
       "agent": "owner-agent",
       "actionDigest": "sha-256:631db51d6ec99b4d6f7690c0958ca253099035bf44f6c14c77fa0249d4764af5",
@@ -3020,7 +3054,7 @@
       "gateRun": 2
     },
     {
-      "seq": 76,
+      "seq": 77,
       "step": 6,
       "agent": "owner-agent",
       "actionDigest": "sha-256:631db51d6ec99b4d6f7690c0958ca253099035bf44f6c14c77fa0249d4764af5",
@@ -3049,7 +3083,7 @@
       "gateRun": 2
     },
     {
-      "seq": 77,
+      "seq": 78,
       "step": 6,
       "agent": "owner-agent",
       "actionDigest": "sha-256:631db51d6ec99b4d6f7690c0958ca253099035bf44f6c14c77fa0249d4764af5",
@@ -3087,7 +3121,7 @@
       "gateRun": 2
     },
     {
-      "seq": 78,
+      "seq": 79,
       "step": 6,
       "agent": "owner-agent",
       "actionDigest": "sha-256:631db51d6ec99b4d6f7690c0958ca253099035bf44f6c14c77fa0249d4764af5",
@@ -3109,11 +3143,11 @@
       "caption": "The deliver message goes to The credit reference agency’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:174401ef7e2c1f533a34d171ebfab35e1caf865779ea643d0a41380c5adfc012"
+        "sha-256:64a170db35ea232cf689bde87e9537d45462c3a3d0919f5f2d6f1adf40768dca"
       ]
     },
     {
-      "seq": 79,
+      "seq": 80,
       "step": 6,
       "agent": "owner-agent",
       "actionDigest": "sha-256:631db51d6ec99b4d6f7690c0958ca253099035bf44f6c14c77fa0249d4764af5",
@@ -3235,7 +3269,7 @@
       "gateRun": 2
     },
     {
-      "seq": 80,
+      "seq": 81,
       "step": 7,
       "agent": "agency-agent",
       "part": "transport",
@@ -3365,7 +3399,7 @@
       "gateRun": 2
     },
     {
-      "seq": 81,
+      "seq": 82,
       "step": 7,
       "agent": "agency-agent",
       "part": "inbound-gate",
@@ -3393,7 +3427,7 @@
       "gateRun": 2
     },
     {
-      "seq": 82,
+      "seq": 83,
       "step": 7,
       "agent": "agency-agent",
       "part": "inbound-gate",
@@ -3417,13 +3451,13 @@
       "gateRun": 2
     },
     {
-      "seq": 83,
+      "seq": 84,
       "step": 7,
       "agent": "agency-agent",
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -3431,12 +3465,12 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 2
     },
     {
-      "seq": 84,
+      "seq": 85,
       "step": 7,
       "agent": "agency-agent",
       "part": "inbound-gate",
@@ -3460,7 +3494,7 @@
       "gateRun": 2
     },
     {
-      "seq": 85,
+      "seq": 86,
       "step": 7,
       "agent": "agency-agent",
       "part": "inbound-gate",
@@ -3479,7 +3513,7 @@
       "gateRun": 2
     },
     {
-      "seq": 86,
+      "seq": 87,
       "step": 7,
       "agent": "agency-agent",
       "part": "inbound-gate",
@@ -3491,18 +3525,18 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:c0e280e864f4244a620c775699499f54f2c861376e496f65fb631640bebad4f6"
+        "sha-256:1da01de5f966773c65d6500655a774b722b42310389a526c2260f6913d9585a5"
       ]
     },
     {
-      "seq": 87,
+      "seq": 88,
       "step": 8,
       "agent": "agency-agent",
       "part": "record",
       "kind": "record",
       "caption": "Duty audit: Notification acknowledged; acknowledged by its recipient.",
       "linked": [
-        "sha-256:748e81df56ffb06a00fc11a839c1e1cdd9f55ec35e11a05ce305403a935d94f1"
+        "sha-256:dcec51becff3f8728deb6856fd38776dab3952f7d504277195915fb800f50c0d"
       ]
     }
   ],

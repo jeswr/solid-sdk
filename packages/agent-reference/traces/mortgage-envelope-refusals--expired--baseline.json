@@ -72,7 +72,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:7b35cdd67714200dc3fb1d1d49c4eae5ec6f9634f9ee86d6126dc80e02c215f1"
   },
@@ -371,7 +371,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:68310b094edf468e8c83c9596df5f46b5885a89572870d77d773298c1426ea49"
+        "sha-256:60c72a56373757889e1c53704833b1b32bc37bbf802717e4273f758b94a7eb30"
       ]
     },
     {
@@ -723,7 +723,7 @@
       "caption": "The message is refused (expired: message expired); the core never sees it.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1cd20d71d2238293625f43fd6e4d02e0d349bf9ebf0c9cda48830254a856deb1"
+        "sha-256:09be3dce91e82be338c6d05bb6223d5277b652d6dde5ec16db5f8ac5caa2ecf6"
       ]
     }
   ],

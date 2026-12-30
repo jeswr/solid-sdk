@@ -72,7 +72,7 @@
     }
   ],
   "generated": {
-    "commit": "14bd39dd396a12bca72f72fd41041994f31da0be",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:21a26415ea0f155d2195a17a61ea0e66b13a0e67f59d6828b41c0f0b30a8c619"
   },
@@ -544,7 +544,7 @@
       "caption": "The invoke message goes to The fictional team’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5a7091eb95abbaaacb5e7ed55bfc7466a8130251584e340c2e34d5ba7e9b265a"
+        "sha-256:c1e92b60864fd0e680d314e0e5f2c51d5c1cf02a6dac8d71ed32224fb897cb07"
       ]
     },
     {
@@ -1394,7 +1394,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c42863f9d547f50f559927024f9046da6e87764390e72197f68e2a3a72e73547"
+        "sha-256:0532cab156d61a952dc73564c5024a27dc27e3ae987d5a695afeb292c6e7203d"
       ]
     },
     {
@@ -1403,10 +1403,15 @@
       "agent": "owner-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:1966038219255322862799cd11284cea5a22d936a81cf81dc7063b91e57cda53",
       "reason": "context-not-clear",
+      "rule": {
+        "id": "UNS-9",
+        "text": "Free text leaves without approval only when every item behind it could be sent too."
+      },
       "chat": {
         "who": "agent",
-        "text": "May I send this exact text to The team’s coordination service for Meeting notes?\nWe discussed meeting on 26 November at 14:00. This is tentative; please confirm before committing anyone."
+        "text": "May I send this exact text to The team’s coordination service for Meeting notes?\n\nProposed text:\n> We discussed meeting on 26 November at 14:00. This is tentative; please confirm before committing anyone.\n\nIt goes with urn:awp:representation:5d5d603439f616bc6ce6c3729454d7d2:1794560400000, The fictional team's unstructured content statement (urn:scenario:meeting-notes:original) and text/plain (urn:content:meeting-notes:original). The task context is not clear for this text, recipient and purpose."
       },
       "caption": "The text is held before release; approval binds message digest sha-256:19f06e0df9b6f60d8b0900e9130b97dea1d55e02c6a49269a6819efbe1309f7e."
     },
@@ -1942,7 +1947,7 @@
       "caption": "The invoke message goes to The team’s coordination service’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:4c81271373cf29ecece2be9df6e93178dfba8e5b430e042ef36b2d9462e4dc3f"
+        "sha-256:3f1d36dff673e53c784b0e937d8e619a5a1039ab3d23455ed7fc2dc1ed835730"
       ]
     },
     {
@@ -2545,7 +2550,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8c9f8f22564e490d4381844fc0f6ccd97e9108c1ad4309499a1ebc2549dee802"
+        "sha-256:0eb70eddd4146e97816f69cb4e49e32e21a4e46a5d6bb3e9d45b86ad92494c2e"
       ]
     },
     {
@@ -2764,7 +2769,7 @@
       "caption": "The team’s coordination service’s agent's meeting note statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:eb9e5414a2c2dc6ca9ccd9d7f59ffe4266363918ddd09f18133fa42fee700bf8"
+        "sha-256:a53d4480aef55d638996ba82b38bcf119c9dd478feac4ee7291f65c58071d839"
       ]
     },
     {
@@ -2996,7 +3001,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 2,
       "linked": [
-        "sha-256:92fc2479dc462f6a8d151327547a6228d106e451d90e4cbb7f7ccbb514993f6d"
+        "sha-256:7a371fd1c7780f61396d79439cbdc05ff5faa9571ab1e64d4e4c4aa9deb826ae"
       ]
     },
     {
@@ -3005,12 +3010,17 @@
       "agent": "receiver-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:1748d7f6f662c2efd1e5fb2f8552a99be6d51022079088385cf7d6fb963c4bb4",
       "reason": "approval-required",
       "chat": {
         "who": "agent",
         "text": "The team’s coordination service asks me to take the next step in A person decides on the original content with The team’s coordination service for Meeting notes. May I go ahead? Action digest: sha-256:1748d7f6f662c2efd1e5fb2f8552a99be6d51022079088385cf7d6fb963c4bb4. Parameters: {\"mode\":\"commit-date\",\"support\":[\"urn:awp:engine-meeting-notes-branch-1:receiver-agent:0003\"]}"
       },
-      "caption": "The gate built this request from the action and the approval rule."
+      "caption": "The gate built this request from the action and the approval rule.",
+      "rule": {
+        "id": "sha-256:1748d7f6f662c2efd1e5fb2f8552a99be6d51022079088385cf7d6fb963c4bb4",
+        "text": "Requires 1 approval(s) from the principal."
+      }
     }
   ],
   "linkedTable": "linked/meeting-notes--baseline.json"

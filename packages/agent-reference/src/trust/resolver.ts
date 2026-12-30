@@ -28,9 +28,9 @@
  */
 import { isSafeAbsoluteIri } from "@jeswr/model-runtime";
 import { isIri } from "../core/canonical.js";
-import { instantAtOrBefore } from "../core/schema.js";
+import { instantAtOrBefore, instantBefore } from "../core/schema.js";
 import type { Iri, SourceAuthorityAssessment } from "../core/types.js";
-import type { SourceAuthorityRule, TrustStore } from "../mechanisms/trust.js";
+import type { PinnedKey, SourceAuthorityRule, TrustStore } from "../mechanisms/trust.js";
 
 export type PathKind = "own-list" | "root" | "register" | "federation" | "international";
 
@@ -50,6 +50,7 @@ export type SourceLookup = Parameters<TrustStore["assessSource"]>[0];
  * resolver whose authority is scoped to a purpose must then treat it as not covered.
  */
 export type SourceQuery = SourceLookup & { readonly purpose?: Iri };
+export type StatementKey = { key: PinnedKey; resolution: Resolution };
 export type SourceAssessor = (input: SourceLookup) => SourceAuthorityAssessment;
 
 /** Validate host-supplied authority identities without changing the spelling used by the own list. */
@@ -297,6 +298,19 @@ export class TrustResolver {
     return `${this.opts.principal}'s own list`;
   }
 
+  knowsParty(iri: string): boolean {
+    const { trust, ownList } = this.opts;
+    return (
+      ownList?.some((entry) => entry.party === iri) === true ||
+      trust.data.keys.some(
+        (key) => key.party === iri || (key.role === "party" && key.subject === iri),
+      ) ||
+      trust.data.sourceAuthority.some((rule) => rule.source === iri) ||
+      this.pinnedRegistrations.some(({ entry }) => entry.party === iri) ||
+      this.answers().some(({ entry }) => entry.party === iri)
+    );
+  }
+
   protected blockingEntry(party: Iri, at: string): OwnListEntry | undefined {
     return ownListBlock(this.opts.ownList, party, at);
   }
@@ -496,6 +510,41 @@ export class TrustResolver {
     );
   }
 
+  /** TF-5: a register key can verify its sender's own statement in this message only. */
+  statementKey(
+    input: SourceQuery,
+    sender: { subject: Iri; party?: Iri; kid: string },
+  ): StatementKey | undefined {
+    const { source, subject, at } = input;
+    if (
+      this.pinnedOnly ||
+      !input.purpose ||
+      !input.claimType ||
+      sender.subject !== source ||
+      (sender.party !== undefined && sender.party !== source) ||
+      (subject !== undefined && subject !== source) ||
+      !this.opts.trust.allowsKeyAt(sender.kid, at)
+    )
+      return undefined;
+    const answer = this.registerStatement(input);
+    if (
+      answer?.key.kid === sender.kid &&
+      answer.key.subject === source &&
+      answer.resolution.outcome === "accepted" &&
+      instantBefore(at, answer.resolution.expires)
+    )
+      return answer;
+  }
+
+  // Only resolvers with a verified register key can answer this question.
+  protected registerStatement(_input: SourceQuery): StatementKey | undefined {
+    return undefined;
+  }
+
+  protected hasSourceRule(input: SourceQuery): boolean {
+    return this.opts.trust.hasSourceRule(input);
+  }
+
   /**
    * Is `source` accepted for claims of `claimType` about `subject`? The own list first (the
    * trust store's scoped source rules); otherwise the root and the register it delegates to.
@@ -508,12 +557,8 @@ export class TrustResolver {
     const blocked = this.blockedBy(input.source, question, input.at);
     if (blocked) return blocked;
     const a = this.opts.trust.assessSource(input);
-    if (
-      a.outcome === "accepted" ||
-      a.outcome === "unresolved" ||
-      !this.opts.root ||
-      this.pinnedOnly
-    ) {
+    const local = this.hasSourceRule(input);
+    if (local || a.outcome === "unresolved" || !this.opts.root || this.pinnedOnly) {
       const resolution: Resolution = {
         question,
         path: [
@@ -617,6 +662,29 @@ export class TrustResolver {
       },
       entry,
     );
+  }
+
+  /** Every source that a rule or a register entry of this agent names for a kind of claim. */
+  sourcesNamedFor(claimType: string, at: string): Iri[] {
+    const entries = [
+      ...this.opts.trust.data.sourceAuthority,
+      ...(this.opts.root && !this.pinnedOnly
+        ? this.delegates(this.opts.root, at).flatMap((register) =>
+            register.entries.map(({ party, claimTypes }) => ({ source: party, claimTypes })),
+          )
+        : []),
+    ];
+    return [
+      ...new Set(
+        entries
+          .filter(({ claimTypes }) =>
+            claimTypes?.some((t) =>
+              t.endsWith(".*") ? claimType.startsWith(t.slice(0, -1)) : t === claimType,
+            ),
+          )
+          .map(({ source }) => source),
+      ),
+    ];
   }
 
   /** May `party` take part in `task` (an operation id)? Own list, root, then register. */

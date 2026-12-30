@@ -5,7 +5,13 @@ import { isClaimEvidence, unverifiedEvidenceClaim } from "../mechanisms/selectiv
 
 import type { z } from "zod";
 import { isIri } from "../core/canonical.js";
-import { type AnyMessage, REASON_CODES } from "../core/types.js";
+import {
+  type AnyMessage,
+  type EvidenceItem,
+  type MessageKind,
+  REASON_CODES,
+} from "../core/types.js";
+import { copyData } from "../model/copy.js";
 import { CONFIGURATION_PREFERENCE } from "./configurations.js";
 
 export interface ContentType {
@@ -18,11 +24,19 @@ export type ContentVocabulary = Readonly<Record<string, ContentType>>;
 
 /** Trusted domain configuration, installed with a handler rather than supplied by a proposal. */
 export interface ContentProfile {
+  /** Require a fresh decision for delivery after accepting an offer. */
+  readonly separateAcceptanceApproval?: boolean;
   readonly vocabulary: ContentVocabulary;
   /** Permits a prose answer of up to this many UTF-8 bytes. */
   readonly proseReply?: { readonly maxBytes: number };
   readonly purposes?: Readonly<Record<string, readonly string[]>>;
   readonly identifiers?: readonly string[];
+  /**
+   * Where a message for this operation states terms of its own, besides the positions the
+   * protocol defines. Paths are written as in `vocabulary`. Anything at one of them counts,
+   * whether or not it can be read as terms.
+   */
+  readonly termsAt?: readonly string[];
   readonly reliance?: import("../gates/common.js").RelianceProfile;
   /** A compound defined term: verified JWS, strict schema, and vocabulary for its claims. */
   readonly protectedTerms?: Readonly<
@@ -80,14 +94,40 @@ export function identifiersIn(value: unknown): string[] {
   return [...found];
 }
 
+function matches(pattern: string, path: string): boolean {
+  const a = pattern.split(".");
+  const b = path.split(".");
+  return a.length === b.length && a.every((p, i) => p === "*" || p === b[i]);
+}
+
+/** Where a message states terms of its own: the offer, the agreement it relies on, its input. */
+const PROTOCOL_TERMS = ["terms", "termsDigest", "agreement", "basis.agreement", "input.terms"];
+
+/**
+ * Whether a message states or names terms for what it carries (UNS-9): an offer or an acceptance,
+ * terms attached to an item in their wire form, or anything at all where the protocol or the
+ * operation's profile puts terms. A field that only sounds like terms is data.
+ */
+export function messageStatesTerms(message: AnyMessage, profile?: ContentProfile): boolean {
+  if (message.kind === "propose" || message.kind === "accept") return true;
+  const positions = [...PROTOCOL_TERMS, ...(profile?.termsAt ?? [])];
+  const states = (value: unknown, path: string): boolean => {
+    if (!value || typeof value !== "object") return false;
+    return Object.entries(value).some(([key, child]) => {
+      if (child === undefined) return false;
+      const at = path ? `${path}.${segment(key)}` : segment(key);
+      const attached =
+        key === "terms" && child !== null && typeof child === "object" && "policy" in child;
+      return attached || positions.some((position) => matches(position, at)) || states(child, at);
+    });
+  };
+  return states(copyData(message.body), "");
+}
+
 function declarationAt(vocabulary: ContentVocabulary, path: string): ContentType | undefined {
   if (Object.hasOwn(vocabulary, path)) return vocabulary[path];
   return Object.entries(vocabulary)
-    .filter(([pattern]) => {
-      const a = pattern.split(".");
-      const b = path.split(".");
-      return a.length === b.length && a.every((p, i) => p === "*" || p === b[i]);
-    })
+    .filter(([pattern]) => matches(pattern, path))
     .sort(([a], [b]) => a.split("*").length - b.split("*").length)[0]?.[1];
 }
 function typed(
@@ -244,6 +284,37 @@ export function dataClaims(
   };
   visit(value, prefix);
   return { claims: [...claims], unknown };
+}
+
+/** The recipient's scope and the disclosure check must cover the same release. */
+export function releaseClaims(
+  evidence: readonly EvidenceItem[],
+  kind: MessageKind | undefined,
+  body: object,
+  vocabulary: ContentVocabulary,
+  known?: KnownContent,
+) {
+  const key =
+    kind === "propose"
+      ? "terms"
+      : kind === "invoke"
+        ? "input"
+        : kind === "deliver"
+          ? "output"
+          : kind === "receipt"
+            ? "observed"
+            : undefined;
+  const value = key && (body as Record<string, unknown>)[key];
+  const payload = key && value ? dataClaims(value, vocabulary, key, known) : undefined;
+  const types = new Set(payload?.claims);
+  for (const item of evidence) {
+    if (!isClaimEvidence(item)) continue;
+    const { claimType } = unverifiedEvidenceClaim(item);
+    if (typeof claimType !== "string" || !claimType || claimType.length > 256)
+      return { payload, invalid: true as const };
+    types.add(claimType);
+  }
+  return { payload, claimTypes: [...types] };
 }
 
 /** Model-authored readings remain free text even when transported inside a signed credential. */

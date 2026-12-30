@@ -52,16 +52,39 @@ it("round-trips a populated real state across every section, including native or
       binding: "direct-local/0.1",
       admissionReceipt: "urn:receipt:fictional",
       settlement: true,
+      settlementReplay: {
+        key: '["urn:actor:fictional","urn:message:fictional"]',
+        entry: {
+          digest: digestOf("message"),
+          documentDigest: digestOf("document"),
+          senderKid: "urn:key:fictional",
+          conversation: "urn:conversation:fictional",
+          expiresAt,
+          disposition: "rejected",
+          responses: [],
+        },
+      },
       messageId: "urn:message:fictional",
       expiresAt,
     },
   };
   state.configurationRefusals = { [digestOf("refusal")]: expiresAt };
+  state.refusedApprovals = {
+    "urn:approval:late": expiresAt,
+    "urn:approval:other-offset": "2026-11-13T12:00:00+02:00",
+  };
   for (const [section, value] of Object.entries(state))
     if (section !== "version") expect(Object.keys(value), section).not.toHaveLength(0);
   expect(Object.keys(state.ledgerAuditHead!)).not.toHaveLength(0);
   expect(state.descriptionAddresses).not.toHaveLength(0);
+  const [held] = Object.values(state.precedenceHolds);
+  if (!held) throw new Error("Missing held statement");
+  const admittedAt = "2026-11-13T09:00:00.000Z";
+  state.precedenceHolds[held.id] = { ...held, admittedAt };
   const dataset = stateDataset(state);
+  expect(dataset.getObjects(null, "https://w3id.org/jeswr/awp#admittedAt", null)[0]?.value).toBe(
+    admittedAt,
+  );
   const quads = readNQuads(writeNQuads(dataset));
   const decoded = stateFromRdf(quads);
   expect(digestOf(decoded)).toBe(digestOf(state));
@@ -86,6 +109,27 @@ it("round-trips a populated real state across every section, including native or
       [subject, object, graph].every((term) => term.termType !== "BlankNode"),
     ),
   ).toBe(true);
+});
+
+it.each<[string, readonly string[]]>([
+  ["neither", []],
+  ["mandateVersions", ["mandateVersions"]],
+  ["refusedApprovals", ["refusedApprovals"]],
+  ["both", ["mandateVersions", "refusedApprovals"]],
+])("opens a snapshot that declares only the later sections it holds (%s)", (_, held) => {
+  const later = {
+    mandateVersions: { "urn:mandate:fictional": { version: 3, digest: digestOf("mandate") } },
+    refusedApprovals: { "urn:approval:late": "2026-11-13T10:00:00.000Z" },
+  };
+  const state = normaliseState({
+    ...emptyState(),
+    ...Object.fromEntries(Object.entries(later).filter(([section]) => held.includes(section))),
+  });
+  const bytes = writeNQuads(stateDataset(state));
+  // A reader from before a section existed accepts only the sections it knows.
+  for (const section of Object.keys(later))
+    expect(bytes.includes(section), section).toBe(held.includes(section));
+  expect(digestOf(stateFromRdf(readNQuads(bytes)))).toBe(digestOf(state));
 });
 
 it("keeps the generic sections at the ratchet and rejects an unclassified section", () => {

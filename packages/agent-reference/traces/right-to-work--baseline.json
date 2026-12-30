@@ -71,7 +71,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:075d4da55cc9c4d0500d0e727f9da04896cc6e5ea0e86047f61ca753e962a957"
   },
@@ -247,7 +247,7 @@
       "caption": "The fictional immigration office's work entitled statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5c7ce33b91506f144dd3de3a258286d942bd0ce7e94982243de232fe113e8a02"
+        "sha-256:4a80992d6e7293d8d1868801222c65c3311b3b005255becb55cdf6c30cb4d867"
       ]
     },
     {
@@ -437,7 +437,7 @@
       "caption": "The fictional university's degree statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a678a8fbc23f716ca99c128a814c597d2ec1c69760b847504b0b35b5ebdb532d"
+        "sha-256:dc38c9e78f1b01a689c1607ce6c4a8344a0e0d58b07f3f11c90be1f42fd8aa5e"
       ]
     },
     {
@@ -868,7 +868,7 @@
       "caption": "The invoke message goes to The employer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:37ed0acaf6c0ff6093dd56a13d5fcae01ef1b10b7689e87a9809682e088fbff5"
+        "sha-256:e46e0b6ad7d321e1f4adde205251b67667ae14cc75c92f16b2d1b752ce3ab4ca"
       ]
     },
     {
@@ -1593,7 +1593,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:081e50e0b2995589ca0ba0e46835d17764b0461c1cad3e40f64c7a6dda59c91f"
+        "sha-256:f12bd0e0f2a8be10116444caea4b5da5bd0abc9e0b4b5cd8fffef0f14be3d612"
       ]
     },
     {
@@ -1656,7 +1656,7 @@
       "kind": "record",
       "caption": "21 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:ef443c1b4dc66b0aab75f1f492c96dca9ab0e1339dbd0d5416f7912edf0ab53d"
+        "sha-256:9bd3654e31fc02967fa525b4f9daf90344aabca7096df9dd6711457ac6b6409a"
       ]
     }
   ],

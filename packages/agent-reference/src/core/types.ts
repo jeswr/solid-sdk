@@ -153,6 +153,19 @@ export const REASON_CODES = [
 ] as const;
 export type ReasonCode = (typeof REASON_CODES)[number];
 
+/** Settlement diagnostics use their published equivalents in message and trace contexts. */
+const SETTLEMENT_CONTEXT_REASONS = new Map<string, ReasonCode>([
+  ["amount-differs", "no-agreement"],
+  ["payee-differs", "no-agreement"],
+  ["receipt-mismatch", "evidence-invalid"],
+]);
+
+export function contextReasonOf(reason: ReasonCode): ReasonCode;
+export function contextReasonOf(reason: string | undefined): string | undefined;
+export function contextReasonOf(reason: string | undefined): string | undefined {
+  return reason === undefined ? undefined : (SETTLEMENT_CONTEXT_REASONS.get(reason) ?? reason);
+}
+
 /** Core draft 0.5 section 9; old pilot extension codes above remain API compatible. */
 export const CORE_REASON_CODES = [
   "malformed",
@@ -413,7 +426,10 @@ export interface OutcomeRecord {
   readonly activity: Iri;
   readonly conclusion: OutcomeConclusion;
   readonly observed?: JsonObject;
+  /** A registered code. */
   readonly reason?: string;
+  /** What the adapter or the engine said about it in other words. */
+  readonly detail?: string;
   /** `recovery`: concluded by `recover()` after a restart (e.g. owed receipt re-derived). */
   readonly method: "direct-response" | "reconciliation" | "recovery" | "timeout";
   readonly at: string;

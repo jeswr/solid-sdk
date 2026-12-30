@@ -71,7 +71,7 @@
     }
   ],
   "generated": {
-    "commit": "14bd39dd396a12bca72f72fd41041994f31da0be",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:de37668ef39378cbff217c506d1a1d8c9b5348bc11e186997d790c10ca8cd855"
   },
@@ -543,7 +543,7 @@
       "caption": "The invoke message goes to The monitoring service’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3ba84265fed471f0cef360402119489ea3962fd45f1289d9f667205f46d7c105"
+        "sha-256:e1694a26588f25c3380b9a6eca7121e2b0b13433a4eff3bdc3340d0227854c62"
       ]
     },
     {
@@ -1393,7 +1393,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e88b4e1780b9f0063df6f12400925d238f570717b23eaf3d162eefae10f2a084"
+        "sha-256:4be76cd8f95ee7edffab19176a3250671507e43b4f7eb1735dccb8d6f46b888e"
       ]
     },
     {
@@ -1402,10 +1402,15 @@
       "agent": "owner-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:e7b250d999e750f2be5205a204059205a256d6cd444ddf0252598783ec718546",
       "reason": "context-not-clear",
+      "rule": {
+        "id": "UNS-9",
+        "text": "Free text leaves without approval only when every item behind it could be sent too."
+      },
       "chat": {
         "who": "agent",
-        "text": "May I send this exact text to The operations team for Production change?\nThe worker is stalled. Its supervised restart is an approved operation during the maintenance window."
+        "text": "May I send this exact text to The operations team for Production change?\n\nProposed text:\n> The worker is stalled. Its supervised restart is an approved operation during the maintenance window.\n\nIt goes with urn:awp:representation:ab6c6aa9fd73a358d90e73bd98475bbb:1794560400000, The monitoring service's unstructured content statement (urn:scenario:production-change:original) and text/plain (urn:content:production-change:original). The task context is not clear for this text, recipient and purpose."
       },
       "caption": "The text is held before release; approval binds message digest sha-256:77294e6071e395e71d03fdbd31fed01f8f929d97ed079d4af1e2867f78decbc3."
     },
@@ -1941,7 +1946,7 @@
       "caption": "The invoke message goes to The operations team’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:931edbece78356bbb051b746c2a368c073c6b0f80894330c9bd0bd1fab712a29"
+        "sha-256:774b6455d1538e75ab4266873e463f4cd45d99736e7dc91139667e6d1e827313"
       ]
     },
     {
@@ -2544,7 +2549,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b298aa0e11c0a7393ac11407d7bb240c7bb99fb058e6cc671328759722a2dc73"
+        "sha-256:f3c44e79e7acd5db27f4a74fcfc214bc04738a76f4520048eca859656ce54eaa"
       ]
     },
     {
@@ -2808,7 +2813,7 @@
       "caption": "The gate holds the action and asks The operations team.",
       "gateRun": 2,
       "linked": [
-        "sha-256:e00b7e45cbe40ca483f6700ea74dc906ac7c327d9d953e5a935181e626be8f4f"
+        "sha-256:fb71cbcd81633a4420e0d5d80373c48c70dbcedb37f17e2af25754f2d06e8f31"
       ]
     },
     {
@@ -2817,11 +2822,16 @@
       "agent": "receiver-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:e02f11c54863569cec77a0ee1c72d50bcff7b76974f8cfeb5a78e7f0799a80b8",
       "chat": {
         "who": "agent",
         "text": "The operations team asks me to take the next step in A person decides on the original content with The operations team for Production change. May I go ahead? Parameters: {\"tool\":\"restart-worker\"} For the rules only, not sent to the tool: {\"support\":[\"urn:scenario:production-change:original\"]}"
       },
-      "caption": "The operations team is asked to approve this exact action; the approval will be bound to its digest."
+      "caption": "The operations team is asked to approve this exact action; the approval will be bound to its digest.",
+      "rule": {
+        "id": "urn:awp:mandate:7706ada7930858837ba42c8c3bb30e63:production-change",
+        "text": ""
+      }
     }
   ],
   "linkedTable": "linked/production-change--baseline.json"

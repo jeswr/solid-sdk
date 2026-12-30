@@ -68,7 +68,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:8d50ad3fdfbe4dd8182b154dc8096f124aac724271de8de4a6d5769643205e3b"
   },
@@ -240,7 +240,7 @@
       "caption": "The traveller's traveller margin statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:441916c05cd86d0ffcebe17f8b33af50317f057c5fd0851aecb710f1dc90c029"
+        "sha-256:7c09ff7cd75eca50bfb318158eba5461f4203fd1f772841bfc6ca61a03a982c9"
       ]
     },
     {
@@ -536,7 +536,7 @@
       "caption": "The propose message goes to The traveller’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f91913e3608e07e0ef8248464c2b58a526672024faf54be4f324d3aaf6aba804"
+        "sha-256:1b7344a42dab3c075ced0fd6ebb5fc4d0e8f53963addf5196c774b1df7f21ae9"
       ]
     },
     {
@@ -962,7 +962,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ce7892b2c6a298df46f40f96ac6a07ce1bfe24a2640997ae4923b7bc8246094c"
+        "sha-256:77b2c1799789fc3e7fb1e2020e3a2a3d4298af1d9efe547f29b29dc1cb68aad9"
       ]
     },
     {
@@ -977,7 +977,7 @@
       "seq": 26,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:4002c835781848a101b74e3a1d7d331bd921419226f00a901ad65213e0177939",
+      "actionDigest": "sha-256:8fcd7aabb693a944e9b90808b196342dc9dbd7d80d8b1b6cce500414cd82b16a",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:disruption-rebooking",
@@ -1011,7 +1011,7 @@
       "seq": 27,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:4002c835781848a101b74e3a1d7d331bd921419226f00a901ad65213e0177939",
+      "actionDigest": "sha-256:8fcd7aabb693a944e9b90808b196342dc9dbd7d80d8b1b6cce500414cd82b16a",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:disruption-rebooking",
@@ -1059,7 +1059,7 @@
       "seq": 28,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:4002c835781848a101b74e3a1d7d331bd921419226f00a901ad65213e0177939",
+      "actionDigest": "sha-256:8fcd7aabb693a944e9b90808b196342dc9dbd7d80d8b1b6cce500414cd82b16a",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:disruption-rebooking",
@@ -1088,7 +1088,7 @@
       "seq": 29,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:4002c835781848a101b74e3a1d7d331bd921419226f00a901ad65213e0177939",
+      "actionDigest": "sha-256:8fcd7aabb693a944e9b90808b196342dc9dbd7d80d8b1b6cce500414cd82b16a",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:disruption-rebooking",
@@ -1117,7 +1117,7 @@
       "seq": 30,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:4002c835781848a101b74e3a1d7d331bd921419226f00a901ad65213e0177939",
+      "actionDigest": "sha-256:8fcd7aabb693a944e9b90808b196342dc9dbd7d80d8b1b6cce500414cd82b16a",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:disruption-rebooking",
@@ -1146,7 +1146,7 @@
       "seq": 31,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:4002c835781848a101b74e3a1d7d331bd921419226f00a901ad65213e0177939",
+      "actionDigest": "sha-256:8fcd7aabb693a944e9b90808b196342dc9dbd7d80d8b1b6cce500414cd82b16a",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:disruption-rebooking",
@@ -1184,7 +1184,7 @@
       "seq": 32,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:4002c835781848a101b74e3a1d7d331bd921419226f00a901ad65213e0177939",
+      "actionDigest": "sha-256:8fcd7aabb693a944e9b90808b196342dc9dbd7d80d8b1b6cce500414cd82b16a",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:disruption-rebooking",
@@ -1203,14 +1203,14 @@
       "caption": "The accept message goes to The airline’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:209ff5eba1f41dfff0fe4e29d3f3bb65dc7b99fd9380f6c55cf018bc1d84fa4c"
+        "sha-256:47c82b3f77a239eee16a293bed6aa1fd788290c01e004c28d9ea915524020433"
       ]
     },
     {
       "seq": 33,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:4002c835781848a101b74e3a1d7d331bd921419226f00a901ad65213e0177939",
+      "actionDigest": "sha-256:8fcd7aabb693a944e9b90808b196342dc9dbd7d80d8b1b6cce500414cd82b16a",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:disruption-rebooking",
@@ -1613,7 +1613,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4c5520ea21e58a5ba0a973b857ed238ea7d2f549bdd1f542f8aaae59e6d9ba25"
+        "sha-256:7e2c3e390ec93f242afe975137627d72fe773d6d13dbe890a919c97285e05e4a"
       ]
     },
     {
@@ -1622,9 +1622,9 @@
       "agent": "owner-agent",
       "part": "record",
       "kind": "record",
-      "caption": "30 entries in this agent's hash-chained record; the chain verifies.",
+      "caption": "32 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:5d27d173b8406784a4e605b8d9f5b50f7c8a178589778f64f70ccb78a4091f3f"
+        "sha-256:e5dac96eeceefa9fda9871ab6118602c6acf82017396a0adeeff30cc381b9aae"
       ]
     },
     {
@@ -1633,9 +1633,9 @@
       "agent": "receiver-agent",
       "part": "record",
       "kind": "record",
-      "caption": "23 entries in this agent's hash-chained record; the chain verifies.",
+      "caption": "25 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:c9bfb2ff071974429fda7c10b8ba9bf2616c0d25afdff79f9878b9db1492acf5"
+        "sha-256:0224541dc685341dce20c20f9aab8bf94d842104be9b656810a5f20191be6902"
       ]
     }
   ],

@@ -16,6 +16,7 @@ import {
   DIRECT_HTTP_PATH,
   DirectHttpBinding,
   type DirectHttpListener,
+  directHttpRequest,
 } from "../bindings/direct-http.js";
 import { writeEmail } from "../bindings/email.js";
 import { FOOTER_LINK } from "../bindings/email-footer.js";
@@ -39,12 +40,16 @@ import {
   type CarriageNotice,
   signedReadable,
 } from "../runtime/carriage-gate.js";
+import { wireDigest } from "../runtime/transmission.js";
 import { SOLID_INBOX_BINDING, SolidInboxHost } from "../standins/solid-inbox.js";
 import { FictionalSolidStorage } from "../standins/storage.js";
 import { peekWire } from "../trace/packet.js";
 import type { TraceSink } from "../trace/recorder.js";
 import { carriageBytes } from "../wire/carriage.js";
 import type { Scenario } from "./schema.js";
+
+const DIRECT_HTTP_MAX_BYTES = 256 * 1024;
+const DIRECT_HTTP_TIMEOUT_MS = 10_000;
 
 /** The scripted runner schedules replies as later POSTs at the script's existing receive steps. */
 export class ScenarioDirectHttp {
@@ -53,6 +58,7 @@ export class ScenarioDirectHttp {
   private readonly handlers = new Map<string, DirectHttpBinding>();
   private readonly received = new Map<string, StepResult>();
   private readonly listeners: DirectHttpListener[] = [];
+  private readonly delivered = new Set<string>();
   readonly summaries = new Map<string, string>();
 
   endpoint(party: string): string | undefined {
@@ -64,11 +70,13 @@ export class ScenarioDirectHttp {
       {
         receive: (input, meta) => runtime().receive(input, meta),
         endpointsFor: (actor) => runtime().endpointsFor(actor),
-        disclosureHold: (id) => runtime().disclosureHold(id),
+        mayRepeatReply: (id) => runtime().mayRepeatReply(id),
+        transmit: (request, io) => runtime().transmit(request, io),
       },
       {
         // The walkthrough sends document packets with embedded credentials.
-        maxEnvelopeBytes: 256 * 1024,
+        maxEnvelopeBytes: DIRECT_HTTP_MAX_BYTES,
+        deadlineMs: DIRECT_HTTP_TIMEOUT_MS,
         deferReplies: true,
         allowLoopback: sockets,
         onReceive: (result) => this.received.set(party, result),
@@ -94,11 +102,50 @@ export class ScenarioDirectHttp {
     this.handlers.set(endpoint, binding);
   }
 
-  async deliver(from: string, to: string, out: OutboundMessage): Promise<StepResult> {
+  async deliver(
+    from: string,
+    to: string,
+    out: OutboundMessage,
+    wire = out.wire,
+    redeliver = false,
+  ): Promise<StepResult> {
     const sender = this.bindings.get(from);
     if (!sender) throw new Error("The sender does not have a direct HTTP binding");
     this.received.delete(to);
-    const { response } = await sender.send(out);
+    let response: { status: number };
+    if (redeliver || this.delivered.has(out.id) || wireDigest(wire) !== wireDigest(out.wire)) {
+      // Replays and injected hostile packets belong to the network fixture, outside the sender.
+      const endpoint = this.endpoints.get(to);
+      if (!endpoint) throw new Error("The peer does not have a direct HTTP endpoint");
+      const request = directHttpRequest(carriageBytes(wire));
+      if (endpoint.startsWith("http:")) {
+        const { createDirectHttpGuardedFetch } = await import(
+          "../bindings/direct-http-guarded-fetch.js"
+        );
+        const guardedFetch = createDirectHttpGuardedFetch({
+          allowLoopback: true,
+          maxBytes: DIRECT_HTTP_MAX_BYTES,
+          timeoutMs: DIRECT_HTTP_TIMEOUT_MS,
+          maxRedirects: 0,
+        });
+        const repeated = await guardedFetch(endpoint, {
+          method: request.method,
+          headers: { ...request.headers, "accept-encoding": "identity" },
+          body: request.body,
+          credentials: "omit",
+          redirect: "manual",
+        });
+        response = { status: repeated.status };
+        await repeated.arrayBuffer();
+      } else {
+        const handler = this.handlers.get(endpoint);
+        if (!handler) throw new Error("No local HTTP handler at the pinned endpoint");
+        response = await handler.handle(request);
+      }
+    } else {
+      ({ response } = await sender.send(out));
+      this.delivered.add(out.id);
+    }
     this.summaries.set(
       out.id,
       `POST ${DIRECT_HTTP_PATH} returned HTTP ${response.status}. Carriage metadata is untrusted.`,

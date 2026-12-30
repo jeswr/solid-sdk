@@ -528,6 +528,7 @@ export function pinnedFetch(
   deadlineMs = A2A_DEADLINE_MS,
   obs: FetchObservation = {},
   base: typeof fetch = fetch,
+  lastCheck?: () => void,
 ): typeof fetch {
   const target = loopbackEndpoint(peer.url);
   return async (input, init) => {
@@ -540,6 +541,7 @@ export function pinnedFetch(
     const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
     let res: Response;
     try {
+      lastCheck?.();
       res = await base(target, { ...init, headers, redirect: "error", signal });
     } catch (error) {
       const code = ((error as { cause?: { code?: unknown } }).cause?.code ?? "") as string;
@@ -716,13 +718,15 @@ export function validateAck(
 export async function sendEnvelope(
   peer: A2aPeer,
   out: Pick<OutboundMessage, "id" | "wire">,
-  options: { deadlineMs?: number; fetch?: typeof fetch } = {},
+  options: { deadlineMs?: number; fetch?: typeof fetch; lastCheck?: () => void } = {},
 ): Promise<SendOutcome> {
   const deadlineMs = options.deadlineMs ?? A2A_DEADLINE_MS;
   const obs: FetchObservation = {};
   const factory = new ClientFactory({
     transports: [
-      new JsonRpcTransportFactory({ fetchImpl: pinnedFetch(peer, deadlineMs, obs, options.fetch) }),
+      new JsonRpcTransportFactory({
+        fetchImpl: pinnedFetch(peer, deadlineMs, obs, options.fetch, options.lastCheck),
+      }),
     ],
   });
   const client = await factory.createFromAgentCard(pinnedCard(peer));
@@ -827,7 +831,9 @@ export class A2aDispatcher {
       return;
     }
     setImmediate(() => {
-      this.dispatch().catch((error: Error) => this.log(`a2a dispatch: ${error.message}`));
+      this.#start(undefined, true).catch((error: Error) =>
+        this.log(`a2a dispatch: ${error.message}`),
+      );
     });
   }
 
@@ -839,8 +845,13 @@ export class A2aDispatcher {
 
   /** Dispatch now (or join the running dispatch). */
   dispatch(toActor?: string): Promise<Json> {
+    return this.#start(toActor, false);
+  }
+
+  /** `paced`: leave out what was tried a moment ago. The operator's own dispatch sends it all. */
+  #start(toActor: string | undefined, paced: boolean): Promise<Json> {
     if (this.#running) return this.#running;
-    const run = this.#dispatchOnce(toActor).finally(() => {
+    const run = this.#dispatchOnce(toActor, paced).finally(() => {
       this.#running = undefined;
       if (this.#again) {
         this.#again = false;
@@ -851,11 +862,12 @@ export class A2aDispatcher {
     return run;
   }
 
-  async #dispatchOnce(toActor?: string): Promise<Json> {
+  async #dispatchOnce(toActor: string | undefined, paced: boolean): Promise<Json> {
+    const { retries } = this.host.agent;
     const byActor = new Map(this.peers.map((p) => [p.actor, p]));
-    const queue = await this.host.call(async () =>
-      this.host
-        .undelivered(toActor)
+    const queue = await this.host.call(async () => {
+      const open = this.host.undelivered(toActor);
+      return (paced ? retries.sendable(open) : open)
         .filter((m) => m.toActor && byActor.has(m.toActor))
         .map((m) => ({
           id: m.id,
@@ -863,8 +875,8 @@ export class A2aDispatcher {
           toActor: m.toActor as string,
           kind: m.kind,
           conversation: m.conversation,
-        })),
-    );
+        }));
+    });
     const rt = this.host.agent.rt;
     const delivered: Json[] = [];
     const failed: Json[] = [];
@@ -878,6 +890,11 @@ export class A2aDispatcher {
       const a2aMessageId = a2aMessageIdFor(m.id);
       let outcome: SendOutcome | undefined;
       let result: TransmitResult;
+      // A receipt that the peer did not admit has not settled the agreement there.
+      const settles =
+        m.kind === "receipt" &&
+        rt.holdsForAgreement &&
+        rt.owedCommitments().some(({ id }) => id === m.id);
       try {
         result = await rt.transmit(
           {
@@ -889,11 +906,22 @@ export class A2aDispatcher {
           {
             idempotentResend: true,
             maxAttempts: A2A_MAX_ATTEMPTS,
-            send: async (): Promise<ProviderSendResult> => {
+            send: async (_outbound, lastCheck): Promise<ProviderSendResult> => {
               outcome = await sendEnvelope(peer, m, {
                 deadlineMs: this.deadlineMs,
                 fetch: this.baseFetch,
+                lastCheck,
               });
+              if (
+                settles &&
+                outcome.kind === "processed" &&
+                outcome.ack.disposition !== "accepted" &&
+                outcome.ack.disposition !== "duplicate"
+              )
+                return {
+                  outcome: "rejected",
+                  detail: `the peer did not admit the receipt: ${outcome.ack.reason ?? outcome.ack.disposition}`,
+                };
               if (outcome.kind === "processed")
                 return {
                   outcome: "accepted",
@@ -946,6 +974,7 @@ export class A2aDispatcher {
           detail,
         });
         this.log(`a2a: ${m.id} to ${m.toActor}: ${result.status} (${detail}); kept pending`);
+        this.host.sendFailed(m.id);
       }
     }
     return { delivered, failed, binding: A2A_BINDING, notice: TRANSPORT_ACK_NOTICE };

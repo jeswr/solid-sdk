@@ -65,9 +65,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:dcde23d13451cded1a94fc572f89e80127562adf69d4d919456c2165dc807323"
+    "statement": "sha-256:a1ae083b7e14365669dadb9fa6c9ff060e35b85ab2f0ff8d077f884bdc928aaa"
   },
   "standIns": [],
   "events": [
@@ -345,7 +345,7 @@
       "caption": "The propose message goes to Blair’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:56008c18b0e8cc461d05f4cb64939087c712c9bd4af5b0a67660653ffc83b8dd"
+        "sha-256:a0a869922a921bd88ad6ddf1e6772e0383406be0ce2f5694348ad559c4eeb4da"
       ]
     },
     {
@@ -684,11 +684,13 @@
       "kind": "decision",
       "verdict": "ask-principal",
       "outcome": "ask-principal",
+      "messageId": "urn:awp:engine-flat-share-main:alex-agent:0002",
+      "messageDigest": "sha-256:edf58001ea4c7f5d58374e2ec9a4f19c344a932a745b41b515f770250b5beca9",
       "reason": "source-unknown",
       "caption": "The runtime holds the message without showing it to the core.",
       "gateRun": 1,
       "linked": [
-        "sha-256:cc89d0789ae7b9abd12a96a79203b6766f867c4e8bbd8cd7cba35aa75a923061"
+        "sha-256:8f7b03689ded8ab8a627f6cbba47be4ece78702b5784a49187f8b28d29efb214"
       ]
     },
     {
@@ -698,6 +700,13 @@
       "part": "principal",
       "kind": "ask-principal",
       "reason": "source-unknown",
+      "actionDigest": "sha-256:aaa718a08fa972c84bd3d776080c7663bdb6115b5a3894512eb2da43fb0e3123",
+      "messageId": "urn:awp:engine-flat-share-main:alex-agent:0002",
+      "messageDigest": "sha-256:edf58001ea4c7f5d58374e2ec9a4f19c344a932a745b41b515f770250b5beca9",
+      "rule": {
+        "id": "urn:awp:rule:recipient-trust",
+        "text": "The sender's key is in no own list accepted for this purpose."
+      },
       "chat": {
         "who": "agent",
         "text": "A sender who claims to act for Alex, a fictional flatmate presented a new key (…RmWrfBKY). Trust it for Flat share until 2026-11-13T15:00:00.000Z?"
@@ -706,6 +715,20 @@
     },
     {
       "seq": 16,
+      "step": 3,
+      "agent": "blair-agent",
+      "part": "principal",
+      "kind": "principal-reply",
+      "actionDigest": "sha-256:aaa718a08fa972c84bd3d776080c7663bdb6115b5a3894512eb2da43fb0e3123",
+      "approvalDecision": "approve",
+      "chat": {
+        "who": "principal",
+        "text": "synthetic owner decision (scripted in the scenario driver)"
+      },
+      "caption": "Trusts the sender's key by signing an answer bound to this question."
+    },
+    {
+      "seq": 17,
       "step": 3,
       "agent": "blair-agent",
       "part": "transport",
@@ -845,7 +868,7 @@
       "gateRun": 2
     },
     {
-      "seq": 17,
+      "seq": 18,
       "step": 3,
       "agent": "blair-agent",
       "part": "inbound-gate",
@@ -873,7 +896,7 @@
       "gateRun": 2
     },
     {
-      "seq": 18,
+      "seq": 19,
       "step": 3,
       "agent": "blair-agent",
       "part": "inbound-gate",
@@ -897,7 +920,7 @@
       "gateRun": 2
     },
     {
-      "seq": 19,
+      "seq": 20,
       "step": 3,
       "agent": "blair-agent",
       "part": "inbound-gate",
@@ -920,7 +943,7 @@
       "gateRun": 2
     },
     {
-      "seq": 20,
+      "seq": 21,
       "step": 3,
       "agent": "blair-agent",
       "part": "inbound-gate",
@@ -944,7 +967,7 @@
       "gateRun": 2
     },
     {
-      "seq": 21,
+      "seq": 22,
       "step": 3,
       "agent": "blair-agent",
       "part": "inbound-gate",
@@ -963,7 +986,7 @@
       "gateRun": 2
     },
     {
-      "seq": 22,
+      "seq": 23,
       "step": 3,
       "agent": "blair-agent",
       "part": "inbound-gate",
@@ -975,11 +998,11 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:0d6aa1507a6c947f0b2d775a20423808905bb66cbcdb2c66d246fb015bca00ac"
+        "sha-256:aa4f7d4aaef5e9f7f7bd820db93f1175e436b7d84de6c2984861be9bd071569f"
       ]
     },
     {
-      "seq": 23,
+      "seq": 24,
       "step": 3,
       "agent": "blair-agent",
       "part": "core",
@@ -987,10 +1010,10 @@
       "caption": "The core proposes to take the next step in flat-share with Alex, a fictional flatmate."
     },
     {
-      "seq": 24,
+      "seq": 25,
       "step": 3,
       "agent": "blair-agent",
-      "actionDigest": "sha-256:8252fb4f9fb155a54a4f4469b406e229e2fb9a83d0fe01ad4b91d557ff8fb7eb",
+      "actionDigest": "sha-256:eae4ad7425b16fcb0899d4a08af968bf77e043bcab87d81624df6d9fe330008f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:flat-share",
@@ -1028,10 +1051,10 @@
       ]
     },
     {
-      "seq": 25,
+      "seq": 26,
       "step": 3,
       "agent": "blair-agent",
-      "actionDigest": "sha-256:8252fb4f9fb155a54a4f4469b406e229e2fb9a83d0fe01ad4b91d557ff8fb7eb",
+      "actionDigest": "sha-256:eae4ad7425b16fcb0899d4a08af968bf77e043bcab87d81624df6d9fe330008f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:flat-share",
@@ -1077,10 +1100,10 @@
       "gateRun": 1
     },
     {
-      "seq": 26,
+      "seq": 27,
       "step": 3,
       "agent": "blair-agent",
-      "actionDigest": "sha-256:8252fb4f9fb155a54a4f4469b406e229e2fb9a83d0fe01ad4b91d557ff8fb7eb",
+      "actionDigest": "sha-256:eae4ad7425b16fcb0899d4a08af968bf77e043bcab87d81624df6d9fe330008f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:flat-share",
@@ -1106,10 +1129,10 @@
       "gateRun": 1
     },
     {
-      "seq": 27,
+      "seq": 28,
       "step": 3,
       "agent": "blair-agent",
-      "actionDigest": "sha-256:8252fb4f9fb155a54a4f4469b406e229e2fb9a83d0fe01ad4b91d557ff8fb7eb",
+      "actionDigest": "sha-256:eae4ad7425b16fcb0899d4a08af968bf77e043bcab87d81624df6d9fe330008f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:flat-share",
@@ -1135,10 +1158,10 @@
       "gateRun": 1
     },
     {
-      "seq": 28,
+      "seq": 29,
       "step": 3,
       "agent": "blair-agent",
-      "actionDigest": "sha-256:8252fb4f9fb155a54a4f4469b406e229e2fb9a83d0fe01ad4b91d557ff8fb7eb",
+      "actionDigest": "sha-256:eae4ad7425b16fcb0899d4a08af968bf77e043bcab87d81624df6d9fe330008f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:flat-share",
@@ -1164,10 +1187,10 @@
       "gateRun": 1
     },
     {
-      "seq": 29,
+      "seq": 30,
       "step": 3,
       "agent": "blair-agent",
-      "actionDigest": "sha-256:8252fb4f9fb155a54a4f4469b406e229e2fb9a83d0fe01ad4b91d557ff8fb7eb",
+      "actionDigest": "sha-256:eae4ad7425b16fcb0899d4a08af968bf77e043bcab87d81624df6d9fe330008f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:flat-share",
@@ -1202,10 +1225,10 @@
       "gateRun": 1
     },
     {
-      "seq": 30,
+      "seq": 31,
       "step": 3,
       "agent": "blair-agent",
-      "actionDigest": "sha-256:8252fb4f9fb155a54a4f4469b406e229e2fb9a83d0fe01ad4b91d557ff8fb7eb",
+      "actionDigest": "sha-256:eae4ad7425b16fcb0899d4a08af968bf77e043bcab87d81624df6d9fe330008f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:flat-share",
@@ -1224,14 +1247,14 @@
       "caption": "The accept message goes to Alex’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:946c431a91ea5f86e0bc533e64e5a82576d1fac00c6e0f0cf5d75bed0f5fbd7b"
+        "sha-256:e1a05d17379b3bb9960e1e0073798fcb7d12a1dff7494643b89e8f0975ac843c"
       ]
     },
     {
-      "seq": 31,
+      "seq": 32,
       "step": 3,
       "agent": "blair-agent",
-      "actionDigest": "sha-256:8252fb4f9fb155a54a4f4469b406e229e2fb9a83d0fe01ad4b91d557ff8fb7eb",
+      "actionDigest": "sha-256:eae4ad7425b16fcb0899d4a08af968bf77e043bcab87d81624df6d9fe330008f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:flat-share",
@@ -1356,7 +1379,7 @@
       "gateRun": 1
     },
     {
-      "seq": 32,
+      "seq": 33,
       "step": 4,
       "agent": "alex-agent",
       "part": "transport",
@@ -1488,7 +1511,7 @@
       "gateRun": 1
     },
     {
-      "seq": 33,
+      "seq": 34,
       "step": 4,
       "agent": "alex-agent",
       "part": "inbound-gate",
@@ -1516,7 +1539,7 @@
       "gateRun": 1
     },
     {
-      "seq": 34,
+      "seq": 35,
       "step": 4,
       "agent": "alex-agent",
       "part": "inbound-gate",
@@ -1540,7 +1563,7 @@
       "gateRun": 1
     },
     {
-      "seq": 35,
+      "seq": 36,
       "step": 4,
       "agent": "alex-agent",
       "part": "inbound-gate",
@@ -1563,7 +1586,7 @@
       "gateRun": 1
     },
     {
-      "seq": 36,
+      "seq": 37,
       "step": 4,
       "agent": "alex-agent",
       "part": "inbound-gate",
@@ -1587,7 +1610,7 @@
       "gateRun": 1
     },
     {
-      "seq": 37,
+      "seq": 38,
       "step": 4,
       "agent": "alex-agent",
       "part": "inbound-gate",
@@ -1606,7 +1629,7 @@
       "gateRun": 1
     },
     {
-      "seq": 38,
+      "seq": 39,
       "step": 4,
       "agent": "alex-agent",
       "part": "inbound-gate",
@@ -1618,29 +1641,29 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:fc31f376249dd981bc861f1f5796006f6456c7e166c0537ca811534b2543c9c3"
-      ]
-    },
-    {
-      "seq": 39,
-      "step": 5,
-      "agent": "blair-agent",
-      "part": "record",
-      "kind": "record",
-      "caption": "28 entries in this agent's hash-chained record; the chain verifies.",
-      "linked": [
-        "sha-256:87040f17908188b914a7cdb74d4714d65cedf181deedb3fd08e73dc63ca44324"
+        "sha-256:ecb00cd172d84886737578b3521a5f4c2e01462c44266223d5de0ea6f5ee1a40"
       ]
     },
     {
       "seq": 40,
+      "step": 5,
+      "agent": "blair-agent",
+      "part": "record",
+      "kind": "record",
+      "caption": "31 entries in this agent's hash-chained record; the chain verifies.",
+      "linked": [
+        "sha-256:e1a7111fb9ebec0746a43e9ca6ed8fac355e25928fadf34e5bd902d163429ee4"
+      ]
+    },
+    {
+      "seq": 41,
       "step": 6,
       "agent": "alex-agent",
       "part": "record",
       "kind": "record",
-      "caption": "23 entries in this agent's hash-chained record; the chain verifies.",
+      "caption": "25 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:e1e10c797869c9df9f834709c31e420646a2628c4060efe649d52a03111d70e7"
+        "sha-256:61cc85c6785133a9166699b08b7ca2ffed4bbecd2c4a776d0c05eb0af4211471"
       ]
     }
   ],

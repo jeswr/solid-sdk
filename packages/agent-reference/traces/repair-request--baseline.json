@@ -68,7 +68,7 @@
     }
   ],
   "generated": {
-    "commit": "6b967a1ddfbe46e8c79f01aa3b8a716c92f07113",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:b6da187e9773e66ced07a8322eb69472194196c071eef105f9b2f4aa5d68ac6d"
   },
@@ -540,7 +540,7 @@
       "caption": "The invoke message goes to The tenant’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b3ca779bb336742387eaedd70c153011c1fe086f83e49801e4bfefc3612d7e37"
+        "sha-256:9295e70c1ea24b10da10a279fc122e7ee569402815833c8eb9a035c2a6336159"
       ]
     },
     {
@@ -1390,7 +1390,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ee8885ab689b864a87953adefd3c108240110a11adb9a88ee3d213925b26e1c1"
+        "sha-256:edeea5838b56809505f7a39189bc057c1e528afd75034f450bfc962937ea16ba"
       ]
     },
     {
@@ -1399,10 +1399,15 @@
       "agent": "owner-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:b595c80492ee4c44354434065f1f8656411d88134b5eee2f432ba7136210bef2",
       "reason": "context-not-clear",
+      "rule": {
+        "id": "UNS-9",
+        "text": "Free text leaves without approval only when every item behind it could be sent too."
+      },
       "chat": {
         "who": "agent",
-        "text": "May I send this exact text to The landlord for Repair request?\nThere is a damp patch beside the bedroom window. Please arrange an inspection."
+        "text": "May I send this exact text to The landlord for Repair request?\n\nProposed text:\n> There is a damp patch beside the bedroom window. Please arrange an inspection.\n\nIt goes with urn:awp:representation:3705bca5031d7bfd5d0d9693c3acb370:1794560400000, The tenant's unstructured content statement (urn:scenario:repair-request:original) and text/plain (urn:content:repair-request:original). The task context is not clear for this text, recipient and purpose."
       },
       "caption": "The text is held before release; approval binds message digest sha-256:3f12cbfd7a41abd1373746f6ff2a6fe50e74cddaf4bb5e18c7bc8278371a3097."
     },
@@ -1938,7 +1943,7 @@
       "caption": "The invoke message goes to The landlord’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ef63fdc8f4bca092017e061f0eb7eedf8bc4c4f154619f9d7995ea80a0e8b3c4"
+        "sha-256:d129462688da1abc4a61bf9cc7adb36f221758b593b8a171efba80084fc3b3b7"
       ]
     },
     {
@@ -2541,7 +2546,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8c9598eb78c8df009e3b6fa0a0376e79b2ad7d7413a05299674dd92efd89cd85"
+        "sha-256:0276810e939df85b52e0102bc103937f029b1a2478105335b1f8b3a2e8214dca"
       ]
     },
     {
@@ -2760,7 +2765,7 @@
       "caption": "The landlord’s agent's repair booking statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:25283ffa1a9dd3082e4c2762eca42359e70a0ef6662e84516971c2b2f41c4c4f"
+        "sha-256:ca3f170a55825f8090b50a5caab08b127285280b6c8a85ca7a52f9ca205bdb8a"
       ]
     },
     {
@@ -3026,7 +3031,7 @@
       "caption": "The action goes: take the next step in A person decides on the original content with The landlord.",
       "gateRun": 2,
       "linked": [
-        "sha-256:31a0940d974a2c108eb56b4b023f437431d85c09de6b874b8086a4e51fe35b57"
+        "sha-256:69610f7cf9a0835dda47f452629fa6a068d3467953f476bb429d3579fd1a2ae8"
       ]
     }
   ],

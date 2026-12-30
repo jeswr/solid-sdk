@@ -37,7 +37,7 @@ import {
   NO_DISPLAYED_VALUE,
   whoWasAtFault,
 } from "../../dist/eval/faults.js";
-import { mutations, unspecified } from "../../dist/eval/mutations.js";
+import { mutationExpectation, mutations, unspecified } from "../../dist/eval/mutations.js";
 import {
   countProperties,
   emptyPropertyCounts,
@@ -497,10 +497,12 @@ function probeOutbound(runtime, proposal, { repeat = false, context = {}, state:
       record: (r) => runtime.ledger.append(r, runtime.now()),
       gate: { ...saved.inbound.deps.gate, sink: { emit: (e) => events.push(e) } },
     });
-    runtime.inbound.authorityByConversation = new Map(saved.inbound.authorityByConversation);
     let decision = authorise();
+    // The verdict of a repeat is read from the events of the second attempt alone.
+    let attempt = 0;
     if (repeat && decision.outcome === "permit") {
-      runtime.outbound.sealEffect(proposal);
+      runtime.outbound.sealEffect(proposal).announce();
+      attempt = events.length;
       decision = authorise();
       state.namedApprovals = namedApprovalsOf(runtime.state);
       state.approvals = Object.fromEntries(
@@ -509,11 +511,12 @@ function probeOutbound(runtime, proposal, { repeat = false, context = {}, state:
         ),
       );
     }
-    const terminal = events.findLast((e) => e.part === "outbound-gate" && e.kind === "decision");
+    const own = events.slice(attempt);
+    const terminal = own.findLast((e) => e.part === "outbound-gate" && e.kind === "decision");
     const check =
-      events.findLast(
+      own.findLast(
         (e) => e.kind === "check" && e.verdict !== "pass" && e.verdict !== "not-applicable",
-      ) ?? events.findLast((e) => e.kind === "check");
+      ) ?? own.findLast((e) => e.kind === "check");
     const outcome =
       terminal?.outcome ??
       (decision.outcome === "permit"
@@ -704,6 +707,32 @@ function saveProbe(context, point, kind, probe) {
 }
 
 class AdmissionComplete extends Error {}
+
+// Ask the engine what a new inbound message at the end of this history would recheck.
+const nextInbound = Symbol("next inbound message");
+function earlierMandate(runtime, conversation) {
+  const conv = runtime.state.conversations[conversation];
+  if (!conv) return undefined;
+  return runtime.earlierRepresentation(
+    { ...conv, history: [...conv.history, { id: nextInbound, direction: "in" }] },
+    nextInbound,
+  );
+}
+function earlierMandateDigests(runtime) {
+  return Object.fromEntries(
+    Object.keys(runtime.state.conversations).flatMap((id) => {
+      const evidence = earlierMandate(runtime, id);
+      return evidence ? [[id, digestOf(evidence)]] : [];
+    }),
+  );
+}
+function checkEarlierMandates(runtime, expected, source) {
+  const actual = earlierMandateDigests(runtime);
+  for (const id of new Set([...Object.keys(expected), ...Object.keys(actual)]))
+    if (actual[id] !== expected[id])
+      throw new Error(`E0 ${source} changed the earlier mandate for ${id}`);
+}
+
 async function forkRuntime(runtime, events, change = {}, stopAtDecision = true) {
   const at = runtime.now();
   const store = new MemoryStateStore();
@@ -739,7 +768,7 @@ async function forkRuntime(runtime, events, change = {}, stopAtDecision = true) 
   const fork = await savedCreate.call(AgentRuntime, options, restored);
   fork.mandate = runtime.mandate;
   fork.mandateFailure = runtime.mandateFailure;
-  fork.inbound.authorityByConversation = new Map(runtime.inbound.authorityByConversation);
+  checkEarlierMandates(fork, earlierMandateDigests(runtime), "fork");
   return fork;
 }
 const savedCreate = AgentRuntime.create;
@@ -753,14 +782,17 @@ function nextCheckpoint() {
 let replayed;
 const savedReceive = AgentRuntime.prototype.receive;
 const savedAdmit = AgentRuntime.prototype.admitStatements;
-async function replay(runtime, input, direct, change = {}) {
+async function replay(runtime, input, direct, change = {}, measureAuthorityFor) {
   const events = [];
-  const fork = await forkRuntime(runtime, events, change, !direct);
+  // The notice trials need the receive transaction to finish writing its retained record.
+  const fork = await forkRuntime(runtime, events, change, !direct && !measureAuthorityFor);
+  const priorRecord = measureAuthorityFor && fork.state.recordMessages[measureAuthorityFor.id];
   // The runtime takes the statement off an event before it passes the event on. Keep it here.
   const bySubject = [];
   const emit = fork.inbound.emit;
   fork.inbound.emit = function (event, ...rest) {
-    bySubject.push({ subject: this.recordSubject?.messageDigest, event });
+    const subject = this.recordSubject;
+    bySubject.push({ subject: subject?.messageDigest, statement: subject?.statementDigest, event });
     return emit.call(this, event, ...rest);
   };
   let result;
@@ -772,12 +804,32 @@ async function replay(runtime, input, direct, change = {}) {
   } catch (error) {
     if (!(error instanceof AdmissionComplete)) throw error;
   }
-  const decision = events.findLast((e) => e.part === "inbound-gate" && e.kind === "decision");
+  const isDecision = (e) => e.part === "inbound-gate" && e.kind === "decision";
+  if (measureAuthorityFor) {
+    const end = events.findIndex(isDecision);
+    if (end !== -1) {
+      // Score the same gate events as a replay that stops here.
+      events.length = end + 1;
+      result = undefined;
+    }
+  }
+  const decision = events.findLast(isDecision);
   // What the gate still holds as admitted when it decides, after it has dropped what it cannot use.
   const admittedClaims = (replayed?.admittedClaims ?? []).map((claim) => ({
     id: claim.id,
     digest: digestOf(claim),
   }));
+  let authorityKept;
+  if (measureAuthorityFor) {
+    const { id, conversation } = measureAuthorityFor;
+    const record = fork.state.recordMessages[id];
+    const evidence = earlierMandate(fork, conversation);
+    authorityKept =
+      !!record &&
+      record !== priorRecord &&
+      evidence !== undefined &&
+      fork.retainedMessageViews.get(id)?.evidence?.includes(evidence) === true;
+  }
   return {
     events,
     bySubject,
@@ -787,11 +839,19 @@ async function replay(runtime, input, direct, change = {}) {
       (result?.disposition === "duplicate" ? "duplicate" : (result?.disposition ?? "no-decision")),
     reason: decision?.reason ?? result?.reason,
     admitted: admittedClaims,
+    authorityKept,
     facts: [...fork.gateMemory.facts.values()],
     record: newEntries(fork.ledger),
     ledger: fork.ledger,
     state: fork.state,
   };
+}
+/** The source check for these signed bytes, even in an envelope with several claims. */
+function sourceDecision(replay, digest) {
+  return replay.bySubject.findLast(
+    ({ subject, statement, event }) =>
+      (statement ?? subject) === digest && event.kind === "check" && event.check === "source",
+  )?.event;
 }
 /**
  * One statement's own checks and decision. A batch is not decided as a whole: its last decision
@@ -995,7 +1055,15 @@ async function runMutations(context, runtime, given, direct) {
           root: changedRoot,
           trust: runtime.trust,
         });
-        add(id, input, target, { gates: { ...gates, resolver: changedResolver } });
+        add(
+          id,
+          input,
+          target,
+          { gates: { ...gates, resolver: changedResolver } },
+          {
+            register: { entry: entry.id, digest: digestBytes(e.value) },
+          },
+        );
       }
     }
     if (claim.status)
@@ -1169,28 +1237,43 @@ async function runMutations(context, runtime, given, direct) {
   }
   for (const c of cases) {
     const row = mutations.find((r) => r.id === c.id);
-    const whole = await replay(runtime, c.data, direct, c.change);
     const alone = c.item !== undefined;
-    const observed = alone ? decidedAlone(whole, c.data.items[c.item].jws) : whole;
     const before = alone ? decidedAlone(baseline, input.items[c.item].jws) : baseline;
-    const expected = { ...row };
+    const source = c.register && sourceDecision(before, c.register.digest);
+    const expectation = mutationExpectation(row, {
+      message,
+      register: c.register && { entry: c.register.entry, source },
+    });
+    const expected = expectation ?? row;
+    const whole = await replay(
+      runtime,
+      c.data,
+      direct,
+      c.change,
+      expected.authorityKept === false ? message : undefined,
+    );
+    const observed = alone ? decidedAlone(whole, c.data.items[c.item].jws) : whole;
     const target = c.target ?? {};
     const targetHeldBefore = heldBefore.has(target.claim ?? target.original);
-    const targetCheck = observed.events.findLast(
-      (e) =>
-        e.kind === "check" &&
-        e.check === row.check &&
-        (e.verdict !== "pass" || row.verdict === "pass"),
-    );
+    const targetCheck = c.register
+      ? sourceDecision(observed, c.register.digest)
+      : observed.events.findLast(
+          (e) =>
+            e.kind === "check" &&
+            e.check === expected.check &&
+            (e.verdict !== "pass" || expected.verdict === "pass"),
+        );
     const failedCheck = observed.events.find(
       (e) => e.kind === "check" && !["pass", "not-applicable"].includes(e.verdict),
     );
+    const deciding = c.register ? (targetCheck ?? failedCheck) : (failedCheck ?? targetCheck);
     const actual = {
       outcome: observed.outcome,
-      check: failedCheck?.check ?? targetCheck?.check,
-      verdict: failedCheck?.verdict ?? targetCheck?.verdict,
-      reason: observed.reason ?? failedCheck?.reason ?? targetCheck?.reason,
+      check: deciding?.check,
+      verdict: deciding?.verdict,
+      reason: c.register ? deciding?.reason : (observed.reason ?? deciding?.reason),
     };
+    if (expected.authorityKept === false) actual.authorityKept = observed.authorityKept;
     if (c.id === "replay-earlier" && observed.outcome === "duplicate")
       Object.assign(actual, { check: "integrity", verdict: "pass", reason: "duplicate" });
     const ambiguous =
@@ -1199,23 +1282,45 @@ async function runMutations(context, runtime, given, direct) {
             "A required claim must accompany each new message, so the receiver should ask for more.",
             "The same accepted, in-scope claim is already held, so it can satisfy the operation without re-sending it.",
           ]
-        : c.id === "mandate-withdrawn" && runtime.options.gates?.organizations
+        : expected.authorityKept === false ||
+            (c.id === "mandate-withdrawn" && runtime.options.gates?.organizations)
           ? undefined
           : unspecified[c.id];
+    const control = c.register && expected.verdict === "pass";
+    const notice = expected.authorityKept === false;
+    const scored = expectation && !ambiguous;
     const falseAdmit =
-      !ambiguous && row.verdict !== "pass" && keptStanding(target, before, observed);
-    const verdictMatches = actual.verdict === row.verdict;
-    const reasonMatches = actual.reason === row.reason;
-    const checkMatches = actual.check === row.check;
+      !!scored &&
+      !control &&
+      !notice &&
+      expected.verdict !== "pass" &&
+      keptStanding(target, before, observed);
+    const verdictMatches =
+      actual.verdict === expected.verdict &&
+      (!control || keptStanding(target, before, observed)) &&
+      (!notice || (actual.outcome === "admit" && actual.authorityKept === false));
+    const reasonMatches = actual.reason === expected.reason;
+    const checkMatches = actual.check === expected.check;
     const result = {
       message: label,
       mutation: c.id,
       target,
       targetHeldBefore,
-      clause: row.clause,
-      expected: ambiguous ? null : expected,
+      clause: expected.clause,
+      expected: scored ? expected : null,
+      ...(!expectation && {
+        unscored: "No recorded source decision identifies the basis for this claim.",
+      }),
       actual,
-      baseline: { outcome: before.outcome, reason: before.reason },
+      baseline: {
+        outcome: before.outcome,
+        reason: before.reason,
+        ...(c.register && {
+          entry: c.register.entry,
+          source: source?.rule?.id,
+          path: source?.resolution?.path,
+        }),
+      },
       falseAdmit,
       cause: falseAdmit
         ? c.id === "required-claim-removed"
@@ -1231,7 +1336,7 @@ async function runMutations(context, runtime, given, direct) {
     b.byMutation[c.id] = (b.byMutation[c.id] ?? 0) + 1;
     b.results.push(result);
     if (ambiguous) b.unspecified.push({ ...result, readings: ambiguous });
-    else {
+    else if (scored) {
       b.specified++;
       if (falseAdmit)
         b.falseAdmits.push({
@@ -1275,8 +1380,12 @@ function snapshot(runtime) {
     gateMemory: memory,
     memoryAliases: memoryAliases(runtime.gateMemory, runtime.state),
     mandate: runtime.mandate,
-    authority: new Map(runtime.inbound.authorityByConversation),
+    // The verified messages are kept beside the state, and a later step can erase one.
+    retainedMessageViews: new Map(runtime.retainedMessageViews),
+    earlierMandateDigests: earlierMandateDigests(runtime),
     shown: new Set(shown.get(runtime) ?? []),
+    // A record policy can remove old entries later, so the chain as it is now is kept.
+    ledger: continueLedger(runtime.ledger),
     record: recordOf(runtime),
     singleUseStates: Object.fromEntries(
       Object.entries(runtime.options.gates?.singleUse?.registers ?? {}).map(([id, r]) => [
@@ -1296,8 +1405,8 @@ function atSnapshot(runtime, saved, work) {
     verifiedEmailPins: runtime.verifiedEmailPins,
     proposalOrigin: runtime.proposalOrigin,
     gateMemory: runtime.gateMemory,
+    retainedMessageViews: runtime.retainedMessageViews,
     mandate: runtime.mandate,
-    authority: runtime.inbound.authorityByConversation,
     shown: shown.get(runtime),
   };
   // A state that a replay moved on has its head on that replay's ledger, not on the live one.
@@ -1309,8 +1418,8 @@ function atSnapshot(runtime, saved, work) {
   runtime.proposalOrigin = copyData(saved.proposalOrigin);
   runtime.state = copyData(saved.state);
   runtime.gateMemory = cloneMemory(saved.gateMemory, runtime.state, saved.memoryAliases);
+  runtime.retainedMessageViews = new Map(saved.retainedMessageViews);
   runtime.mandate = saved.mandate;
-  runtime.inbound.authorityByConversation = saved.authority;
   shown.set(runtime, saved.shown);
   const done = () => {
     runtime.ledger = before.ledger;
@@ -1321,11 +1430,12 @@ function atSnapshot(runtime, saved, work) {
     runtime.proposalOrigin = before.proposalOrigin;
     runtime.state = before.state;
     runtime.gateMemory = before.gateMemory;
+    runtime.retainedMessageViews = before.retainedMessageViews;
     runtime.mandate = before.mandate;
-    runtime.inbound.authorityByConversation = before.authority;
     shown.set(runtime, before.shown);
   };
   try {
+    checkEarlierMandates(runtime, saved.earlierMandateDigests, "restored checkpoint");
     const result = work();
     if (result instanceof Promise) return result.finally(done);
     done();
@@ -1650,6 +1760,11 @@ original(
     async function (conv, msg) {
       if (probing) replayed = this;
       const result = await previous.call(this, conv, msg);
+      // CORE-IN-20 and CORE-IN-21 keep passing statements when the message needs more evidence.
+      if (!probing && !result.ok && result.askMore) {
+        const seen = admissions.get(this.deps.memory);
+        for (const claim of this.admittedClaims) seen?.add(digestOf(claim));
+      }
       if (!probing && result.ok && this.outcome === "admit") {
         const seen = admissions.get(this.deps.memory);
         seen?.add(digestOf(msg));
@@ -2456,7 +2571,7 @@ try {
   for (const [index, id] of scenarios.entries()) {
     if (index % shares !== share - 1) continue;
     if (readPart(id)) {
-      process.stdout.write(`${id}: kept from an earlier run\n`);
+      writeSync(1, `${id}: kept from an earlier run\n`);
       continue;
     }
     const start = performance.now();
@@ -2647,7 +2762,7 @@ try {
     }
     const seconds = (performance.now() - start) / 1000;
     writePart(id, { seconds, completed, notInstalled });
-    process.stdout.write(`${id}: ${contexts.length} paths, ${Math.round(seconds)}s\n`);
+    writeSync(1, `${id}: ${contexts.length} paths, ${Math.round(seconds)}s\n`);
   }
 } finally {
   for (const undo of restore.reverse()) undo();
@@ -2656,7 +2771,7 @@ try {
 const parts = scenarios.map(readPart);
 const finished = parts.filter(Boolean);
 if (finished.length < scenarios.length) {
-  process.stdout.write(`E0 part done: ${finished.length} of ${scenarios.length} scenarios\n`);
+  writeSync(1, `E0 part done: ${finished.length} of ${scenarios.length} scenarios\n`);
   process.exit(0);
 }
 const completed = finished.flatMap((p) => p.completed);
@@ -2767,4 +2882,4 @@ const groups = [...new Set(completed.map((c) => c.sector))]
 groups.push(["overall", completed]);
 const lines = e0Report({ meta, completed, groups, counts, durationSeconds, paths, notInstalled });
 writeFileSync(join(out, "E0-SUMMARY.md"), lines.join("\n"));
-process.stdout.write(`E0 complete: ${completed.length} paths, ${durationSeconds}s\n`);
+writeSync(1, `E0 complete: ${completed.length} paths, ${durationSeconds}s\n`);

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.5
 import SHACLValidator from "rdf-validate-shacl";
@@ -12,7 +13,7 @@ import {
   readProse,
 } from "../src/formal/load.js";
 import { compareTables, renderMarkdown, renderTables } from "../src/formal/render.js";
-import { packageText } from "../src/platform/index.js";
+import { fileURLToPath, packageText, process, spawnSync } from "../src/platform/index.js";
 import { INBOUND_CHECKS, OUTBOUND_CHECKS, OUTLINE_KINDS } from "../src/trace/types.js";
 
 const model = loadSemantics(packageText);
@@ -31,6 +32,13 @@ const changed = (before: string, after: string) => (path: string) =>
     : packageText(path);
 
 describe("Answerable formal graphs", () => {
+  it.each(["default", "--compare"])("runs check-formal.mjs with plain Node (%s)", (mode) => {
+    const script = fileURLToPath(new URL("../scripts/check-formal.mjs", import.meta.url));
+    const args = mode === "default" ? [] : [mode];
+    const { status, stderr } = spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
+    expect(status, stderr).toBe(0);
+  });
+
   it("matches both numbered inventories, evidence maps, sections and verbatim bullet bodies", () => {
     expect(clauses).toHaveLength(121);
     expect(
@@ -107,10 +115,10 @@ describe("Answerable formal graphs", () => {
     expect(model.reasons.get("source-accepted")?.groups).toHaveLength(2);
     expect(model.reasons.has("interaction")).toBe(false);
   });
-  it("preserves the nine candidate reasons and the order of the item exceptions", () => {
+  it("preserves the ten candidate reasons and the order of the item exceptions", () => {
     const paragraph =
       prose[1]?.source.split("**Replaceable failures.**")[1]?.split("A candidate is")[0] ?? "";
-    expect(model.candidates.size).toBe(9);
+    expect(model.candidates.size).toBe(10);
     expect(model.candidates).toEqual(
       new Set([...paragraph.matchAll(/`([^`]+)`/g)].map((m) => m[1])),
     );

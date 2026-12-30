@@ -63,6 +63,14 @@ export type HandlerReply =
   | {
       readonly type: "accept";
       readonly selection?: JsonObject;
+      /**
+       * To ask for both parts, name the recipient, purpose, parameters.evidence and
+       * parameters.output. Not used when `intent` is the adapter call that the agreement
+       * prescribes: that question names no delivery, and the mandate decides about it separately.
+       */
+      readonly delivery?: ActionIntent;
+      /** Omit to leave delivery evidence unspecified. An empty list specifies no handler evidence. */
+      readonly deliveryEvidence?: readonly EvidenceItem[];
       readonly intent: ActionIntent;
       readonly evidence?: readonly EvidenceItem[];
     }
@@ -126,7 +134,7 @@ export type FollowUpPlan = OutboundPlan | ReplyPlan;
 export interface AgreementPlan {
   readonly requiredOutcomes: readonly Side[];
   readonly effects?: readonly EffectPlan[];
-  readonly messages?: readonly OutboundPlan[];
+  readonly messages?: readonly FollowUpPlan[];
 }
 
 export interface VerifiedEvidence {
@@ -216,7 +224,11 @@ export interface OperationHandler {
   readonly inputSchema?: z.ZodType<JsonObject>;
   readonly referenceEvidenceSchema?: z.ZodType;
   eraseReferenceCopy?(item: Iri, grant: Iri): boolean;
-  /** Peer must present a representation statement covering this operation. */
+  /**
+   * The peer shows a representation statement covering this operation with each `propose`,
+   * `accept` and `invoke`: one shown earlier does not stand in for it. A later `deliver` or
+   * `receipt` rests on the one accepted earlier, unless it shows another (AU-7).
+   */
   readonly requiresRepresentation: boolean;
   /**
    * Responder: the approval level the principal's approval must reach for this operation,
@@ -233,6 +245,12 @@ export interface OperationHandler {
    * Without this obligation, delivery requires an explicit invocation.
    */
   readonly agreementDelivery?: "offeror" | "acceptor";
+
+  /** Describe the offered terms for the principal’s approval question. */
+  renderTerms?(terms: import("../model/named-values.js").NamedValuesNode): string;
+
+  /** The end of performance stated by these terms, independent of the offer deadline. */
+  agreementEnd?(terms: import("../model/named-values.js").NamedValuesNode): string | undefined;
 
   /** Initiator: the intent evaluated before sending an opening proposal. */
   intentForProposal?(ctx: HandlerContext, terms: JsonObject): ActionIntent;
@@ -284,8 +302,9 @@ export interface OperationHandler {
 
 export type EffectResult =
   | { readonly conclusion: "completed"; readonly observed: JsonObject }
-  | { readonly conclusion: "not-executed"; readonly reason: string }
-  | { readonly conclusion: "uncertain"; readonly reason: string };
+  /** An adapter says why in `reason`. The runtime keeps that as `detail`, beside a reason code. */
+  | { readonly conclusion: "not-executed"; readonly reason: string; readonly detail?: string }
+  | { readonly conclusion: "uncertain"; readonly reason: string; readonly detail?: string };
 
 /**
  * An external effect adapter. `execute` MUST be idempotent per key (a second call with a
@@ -297,7 +316,12 @@ export interface EffectAdapter {
   /** Host-installed plain-text email boundary: exact parameters, endpoint pins, context and approval. */
   readonly plainTextEmail?: boolean;
   readonly bindsParameters?: boolean;
-  /** A record release binds all actual parameters and includes runtime-owned disclosure labels. */
+  /**
+   * A record release binds all actual parameters and includes runtime-owned disclosure labels.
+   * An adapter that files with a forum concludes `not-executed` when the forum took no claim,
+   * and `completed` whenever a claim may exist, even one the forum refused on its merits. Under
+   * a record policy only the first lets go of the filed range without a decision.
+   */
   readonly releasesRecord?: boolean;
   readonly recordRecipient?: Iri;
   readonly recordRangeOnly?: boolean;
@@ -317,7 +341,8 @@ export interface EffectAdapter {
    * an adapter can check that a record it finds is the one this effect requested; missing or
    * contradictory evidence must be reported `uncertain`, never completed or not-executed.
    */
-  reconcile(key: string, params?: JsonObject): Promise<EffectResult>;
+  /** After erasure only the original parameters’ digest is available. */
+  reconcile(key: string, params?: JsonObject, erasedParamsDigest?: string): Promise<EffectResult>;
 }
 
 /** The gate's signed inventory uses exact operation versions and effect adapter IDs. */

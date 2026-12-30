@@ -68,9 +68,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:ce4902cbe0036c8de2afc4f16e3ddfc1d23ce54fbf1c73d74b671972cd3f2cc4"
+    "statement": "sha-256:ebe1870deccf645af8501a38195ec98b99f1b2023f588b4c7ce4bdcb94231043"
   },
   "standIns": [],
   "events": [
@@ -348,7 +348,7 @@
       "caption": "The propose message goes to Blair’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:01bf70ae2054b7786d7f5cecbc921a8e1528f21253e09a1c7f98693403e2294e"
+        "sha-256:2bf22bc5829fd07aef344c5ce3786a47244164cdafc77dcf0b144f2fac38a3f4"
       ]
     },
     {
@@ -687,11 +687,13 @@
       "kind": "decision",
       "verdict": "ask-principal",
       "outcome": "ask-principal",
+      "messageId": "urn:awp:engine-flat-share-branch-1:alex-agent:0002",
+      "messageDigest": "sha-256:c28035e319bd2cf95f48c503980fe5d27637f53957ec8c62a79552b0b1d53d57",
       "reason": "source-unknown",
       "caption": "The runtime holds the message without showing it to the core.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8ac9dc37c53ac5336f505f08cf5043de18aa732d8c88b50726a7059b8ba0078b"
+        "sha-256:d3ab53ddd776f53d7ee395c21df131d3e7158be97a72c7b69bb4596379ce599f"
       ]
     },
     {
@@ -701,6 +703,13 @@
       "part": "principal",
       "kind": "ask-principal",
       "reason": "source-unknown",
+      "actionDigest": "sha-256:65ec49dc077ed2f9ab7950a2d359bb34b9b8b0f73cb55e6d29149849ebed9f0b",
+      "messageId": "urn:awp:engine-flat-share-branch-1:alex-agent:0002",
+      "messageDigest": "sha-256:c28035e319bd2cf95f48c503980fe5d27637f53957ec8c62a79552b0b1d53d57",
+      "rule": {
+        "id": "urn:awp:rule:recipient-trust",
+        "text": "The sender's key is in no own list accepted for this purpose."
+      },
       "chat": {
         "who": "agent",
         "text": "A sender who claims to act for Alex, a fictional flatmate presented a new key (…RmWrfBKY). Trust it for Flat share until 2026-11-13T15:00:00.000Z?"
@@ -711,25 +720,15 @@
       "seq": 16,
       "step": 3,
       "agent": "blair-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "source",
-      "verdict": "fail",
-      "refs": [
-        {
-          "layer": "trust",
-          "suite": "pinned-list",
-          "clause": "CORE-IN-4"
-        },
-        {
-          "layer": "authenticity",
-          "suite": "jws",
-          "clause": "CORE-IN-4"
-        }
-      ],
-      "reason": "source-unknown",
-      "caption": "The principal refused this trust decision.",
-      "gateRun": 2
+      "part": "principal",
+      "kind": "principal-reply",
+      "actionDigest": "sha-256:65ec49dc077ed2f9ab7950a2d359bb34b9b8b0f73cb55e6d29149849ebed9f0b",
+      "approvalDecision": "deny",
+      "chat": {
+        "who": "principal",
+        "text": "synthetic owner decision (scripted in the scenario driver)"
+      },
+      "caption": "Declines to trust the sender's key by signing an answer bound to this question."
     },
     {
       "seq": 17,
@@ -739,11 +738,13 @@
       "kind": "decision",
       "verdict": "fail",
       "outcome": "refuse",
-      "reason": "source-unknown",
+      "reason": "approval-denied",
+      "messageId": "urn:awp:engine-flat-share-branch-1:alex-agent:0002",
+      "messageDigest": "sha-256:c28035e319bd2cf95f48c503980fe5d27637f53957ec8c62a79552b0b1d53d57",
       "caption": "The held message is refused.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f7b35ddad1b1737b6c89d99a29bade78a8383c29d55e7953631ba3458ff55f9c"
+        "sha-256:97756ddc12ae9a0a6e4f06e03dd11eb89f02db89dd6ab542cfea20e6ec0f6c74"
       ]
     }
   ],

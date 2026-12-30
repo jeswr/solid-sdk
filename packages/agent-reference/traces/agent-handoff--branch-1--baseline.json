@@ -70,8 +70,84 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
+    "profile": {
+      "id": "agent-handoff",
+      "changes": [
+        {
+          "claims": [
+            {
+              "kind": "delivery.address",
+              "sources": [
+                "urn:fictional:agent-handoff:customer"
+              ],
+              "methods": [
+                "recorded-by-authority"
+              ],
+              "maxAgeDays": 30
+            }
+          ],
+          "purposes": [
+            {
+              "id": "urn:purpose:agent-handoff",
+              "claims": [
+                "delivery.address"
+              ]
+            },
+            {
+              "id": "urn:purpose:delivery",
+              "claims": [
+                "delivery.address"
+              ]
+            }
+          ],
+          "vocabulary": {
+            "input.items.*": {
+              "type": "identifier"
+            },
+            "input.request": {
+              "type": "code",
+              "values": [
+                "delivery.address"
+              ]
+            },
+            "output.status": {
+              "type": "code",
+              "values": [
+                "received"
+              ]
+            }
+          },
+          "operations": [
+            {
+              "id": "urn:op:agent-handoff",
+              "version": "0.1",
+              "label": "A service agent hands a customer to a partner's agent",
+              "pattern": "invoke",
+              "access": "represented",
+              "models": [],
+              "purposes": [
+                "urn:purpose:agent-handoff"
+              ],
+              "requiresRepresentation": true
+            },
+            {
+              "id": "urn:op:agent-handoff:request",
+              "version": "0.1",
+              "label": "Request the needed information",
+              "pattern": "invoke",
+              "access": "represented",
+              "models": [],
+              "purposes": [
+                "urn:purpose:agent-handoff"
+              ],
+              "requiresRepresentation": true
+            }
+          ]
+        }
+      ]
+    },
     "statement": "sha-256:d8776a8f297979b85b17c2757b367517aff8d906e28f7d6c32cf3b798a248422"
   },
   "standIns": [
@@ -242,7 +318,7 @@
       "caption": "The customer's delivery address statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:714334cabcc09e5633241131d017aa69f1dd9b01d79474d50ad639de3e8d77ae"
+        "sha-256:46c430db2a8d6d89a53e2978fd2cd89df6732db75270b3ec74bd564ab8c6abbe"
       ]
     },
     {
@@ -538,7 +614,7 @@
       "caption": "The invoke message goes to The retailer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b9ad25e005a98205693cfbca8df8cd245f169294cb7baf3327b06aa2d625598c"
+        "sha-256:42f09a7eb13947b6a9924f4416b1aae8a033957ef966e716679f6423180bc968"
       ]
     },
     {
@@ -954,7 +1030,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a41cf0c9102de72bdb5581e1c105ebd0bbd43bd4ddd6cf15412d90fde1590771"
+        "sha-256:ef4c1de38d46eaa427755dfccabddf4f79dfcb664a8e1dd32ffdcea29aa7b9d4"
       ]
     },
     {
@@ -1221,7 +1297,7 @@
       "caption": "The actual credential's terms prohibit release.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c34ad37ead78ecfe7a2c46c1f5e7bd247cef0d454369c23b88502dde3254f6da"
+        "sha-256:47cf0e7fd752f6e063a8de72aa0d836104532c992f6465c561cda3533d57f6b4"
       ]
     }
   ],

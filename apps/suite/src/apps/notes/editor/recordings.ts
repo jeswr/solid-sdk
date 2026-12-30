@@ -10,7 +10,7 @@ import {
   ReactNodeViewRenderer,
 } from "@tiptap/react";
 import { createElement } from "react";
-import { RecordingInNote } from "../components/recording-player";
+import { RecordingInNote } from "../components/recording-in-note";
 import { noteImageSource } from "../lib/images";
 import { isRecording } from "../lib/recordings";
 import type { RestoreBody } from "../state/use-note-draft";

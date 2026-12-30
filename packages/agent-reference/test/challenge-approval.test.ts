@@ -18,11 +18,17 @@ import {
   IDP,
   samMainMandate,
 } from "../src/reference/main-fixtures.js";
-import { Cast, newIssuer, signClaim } from "../src/scenarios/common.js";
+import { Cast, craftSigned, newIssuer, signClaim } from "../src/scenarios/common.js";
 import { MemoryStateStore } from "../src/store/state.js";
 import { required } from "./helpers/runtime-controls.js";
 
-async function challenged(stopBeforeChallenge = false) {
+const recordPolicy = { period: "P30D" };
+
+async function challenged(
+  stopBeforeChallenge = false,
+  policy?: typeof recordPolicy,
+  peerEnd?: string,
+) {
   let time = Date.parse("2026-11-29T10:00:00Z");
   const now = () => new Date(time);
   const cast = new Cast(now);
@@ -47,7 +53,10 @@ async function challenged(stopBeforeChallenge = false) {
     },
   };
   const requester = new BalanceRequestHandler();
-  const { runtime, ledger } = await cast.runtime(SAM.name, [requester], [], undefined, { gates });
+  const { runtime, ledger } = await cast.runtime(SAM.name, [requester], [], undefined, {
+    gates,
+    recordPolicy: policy,
+  });
   const { runtime: bank } = await cast.runtime(
     HARBOUR_AGENT.name,
     [
@@ -91,9 +100,25 @@ async function challenged(stopBeforeChallenge = false) {
     discover: false,
   });
   const conversation = required(start.conversation);
-  const bus = new DirectBus().register(bank, runtime).send(runtime, start);
-  await bus.run();
-  expect(bus.trace.map(({ kind }) => kind)).toEqual(["invoke", "challenge"]);
+  if (peerEnd) {
+    const { message } = required(
+      (await bank.receive(required(start.outbound[0]).wire)).outbound[0],
+    );
+    if (message.kind !== "challenge") throw new Error("Expected a challenge");
+    const wire = await craftSigned(cast.get(HARBOUR_AGENT.name), {
+      ...message,
+      body: { ...message.body, needs: { ...message.body.needs, expiresAt: peerEnd } },
+    });
+    expect(await runtime.receive(wire)).toMatchObject({ admitted: true });
+  } else {
+    const bus = new DirectBus().register(bank, runtime).send(runtime, start);
+    await bus.run();
+    expect(bus.trace.map(({ kind }) => kind)).toEqual(["invoke", "challenge"]);
+  }
+  const received = required(bank.conversation(conversation));
+  expect(received.history.map((row) => row.kind)).toEqual(["challenge"]);
+  expect(received.invocation).toBeUndefined();
+  expect(received.requests).toBeUndefined();
   const pending = required((await runtime.retryChallenge(conversation)).pendingApproval);
   const challenge = required(runtime.conversation(conversation)?.challenge);
   const expiresAt = challenge.expiresAt;
@@ -141,8 +166,10 @@ async function challenged(stopBeforeChallenge = false) {
     runtime,
     ledger,
     conversation,
+    actionDigest: pending.actionDigest,
     statement,
     attest,
+    mandate: owner.mandateJws,
     approval,
     shortApproval,
     expiresAt,
@@ -153,12 +180,29 @@ async function challenged(stopBeforeChallenge = false) {
   };
 }
 
-it.each([
-  "retry",
-  "approval",
-  "expired approval",
-])("records and persists expiration on %s", async (path) => {
-  const f = await challenged();
+it("limits a century-long challenge to the period since the question was asked", async () => {
+  const f = await challenged(false, recordPolicy, "2126-01-01T00:00:00.000Z");
+  const day = 86_400_000;
+  expect(f.runtime.workHoldingRecord()).toContainEqual(
+    expect.objectContaining({
+      end: new Date(Date.parse(String(f.statement.issuedAt)) + 30 * day).toISOString(),
+    }),
+  );
+  f.advance(30 * day);
+  expect(f.runtime.workHoldingRecord()).toEqual([]);
+  expect(await f.runtime.submitApproval(await f.approval())).toMatchObject({
+    disposition: "rejected",
+    outbound: [],
+  });
+  expect(f.runtime.pendingApprovals()).toEqual([]);
+});
+
+it.each(
+  [undefined, recordPolicy].flatMap((policy) =>
+    ["retry", "approval", "expired approval"].map((path) => ({ path, policy })),
+  ),
+)("records and persists expiration on $path with policy $policy", async ({ path, policy }) => {
+  const f = await challenged(false, policy);
   const evidence = await f.attest();
   const shortApproval = await f.shortApproval();
   const save = vi.spyOn(MemoryStateStore.prototype, "save");
@@ -173,12 +217,48 @@ it.each([
     expect(result).toMatchObject({ disposition: "rejected", reason: "expired", outbound: [] });
     expect(f.runtime.pendingApprovals()).toEqual([]);
     expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ pending: {} }));
-    expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
-      expect.objectContaining({ type: "approval-refused", reason: "expired" }),
+    const rows = f.ledger.entries().map(({ record }) => record);
+    expect(f.runtime.conversation(f.conversation)?.phase).toBe("refused");
+    expect(rows).toContainEqual(
+      expect.objectContaining({ type: "closed-locally", reason: "expired" }),
     );
+    expect(rows.filter((r) => r.type === "question-dropped")).toHaveLength(policy ? 1 : 0);
+    const refusals = rows.filter(({ type }) => type === "approval-refused");
+    expect(refusals).toEqual([
+      expect.objectContaining({
+        reason: "expired",
+        ...(path === "retry" ? {} : { id: expect.any(String), actionDigest: f.actionDigest }),
+      }),
+    ]);
   } finally {
     save.mockRestore();
   }
+});
+
+it("closes an expired challenge on the sweep itself and only records a refusal on a late answer", async () => {
+  const f = await challenged(false, recordPolicy);
+  const evidence = await f.attest();
+  f.advance(Date.parse(f.expiresAt) - Date.parse(String(f.statement.issuedAt)));
+  await f.runtime.removeExpiredRecord();
+  expect(f.runtime.conversation(f.conversation)?.phase).toBe("refused");
+  expect(f.runtime.pendingApprovals()).toEqual([]);
+  const before = f.ledger.entries().length;
+  expect(
+    await f.runtime.submitApproval(await f.approval(), { evidence: [evidence] }),
+  ).toMatchObject({
+    disposition: "rejected",
+    reason: "expired",
+    outbound: [],
+  });
+  const rows = f.ledger.entries().map(({ record }) => record);
+  expect(rows.slice(before)).toEqual([
+    expect.objectContaining({ type: "approval-refused", reason: "expired" }),
+  ]);
+  expect(rows.filter((r) => r.type === "closed-locally")).toHaveLength(1);
+  expect(rows.filter((r) => r.type === "approval")).toEqual([
+    expect.objectContaining({ decision: "timeout" }),
+  ]);
+  expect(rows.filter((r) => r.type === "gate-decision" && r.outcome === "stop")).toHaveLength(1);
 });
 
 it("voids a challenged conversation on stop and refuses a retry with the old attestation", async () => {
@@ -260,6 +340,56 @@ it("permits the exact admitted face attestation with the caller's approval", asy
   expect(
     (await f.runtime.submitApproval(await f.approval(), { evidence: [evidence] })).outbound,
   ).toHaveLength(1);
+});
+
+it("carries a face attestation and supporting evidence supplied with the answer", async () => {
+  const f = await challenged();
+  const evidence = [
+    await f.attest(),
+    { role: "authorisation" as const, format: "jws-compact", value: f.mandate },
+  ];
+  const result = await f.runtime.submitApproval(await f.approval(), { evidence });
+  expect(result).toMatchObject({ disposition: "accepted", outbound: [{ kind: "invoke" }] });
+  expect(result.outbound[0]?.message.evidence?.slice(-2)).toEqual(evidence);
+});
+
+it("refuses a copy of the admitted attestation with another signature (sst-ans.84)", async () => {
+  const f = await challenged();
+  const evidence = await f.attest();
+  const signature = evidence.value.lastIndexOf(".") + 1;
+  const copy = {
+    ...evidence,
+    value: evidence.value.slice(0, signature) + "A".repeat(evidence.value.length - signature),
+  };
+  const jws = await f.approval();
+  expect(await f.runtime.submitApproval(jws, { evidence: [copy] })).toMatchObject({
+    disposition: "rejected",
+    reason: "approval-mismatch",
+    outbound: [],
+  });
+  expect((await f.runtime.submitApproval(jws, { evidence: [evidence] })).outbound).toHaveLength(1);
+});
+
+it("refuses an attestation whose admitted fact was saved without its proof (CORE-OUT-8)", async () => {
+  const f = await challenged();
+  const evidence = await f.attest();
+  const facts = f.runtime["gateMemory"].facts;
+  const { compactProofDigest, ...older } = required(facts.get(String(f.statement.id)));
+  expect(compactProofDigest).toEqual(expect.any(String));
+  facts.set(older.id, older);
+  const signature = evidence.value.lastIndexOf(".") + 1;
+  const copy = {
+    ...evidence,
+    value: evidence.value.slice(0, signature) + "A".repeat(evidence.value.length - signature),
+  };
+  const jws = await f.approval();
+  for (const given of [copy, evidence])
+    expect(await f.runtime.submitApproval(jws, { evidence: [given] })).toMatchObject({
+      disposition: "rejected",
+      reason: "approval-mismatch",
+      outbound: [],
+    });
+  expect(f.runtime.pendingApprovals()).toHaveLength(1);
 });
 
 it("refuses a matching attestation issued by the time of the last stop", async () => {

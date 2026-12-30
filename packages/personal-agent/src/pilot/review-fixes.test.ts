@@ -388,14 +388,14 @@ describe("finding 4 — interrupted completion and reply recovery", () => {
   });
 
   // The conclusion is saved before the receipt is released (sst-ans.98), so there are two
-  // crash points: after the conclusion alone (recovery then releases the receipt, and a replay
-  // of the proposal returns only the accept), and after the receipt joined the reply.
+  // crash points: after the conclusion alone (recovery then releases the receipt), and after the
+  // receipt joined the reply. A replay of the proposal returns the accept and the receipt.
   for (const [name, point, recovered, replayed] of [
     [
       "crash after the conclusion snapshot, before the receipt was released: recover() sends it",
       (s: RuntimeState) => effectState(s, "concluded"),
       ["receipt"],
-      ["accept"],
+      ["accept", "receipt"],
     ],
     [
       "crash after the receipt was released, before the reply was handed off",
@@ -480,9 +480,13 @@ describe("finding 5 — serialised runtime calls", () => {
     const t = await toProposal(fixedClock(), new MemoryStateStore(), reentrant);
     rt = t.b.runtime;
     await t.b.runtime.receive(t.proposeWire);
-    const outcome = t.b.ledger.entries().find((e) => e.record.type === "outcome")?.record;
+    // A message that went out has a result of its own, which is "queued".
+    const outcome = t.b.ledger
+      .entries()
+      .find(({ record }) => record.type === "outcome" && record.conclusion !== "queued")?.record;
     expect(outcome?.conclusion).toBe("uncertain");
-    expect(String(outcome?.reason)).toMatch(/re-entrant/);
+    expect(outcome?.reason).toBe("result-uncertain");
+    expect(String(outcome?.detail)).toMatch(/re-entrant/);
   });
 });
 

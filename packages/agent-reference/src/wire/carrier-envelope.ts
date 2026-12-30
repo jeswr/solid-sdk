@@ -3,14 +3,15 @@
 
 import { assertJsonBounds, DEFAULT_LIMITS, resolveLimits } from "../core/limits.js";
 import { Buffer } from "../platform/index.js";
-import { ATTACHMENT_LIMITS } from "./attachments.js";
 import { parseBoundedJson } from "./bounded-json.js";
-import { carriageWire, DOCUMENT_MEDIA_TYPE } from "./carriage.js";
+import { DOCUMENT_MEDIA_TYPE, MAX_DOCUMENT_PACKET_BYTES, readCarriagePacket } from "./carriage.js";
 import { assertUniqueKeys } from "./document.js";
-export const MAX_DOCUMENT_PACKET_BYTES = ATTACHMENT_LIMITS.perPacket * 1.5;
+
+export { MAX_DOCUMENT_PACKET_BYTES };
 export const MAX_DOCUMENT_COPY_BASE64 = Math.ceil(MAX_DOCUMENT_PACKET_BYTES / 3) * 4;
+export const MAX_CARRIER_BYTES = MAX_DOCUMENT_COPY_BASE64 + DEFAULT_LIMITS.maxEnvelopeBytes;
 const CARRIER_LIMITS = resolveLimits({
-  maxEnvelopeBytes: MAX_DOCUMENT_COPY_BASE64 + DEFAULT_LIMITS.maxEnvelopeBytes,
+  maxEnvelopeBytes: MAX_CARRIER_BYTES,
   maxStringLength: MAX_DOCUMENT_COPY_BASE64,
 });
 export function readCarrierEnvelope(bytes: Uint8Array): unknown {
@@ -33,7 +34,7 @@ export function readCarrierEnvelope(bytes: Uint8Array): unknown {
         const decoded = Buffer.from(encoded, "base64");
         if (decoded.toString("base64") === encoded) {
           try {
-            carriageWire({ bytes: decoded, mediaType: DOCUMENT_MEDIA_TYPE });
+            readCarriagePacket(decoded);
             document = true;
           } catch {
             // A media-type marker or an invalid copy cannot relax control bounds.

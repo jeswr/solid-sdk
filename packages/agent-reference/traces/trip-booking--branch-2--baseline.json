@@ -108,7 +108,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:666e8eb8ca524138b3f1617a17f61a9bbb71a2823c88c60e5d26a50059ec2e9e"
   },
@@ -292,7 +292,7 @@
       "caption": "The identity issuer's identity passport statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6de2db0b957973ba7955cf8ad22d0b640a0a4588cf01971cf2b814ecc674440b"
+        "sha-256:febbb20761f974ce24773b61dc1c1d5f6c5a42e937bf4b194ca79fcbccb919cb"
       ]
     },
     {
@@ -588,7 +588,7 @@
       "caption": "The invoke message goes to The traveller’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d648517572e163c2fff350fb580bc42bc750b48549544ddcbe9666f830fde6e8"
+        "sha-256:3723f20f0a2cf2e26bc82f29bde1fdd3d98fefe9180afde9cafe4d33159c7cae"
       ]
     },
     {
@@ -1012,7 +1012,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f1102f1670970d7aec227e1da28dca2ca69535e8eaaac4262e8d08684325bc76"
+        "sha-256:f75f5e40fd3acde169ac83c03efd5435bdbacc331c10171eb91e4a7a5e472a06"
       ]
     },
     {
@@ -1243,7 +1243,7 @@
       "caption": "The credential is not necessary for this purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:aafec6b2f581ace010bb7a937d39e86af395d7d6206c79de223e179a05368695"
+        "sha-256:a7736bd6d6bd8602527fa7cca353512746dc940c694dfc86776951eb3e824f0c"
       ]
     }
   ],

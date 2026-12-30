@@ -68,8 +68,113 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
+    "profile": {
+      "id": "mortgage",
+      "changes": [
+        {
+          "claims": [
+            {
+              "kind": "income.gross.annual",
+              "sources": [
+                "https://paywell.example/#org"
+              ],
+              "methods": [
+                "derived"
+              ],
+              "maxAgeDays": 92
+            },
+            {
+              "kind": "income.*",
+              "sources": [],
+              "methods": [
+                "recorded-by-authority"
+              ],
+              "maxAgeDays": 92
+            },
+            {
+              "kind": "deposit.*",
+              "sources": [],
+              "methods": [
+                "recorded-by-authority"
+              ],
+              "maxAgeDays": 31
+            },
+            {
+              "kind": "mortgage.decision-in-principle",
+              "sources": [
+                "https://northbank.example/#org"
+              ],
+              "methods": [
+                "decided-by-authority"
+              ],
+              "maxAgeDays": 30
+            },
+            {
+              "kind": "mortgage.product",
+              "sources": [
+                "https://northbank.example/#org",
+                "https://harbourbank.example/#org"
+              ],
+              "methods": [
+                "published-by-lender"
+              ],
+              "maxAgeDays": 31
+            },
+            {
+              "kind": "identity.*",
+              "sources": [],
+              "methods": [
+                "certified-face-check"
+              ],
+              "maxAgeDays": 1
+            }
+          ],
+          "purposes": {
+            "https://w3id.org/jeswr/awp#purpose/credit-assessment": {
+              "claims": [
+                "income.gross.monthly-series",
+                "deposit.balance",
+                "mortgage.decision-in-principle",
+                "mortgage.application",
+                "mortgage.assessment",
+                "income.gross.annual"
+              ]
+            }
+          },
+          "rules": {
+            "urn:rule:mortgage:income-annual": {
+              "template": "annualise-consecutive-months",
+              "params": {
+                "input": "income.gross.monthly-series",
+                "months": 12,
+                "field": "gross"
+              },
+              "output": "income.gross.annual",
+              "inputsFrom": [
+                "https://paywell.example/#org"
+              ],
+              "assurances": [
+                "by-source"
+              ]
+            }
+          },
+          "operations": {
+            "urn:op:dataset-query": {
+              "version": "0.1",
+              "label": "Ask for annual income from payroll",
+              "pattern": "invoke",
+              "access": "represented",
+              "purposes": [
+                "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+              ],
+              "requiresRepresentation": true
+            }
+          }
+        }
+      ]
+    },
     "statement": "sha-256:b380affec9868ee7128b4dc54237f7c0f49fb644bbcb886b5dd147fef25a0c82"
   },
   "standIns": [
@@ -316,7 +421,7 @@
       "caption": "The action goes: take the next step in Ask for annual income from payroll with The fictional payroll provider.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c4d8139c973c8c53e864c01199876400b5f23e9d8a5247e1f94fec0be51eb88a"
+        "sha-256:dc39e65f4cfe1eb3c400c535d01fa410c5b989ee9daa611b5220816f83128eda"
       ]
     },
     {
@@ -330,7 +435,7 @@
       "outcome": "refuse",
       "reason": "rule-not-accepted",
       "caption": "The holder refuses the query.",
-      "gateRun": 1
+      "gateRun": 3
     }
   ],
   "linkedTable": "linked/mortgage-income-answer--baseline.json"

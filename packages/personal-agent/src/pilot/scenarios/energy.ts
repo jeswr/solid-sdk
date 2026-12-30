@@ -125,8 +125,16 @@ export async function runEnergy(now: () => Date) {
           n + s.ledger.entries().filter((e) => e.record.type === "authorisation-decision").length,
         0,
       ),
+      // The record of a message that went out is an activity too, but no effect.
       effects: [wattle, ...services].reduce(
-        (n, s) => n + s.ledger.entries().filter((e) => e.record.type === "activity").length,
+        (n, s) =>
+          n +
+          s.ledger
+            .entries()
+            .filter(
+              ({ record }) =>
+                record.type === "activity" && record.activityType !== "message-release",
+            ).length,
         0,
       ),
       rejected: comparator.state.rejected,

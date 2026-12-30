@@ -1229,8 +1229,16 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "mandate",
-      "verdict": "not-applicable",
-      "reason": "no-action"
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "index",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
     },
     {
       "agent": "index",
@@ -1357,8 +1365,8 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
-      "reason": "no-action"
+      "verdict": "pass",
+      "reason": "authority-valid"
     },
     {
       "agent": "sams-agent",
@@ -1483,8 +1491,8 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
-      "reason": "no-action"
+      "verdict": "pass",
+      "reason": "authority-valid"
     },
     {
       "agent": "lender",
@@ -1593,8 +1601,8 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
-      "reason": "no-action"
+      "verdict": "pass",
+      "reason": "authority-valid"
     },
     {
       "agent": "sams-agent",

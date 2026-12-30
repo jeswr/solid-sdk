@@ -26,6 +26,9 @@ npm install github:jeswr/solid-odrl#main
 
 Requires Node.js 24 or newer.
 
+The bundle inlines `@jeswr/fetch-rdf`. Its `jsonld-context-parser` and
+`canonicalize` runtime dependencies stay external and are installed by the package manager.
+
 ## Minimal usage
 
 ```ts
@@ -59,6 +62,8 @@ rules, conflicts, and outstanding duties.
 
 For enforcement, treat `"notApplicable"` as a default deny. Duties are advisory unless evaluation
 uses `{ requireDuties: true }`; enable it when outstanding duties must block access.
+An unreadable time boundary on a matched permission's duty or a policy obligation
+denies access even when duties are advisory and the conflict strategy is `perm`.
 
 ## Recipient collection membership
 
@@ -130,9 +135,9 @@ has no such exception.
   text has an order only against plain text, and never for an amount (`count`, `elapsedTime`,
   `delegationDepth`). Durations have none.
 - Dates and dateTimes compare as exact instants: every fraction digit counts, offsets are
-  applied, and `Z` equals `+00:00`. A date is its midnight, in UTC unless it has an offset. The
+  applied, and `Z` equals `+00:00`. A date is midnight in its stated zone. The
   evaluation clock is a `Date`, so assert `attributes.dateTime` to evaluate a time below a
-  millisecond. Give every `dateTime` an offset: one without a zone is read in the host's zone.
+  millisecond. A date or dateTime without a zone is unreadable. An unreadable policy boundary leaves the rule undecided, even under `conflict: "perm"`.
 - `eq`, `neq` and the ordering operators take exactly one right operand.
 - When a request supplies a list, every value must comply for a permission or a duty, and one
   matching value is enough for a prohibition. `isAllOf` asks that every listed right operand

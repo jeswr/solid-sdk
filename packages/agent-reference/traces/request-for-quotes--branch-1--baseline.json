@@ -141,9 +141,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:82126efaa9cf15c39a1fa9c30897a294d6b7dc23f0d63899bbd6f50d941f1d58"
+    "statement": "sha-256:c2de06751589e4ef907213127a62599c10553f806a9ef2ccb64a59068bb309f5"
   },
   "standIns": [
     {
@@ -313,7 +313,7 @@
       "caption": "Fictional supplier 1's quote supplier 1 statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a1d4876b400c67934f0ee8410cb5baa1fc506133c1dd1c91dd64a9240b367f1a"
+        "sha-256:f5966ccc26533476a48e7e5c30452b772478b62f2df181489d13f3a022f8db10"
       ]
     },
     {
@@ -609,7 +609,7 @@
       "caption": "The invoke message goes to Fictional supplier 1’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ea9fbf7e1dec8935544c2d9b5df5da1f610da31f61aac93ae9d25dd5131420fa"
+        "sha-256:835c5c93fbe231954e60dc6841b532bdd68a55bb30ca942953aad354c3e91aeb"
       ]
     },
     {
@@ -1027,7 +1027,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ea31470c015ace1cbe487fd0d438b4a8456f3ebff1269bd0777d3939d0543a3f"
+        "sha-256:6ffad09c836eb2ecc611c1d0ebf7c5f847afb9eabf96625d3a9b28d6e4da1c92"
       ]
     },
     {
@@ -1332,7 +1332,7 @@
       "caption": "The deliver message goes to The buyer company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:59345105783d331e7eee5035d8417a97d08c5137c9ad83f62a5a0ba55ef7afe3"
+        "sha-256:2de76ddb1b95a57a730b1bf73c3111e0f558c056c3b84d138f15b493f502fe71"
       ]
     },
     {
@@ -1895,7 +1895,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -1903,8 +1903,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 1
     },
     {
@@ -1979,7 +1979,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7931440b7bba11a66f01626514c2871902b2991fb45e2d3aa7842b712af78418"
+        "sha-256:76e038629967f970d5d70a79fe3242681eaa47206ce390f4b4472df3879832a2"
       ]
     },
     {
@@ -2169,7 +2169,7 @@
       "caption": "Fictional supplier 2's quote supplier 2 statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a2aaec7e6d0e362b15c9e4074cb7936d830e7fe7e6d128397d37d350f4a8fdd1"
+        "sha-256:2dccdf52667f6251f49fd6f3e5ac907198cc0163f39336f62481c6ae0cb213a9"
       ]
     },
     {
@@ -2465,7 +2465,7 @@
       "caption": "The invoke message goes to Fictional supplier 2’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:cc6d7ca0a7b8eddd7cc3a459dfe50bf9c3c8cd118de42ec6e5e8889648c322dd"
+        "sha-256:1048331218a071f753eb4964f6526a3896f9bf22b80634e2d0f7896ea4321731"
       ]
     },
     {
@@ -2883,7 +2883,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:b2d4dfc71d3507053baa7c4c224332c017267597de668230bb3f8c6aede88278"
+        "sha-256:b052ca01277ae7ec7772739e00efc9d3168770ff773a9ce67d1249776e275fd8"
       ]
     },
     {
@@ -3188,7 +3188,7 @@
       "caption": "The deliver message goes to The buyer company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:fb3a689ad8e58a0ff86b4a1152302e12a8ab193d2de2c7a247c7f562f485ae90"
+        "sha-256:05afefbb8fe4f4d163a3548c6ff3cdd316184c66d184e2fc90865444abff4716"
       ]
     },
     {
@@ -3751,7 +3751,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -3759,8 +3759,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 2
     },
     {
@@ -3835,7 +3835,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:af3ce5818d1e2a601b29025c2a692d3d582cae2230ce4c329f9ca58ea9c4bf1f"
+        "sha-256:1a70b66aaa01cad6ef89f117c3294864efe4362c526a33281cb9c52514dd53be"
       ]
     },
     {
@@ -4025,7 +4025,7 @@
       "caption": "Fictional supplier 3's quote supplier 3 statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2545dbbd5f683bd6e56761d574831b2642203a267eeb7c6fb20f6a7530598d17"
+        "sha-256:9f9af733d0360962c36cff4042dbe47d15e4dd75dd6991b4f9529b3065f0d146"
       ]
     },
     {
@@ -4321,7 +4321,7 @@
       "caption": "The invoke message goes to Fictional supplier 3’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:a6f90bb9ae1b6e0994eecb3e4fd974aa2971b66b731af46ee2706728b4b30c05"
+        "sha-256:4956590115af3696940f205aa3609c72566256d137e1dc291de0acf72835727a"
       ]
     },
     {
@@ -4739,7 +4739,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:af20a0ecfc516fb3266887ca14eec41cd4e19df9c714ad97bad716f0eb65b28e"
+        "sha-256:04d0d9a6f3b3bd831582af8e98f1f7f64ce1975b2ff4fc43d1a21115436cf0a6"
       ]
     },
     {
@@ -5044,7 +5044,7 @@
       "caption": "The deliver message goes to The buyer company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ca50487066707e720dc8fd95557a2e45b1da479aea36968b9ca25ff9fc76d54d"
+        "sha-256:41f6d415ad563a5ca7a2731a448e85bb952ce764d76bf948175ee7da023cbdd3"
       ]
     },
     {
@@ -5607,7 +5607,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -5615,8 +5615,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 3
     },
     {
@@ -5691,7 +5691,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:c8707a3a21405c62313ee3257ba3757c285cc92ec62db22521c7ecf58f1d5f75"
+        "sha-256:eb95d6fcfdaf116d6b4875d9f9c47830086dc75c4184204316d11eea5a7ac440"
       ]
     },
     {
@@ -5881,7 +5881,7 @@
       "caption": "Fictional supplier 4's quote supplier 4 statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:162d5280df56c8ad8312b7a06ac7de2596af35c753e8981d4a09bb0e428f598a"
+        "sha-256:3d2e791756f6fa9def41345dfd0a5a46e498d64bfd0f39e3f6a94ff2166ded87"
       ]
     },
     {
@@ -6177,7 +6177,7 @@
       "caption": "The invoke message goes to Fictional supplier 4’s agent.",
       "gateRun": 4,
       "linked": [
-        "sha-256:7e6ade4099cfb7f084d3d4fdf8ee5fc984be9031195a1b3b3ea899f67bfda722"
+        "sha-256:4f945022487f1b7b6d086f49532c06852b8231441aaeac60d9551cd6b73e47cc"
       ]
     },
     {
@@ -6595,7 +6595,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:fafbdea68786e5659f25904feee6c11c2d356e2dcc233a85dc39587afd23741e"
+        "sha-256:3a795272a5b1b2faa14863e664585789a5ec72e9f8d6e8b13e6625adefa01f47"
       ]
     },
     {
@@ -6900,7 +6900,7 @@
       "caption": "The deliver message goes to The buyer company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8ca2d8386acfc7a09074790578c76fbd68c12c48227d90bc8e84878b2975e2a9"
+        "sha-256:8a4dc43a7552bfdaa94fb6ec27d73f7fbef6648e81b89e512836e6bdba5ad982"
       ]
     },
     {
@@ -7463,7 +7463,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -7471,8 +7471,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 4
     },
     {
@@ -7547,7 +7547,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:26f2c2e242eb526d25a94ada8b516e3d78e368503055ef02f3c3ac98f4cc1b5d"
+        "sha-256:200c32281fbdafeaa6bf418914af02bd6af9380f9557f41e57fd0b5d29e6fd90"
       ]
     },
     {
@@ -7737,7 +7737,7 @@
       "caption": "Fictional supplier 5's quote supplier 5 statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:bfacfbf4b1e75471502af16c907ddd2a67bf962f04f428dfa69d84e7bcf19e22"
+        "sha-256:74bf73ac137625940ac22e83a2ccb2dab93035d743d8e576dcb5ceb39e951c1e"
       ]
     },
     {
@@ -8033,7 +8033,7 @@
       "caption": "The invoke message goes to Fictional supplier 5’s agent.",
       "gateRun": 5,
       "linked": [
-        "sha-256:1a0b8c9f23b0ad1d78c89cdcff37e54f899237e9eac002fc8e174520f6a0e9f2"
+        "sha-256:d28482226c501b8ebdd1612701f2b708b2fac60aed7e26816c9e7f1498fc4110"
       ]
     },
     {
@@ -8451,7 +8451,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:0e67efda8774ef21cc75f88033362e50cd69393727f3e61effeacfb16f20e758"
+        "sha-256:414c7067bbe11d1a92f8b733c301c57b79731107013471fd8a45455f81562ae3"
       ]
     },
     {
@@ -8756,7 +8756,7 @@
       "caption": "The deliver message goes to The buyer company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:29c6fd923eb39e49a81838c4c9bd5a2de64340531d3933bd42169da24546af8b"
+        "sha-256:94e1b5ec886a0e2f08f4625ffb2f7d3787e082881fcd98311d1c70b57ec28a6e"
       ]
     },
     {
@@ -9319,7 +9319,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -9327,8 +9327,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 5
     },
     {
@@ -9403,7 +9403,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 5,
       "linked": [
-        "sha-256:6cb842340b9e184b4acc5a0fc3953084473d46b00cd8c59ed11cf616bf3f2d8f"
+        "sha-256:b127b3292e48014e35b58688e582825c00d9d50b537250c261f27563ec332bfd"
       ]
     },
     {
@@ -9696,7 +9696,7 @@
       "caption": "The actual credential's terms prohibit release.",
       "gateRun": 6,
       "linked": [
-        "sha-256:735184c30fb7cc596d205af7a961c90914dea45e3fc0d21cacb4de8da851daaa"
+        "sha-256:9468bca7e7bbe9d3394a7761af71d2c1cf25b636ae61ffa9e7ab5ec30c35b116"
       ]
     }
   ],

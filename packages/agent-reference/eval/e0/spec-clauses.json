@@ -4,47 +4,47 @@
   "clauses": {
     "CORE-IN-1": {
       "source": "06-decision-semantics.md",
-      "sha256": "9ebd8cdeaa5bf40f99b86e2931dfa230be630fe2bf78c533e31f635fcf5662cf"
+      "sha256": "87c166861f1738434647e89a0831d1e198e3bab81ff98cc51bd6c72efbec3002"
     },
     "CORE-IN-10": {
       "source": "06-decision-semantics.md",
-      "sha256": "9ebd8cdeaa5bf40f99b86e2931dfa230be630fe2bf78c533e31f635fcf5662cf"
+      "sha256": "87c166861f1738434647e89a0831d1e198e3bab81ff98cc51bd6c72efbec3002"
     },
     "CORE-IN-11": {
       "source": "06-decision-semantics.md",
-      "sha256": "9ebd8cdeaa5bf40f99b86e2931dfa230be630fe2bf78c533e31f635fcf5662cf"
+      "sha256": "87c166861f1738434647e89a0831d1e198e3bab81ff98cc51bd6c72efbec3002"
     },
     "CORE-IN-12": {
       "source": "06-decision-semantics.md",
-      "sha256": "9ebd8cdeaa5bf40f99b86e2931dfa230be630fe2bf78c533e31f635fcf5662cf"
+      "sha256": "87c166861f1738434647e89a0831d1e198e3bab81ff98cc51bd6c72efbec3002"
     },
     "CORE-IN-13": {
       "source": "06-decision-semantics.md",
-      "sha256": "9ebd8cdeaa5bf40f99b86e2931dfa230be630fe2bf78c533e31f635fcf5662cf"
+      "sha256": "87c166861f1738434647e89a0831d1e198e3bab81ff98cc51bd6c72efbec3002"
     },
     "CORE-IN-2": {
       "source": "06-decision-semantics.md",
-      "sha256": "9ebd8cdeaa5bf40f99b86e2931dfa230be630fe2bf78c533e31f635fcf5662cf"
+      "sha256": "87c166861f1738434647e89a0831d1e198e3bab81ff98cc51bd6c72efbec3002"
     },
     "CORE-IN-20": {
       "source": "06-decision-semantics.md",
-      "sha256": "9ebd8cdeaa5bf40f99b86e2931dfa230be630fe2bf78c533e31f635fcf5662cf"
+      "sha256": "87c166861f1738434647e89a0831d1e198e3bab81ff98cc51bd6c72efbec3002"
     },
     "CORE-IN-4": {
       "source": "06-decision-semantics.md",
-      "sha256": "9ebd8cdeaa5bf40f99b86e2931dfa230be630fe2bf78c533e31f635fcf5662cf"
+      "sha256": "87c166861f1738434647e89a0831d1e198e3bab81ff98cc51bd6c72efbec3002"
     },
     "CORE-IN-5": {
       "source": "06-decision-semantics.md",
-      "sha256": "9ebd8cdeaa5bf40f99b86e2931dfa230be630fe2bf78c533e31f635fcf5662cf"
+      "sha256": "87c166861f1738434647e89a0831d1e198e3bab81ff98cc51bd6c72efbec3002"
     },
     "CORE-IN-7": {
       "source": "06-decision-semantics.md",
-      "sha256": "9ebd8cdeaa5bf40f99b86e2931dfa230be630fe2bf78c533e31f635fcf5662cf"
+      "sha256": "87c166861f1738434647e89a0831d1e198e3bab81ff98cc51bd6c72efbec3002"
     },
     "CORE-OUT-6": {
       "source": "06-decision-semantics.md",
-      "sha256": "9ebd8cdeaa5bf40f99b86e2931dfa230be630fe2bf78c533e31f635fcf5662cf"
+      "sha256": "87c166861f1738434647e89a0831d1e198e3bab81ff98cc51bd6c72efbec3002"
     },
     "DER-17": {
       "source": "03-derived-data.md",

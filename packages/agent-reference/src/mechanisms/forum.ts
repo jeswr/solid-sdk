@@ -190,6 +190,8 @@ interface Verified {
   messages: AnyMessage[];
   messageEntries: Map<string, LedgerEntry>;
   directions: Map<string, "in" | "out">;
+  /** Messages this party recorded as signed but never released. */
+  aborted: ReadonlySet<string>;
   redacted: boolean;
   anchor: StatementPoint;
   first: StatementPoint;
@@ -723,17 +725,36 @@ export class LocalForum {
       messageEntries.set(archived.digest, entry);
       directions.set(message.payload.id, archived.direction);
     }
+    const aborted = new Set<string>();
     for (const entry of entries)
       if (
         entry.record.conversation === conversation &&
         ["message-in", "message-out"].includes(entry.record.type) &&
         !segment.messages.some((m) => m.digest === entry.record.digest)
-      )
+      ) {
+        const { id: message } = entry.record;
+        // An aborted release never left, so its writer keeps no payload to disclose. The other
+        // party's record is checked against this claim once both records are read.
+        if (
+          entry.record.type === "message-out" &&
+          typeof message === "string" &&
+          entries.some(
+            ({ seq, record }) =>
+              seq > entry.seq &&
+              record.type === "message-release-aborted" &&
+              record.producer !== "core" &&
+              record.id === message,
+          )
+        ) {
+          aborted.add(message);
+          continue;
+        }
         return {
           ok: false,
           reason: "record-unavailable",
           point: { problem: "message-payload-unavailable", sequence: entry.seq },
         };
+      }
     const first = range[0] ?? last;
     return {
       ok: true,
@@ -743,11 +764,19 @@ export class LocalForum {
         messages,
         messageEntries,
         directions,
+        aborted,
         redacted: range.some((entry) => entry.record === null && !approvals.has(digestOf(entry))),
         anchor: statementPoint(anchor ?? LEDGER_GENESIS),
         first: statementPoint(first),
         terminal: statementPoint(last),
       },
+    };
+  }
+  /** A case id is used once. `noClaim` says that the case is not about the claim submitted. */
+  private caseTaken(gateRun: number, current: Case, claim: Case["claim"]) {
+    return {
+      ...this.refuse(gateRun, "fitness", "evidence-invalid"),
+      ...(digestOf(current.claim) === digestOf(claim) ? {} : { noClaim: true }),
     };
   }
   async submit(jws: string) {
@@ -764,7 +793,7 @@ export class LocalForum {
     this.record(check.verification as unknown as { type: string; [key: string]: unknown });
     const claim = check.payload;
     if (!claim || check.signer?.subject !== claim.actor || check.signer.party !== claim.party)
-      return this.refuse(gateRun, "integrity", "bad-signature");
+      return { ...this.refuse(gateRun, "integrity", "bad-signature"), noClaim: true };
     this.check(gateRun, "integrity");
     this.check(gateRun, "source");
     this.check(gateRun, "authority");
@@ -778,7 +807,7 @@ export class LocalForum {
       request: "",
     };
     const current = this.cases()[c.id];
-    if (current) return this.refuse(gateRun, "fitness", "evidence-invalid");
+    if (current) return this.caseTaken(gateRun, current, claim);
     const segment = await this.segment(
       claim.segment,
       claim.party,
@@ -821,7 +850,8 @@ export class LocalForum {
       deadline: c.deadline,
     });
     const cases = this.cases();
-    if (cases[c.id]) return this.refuse(gateRun, "fitness", "evidence-invalid");
+    const opened = cases[c.id];
+    if (opened) return this.caseTaken(gateRun, opened, claim);
     this.check(gateRun, "fitness");
     this.record({
       type: "forum-record-requested",
@@ -857,7 +887,10 @@ export class LocalForum {
       answer.party !== c.claim.respondent ||
       answer.request !== c.request
     )
-      return this.refuse(gateRun, "integrity", "evidence-invalid");
+      return {
+        ...this.refuse(gateRun, "integrity", "evidence-invalid"),
+        ...(c ? {} : { noClaim: true }),
+      };
     if (c.decision) return this.refuse(gateRun, "integrity", "expired");
     if (Date.parse(this.options.now()) > Date.parse(c.deadline)) {
       this.check(gateRun, "integrity", "expired");
@@ -925,7 +958,27 @@ export class LocalForum {
     for (const [own, other] of [
       [a.value, b.value],
       [b.value, a.value],
-    ] as const)
+    ] as const) {
+      const denied = other.messages.find(
+        ({ id }) => own.aborted.has(id) && other.directions.get(id) === "in",
+      );
+      if (denied) {
+        await this.decision(
+          gateRun,
+          c,
+          "record-unavailable",
+          "unsettled",
+          {
+            problem: "message-differs",
+            message: denied.id,
+            sender: own.party,
+            receiver: other.party,
+          },
+          false,
+          { ranges, messages: [denied] },
+        );
+        return { ok: false, reason: "record-unavailable" };
+      }
       for (const message of own.messages) {
         if (own.directions.get(message.id) !== "out") continue;
         const received = other.messages.find(
@@ -949,6 +1002,7 @@ export class LocalForum {
           return { ok: false, reason: "record-unavailable" };
         }
       }
+    }
     const messages = [...a.value.messages, ...b.value.messages];
     for (const message of messages)
       if (message.kind === "accept") {

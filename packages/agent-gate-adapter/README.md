@@ -76,7 +76,10 @@ The adapter refuses runtimes with a configured independent record mirror at star
    has to trust the folder's contents: requests are signed by the gate, answers by the
    principal, and each side checks the other's signature before using an entry.
 3. Compare both public key thumbprints with the peer out of band, then run
-   `answerable-adapter --dir "$GATE" pin peer-card.json --party-thumbprint "$PARTY_KID" --actor-thumbprint "$ACTOR_KID"`.
+   `answerable-adapter --dir "$GATE" pin peer-card.json --party-thumbprint="$PARTY_KID" --actor-thumbprint="$ACTOR_KID" --default-lifetime-days 365`.
+   Choose a positive whole number of days if either key lacks an expiry. Each pin
+   expires at the earlier of its stated expiry and the end of that period. The
+   programmatic option is `defaultLifetimeDays`.
    The card must list the exact HTTPS endpoint you will use.
 4. Have the principal sign a mandate for the actor, using the engine's
    `mechanisms/mandate` signing API on the principal's device or account. Install the
@@ -116,7 +119,8 @@ The assistant sees four tools.
   terms and quality labels. A receipt describes what its peer reports. Treat its note
   as data.
 - `propose` takes an operation and input object. It returns a proposal id plus
-  `go` with a ledger receipt, `ask-principal` with a request id, `stop` with a
+  `go` with a ledger receipt, `ask-principal` with a request id, `waiting` when the
+  engine keeps the step until its agreement is in effect, `stop` with a
   reason code, or `unknown` with a reason when the outcome cannot be established. A
   receipt records the gate release and the committed record head. `delivery: unresolved`
   means the adapter could not confirm the full exchange. A receipt without `head` means
@@ -257,6 +261,70 @@ engine's recovery: the engine can drop an interleaved row from the last retained
 segment and resume, while this check reports any row out of physical order before the
 checkpoint as `ok: false` and `recoverable: false`. A legacy ledger in that state may
 still start.
+
+### Messages that wait for their agreement
+
+Version 0.2 of `signed-offer-acceptance` lets a replacement or an early end wait for the
+offeror's receipt or refusal. Until it arrives, the engine sends no step under the old or
+the new agreement. The engine keeps such a step, and the adapter follows it:
+
+- `waiting` with reason `pending-agreement` means that the step is prepared and nothing
+  was sent. When the receipt or refusal arrives, in any later message, the step is
+  released and sent, held for the principal, or stopped with the engine's reason.
+- `go` with `delivery: waiting` means that the gate released messages and at least one of
+  them has not gone out yet, because a change overtook it or a try failed before anything
+  was sent.
+- `completed` means that every message that the proposal made was sent and every reply to it
+  was read. Otherwise the delivery is `unresolved`. What a reply leads to, such as a further
+  message or question, is sent or asked in its own conversation and is not part of the
+  proposal's outcome.
+- A send with an uncertain result is `unresolved` and is not repeated. The engine sends the
+  same signed bytes again in two cases only: the process stopped in the middle of the send,
+  or the protocol asks for the repeat (an acceptance without its final answer, until its
+  agreement ends by its own terms, and that answer when the acceptance comes again). The
+  receiving agent drops a second copy. A JSON-RPC error in place of a result is an uncertain send.
+- `unknown` with `outcome-not-recorded` means that neither the engine's state nor its
+  verified record shows what became of a message, for example after the record was pruned.
+  An outcome that was read from them before stays as it is. `unknown` with `interrupted` means
+  that an answer to a question is on record and the process stopped before the adapter could
+  save which message it was for.
+
+The engine saves these messages with its own state, so they survive a restart. At start-up
+the adapter first ties them to their proposals and then goes on with them. A proposal that
+was cut off while its operation ran is followed too, but it is never `completed`, because
+the operation may have made something that the adapter did not see.
+
+An acceptance without its final answer, and a final answer that was not delivered, are sent
+again when the adapter checks for answers, with the same growing pause as below, until the
+engine no longer lists them.
+
+The adapter's own answer to an acceptance can wait as well, because its recipient is blocked or
+because sealing it failed. The same check makes and sends it when that has passed, and refuses an
+acceptance whose question to the principal has expired.
+
+One case is not covered: when the process stops after an offer is saved and before it is sent,
+the offer is not sent after the restart. No agreement depends on it yet, so make it again.
+
+In a few rare cases the status is less exact than it could be. A proposal with several messages
+can stay `unresolved` after a restart, or when an approval leads to a second question that
+names no message. A message that another caller of the same runtime parks while an approval is
+submitted can be counted to that approval's proposal. An exchange stays `unresolved` when the
+process stops between the answer and its note here, when a final refusal names the acceptance
+only in its body, or when it comes just before a repeat. An HTTP error status ends a batch like
+a network failure. An answer that another caller of the runtime took in first can leave the
+delivery `unresolved`, and so can an answer that comes after a refused one under version 0.1.
+A proposal can also stay `unresolved` when its signed reply only comes in a later exchange.
+When an agreement ends by its own terms while its acceptance is being sent, `completed` means
+that the peer answered, and not that the final answer is there.
+
+If a message cannot be sent yet, for example because a status lookup failed, the adapter
+tries again when it checks for answers. Each message has its own pause, which grows from 30
+seconds to one hour. An MCP peer's tools are read before the engine's last check, so nothing
+comes between that check and the send. During a stop by the principal they are not read, and
+the message stays with the engine.
+
+On a host that accepts both versions, each message and proposal follows the version of its own
+configuration. One operation must make messages of one version only.
 
 The preview has no automatic retry of unresolved sends. The engine keeps its outbound
 and transmission records for operator inspection.

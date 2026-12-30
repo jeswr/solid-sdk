@@ -263,7 +263,13 @@ export async function caseTamperReplayAudience() {
     representationOperations: [SCHEDULE_OP.id],
   });
   const carol = await startAgent(
-    { ...carolP, trust: introduce(carolP.trust, w.alice.provisioned.card) },
+    {
+      ...carolP,
+      trust: introduce(carolP.trust, w.alice.provisioned.card, undefined, {
+        now: clock.now,
+        defaultLifetimeDays: 365,
+      }),
+    },
     newYorkCalendar(),
     { now: clock.now, accepted: [CONFIG_ED25519] },
   );

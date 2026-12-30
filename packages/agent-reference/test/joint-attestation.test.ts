@@ -17,6 +17,7 @@ import type { AgentRuntime } from "../src/runtime/agent.js";
 import type { HandlerContext } from "../src/runtime/operations.js";
 import { signClaim } from "../src/scenarios/common.js";
 import { MemoryStateStore } from "../src/store/state.js";
+import { messageSubject } from "../src/trace/gate-subject.js";
 import { type SourceQuery, TrustResolver } from "../src/trust/resolver.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
 import {
@@ -171,6 +172,7 @@ it.each([
   const cache = new Map();
   const purpose = stated === undefined ? f.fixed.purpose : (stated ?? undefined);
   const passed = await f.inbound.claimChecks(
+    messageSubject(digestOf(jws), "message-object"),
     { role: "credential", format: "derivation+jws", value: jws },
     undefined,
     {
@@ -200,6 +202,7 @@ it("stops every computing party before it can make a partial when one holder omi
       verifyInputAttestations: bindGate(f),
       queueInputAttestations: bindGate(f),
       derivationRelease: release,
+      derivationStopped: () => false,
     } as unknown as AgentRuntime;
     const holder = new JointParty({
       fixed: f.fixed,
@@ -481,6 +484,7 @@ async function localHolder(f: Awaited<ReturnType<typeof gateFixture>>) {
     verifyInputAttestations: bindGate(f),
     queueInputAttestations: bindGate(f),
     derivationRelease: release,
+    derivationStopped: () => false,
   } as unknown as AgentRuntime;
   const holder = new JointParty({
     fixed: f.fixed,

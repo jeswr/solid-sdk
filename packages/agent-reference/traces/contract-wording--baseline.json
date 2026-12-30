@@ -67,7 +67,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:091e2f298fc82269dfefa92aed06ccce1b31333cf1302b083adcaf34b5f4bc76"
   },
@@ -239,7 +239,7 @@
       "caption": "The first fictional company's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:26c4d35b5b7599b03cad5114e9f8cfcf447b821a6e4bef7e9b1a740c9b7cdf7b"
+        "sha-256:25e418f3f9f4d8f5a70ae9be4a51de49a6beaef7f963eb15e81cb89971d40dbd"
       ]
     },
     {
@@ -535,7 +535,7 @@
       "caption": "The invoke message goes to The first fictional company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5d12b426a2168e4ca7b0722dd8fd090fddf6a2c30055f6d9025035bee2244508"
+        "sha-256:53486f790db66eff6570b33576725054e2d51dca82f9e38651086f3ab64b52ea"
       ]
     },
     {
@@ -953,7 +953,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:27d7a73a59a029486ff964928577510b7f4a9b0f64ee84f8872aa37a5bef5f63"
+        "sha-256:ad32657ac5a0d6c7ac073aad9ea89d3d89d30180a9e63731501e32e2e4d6b11f"
       ]
     },
     {
@@ -1385,7 +1385,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d7869d0b0d5322ddd2b181bf4ec9c32dc329eee966df0720afab9e759c772eb6"
+        "sha-256:14a37bc34bd859e10aa2143e742e0ee5c07005d2d1a1789de6a6eda390c00046"
       ]
     },
     {
@@ -1394,10 +1394,15 @@
       "agent": "owner-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:e69208bd83b5dda7024d315226ef5aa8dc785c6a4626d3b29d94ad22eef8852b",
       "reason": "context-not-clear",
+      "rule": {
+        "id": "UNS-9",
+        "text": "Free text leaves without approval only when every item behind it could be sent too."
+      },
       "chat": {
         "who": "agent",
-        "text": "May I send this exact text to The second fictional company for Contract wording?\nThe receiving company shall use reasonable endeavours to protect the confidential material."
+        "text": "May I send this exact text to The second fictional company for Contract wording?\n\nProposed text:\n> The receiving company shall use reasonable endeavours to protect the confidential material.\n\nIt goes with urn:awp:representation:1e78f4309d04460dcf380da5b6a2d1f5:1794560400000, The first fictional company's unstructured content statement (urn:scenario:contract-wording:original) and text/plain (urn:content:contract-wording:original). The task context is not clear for this text, recipient and purpose."
       },
       "caption": "The text is held before release; approval binds message digest sha-256:4deb94016fe7cab6e05930cd005836737949447b144e07acdb3e359af2a77186."
     },
@@ -1933,7 +1938,7 @@
       "caption": "The invoke message goes to The second fictional company’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:620b9bcacf1275a1df8495e0eb1c72de4df700b261630e20d1323f5b8b7a376d"
+        "sha-256:108eb9439a3b554a9aa34aa6aa734ed5f74c7f06eed6a22643d51ef663a9188c"
       ]
     },
     {
@@ -2536,7 +2541,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:be9c54755a2dc2b3c0ea6f53b232326cc5b1be45bb6dab95d08f8a62a99268a6"
+        "sha-256:94f503f186d45f06b17bc72d9cf84b010442f49370eea307c507190df773729e"
       ]
     },
     {
@@ -2797,7 +2802,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 2,
       "linked": [
-        "sha-256:0bc9cc2e8fb7c4a38f1c5c55517c424f4284155e2f9d8af7cfc0ac76a19acc69"
+        "sha-256:fc01cdf2e1a501b4c844e57e9dbf163df3f53b0bdc678ee650b540b7a9083ad5"
       ]
     },
     {
@@ -2806,12 +2811,17 @@
       "agent": "receiver-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:d41ac0524ddc01a892f089ffa28f08258035935160f1b768bfd048560e58f17e",
       "reason": "approval-required",
       "chat": {
         "who": "agent",
         "text": "The second fictional company asks me to take the next step in A person decides on the original content with The second fictional company for Contract wording. May I go ahead? Action digest: sha-256:d41ac0524ddc01a892f089ffa28f08258035935160f1b768bfd048560e58f17e. Parameters: {\"decision\":\"review-clause\",\"originalDigest\":\"sha-256:953355b5544819a7d2dfb690bb0a1d3cb61b31675c454f26781549076fe2d5b0\",\"support\":[\"urn:scenario:contract-wording:original\"]}"
       },
-      "caption": "The gate built this request from the action and the approval rule."
+      "caption": "The gate built this request from the action and the approval rule.",
+      "rule": {
+        "id": "sha-256:d41ac0524ddc01a892f089ffa28f08258035935160f1b768bfd048560e58f17e",
+        "text": "Requires 1 approval(s) from the principal."
+      }
     }
   ],
   "linkedTable": "linked/contract-wording--baseline.json"

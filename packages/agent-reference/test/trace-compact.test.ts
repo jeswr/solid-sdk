@@ -260,8 +260,8 @@ it("compacts a scenario write only when requested and after rewriting principal 
     const packedText = compact.write(file, trace);
     const packed = JSON.parse(packedText);
     expect(ordinary.schema).toBe(TRACE_SCHEMA);
-    expect(ordinary.events[0]).not.toHaveProperty("actionDigest");
-    expect(ordinary.events[0]).not.toHaveProperty("rule");
+    // The published corpus shows what the engine recorded (sst-ans.77).
+    expect(ordinary.events[0]).toEqual(question);
     expect(packed.schema).toBe(TRACE_SCHEMA_COMPACT);
     expect(packed.events[0].settlementRef).toBe(digestOf(question.settlement));
     expect(packedText).toBe(JSON.stringify(packed));
@@ -460,11 +460,17 @@ it("refuses expanded size above default and explicit limits before copying any r
     expect(() => readTrace(oversized, { maxExpandedBytes: 50_000_000 })).toThrow(
       /events\[\d+\]\.settlementRef: Expanded trace exceeds the byte limit/,
     );
-    refuses(
-      () => readTrace(oversized, { maxExpandedBytes: 50_000_000, fileBytes: 50_000_001 }),
-      "records",
-      "Expanded trace exceeds the byte limit",
-    );
+    const digest = vi.spyOn(canonical, "digestOf");
+    try {
+      refuses(
+        () => readTrace(oversized, { maxExpandedBytes: 50_000_000, fileBytes: 50_000_001 }),
+        "records",
+        "Expanded trace exceeds the byte limit",
+      );
+      expect(digest).not.toHaveBeenCalled();
+    } finally {
+      digest.mockRestore();
+    }
     expect(clone).not.toHaveBeenCalled();
   } finally {
     clone.mockRestore();
@@ -640,7 +646,15 @@ it("enforces the 100-level boundary on input and at the raw record's destination
     `{"schema":"agent-trace/0.1","events":[],"extra":${"[".repeat(levels - 1)}0${"]".repeat(levels - 1)}}`;
   expect(readTraceText(inlineAtDepth(100)).schema).toBe(TRACE_SCHEMA);
   expect(readTrace(JSON.parse(inlineAtDepth(100))).schema).toBe(TRACE_SCHEMA);
-  refuses(() => readTraceText(inlineAtDepth(101)), "$", "nested JSON levels");
+  const parse = vi.spyOn(JSON, "parse");
+  try {
+    // 12,000 levels overflow the stack of a recursive reviver, so the scan has to come first.
+    for (const levels of [101, 12_000])
+      refuses(() => readTraceText(inlineAtDepth(levels)), "$", "nested JSON levels");
+    expect(parse).not.toHaveBeenCalled();
+  } finally {
+    parse.mockRestore();
+  }
   refuses(() => readTrace(JSON.parse(inlineAtDepth(101))), "$", "nested JSON levels");
 
   function compactRecordAtDepth(depth: number) {

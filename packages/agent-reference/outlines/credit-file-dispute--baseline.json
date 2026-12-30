@@ -99,7 +99,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "fitness",
-      "verdict": "pass",
+      "verdict": "fail",
       "reason": "superseded-by-better-source"
     },
     {
@@ -107,6 +107,14 @@
       "part": "inbound-gate",
       "kind": "decision",
       "verdict": "pass"
+    },
+    {
+      "agent": "owner-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
     },
     {
       "agent": "owner-agent",
@@ -555,8 +563,8 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
-      "reason": "no-action"
+      "verdict": "pass",
+      "reason": "authority-valid"
     },
     {
       "agent": "agency-agent",

@@ -71,7 +71,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:d4144af7918534094c2e4c3454b2c7f1d19a186ee180f31ac34c603e2c52e805"
   },
@@ -243,7 +243,7 @@
       "caption": "The traveller's traveller margin statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7d7db7ce1b7dec73f4e499cc7ec9b11aa65a4971e860fc886b50c784f6d49bf2"
+        "sha-256:a94d486021ff41c3a1e5a11430ad63d1c0882613f9235db518d530df196f68bd"
       ]
     },
     {
@@ -539,7 +539,7 @@
       "caption": "The propose message goes to The traveller’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b3ef98553968a2416fe94c854977f335151328d7ba297c7d3d8f3e5239a7f8b0"
+        "sha-256:80730c23b001f52f94df00e5645bfd366201a074b5e55bf8b6fc749073562f7d"
       ]
     },
     {
@@ -965,7 +965,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:b316489b7ce544f4e294f3ab4a780cdcfdd4df61e3105cdc80cedf56928e3635"
+        "sha-256:7cdacabe26e116a3958b447111406745ab931d833add365a90974b36b673a45c"
       ]
     },
     {
@@ -980,7 +980,7 @@
       "seq": 26,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:64b58436de2d2c4d4f263109856b69d394e36ccc6f21a6732dba47df114759ed",
+      "actionDigest": "sha-256:4e3a07c46f46d6c4c719f9e4dff899f34418ede729c24f5867567a1511bfbb6e",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:disruption-rebooking",
@@ -1014,7 +1014,7 @@
       "seq": 27,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:64b58436de2d2c4d4f263109856b69d394e36ccc6f21a6732dba47df114759ed",
+      "actionDigest": "sha-256:4e3a07c46f46d6c4c719f9e4dff899f34418ede729c24f5867567a1511bfbb6e",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:disruption-rebooking",
@@ -1062,7 +1062,7 @@
       "seq": 28,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:64b58436de2d2c4d4f263109856b69d394e36ccc6f21a6732dba47df114759ed",
+      "actionDigest": "sha-256:4e3a07c46f46d6c4c719f9e4dff899f34418ede729c24f5867567a1511bfbb6e",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:disruption-rebooking",
@@ -1091,7 +1091,7 @@
       "seq": 29,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:64b58436de2d2c4d4f263109856b69d394e36ccc6f21a6732dba47df114759ed",
+      "actionDigest": "sha-256:4e3a07c46f46d6c4c719f9e4dff899f34418ede729c24f5867567a1511bfbb6e",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:disruption-rebooking",
@@ -1120,7 +1120,7 @@
       "seq": 30,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:64b58436de2d2c4d4f263109856b69d394e36ccc6f21a6732dba47df114759ed",
+      "actionDigest": "sha-256:4e3a07c46f46d6c4c719f9e4dff899f34418ede729c24f5867567a1511bfbb6e",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:disruption-rebooking",
@@ -1153,7 +1153,7 @@
       "seq": 31,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:64b58436de2d2c4d4f263109856b69d394e36ccc6f21a6732dba47df114759ed",
+      "actionDigest": "sha-256:4e3a07c46f46d6c4c719f9e4dff899f34418ede729c24f5867567a1511bfbb6e",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:disruption-rebooking",
@@ -1171,7 +1171,7 @@
       "caption": "The gate holds the action and asks The traveller.",
       "gateRun": 1,
       "linked": [
-        "sha-256:cb593da72eda21a049fe7ff66364d2098fa92734e06d4a0292ad13d1686b3b4d"
+        "sha-256:a8992f3f562e3a5ed5a86841f440d30e4d780998bef4fc514903da20c86cb4fc"
       ]
     },
     {
@@ -1180,11 +1180,16 @@
       "agent": "owner-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:4e3a07c46f46d6c4c719f9e4dff899f34418ede729c24f5867567a1511bfbb6e",
       "chat": {
         "who": "agent",
-        "text": "The airline asks me to take the next step in Rebooking after a cancelled flight with The airline for Disruption rebooking. This commitment exceeds the principal's GBP 50 limit. May I go ahead?"
+        "text": "May I accept the offer from The airline? Terms are price 70, currency GBP, item replacement-flight and travel date 2026-11-13. This commitment exceeds the principal's GBP 50 limit."
       },
-      "caption": "The traveller is asked to approve this exact action; the approval will be bound to its digest."
+      "caption": "The traveller is asked to approve this exact action; the approval will be bound to its digest.",
+      "rule": {
+        "id": "urn:scenario:disruption-rebooking:owner-agent:limits",
+        "text": "This commitment exceeds the principal's GBP 50 limit."
+      }
     }
   ],
   "linkedTable": "linked/disruption-rebooking--baseline.json"

@@ -324,13 +324,16 @@ export class JointParty {
         attestations,
         Object.keys(state.attestations),
       );
-    if (checked.ok) return attestations;
+    // The principal can stop the agent while the attestations are checked.
+    const stopped = this.stopped;
+    if (stopped) return stopped;
+    if (checked.ok) return { ok: true as const, attestations };
     this.release(way, {
       evidenceOk: false,
       partyAtFault: checked.partyAtFault,
       record: { reason: "derivation-not-verified", check: checked.detail },
     });
-    return undefined;
+    return { ok: false as const, reason: "derivation-not-verified" };
   }
 
   private release(
@@ -356,10 +359,18 @@ export class JointParty {
       contributionSession,
     );
   }
+  /** A stopped agent makes nothing, saves nothing and gives nothing back (CORE-OUT-10). */
+  private get stopped() {
+    return this.options.runtime().derivationStopped(this.options.fixed.question.subject)
+      ? { ok: false as const, reason: "stopped-by-principal" }
+      : undefined;
+  }
   async contribute() {
     const release = this.claim("own-contribution");
     if (!release) return { ok: false as const, reason: "replay-conflict" };
     try {
+      const refused = this.stopped;
+      if (refused) return refused;
       const s = this.load();
       if (!s.opened) throw new Error("joint session was not opened");
       if (s.own) return { ok: false as const, reason: "replay-conflict" };
@@ -411,7 +422,6 @@ export class JointParty {
         count,
         sum,
       });
-      const state = this.load();
       let token: string | undefined;
       if (!computeOnly) {
         const statement = buildAttestation(
@@ -422,11 +432,19 @@ export class JointParty {
           runtime.jointMethodOrder(fixed),
         );
         if (!statement) throw new Error("joint inputs are unavailable or invalid");
-        token = await runtime.signJointInputAttestation(statement);
+        try {
+          token = await runtime.signJointInputAttestation(statement);
+        } catch (error) {
+          const stopped = this.stopped;
+          if (stopped) return stopped;
+          throw error;
+        }
         if (token.length > JOINT_ATTESTATION_MAX_BYTES)
           throw new BoundsError("too-large", "joint input attestation exceeds its size allowance");
       }
-      const updated = token ? this.load() : state;
+      const stopped = this.stopped;
+      if (stopped) return stopped;
+      const updated = this.load();
       updated.contributions[this.options.party] = result.contribution;
       if (token) updated.attestations[this.options.party] = token;
       updated.own = result as unknown as JsonObject;
@@ -443,12 +461,14 @@ export class JointParty {
     const release = this.claim("own-partial");
     if (!release) return { ok: false as const, reason: "replay-conflict" };
     try {
+      const refused = this.stopped;
+      if (refused) return refused;
       const s = this.load();
       if (!s.opened) throw new Error("joint session was not opened");
       if (s.partials[this.options.party])
         return { ok: true as const, partial: s.partials[this.options.party] as JsonObject };
-      if (!(await this.verifyInputs(s, "joint partial")))
-        return { ok: false as const, reason: "derivation-not-verified" };
+      const inputs = await this.verifyInputs(s, "joint partial");
+      if (!inputs.ok) return inputs;
       const result = await this.options.protocol.receiveAndPartial({
         session: this.options.fixed.session,
         party: this.options.party,
@@ -457,6 +477,8 @@ export class JointParty {
         shares: Object.values(s.shares),
         local: s.own?.local as JsonObject | undefined,
       });
+      const stopped = this.stopped;
+      if (stopped) return stopped;
       if (
         !this.release("joint partial", {
           evidenceOk: result.ok,
@@ -489,11 +511,14 @@ export class JointParty {
     const release = this.claim("own-outcome");
     if (!release) return { ok: false as const, reason: "replay-conflict" };
     try {
+      const refused = this.stopped;
+      if (refused) return refused;
       const s = this.load();
       if (!s.opened) throw new Error("joint session was not opened");
       if (s.outcome) return { ok: false as const, reason: "replay-conflict" };
-      const attestations = await this.verifyInputs(s, "joint outcome");
-      if (!attestations) return { ok: false as const, reason: "derivation-not-verified" };
+      const inputs = await this.verifyInputs(s, "joint outcome");
+      if (!inputs.ok) return inputs;
+      const { attestations } = inputs;
       const contributions = Object.values(s.contributions);
       let outcome: JointOutcome;
       try {
@@ -506,6 +531,8 @@ export class JointParty {
           local: s.localPartial,
         });
       } catch (error) {
+        const stopped = this.stopped;
+        if (stopped) return stopped;
         const failure = error as { reason?: unknown; check?: unknown; index?: unknown };
         const index = typeof failure.index === "number" ? failure.index : null;
         this.release("joint outcome", {
@@ -530,6 +557,8 @@ export class JointParty {
         outcome,
         contributions,
       });
+      const stopped = this.stopped;
+      if (stopped) return stopped;
       if (!checked.ok) {
         this.release("joint outcome", {
           evidenceOk: false,

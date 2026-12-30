@@ -8,9 +8,14 @@ import { createServer, type RequestListener } from "http";
 import { connect } from "net";
 import { expect, it, vi } from "vitest";
 import type { OutboundMessage, StepResult } from "../src/runtime/agent.js";
+import type {
+  TransmissionIo,
+  TransmitRequest,
+  TransmitResult,
+} from "../src/runtime/transmission.js";
 import { requireLoopback } from "./helpers/direct-http-loopback.js";
 
-// Let the engine install its global undici dispatcher before loading the client stack.
+// Load the engine before the client stack, as a host does.
 await import("../dist/engine/load.js");
 const { ResponseBodyTooLargeError } = await import("@jeswr/guarded-fetch");
 const { carriageBytes, LEGACY_MEDIA_TYPE } = await import("../src/wire/carriage.js");
@@ -47,7 +52,13 @@ function runtime(port?: number) {
   return {
     receive: vi.fn(async () => accepted),
     endpointsFor: () => (port === undefined ? [] : [`http://${host}:${port}${DIRECT_HTTP_PATH}`]),
-    disclosureHold: () => ({ protected: false, holds: true }),
+    mayRepeatReply: () => true,
+    transmit: async (_request: TransmitRequest, io: TransmissionIo): Promise<TransmitResult> => {
+      const result = await io.send(outbound, () => {});
+      return result.outcome === "accepted"
+        ? { status: "sent", providerRef: result.providerRef, reconciled: false }
+        : { status: "not-sent", detail: result.detail };
+    },
   };
 }
 
@@ -62,6 +73,16 @@ async function serve(onRequest: RequestListener, use: (port: number) => Promise<
     server.closeAllConnections();
   }
 }
+
+it("loads the Node client, which sends whatever global dispatcher the import order leaves", async () => {
+  // guarded-fetch tests that this entry sends under a foreign dispatcher and that its root entry
+  // refuses. The import order here leaves Node's own dispatcher, under which both would send.
+  const { createDirectHttpGuardedFetch } = await import(
+    "../src/bindings/direct-http-guarded-fetch.js"
+  );
+  const { createNodeGuardedFetch } = await import("@jeswr/guarded-fetch/node");
+  expect(createDirectHttpGuardedFetch).toBe(createNodeGuardedFetch);
+});
 
 it("sends over guarded HTTP after loading the engine and requests identity encoding", async (ctx) => {
   await requireLoopback(ctx);

@@ -277,7 +277,7 @@ it("exports all five flows within budget and displays the engine's payment gate 
       "limits-approval",
     ]);
     expect(expected.slice(4, 8)).toMatchObject([
-      { check: "P5", verdict: "pass", reason: "limit-exceeded" },
+      { check: "P5", verdict: "pass", reason: "within-mandate" },
       { check: "P7", verdict: "pass", reason: "evidence-complete" },
       { check: "P8", verdict: "pass", reason: "within-limits" },
       { check: "P6", verdict: "ask-principal", reason: "approval-required" },
@@ -314,8 +314,8 @@ it("exports all five flows within budget and displays the engine's payment gate 
     expect(sharing.outbound).toContainEqual(
       expect.objectContaining({
         check: "disclosure",
-        verdict: "not-applicable",
-        reason: "no-personal-data",
+        verdict: "pass",
+        reason: "minimal-disclosure",
       }),
     );
     expect([...new Set(sharing.inbound.map(({ check }) => check))]).toEqual([

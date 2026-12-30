@@ -27,6 +27,10 @@ class/controller re-exports with `react`, `react-dom`, and `@lit/react`. The opt
 `@jeswr/guarded-fetch` peer is required for untrusted remote graph sources and scoped
 `DataWriter` writes.
 
+The browser bundle includes fetch-rdf and its `jsonld-context-parser`, `canonicalize`,
+`content-type` and `n3` dependencies. The SHACL graph wrapper still accepts only
+Turtle, N-Triples, N-Quads and TriG. fetch-rdf refuses remote JSON-LD contexts by default.
+
 ## Minimal usage
 
 ```ts

@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "fs";
+import fs, { fstatSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "fs";
+import { syncBuiltinESMExports } from "module";
 import { DataFactory } from "n3";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -20,6 +21,7 @@ import {
 } from "../src/store/state.js";
 import * as storeQuads from "../src/wire/store-quads.js";
 import { readLocalStoreRdf, writeNQuads } from "../src/wire/store-quads.js";
+import { controlsFixture } from "./helpers/runtime-controls.js";
 
 let dir: string;
 let path: string;
@@ -38,6 +40,77 @@ it("treats a missing snapshot as empty and propagates other read errors", () => 
   expect(readRuntimeStateFile(path)).toEqual(emptyState());
   writeFileSync(path, JSON.stringify(emptyState()));
   expect(() => readRuntimeStateFile(join(path, "state.json"))).toThrow(/ENOTDIR/);
+});
+
+it("refuses further saves after the snapshot rename could not be synced", () => {
+  const state = emptyState();
+  store.save(state);
+  state.domain.entry = true;
+  const failure = new Error("Fictional directory sync failure");
+  const fsync = fs.fsyncSync;
+  const sync = vi.spyOn(fs, "fsyncSync").mockImplementation((fd) => {
+    if (fstatSync(fd).isDirectory()) throw failure;
+    fsync(fd);
+  });
+  syncBuiltinESMExports();
+  let error: unknown;
+  try {
+    store.save(state);
+  } catch (cause) {
+    error = cause;
+  } finally {
+    sync.mockRestore();
+    syncBuiltinESMExports();
+  }
+  expect(readRuntimeStateFile(path)).toEqual(state);
+  const bytes = readFileSync(path);
+  const open = vi.spyOn(fs, "openSync");
+  syncBuiltinESMExports();
+  try {
+    for (const entry of [false, "later"]) {
+      state.domain.entry = entry;
+      expect.soft(() => store.save(state)).toThrow(/reopen.*runtime/i);
+    }
+    expect.soft(open).not.toHaveBeenCalled();
+  } finally {
+    open.mockRestore();
+    syncBuiltinESMExports();
+  }
+  expect.soft(readFileSync(path).equals(bytes)).toBe(true);
+  expect.soft(error).toMatchObject({ name: "SnapshotNotSyncedError", cause: failure });
+  store.close();
+  store = new FileStateStore(path);
+  expect(store.load().domain.entry).toBe(true);
+});
+
+it("releases the writer lock when closing fails to sync an inbound checkpoint", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ store });
+  try {
+    expect(
+      await runtime.receive({ bytes: "invalid", mediaType: "application/octet-stream" }),
+    ).toMatchObject({ disposition: "rejected" });
+    expect(runtime["inboundCheckpointPending"]).toBe(true);
+    const failure = new Error("Directory sync failed");
+    const fsync = fs.fsyncSync;
+    const sync = vi.spyOn(fs, "fsyncSync").mockImplementation((fd) => {
+      if (fstatSync(fd).isDirectory()) throw failure;
+      fsync(fd);
+    });
+    syncBuiltinESMExports();
+    try {
+      expect(() => runtime.close()).toThrow(
+        expect.objectContaining({ name: "SnapshotNotSyncedError", cause: failure }),
+      );
+    } finally {
+      sync.mockRestore();
+      syncBuiltinESMExports();
+    }
+    const reopened = await f.make({ store: new FileStateStore(path) });
+    reopened.close();
+  } finally {
+    runtime.close();
+  }
 });
 
 it("reads a legacy snapshot and writes deterministic version 2 RDF on the next save", () => {

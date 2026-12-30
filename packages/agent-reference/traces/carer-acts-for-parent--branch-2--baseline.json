@@ -76,7 +76,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:af9eff53e9fb011bfb7c4226c63cbd2337b8acc0b826e069adc5de627d9e5171"
   },
@@ -354,7 +354,7 @@
       "caption": "The invoke message goes to The receiving agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8e7a9703f647f7318d03c95998cdd503445e7e17727a27dcf1103d365753047b"
+        "sha-256:d44148e6e53e81f6ef79d2ba6bd062118b31c798fd1d2ad7a0e48edd4f35b5ab"
       ]
     },
     {
@@ -777,21 +777,20 @@
       "caption": "The message is refused (mandate-withdrawn: representation not accepted); the core never sees it.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f5b365b4b293fa60add45c23824c012ec290b072e82f4312ffd07e3501514edb"
+        "sha-256:f5873bf16e20f0d7e0632fe0234e9a81715645417419d1bd342775985359486f"
       ]
     },
     {
       "seq": 16,
       "step": 2,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:1b28ae247fa728f6530be8eeef21e05df923f3731169a53c1acdeafd29c084fd",
+      "actionDigest": "sha-256:66a326e30e902c5ae5ac31cdef8a6eec0a112a67c04d584368421ecbe4d52db8",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:carer-acts-for-parent",
-        "operation": "urn:op:carer-acts-for-parent",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-carer-acts-for-parent-branch-2:owner-agent:0001",
         "recipient": "urn:fictional:carer-acts-for-parent:subject",
-        "purpose": "urn:purpose:carer-acts-for-parent",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -818,14 +817,13 @@
       "seq": 17,
       "step": 2,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:1b28ae247fa728f6530be8eeef21e05df923f3731169a53c1acdeafd29c084fd",
+      "actionDigest": "sha-256:66a326e30e902c5ae5ac31cdef8a6eec0a112a67c04d584368421ecbe4d52db8",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:carer-acts-for-parent",
-        "operation": "urn:op:carer-acts-for-parent",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-carer-acts-for-parent-branch-2:owner-agent:0001",
         "recipient": "urn:fictional:carer-acts-for-parent:subject",
-        "purpose": "urn:purpose:carer-acts-for-parent",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -844,36 +842,21 @@
           "clause": "CORE-OUT-3"
         }
       ],
-      "resolution": {
-        "question": "Is A parent a party I can send An adult child acts for a parent to?",
-        "path": [
-          {
-            "at": "A care provider's own list",
-            "kind": "own-list",
-            "says": "A parent is accepted for An adult child acts for a parent."
-          }
-        ],
-        "answer": "Accepted, for An adult child acts for a parent only."
-      },
       "reason": "recipient-established",
-      "caption": "A parent: Accepted, for An adult child acts for a parent only.",
-      "gateRun": 1,
-      "linked": [
-        "sha-256:a42b396e502f177ad73f16aa4af5390fc3d7aee65fd11ca4cecc01f9735560bc"
-      ]
+      "caption": "A parent's agent is reached through the key pinned when the two were introduced.",
+      "gateRun": 1
     },
     {
       "seq": 18,
       "step": 2,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:1b28ae247fa728f6530be8eeef21e05df923f3731169a53c1acdeafd29c084fd",
+      "actionDigest": "sha-256:66a326e30e902c5ae5ac31cdef8a6eec0a112a67c04d584368421ecbe4d52db8",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:carer-acts-for-parent",
-        "operation": "urn:op:carer-acts-for-parent",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-carer-acts-for-parent-branch-2:owner-agent:0001",
         "recipient": "urn:fictional:carer-acts-for-parent:subject",
-        "purpose": "urn:purpose:carer-acts-for-parent",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -895,14 +878,13 @@
       "seq": 19,
       "step": 2,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:1b28ae247fa728f6530be8eeef21e05df923f3731169a53c1acdeafd29c084fd",
+      "actionDigest": "sha-256:66a326e30e902c5ae5ac31cdef8a6eec0a112a67c04d584368421ecbe4d52db8",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:carer-acts-for-parent",
-        "operation": "urn:op:carer-acts-for-parent",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-carer-acts-for-parent-branch-2:owner-agent:0001",
         "recipient": "urn:fictional:carer-acts-for-parent:subject",
-        "purpose": "urn:purpose:carer-acts-for-parent",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -924,14 +906,13 @@
       "seq": 20,
       "step": 2,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:1b28ae247fa728f6530be8eeef21e05df923f3731169a53c1acdeafd29c084fd",
+      "actionDigest": "sha-256:66a326e30e902c5ae5ac31cdef8a6eec0a112a67c04d584368421ecbe4d52db8",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:carer-acts-for-parent",
-        "operation": "urn:op:carer-acts-for-parent",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-carer-acts-for-parent-branch-2:owner-agent:0001",
         "recipient": "urn:fictional:carer-acts-for-parent:subject",
-        "purpose": "urn:purpose:carer-acts-for-parent",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -953,14 +934,13 @@
       "seq": 21,
       "step": 2,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:1b28ae247fa728f6530be8eeef21e05df923f3731169a53c1acdeafd29c084fd",
+      "actionDigest": "sha-256:66a326e30e902c5ae5ac31cdef8a6eec0a112a67c04d584368421ecbe4d52db8",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:carer-acts-for-parent",
-        "operation": "urn:op:carer-acts-for-parent",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-carer-acts-for-parent-branch-2:owner-agent:0001",
         "recipient": "urn:fictional:carer-acts-for-parent:subject",
-        "purpose": "urn:purpose:carer-acts-for-parent",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -991,14 +971,13 @@
       "seq": 22,
       "step": 2,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:1b28ae247fa728f6530be8eeef21e05df923f3731169a53c1acdeafd29c084fd",
+      "actionDigest": "sha-256:66a326e30e902c5ae5ac31cdef8a6eec0a112a67c04d584368421ecbe4d52db8",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:carer-acts-for-parent",
-        "operation": "urn:op:carer-acts-for-parent",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-carer-acts-for-parent-branch-2:owner-agent:0001",
         "recipient": "urn:fictional:carer-acts-for-parent:subject",
-        "purpose": "urn:purpose:carer-acts-for-parent",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -1010,21 +989,20 @@
       "caption": "The refuse message goes to The representative’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c9989c4ac7e638d0d85dfda732ebe95a74899bb6197557967a29db83efd15b60"
+        "sha-256:bab8bfc168a9d9e7bfe506bf7c5e9c73d92856dc968f92340569f3ceebf1bd7b"
       ]
     },
     {
       "seq": 23,
       "step": 2,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:1b28ae247fa728f6530be8eeef21e05df923f3731169a53c1acdeafd29c084fd",
+      "actionDigest": "sha-256:66a326e30e902c5ae5ac31cdef8a6eec0a112a67c04d584368421ecbe4d52db8",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:carer-acts-for-parent",
-        "operation": "urn:op:carer-acts-for-parent",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-carer-acts-for-parent-branch-2:owner-agent:0001",
         "recipient": "urn:fictional:carer-acts-for-parent:subject",
-        "purpose": "urn:purpose:carer-acts-for-parent",
         "evidence": []
       },
       "part": "transport",

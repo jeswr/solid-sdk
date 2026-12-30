@@ -7,16 +7,18 @@
 // AUTHORED-BY Codex GPT-6 (Brief 60-38f)
 import { parseRdfSync, type Term } from "@jeswr/fetch-rdf";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { readdirSync, readFileSync } from "fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import jsonld from "jsonld";
 import type { Store } from "n3";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 import { expect, it, vi } from "vitest";
 // @ts-expect-error The migration command has no declaration file.
 import { checkMigration, engineDigest } from "../scripts/migrate-fixtures-jsonld.mjs";
 import { digestBytes, isIri } from "../src/core/canonical.js";
-import { loadScenario, readCaseGraph } from "../src/engine/load.js";
+import { loadProfile, loadScenario, readCaseGraph } from "../src/engine/load.js";
 import { ANSWERABLE_CONTEXT, ODRL_CONTEXT, VC_CONTEXT } from "../src/wire/contexts.js";
 import {
   SCENARIO_CONTEXT,
@@ -33,7 +35,7 @@ const xsdString = "http://www.w3.org/2001/XMLSchema#string";
 const read = (path: string) => readFileSync(join(root, path), "utf8");
 
 it("checks migration and the pre-migration engine-object digests", () => {
-  expect(checkMigration()).toBe(173);
+  expect(checkMigration()).toBe(176);
 });
 
 it("preserves the ordered reservation fields when validating currency amounts", () => {
@@ -67,7 +69,12 @@ it("detects reordering steps appended by a keyed branch patch", async () => {
   );
 });
 
+/** Properties whose value is text, whatever it looks like. */
 const textPredicates = new Set([
+  `${awp}note`,
+  `${awps}note`,
+  `${awps}title`,
+  "https://schema.org/text",
   "http://www.w3.org/2000/01/rdf-schema#label",
   "https://schema.org/email",
   `${awp}termsDigest`,
@@ -84,6 +91,47 @@ function isLocalListReference(dataset: Store, cell: Term, value: string): boolea
   return dataset.countQuads(null, `${awps}${owner}`, cell, null) > 0;
 }
 
+/** IRIs written as strings by a property that does not hold text. */
+function misencodedIris(dataset: Store): [string, string][] {
+  const found: [string, string][] = [];
+  for (const { subject, object, predicate } of dataset) {
+    if (
+      object.termType !== "Literal" ||
+      object.datatype.value !== xsdString ||
+      !isIri(object.value) ||
+      textPredicates.has(predicate.value)
+    )
+      continue;
+    // These are local claim or fixture references whose syntax includes a colon.
+    if (predicate.value === `${rdf}first` && isLocalListReference(dataset, subject, object.value))
+      continue;
+    found.push([predicate.value, object.value]);
+  }
+  return found;
+}
+
+it("flags an IRI written as a string, but not a note that looks like one", () => {
+  const dataset = parseRdfSync(`
+    <urn:test:entry> <${awp}note> "urn:reference:123" ;
+      <${awps}adapter> "urn:test:adapter" .
+  `) as Store;
+  expect(misencodedIris(dataset)).toEqual([[`${awps}adapter`, "urn:test:adapter"]]);
+});
+
+it("refuses a source alias that reads as an IRI", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "agent-fixture-"));
+  try {
+    const profile = JSON.parse(read("profiles/mortgage.json"));
+    profile.sources = { "vendor:income": "urn:party:income" };
+    const path = join(directory, "mortgage.json");
+    writeFileSync(path, JSON.stringify(profile));
+    await expect(readCaseGraph(path)).rejects.toThrow("a source alias must not be an IRI");
+    expect(() => loadProfile(path)).toThrow("a source alias must not be an IRI");
+  } finally {
+    rmSync(directory, { recursive: true });
+  }
+});
+
 it.each([
   ["profiles", "profile", "DomainProfile"],
   ["scenarios", "scenario", "Scenario"],
@@ -99,24 +147,7 @@ it.each([
       expect(graph.root, file).toBe(`urn:${kind}:${id}`);
       expect(graph.dataset.countQuads(graph.root, rdf + "type", awps + type, null), file).toBe(1);
       expect(graph.dataset.getObjects(graph.root, awps + "slug", null)[0]?.value, file).toBe(id);
-      const iriLiterals = [];
-      for (const { subject, object, predicate } of graph.dataset) {
-        if (
-          object.termType !== "Literal" ||
-          object.datatype.value !== xsdString ||
-          !isIri(object.value)
-        )
-          continue;
-        if (textPredicates.has(predicate.value)) continue;
-        // These are local claim or fixture references whose syntax includes a colon.
-        if (
-          predicate.value === `${rdf}first` &&
-          isLocalListReference(graph.dataset, subject, object.value)
-        )
-          continue;
-        iriLiterals.push([predicate.value, object.value]);
-      }
-      expect(iriLiterals, file).toEqual([]);
+      expect(misencodedIris(graph.dataset), file).toEqual([]);
       if (id === "mortgage-main") {
         const fixture = JSON.parse(read(`${directory}/${file}`));
         const trust = one(graph.dataset, graph.root, awps + "trust");
@@ -268,11 +299,18 @@ it("pins and declares scenario terms and ratchets JSON literals against the cont
 
 it("imports the package before trying the internal resolver and falls back to identical N-Quads", async () => {
   const path = join(root, "scenarios/mortgage-core.json");
+  // A jsonld release may hide this file. The fallback must still work, so only the reuse of one
+  // resolver depends on it.
+  // @ts-expect-error The internal resolver is outside the @types/jsonld API.
+  const reachable = await import("jsonld/lib/ContextResolver.js").then(
+    () => true,
+    () => false,
+  );
   const toRDF = vi.spyOn(jsonld, "toRDF");
   try {
     await readCaseGraph(path);
     expect(toRDF).toHaveBeenCalledOnce();
-    expect(toRDF.mock.calls[0]?.[1]).toHaveProperty("contextResolver");
+    expect("contextResolver" in (toRDF.mock.calls[0]?.[1] ?? {})).toBe(reachable);
     const expected = await toRDF.mock.results[0]?.value;
     toRDF.mockClear();
 

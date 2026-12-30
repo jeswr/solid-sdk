@@ -65,8 +65,113 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
+    "profile": {
+      "id": "mortgage",
+      "changes": [
+        {
+          "claims": [
+            {
+              "kind": "income.gross.annual",
+              "sources": [
+                "https://paywell.example/#org"
+              ],
+              "methods": [
+                "derived"
+              ],
+              "maxAgeDays": 92
+            },
+            {
+              "kind": "income.*",
+              "sources": [],
+              "methods": [
+                "recorded-by-authority"
+              ],
+              "maxAgeDays": 92
+            },
+            {
+              "kind": "deposit.*",
+              "sources": [],
+              "methods": [
+                "recorded-by-authority"
+              ],
+              "maxAgeDays": 31
+            },
+            {
+              "kind": "mortgage.decision-in-principle",
+              "sources": [
+                "https://northbank.example/#org"
+              ],
+              "methods": [
+                "decided-by-authority"
+              ],
+              "maxAgeDays": 30
+            },
+            {
+              "kind": "mortgage.product",
+              "sources": [
+                "https://northbank.example/#org",
+                "https://harbourbank.example/#org"
+              ],
+              "methods": [
+                "published-by-lender"
+              ],
+              "maxAgeDays": 31
+            },
+            {
+              "kind": "identity.*",
+              "sources": [],
+              "methods": [
+                "certified-face-check"
+              ],
+              "maxAgeDays": 1
+            }
+          ],
+          "purposes": {
+            "https://w3id.org/jeswr/awp#purpose/credit-assessment": {
+              "claims": [
+                "income.gross.monthly-series",
+                "deposit.balance",
+                "mortgage.decision-in-principle",
+                "mortgage.application",
+                "mortgage.assessment",
+                "income.gross.annual"
+              ]
+            }
+          },
+          "rules": {
+            "urn:rule:mortgage:income-annual": {
+              "template": "annualise-consecutive-months",
+              "params": {
+                "input": "income.gross.monthly-series",
+                "months": 12,
+                "field": "gross"
+              },
+              "output": "income.gross.annual",
+              "inputsFrom": [
+                "https://paywell.example/#org"
+              ],
+              "assurances": [
+                "by-source"
+              ]
+            }
+          },
+          "operations": {
+            "urn:op:dataset-query": {
+              "version": "0.1",
+              "label": "Ask for annual income from payroll",
+              "pattern": "invoke",
+              "access": "represented",
+              "purposes": [
+                "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+              ],
+              "requiresRepresentation": true
+            }
+          }
+        }
+      ]
+    },
     "statement": "sha-256:70f4bb4d757c1405273946f64644d188d67151dfbeacb477b8bd0ef661c183fe"
   },
   "standIns": [
@@ -313,7 +418,7 @@
       "caption": "The action goes: take the next step in Ask for annual income from payroll with The fictional payroll provider.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1a0d2396656b3f29d22b93155c65cdb7d565216706efd469aca95a81220062bc"
+        "sha-256:3c5a9d8f998dc8182efa7e5f71de5da1b0b934cf0b9dbf3bb4fff7e71c5b25e7"
       ]
     },
     {
@@ -322,7 +427,7 @@
       "agent": "paywell",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 1,
+      "gateRun": 3,
       "check": "integrity",
       "verdict": "pass",
       "reason": "intact",
@@ -334,7 +439,7 @@
       "agent": "paywell",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 1,
+      "gateRun": 3,
       "check": "source",
       "verdict": "pass",
       "reason": "source-accepted",
@@ -346,7 +451,7 @@
       "agent": "paywell",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 1,
+      "gateRun": 3,
       "check": "authority",
       "verdict": "pass",
       "reason": "authority-valid",
@@ -358,7 +463,7 @@
       "agent": "paywell",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 1,
+      "gateRun": 3,
       "check": "terms",
       "verdict": "pass",
       "reason": "terms-acceptable",
@@ -370,7 +475,7 @@
       "agent": "paywell",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 1,
+      "gateRun": 3,
       "check": "fitness",
       "verdict": "pass",
       "reason": "fit-for-use",
@@ -382,7 +487,7 @@
       "agent": "paywell",
       "part": "inbound-gate",
       "kind": "decision",
-      "gateRun": 1,
+      "gateRun": 3,
       "outcome": "admit",
       "reason": "authority-valid",
       "caption": "The service admits the signed request."
@@ -397,7 +502,7 @@
       "verdict": "pass",
       "reason": "terms-allow",
       "caption": "The holder checks the approved answer before release.",
-      "gateRun": 1
+      "gateRun": 3
     },
     {
       "seq": 16,
@@ -409,7 +514,7 @@
       "verdict": "pass",
       "reason": "within-limits",
       "caption": "The holder checks the approved answer before release.",
-      "gateRun": 1
+      "gateRun": 3
     },
     {
       "seq": 17,
@@ -421,7 +526,7 @@
       "verdict": "pass",
       "reason": "minimal-disclosure",
       "caption": "The holder checks the approved answer before release.",
-      "gateRun": 1
+      "gateRun": 3
     },
     {
       "seq": 18,
@@ -433,7 +538,7 @@
       "verdict": "pass",
       "reason": "evidence-complete",
       "caption": "The holder checks the approved answer before release.",
-      "gateRun": 1
+      "gateRun": 3
     },
     {
       "seq": 19,
@@ -444,7 +549,7 @@
       "outcome": "go",
       "reason": "evidence-complete",
       "caption": "The holder releases only the signed derived answer after saving its counter.",
-      "gateRun": 1
+      "gateRun": 3
     },
     {
       "seq": 20,
@@ -645,7 +750,7 @@
       "caption": "The fictional payroll provider's income gross annual statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:32519552c86e5c8593f7974b608e2127d8e2f64f25255682b8c303b4f921a2e6"
+        "sha-256:ba77f0f35932daaa76a1eb9d1d5f131a61cbf81c02ecbb0c0c7a1eeabf12e70e"
       ]
     },
     {

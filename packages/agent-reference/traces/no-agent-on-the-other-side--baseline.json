@@ -55,7 +55,7 @@
     }
   ],
   "generated": {
-    "commit": "14bd39dd396a12bca72f72fd41041994f31da0be",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:3929fcaa12bc3ab76a3456de8a7d5c9229df5eb22d70aa898c798aef95108940"
   },
@@ -294,12 +294,17 @@
       "agent": "reader-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:3652923cde63450a54b276844ba23e7c1f11ab715f01942e30a58f1f5701c887",
       "reason": "approval-required",
       "chat": {
         "who": "agent",
-        "text": "A small business with an email address asks for 0 of your statements: nothing. They would use them for Business enquiry. May I share them? Action digest: sha-256:3652923cde63450a54b276844ba23e7c1f11ab715f01942e30a58f1f5701c887. Parameters: {\"from\":\"mailto:customer-agent@fictional.example\",\"id\":\"urn:scenario:no-agent-on-the-other-side:draft-enquiry\",\"purpose\":\"urn:purpose:business-enquiry\",\"text\":\"Hello, is the advertised item available?\\n\\nWritten by an agent (model-generated) for The customer (urn:fictional:no-agent-on-the-other-side:party-1).\\nReply in structured form: https://fictional.example/structured-reply\",\"to\":\"mailto:shop@fictional.example\"}"
+        "text": "May I send this email to A small business with an email address for Business enquiry?\n\nProposed text:\n> Hello, is the advertised item available?\n> \n> Written by an agent (model-generated) for The customer (urn:fictional:no-agent-on-the-other-side:party-1).\n> Reply in structured form: https://fictional.example/structured-reply\n\n Action digest: sha-256:3652923cde63450a54b276844ba23e7c1f11ab715f01942e30a58f1f5701c887. Parameters: {\"from\":\"mailto:customer-agent@fictional.example\",\"id\":\"urn:scenario:no-agent-on-the-other-side:draft-enquiry\",\"purpose\":\"urn:purpose:business-enquiry\",\"text\":\"Hello, is the advertised item available?\\n\\nWritten by an agent (model-generated) for The customer (urn:fictional:no-agent-on-the-other-side:party-1).\\nReply in structured form: https://fictional.example/structured-reply\",\"to\":\"mailto:shop@fictional.example\"}"
       },
-      "caption": "The gate built this request from the action and the approval rule."
+      "caption": "The gate built this request from the action and the approval rule.",
+      "rule": {
+        "id": "sha-256:3652923cde63450a54b276844ba23e7c1f11ab715f01942e30a58f1f5701c887",
+        "text": "Requires 1 approval(s) from the principal."
+      }
     },
     {
       "seq": 10,
@@ -556,7 +561,7 @@
       "caption": "The action goes: share Send an approved plain-text email with A small business with an email address.",
       "gateRun": 2,
       "linked": [
-        "sha-256:d8fa96467df276226d3b5868efd537e6673cf502e07a98f9b2f678748055569b"
+        "sha-256:79bd3db7504d4b58b161f7a43ed92ec47251134febcdcc6530be8fd0350b1d28"
       ]
     },
     {
@@ -605,7 +610,7 @@
       "caption": "Admit labelled unstructured content only.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3a7182c7d68c40ea8d7fc829c93675410d4fb6409995ad89e7994777045f7f77"
+        "sha-256:b80bacf28ae1288996be5c34fb2ad78e2b9a349d379bfa59b832c7467bc95e8b"
       ]
     },
     {

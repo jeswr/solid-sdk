@@ -71,7 +71,7 @@
     }
   ],
   "generated": {
-    "commit": "6b967a1ddfbe46e8c79f01aa3b8a716c92f07113",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:61028224668fa0d80b103f58f1c3dcf053a3092dcb64ebbf1a073aa325c3498b"
   },
@@ -543,7 +543,7 @@
       "caption": "The invoke message goes to The tenant’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8b4512d456e9cc80815dce5e1aba55f302c2f21ed50b359f47f87a32a2b335f9"
+        "sha-256:b431cd4121f71a76835d4c34bb0c1db4e8b0b75b38b6cb732a22516d2a01edd7"
       ]
     },
     {
@@ -1393,7 +1393,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:284eb4dbd75be18ccb5fe47de5d28c95be82b4be0c1ee59f074194f3cd897c96"
+        "sha-256:436447a75fcdd949056bdee7824ecc408b2be4abcee6a9172ae43a9f40924b13"
       ]
     },
     {
@@ -1402,10 +1402,15 @@
       "agent": "owner-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:d018e3b5fec906a4fae902344eccb8504da7adaae3b5d51add5ef6786c30503f",
       "reason": "context-not-clear",
+      "rule": {
+        "id": "UNS-9",
+        "text": "Free text leaves without approval only when every item behind it could be sent too."
+      },
       "chat": {
         "who": "agent",
-        "text": "May I send this exact text to The landlord for Repair request?\nThere is a damp patch beside the bedroom window. Please arrange an inspection."
+        "text": "May I send this exact text to The landlord for Repair request?\n\nProposed text:\n> There is a damp patch beside the bedroom window. Please arrange an inspection.\n\nIt goes with urn:awp:representation:3705bca5031d7bfd5d0d9693c3acb370:1794560400000, The tenant's unstructured content statement (urn:scenario:repair-request:original) and text/plain (urn:content:repair-request:original). The task context is not clear for this text, recipient and purpose."
       },
       "caption": "The text is held before release; approval binds message digest sha-256:9d7cabcfbe94d1e0baf7a42d865e400ae57f9fc837247aad6256895d05305526."
     },
@@ -1941,7 +1946,7 @@
       "caption": "The invoke message goes to The landlord’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f28aa3b059859332b53e781b3d530b94bf8eb78923512c25938430bc36c4f5d2"
+        "sha-256:86873df7e3261776b1cd5165753080869df9ff8e8f12d233a87ddd5aa1a5710b"
       ]
     },
     {
@@ -2544,7 +2549,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ebd47f64ba6ae28fef637a5f21e324401c91f061d323e18a82ea902d4955dd08"
+        "sha-256:351a44000659ccf177bf83c416e01cb37994984799931a0392a561913bb722ee"
       ]
     },
     {
@@ -2763,7 +2768,7 @@
       "caption": "The landlord’s agent's repair booking statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:327b05d42e01f2053c8c0e1fbbd65cc2a77c13ed79e61811a06da7c058f9aa96"
+        "sha-256:3fb475f56641dce61d472bd42840c448716abf820733fcb88bc85f8df4f9ad3d"
       ]
     },
     {
@@ -2995,7 +3000,7 @@
       "caption": "The gate holds the action and asks The landlord.",
       "gateRun": 2,
       "linked": [
-        "sha-256:dce1f54cdad18553207c0e263d1fd69daa1e699917d5e09001d13a154baca798"
+        "sha-256:768282f531b6b0411d79eaff0cff378a0a4a0946cc3c3fd0d09bcf127d6e222b"
       ]
     },
     {
@@ -3004,11 +3009,16 @@
       "agent": "receiver-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:07f4a71c1eeb2fc2b1b19b46792439b3423e8ffa89389ca4f3ee6e2f0c0663be",
       "chat": {
         "who": "agent",
         "text": "The landlord asks me to take the next step in A person decides on the original content with The landlord for Repair request. This commitment exceeds the principal's GBP 100 limit. May I go ahead? Parameters: {\"amount\":180,\"currency\":\"GBP\",\"support\":[\"urn:awp:engine-repair-request-branch-1:receiver-agent:0003\"]}"
       },
-      "caption": "The landlord is asked to approve this exact action; the approval will be bound to its digest."
+      "caption": "The landlord is asked to approve this exact action; the approval will be bound to its digest.",
+      "rule": {
+        "id": "urn:scenario:repair-request:receiver-agent:limits",
+        "text": "This commitment exceeds the principal's GBP 100 limit."
+      }
     }
   ],
   "linkedTable": "linked/repair-request--baseline.json"

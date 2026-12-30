@@ -84,9 +84,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:71d3f541fce51090f76263dd43b4808e2b4fc3111284566af04d495a11732326"
+    "statement": "sha-256:49016f0dc25fa1b689ee9d598d69438bd832f21549134f72a9e6055e804347ad"
   },
   "standIns": [
     {
@@ -260,7 +260,7 @@
       "caption": "The employer's benefit income statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:03227045d416dd9e8b6415b43a05098073242db653e49810171666627ef75bb1"
+        "sha-256:779630378fad2737fa20af7592b6bc737a60412f1274e8a8937690e5181754e1"
       ]
     },
     {
@@ -450,7 +450,7 @@
       "caption": "The landlord's benefit rent statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:12773513c5d6728ec5da72a83e84f0fdfb23238b5ab40522321dc497d0ec851d"
+        "sha-256:d4a88ba0d835a46ceb8265f5b504c66b858ca0ac6ccf8000f19bc812352c5f66"
       ]
     },
     {
@@ -640,7 +640,7 @@
       "caption": "The household register's benefit household statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:781a036d4da33f4a0207e121b0fa8d28a6d59d08f93484d36bef029ab94a39c1"
+        "sha-256:fe1c597f597f56c7af4c97abfd2c24cda916c89f16ccbba399731aaaf7432abe"
       ]
     },
     {
@@ -936,7 +936,7 @@
       "caption": "The invoke message goes to The claimant’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:cc0d00d49569746d1eb86ed99371018290e5abc82c5ca5c1f064e55e6bd55698"
+        "sha-256:43fd3672db6a2406b885d38e2ba68a8b4324f9972469cc52628f64e327610728"
       ]
     },
     {
@@ -1352,7 +1352,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:5fb45b8b92a200fb3989961196a70e4024fca9d5f93106f785925e5c88b3306e"
+        "sha-256:646952ace64453e6af0d55f5d69f2a8be57189e62dadd36ca6dab34813dd9e45"
       ]
     },
     {
@@ -1752,7 +1752,7 @@
       "caption": "The invoke message goes to The benefits office’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:325c696190a56dd17d33b1b30d7400cbcf2de396dc77a48c3e64eef1e3205c0d"
+        "sha-256:fa3acc1204ca888c52279ebffa80132d414bb911822b8b17d13c5447295f118d"
       ]
     },
     {
@@ -2624,7 +2624,7 @@
         }
       ],
       "linked": [
-        "sha-256:a258682707e87b8ab5cabae66ac7a76ba3ded7c20a7ce594ba8683a6fe62a1b1"
+        "sha-256:54bd0791e417a1205386f0505a17b957a5e9f55205f2c2163975050b09210385"
       ]
     },
     {
@@ -2925,7 +2925,7 @@
       "caption": "The challenge message goes to The claimant’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f5d17d6b9d2ea6c5ec5fd5c7b82fd7e28e1af21e8f1379e42b5288ae4ce01280"
+        "sha-256:fa0280db6da2ee39797627ddbbe8a200d24ce7760450317f13b98256143036e5"
       ]
     },
     {
@@ -3237,7 +3237,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -3245,8 +3245,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 5
     },
     {
@@ -3305,7 +3305,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 5,
       "linked": [
-        "sha-256:b127d55751f7a1bdbe5b0825d2bb6f129d6d41f27b4edbb9c9e89a9eb6912174"
+        "sha-256:e0203c57e7235fab5817c4ea94b299024cd992ee64261c881031b9e04dc2fbaf"
       ]
     },
     {
@@ -3770,7 +3770,7 @@
       "caption": "The invoke message goes to The benefits office’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:3ec204d74b6a8f232774a63b816a9ecf03666b2b41aee9443b238e31c15f1c77"
+        "sha-256:73897d56e59fe2f48a290e89cca794fc82002226046544eb5b5853a8e5e2405e"
       ]
     },
     {
@@ -4784,7 +4784,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:948c6f7c30f7de79ef1ce190257a4770b57ae2c66f6b6d6aecc8ea1305b44083"
+        "sha-256:3f751e1442d32d314dd8e7c491d7bce2f4f93a05c58e9fc029498f7e7c3631a3"
       ]
     },
     {
@@ -5095,7 +5095,7 @@
       "caption": "The deliver message goes to The claimant’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:85bc1509f3082ca93217742e36cc5b7638b69a45fa67e7c98278d5060be5621d"
+        "sha-256:55ed392c3eeec2aa4bbff8ed3f8f4c94059632b5ef17621648d118b7762301f9"
       ]
     },
     {
@@ -5405,7 +5405,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -5413,8 +5413,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 6
     },
     {
@@ -5471,7 +5471,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 6,
       "linked": [
-        "sha-256:819e8154d9ac8300cd0d1db5c3dd17a946f68bb518e8289c410e42da6d62eee8"
+        "sha-256:874e779f601c30bf470832e1dc3d22d0e3dc77549cb78548b4061048fd5a75ae"
       ]
     },
     {
@@ -5480,9 +5480,9 @@
       "agent": "receiver-agent",
       "part": "record",
       "kind": "record",
-      "caption": "69 entries in this agent's hash-chained record; the chain verifies.",
+      "caption": "75 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:85bc1509f3082ca93217742e36cc5b7638b69a45fa67e7c98278d5060be5621d"
+        "sha-256:fd6cfa994fd881122eddb6e90d3c5421e288ce348ca813893227d33e85c46a85"
       ]
     }
   ],

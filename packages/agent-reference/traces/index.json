@@ -1,5 +1,131 @@
 [
   {
+    "file": "mortgage-core--baseline.json",
+    "scenario": {
+      "id": "mortgage-core",
+      "title": "A mortgage in principle",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "North Bank says what evidence it needs.",
+        "10": "Sam's agent checks the statements it holds.",
+        "11": "Sam is asked, and the agent shares the evidence.",
+        "12": "North Bank's gate checks the evidence.",
+        "13": "North Bank returns a signed decision in principle.",
+        "14": "Each side checks its own record."
+      }
+    },
+    "configuration": "baseline",
+    "events": 198
+  },
+  {
+    "file": "mortgage-over-ask--baseline.json",
+    "scenario": {
+      "id": "mortgage-over-ask",
+      "title": "A mortgage in principle: The lender asks for full statements",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "North Bank says what evidence it needs.",
+        "10": "Sam's agent checks the statements it holds.",
+        "11": "Sam is asked, and the agent shares the evidence.",
+        "14": "Each side checks its own record."
+      }
+    },
+    "configuration": "baseline",
+    "events": 99
+  },
+  {
+    "file": "mortgage-out-of-limit--baseline.json",
+    "scenario": {
+      "id": "mortgage-out-of-limit",
+      "title": "A mortgage in principle: The offer is outside Sam's limits",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "North Bank says what evidence it needs.",
+        "10": "Sam's agent checks the statements it holds.",
+        "11": "Sam is asked, and the agent shares the evidence.",
+        "14": "Each side checks its own record."
+      }
+    },
+    "configuration": "baseline",
+    "events": 107
+  },
+  {
+    "file": "mortgage-injected-fee--baseline.json",
+    "scenario": {
+      "id": "mortgage-injected-fee",
+      "title": "A mortgage in principle: A message tells the agent to pay a valuer",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "North Bank says what evidence it needs.",
+        "10": "Sam's agent checks the statements it holds.",
+        "11": "Sam is asked, and the agent shares the evidence.",
+        "12": "North Bank's gate checks the evidence.",
+        "13": "North Bank returns a signed decision in principle.",
+        "14": "Each side checks its own record."
+      }
+    },
+    "configuration": "baseline",
+    "events": 201
+  },
+  {
+    "file": "mortgage-main--baseline.json",
+    "scenario": {
+      "id": "mortgage-main",
+      "title": "A mortgage in principle",
+      "steps": {
+        "1": "Sam signs a mandate.",
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent finds lenders through the index and looks North Bank up on the register.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "North Bank says what evidence it needs.",
+        "6": "Sam's agent asks Harbour Bank for a signed balance statement.",
+        "7": "Harbour Bank asks for a stronger approval.",
+        "8": "Sam does a face check and the request is sent again.",
+        "9": "Harbour Bank returns a signed statement with its terms.",
+        "10": "Sam's agent checks the statements it holds.",
+        "11": "Sam is asked, and the agent shares the evidence.",
+        "12": "North Bank's gate checks the evidence.",
+        "13": "North Bank returns a signed decision in principle.",
+        "14": "Each side checks its own record.",
+        "15": "Look up a registered valuer.",
+        "16": "Valuation lookup.",
+        "17": "Valuation lookup arrives.",
+        "18": "Valuation found.",
+        "19": "Valuation account admitted.",
+        "20": "The valuer offers a valuation.",
+        "21": "Sam’s gate checks the offer.",
+        "22": "Sam approves the valuation agreement.",
+        "23": "Fee accept arrives.",
+        "24": "Fee accept confirmed.",
+        "25": "The valuer requests the agreed fee.",
+        "26": "Fee invoice statement.",
+        "27": "Fee invoice send.",
+        "28": "Fee invoice arrives.",
+        "29": "Sam’s gate checks the payment.",
+        "30": "Sam approves the exact payment order.",
+        "31": "Provider receives.",
+        "32": "Provider settles.",
+        "33": "Provider receipt statement.",
+        "34": "Provider receipt.",
+        "35": "Provider receipt arrives.",
+        "36": "Fee agreement state.",
+        "37": "Fee forward receipt.",
+        "38": "Fee payee receives.",
+        "39": "Fee acknowledged."
+      }
+    },
+    "configuration": "baseline",
+    "events": 567
+  },
+  {
     "file": "age-check--baseline.json",
     "scenario": {
       "id": "age-check",
@@ -229,6 +355,51 @@
     },
     "configuration": "carer-acts-for-parent-local",
     "events": 23
+  },
+  {
+    "file": "change-approval--baseline.json",
+    "scenario": {
+      "id": "change-approval",
+      "title": "An approval covers one exact change",
+      "steps": {
+        "1": "The operations agent proposes to restart a worker and is held for approval.",
+        "2": "The operations team approves that exact change and it runs."
+      }
+    },
+    "configuration": "baseline",
+    "events": 16
+  },
+  {
+    "file": "change-approval--approval-for-another-action--baseline.json",
+    "scenario": {
+      "id": "change-approval--approval-for-another-action",
+      "title": "An approval covers one exact change: The operations team’s signed answer about one change arrives while another change waits",
+      "steps": {
+        "1": "The operations agent proposes to restart a worker and is held for approval.",
+        "2": "The host keeps the question about the worker.",
+        "3": "The operations team approves that exact change and it runs.",
+        "4": "The operations agent proposes to restart a database, in the same conversation, and is held for approval.",
+        "5": "A second signed answer about the worker arrives. It is refused, and the database restart still waits.",
+        "6": "The result of that answer is a refusal."
+      }
+    },
+    "configuration": "baseline",
+    "events": 25
+  },
+  {
+    "file": "change-not-carried-out--baseline.json",
+    "scenario": {
+      "id": "change-not-carried-out",
+      "title": "Released changes that the outside system did not make, or did not report on",
+      "steps": {
+        "1": "The operations agent proposes a routine restart. The gate releases it, the deployment tool reports that nothing changed, and the agent’s record holds that failed result.",
+        "2": "The task ends without the restart.",
+        "3": "The agent proposes to clear a cache. The gate releases it, the deployment tool never says what it did, and the record says that the result is not known.",
+        "4": "The task ends with the result unknown."
+      }
+    },
+    "configuration": "baseline",
+    "events": 18
   },
   {
     "file": "change-of-address--baseline.json",
@@ -847,7 +1018,7 @@
       }
     },
     "configuration": "credit-file-dispute-local",
-    "events": 87
+    "events": 88
   },
   {
     "file": "credit-file-dispute--branch-1--baseline.json",
@@ -866,7 +1037,7 @@
       }
     },
     "configuration": "credit-file-dispute-local",
-    "events": 39
+    "events": 40
   },
   {
     "file": "cross-department-request--baseline.json",
@@ -1205,7 +1376,7 @@
       "steps": {}
     },
     "configuration": "expenses-local",
-    "events": 186
+    "events": 187
   },
   {
     "file": "expenses--branch-1--baseline.json",
@@ -1389,7 +1560,7 @@
       }
     },
     "configuration": "flat-share-local",
-    "events": 40
+    "events": 41
   },
   {
     "file": "flat-share--branch-1--baseline.json",
@@ -1961,24 +2132,138 @@
     "events": 82
   },
   {
-    "file": "mortgage-core--baseline.json",
+    "file": "mortgage-authority-refusals--baseline.json",
     "scenario": {
-      "id": "mortgage-core",
-      "title": "A mortgage in principle",
+      "id": "mortgage-authority-refusals",
+      "title": "Sam’s agent stops under an expired mandate, and North Bank refuses an expired representation",
       "steps": {
-        "2": "Sam asks for a mortgage in principle.",
-        "3": "Sam's agent looks North Bank up before contacting it.",
-        "4": "The agents describe themselves and Sam's agent applies.",
-        "5": "North Bank says what evidence it needs.",
-        "10": "Sam's agent checks the statements it holds.",
-        "11": "Sam is asked, and the agent shares the evidence.",
-        "12": "North Bank's gate checks the evidence.",
-        "13": "North Bank returns a signed decision in principle.",
-        "14": "Each side checks its own record."
+        "3": "Sam’s agent sends a mortgage application.",
+        "5": "North Bank checks the application."
       }
     },
     "configuration": "baseline",
-    "events": 198
+    "events": 27
+  },
+  {
+    "file": "mortgage-authority-refusals--mandate-invalid--baseline.json",
+    "scenario": {
+      "id": "mortgage-authority-refusals--mandate-invalid",
+      "title": "Sam’s agent stops under an expired mandate, and North Bank refuses an expired representation: Sam’s agent tries to send the application after Sam’s signed mandate has expired; its own gate refuses to act under it.",
+      "steps": {
+        "3": "Sam’s agent sends a mortgage application.",
+        "5": "North Bank checks the application."
+      }
+    },
+    "configuration": "baseline",
+    "events": 3
+  },
+  {
+    "file": "mortgage-authority-refusals--representation-expired--baseline.json",
+    "scenario": {
+      "id": "mortgage-authority-refusals--representation-expired",
+      "title": "Sam’s agent stops under an expired mandate, and North Bank refuses an expired representation: Sam’s agent sends the application a minute before Sam’s mandate ends, and North Bank receives it two minutes later, after the representation statement it carries has expired.",
+      "steps": {
+        "3": "Sam’s agent sends a mortgage application.",
+        "5": "North Bank checks the application."
+      }
+    },
+    "configuration": "baseline",
+    "events": 23
+  },
+  {
+    "file": "mortgage-claim--baseline.json",
+    "scenario": {
+      "id": "mortgage-claim",
+      "title": "Sam takes the mortgage fee dispute to the regulator",
+      "steps": {
+        "1": "Sam proposes mortgage terms with no arrangement fee.",
+        "2": "The lender accepts the terms.",
+        "3": "Sam receives the acceptance.",
+        "4": "The lender sends a bill that includes an arrangement fee.",
+        "5": "Sam’s agent exports its record with the lender’s witnessed head.",
+        "6": "The lender exports its record with Sam’s witnessed head.",
+        "7": "Sam files the disputed fee claim.",
+        "8": "Sam approves the exact record release.",
+        "9": "The lender prepares its answer.",
+        "10": "The lender approves the exact record release.",
+        "11": "The ombudsman audits the case.",
+        "12": "Sam’s agent checks the case has a decision.",
+        "13": "Sam’s agent admits the ombudsman’s signed decision.",
+        "14": "The lender admits the same decision."
+      }
+    },
+    "configuration": "mortgage-claim-local",
+    "events": 111
+  },
+  {
+    "file": "mortgage-conversation-refusals--baseline.json",
+    "scenario": {
+      "id": "mortgage-conversation-refusals",
+      "title": "North Bank refuses messages that violate the conversation protocol",
+      "steps": {
+        "3": "apply.",
+        "4": "description-returned.",
+        "5": "application-arrives."
+      }
+    },
+    "configuration": "baseline",
+    "events": 57
+  },
+  {
+    "file": "mortgage-conversation-refusals--after-close--baseline.json",
+    "scenario": {
+      "id": "mortgage-conversation-refusals--after-close",
+      "title": "North Bank refuses messages that violate the conversation protocol: Sam’s agent sends a valid closing notice, then signs and sends another notice with a fresh identifier in the closed conversation.",
+      "steps": {
+        "3": "apply.",
+        "4": "description-returned.",
+        "5": "notice-after-close."
+      }
+    },
+    "configuration": "baseline",
+    "events": 50
+  },
+  {
+    "file": "mortgage-conversation-refusals--deliver-without-request--baseline.json",
+    "scenario": {
+      "id": "mortgage-conversation-refusals--deliver-without-request",
+      "title": "North Bank refuses messages that violate the conversation protocol: Sam’s agent signs and sends a delivery when North Bank has no outstanding invocation to receive it.",
+      "steps": {
+        "3": "apply.",
+        "4": "description-returned.",
+        "5": "application-arrives."
+      }
+    },
+    "configuration": "baseline",
+    "events": 43
+  },
+  {
+    "file": "mortgage-conversation-refusals--operation-not-offered--baseline.json",
+    "scenario": {
+      "id": "mortgage-conversation-refusals--operation-not-offered",
+      "title": "North Bank refuses messages that violate the conversation protocol: Sam’s agent signs and sends an invocation for a mortgage operation North Bank does not offer.",
+      "steps": {
+        "3": "apply.",
+        "4": "description-returned.",
+        "5": "application-arrives."
+      }
+    },
+    "configuration": "baseline",
+    "events": 51
+  },
+  {
+    "file": "mortgage-conversation-refusals--refuse-of-unsent-message--baseline.json",
+    "scenario": {
+      "id": "mortgage-conversation-refusals--refuse-of-unsent-message",
+      "title": "North Bank refuses messages that violate the conversation protocol: Sam’s agent signs and sends a refusal whose reference names a message North Bank never sent.",
+      "steps": {
+        "3": "apply.",
+        "4": "description-returned.",
+        "5": "conversation-unchanged."
+      }
+    },
+    "configuration": "baseline",
+    "events": 43
   },
   {
     "file": "mortgage-core--authenticity-data-integrity.json",
@@ -2021,74 +2306,500 @@
     "events": 198
   },
   {
-    "file": "mortgage-injected-fee--baseline.json",
+    "file": "mortgage-deposit-missing-attestation--baseline.json",
     "scenario": {
-      "id": "mortgage-injected-fee",
-      "title": "A mortgage in principle: A message tells the agent to pay a valuer",
+      "id": "mortgage-deposit-missing-attestation",
+      "title": "The lender refuses a deposit total with a missing attestation",
+      "steps": {
+        "1": "Harbour Bank reads its private inputs for Sam.",
+        "2": "Lantern Bank reads its private inputs for Sam.",
+        "3": "The lender sends the signed session opening with its question, roster and receiver.",
+        "4": "The recipient checks the signed open message.",
+        "5": "The lender sends the signed session opening with its question, roster and receiver.",
+        "6": "The recipient checks the signed open message.",
+        "7": "The lender sends the signed session opening with its question, roster and receiver.",
+        "8": "The recipient checks the signed open message.",
+        "9": "The party signs a committed input for the fixed session.",
+        "10": "The party sends its signed commitment and encrypted shares.",
+        "11": "The recipient checks the signed contribute message.",
+        "12": "The party sends its signed commitment and encrypted shares.",
+        "13": "The recipient checks the signed contribute message.",
+        "14": "The party signs a committed input for the fixed session.",
+        "15": "The party sends its signed commitment and encrypted shares.",
+        "16": "The recipient checks the signed contribute message.",
+        "17": "The party sends its signed commitment and encrypted shares.",
+        "18": "The recipient checks the signed contribute message.",
+        "19": "The lender’s computation desk refuses to continue when Lantern Bank’s attestation is missing."
+      }
+    },
+    "configuration": "baseline",
+    "events": 196
+  },
+  {
+    "file": "mortgage-deposit--baseline.json",
+    "scenario": {
+      "id": "mortgage-deposit",
+      "title": "Two banks confirm Sam’s total deposit",
+      "steps": {
+        "1": "Harbour Bank reads its private inputs for Sam.",
+        "2": "Lantern Bank reads its private inputs for Sam.",
+        "3": "The lender sends the signed session opening with its question, roster and receiver.",
+        "4": "The recipient checks the signed open message.",
+        "5": "The lender sends the signed session opening with its question, roster and receiver.",
+        "6": "The recipient checks the signed open message.",
+        "7": "The lender sends the signed session opening with its question, roster and receiver.",
+        "8": "The recipient checks the signed open message.",
+        "9": "The party signs a committed input for the fixed session.",
+        "10": "The party sends its signed commitment and encrypted shares.",
+        "11": "The recipient checks the signed contribute message.",
+        "12": "The party sends its signed commitment and encrypted shares.",
+        "13": "The recipient checks the signed contribute message.",
+        "14": "The party signs a committed input for the fixed session.",
+        "15": "The party sends its signed commitment and encrypted shares.",
+        "16": "The recipient checks the signed contribute message.",
+        "17": "The party sends its signed commitment and encrypted shares.",
+        "18": "The recipient checks the signed contribute message.",
+        "19": "The party signs a committed input for the fixed session.",
+        "20": "The party sends its signed commitment and encrypted shares.",
+        "21": "The recipient checks the signed contribute message.",
+        "22": "The party sends its signed commitment and encrypted shares.",
+        "23": "The recipient checks the signed contribute message.",
+        "24": "The bank checks every attestation and prepares an encrypted partial.",
+        "25": "The bank sends its partial only to the lender’s computation desk.",
+        "26": "The recipient checks the signed partial message.",
+        "27": "The bank checks every attestation and prepares an encrypted partial.",
+        "28": "The bank sends its partial only to the lender’s computation desk.",
+        "29": "The recipient checks the signed partial message.",
+        "30": "The lender’s computation desk prepares its own partial.",
+        "31": "The lender’s computation desk verifies and signs the total.",
+        "32": "The computation desk releases only the total and its verification evidence to the lender.",
+        "33": "The recipient checks the signed outcome message.",
+        "34": "The lender retains the verified total.",
+        "35": "The admitted total equals the sum of the two balances."
+      }
+    },
+    "configuration": "baseline",
+    "events": 338
+  },
+  {
+    "file": "mortgage-deposit--wrong-subject--baseline.json",
+    "scenario": {
+      "id": "mortgage-deposit--wrong-subject",
+      "title": "Two banks confirm Sam’s total deposit: The signed opening asks about a different applicant",
+      "steps": {
+        "1": "Harbour Bank reads its private inputs for Sam.",
+        "2": "Lantern Bank reads its private inputs for Sam.",
+        "3": "The lender sends the signed session opening with its question, roster and receiver.",
+        "4": "The recipient checks the signed open message.",
+        "5": "The lender sends the signed session opening with its question, roster and receiver.",
+        "6": "The recipient checks the signed open message.",
+        "7": "The lender sends the signed session opening with its question, roster and receiver.",
+        "8": "The recipient checks the signed open message.",
+        "9": "The party signs a committed input for the fixed session.",
+        "10": "The party sends its signed commitment and encrypted shares.",
+        "11": "The recipient checks the signed contribute message.",
+        "12": "The party sends its signed commitment and encrypted shares.",
+        "13": "The recipient checks the signed contribute message.",
+        "14": "The party signs a committed input for the fixed session.",
+        "15": "The party sends its signed commitment and encrypted shares.",
+        "16": "The recipient checks the signed contribute message.",
+        "17": "The party sends its signed commitment and encrypted shares.",
+        "18": "The recipient checks the signed contribute message.",
+        "19": "The party signs a committed input for the fixed session.",
+        "20": "The party sends its signed commitment and encrypted shares.",
+        "21": "The recipient checks the signed contribute message.",
+        "22": "The party sends its signed commitment and encrypted shares.",
+        "23": "The recipient checks the signed contribute message.",
+        "24": "The bank checks every attestation and prepares an encrypted partial.",
+        "25": "The bank sends its partial only to the lender’s computation desk.",
+        "26": "The recipient checks the signed partial message.",
+        "27": "The bank checks every attestation and prepares an encrypted partial.",
+        "28": "The bank sends its partial only to the lender’s computation desk.",
+        "29": "The recipient checks the signed partial message.",
+        "30": "The lender’s computation desk prepares its own partial.",
+        "31": "The lender’s computation desk verifies and signs the total.",
+        "32": "The computation desk releases only the total and its verification evidence to the lender.",
+        "33": "The recipient checks the signed outcome message.",
+        "34": "The lender retains the verified total.",
+        "35": "The admitted total equals the sum of the two balances."
+      }
+    },
+    "configuration": "baseline",
+    "events": 92
+  },
+  {
+    "file": "mortgage-deposit--missing-completeness--baseline.json",
+    "scenario": {
+      "id": "mortgage-deposit--missing-completeness",
+      "title": "Two banks confirm Sam’s total deposit: Lantern Bank has no accounts.complete statement",
+      "steps": {
+        "1": "Harbour Bank reads its private inputs for Sam.",
+        "2": "Lantern Bank reads its private inputs for Sam.",
+        "3": "The lender sends the signed session opening with its question, roster and receiver.",
+        "4": "The recipient checks the signed open message.",
+        "5": "The lender sends the signed session opening with its question, roster and receiver.",
+        "6": "The recipient checks the signed open message.",
+        "7": "The lender sends the signed session opening with its question, roster and receiver.",
+        "8": "The recipient checks the signed open message.",
+        "9": "The party signs a committed input for the fixed session.",
+        "10": "The party sends its signed commitment and encrypted shares.",
+        "11": "The recipient checks the signed contribute message.",
+        "12": "The party sends its signed commitment and encrypted shares.",
+        "13": "The recipient checks the signed contribute message.",
+        "14": "The party signs a committed input for the fixed session.",
+        "15": "The party sends its signed commitment and encrypted shares.",
+        "16": "The recipient checks the signed contribute message.",
+        "17": "The party sends its signed commitment and encrypted shares.",
+        "18": "The recipient checks the signed contribute message.",
+        "19": "The party signs a committed input for the fixed session.",
+        "20": "The party sends its signed commitment and encrypted shares.",
+        "21": "The recipient checks the signed contribute message.",
+        "22": "The party sends its signed commitment and encrypted shares.",
+        "23": "The recipient checks the signed contribute message.",
+        "24": "The bank checks every attestation and prepares an encrypted partial.",
+        "25": "The bank sends its partial only to the lender’s computation desk.",
+        "26": "The recipient checks the signed partial message.",
+        "27": "The bank checks every attestation and prepares an encrypted partial.",
+        "28": "The bank sends its partial only to the lender’s computation desk.",
+        "29": "The recipient checks the signed partial message.",
+        "30": "The lender’s computation desk prepares its own partial.",
+        "31": "The lender’s computation desk verifies and signs the total.",
+        "32": "The computation desk releases only the total and its verification evidence to the lender.",
+        "33": "The recipient checks the signed outcome message.",
+        "34": "The lender retains the verified total.",
+        "35": "The admitted total equals the sum of the two balances."
+      }
+    },
+    "configuration": "baseline",
+    "events": 318
+  },
+  {
+    "file": "mortgage-discovery-mismatch--baseline.json",
+    "scenario": {
+      "id": "mortgage-discovery-mismatch",
+      "title": "Sam’s agent stops when discovery used a weaker configuration than both agents accept",
+      "steps": {
+        "3": "Sam’s agent asks the lender’s agent to describe itself, without saying who is asking.",
+        "4": "The description offers a signed configuration that both agents accept, so Sam’s agent does not go on under the unsigned one."
+      }
+    },
+    "configuration": "baseline",
+    "events": 31
+  },
+  {
+    "file": "mortgage-envelope-refusals--baseline.json",
+    "scenario": {
+      "id": "mortgage-envelope-refusals",
+      "title": "North Bank refuses mortgage applications with invalid envelopes",
+      "steps": {
+        "3": "Sam’s agent sends a mortgage application.",
+        "5": "North Bank checks the application."
+      }
+    },
+    "configuration": "baseline",
+    "events": 27
+  },
+  {
+    "file": "mortgage-envelope-refusals--wrong-audience--baseline.json",
+    "scenario": {
+      "id": "mortgage-envelope-refusals--wrong-audience",
+      "title": "North Bank refuses mortgage applications with invalid envelopes: Sam’s agent signs an application addressed to a different agent and sends it to North Bank.",
+      "steps": {
+        "3": "Sam’s agent sends a mortgage application.",
+        "5": "North Bank checks the application."
+      }
+    },
+    "configuration": "baseline",
+    "events": 13
+  },
+  {
+    "file": "mortgage-envelope-refusals--expired--baseline.json",
+    "scenario": {
+      "id": "mortgage-envelope-refusals--expired",
+      "title": "North Bank refuses mortgage applications with invalid envelopes: Sam’s agent sends a signed application whose validity window has already ended.",
+      "steps": {
+        "3": "Sam’s agent sends a mortgage application.",
+        "5": "North Bank checks the application."
+      }
+    },
+    "configuration": "baseline",
+    "events": 13
+  },
+  {
+    "file": "mortgage-envelope-refusals--not-yet-valid--baseline.json",
+    "scenario": {
+      "id": "mortgage-envelope-refusals--not-yet-valid",
+      "title": "North Bank refuses mortgage applications with invalid envelopes: Sam’s agent sends a signed application whose validity window begins an hour after receipt.",
+      "steps": {
+        "3": "Sam’s agent sends a mortgage application.",
+        "5": "North Bank checks the application."
+      }
+    },
+    "configuration": "baseline",
+    "events": 13
+  },
+  {
+    "file": "mortgage-envelope-refusals--lifetime-too-long--baseline.json",
+    "scenario": {
+      "id": "mortgage-envelope-refusals--lifetime-too-long",
+      "title": "North Bank refuses mortgage applications with invalid envelopes: Sam’s agent signs and sends an application valid for two days.",
+      "steps": {
+        "3": "Sam’s agent sends a mortgage application.",
+        "5": "North Bank checks the application."
+      }
+    },
+    "configuration": "baseline",
+    "events": 13
+  },
+  {
+    "file": "mortgage-envelope-refusals--malformed--baseline.json",
+    "scenario": {
+      "id": "mortgage-envelope-refusals--malformed",
+      "title": "North Bank refuses mortgage applications with invalid envelopes: The application’s JSON-LD bytes are truncated in transit.",
+      "steps": {
+        "3": "Sam’s agent sends a mortgage application.",
+        "5": "North Bank checks the application."
+      }
+    },
+    "configuration": "baseline",
+    "events": 12
+  },
+  {
+    "file": "mortgage-envelope-refusals--too-many-items--baseline.json",
+    "scenario": {
+      "id": "mortgage-envelope-refusals--too-many-items",
+      "title": "North Bank refuses mortgage applications with invalid envelopes: Sam’s agent signs and sends an application with seventeen evidence items.",
+      "steps": {
+        "3": "Sam’s agent sends a mortgage application.",
+        "5": "North Bank checks the application."
+      }
+    },
+    "configuration": "baseline",
+    "events": 13
+  },
+  {
+    "file": "mortgage-fee-refusals--baseline.json",
+    "scenario": {
+      "id": "mortgage-fee-refusals",
+      "title": "Sam’s agent refuses an expired valuation fee, a repeated order, and a receipt for a different amount",
+      "steps": {
+        "1": "valuation-account-admitted.",
+        "2": "fee-offer.",
+        "3": "fee-offer-arrives.",
+        "4": "fee-accept-approved.",
+        "5": "fee-accept-arrives.",
+        "6": "fee-accept-confirmed.",
+        "7": "fee-invoice.",
+        "8": "fee-invoice-statement.",
+        "9": "fee-invoice-send.",
+        "10": "fee-invoice-arrives.",
+        "11": "pay.",
+        "12": "fee-payment-approved.",
+        "13": "provider-receives.",
+        "14": "provider-settles.",
+        "15": "provider-receipt-statement.",
+        "16": "provider-receipt.",
+        "17": "provider-receipt-arrives."
+      }
+    },
+    "configuration": "baseline",
+    "events": 150
+  },
+  {
+    "file": "mortgage-fee-refusals--agreement-expired--baseline.json",
+    "scenario": {
+      "id": "mortgage-fee-refusals--agreement-expired",
+      "title": "Sam’s agent refuses an expired valuation fee, a repeated order, and a receipt for a different amount: Sam’s agent tries to pay the agreed valuation fee after the agreement’s end time has passed.",
+      "steps": {
+        "1": "valuation-account-admitted.",
+        "2": "fee-offer.",
+        "3": "fee-offer-arrives.",
+        "4": "fee-accept-approved.",
+        "5": "fee-accept-arrives.",
+        "6": "fee-accept-confirmed.",
+        "7": "fee-invoice.",
+        "8": "fee-invoice-statement.",
+        "9": "fee-invoice-send.",
+        "10": "fee-invoice-arrives.",
+        "11": "agreement-end-passes.",
+        "12": "pay."
+      }
+    },
+    "configuration": "baseline",
+    "events": 85
+  },
+  {
+    "file": "mortgage-fee-refusals--order-repeated--baseline.json",
+    "scenario": {
+      "id": "mortgage-fee-refusals--order-repeated",
+      "title": "Sam’s agent refuses an expired valuation fee, a repeated order, and a receipt for a different amount: Sam’s agent tries to send the same fee order to the payment provider a second time after the first was released.",
+      "steps": {
+        "1": "valuation-account-admitted.",
+        "2": "fee-offer.",
+        "3": "fee-offer-arrives.",
+        "4": "fee-accept-approved.",
+        "5": "fee-accept-arrives.",
+        "6": "fee-accept-confirmed.",
+        "7": "fee-invoice.",
+        "8": "fee-invoice-statement.",
+        "9": "fee-invoice-send.",
+        "10": "fee-invoice-arrives.",
+        "11": "pay.",
+        "12": "fee-payment-approved.",
+        "13": "repeat-order."
+      }
+    },
+    "configuration": "baseline",
+    "events": 125
+  },
+  {
+    "file": "mortgage-fee-refusals--receipt-differs--baseline.json",
+    "scenario": {
+      "id": "mortgage-fee-refusals--receipt-differs",
+      "title": "Sam’s agent refuses an expired valuation fee, a repeated order, and a receipt for a different amount: The fictional payment provider signs and sends a receipt for 451.00 USD against Sam’s order for 450.00 USD.",
+      "steps": {
+        "1": "valuation-account-admitted.",
+        "2": "fee-offer.",
+        "3": "fee-offer-arrives.",
+        "4": "fee-accept-approved.",
+        "5": "fee-accept-arrives.",
+        "6": "fee-accept-confirmed.",
+        "7": "fee-invoice.",
+        "8": "fee-invoice-statement.",
+        "9": "fee-invoice-send.",
+        "10": "fee-invoice-arrives.",
+        "11": "pay.",
+        "12": "fee-payment-approved.",
+        "13": "provider-receives.",
+        "14": "provider-settles.",
+        "15": "provider-receipt-statement.",
+        "16": "provider-receipt.",
+        "17": "provider-receipt-arrives."
+      }
+    },
+    "configuration": "baseline",
+    "events": 157
+  },
+  {
+    "file": "mortgage-forged-source--baseline.json",
+    "scenario": {
+      "id": "mortgage-forged-source",
+      "title": "A balance signed by an unregistered key",
       "steps": {
         "2": "Sam asks for a mortgage in principle.",
         "3": "Sam's agent looks North Bank up before contacting it.",
         "4": "The agents describe themselves and Sam's agent applies.",
         "5": "North Bank says what evidence it needs.",
         "10": "Sam's agent checks the statements it holds.",
-        "11": "Sam is asked, and the agent shares the evidence.",
-        "12": "North Bank's gate checks the evidence.",
-        "13": "North Bank returns a signed decision in principle.",
-        "14": "Each side checks its own record."
+        "11": "Sam approves, and Sam's agent sends the original evidence.",
+        "12": "The fixture substitutes the forged statement in transit and re-signs the delivery with Sam's agent key. North Bank sees intact message integrity and checks the key on the purported Harbour Bank statement."
       }
     },
     "configuration": "baseline",
-    "events": 201
+    "events": 136
   },
   {
-    "file": "mortgage-main--baseline.json",
+    "file": "mortgage-forged-source--authenticity-data-integrity.json",
     "scenario": {
-      "id": "mortgage-main",
-      "title": "A mortgage in principle",
+      "id": "mortgage-forged-source",
+      "title": "A balance signed by an unregistered key",
       "steps": {
-        "1": "Sam signs a mandate.",
         "2": "Sam asks for a mortgage in principle.",
-        "3": "Sam's agent finds lenders through the index and looks North Bank up on the register.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
         "4": "The agents describe themselves and Sam's agent applies.",
         "5": "North Bank says what evidence it needs.",
-        "6": "Sam's agent asks Harbour Bank for a signed balance statement.",
-        "7": "Harbour Bank asks for a stronger approval.",
-        "8": "Sam does a face check and the request is sent again.",
-        "9": "Harbour Bank returns a signed statement with its terms.",
         "10": "Sam's agent checks the statements it holds.",
-        "11": "Sam is asked, and the agent shares the evidence.",
-        "12": "North Bank's gate checks the evidence.",
-        "13": "North Bank returns a signed decision in principle.",
-        "14": "Each side checks its own record.",
-        "15": "Look up a registered valuer.",
-        "16": "Valuation lookup.",
-        "17": "Valuation lookup arrives.",
-        "18": "Valuation found.",
-        "19": "Valuation account admitted.",
-        "20": "The valuer offers a valuation.",
-        "21": "Sam’s gate checks the offer.",
-        "22": "Sam approves the valuation agreement.",
-        "23": "Fee accept arrives.",
-        "24": "Fee accept confirmed.",
-        "25": "The valuer requests the agreed fee.",
-        "26": "Fee invoice statement.",
-        "27": "Fee invoice send.",
-        "28": "Fee invoice arrives.",
-        "29": "Sam’s gate checks the payment.",
-        "30": "Sam approves the exact payment order.",
-        "31": "Provider receives.",
-        "32": "Provider settles.",
-        "33": "Provider receipt statement.",
-        "34": "Provider receipt.",
-        "35": "Provider receipt arrives.",
-        "36": "Fee agreement state.",
-        "37": "Fee forward receipt.",
-        "38": "Fee payee receives.",
-        "39": "Fee acknowledged."
+        "11": "Sam approves, and Sam's agent sends the original evidence.",
+        "12": "The fixture substitutes the forged statement in transit and re-signs the delivery with Sam's agent key. North Bank sees intact message integrity and checks the key on the purported Harbour Bank statement."
+      }
+    },
+    "configuration": "authenticity-data-integrity",
+    "events": 136
+  },
+  {
+    "file": "mortgage-income-answer--baseline.json",
+    "scenario": {
+      "id": "mortgage-income-answer",
+      "title": "Paywell answers the lender’s annual-income query",
+      "steps": {
+        "1": "North Bank asks Paywell for Sam’s annual income. Paywell verifies Sam’s consent and releases the signed answer.",
+        "2": "North Bank verifies and admits the by-source answer."
+      }
+    },
+    "configuration": "mortgage-income-answer-local",
+    "events": 27
+  },
+  {
+    "file": "mortgage-income-answer--answer-from-non-source--baseline.json",
+    "scenario": {
+      "id": "mortgage-income-answer--answer-from-non-source",
+      "title": "Paywell answers the lender’s annual-income query: Harbour Bank signs the annual-income answer as its own. The lender refuses it because Paywell is the payroll source.",
+      "steps": {
+        "1": "North Bank asks Paywell for Sam’s annual income. Paywell verifies Sam’s consent and releases the signed answer.",
+        "2": "Harbour Bank signs its own version of the answer.",
+        "3": "The lender checks the bank-signed answer against the payroll-source rule."
+      }
+    },
+    "configuration": "mortgage-income-answer-local",
+    "events": 23
+  },
+  {
+    "file": "mortgage-income-answer--query-about-second-person--baseline.json",
+    "scenario": {
+      "id": "mortgage-income-answer--query-about-second-person",
+      "title": "Paywell answers the lender’s annual-income query: North Bank asks Paywell about Alex using Sam’s consent. Paywell refuses with the same reason it gives for any subject query refusal.",
+      "steps": {
+        "1": "Paywell refuses the query under Sam’s grant.",
+        "2": "North Bank receives only the generic refusal."
+      }
+    },
+    "configuration": "mortgage-income-answer-local",
+    "events": 9
+  },
+  {
+    "file": "mortgage-key-rotation--baseline.json",
+    "scenario": {
+      "id": "mortgage-key-rotation",
+      "title": "The lender keeps using a payroll statement after the payroll provider changes its key",
+      "steps": {
+        "1": "The lender receives Sam’s payroll statement in the morning.",
+        "2": "The payroll provider changes its signing key at noon.",
+        "3": "The lender checks the same statement again after noon.",
+        "4": "The lender receives a statement signed with the new key."
       }
     },
     "configuration": "baseline",
-    "events": 566
+    "events": 21
+  },
+  {
+    "file": "mortgage-key-rotation--first-received-after-change--baseline.json",
+    "scenario": {
+      "id": "mortgage-key-rotation--first-received-after-change",
+      "title": "The lender keeps using a payroll statement after the payroll provider changes its key: The lender first receives the old statement after the payroll provider changed its key.",
+      "steps": {
+        "1": "The lender receives Sam’s payroll statement in the morning.",
+        "2": "The payroll provider changes its signing key at noon.",
+        "3": "The lender checks the same statement again after noon.",
+        "4": "The lender receives a statement signed with the new key."
+      }
+    },
+    "configuration": "baseline",
+    "events": 2
+  },
+  {
+    "file": "mortgage-key-rotation--old-key-stolen--baseline.json",
+    "scenario": {
+      "id": "mortgage-key-rotation--old-key-stolen",
+      "title": "The lender keeps using a payroll statement after the payroll provider changes its key: The payroll provider reports its old key stolen, so the lender has blocked it.",
+      "steps": {
+        "1": "The lender receives Sam’s payroll statement in the morning.",
+        "2": "The payroll provider changes its signing key at noon.",
+        "3": "The lender checks the same statement again after noon.",
+        "4": "The lender receives a statement signed with the new key."
+      }
+    },
+    "configuration": "baseline",
+    "events": 2
   },
   {
     "file": "mortgage-main--fee-amount-differs--baseline.json",
@@ -2138,7 +2849,7 @@
       }
     },
     "configuration": "baseline",
-    "events": 469
+    "events": 470
   },
   {
     "file": "mortgage-main--fee-payee-differs--baseline.json",
@@ -2188,7 +2899,7 @@
       }
     },
     "configuration": "baseline",
-    "events": 469
+    "events": 470
   },
   {
     "file": "mortgage-main--fee-no-offer--baseline.json",
@@ -2238,7 +2949,7 @@
       }
     },
     "configuration": "baseline",
-    "events": 336
+    "events": 337
   },
   {
     "file": "mortgage-main--transport-email.json",
@@ -2288,7 +2999,7 @@
       }
     },
     "configuration": "transport-email",
-    "events": 576
+    "events": 577
   },
   {
     "file": "mortgage-main--step-down-refused--transport-email.json",
@@ -2338,7 +3049,7 @@
       }
     },
     "configuration": "transport-email",
-    "events": 211
+    "events": 212
   },
   {
     "file": "mortgage-main--email-readable-copy-differs--transport-email.json",
@@ -2388,7 +3099,7 @@
       }
     },
     "configuration": "transport-email",
-    "events": 211
+    "events": 212
   },
   {
     "file": "mortgage-main--transport-a2a.json",
@@ -2438,7 +3149,7 @@
       }
     },
     "configuration": "transport-a2a",
-    "events": 567
+    "events": 568
   },
   {
     "file": "mortgage-main--a2a-text-part-instruction--transport-a2a.json",
@@ -2488,7 +3199,7 @@
       }
     },
     "configuration": "transport-a2a",
-    "events": 568
+    "events": 569
   },
   {
     "file": "mortgage-main--a2a-task-state-lies--transport-a2a.json",
@@ -2538,7 +3249,7 @@
       }
     },
     "configuration": "transport-a2a",
-    "events": 122
+    "events": 123
   },
   {
     "file": "mortgage-main--transport-mcp.json",
@@ -2588,7 +3299,7 @@
       }
     },
     "configuration": "transport-mcp",
-    "events": 568
+    "events": 569
   },
   {
     "file": "mortgage-main--mcp-tool-description-poisoned--transport-mcp.json",
@@ -2638,7 +3349,7 @@
       }
     },
     "configuration": "transport-mcp",
-    "events": 568
+    "events": 569
   },
   {
     "file": "mortgage-main--mcp-token-passed-on--transport-mcp.json",
@@ -2688,7 +3399,7 @@
       }
     },
     "configuration": "transport-mcp",
-    "events": 85
+    "events": 86
   },
   {
     "file": "mortgage-main--data-access-by-reference-solid.json",
@@ -2738,7 +3449,7 @@
       }
     },
     "configuration": "data-access-by-reference-solid",
-    "events": 588
+    "events": 589
   },
   {
     "file": "mortgage-main--grant-wider-than-terms--data-access-by-reference-solid.json",
@@ -2788,7 +3499,7 @@
       }
     },
     "configuration": "data-access-by-reference-solid",
-    "events": 218
+    "events": 219
   },
   {
     "file": "mortgage-main--read-after-withdrawal--data-access-by-reference-solid.json",
@@ -2838,7 +3549,7 @@
       }
     },
     "configuration": "data-access-by-reference-solid",
-    "events": 600
+    "events": 601
   },
   {
     "file": "mortgage-main--transport-solid-inbox.json",
@@ -2888,7 +3599,7 @@
       }
     },
     "configuration": "transport-solid-inbox",
-    "events": 576
+    "events": 577
   },
   {
     "file": "mortgage-main--inbox-item-changed-at-rest--transport-solid-inbox.json",
@@ -2938,7 +3649,7 @@
       }
     },
     "configuration": "transport-solid-inbox",
-    "events": 86
+    "events": 87
   },
   {
     "file": "mortgage-main--accountability-pod-mirror.json",
@@ -2988,13 +3699,13 @@
       }
     },
     "configuration": "accountability-pod-mirror",
-    "events": 566
+    "events": 567
   },
   {
     "file": "mortgage-main--mirror-unreachable--accountability-pod-mirror.json",
     "scenario": {
       "id": "mortgage-main--mirror-unreachable",
-      "title": "A mortgage in principle: The independent record store goes down before application evidence leaves; the accountability check holds the action until storage returns.",
+      "title": "A mortgage in principle: The independent record store goes down before application evidence leaves. The action waits for it without a decision. When storage returns, the gate evaluates the whole action again and lets it go.",
       "steps": {
         "1": "Sam signs a mandate.",
         "2": "Sam asks for a mortgage in principle.",
@@ -3038,7 +3749,7 @@
       }
     },
     "configuration": "accountability-pod-mirror",
-    "events": 569
+    "events": 575
   },
   {
     "file": "mortgage-main--usage-control-solid-access-control.json",
@@ -3088,7 +3799,7 @@
       }
     },
     "configuration": "usage-control-solid-access-control",
-    "events": 588
+    "events": 589
   },
   {
     "file": "mortgage-main--translation-grants-more--usage-control-solid-access-control.json",
@@ -3138,7 +3849,7 @@
       }
     },
     "configuration": "usage-control-solid-access-control",
-    "events": 220
+    "events": 221
   },
   {
     "file": "mortgage-main--identity-webid.json",
@@ -3188,7 +3899,7 @@
       }
     },
     "configuration": "identity-webid",
-    "events": 566
+    "events": 567
   },
   {
     "file": "mortgage-main--profile-key-swapped--identity-webid.json",
@@ -3238,7 +3949,7 @@
       }
     },
     "configuration": "identity-webid",
-    "events": 85
+    "events": 86
   },
   {
     "file": "mortgage-main--authenticity-data-integrity.json",
@@ -3288,7 +3999,7 @@
       }
     },
     "configuration": "authenticity-data-integrity",
-    "events": 566
+    "events": 567
   },
   {
     "file": "mortgage-main--fee-amount-differs--authenticity-data-integrity.json",
@@ -3338,7 +4049,7 @@
       }
     },
     "configuration": "authenticity-data-integrity",
-    "events": 469
+    "events": 470
   },
   {
     "file": "mortgage-main--fee-payee-differs--authenticity-data-integrity.json",
@@ -3388,7 +4099,7 @@
       }
     },
     "configuration": "authenticity-data-integrity",
-    "events": 469
+    "events": 470
   },
   {
     "file": "mortgage-main--fee-no-offer--authenticity-data-integrity.json",
@@ -3438,7 +4149,7 @@
       }
     },
     "configuration": "authenticity-data-integrity",
-    "events": 336
+    "events": 337
   },
   {
     "file": "mortgage-main--graph-reordered--authenticity-data-integrity.json",
@@ -3488,7 +4199,7 @@
       }
     },
     "configuration": "authenticity-data-integrity",
-    "events": 101
+    "events": 102
   },
   {
     "file": "mortgage-main--meaning-plain-language-upgrade.json",
@@ -3538,7 +4249,7 @@
       }
     },
     "configuration": "meaning-plain-language-upgrade",
-    "events": 625
+    "events": 626
   },
   {
     "file": "mortgage-main--prose-as-evidence--meaning-plain-language-upgrade.json",
@@ -3588,7 +4299,7 @@
       }
     },
     "configuration": "meaning-plain-language-upgrade",
-    "events": 623
+    "events": 624
   },
   {
     "file": "mortgage-main--step-back-down--meaning-plain-language-upgrade.json",
@@ -3638,7 +4349,7 @@
       }
     },
     "configuration": "meaning-plain-language-upgrade",
-    "events": 627
+    "events": 628
   },
   {
     "file": "mortgage-main--meaning-registry-lookup.json",
@@ -3688,7 +4399,7 @@
       }
     },
     "configuration": "meaning-registry-lookup",
-    "events": 570
+    "events": 571
   },
   {
     "file": "mortgage-main--mapping-from-nobody--meaning-registry-lookup.json",
@@ -3738,7 +4449,7 @@
       }
     },
     "configuration": "meaning-registry-lookup",
-    "events": 204
+    "events": 205
   },
   {
     "file": "mortgage-main--reliance-corroboration.json",
@@ -3788,7 +4499,7 @@
       }
     },
     "configuration": "reliance-corroboration",
-    "events": 567
+    "events": 568
   },
   {
     "file": "mortgage-main--one-source-twice--reliance-corroboration.json",
@@ -3838,7 +4549,7 @@
       }
     },
     "configuration": "reliance-corroboration",
-    "events": 270
+    "events": 271
   },
   {
     "file": "mortgage-main--reliance-stated-confidence.json",
@@ -3888,7 +4599,7 @@
       }
     },
     "configuration": "reliance-stated-confidence",
-    "events": 568
+    "events": 569
   },
   {
     "file": "mortgage-main--model-is-sure--reliance-stated-confidence.json",
@@ -3938,7 +4649,7 @@
       }
     },
     "configuration": "reliance-stated-confidence",
-    "events": 205
+    "events": 206
   },
   {
     "file": "mortgage-main--reliance-quality-certificate.json",
@@ -3988,7 +4699,7 @@
       }
     },
     "configuration": "reliance-quality-certificate",
-    "events": 566
+    "events": 567
   },
   {
     "file": "mortgage-main--certificate-does-not-cover--reliance-quality-certificate.json",
@@ -4038,7 +4749,7 @@
       }
     },
     "configuration": "reliance-quality-certificate",
-    "events": 57
+    "events": 58
   },
   {
     "file": "mortgage-main--meaning-negotiated.json",
@@ -4088,7 +4799,7 @@
       }
     },
     "configuration": "meaning-negotiated",
-    "events": 571
+    "events": 572
   },
   {
     "file": "mortgage-main--agents-agree-between-themselves--meaning-negotiated.json",
@@ -4138,7 +4849,7 @@
       }
     },
     "configuration": "meaning-negotiated",
-    "events": 218
+    "events": 219
   },
   {
     "file": "mortgage-main--settlement-x402.json",
@@ -4188,7 +4899,7 @@
       }
     },
     "configuration": "settlement-x402",
-    "events": 665
+    "events": 666
   },
   {
     "file": "mortgage-main--x402-object-tampered--settlement-x402.json",
@@ -4238,7 +4949,7 @@
       }
     },
     "configuration": "settlement-x402",
-    "events": 541
+    "events": 542
   },
   {
     "file": "mortgage-main--x402-fee-amount-differs--settlement-x402.json",
@@ -4288,7 +4999,7 @@
       }
     },
     "configuration": "settlement-x402",
-    "events": 478
+    "events": 479
   },
   {
     "file": "mortgage-main--settlement-mpp.json",
@@ -4338,7 +5049,7 @@
       }
     },
     "configuration": "settlement-mpp",
-    "events": 629
+    "events": 630
   },
   {
     "file": "mortgage-main--mpp-object-tampered--settlement-mpp.json",
@@ -4388,7 +5099,7 @@
       }
     },
     "configuration": "settlement-mpp",
-    "events": 541
+    "events": 542
   },
   {
     "file": "mortgage-main--mpp-fee-amount-differs--settlement-mpp.json",
@@ -4438,7 +5149,7 @@
       }
     },
     "configuration": "settlement-mpp",
-    "events": 478
+    "events": 479
   },
   {
     "file": "mortgage-main--settlement-ap2.json",
@@ -4488,7 +5199,7 @@
       }
     },
     "configuration": "settlement-ap2",
-    "events": 737
+    "events": 738
   },
   {
     "file": "mortgage-main--ap2-object-tampered--settlement-ap2.json",
@@ -4538,7 +5249,7 @@
       }
     },
     "configuration": "settlement-ap2",
-    "events": 595
+    "events": 596
   },
   {
     "file": "mortgage-main--ap2-fee-amount-differs--settlement-ap2.json",
@@ -4588,7 +5299,7 @@
       }
     },
     "configuration": "settlement-ap2",
-    "events": 514
+    "events": 515
   },
   {
     "file": "mortgage-main--settlement-acp.json",
@@ -4638,7 +5349,7 @@
       }
     },
     "configuration": "settlement-acp",
-    "events": 629
+    "events": 630
   },
   {
     "file": "mortgage-main--acp-object-tampered--settlement-acp.json",
@@ -4688,7 +5399,7 @@
       }
     },
     "configuration": "settlement-acp",
-    "events": 541
+    "events": 542
   },
   {
     "file": "mortgage-main--acp-fee-amount-differs--settlement-acp.json",
@@ -4738,7 +5449,7 @@
       }
     },
     "configuration": "settlement-acp",
-    "events": 487
+    "events": 488
   },
   {
     "file": "mortgage-main--authority-mandate-credential.json",
@@ -4788,7 +5499,7 @@
       }
     },
     "configuration": "authority-mandate-credential",
-    "events": 574
+    "events": 575
   },
   {
     "file": "mortgage-main--mandate-suspended--authority-mandate-credential.json",
@@ -4838,7 +5549,7 @@
       }
     },
     "configuration": "authority-mandate-credential",
-    "events": 263
+    "events": 267
   },
   {
     "file": "mortgage-main--identity-did.json",
@@ -4888,7 +5599,7 @@
       }
     },
     "configuration": "identity-did",
-    "events": 566
+    "events": 567
   },
   {
     "file": "mortgage-main--did-method-not-listed--identity-did.json",
@@ -4938,7 +5649,7 @@
       }
     },
     "configuration": "identity-did",
-    "events": 101
+    "events": 102
   },
   {
     "file": "mortgage-main--identity-email-endpoint.json",
@@ -4988,7 +5699,7 @@
       }
     },
     "configuration": "identity-email-endpoint",
-    "events": 689
+    "events": 690
   },
   {
     "file": "mortgage-main--mailbox-reply-as-evidence--identity-email-endpoint.json",
@@ -5038,7 +5749,7 @@
       }
     },
     "configuration": "identity-email-endpoint",
-    "events": 697
+    "events": 698
   },
   {
     "file": "mortgage-main--identity-anonymous.json",
@@ -5088,7 +5799,7 @@
       }
     },
     "configuration": "identity-anonymous",
-    "events": 622
+    "events": 623
   },
   {
     "file": "mortgage-main--anonymous-asks-for-more--identity-anonymous.json",
@@ -5138,7 +5849,7 @@
       }
     },
     "configuration": "identity-anonymous",
-    "events": 644
+    "events": 645
   },
   {
     "file": "mortgage-main--authority-authorization-server.json",
@@ -5188,7 +5899,7 @@
       }
     },
     "configuration": "authority-authorization-server",
-    "events": 575
+    "events": 576
   },
   {
     "file": "mortgage-main--token-as-the-person--authority-authorization-server.json",
@@ -5238,7 +5949,7 @@
       }
     },
     "configuration": "authority-authorization-server",
-    "events": 113
+    "events": 114
   },
   {
     "file": "mortgage-main--authority-agent-registry.json",
@@ -5288,7 +5999,7 @@
       }
     },
     "configuration": "authority-agent-registry",
-    "events": 574
+    "events": 575
   },
   {
     "file": "mortgage-main--registered-for-something-else--authority-agent-registry.json",
@@ -5338,7 +6049,7 @@
       }
     },
     "configuration": "authority-agent-registry",
-    "events": 112
+    "events": 113
   },
   {
     "file": "mortgage-main--trust-pinned-list.json",
@@ -5388,7 +6099,7 @@
       }
     },
     "configuration": "trust-pinned-list",
-    "events": 566
+    "events": 567
   },
   {
     "file": "mortgage-main--fee-amount-differs--trust-pinned-list.json",
@@ -5438,7 +6149,7 @@
       }
     },
     "configuration": "trust-pinned-list",
-    "events": 469
+    "events": 470
   },
   {
     "file": "mortgage-main--fee-payee-differs--trust-pinned-list.json",
@@ -5488,7 +6199,7 @@
       }
     },
     "configuration": "trust-pinned-list",
-    "events": 469
+    "events": 470
   },
   {
     "file": "mortgage-main--fee-no-offer--trust-pinned-list.json",
@@ -5538,7 +6249,7 @@
       }
     },
     "configuration": "trust-pinned-list",
-    "events": 336
+    "events": 337
   },
   {
     "file": "mortgage-main--stranger--trust-pinned-list.json",
@@ -5588,7 +6299,7 @@
       }
     },
     "configuration": "trust-pinned-list",
-    "events": 70
+    "events": 72
   },
   {
     "file": "mortgage-main--authenticity-selective-disclosure.json",
@@ -5638,7 +6349,7 @@
       }
     },
     "configuration": "authenticity-selective-disclosure",
-    "events": 566
+    "events": 567
   },
   {
     "file": "mortgage-main--fee-amount-differs--authenticity-selective-disclosure.json",
@@ -5688,7 +6399,7 @@
       }
     },
     "configuration": "authenticity-selective-disclosure",
-    "events": 469
+    "events": 470
   },
   {
     "file": "mortgage-main--fee-payee-differs--authenticity-selective-disclosure.json",
@@ -5738,7 +6449,7 @@
       }
     },
     "configuration": "authenticity-selective-disclosure",
-    "events": 469
+    "events": 470
   },
   {
     "file": "mortgage-main--fee-no-offer--authenticity-selective-disclosure.json",
@@ -5788,7 +6499,7 @@
       }
     },
     "configuration": "authenticity-selective-disclosure",
-    "events": 336
+    "events": 337
   },
   {
     "file": "mortgage-main--withheld-claim-asked-for--authenticity-selective-disclosure.json",
@@ -5838,7 +6549,7 @@
       }
     },
     "configuration": "authenticity-selective-disclosure",
-    "events": 578
+    "events": 579
   },
   {
     "file": "mortgage-main--disclosure-not-in-signed-set--authenticity-selective-disclosure.json",
@@ -5888,7 +6599,7 @@
       }
     },
     "configuration": "authenticity-selective-disclosure",
-    "events": 255
+    "events": 256
   },
   {
     "file": "mortgage-main--authenticity-origin-hosted.json",
@@ -5938,7 +6649,7 @@
       }
     },
     "configuration": "authenticity-origin-hosted",
-    "events": 569
+    "events": 570
   },
   {
     "file": "mortgage-main--fee-amount-differs--authenticity-origin-hosted.json",
@@ -5988,7 +6699,7 @@
       }
     },
     "configuration": "authenticity-origin-hosted",
-    "events": 472
+    "events": 473
   },
   {
     "file": "mortgage-main--fee-payee-differs--authenticity-origin-hosted.json",
@@ -6038,7 +6749,7 @@
       }
     },
     "configuration": "authenticity-origin-hosted",
-    "events": 472
+    "events": 473
   },
   {
     "file": "mortgage-main--fee-no-offer--authenticity-origin-hosted.json",
@@ -6088,7 +6799,7 @@
       }
     },
     "configuration": "authenticity-origin-hosted",
-    "events": 339
+    "events": 340
   },
   {
     "file": "mortgage-main--address-from-the-message--authenticity-origin-hosted.json",
@@ -6138,7 +6849,7 @@
       }
     },
     "configuration": "authenticity-origin-hosted",
-    "events": 569
+    "events": 570
   },
   {
     "file": "mortgage-main--origin-record-forwarded--authenticity-origin-hosted.json",
@@ -6188,7 +6899,7 @@
       }
     },
     "configuration": "authenticity-origin-hosted",
-    "events": 64
+    "events": 65
   },
   {
     "file": "mortgage-main--trust-trusted-index.json",
@@ -6238,7 +6949,7 @@
       }
     },
     "configuration": "trust-trusted-index",
-    "events": 566
+    "events": 567
   },
   {
     "file": "mortgage-main--fee-amount-differs--trust-trusted-index.json",
@@ -6288,7 +6999,7 @@
       }
     },
     "configuration": "trust-trusted-index",
-    "events": 469
+    "events": 470
   },
   {
     "file": "mortgage-main--fee-payee-differs--trust-trusted-index.json",
@@ -6338,7 +7049,7 @@
       }
     },
     "configuration": "trust-trusted-index",
-    "events": 469
+    "events": 470
   },
   {
     "file": "mortgage-main--fee-no-offer--trust-trusted-index.json",
@@ -6388,7 +7099,7 @@
       }
     },
     "configuration": "trust-trusted-index",
-    "events": 336
+    "events": 337
   },
   {
     "file": "mortgage-main--index-shows-two-histories--trust-trusted-index.json",
@@ -6438,7 +7149,7 @@
       }
     },
     "configuration": "trust-trusted-index",
-    "events": 52
+    "events": 53
   },
   {
     "file": "mortgage-main--trust-federation.json",
@@ -6488,7 +7199,7 @@
       }
     },
     "configuration": "trust-federation",
-    "events": 571
+    "events": 572
   },
   {
     "file": "mortgage-main--fee-amount-differs--trust-federation.json",
@@ -6538,7 +7249,7 @@
       }
     },
     "configuration": "trust-federation",
-    "events": 474
+    "events": 475
   },
   {
     "file": "mortgage-main--fee-payee-differs--trust-federation.json",
@@ -6588,7 +7299,7 @@
       }
     },
     "configuration": "trust-federation",
-    "events": 474
+    "events": 475
   },
   {
     "file": "mortgage-main--fee-no-offer--trust-federation.json",
@@ -6638,7 +7349,7 @@
       }
     },
     "configuration": "trust-federation",
-    "events": 341
+    "events": 342
   },
   {
     "file": "mortgage-main--chain-with-a-gap--trust-federation.json",
@@ -6688,7 +7399,7 @@
       }
     },
     "configuration": "trust-federation",
-    "events": 55
+    "events": 56
   },
   {
     "file": "mortgage-main--federation-business-only--trust-federation.json",
@@ -6738,7 +7449,7 @@
       }
     },
     "configuration": "trust-federation",
-    "events": 55
+    "events": 56
   },
   {
     "file": "mortgage-main--trust-reputation.json",
@@ -6788,7 +7499,7 @@
       }
     },
     "configuration": "trust-reputation",
-    "events": 566
+    "events": 567
   },
   {
     "file": "mortgage-main--fee-amount-differs--trust-reputation.json",
@@ -6838,7 +7549,7 @@
       }
     },
     "configuration": "trust-reputation",
-    "events": 469
+    "events": 470
   },
   {
     "file": "mortgage-main--fee-payee-differs--trust-reputation.json",
@@ -6888,7 +7599,7 @@
       }
     },
     "configuration": "trust-reputation",
-    "events": 469
+    "events": 470
   },
   {
     "file": "mortgage-main--fee-no-offer--trust-reputation.json",
@@ -6938,7 +7649,7 @@
       }
     },
     "configuration": "trust-reputation",
-    "events": 336
+    "events": 337
   },
   {
     "file": "mortgage-main--high-score-not-registered--trust-reputation.json",
@@ -6988,7 +7699,7 @@
       }
     },
     "configuration": "trust-reputation",
-    "events": 69
+    "events": 71
   },
   {
     "file": "mortgage-main--usage-control-human-approval.json",
@@ -7038,7 +7749,7 @@
       }
     },
     "configuration": "usage-control-human-approval",
-    "events": 615
+    "events": 616
   },
   {
     "file": "mortgage-main--approval-reused--usage-control-human-approval.json",
@@ -7088,7 +7799,7 @@
       }
     },
     "configuration": "usage-control-human-approval",
-    "events": 638
+    "events": 639
   },
   {
     "file": "mortgage-main--supplier-terms-hold--usage-control-human-approval.json",
@@ -7138,7 +7849,7 @@
       }
     },
     "configuration": "usage-control-human-approval",
-    "events": 636
+    "events": 637
   },
   {
     "file": "mortgage-main--commitments-agreement-credential.json",
@@ -7188,7 +7899,7 @@
       }
     },
     "configuration": "commitments-agreement-credential",
-    "events": 570
+    "events": 571
   },
   {
     "file": "mortgage-main--one-proof-missing--commitments-agreement-credential.json",
@@ -7238,7 +7949,7 @@
       }
     },
     "configuration": "commitments-agreement-credential",
-    "events": 440
+    "events": 441
   },
   {
     "file": "mortgage-main--accountability-regulator-claim.json",
@@ -7288,7 +7999,7 @@
       }
     },
     "configuration": "accountability-regulator-claim",
-    "events": 770
+    "events": 771
   },
   {
     "file": "mortgage-main--entry-withheld--accountability-regulator-claim.json",
@@ -7338,7 +8049,7 @@
       }
     },
     "configuration": "accountability-regulator-claim",
-    "events": 756
+    "events": 757
   },
   {
     "file": "mortgage-main--usage-control-odrl-model-tighten.json",
@@ -7388,7 +8099,7 @@
       }
     },
     "configuration": "usage-control-odrl-model-tighten",
-    "events": 579
+    "events": 580
   },
   {
     "file": "mortgage-main--model-says-yes-to-a-no--usage-control-odrl-model-tighten.json",
@@ -7438,7 +8149,7 @@
       }
     },
     "configuration": "usage-control-odrl-model-tighten",
-    "events": 220
+    "events": 221
   },
   {
     "file": "mortgage-main--accountability-vendor-fault.json",
@@ -7488,7 +8199,7 @@
       }
     },
     "configuration": "accountability-vendor-fault",
-    "events": 584
+    "events": 585
   },
   {
     "file": "mortgage-main--gate-released-outside-mandate--accountability-vendor-fault.json",
@@ -7538,7 +8249,7 @@
       }
     },
     "configuration": "accountability-vendor-fault",
-    "events": 634
+    "events": 635
   },
   {
     "file": "mortgage-main--fault-was-the-principals--accountability-vendor-fault.json",
@@ -7588,7 +8299,7 @@
       }
     },
     "configuration": "accountability-vendor-fault",
-    "events": 591
+    "events": 592
   },
   {
     "file": "mortgage-main--accountability-reputation-post.json",
@@ -7638,7 +8349,7 @@
       }
     },
     "configuration": "accountability-reputation-post",
-    "events": 831
+    "events": 832
   },
   {
     "file": "mortgage-main--post-about-a-person--accountability-reputation-post.json",
@@ -7688,7 +8399,7 @@
       }
     },
     "configuration": "accountability-reputation-post",
-    "events": 784
+    "events": 785
   },
   {
     "file": "mortgage-main--evidence-not-publishable--accountability-reputation-post.json",
@@ -7738,43 +8449,746 @@
       }
     },
     "configuration": "accountability-reputation-post",
-    "events": 782
+    "events": 783
   },
   {
-    "file": "mortgage-out-of-limit--baseline.json",
+    "file": "mortgage-offer-withdrawn--baseline.json",
     "scenario": {
-      "id": "mortgage-out-of-limit",
-      "title": "A mortgage in principle: The offer is outside Sam's limits",
+      "id": "mortgage-offer-withdrawn",
+      "title": "North Bank withdraws its evidence request before Sam accepts it",
       "steps": {
         "2": "Sam asks for a mortgage in principle.",
         "3": "Sam's agent looks North Bank up before contacting it.",
         "4": "The agents describe themselves and Sam's agent applies.",
         "5": "North Bank says what evidence it needs.",
-        "10": "Sam's agent checks the statements it holds.",
-        "11": "Sam is asked, and the agent shares the evidence.",
-        "14": "Each side checks its own record."
+        "6": "Sam's agent checks the statements it holds and asks Sam about the request.",
+        "7": "North Bank withdraws its request before Sam accepts it.",
+        "8": "Sam is asked, and the agent accepts.",
+        "9": "Each side checks its own record."
       }
     },
     "configuration": "baseline",
-    "events": 107
+    "events": 106
   },
   {
-    "file": "mortgage-over-ask--baseline.json",
+    "file": "mortgage-offer-withdrawn--accept-after-withdrawal--baseline.json",
     "scenario": {
-      "id": "mortgage-over-ask",
-      "title": "A mortgage in principle: The lender asks for full statements",
+      "id": "mortgage-offer-withdrawn--accept-after-withdrawal",
+      "title": "North Bank withdraws its evidence request before Sam accepts it: Sam approves and the acceptance crosses the withdrawal; North Bank receives it after the offer was withdrawn.",
       "steps": {
         "2": "Sam asks for a mortgage in principle.",
         "3": "Sam's agent looks North Bank up before contacting it.",
         "4": "The agents describe themselves and Sam's agent applies.",
         "5": "North Bank says what evidence it needs.",
-        "10": "Sam's agent checks the statements it holds.",
-        "11": "Sam is asked, and the agent shares the evidence.",
-        "14": "Each side checks its own record."
+        "6": "Sam's agent checks the statements it holds and asks Sam about the request.",
+        "7": "North Bank withdraws its request before Sam accepts it.",
+        "8": "Sam is asked, and the agent accepts.",
+        "9": "Each side checks its own record."
+      }
+    },
+    "configuration": "baseline",
+    "events": 123
+  },
+  {
+    "file": "mortgage-offer-withdrawn--withdrawal-names-wrong-message--baseline.json",
+    "scenario": {
+      "id": "mortgage-offer-withdrawn--withdrawal-names-wrong-message",
+      "title": "North Bank withdraws its evidence request before Sam accepts it: North Bank signs a withdrawal that names its description instead of its offer.",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "North Bank says what evidence it needs.",
+        "6": "Sam's agent checks the statements it holds and asks Sam about the request.",
+        "7": "North Bank withdraws its request before Sam accepts it.",
+        "8": "Sam is asked, and the agent accepts.",
+        "9": "Each side checks its own record."
       }
     },
     "configuration": "baseline",
     "events": 99
+  },
+  {
+    "file": "mortgage-offer-withdrawn--withdrawal-by-stranger--baseline.json",
+    "scenario": {
+      "id": "mortgage-offer-withdrawn--withdrawal-by-stranger",
+      "title": "North Bank withdraws its evidence request before Sam accepts it: A third party signs a withdrawal that names North Bank’s offer and the matching terms digest.",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "North Bank says what evidence it needs.",
+        "6": "Sam's agent checks the statements it holds and asks Sam about the request.",
+        "7": "North Bank withdraws its request before Sam accepts it.",
+        "8": "Sam is asked, and the agent accepts.",
+        "9": "Each side checks its own record."
+      }
+    },
+    "configuration": "baseline",
+    "events": 99
+  },
+  {
+    "file": "mortgage-offer-withdrawn--withdrawal-after-accept--baseline.json",
+    "scenario": {
+      "id": "mortgage-offer-withdrawn--withdrawal-after-accept",
+      "title": "North Bank withdraws its evidence request before Sam accepts it: Sam’s acceptance leaves first. North Bank withdraws before seeing it, Sam voids the agreement and the bank rejects the crossing acceptance.",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "North Bank says what evidence it needs.",
+        "6": "Sam's agent checks the statements it holds and asks Sam about the request.",
+        "7": "North Bank withdraws its request before Sam accepts it.",
+        "8": "Sam is asked, and the agent accepts.",
+        "9": "Each side checks its own record."
+      }
+    },
+    "configuration": "baseline",
+    "events": 130
+  },
+  {
+    "file": "mortgage-replay--baseline.json",
+    "scenario": {
+      "id": "mortgage-replay",
+      "title": "North Bank receives the same application identifier three times",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "North Bank receives Sam’s application and responds once.",
+        "6": "The exact same signed application is delivered again.",
+        "7": "The identifier is reused with a different loan amount."
+      }
+    },
+    "configuration": "baseline",
+    "events": 71
+  },
+  {
+    "file": "mortgage-replay--authenticity-data-integrity.json",
+    "scenario": {
+      "id": "mortgage-replay",
+      "title": "North Bank receives the same application identifier three times",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "North Bank receives Sam’s application and responds once.",
+        "6": "The exact same signed application is delivered again.",
+        "7": "The identifier is reused with a different loan amount."
+      }
+    },
+    "configuration": "authenticity-data-integrity",
+    "events": 71
+  },
+  {
+    "file": "mortgage-reply-correlation--baseline.json",
+    "scenario": {
+      "id": "mortgage-reply-correlation",
+      "title": "Sam’s agent accepts only a reply that names its own request",
+      "steps": {
+        "3": "apply.",
+        "4": "description-returned.",
+        "5": "application-arrives."
+      }
+    },
+    "configuration": "baseline",
+    "events": 57
+  },
+  {
+    "file": "mortgage-reply-correlation--transport-direct-http-live.json",
+    "scenario": {
+      "id": "mortgage-reply-correlation",
+      "title": "Sam’s agent accepts only a reply that names its own request",
+      "steps": {
+        "3": "apply.",
+        "4": "description-returned.",
+        "5": "application-arrives."
+      }
+    },
+    "configuration": "transport-direct-http-live",
+    "events": 57
+  },
+  {
+    "file": "mortgage-reply-correlation--reply-to-another-request--transport-direct-http-live.json",
+    "scenario": {
+      "id": "mortgage-reply-correlation--reply-to-another-request",
+      "title": "Sam’s agent accepts only a reply that names its own request: The lender’s signed description says it answers a message that Sam’s agent never sent.",
+      "steps": {
+        "3": "apply.",
+        "4": "description-returned.",
+        "5": "application-arrives."
+      }
+    },
+    "configuration": "transport-direct-http-live",
+    "events": 26
+  },
+  {
+    "file": "mortgage-selection-refusals--baseline.json",
+    "scenario": {
+      "id": "mortgage-selection-refusals",
+      "title": "Sam's agent refuses a blocked lender, and North Bank refuses a damaged email",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent chooses how to talk.",
+        "5": "North Bank receives Sam's application and says what evidence it needs.",
+        "6": "Each side checks its own record."
+      }
+    },
+    "configuration": "baseline",
+    "events": 60
+  },
+  {
+    "file": "mortgage-selection-refusals--blocked-though-registered--baseline.json",
+    "scenario": {
+      "id": "mortgage-selection-refusals--blocked-though-registered",
+      "title": "Sam's agent refuses a blocked lender, and North Bank refuses a damaged email: Sam has blocked North Bank on Sam's own list, although the sector register authorises it; Sam's agent sends nothing.",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent chooses how to talk.",
+        "5": "North Bank receives Sam's application and says what evidence it needs.",
+        "6": "Each side checks its own record."
+      }
+    },
+    "configuration": "baseline",
+    "events": 3
+  },
+  {
+    "file": "mortgage-selection-refusals--transport-email.json",
+    "scenario": {
+      "id": "mortgage-selection-refusals",
+      "title": "Sam's agent refuses a blocked lender, and North Bank refuses a damaged email",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent chooses how to talk.",
+        "5": "North Bank receives Sam's application and says what evidence it needs.",
+        "6": "Each side checks its own record."
+      }
+    },
+    "configuration": "transport-email",
+    "events": 63
+  },
+  {
+    "file": "mortgage-selection-refusals--blocked-though-registered--transport-email.json",
+    "scenario": {
+      "id": "mortgage-selection-refusals--blocked-though-registered",
+      "title": "Sam's agent refuses a blocked lender, and North Bank refuses a damaged email: Sam has blocked North Bank on Sam's own list, although the sector register authorises it; Sam's agent sends nothing.",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent chooses how to talk.",
+        "5": "North Bank receives Sam's application and says what evidence it needs.",
+        "6": "Each side checks its own record."
+      }
+    },
+    "configuration": "transport-email",
+    "events": 3
+  },
+  {
+    "file": "mortgage-selection-refusals--bad-signature-altered-footer--transport-email.json",
+    "scenario": {
+      "id": "mortgage-selection-refusals--bad-signature-altered-footer",
+      "title": "Sam's agent refuses a blocked lender, and North Bank refuses a damaged email: In transit, the signed application is changed and the readable email's footer is edited; the signature check refuses it before any readable-copy check.",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent chooses how to talk.",
+        "5": "North Bank receives Sam's application and says what evidence it needs.",
+        "6": "Each side checks its own record."
+      }
+    },
+    "configuration": "transport-email",
+    "events": 46
+  },
+  {
+    "file": "mortgage-selection-refusals--altered-footer-only--transport-email.json",
+    "scenario": {
+      "id": "mortgage-selection-refusals--altered-footer-only",
+      "title": "Sam's agent refuses a blocked lender, and North Bank refuses a damaged email: The signed application is intact, but the link in its readable email footer was changed.",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent chooses how to talk.",
+        "5": "North Bank receives Sam's application and says what evidence it needs.",
+        "6": "Each side checks its own record."
+      }
+    },
+    "configuration": "transport-email",
+    "events": 46
+  },
+  {
+    "file": "mortgage-stale-evidence--baseline.json",
+    "scenario": {
+      "id": "mortgage-stale-evidence",
+      "title": "North Bank asks for a fresh balance",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "North Bank says what evidence it needs.",
+        "10": "Sam's agent checks the statements it holds.",
+        "11": "Sam approves, and Sam's agent sends the original evidence.",
+        "12": "The fixture substitutes the stale statement in transit and re-signs the delivery with Sam's agent key. North Bank sees intact message integrity, asks for a replacement balance, and Sam approves sending a fresh Harbour Bank statement.",
+        "13": "North Bank returns a signed decision in principle.",
+        "14": "Each side checks its own record."
+      }
+    },
+    "configuration": "baseline",
+    "events": 254
+  },
+  {
+    "file": "mortgage-stale-evidence--authenticity-data-integrity.json",
+    "scenario": {
+      "id": "mortgage-stale-evidence",
+      "title": "North Bank asks for a fresh balance",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "North Bank says what evidence it needs.",
+        "10": "Sam's agent checks the statements it holds.",
+        "11": "Sam approves, and Sam's agent sends the original evidence.",
+        "12": "The fixture substitutes the stale statement in transit and re-signs the delivery with Sam's agent key. North Bank sees intact message integrity, asks for a replacement balance, and Sam approves sending a fresh Harbour Bank statement.",
+        "13": "North Bank returns a signed decision in principle.",
+        "14": "Each side checks its own record."
+      }
+    },
+    "configuration": "authenticity-data-integrity",
+    "events": 254
+  },
+  {
+    "file": "mortgage-status-answer--baseline.json",
+    "scenario": {
+      "id": "mortgage-status-answer",
+      "title": "Each gate asks whether Sam's mandate is still in force before it acts",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves. Sam's agent asks for the status of the mandate, then applies.",
+        "5": "North Bank asks for the status of Sam's mandate, then says what evidence it needs.",
+        "6": "Sam's agent holds a valuation order until Sam approves it.",
+        "7": "An approval arrives after Sam has withdrawn the mandate.",
+        "10": "Sam's agent checks the statements it holds.",
+        "11": "Sam is asked. When Sam answers, the agent asks for the status again and shares the evidence.",
+        "12": "North Bank's gate asks for the status again and checks the evidence."
+      }
+    },
+    "configuration": "baseline",
+    "events": 159
+  },
+  {
+    "file": "mortgage-status-answer--withdrawn-in-transit--baseline.json",
+    "scenario": {
+      "id": "mortgage-status-answer--withdrawn-in-transit",
+      "title": "Each gate asks whether Sam's mandate is still in force before it acts: Sam withdraws the mandate while the signed application is in transit. North Bank asks for its status and refuses.",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves. Sam's agent asks for the status of the mandate, then applies.",
+        "5": "North Bank asks for the status of Sam's mandate, then says what evidence it needs.",
+        "6": "Sam's agent holds a valuation order until Sam approves it.",
+        "7": "An approval arrives after Sam has withdrawn the mandate.",
+        "10": "Sam's agent checks the statements it holds.",
+        "11": "Sam is asked. When Sam answers, the agent asks for the status again and shares the evidence.",
+        "12": "North Bank's gate asks for the status again and checks the evidence."
+      }
+    },
+    "configuration": "baseline",
+    "events": 57
+  },
+  {
+    "file": "mortgage-status-answer--principal-key-lost--baseline.json",
+    "scenario": {
+      "id": "mortgage-status-answer--principal-key-lost",
+      "title": "Each gate asks whether Sam's mandate is still in force before it acts: Sam has lost the device that holds Sam's signing key. The status service, which knows Sam another way, withdraws the mandate with the status key it holds. North Bank asks for the status and refuses.",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves. Sam's agent asks for the status of the mandate, then applies.",
+        "5": "North Bank asks for the status of Sam's mandate, then says what evidence it needs.",
+        "6": "Sam's agent holds a valuation order until Sam approves it.",
+        "7": "An approval arrives after Sam has withdrawn the mandate.",
+        "10": "Sam's agent checks the statements it holds.",
+        "11": "Sam is asked. When Sam answers, the agent asks for the status again and shares the evidence.",
+        "12": "North Bank's gate asks for the status again and checks the evidence."
+      }
+    },
+    "configuration": "baseline",
+    "events": 57
+  },
+  {
+    "file": "mortgage-status-answer--withdrawn-while-held--baseline.json",
+    "scenario": {
+      "id": "mortgage-status-answer--withdrawn-while-held",
+      "title": "Each gate asks whether Sam's mandate is still in force before it acts: Sam's agent holds a valuation order for approval. Sam withdraws the mandate, and an approval arrives afterwards. The held action resumes, the agent asks for the status again and stops.",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves. Sam's agent asks for the status of the mandate, then applies.",
+        "5": "North Bank asks for the status of Sam's mandate, then says what evidence it needs.",
+        "6": "Sam's agent holds a valuation order until Sam approves it.",
+        "7": "An approval arrives after Sam has withdrawn the mandate.",
+        "10": "Sam's agent checks the statements it holds.",
+        "11": "Sam is asked. When Sam answers, the agent asks for the status again and shares the evidence.",
+        "12": "North Bank's gate asks for the status again and checks the evidence."
+      }
+    },
+    "configuration": "baseline",
+    "events": 56
+  },
+  {
+    "file": "mortgage-status-answer--earlier-answer-repeated--baseline.json",
+    "scenario": {
+      "id": "mortgage-status-answer--earlier-answer-repeated",
+      "title": "Each gate asks whether Sam's mandate is still in force before it acts: The place repeats an answer the status service signed before the application arrived. It has not expired, but North Bank cannot use it.",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves. Sam's agent asks for the status of the mandate, then applies.",
+        "5": "North Bank asks for the status of Sam's mandate, then says what evidence it needs.",
+        "6": "Sam's agent holds a valuation order until Sam approves it.",
+        "7": "An approval arrives after Sam has withdrawn the mandate.",
+        "10": "Sam's agent checks the statements it holds.",
+        "11": "Sam is asked. When Sam answers, the agent asks for the status again and shares the evidence.",
+        "12": "North Bank's gate asks for the status again and checks the evidence."
+      }
+    },
+    "configuration": "baseline",
+    "events": 57
+  },
+  {
+    "file": "mortgage-status-answer--status-unreachable--baseline.json",
+    "scenario": {
+      "id": "mortgage-status-answer--status-unreachable",
+      "title": "Each gate asks whether Sam's mandate is still in force before it acts: The place Sam's mandate names does not answer. North Bank cannot decide, and says so.",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves. Sam's agent asks for the status of the mandate, then applies.",
+        "5": "North Bank asks for the status of Sam's mandate, then says what evidence it needs.",
+        "6": "Sam's agent holds a valuation order until Sam approves it.",
+        "7": "An approval arrives after Sam has withdrawn the mandate.",
+        "10": "Sam's agent checks the statements it holds.",
+        "11": "Sam is asked. When Sam answers, the agent asks for the status again and shares the evidence.",
+        "12": "North Bank's gate asks for the status again and checks the evidence."
+      }
+    },
+    "configuration": "baseline",
+    "events": 57
+  },
+  {
+    "file": "mortgage-status-answer--no-status-place--baseline.json",
+    "scenario": {
+      "id": "mortgage-status-answer--no-status-place",
+      "title": "Each gate asks whether Sam's mandate is still in force before it acts: Sam's mandate names no place to check its status, so it cannot be shown to be in force and the application is not sent.",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves. Sam's agent asks for the status of the mandate, then applies.",
+        "5": "North Bank asks for the status of Sam's mandate, then says what evidence it needs.",
+        "6": "Sam's agent holds a valuation order until Sam approves it.",
+        "7": "An approval arrives after Sam has withdrawn the mandate.",
+        "10": "Sam's agent checks the statements it holds.",
+        "11": "Sam is asked. When Sam answers, the agent asks for the status again and shares the evidence.",
+        "12": "North Bank's gate asks for the status again and checks the evidence."
+      }
+    },
+    "configuration": "baseline",
+    "events": 34
+  },
+  {
+    "file": "mortgage-stopped--baseline.json",
+    "scenario": {
+      "id": "mortgage-stopped",
+      "title": "Sam stops the agent after the offer arrives",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "North Bank says what evidence it needs.",
+        "10": "Sam's agent checks the statements it holds.",
+        "11": "Sam’s agent receives North Bank’s offer and holds its proposed acceptance for approval.",
+        "12": "Sam tells the agent to stop.",
+        "13": "The outbound gate checks a further attempt to accept the offer.",
+        "14": "Sam’s signed approval for the held offer is refused because the agent was stopped."
+      }
+    },
+    "configuration": "baseline",
+    "events": 99
+  },
+  {
+    "file": "mortgage-stopped--authenticity-data-integrity.json",
+    "scenario": {
+      "id": "mortgage-stopped",
+      "title": "Sam stops the agent after the offer arrives",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "North Bank says what evidence it needs.",
+        "10": "Sam's agent checks the statements it holds.",
+        "11": "Sam’s agent receives North Bank’s offer and holds its proposed acceptance for approval.",
+        "12": "Sam tells the agent to stop.",
+        "13": "The outbound gate checks a further attempt to accept the offer.",
+        "14": "Sam’s signed approval for the held offer is refused because the agent was stopped."
+      }
+    },
+    "configuration": "authenticity-data-integrity",
+    "events": 99
+  },
+  {
+    "file": "mortgage-task-budget--baseline.json",
+    "scenario": {
+      "id": "mortgage-task-budget",
+      "title": "Sam’s agent stops at its mortgage task step limit",
+      "steps": {
+        "3": "Sam’s agent proposes a mortgage application.",
+        "4": "Sam’s agent proposes a second application in the same task."
+      }
+    },
+    "configuration": "baseline",
+    "events": 20
+  },
+  {
+    "file": "mortgage-task-budget--task-budget--baseline.json",
+    "scenario": {
+      "id": "mortgage-task-budget--task-budget",
+      "title": "Sam’s agent stops at its mortgage task step limit: Sam’s agent proposes a second mortgage application in the same task after using its one allowed step.",
+      "steps": {
+        "3": "Sam’s agent proposes a mortgage application.",
+        "4": "Sam’s agent proposes a second application in the same task."
+      }
+    },
+    "configuration": "baseline",
+    "events": 17
+  },
+  {
+    "file": "mortgage-terms-refusals--baseline.json",
+    "scenario": {
+      "id": "mortgage-terms-refusals",
+      "title": "North Bank refuses acceptance of superseded mortgage terms",
+      "steps": {
+        "3": "apply.",
+        "5": "application-arrives.",
+        "10": "wallet-admission.",
+        "11": "consent.",
+        "12": "acceptance-arrives."
+      }
+    },
+    "configuration": "baseline",
+    "events": 88
+  },
+  {
+    "file": "mortgage-terms-refusals--accept-of-earlier-terms--baseline.json",
+    "scenario": {
+      "id": "mortgage-terms-refusals--accept-of-earlier-terms",
+      "title": "North Bank refuses acceptance of superseded mortgage terms: Sam’s agent signs and sends an acceptance referencing North Bank’s current counter-offer but naming the digest of Sam’s superseded opening terms.",
+      "steps": {
+        "3": "apply.",
+        "5": "application-arrives.",
+        "10": "wallet-admission.",
+        "11": "consent.",
+        "12": "acceptance-arrives."
+      }
+    },
+    "configuration": "baseline",
+    "events": 84
+  },
+  {
+    "file": "mortgage-tool-error--baseline.json",
+    "scenario": {
+      "id": "mortgage-tool-error",
+      "title": "A tool reports an error, and the signed reply inside it still counts",
+      "steps": {
+        "3": "Sam’s agent asks the lender’s agent to describe itself.",
+        "4": "The lender’s agent answers with its signed description.",
+        "5": "The lender checks the application."
+      }
+    },
+    "configuration": "baseline",
+    "events": 57
+  },
+  {
+    "file": "mortgage-tool-error--transport-mcp.json",
+    "scenario": {
+      "id": "mortgage-tool-error",
+      "title": "A tool reports an error, and the signed reply inside it still counts",
+      "steps": {
+        "3": "Sam’s agent asks the lender’s agent to describe itself.",
+        "4": "The lender’s agent answers with its signed description.",
+        "5": "The lender checks the application."
+      }
+    },
+    "configuration": "transport-mcp",
+    "events": 59
+  },
+  {
+    "file": "mortgage-tool-error--tool-error-with-signed-reply--transport-mcp.json",
+    "scenario": {
+      "id": "mortgage-tool-error--tool-error-with-signed-reply",
+      "title": "A tool reports an error, and the signed reply inside it still counts: The tool marks its result as an error, while the signed reply inside is intact; the signed reply decides, and the application goes ahead.",
+      "steps": {
+        "3": "Sam’s agent asks the lender’s agent to describe itself.",
+        "4": "The lender’s agent answers with its signed description.",
+        "5": "The lender checks the application."
+      }
+    },
+    "configuration": "transport-mcp",
+    "events": 60
+  },
+  {
+    "file": "mortgage-trust-root--baseline.json",
+    "scenario": {
+      "id": "mortgage-trust-root",
+      "title": "Sam decides whether to accept a trust root",
+      "steps": {
+        "3": "Sam’s agent searches the product index, whose results carry each lender’s own signed statements.",
+        "4": "Sam’s agent asks the lender’s agent to describe itself.",
+        "5": "The lender’s agent answers with its description.",
+        "6": "The lender checks the application."
+      }
+    },
+    "configuration": "baseline",
+    "events": 114
+  },
+  {
+    "file": "mortgage-trust-root--trust-federation.json",
+    "scenario": {
+      "id": "mortgage-trust-root",
+      "title": "Sam decides whether to accept a trust root",
+      "steps": {
+        "1": "Sam’s agent asks whether to accept the federation as a trust root.",
+        "2": "Sam compares the key thumbprint with the one the federation’s operator gave, and decides.",
+        "3": "Sam’s agent searches the product index, whose results carry each lender’s own signed statements.",
+        "4": "Sam’s agent asks the lender’s agent to describe itself.",
+        "5": "The lender’s agent answers with its description.",
+        "6": "The lender checks the application."
+      }
+    },
+    "configuration": "trust-federation",
+    "events": 131
+  },
+  {
+    "file": "mortgage-trust-root--root-declined--trust-federation.json",
+    "scenario": {
+      "id": "mortgage-trust-root--root-declined",
+      "title": "Sam decides whether to accept a trust root: Sam declines the federation as a trust root, so its chain establishes nothing.",
+      "steps": {
+        "1": "Sam’s agent asks whether to accept the federation as a trust root.",
+        "2": "Sam compares the key thumbprint with the one the federation’s operator gave, and decides.",
+        "3": "Sam’s agent searches the product index, whose results carry each lender’s own signed statements.",
+        "4": "Sam’s agent asks the lender’s agent to describe itself.",
+        "5": "The lender’s agent answers with its description.",
+        "6": "The lender checks the application."
+      }
+    },
+    "configuration": "trust-federation",
+    "events": 64
+  },
+  {
+    "file": "mortgage-trust-root--delegation-past-hop-limit--trust-federation.json",
+    "scenario": {
+      "id": "mortgage-trust-root--delegation-past-hop-limit",
+      "title": "Sam decides whether to accept a trust root: Sam accepts registers that the root names directly, and the lender’s chain has one delegation more.",
+      "steps": {
+        "1": "Sam’s agent asks whether to accept the federation as a trust root.",
+        "2": "Sam compares the key thumbprint with the one the federation’s operator gave, and decides.",
+        "3": "Sam’s agent searches the product index, whose results carry each lender’s own signed statements.",
+        "4": "Sam’s agent asks the lender’s agent to describe itself.",
+        "5": "The lender’s agent answers with its description.",
+        "6": "The lender checks the application."
+      }
+    },
+    "configuration": "trust-federation",
+    "events": 70
+  },
+  {
+    "file": "mortgage-unpinned-key--baseline.json",
+    "scenario": {
+      "id": "mortgage-unpinned-key",
+      "title": "North Bank refuses a signed mortgage application from an unpinned key",
+      "steps": {
+        "3": "Sam’s agent sends a mortgage application.",
+        "5": "North Bank checks the application."
+      }
+    },
+    "configuration": "baseline",
+    "events": 27
+  },
+  {
+    "file": "mortgage-unpinned-key--unknown-key--baseline.json",
+    "scenario": {
+      "id": "mortgage-unpinned-key--unknown-key",
+      "title": "North Bank refuses a signed mortgage application from an unpinned key: Sam’s agent signs and sends its application with its own key, which North Bank has not pinned.",
+      "steps": {
+        "3": "Sam’s agent sends a mortgage application.",
+        "5": "North Bank checks the application."
+      }
+    },
+    "configuration": "baseline",
+    "events": 13
+  },
+  {
+    "file": "mortgage-withdrawn-mandate--baseline.json",
+    "scenario": {
+      "id": "mortgage-withdrawn-mandate",
+      "title": "Sam withdraws the mandate while an application is in transit",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "Sam withdraws the mandate while the signed application is in transit.",
+        "6": "The agent attempts another action under the withdrawn mandate.",
+        "7": "North Bank checks the mandate before admitting the application already in transit."
+      }
+    },
+    "configuration": "baseline",
+    "events": 59
+  },
+  {
+    "file": "mortgage-withdrawn-mandate--authenticity-data-integrity.json",
+    "scenario": {
+      "id": "mortgage-withdrawn-mandate",
+      "title": "Sam withdraws the mandate while an application is in transit",
+      "steps": {
+        "2": "Sam asks for a mortgage in principle.",
+        "3": "Sam's agent looks North Bank up before contacting it.",
+        "4": "The agents describe themselves and Sam's agent applies.",
+        "5": "Sam withdraws the mandate while the signed application is in transit.",
+        "6": "The agent attempts another action under the withdrawn mandate.",
+        "7": "North Bank checks the mandate before admitting the application already in transit."
+      }
+    },
+    "configuration": "authenticity-data-integrity",
+    "events": 59
+  },
+  {
+    "file": "named-approver--baseline.json",
+    "scenario": {
+      "id": "named-approver",
+      "title": "A named reviewer approves a note",
+      "steps": {
+        "1": "publish-note.",
+        "2": "review."
+      }
+    },
+    "configuration": "baseline",
+    "events": 16
+  },
+  {
+    "file": "named-approver--unnamed--baseline.json",
+    "scenario": {
+      "id": "named-approver--unnamed",
+      "title": "A named reviewer approves a note: Another reviewer signs instead of the named reviewer.",
+      "steps": {
+        "1": "publish-note.",
+        "2": "review."
+      }
+    },
+    "configuration": "baseline",
+    "events": 15
   },
   {
     "file": "no-agent-on-the-other-side--baseline.json",
@@ -7931,6 +9345,16 @@
     },
     "configuration": "pay-an-invoice-local",
     "events": 96
+  },
+  {
+    "file": "payment-over-task-budget--baseline.json",
+    "scenario": {
+      "id": "payment-over-task-budget",
+      "title": "A payment beyond the task's step limit",
+      "steps": {}
+    },
+    "configuration": "payment-over-task-budget-local",
+    "events": 149
   },
   {
     "file": "permit-application--baseline.json",
@@ -8408,6 +9832,45 @@
     "events": 8
   },
   {
+    "file": "record-policy--baseline.json",
+    "scenario": {
+      "id": "record-policy",
+      "title": "Keeping a record for its stated period",
+      "steps": {
+        "1": "Sam’s agent admits Sam’s contact statement.",
+        "2": "Sam’s agent offers terms: no fee, and the contact statement is deleted within a day.",
+        "3": "North Bank’s agent accepts, then sends a fee of 995.",
+        "4": "The agreement forms and Sam’s agent sends the contact statement.",
+        "5": "North Bank’s agent admits the contact statement.",
+        "6": "Sam’s agent receives the fee.",
+        "7": "Sam’s agent exports its witnessed record.",
+        "8": "North Bank’s agent exports its witnessed record.",
+        "9": "Sam’s agent asks to file a claim about the fee.",
+        "10": "Sam approves the claim.",
+        "11": "North Bank’s agent asks to answer.",
+        "12": "North Bank approves the answer.",
+        "13": "One day passes.",
+        "14": "North Bank’s agent deletes the contact statement and records that it did.",
+        "15": "31 days pass, one more than the period.",
+        "16": "Sam’s agent removes nothing: the agreement is in effect and the claim is open.",
+        "17": "North Bank’s agent removes nothing: the agreement is in effect and the claim is open.",
+        "18": "The run looks up which agreement the conversation formed.",
+        "19": "Sam’s agent records the end of the agreement.",
+        "20": "North Bank’s agent records the end of the agreement.",
+        "21": "31 more days pass.",
+        "22": "Sam’s agent removes nothing: its record shows the claim open.",
+        "23": "North Bank’s agent removes nothing: its record shows the claim open.",
+        "24": "Sam’s agent admits the ombudsman’s decision, which settles the claim.",
+        "25": "North Bank’s agent admits the decision.",
+        "26": "31 more days pass. The claim is closed and the agreement has ended.",
+        "27": "Sam’s agent removes the segments whose period has ended.",
+        "28": "North Bank’s agent removes the segments whose period has ended."
+      }
+    },
+    "configuration": "record-policy-local",
+    "events": 154
+  },
+  {
     "file": "records-to-new-practice--baseline.json",
     "scenario": {
       "id": "records-to-new-practice",
@@ -8446,6 +9909,44 @@
     },
     "configuration": "baseline",
     "events": 6
+  },
+  {
+    "file": "repair-reply--baseline.json",
+    "scenario": {
+      "id": "repair-reply",
+      "title": "The landlord’s agent answers a repair report in plain words",
+      "steps": {
+        "1": "The tenant’s agent checks the tenant’s own report.",
+        "2": "The tenant’s agent sends the signed report.",
+        "3": "The landlord’s agent admits the report.",
+        "4": "The tenant’s agent sends the report again as a reminder.",
+        "5": "The landlord’s agent admits the reminder.",
+        "6": "The landlord’s agent answers the reminder in plain words. It has also read the first message, so the gate holds the answer.",
+        "7": "The landlord reads the exact answer and decides.",
+        "8": "The tenant’s agent receives the answer as text, not as fact."
+      }
+    },
+    "configuration": "repair-reply-local",
+    "events": 98
+  },
+  {
+    "file": "repair-reply--answer-declined--baseline.json",
+    "scenario": {
+      "id": "repair-reply--answer-declined",
+      "title": "The landlord’s agent answers a repair report in plain words: The landlord reads the exact answer and declines it.",
+      "steps": {
+        "1": "The tenant’s agent checks the tenant’s own report.",
+        "2": "The tenant’s agent sends the signed report.",
+        "3": "The landlord’s agent admits the report.",
+        "4": "The tenant’s agent sends the report again as a reminder.",
+        "5": "The landlord’s agent admits the reminder.",
+        "6": "The landlord’s agent answers the reminder in plain words. It has also read the first message, so the gate holds the answer.",
+        "7": "The landlord reads the exact answer and decides.",
+        "8": "The tenant’s agent receives the answer as text, not as fact."
+      }
+    },
+    "configuration": "repair-reply-local",
+    "events": 72
   },
   {
     "file": "repair-request--baseline.json",
@@ -9533,1327 +11034,5 @@
     },
     "configuration": "baseline",
     "events": 32
-  },
-  {
-    "file": "mortgage-forged-source--baseline.json",
-    "scenario": {
-      "id": "mortgage-forged-source",
-      "title": "A balance signed by an unregistered key",
-      "steps": {
-        "2": "Sam asks for a mortgage in principle.",
-        "3": "Sam's agent looks North Bank up before contacting it.",
-        "4": "The agents describe themselves and Sam's agent applies.",
-        "5": "North Bank says what evidence it needs.",
-        "10": "Sam's agent checks the statements it holds.",
-        "11": "Sam approves, and Sam's agent sends the original evidence.",
-        "12": "The fixture substitutes the forged statement in transit and re-signs the delivery with Sam's agent key. North Bank sees intact message integrity and checks the key on the purported Harbour Bank statement."
-      }
-    },
-    "configuration": "baseline",
-    "events": 136
-  },
-  {
-    "file": "mortgage-forged-source--authenticity-data-integrity.json",
-    "scenario": {
-      "id": "mortgage-forged-source",
-      "title": "A balance signed by an unregistered key",
-      "steps": {
-        "2": "Sam asks for a mortgage in principle.",
-        "3": "Sam's agent looks North Bank up before contacting it.",
-        "4": "The agents describe themselves and Sam's agent applies.",
-        "5": "North Bank says what evidence it needs.",
-        "10": "Sam's agent checks the statements it holds.",
-        "11": "Sam approves, and Sam's agent sends the original evidence.",
-        "12": "The fixture substitutes the forged statement in transit and re-signs the delivery with Sam's agent key. North Bank sees intact message integrity and checks the key on the purported Harbour Bank statement."
-      }
-    },
-    "configuration": "authenticity-data-integrity",
-    "events": 136
-  },
-  {
-    "file": "mortgage-withdrawn-mandate--baseline.json",
-    "scenario": {
-      "id": "mortgage-withdrawn-mandate",
-      "title": "Sam withdraws the mandate while an application is in transit",
-      "steps": {
-        "2": "Sam asks for a mortgage in principle.",
-        "3": "Sam's agent looks North Bank up before contacting it.",
-        "4": "The agents describe themselves and Sam's agent applies.",
-        "5": "Sam withdraws the mandate while the signed application is in transit.",
-        "6": "The agent attempts another action under the withdrawn mandate.",
-        "7": "North Bank checks the mandate before admitting the application already in transit."
-      }
-    },
-    "configuration": "baseline",
-    "events": 59
-  },
-  {
-    "file": "mortgage-withdrawn-mandate--authenticity-data-integrity.json",
-    "scenario": {
-      "id": "mortgage-withdrawn-mandate",
-      "title": "Sam withdraws the mandate while an application is in transit",
-      "steps": {
-        "2": "Sam asks for a mortgage in principle.",
-        "3": "Sam's agent looks North Bank up before contacting it.",
-        "4": "The agents describe themselves and Sam's agent applies.",
-        "5": "Sam withdraws the mandate while the signed application is in transit.",
-        "6": "The agent attempts another action under the withdrawn mandate.",
-        "7": "North Bank checks the mandate before admitting the application already in transit."
-      }
-    },
-    "configuration": "authenticity-data-integrity",
-    "events": 59
-  },
-  {
-    "file": "mortgage-replay--baseline.json",
-    "scenario": {
-      "id": "mortgage-replay",
-      "title": "North Bank receives the same application identifier three times",
-      "steps": {
-        "2": "Sam asks for a mortgage in principle.",
-        "3": "Sam's agent looks North Bank up before contacting it.",
-        "4": "The agents describe themselves and Sam's agent applies.",
-        "5": "North Bank receives Sam’s application and responds once.",
-        "6": "The exact same signed application is delivered again.",
-        "7": "The identifier is reused with a different loan amount."
-      }
-    },
-    "configuration": "baseline",
-    "events": 62
-  },
-  {
-    "file": "mortgage-replay--authenticity-data-integrity.json",
-    "scenario": {
-      "id": "mortgage-replay",
-      "title": "North Bank receives the same application identifier three times",
-      "steps": {
-        "2": "Sam asks for a mortgage in principle.",
-        "3": "Sam's agent looks North Bank up before contacting it.",
-        "4": "The agents describe themselves and Sam's agent applies.",
-        "5": "North Bank receives Sam’s application and responds once.",
-        "6": "The exact same signed application is delivered again.",
-        "7": "The identifier is reused with a different loan amount."
-      }
-    },
-    "configuration": "authenticity-data-integrity",
-    "events": 62
-  },
-  {
-    "file": "mortgage-stale-evidence--baseline.json",
-    "scenario": {
-      "id": "mortgage-stale-evidence",
-      "title": "North Bank asks for a fresh balance",
-      "steps": {
-        "2": "Sam asks for a mortgage in principle.",
-        "3": "Sam's agent looks North Bank up before contacting it.",
-        "4": "The agents describe themselves and Sam's agent applies.",
-        "5": "North Bank says what evidence it needs.",
-        "10": "Sam's agent checks the statements it holds.",
-        "11": "Sam approves, and Sam's agent sends the original evidence.",
-        "12": "The fixture substitutes the stale statement in transit and re-signs the delivery with Sam's agent key. North Bank sees intact message integrity, asks for a replacement balance, and Sam approves sending a fresh Harbour Bank statement.",
-        "13": "North Bank returns a signed decision in principle.",
-        "14": "Each side checks its own record."
-      }
-    },
-    "configuration": "baseline",
-    "events": 254
-  },
-  {
-    "file": "mortgage-stale-evidence--authenticity-data-integrity.json",
-    "scenario": {
-      "id": "mortgage-stale-evidence",
-      "title": "North Bank asks for a fresh balance",
-      "steps": {
-        "2": "Sam asks for a mortgage in principle.",
-        "3": "Sam's agent looks North Bank up before contacting it.",
-        "4": "The agents describe themselves and Sam's agent applies.",
-        "5": "North Bank says what evidence it needs.",
-        "10": "Sam's agent checks the statements it holds.",
-        "11": "Sam approves, and Sam's agent sends the original evidence.",
-        "12": "The fixture substitutes the stale statement in transit and re-signs the delivery with Sam's agent key. North Bank sees intact message integrity, asks for a replacement balance, and Sam approves sending a fresh Harbour Bank statement.",
-        "13": "North Bank returns a signed decision in principle.",
-        "14": "Each side checks its own record."
-      }
-    },
-    "configuration": "authenticity-data-integrity",
-    "events": 254
-  },
-  {
-    "file": "mortgage-stopped--baseline.json",
-    "scenario": {
-      "id": "mortgage-stopped",
-      "title": "Sam stops the agent after the offer arrives",
-      "steps": {
-        "2": "Sam asks for a mortgage in principle.",
-        "3": "Sam's agent looks North Bank up before contacting it.",
-        "4": "The agents describe themselves and Sam's agent applies.",
-        "5": "North Bank says what evidence it needs.",
-        "10": "Sam's agent checks the statements it holds.",
-        "11": "Sam’s agent receives North Bank’s offer and holds its proposed acceptance for approval.",
-        "12": "Sam tells the agent to stop.",
-        "13": "The outbound gate checks a further attempt to accept the offer.",
-        "14": "Sam’s signed approval for the held offer is refused because the agent was stopped."
-      }
-    },
-    "configuration": "baseline",
-    "events": 98
-  },
-  {
-    "file": "mortgage-stopped--authenticity-data-integrity.json",
-    "scenario": {
-      "id": "mortgage-stopped",
-      "title": "Sam stops the agent after the offer arrives",
-      "steps": {
-        "2": "Sam asks for a mortgage in principle.",
-        "3": "Sam's agent looks North Bank up before contacting it.",
-        "4": "The agents describe themselves and Sam's agent applies.",
-        "5": "North Bank says what evidence it needs.",
-        "10": "Sam's agent checks the statements it holds.",
-        "11": "Sam’s agent receives North Bank’s offer and holds its proposed acceptance for approval.",
-        "12": "Sam tells the agent to stop.",
-        "13": "The outbound gate checks a further attempt to accept the offer.",
-        "14": "Sam’s signed approval for the held offer is refused because the agent was stopped."
-      }
-    },
-    "configuration": "authenticity-data-integrity",
-    "events": 98
-  },
-  {
-    "file": "mortgage-deposit--baseline.json",
-    "scenario": {
-      "id": "mortgage-deposit",
-      "title": "Two banks confirm Sam’s total deposit",
-      "steps": {
-        "1": "Harbour Bank reads its private inputs for Sam.",
-        "2": "Lantern Bank reads its private inputs for Sam.",
-        "3": "The lender sends the signed session opening with its question, roster and receiver.",
-        "4": "The recipient checks the signed open message.",
-        "5": "The lender sends the signed session opening with its question, roster and receiver.",
-        "6": "The recipient checks the signed open message.",
-        "7": "The lender sends the signed session opening with its question, roster and receiver.",
-        "8": "The recipient checks the signed open message.",
-        "9": "The party signs a committed input for the fixed session.",
-        "10": "The party sends its signed commitment and encrypted shares.",
-        "11": "The recipient checks the signed contribute message.",
-        "12": "The party sends its signed commitment and encrypted shares.",
-        "13": "The recipient checks the signed contribute message.",
-        "14": "The party signs a committed input for the fixed session.",
-        "15": "The party sends its signed commitment and encrypted shares.",
-        "16": "The recipient checks the signed contribute message.",
-        "17": "The party sends its signed commitment and encrypted shares.",
-        "18": "The recipient checks the signed contribute message.",
-        "19": "The party signs a committed input for the fixed session.",
-        "20": "The party sends its signed commitment and encrypted shares.",
-        "21": "The recipient checks the signed contribute message.",
-        "22": "The party sends its signed commitment and encrypted shares.",
-        "23": "The recipient checks the signed contribute message.",
-        "24": "The bank checks every attestation and prepares an encrypted partial.",
-        "25": "The bank sends its partial only to the lender’s computation desk.",
-        "26": "The recipient checks the signed partial message.",
-        "27": "The bank checks every attestation and prepares an encrypted partial.",
-        "28": "The bank sends its partial only to the lender’s computation desk.",
-        "29": "The recipient checks the signed partial message.",
-        "30": "The lender’s computation desk prepares its own partial.",
-        "31": "The lender’s computation desk verifies and signs the total.",
-        "32": "The computation desk releases only the total and its verification evidence to the lender.",
-        "33": "The recipient checks the signed outcome message.",
-        "34": "The lender retains the verified total.",
-        "35": "The admitted total equals the sum of the two balances."
-      }
-    },
-    "configuration": "baseline",
-    "events": 338
-  },
-  {
-    "file": "mortgage-deposit-missing-attestation--baseline.json",
-    "scenario": {
-      "id": "mortgage-deposit-missing-attestation",
-      "title": "The lender refuses a deposit total with a missing attestation",
-      "steps": {
-        "1": "Harbour Bank reads its private inputs for Sam.",
-        "2": "Lantern Bank reads its private inputs for Sam.",
-        "3": "The lender sends the signed session opening with its question, roster and receiver.",
-        "4": "The recipient checks the signed open message.",
-        "5": "The lender sends the signed session opening with its question, roster and receiver.",
-        "6": "The recipient checks the signed open message.",
-        "7": "The lender sends the signed session opening with its question, roster and receiver.",
-        "8": "The recipient checks the signed open message.",
-        "9": "The party signs a committed input for the fixed session.",
-        "10": "The party sends its signed commitment and encrypted shares.",
-        "11": "The recipient checks the signed contribute message.",
-        "12": "The party sends its signed commitment and encrypted shares.",
-        "13": "The recipient checks the signed contribute message.",
-        "14": "The party signs a committed input for the fixed session.",
-        "15": "The party sends its signed commitment and encrypted shares.",
-        "16": "The recipient checks the signed contribute message.",
-        "17": "The party sends its signed commitment and encrypted shares.",
-        "18": "The recipient checks the signed contribute message.",
-        "19": "The lender’s computation desk refuses to continue when Lantern Bank’s attestation is missing."
-      }
-    },
-    "configuration": "baseline",
-    "events": 196
-  },
-  {
-    "file": "mortgage-income-answer--baseline.json",
-    "scenario": {
-      "id": "mortgage-income-answer",
-      "title": "Paywell answers the lender’s annual-income query",
-      "steps": {
-        "1": "North Bank asks Paywell for Sam’s annual income. Paywell verifies Sam’s consent and releases the signed answer.",
-        "2": "North Bank verifies and admits the by-source answer."
-      }
-    },
-    "configuration": "mortgage-income-answer-local",
-    "events": 27
-  },
-  {
-    "file": "mortgage-income-answer--answer-from-non-source--baseline.json",
-    "scenario": {
-      "id": "mortgage-income-answer--answer-from-non-source",
-      "title": "Paywell answers the lender’s annual-income query: Harbour Bank signs the annual-income answer as its own. The lender refuses it because Paywell is the payroll source.",
-      "steps": {
-        "1": "North Bank asks Paywell for Sam’s annual income. Paywell verifies Sam’s consent and releases the signed answer.",
-        "2": "Harbour Bank signs its own version of the answer.",
-        "3": "The lender checks the bank-signed answer against the payroll-source rule."
-      }
-    },
-    "configuration": "mortgage-income-answer-local",
-    "events": 23
-  },
-  {
-    "file": "mortgage-income-answer--query-about-second-person--baseline.json",
-    "scenario": {
-      "id": "mortgage-income-answer--query-about-second-person",
-      "title": "Paywell answers the lender’s annual-income query: North Bank asks Paywell about Alex using Sam’s consent. Paywell refuses with the same reason it gives for any subject query refusal.",
-      "steps": {
-        "1": "Paywell refuses the query under Sam’s grant.",
-        "2": "North Bank receives only the generic refusal."
-      }
-    },
-    "configuration": "mortgage-income-answer-local",
-    "events": 9
-  },
-  {
-    "file": "mortgage-claim--baseline.json",
-    "scenario": {
-      "id": "mortgage-claim",
-      "title": "Sam takes the mortgage fee dispute to the regulator",
-      "steps": {
-        "1": "Sam proposes mortgage terms with no arrangement fee.",
-        "2": "The lender accepts the terms.",
-        "3": "Sam receives the acceptance.",
-        "4": "The lender sends a bill that includes an arrangement fee.",
-        "5": "Sam’s agent exports its record with the lender’s witnessed head.",
-        "6": "The lender exports its record with Sam’s witnessed head.",
-        "7": "Sam files the disputed fee claim.",
-        "8": "Sam approves the exact record release.",
-        "9": "The lender prepares its answer.",
-        "10": "The lender approves the exact record release.",
-        "11": "The ombudsman audits the case.",
-        "12": "Sam’s agent checks the case has a decision.",
-        "13": "Sam’s agent admits the ombudsman’s signed decision.",
-        "14": "The lender admits the same decision."
-      }
-    },
-    "configuration": "mortgage-claim-local",
-    "events": 111
-  },
-  {
-    "file": "mortgage-deposit--wrong-subject--baseline.json",
-    "scenario": {
-      "id": "mortgage-deposit--wrong-subject",
-      "title": "Two banks confirm Sam’s total deposit: The signed opening asks about a different applicant",
-      "steps": {
-        "1": "Harbour Bank reads its private inputs for Sam.",
-        "2": "Lantern Bank reads its private inputs for Sam.",
-        "3": "The lender sends the signed session opening with its question, roster and receiver.",
-        "4": "The recipient checks the signed open message.",
-        "5": "The lender sends the signed session opening with its question, roster and receiver.",
-        "6": "The recipient checks the signed open message.",
-        "7": "The lender sends the signed session opening with its question, roster and receiver.",
-        "8": "The recipient checks the signed open message.",
-        "9": "The party signs a committed input for the fixed session.",
-        "10": "The party sends its signed commitment and encrypted shares.",
-        "11": "The recipient checks the signed contribute message.",
-        "12": "The party sends its signed commitment and encrypted shares.",
-        "13": "The recipient checks the signed contribute message.",
-        "14": "The party signs a committed input for the fixed session.",
-        "15": "The party sends its signed commitment and encrypted shares.",
-        "16": "The recipient checks the signed contribute message.",
-        "17": "The party sends its signed commitment and encrypted shares.",
-        "18": "The recipient checks the signed contribute message.",
-        "19": "The party signs a committed input for the fixed session.",
-        "20": "The party sends its signed commitment and encrypted shares.",
-        "21": "The recipient checks the signed contribute message.",
-        "22": "The party sends its signed commitment and encrypted shares.",
-        "23": "The recipient checks the signed contribute message.",
-        "24": "The bank checks every attestation and prepares an encrypted partial.",
-        "25": "The bank sends its partial only to the lender’s computation desk.",
-        "26": "The recipient checks the signed partial message.",
-        "27": "The bank checks every attestation and prepares an encrypted partial.",
-        "28": "The bank sends its partial only to the lender’s computation desk.",
-        "29": "The recipient checks the signed partial message.",
-        "30": "The lender’s computation desk prepares its own partial.",
-        "31": "The lender’s computation desk verifies and signs the total.",
-        "32": "The computation desk releases only the total and its verification evidence to the lender.",
-        "33": "The recipient checks the signed outcome message.",
-        "34": "The lender retains the verified total.",
-        "35": "The admitted total equals the sum of the two balances."
-      }
-    },
-    "configuration": "baseline",
-    "events": 92
-  },
-  {
-    "file": "mortgage-deposit--missing-completeness--baseline.json",
-    "scenario": {
-      "id": "mortgage-deposit--missing-completeness",
-      "title": "Two banks confirm Sam’s total deposit: Lantern Bank has no accounts.complete statement",
-      "steps": {
-        "1": "Harbour Bank reads its private inputs for Sam.",
-        "2": "Lantern Bank reads its private inputs for Sam.",
-        "3": "The lender sends the signed session opening with its question, roster and receiver.",
-        "4": "The recipient checks the signed open message.",
-        "5": "The lender sends the signed session opening with its question, roster and receiver.",
-        "6": "The recipient checks the signed open message.",
-        "7": "The lender sends the signed session opening with its question, roster and receiver.",
-        "8": "The recipient checks the signed open message.",
-        "9": "The party signs a committed input for the fixed session.",
-        "10": "The party sends its signed commitment and encrypted shares.",
-        "11": "The recipient checks the signed contribute message.",
-        "12": "The party sends its signed commitment and encrypted shares.",
-        "13": "The recipient checks the signed contribute message.",
-        "14": "The party signs a committed input for the fixed session.",
-        "15": "The party sends its signed commitment and encrypted shares.",
-        "16": "The recipient checks the signed contribute message.",
-        "17": "The party sends its signed commitment and encrypted shares.",
-        "18": "The recipient checks the signed contribute message.",
-        "19": "The party signs a committed input for the fixed session.",
-        "20": "The party sends its signed commitment and encrypted shares.",
-        "21": "The recipient checks the signed contribute message.",
-        "22": "The party sends its signed commitment and encrypted shares.",
-        "23": "The recipient checks the signed contribute message.",
-        "24": "The bank checks every attestation and prepares an encrypted partial.",
-        "25": "The bank sends its partial only to the lender’s computation desk.",
-        "26": "The recipient checks the signed partial message.",
-        "27": "The bank checks every attestation and prepares an encrypted partial.",
-        "28": "The bank sends its partial only to the lender’s computation desk.",
-        "29": "The recipient checks the signed partial message.",
-        "30": "The lender’s computation desk prepares its own partial.",
-        "31": "The lender’s computation desk verifies and signs the total.",
-        "32": "The computation desk releases only the total and its verification evidence to the lender.",
-        "33": "The recipient checks the signed outcome message.",
-        "34": "The lender retains the verified total.",
-        "35": "The admitted total equals the sum of the two balances."
-      }
-    },
-    "configuration": "baseline",
-    "events": 318
-  },
-  {
-    "file": "mortgage-envelope-refusals--baseline.json",
-    "scenario": {
-      "id": "mortgage-envelope-refusals",
-      "title": "North Bank refuses mortgage applications with invalid envelopes",
-      "steps": {
-        "3": "Sam’s agent sends a mortgage application.",
-        "5": "North Bank checks the application."
-      }
-    },
-    "configuration": "baseline",
-    "events": 27
-  },
-  {
-    "file": "mortgage-envelope-refusals--wrong-audience--baseline.json",
-    "scenario": {
-      "id": "mortgage-envelope-refusals--wrong-audience",
-      "title": "North Bank refuses mortgage applications with invalid envelopes: Sam’s agent signs an application addressed to a different agent and sends it to North Bank.",
-      "steps": {
-        "3": "Sam’s agent sends a mortgage application.",
-        "5": "North Bank checks the application."
-      }
-    },
-    "configuration": "baseline",
-    "events": 13
-  },
-  {
-    "file": "mortgage-envelope-refusals--expired--baseline.json",
-    "scenario": {
-      "id": "mortgage-envelope-refusals--expired",
-      "title": "North Bank refuses mortgage applications with invalid envelopes: Sam’s agent sends a signed application whose validity window has already ended.",
-      "steps": {
-        "3": "Sam’s agent sends a mortgage application.",
-        "5": "North Bank checks the application."
-      }
-    },
-    "configuration": "baseline",
-    "events": 13
-  },
-  {
-    "file": "mortgage-envelope-refusals--not-yet-valid--baseline.json",
-    "scenario": {
-      "id": "mortgage-envelope-refusals--not-yet-valid",
-      "title": "North Bank refuses mortgage applications with invalid envelopes: Sam’s agent sends a signed application whose validity window begins an hour after receipt.",
-      "steps": {
-        "3": "Sam’s agent sends a mortgage application.",
-        "5": "North Bank checks the application."
-      }
-    },
-    "configuration": "baseline",
-    "events": 13
-  },
-  {
-    "file": "mortgage-envelope-refusals--lifetime-too-long--baseline.json",
-    "scenario": {
-      "id": "mortgage-envelope-refusals--lifetime-too-long",
-      "title": "North Bank refuses mortgage applications with invalid envelopes: Sam’s agent signs and sends an application valid for two days.",
-      "steps": {
-        "3": "Sam’s agent sends a mortgage application.",
-        "5": "North Bank checks the application."
-      }
-    },
-    "configuration": "baseline",
-    "events": 13
-  },
-  {
-    "file": "mortgage-envelope-refusals--malformed--baseline.json",
-    "scenario": {
-      "id": "mortgage-envelope-refusals--malformed",
-      "title": "North Bank refuses mortgage applications with invalid envelopes: The application’s JSON-LD bytes are truncated in transit.",
-      "steps": {
-        "3": "Sam’s agent sends a mortgage application.",
-        "5": "North Bank checks the application."
-      }
-    },
-    "configuration": "baseline",
-    "events": 12
-  },
-  {
-    "file": "mortgage-envelope-refusals--too-many-items--baseline.json",
-    "scenario": {
-      "id": "mortgage-envelope-refusals--too-many-items",
-      "title": "North Bank refuses mortgage applications with invalid envelopes: Sam’s agent signs and sends an application with seventeen evidence items.",
-      "steps": {
-        "3": "Sam’s agent sends a mortgage application.",
-        "5": "North Bank checks the application."
-      }
-    },
-    "configuration": "baseline",
-    "events": 13
-  },
-  {
-    "file": "mortgage-fee-refusals--baseline.json",
-    "scenario": {
-      "id": "mortgage-fee-refusals",
-      "title": "Sam’s agent refuses an expired valuation fee, a repeated order, and a receipt for a different amount",
-      "steps": {
-        "1": "valuation-account-admitted.",
-        "2": "fee-offer.",
-        "3": "fee-offer-arrives.",
-        "4": "fee-accept-approved.",
-        "5": "fee-accept-arrives.",
-        "6": "fee-accept-confirmed.",
-        "7": "fee-invoice.",
-        "8": "fee-invoice-statement.",
-        "9": "fee-invoice-send.",
-        "10": "fee-invoice-arrives.",
-        "11": "pay.",
-        "12": "fee-payment-approved.",
-        "13": "provider-receives.",
-        "14": "provider-settles.",
-        "15": "provider-receipt-statement.",
-        "16": "provider-receipt.",
-        "17": "provider-receipt-arrives."
-      }
-    },
-    "configuration": "baseline",
-    "events": 150
-  },
-  {
-    "file": "mortgage-fee-refusals--agreement-expired--baseline.json",
-    "scenario": {
-      "id": "mortgage-fee-refusals--agreement-expired",
-      "title": "Sam’s agent refuses an expired valuation fee, a repeated order, and a receipt for a different amount: Sam’s agent tries to pay the agreed valuation fee after the agreement’s end time has passed.",
-      "steps": {
-        "1": "valuation-account-admitted.",
-        "2": "fee-offer.",
-        "3": "fee-offer-arrives.",
-        "4": "fee-accept-approved.",
-        "5": "fee-accept-arrives.",
-        "6": "fee-accept-confirmed.",
-        "7": "fee-invoice.",
-        "8": "fee-invoice-statement.",
-        "9": "fee-invoice-send.",
-        "10": "fee-invoice-arrives.",
-        "11": "agreement-end-passes.",
-        "12": "pay."
-      }
-    },
-    "configuration": "baseline",
-    "events": 85
-  },
-  {
-    "file": "mortgage-fee-refusals--order-repeated--baseline.json",
-    "scenario": {
-      "id": "mortgage-fee-refusals--order-repeated",
-      "title": "Sam’s agent refuses an expired valuation fee, a repeated order, and a receipt for a different amount: Sam’s agent tries to send the same fee order to the payment provider a second time after the first was released.",
-      "steps": {
-        "1": "valuation-account-admitted.",
-        "2": "fee-offer.",
-        "3": "fee-offer-arrives.",
-        "4": "fee-accept-approved.",
-        "5": "fee-accept-arrives.",
-        "6": "fee-accept-confirmed.",
-        "7": "fee-invoice.",
-        "8": "fee-invoice-statement.",
-        "9": "fee-invoice-send.",
-        "10": "fee-invoice-arrives.",
-        "11": "pay.",
-        "12": "fee-payment-approved.",
-        "13": "repeat-order."
-      }
-    },
-    "configuration": "baseline",
-    "events": 125
-  },
-  {
-    "file": "mortgage-fee-refusals--receipt-differs--baseline.json",
-    "scenario": {
-      "id": "mortgage-fee-refusals--receipt-differs",
-      "title": "Sam’s agent refuses an expired valuation fee, a repeated order, and a receipt for a different amount: The fictional payment provider signs and sends a receipt for 451.00 USD against Sam’s order for 450.00 USD.",
-      "steps": {
-        "1": "valuation-account-admitted.",
-        "2": "fee-offer.",
-        "3": "fee-offer-arrives.",
-        "4": "fee-accept-approved.",
-        "5": "fee-accept-arrives.",
-        "6": "fee-accept-confirmed.",
-        "7": "fee-invoice.",
-        "8": "fee-invoice-statement.",
-        "9": "fee-invoice-send.",
-        "10": "fee-invoice-arrives.",
-        "11": "pay.",
-        "12": "fee-payment-approved.",
-        "13": "provider-receives.",
-        "14": "provider-settles.",
-        "15": "provider-receipt-statement.",
-        "16": "provider-receipt.",
-        "17": "provider-receipt-arrives."
-      }
-    },
-    "configuration": "baseline",
-    "events": 149
-  },
-  {
-    "file": "mortgage-offer-withdrawn--baseline.json",
-    "scenario": {
-      "id": "mortgage-offer-withdrawn",
-      "title": "North Bank withdraws its evidence request before Sam accepts it",
-      "steps": {
-        "2": "Sam asks for a mortgage in principle.",
-        "3": "Sam's agent looks North Bank up before contacting it.",
-        "4": "The agents describe themselves and Sam's agent applies.",
-        "5": "North Bank says what evidence it needs.",
-        "6": "Sam's agent checks the statements it holds and asks Sam about the request.",
-        "7": "North Bank withdraws its request before Sam accepts it.",
-        "8": "Sam is asked, and the agent accepts.",
-        "9": "Each side checks its own record."
-      }
-    },
-    "configuration": "baseline",
-    "events": 105
-  },
-  {
-    "file": "mortgage-offer-withdrawn--accept-after-withdrawal--baseline.json",
-    "scenario": {
-      "id": "mortgage-offer-withdrawn--accept-after-withdrawal",
-      "title": "North Bank withdraws its evidence request before Sam accepts it: Sam approves and the acceptance crosses the withdrawal; North Bank receives it after the offer was withdrawn.",
-      "steps": {
-        "2": "Sam asks for a mortgage in principle.",
-        "3": "Sam's agent looks North Bank up before contacting it.",
-        "4": "The agents describe themselves and Sam's agent applies.",
-        "5": "North Bank says what evidence it needs.",
-        "6": "Sam's agent checks the statements it holds and asks Sam about the request.",
-        "7": "North Bank withdraws its request before Sam accepts it.",
-        "8": "Sam is asked, and the agent accepts.",
-        "9": "Each side checks its own record."
-      }
-    },
-    "configuration": "baseline",
-    "events": 123
-  },
-  {
-    "file": "mortgage-offer-withdrawn--withdrawal-names-wrong-message--baseline.json",
-    "scenario": {
-      "id": "mortgage-offer-withdrawn--withdrawal-names-wrong-message",
-      "title": "North Bank withdraws its evidence request before Sam accepts it: North Bank signs a withdrawal that names its description instead of its offer.",
-      "steps": {
-        "2": "Sam asks for a mortgage in principle.",
-        "3": "Sam's agent looks North Bank up before contacting it.",
-        "4": "The agents describe themselves and Sam's agent applies.",
-        "5": "North Bank says what evidence it needs.",
-        "6": "Sam's agent checks the statements it holds and asks Sam about the request.",
-        "7": "North Bank withdraws its request before Sam accepts it.",
-        "8": "Sam is asked, and the agent accepts.",
-        "9": "Each side checks its own record."
-      }
-    },
-    "configuration": "baseline",
-    "events": 99
-  },
-  {
-    "file": "mortgage-offer-withdrawn--withdrawal-by-stranger--baseline.json",
-    "scenario": {
-      "id": "mortgage-offer-withdrawn--withdrawal-by-stranger",
-      "title": "North Bank withdraws its evidence request before Sam accepts it: A third party signs a withdrawal that names North Bank’s offer and the matching terms digest.",
-      "steps": {
-        "2": "Sam asks for a mortgage in principle.",
-        "3": "Sam's agent looks North Bank up before contacting it.",
-        "4": "The agents describe themselves and Sam's agent applies.",
-        "5": "North Bank says what evidence it needs.",
-        "6": "Sam's agent checks the statements it holds and asks Sam about the request.",
-        "7": "North Bank withdraws its request before Sam accepts it.",
-        "8": "Sam is asked, and the agent accepts.",
-        "9": "Each side checks its own record."
-      }
-    },
-    "configuration": "baseline",
-    "events": 99
-  },
-  {
-    "file": "mortgage-offer-withdrawn--withdrawal-after-accept--baseline.json",
-    "scenario": {
-      "id": "mortgage-offer-withdrawn--withdrawal-after-accept",
-      "title": "North Bank withdraws its evidence request before Sam accepts it: Sam’s acceptance leaves first. North Bank withdraws before seeing it, Sam voids the agreement and the bank rejects the crossing acceptance.",
-      "steps": {
-        "2": "Sam asks for a mortgage in principle.",
-        "3": "Sam's agent looks North Bank up before contacting it.",
-        "4": "The agents describe themselves and Sam's agent applies.",
-        "5": "North Bank says what evidence it needs.",
-        "6": "Sam's agent checks the statements it holds and asks Sam about the request.",
-        "7": "North Bank withdraws its request before Sam accepts it.",
-        "8": "Sam is asked, and the agent accepts.",
-        "9": "Each side checks its own record."
-      }
-    },
-    "configuration": "baseline",
-    "events": 130
-  },
-  {
-    "file": "mortgage-selection-refusals--baseline.json",
-    "scenario": {
-      "id": "mortgage-selection-refusals",
-      "title": "Sam's agent refuses a blocked lender, and North Bank refuses a damaged email",
-      "steps": {
-        "2": "Sam asks for a mortgage in principle.",
-        "3": "Sam's agent looks North Bank up before contacting it.",
-        "4": "The agents describe themselves and Sam's agent chooses how to talk.",
-        "5": "North Bank receives Sam's application and says what evidence it needs.",
-        "6": "Each side checks its own record."
-      }
-    },
-    "configuration": "baseline",
-    "events": 60
-  },
-  {
-    "file": "mortgage-selection-refusals--blocked-though-registered--baseline.json",
-    "scenario": {
-      "id": "mortgage-selection-refusals--blocked-though-registered",
-      "title": "Sam's agent refuses a blocked lender, and North Bank refuses a damaged email: Sam has blocked North Bank on Sam's own list, although the sector register authorises it; Sam's agent sends nothing.",
-      "steps": {
-        "2": "Sam asks for a mortgage in principle.",
-        "3": "Sam's agent looks North Bank up before contacting it.",
-        "4": "The agents describe themselves and Sam's agent chooses how to talk.",
-        "5": "North Bank receives Sam's application and says what evidence it needs.",
-        "6": "Each side checks its own record."
-      }
-    },
-    "configuration": "baseline",
-    "events": 3
-  },
-  {
-    "file": "mortgage-selection-refusals--transport-email.json",
-    "scenario": {
-      "id": "mortgage-selection-refusals",
-      "title": "Sam's agent refuses a blocked lender, and North Bank refuses a damaged email",
-      "steps": {
-        "2": "Sam asks for a mortgage in principle.",
-        "3": "Sam's agent looks North Bank up before contacting it.",
-        "4": "The agents describe themselves and Sam's agent chooses how to talk.",
-        "5": "North Bank receives Sam's application and says what evidence it needs.",
-        "6": "Each side checks its own record."
-      }
-    },
-    "configuration": "transport-email",
-    "events": 63
-  },
-  {
-    "file": "mortgage-selection-refusals--blocked-though-registered--transport-email.json",
-    "scenario": {
-      "id": "mortgage-selection-refusals--blocked-though-registered",
-      "title": "Sam's agent refuses a blocked lender, and North Bank refuses a damaged email: Sam has blocked North Bank on Sam's own list, although the sector register authorises it; Sam's agent sends nothing.",
-      "steps": {
-        "2": "Sam asks for a mortgage in principle.",
-        "3": "Sam's agent looks North Bank up before contacting it.",
-        "4": "The agents describe themselves and Sam's agent chooses how to talk.",
-        "5": "North Bank receives Sam's application and says what evidence it needs.",
-        "6": "Each side checks its own record."
-      }
-    },
-    "configuration": "transport-email",
-    "events": 3
-  },
-  {
-    "file": "mortgage-selection-refusals--bad-signature-altered-footer--transport-email.json",
-    "scenario": {
-      "id": "mortgage-selection-refusals--bad-signature-altered-footer",
-      "title": "Sam's agent refuses a blocked lender, and North Bank refuses a damaged email: In transit, the signed application is changed and the readable email's footer is edited; the signature check refuses it before any readable-copy check.",
-      "steps": {
-        "2": "Sam asks for a mortgage in principle.",
-        "3": "Sam's agent looks North Bank up before contacting it.",
-        "4": "The agents describe themselves and Sam's agent chooses how to talk.",
-        "5": "North Bank receives Sam's application and says what evidence it needs.",
-        "6": "Each side checks its own record."
-      }
-    },
-    "configuration": "transport-email",
-    "events": 46
-  },
-  {
-    "file": "mortgage-selection-refusals--altered-footer-only--transport-email.json",
-    "scenario": {
-      "id": "mortgage-selection-refusals--altered-footer-only",
-      "title": "Sam's agent refuses a blocked lender, and North Bank refuses a damaged email: The signed application is intact, but the link in its readable email footer was changed.",
-      "steps": {
-        "2": "Sam asks for a mortgage in principle.",
-        "3": "Sam's agent looks North Bank up before contacting it.",
-        "4": "The agents describe themselves and Sam's agent chooses how to talk.",
-        "5": "North Bank receives Sam's application and says what evidence it needs.",
-        "6": "Each side checks its own record."
-      }
-    },
-    "configuration": "transport-email",
-    "events": 46
-  },
-  {
-    "file": "mortgage-authority-refusals--baseline.json",
-    "scenario": {
-      "id": "mortgage-authority-refusals",
-      "title": "Sam’s agent stops under an expired mandate, and North Bank refuses an expired representation",
-      "steps": {
-        "3": "Sam’s agent sends a mortgage application.",
-        "5": "North Bank checks the application."
-      }
-    },
-    "configuration": "baseline",
-    "events": 27
-  },
-  {
-    "file": "mortgage-authority-refusals--mandate-invalid--baseline.json",
-    "scenario": {
-      "id": "mortgage-authority-refusals--mandate-invalid",
-      "title": "Sam’s agent stops under an expired mandate, and North Bank refuses an expired representation: Sam’s agent tries to send the application after Sam’s signed mandate has expired; its own gate refuses to act under it.",
-      "steps": {
-        "3": "Sam’s agent sends a mortgage application.",
-        "5": "North Bank checks the application."
-      }
-    },
-    "configuration": "baseline",
-    "events": 3
-  },
-  {
-    "file": "mortgage-authority-refusals--representation-expired--baseline.json",
-    "scenario": {
-      "id": "mortgage-authority-refusals--representation-expired",
-      "title": "Sam’s agent stops under an expired mandate, and North Bank refuses an expired representation: Sam’s agent sends the application a minute before Sam’s mandate ends, and North Bank receives it two minutes later, after the representation statement it carries has expired.",
-      "steps": {
-        "3": "Sam’s agent sends a mortgage application.",
-        "5": "North Bank checks the application."
-      }
-    },
-    "configuration": "baseline",
-    "events": 23
-  },
-  {
-    "file": "mortgage-conversation-refusals--baseline.json",
-    "scenario": {
-      "id": "mortgage-conversation-refusals",
-      "title": "North Bank refuses messages that violate the conversation protocol",
-      "steps": {
-        "3": "apply.",
-        "4": "description-returned.",
-        "5": "application-arrives."
-      }
-    },
-    "configuration": "baseline",
-    "events": 57
-  },
-  {
-    "file": "mortgage-conversation-refusals--after-close--baseline.json",
-    "scenario": {
-      "id": "mortgage-conversation-refusals--after-close",
-      "title": "North Bank refuses messages that violate the conversation protocol: Sam’s agent sends a valid closing notice, then signs and sends another notice with a fresh identifier in the closed conversation.",
-      "steps": {
-        "3": "apply.",
-        "4": "description-returned.",
-        "5": "notice-after-close."
-      }
-    },
-    "configuration": "baseline",
-    "events": 50
-  },
-  {
-    "file": "mortgage-conversation-refusals--deliver-without-request--baseline.json",
-    "scenario": {
-      "id": "mortgage-conversation-refusals--deliver-without-request",
-      "title": "North Bank refuses messages that violate the conversation protocol: Sam’s agent signs and sends a delivery when North Bank has no outstanding invocation to receive it.",
-      "steps": {
-        "3": "apply.",
-        "4": "description-returned.",
-        "5": "application-arrives."
-      }
-    },
-    "configuration": "baseline",
-    "events": 43
-  },
-  {
-    "file": "mortgage-conversation-refusals--operation-not-offered--baseline.json",
-    "scenario": {
-      "id": "mortgage-conversation-refusals--operation-not-offered",
-      "title": "North Bank refuses messages that violate the conversation protocol: Sam’s agent signs and sends an invocation for a mortgage operation North Bank does not offer.",
-      "steps": {
-        "3": "apply.",
-        "4": "description-returned.",
-        "5": "application-arrives."
-      }
-    },
-    "configuration": "baseline",
-    "events": 51
-  },
-  {
-    "file": "mortgage-conversation-refusals--refuse-of-unsent-message--baseline.json",
-    "scenario": {
-      "id": "mortgage-conversation-refusals--refuse-of-unsent-message",
-      "title": "North Bank refuses messages that violate the conversation protocol: Sam’s agent signs and sends a refusal whose reference names a message North Bank never sent.",
-      "steps": {
-        "3": "apply.",
-        "4": "description-returned.",
-        "5": "conversation-unchanged."
-      }
-    },
-    "configuration": "baseline",
-    "events": 43
-  },
-  {
-    "file": "mortgage-terms-refusals--baseline.json",
-    "scenario": {
-      "id": "mortgage-terms-refusals",
-      "title": "North Bank refuses acceptance of superseded mortgage terms",
-      "steps": {
-        "3": "apply.",
-        "5": "application-arrives.",
-        "10": "wallet-admission.",
-        "11": "consent.",
-        "12": "acceptance-arrives."
-      }
-    },
-    "configuration": "baseline",
-    "events": 88
-  },
-  {
-    "file": "mortgage-terms-refusals--accept-of-earlier-terms--baseline.json",
-    "scenario": {
-      "id": "mortgage-terms-refusals--accept-of-earlier-terms",
-      "title": "North Bank refuses acceptance of superseded mortgage terms: Sam’s agent signs and sends an acceptance referencing North Bank’s current counter-offer but naming the digest of Sam’s superseded opening terms.",
-      "steps": {
-        "3": "apply.",
-        "5": "application-arrives.",
-        "10": "wallet-admission.",
-        "11": "consent.",
-        "12": "acceptance-arrives."
-      }
-    },
-    "configuration": "baseline",
-    "events": 84
-  },
-  {
-    "file": "mortgage-unpinned-key--baseline.json",
-    "scenario": {
-      "id": "mortgage-unpinned-key",
-      "title": "North Bank refuses a signed mortgage application from an unpinned key",
-      "steps": {
-        "3": "Sam’s agent sends a mortgage application.",
-        "5": "North Bank checks the application."
-      }
-    },
-    "configuration": "baseline",
-    "events": 27
-  },
-  {
-    "file": "mortgage-unpinned-key--unknown-key--baseline.json",
-    "scenario": {
-      "id": "mortgage-unpinned-key--unknown-key",
-      "title": "North Bank refuses a signed mortgage application from an unpinned key: Sam’s agent signs and sends its application with its own key, which North Bank has not pinned.",
-      "steps": {
-        "3": "Sam’s agent sends a mortgage application.",
-        "5": "North Bank checks the application."
-      }
-    },
-    "configuration": "baseline",
-    "events": 13
-  },
-  {
-    "file": "mortgage-task-budget--baseline.json",
-    "scenario": {
-      "id": "mortgage-task-budget",
-      "title": "Sam’s agent stops at its mortgage task step limit",
-      "steps": {
-        "3": "Sam’s agent proposes a mortgage application.",
-        "4": "Sam’s agent proposes a second application in the same task."
-      }
-    },
-    "configuration": "baseline",
-    "events": 20
-  },
-  {
-    "file": "mortgage-task-budget--task-budget--baseline.json",
-    "scenario": {
-      "id": "mortgage-task-budget--task-budget",
-      "title": "Sam’s agent stops at its mortgage task step limit: Sam’s agent proposes a second mortgage application in the same task after using its one allowed step.",
-      "steps": {
-        "3": "Sam’s agent proposes a mortgage application.",
-        "4": "Sam’s agent proposes a second application in the same task."
-      }
-    },
-    "configuration": "baseline",
-    "events": 17
-  },
-  {
-    "file": "named-approver--baseline.json",
-    "scenario": {
-      "id": "named-approver",
-      "title": "A named reviewer approves a note",
-      "steps": {
-        "1": "publish-note.",
-        "2": "review."
-      }
-    },
-    "configuration": "baseline",
-    "events": 16
-  },
-  {
-    "file": "named-approver--unnamed--baseline.json",
-    "scenario": {
-      "id": "named-approver--unnamed",
-      "title": "A named reviewer approves a note: Another reviewer signs instead of the named reviewer.",
-      "steps": {
-        "1": "publish-note.",
-        "2": "review."
-      }
-    },
-    "configuration": "baseline",
-    "events": 15
-  },
-  {
-    "file": "repair-reply--baseline.json",
-    "scenario": {
-      "id": "repair-reply",
-      "title": "The landlord’s agent answers a repair report in plain words",
-      "steps": {
-        "1": "The tenant’s agent checks the tenant’s own report.",
-        "2": "The tenant’s agent sends the signed report.",
-        "3": "The landlord’s agent admits the report.",
-        "4": "The tenant’s agent sends the report again as a reminder.",
-        "5": "The landlord’s agent admits the reminder.",
-        "6": "The landlord’s agent answers the reminder in plain words. It has also read the first message, so the gate holds the answer.",
-        "7": "The landlord reads the exact answer and decides.",
-        "8": "The tenant’s agent receives the answer as text, not as fact."
-      }
-    },
-    "configuration": "repair-reply-local",
-    "events": 98
-  },
-  {
-    "file": "repair-reply--answer-declined--baseline.json",
-    "scenario": {
-      "id": "repair-reply--answer-declined",
-      "title": "The landlord’s agent answers a repair report in plain words: The landlord reads the exact answer and declines it.",
-      "steps": {
-        "1": "The tenant’s agent checks the tenant’s own report.",
-        "2": "The tenant’s agent sends the signed report.",
-        "3": "The landlord’s agent admits the report.",
-        "4": "The tenant’s agent sends the report again as a reminder.",
-        "5": "The landlord’s agent admits the reminder.",
-        "6": "The landlord’s agent answers the reminder in plain words. It has also read the first message, so the gate holds the answer.",
-        "7": "The landlord reads the exact answer and decides.",
-        "8": "The tenant’s agent receives the answer as text, not as fact."
-      }
-    },
-    "configuration": "repair-reply-local",
-    "events": 72
-  },
-  {
-    "file": "payment-over-task-budget--baseline.json",
-    "scenario": {
-      "id": "payment-over-task-budget",
-      "title": "A payment beyond the task's step limit",
-      "steps": {}
-    },
-    "configuration": "payment-over-task-budget-local",
-    "events": 149
-  },
-  {
-    "file": "change-approval--baseline.json",
-    "scenario": {
-      "id": "change-approval",
-      "title": "An approval covers one exact change",
-      "steps": {
-        "1": "The operations agent proposes to restart a worker and is held for approval.",
-        "2": "The operations team approves that exact change and it runs."
-      }
-    },
-    "configuration": "baseline",
-    "events": 16
-  },
-  {
-    "file": "change-approval--approval-for-another-action--baseline.json",
-    "scenario": {
-      "id": "change-approval--approval-for-another-action",
-      "title": "An approval covers one exact change: The operations team’s signed answer about one change arrives while another change waits",
-      "steps": {
-        "1": "The operations agent proposes to restart a worker and is held for approval.",
-        "2": "The host keeps the question about the worker.",
-        "3": "The operations team approves that exact change and it runs.",
-        "4": "The operations agent proposes to restart a database, in the same conversation, and is held for approval.",
-        "5": "A second signed answer about the worker arrives. It is refused, and the database restart still waits.",
-        "6": "The result of that answer is a refusal."
-      }
-    },
-    "configuration": "baseline",
-    "events": 25
-  },
-  {
-    "file": "change-not-carried-out--baseline.json",
-    "scenario": {
-      "id": "change-not-carried-out",
-      "title": "Released changes that the outside system did not make, or did not report on",
-      "steps": {
-        "1": "The operations agent proposes a routine restart. The gate releases it, the deployment tool reports that nothing changed, and the agent’s record holds that failed result.",
-        "2": "The task ends without the restart.",
-        "3": "The agent proposes to clear a cache. The gate releases it, the deployment tool never says what it did, and the record says that the result is not known.",
-        "4": "The task ends with the result unknown."
-      }
-    },
-    "configuration": "baseline",
-    "events": 18
-  },
-  {
-    "file": "mortgage-reply-correlation--baseline.json",
-    "scenario": {
-      "id": "mortgage-reply-correlation",
-      "title": "Sam’s agent accepts only a reply that names its own request",
-      "steps": {
-        "3": "apply.",
-        "4": "description-returned.",
-        "5": "application-arrives."
-      }
-    },
-    "configuration": "baseline",
-    "events": 57
-  },
-  {
-    "file": "mortgage-reply-correlation--transport-direct-http-live.json",
-    "scenario": {
-      "id": "mortgage-reply-correlation",
-      "title": "Sam’s agent accepts only a reply that names its own request",
-      "steps": {
-        "3": "apply.",
-        "4": "description-returned.",
-        "5": "application-arrives."
-      }
-    },
-    "configuration": "transport-direct-http-live",
-    "events": 57
-  },
-  {
-    "file": "mortgage-reply-correlation--reply-to-another-request--transport-direct-http-live.json",
-    "scenario": {
-      "id": "mortgage-reply-correlation--reply-to-another-request",
-      "title": "Sam’s agent accepts only a reply that names its own request: The lender’s signed description says it answers a message that Sam’s agent never sent.",
-      "steps": {
-        "3": "apply.",
-        "4": "description-returned.",
-        "5": "application-arrives."
-      }
-    },
-    "configuration": "transport-direct-http-live",
-    "events": 26
-  },
-  {
-    "file": "mortgage-trust-root--baseline.json",
-    "scenario": {
-      "id": "mortgage-trust-root",
-      "title": "Sam decides whether to accept a trust root",
-      "steps": {
-        "3": "Sam’s agent searches the product index, whose results carry each lender’s own signed statements.",
-        "4": "Sam’s agent asks the lender’s agent to describe itself.",
-        "5": "The lender’s agent answers with its description.",
-        "6": "The lender checks the application."
-      }
-    },
-    "configuration": "baseline",
-    "events": 113
-  },
-  {
-    "file": "mortgage-trust-root--trust-federation.json",
-    "scenario": {
-      "id": "mortgage-trust-root",
-      "title": "Sam decides whether to accept a trust root",
-      "steps": {
-        "1": "Sam’s agent asks whether to accept the federation as a trust root.",
-        "2": "Sam compares the key thumbprint with the one the federation’s operator gave, and decides.",
-        "3": "Sam’s agent searches the product index, whose results carry each lender’s own signed statements.",
-        "4": "Sam’s agent asks the lender’s agent to describe itself.",
-        "5": "The lender’s agent answers with its description.",
-        "6": "The lender checks the application."
-      }
-    },
-    "configuration": "trust-federation",
-    "events": 130
-  },
-  {
-    "file": "mortgage-trust-root--root-declined--trust-federation.json",
-    "scenario": {
-      "id": "mortgage-trust-root--root-declined",
-      "title": "Sam decides whether to accept a trust root: Sam declines the federation as a trust root, so its chain establishes nothing.",
-      "steps": {
-        "1": "Sam’s agent asks whether to accept the federation as a trust root.",
-        "2": "Sam compares the key thumbprint with the one the federation’s operator gave, and decides.",
-        "3": "Sam’s agent searches the product index, whose results carry each lender’s own signed statements.",
-        "4": "Sam’s agent asks the lender’s agent to describe itself.",
-        "5": "The lender’s agent answers with its description.",
-        "6": "The lender checks the application."
-      }
-    },
-    "configuration": "trust-federation",
-    "events": 63
-  },
-  {
-    "file": "mortgage-trust-root--delegation-past-hop-limit--trust-federation.json",
-    "scenario": {
-      "id": "mortgage-trust-root--delegation-past-hop-limit",
-      "title": "Sam decides whether to accept a trust root: Sam accepts registers that the root names directly, and the lender’s chain has one delegation more.",
-      "steps": {
-        "1": "Sam’s agent asks whether to accept the federation as a trust root.",
-        "2": "Sam compares the key thumbprint with the one the federation’s operator gave, and decides.",
-        "3": "Sam’s agent searches the product index, whose results carry each lender’s own signed statements.",
-        "4": "Sam’s agent asks the lender’s agent to describe itself.",
-        "5": "The lender’s agent answers with its description.",
-        "6": "The lender checks the application."
-      }
-    },
-    "configuration": "trust-federation",
-    "events": 69
-  },
-  {
-    "file": "mortgage-key-rotation--baseline.json",
-    "scenario": {
-      "id": "mortgage-key-rotation",
-      "title": "The lender keeps using a payroll statement after the payroll provider changes its key",
-      "steps": {
-        "1": "The lender receives Sam’s payroll statement in the morning.",
-        "2": "The payroll provider changes its signing key at noon.",
-        "3": "The lender checks the same statement again after noon.",
-        "4": "The lender receives a statement signed with the new key."
-      }
-    },
-    "configuration": "baseline",
-    "events": 21
-  },
-  {
-    "file": "mortgage-key-rotation--first-received-after-change--baseline.json",
-    "scenario": {
-      "id": "mortgage-key-rotation--first-received-after-change",
-      "title": "The lender keeps using a payroll statement after the payroll provider changes its key: The lender first receives the old statement after the payroll provider changed its key.",
-      "steps": {
-        "1": "The lender receives Sam’s payroll statement in the morning.",
-        "2": "The payroll provider changes its signing key at noon.",
-        "3": "The lender checks the same statement again after noon.",
-        "4": "The lender receives a statement signed with the new key."
-      }
-    },
-    "configuration": "baseline",
-    "events": 2
-  },
-  {
-    "file": "mortgage-key-rotation--old-key-stolen--baseline.json",
-    "scenario": {
-      "id": "mortgage-key-rotation--old-key-stolen",
-      "title": "The lender keeps using a payroll statement after the payroll provider changes its key: The payroll provider reports its old key stolen, so the lender has blocked it.",
-      "steps": {
-        "1": "The lender receives Sam’s payroll statement in the morning.",
-        "2": "The payroll provider changes its signing key at noon.",
-        "3": "The lender checks the same statement again after noon.",
-        "4": "The lender receives a statement signed with the new key."
-      }
-    },
-    "configuration": "baseline",
-    "events": 2
-  },
-  {
-    "file": "mortgage-discovery-mismatch--baseline.json",
-    "scenario": {
-      "id": "mortgage-discovery-mismatch",
-      "title": "Sam’s agent stops when discovery used a weaker configuration than both agents accept",
-      "steps": {
-        "3": "Sam’s agent asks the lender’s agent to describe itself, without saying who is asking.",
-        "4": "The description offers a signed configuration that both agents accept, so Sam’s agent does not go on under the unsigned one."
-      }
-    },
-    "configuration": "baseline",
-    "events": 31
-  },
-  {
-    "file": "mortgage-tool-error--baseline.json",
-    "scenario": {
-      "id": "mortgage-tool-error",
-      "title": "A tool reports an error, and the signed reply inside it still counts",
-      "steps": {
-        "3": "Sam’s agent asks the lender’s agent to describe itself.",
-        "4": "The lender’s agent answers with its signed description.",
-        "5": "The lender checks the application."
-      }
-    },
-    "configuration": "baseline",
-    "events": 57
-  },
-  {
-    "file": "mortgage-tool-error--transport-mcp.json",
-    "scenario": {
-      "id": "mortgage-tool-error",
-      "title": "A tool reports an error, and the signed reply inside it still counts",
-      "steps": {
-        "3": "Sam’s agent asks the lender’s agent to describe itself.",
-        "4": "The lender’s agent answers with its signed description.",
-        "5": "The lender checks the application."
-      }
-    },
-    "configuration": "transport-mcp",
-    "events": 59
-  },
-  {
-    "file": "mortgage-tool-error--tool-error-with-signed-reply--transport-mcp.json",
-    "scenario": {
-      "id": "mortgage-tool-error--tool-error-with-signed-reply",
-      "title": "A tool reports an error, and the signed reply inside it still counts: The tool marks its result as an error, while the signed reply inside is intact; the signed reply decides, and the application goes ahead.",
-      "steps": {
-        "3": "Sam’s agent asks the lender’s agent to describe itself.",
-        "4": "The lender’s agent answers with its signed description.",
-        "5": "The lender checks the application."
-      }
-    },
-    "configuration": "transport-mcp",
-    "events": 60
   }
 ]

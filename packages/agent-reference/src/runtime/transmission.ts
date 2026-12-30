@@ -40,9 +40,17 @@
  * protection of the protocol is separate.
  */
 import { digestOf } from "../core/canonical.js";
-import type { Iri } from "../core/types.js";
+import { instantBefore } from "../core/schema.js";
+import type { AnyMessage, Iri } from "../core/types.js";
 import type { WireMessage } from "../store/state.js";
-import type { OutboundMessage } from "./agent.js";
+import type { AgentRuntime, OutboundMessage } from "./agent.js";
+
+export function messageDeadline(message: AnyMessage): string {
+  return message.kind === "challenge" &&
+    instantBefore(message.body.needs.expiresAt, message.expiresAt)
+    ? message.body.needs.expiresAt
+    : message.expiresAt;
+}
 
 /** Digest identifying one wire unit (compared between the outbox and the send request). */
 export function wireDigest(wire: WireMessage): string {
@@ -56,6 +64,9 @@ export type TransmissionStatus = "attempting" | "sent" | "not-sent" | "uncertain
 
 export interface TransmissionRecord {
   readonly messageId: Iri;
+  /** Retention metadata for attempts whose message has no outbox entry. */
+  readonly conversation?: Iri;
+  readonly expiresAt?: string;
   readonly binding: string;
   /** Stable provider-visible identifier (the RFC 5322 Message-ID). */
   readonly externalId: string;
@@ -63,7 +74,12 @@ export interface TransmissionRecord {
   /** Digest of the exact MIME submitted to Gmail. Absent on pre-digest attempts. */
   readonly mimeDigest?: string;
   readonly status: TransmissionStatus;
+  /** The number of the latest attempt. It is never given twice. */
   readonly attempts: number;
+  /** How many of these attempts ended before the provider call. The limit leaves them out. */
+  readonly unsent?: number;
+  /** The latest attempt among them. */
+  readonly unsentAttempt?: number;
   readonly providerRef?: string;
   readonly detail?: string;
   readonly createdAt: string;
@@ -88,10 +104,15 @@ export interface TransmissionIo {
   /**
    * Perform the provider request. A throw, a timeout (which does not cancel the request) or
    * a result that is not a well-formed `ProviderSendResult` is treated as `uncertain`.
+   * Call lastCheck synchronously immediately before dispatch, after transport preparation,
+   * with no await between the check and dispatch. A refusal before any successful check
+   * establishes that this attempt did not leave, unless the provider accepts it.
    */
-  send(outbound: OutboundMessage): Promise<ProviderSendResult>;
+  send(outbound: OutboundMessage, lastCheck: () => void): Promise<ProviderSendResult>;
   /** Current binding validation can refuse a new send while permitting recovery by lookup. */
   readonly sendRefusal?: string;
+  /** Why the binding cannot send yet. Nothing is sent, and the message stays due. */
+  readonly notReady?: string;
   /** Look up an earlier request. Without it, an uncertain send stays uncertain. */
   lookup?(): Promise<ProviderLookupResult>;
   /**
@@ -107,6 +128,9 @@ export interface TransmissionIo {
    * then be resolved by an identical resend — re-authorised like a first attempt — instead of
    * a lookup. A refused or failed resend leaves the record unresolved (never "not sent").
    * Direct peer bindings (A2A) only; never for provider mailboxes.
+   * Under version 0.2 of the agreement rules the engine uses this in two cases only: for a send
+   * that a stop of the process cut off, and for an acceptance or its answer that the protocol
+   * repeats, also after an earlier send succeeded.
    */
   readonly idempotentResend?: true;
   /** Per-binding attempt bound (default MAX_TRANSMISSION_ATTEMPTS). */
@@ -144,18 +168,43 @@ export function providerLookupResultOf(value: unknown): ProviderLookupResult | u
 }
 
 export type TransmissionRefusal =
+  | import("../trust/roots/question.js").RootReason
   | "unsupported-operation"
+  | "unsupported-configuration"
   | "stopped-by-principal"
   | "unknown-message"
   | "wire-mismatch"
   | "expired"
+  | "no-agreement"
+  | "protocol-violation"
+  | "purpose-not-permitted"
+  | "pending-agreement"
   | "not-authorised"
+  | import("../mechanisms/mandate-status.js").MandateStatusFailure
   | "approval-required"
+  | "approval-mismatch"
   | "attempt-limit"
   /** A protected disclosure's authorisation basis no longer holds (or cannot be checked). */
   | "condition-failed";
 
+/** The runtime's synchronous dispatch fence refused this transmission. */
+export class TransmissionLastCheckError extends Error {
+  constructor(
+    readonly reason: TransmissionRefusal,
+    readonly detail: string,
+  ) {
+    super(detail);
+    this.name = "TransmissionLastCheckError";
+  }
+}
+
 export type TransmitResult =
+  | {
+      /** Nothing was sent, and the message stays with the engine. */
+      readonly status: "waiting";
+      readonly reason: "pending-agreement" | "not-ready";
+      readonly detail: string;
+    }
   | { readonly status: "sent"; readonly providerRef: string; readonly reconciled: boolean }
   | { readonly status: "duplicate"; readonly providerRef?: string }
   | { readonly status: "refused"; readonly reason: TransmissionRefusal; readonly detail: string }
@@ -168,6 +217,8 @@ export interface TransmitRequest {
   readonly externalId: string;
   /** Digest of the wire unit the binding is about to send (must equal the outbox entry's). */
   readonly wireDigest: string;
+  /** Correlates this immediate send with the HTTP receive that produced its reply. */
+  readonly directHttpResponse?: object;
   /** Gmail sets this to the digest of the exact reviewed MIME used for send and lookup. */
   readonly mimeDigest?: string;
 }
@@ -179,4 +230,108 @@ export function unresolvedTransmissions(
   return Object.values(records).filter(
     (r) => r.status === "attempting" || r.status === "uncertain",
   );
+}
+
+/** One response item, with optional binding preparation inside its durable send attempt. */
+export interface ResponseReply<T> {
+  readonly request: TransmitRequest;
+  readonly reply: T;
+  readonly providerRef: string;
+  readonly prepare?: (outbound: OutboundMessage) => { reply: T } | { rejected: string };
+}
+
+/**
+ * The response write is the send. Wait until every transmission is ready or ended, then
+ * fence and write synchronously, in input order. Only afterwards can sends be accepted.
+ * An ended transmission is left out. A send that timed out but whose transmission has not
+ * ended may still be written after its lastCheck; late settlement then records it as sent.
+ */
+export async function respondWithReplies<T>(
+  runtime: Pick<AgentRuntime, "transmit" | "mayRepeatReply">,
+  replies: readonly ResponseReply<T>[],
+  write: (included: readonly T[]) => void,
+): Promise<TransmitResult[]> {
+  const slots = replies.map((item) => {
+    let ready = () => {};
+    const prepared = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    return {
+      item,
+      prepared,
+      ready,
+      ended: false,
+      result: undefined as TransmitResult | undefined,
+      error: undefined as { cause: unknown } | undefined,
+      waiting: undefined as
+        | {
+            reply: T;
+            lastCheck: () => void;
+            resolve: (result: ProviderSendResult) => void;
+            reject: (error: unknown) => void;
+          }
+        | undefined,
+    };
+  });
+  const settlements = slots.map(async (slot) => {
+    try {
+      slot.result = await runtime.transmit(slot.item.request, {
+        idempotentResend: true,
+        send: (outbound, lastCheck) => {
+          if (slot.ended) return Promise.reject(new Error("Reply transmission already ended"));
+          const prepared = slot.item.prepare?.(outbound) ?? { reply: slot.item.reply };
+          if ("rejected" in prepared)
+            return Promise.resolve({ outcome: "rejected", detail: prepared.rejected });
+          return new Promise<ProviderSendResult>((resolve, reject) => {
+            slot.waiting = { reply: prepared.reply, lastCheck, resolve, reject };
+            slot.ready();
+          });
+        },
+      });
+    } catch (cause) {
+      slot.error = { cause };
+    } finally {
+      slot.ended = true;
+      slot.waiting?.reject(new Error("Reply transmission ended before response writing"));
+      slot.waiting = undefined;
+      slot.ready();
+    }
+  });
+  await Promise.all(slots.map((slot) => slot.prepared));
+  let failure = slots.find((slot) => slot.error)?.error;
+  const included: T[] = [];
+  const accepted: typeof slots = [];
+  if (!failure) {
+    try {
+      for (const slot of slots) {
+        if (slot.waiting && !slot.ended) {
+          try {
+            slot.waiting.lastCheck();
+            included.push(slot.waiting.reply);
+            accepted.push(slot);
+          } catch (error) {
+            slot.waiting.reject(error);
+          }
+        } else if (
+          slot.result?.status === "duplicate" &&
+          runtime.mayRepeatReply(slot.item.request.messageId)
+        )
+          included.push(slot.item.reply);
+      }
+      write(included);
+    } catch (cause) {
+      failure = { cause };
+    }
+  }
+  if (failure) {
+    for (const slot of slots) slot.waiting?.reject(failure.cause);
+  } else {
+    for (const slot of accepted)
+      slot.waiting?.resolve({ outcome: "accepted", providerRef: slot.item.providerRef });
+  }
+  await Promise.all(settlements);
+  if (failure) throw failure.cause;
+  const errored = slots.find((slot) => slot.error)?.error;
+  if (errored) throw errored.cause;
+  return slots.map((slot) => slot.result as TransmitResult);
 }

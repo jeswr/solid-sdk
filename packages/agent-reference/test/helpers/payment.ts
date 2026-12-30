@@ -11,7 +11,7 @@ import { signPrincipalInstruction } from "../../src/mechanisms/statements.js";
 import { TrustStore } from "../../src/mechanisms/trust.js";
 import { CONFIG_ED25519 } from "../../src/profile/configurations.js";
 import { testKey } from "../../src/reference/keys.js";
-import { AgentRuntime } from "../../src/runtime/agent.js";
+import { AgentRuntime, type AgentRuntimeOptions } from "../../src/runtime/agent.js";
 import type { OperationHandler } from "../../src/runtime/operations.js";
 import { Cast, mandateOf, signClaim } from "../../src/scenarios/common.js";
 import { type EvidenceLedger, MemoryLedger } from "../../src/store/ledger.js";
@@ -222,10 +222,12 @@ export async function paymentFixture(
       address,
       mandateJws = p.mandateJws,
       limits: currentLimits = limits,
+      recordPolicy,
     }: {
       address?: string;
       mandateJws?: string;
       limits?: Partial<PilotLimits>;
+      recordPolicy?: AgentRuntimeOptions["recordPolicy"];
     } = {
       address: descriptionUrl,
     },
@@ -248,6 +250,7 @@ export async function paymentFixture(
       now,
       gates,
       limits: currentLimits,
+      ...(recordPolicy ? { recordPolicy, earlierClaims: [] } : {}),
       effects: [
         {
           id: "urn:adapter:bank",
@@ -408,7 +411,7 @@ export async function paymentFixture(
     get ledger() {
       return ledger;
     },
-    replaceLedger: (next: MemoryLedger) => {
+    replaceLedger: (next: typeof ledger) => {
       ledger = next;
     },
     recorder,

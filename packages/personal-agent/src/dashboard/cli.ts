@@ -375,6 +375,7 @@ async function demoSetup(ctx: {
   ] as const)
     await run([
       "pin",
+      "--default-lifetime-days=365",
       "--name",
       who,
       "--card",

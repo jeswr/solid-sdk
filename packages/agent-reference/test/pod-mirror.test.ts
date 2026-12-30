@@ -3,7 +3,9 @@
 
 import { readContainerMembers } from "@jeswr/ldp-container";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { mkdtempSync, rmSync } from "fs";
+import fs, { fstatSync, mkdtempSync, rmSync } from "fs";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { syncBuiltinESMExports } from "module";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -11,9 +13,11 @@ import { join } from "path";
 import { expect, it, vi } from "vitest";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import { confinementDifferences } from "../src/engine/confinement.js";
+import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import { verifyCompact } from "../src/mechanisms/jws.js";
+import { copyData } from "../src/model/copy.js";
 import { testKey } from "../src/reference/keys.js";
 import { PodRecordMirror } from "../src/standins/pod-mirror.js";
 import { FictionalSolidStorage } from "../src/standins/storage.js";
@@ -23,8 +27,9 @@ import {
   type LedgerRecord,
   MemoryLedger,
 } from "../src/store/ledger.js";
-import { FileStateStore } from "../src/store/state.js";
-import { controlsFixture, operation, sender } from "./helpers/runtime-controls.js";
+import { FileStateStore, SnapshotNotSyncedError } from "../src/store/state.js";
+import { recordWait } from "../src/trace/types.js";
+import { controlsFixture, operation, required, sender } from "./helpers/runtime-controls.js";
 
 it("Sam reads exact signed entries independently; changed stored copies cannot silently verify", async () => {
   const [provider, actor, principal] = await Promise.all([
@@ -128,6 +133,137 @@ it("serializes simultaneous flushes so each ledger entry advances the cursor exa
   if (checked.outcome === "valid") expect(checked.payload).toEqual(ledger.entries()[2]);
 });
 
+it("rolls back the staged message before a retry and restart", async () => {
+  const f = await controlsFixture();
+  let fail = true;
+  const gates = {
+    recordMirror: {
+      flush: async () => {
+        if (
+          fail &&
+          f.ledger.entries().some(({ record }) => record.type === "message-release-intended")
+        ) {
+          fail = false;
+          return false;
+        }
+        return true;
+      },
+    },
+  };
+  const options = {
+    gates,
+    handlers: [{ ...f.handler, onInvoke: () => ({ type: "none" as const }) }],
+  };
+  const runtime = await f.make(options);
+  const { id: ref, conversation } = f.message(1);
+  expect(await runtime.receive(await f.signed(1))).toMatchObject({ admitted: true });
+  const before = required(f.store.load().conversations[conversation]);
+  const send = () =>
+    runtime.sendMessage(conversation, {
+      kind: "deliver",
+      body: { ref, operation, output: {}, basis: { kind: "invocation", invocation: ref } },
+    });
+  expect(await send()).toMatchObject({ reason: "record-unavailable", outbound: [] });
+  expect(copyData(runtime.conversation(conversation))).toEqual(before);
+  expect(f.store.load().conversations[conversation]).toEqual(before);
+  expect(f.store.load().outbox).toEqual({});
+  const sent = required((await send()).outbound[0]);
+  const live = copyData(runtime.conversation(sent.conversation));
+  expect(live?.requests?.[ref]?.delivered).toBe(true);
+  runtime.close();
+  const reopened = await f.make(options);
+  expect(reopened.conversation(sent.conversation)).toEqual(live);
+  expect(Object.keys(f.store.load().outbox)).toEqual([sent.id]);
+  reopened.close();
+});
+
+it("stops appending rows when the mirror checkpoint cannot be synced", async () => {
+  const f = await controlsFixture();
+  const dir = mkdtempSync(join(tmpdir(), "record-mirror-checkpoint-"));
+  const store = new FileStateStore(join(dir, "state"));
+  const ledger = new FileLedger(join(dir, "ledger"));
+  const flush = vi.fn(async () => true);
+  const recover = vi.fn(async () => {});
+  const runtime = await f.make({
+    store,
+    ledger,
+    gates: { recordMirror: { flush, recover, maxWaitMs: 5000 } },
+  });
+  const cause = new Error("Directory sync failed");
+  const fsync = fs.fsyncSync;
+  let failure: unknown;
+  try {
+    const save = store.save.bind(store);
+    using saving = vi.spyOn(store, "save").mockImplementationOnce((state) => {
+      const sync = vi.spyOn(fs, "fsyncSync").mockImplementation((fd) => {
+        if (fstatSync(fd).isDirectory()) throw cause;
+        fsync(fd);
+      });
+      syncBuiltinESMExports();
+      try {
+        save(state);
+      } catch (error) {
+        failure = error;
+        throw error;
+      } finally {
+        sync.mockRestore();
+        syncBuiltinESMExports();
+      }
+    });
+    const result = await f.start(runtime).catch((error: unknown) => error);
+    const head = store.load().ledgerAuditHead;
+    expect(failure).toBeInstanceOf(SnapshotNotSyncedError);
+    expect.soft(result).toBe(failure);
+    expect.soft(ledger.head()).toEqual(head);
+    expect.soft(flush).not.toHaveBeenCalled();
+    expect.soft(recover).not.toHaveBeenCalled();
+    expect
+      .soft(() => runtime.recordBindingEvent({ type: "observation", binding: "test" }))
+      .toThrow(SnapshotNotSyncedError);
+    expect.soft(ledger.head()).toEqual(head);
+  } finally {
+    runtime.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  201, 412,
+])("stops a running mirror flush after the first PUT returns %s", async (status) => {
+  const f = await controlsFixture();
+  const key = await testKey("interrupted-mirror");
+  const storage = new FictionalSolidStorage(
+    "https://mirror.example",
+    "https://mirror.example/#provider",
+    key,
+    () => "2026-11-13T09:00:00Z",
+  );
+  const mirror = new PodRecordMirror(storage, sender.actor, sender.party, key, key, () => f.ledger);
+  const runtime = await f.make({ gates: { recordMirror: { flush: mirror.flush.bind(mirror) } } });
+  const failure = new SnapshotNotSyncedError(new Error("Directory sync failed"));
+  const save = f.store.save.bind(f.store);
+  const request = vi.fn(async () => {
+    using _saving = vi.spyOn(f.store, "save").mockImplementationOnce((state) => {
+      save(state);
+      throw failure;
+    });
+    await expect(runtime.checkpoint()).rejects.toBe(failure);
+    return new Response(null, { status });
+  });
+  using _client = vi.spyOn(storage, "client").mockReturnValue(request);
+  try {
+    for (const type of ["first", "second"]) runtime.recordBindingEvent({ type, binding: "test" });
+    expect(await required(runtime["options"].gates?.recordMirror).flush()).toBe(false);
+    expect(request).toHaveBeenCalledOnce();
+    expect(request.mock.calls[0]).toEqual([
+      expect.any(String),
+      expect.objectContaining({ method: "PUT" }),
+    ]);
+  } finally {
+    runtime.close();
+  }
+});
+
 it.each([
   false,
   true,
@@ -165,21 +301,25 @@ it.each([
     }
     const ids = step.outbound.map(({ id }) => id);
     expect(flush).toHaveBeenCalledTimes(2);
-    expect(flushed[1]?.slice(flushed[0]?.length)).toContainEqual(
-      expect.objectContaining({
-        type: "gate-check",
-        gate: "outbound-gate",
-        check: "evidence",
-        verdict: "pass",
-      }),
-    );
+    // The accountability check passes with the decision, so a write that fails leaves no pass
+    // (CORE-OUT-9a).
+    const passes = (records: readonly LedgerRecord[] = []) =>
+      records.filter(
+        (record) =>
+          record.type === "gate-check" &&
+          (record as { check?: string }).check === "evidence" &&
+          (record as { verdict?: string }).verdict === "pass",
+      ).length;
+    expect(passes(flushed[1])).toBe(0);
+    expect(passes(ledger.entries().map(({ record }) => record))).toBe(available ? 1 : 0);
     expect.soft(flushed[1]?.some(({ type }) => type === "message-out")).toBe(false);
     expect
       .soft(flushed[1])
       .toContainEqual(
         expect.objectContaining({ type: "message-release-intended", digest: expect.any(String) }),
       );
-    expect.soft(outboxAtAppend).toEqual(available ? [ids] : []);
+    // Nothing can send the message before its go and delivery are recorded.
+    expect.soft(outboxAtAppend).toEqual(available ? [[]] : []);
     expect.soft(runtime.undeliveredOutbound().map(({ id }) => id)).toEqual(ids);
     expect
       .soft(
@@ -234,7 +374,7 @@ it.each([
   try {
     if (failure === "ledger failure") {
       await expect(f.start(runtime)).rejects.toBe(ledgerFailure);
-      expect(outboxSizesAtAppend).toEqual([1]);
+      expect(outboxSizesAtAppend).toEqual([0]);
     } else {
       await expect(f.start(runtime)).resolves.toMatchObject({
         reason: "record-unavailable",
@@ -346,7 +486,7 @@ it.each([
     .mockResolvedValueOnce(true)
     .mockResolvedValueOnce(false);
   const recover = vi.fn(async () => {});
-  const runtime = await f.make({ gates: { recordMirror: { flush, recover } } });
+  const runtime = await f.make({ gates: { recordMirror: { flush, recover, maxWaitMs: 60_000 } } });
   const append = f.ledger.append.bind(f.ledger);
   const ledgerFailure = new Error("Fictional release record append failure");
   const fault = vi.spyOn(f.ledger, "append").mockImplementation((record, ...args) => {
@@ -366,7 +506,8 @@ it.each([
   try {
     await expect(f.start(runtime)).rejects.toBe(ledgerFailure);
     expect(recover).toHaveBeenCalledTimes(1);
-    expect(flush).toHaveBeenCalledTimes(3);
+    // Two for the attempt that waited, one after the wait, and two for the new evaluation.
+    expect(flush).toHaveBeenCalledTimes(5);
     expect(runtime.undeliveredOutbound()).toEqual([]);
 
     const discovery = await runtime.startInvocation({
@@ -394,11 +535,11 @@ it("re-evaluates the mandate for an invocation released after the final mirror c
     .mockResolvedValueOnce(true)
     .mockResolvedValueOnce(false);
   const recover = vi.fn(async () => {});
-  const runtime = await f.make({ gates: { recordMirror: { flush, recover } } });
+  const runtime = await f.make({ gates: { recordMirror: { flush, recover, maxWaitMs: 60_000 } } });
   try {
     const step = await f.start(runtime);
     expect(step).toMatchObject({ disposition: "local", outbound: [{ kind: "invoke" }] });
-    expect(flush).toHaveBeenCalledTimes(3);
+    expect(flush).toHaveBeenCalledTimes(5);
     expect(recover).toHaveBeenCalledTimes(1);
     expect(await runtime.auditRecord()).toMatchObject({
       ok: true,
@@ -419,15 +560,12 @@ it.each([
 ] as const)("closes the outbound gate run when final mirror recovery %s", async (failure) => {
   const f = await controlsFixture();
   const flush = vi.fn(async () => false).mockResolvedValueOnce(true);
-  const recoveryError = new Error("Fictional mirror recovery failure");
   const recover = vi.fn(async () => {
-    if (failure === "throws") throw recoveryError;
+    if (failure === "throws") throw new Error("Fictional mirror recovery failure");
   });
-  const runtime = await f.make({ gates: { recordMirror: { flush, recover } } });
+  const runtime = await f.make({ gates: { recordMirror: { flush, recover, maxWaitMs: 60_000 } } });
   try {
-    const step = f.start(runtime);
-    if (failure === "throws") await expect(step).rejects.toBe(recoveryError);
-    else await expect(step).resolves.toMatchObject({ reason: "record-unavailable", outbound: [] });
+    expect(await f.start(runtime)).toMatchObject({ reason: "record-unavailable", outbound: [] });
     expect(flush).toHaveBeenCalledTimes(failure === "throws" ? 2 : 3);
     expect(recover).toHaveBeenCalledTimes(1);
     expect(runtime.undeliveredOutbound()).toEqual([]);
@@ -435,7 +573,7 @@ it.each([
     expect(rows.filter(({ type }) => type === "message-out")).toEqual([]);
     expect(
       rows.filter(({ type, gate }) => type === "gate-decision" && gate === "outbound-gate"),
-    ).toEqual([expect.objectContaining({ outcome: "ask-more", reason: "record-unavailable" })]);
+    ).toEqual([expect.objectContaining({ outcome: "stop", reason: "record-unavailable" })]);
     expect(await runtime.auditRecord()).toMatchObject({ judged: 0, unjudged: 0 });
   } finally {
     runtime.close();
@@ -454,23 +592,24 @@ it("the real evidence gate holds on mirror failure, then releases after recovery
   if (!baseline || !main?.trace || !failure?.trace) throw new Error("The real paths must run");
   expect(confinementDifferences(baseline, main.trace, "accountability")).toEqual([]);
   expect(failure.disagrees).not.toBe(true);
-  const held = failure.trace.events.findIndex(
-    (event) =>
-      event.check === "evidence" &&
-      event.reason === "record-unavailable" &&
-      event.verdict === "indeterminate",
-  );
-  expect(held).toBeGreaterThan(-1);
-  const recovered = failure.trace.events.findIndex((event) =>
+  const { events } = failure.trace;
+  const recovered = events.findIndex((event) =>
     event.caption.startsWith("The fictional independent storage provider returns"),
   );
-  expect(recovered).toBeGreaterThan(held);
-  expect(
-    failure.trace.events.slice(held, recovered).some((event) => event.kind === "message-out"),
-  ).toBe(false);
-  expect(failure.trace.events.slice(recovered).some((event) => event.kind === "message-out")).toBe(
-    true,
+  expect(recovered).toBeGreaterThan(-1);
+  // CORE-OUT-9a: the wait has no verdict and no decision, and a new evaluation follows it.
+  const wait = events.findIndex(recordWait);
+  expect(wait).toBeGreaterThan(recovered);
+  const { agent, gateRun } = required(events[wait]);
+  const decisions = events.filter(
+    (event) => event.agent === agent && event.part === "outbound-gate" && event.kind === "decision",
   );
+  expect(decisions.map((event) => event.gateRun)).not.toContain(gateRun);
+  expect(
+    events.filter((event) => event.agent === agent && event.reason === "record-unavailable"),
+  ).toHaveLength(1);
+  expect(gateRunProblems(events)).toEqual([]);
+  expect(events.slice(wait).some((event) => event.kind === "message-out")).toBe(true);
   expect(failure.trace.events.findLast((event) => event.kind === "decision")?.outcome).toBe(
     "admit",
   );

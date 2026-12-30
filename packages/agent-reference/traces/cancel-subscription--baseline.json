@@ -66,7 +66,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:de428cab39b7acf5284b6537caac9b0561c90a3aabab1f1ffdc5d5ff4fb79c56"
   },
@@ -242,7 +242,7 @@
       "caption": "The subscription service's subscription control statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:feb5fa0758f836c5f0c478a69d12d7d6cb47d161412d14504fa303f6e2a2acb7"
+        "sha-256:76b7fec1c6e6e2d3b23aaef1ededd8b4b4b2c3b6b1b6d088283fe19ed930dd5e"
       ]
     },
     {
@@ -538,7 +538,7 @@
       "caption": "The invoke message goes to The subscriber’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b6ca4b3dc0332d4bf2eb615ba045c6830a0ac2449b550a0116ca2be8972fe7b3"
+        "sha-256:e9580e4c8fff40a6c9c7e5decf9f919675ad06bdc56acc82c07af8e0b83c7019"
       ]
     },
     {
@@ -956,7 +956,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f7eb38fafecc67c113c3703ba9bb79af16efd44bfd3c04115ffa7a2e67bc1f10"
+        "sha-256:525c3a7907ecd37de59086fa076ae26e59ae5f4db84fc99e20d9fd702784bc4d"
       ]
     },
     {
@@ -1291,7 +1291,7 @@
       "caption": "The invoke message goes to The subscription service’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0cc1458d8e071915d3cb5010687fed2c82cc5c805e92948a33c592303d6e22ed"
+        "sha-256:63c615c9078c1ad27976702a66fb565d10252a360658c5e040d680c9b880a5a2"
       ]
     },
     {
@@ -1866,7 +1866,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:edddf0caf7c1652a783fc9f2e0f463d0e7d5d989c9d955047211e8e358b357cb"
+        "sha-256:b8ee52822c4fd99bbfb2e3e9f9c50703be55753e31adbf6ca794d4c5206c395b"
       ]
     },
     {
@@ -2132,7 +2132,7 @@
       "caption": "The action goes: take the next step in Cancelling a subscription with The subscription service.",
       "gateRun": 2,
       "linked": [
-        "sha-256:1b7b5671e2c67200e572d3aa9e99f3713dd24afede88620ce8e7acc3cdcbe7e8"
+        "sha-256:4f36d4870e7e78bd60e9cb4543c81378c22b111d3079129472a60d67b7a5f2b1"
       ]
     }
   ],

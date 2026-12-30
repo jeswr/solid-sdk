@@ -84,8 +84,8 @@ const event = (over: Partial<TraceEvent>): Event => ({
 });
 const out = (check: string, verdict = "pass", gateRun = 1) =>
   event({ check, verdict, gateRun } as Partial<TraceEvent>);
-const into = (check: string, verdict = "pass", gateRun = 1) =>
-  event({ part: "inbound-gate", check, verdict, gateRun } as Partial<TraceEvent>);
+const into = (check: string, verdict = "pass", gateRun = 1, reason?: string) =>
+  event({ part: "inbound-gate", check, verdict, gateRun, reason } as Partial<TraceEvent>);
 const decide = (outcome: string, over: Partial<TraceEvent> = {}) =>
   event({ kind: "decision", outcome, ...over } as Partial<TraceEvent>);
 const action = ["mandate", "recipient", "disclosure", "data-terms", "limits-approval"];
@@ -121,6 +121,31 @@ describe("the rules for a gate run", () => {
       ]),
     ).toEqual([]);
     expect(() => assertGateRuns("a", [out("mandate"), decide("go")])).not.toThrow();
+  });
+  it("ends an evaluation that waited for the record without a decision, when a run follows it", () => {
+    const wait = event({ part: "record", kind: "record", reason: "record-unavailable" });
+    const suspended = [...action.map((check) => out(check)), wait];
+    const again = action.map((check) => out(check, "pass", 2));
+    const undecided = "a outbound-gate run 1 has verdicts and no decision";
+    expect(gateRunProblems([...suspended, ...again, decide("go", { gateRun: 2 })])).toEqual([]);
+    const refused = [out("mandate", "fail", 2), decide("stop", { gateRun: 2 })];
+    expect(gateRunProblems([...suspended, ...refused])).toEqual([]);
+    // Nothing answers for the action, or the first run goes on after its wait.
+    expect(gateRunProblems(suspended)).toEqual([undecided]);
+    expect(gateRunProblems([...suspended, decide("go")])).not.toEqual([]);
+    expect(gateRunProblems([...suspended, out("evidence"), decide("go")])).not.toEqual([]);
+  });
+  it("ends an evaluation that the principal's stop interrupts in that run, not in a later one", () => {
+    const waiting = [...action, "evidence"].map((check) => out(check));
+    const reason = "stopped-by-principal";
+    expect(
+      gateRunProblems([...waiting, out("evidence", "fail"), decide("stop", { reason })]),
+    ).toEqual([]);
+    // A stop of something else leaves the missing decision in view.
+    const stop = [out("limits-approval", "fail", 2), decide("stop", { gateRun: 2, reason })];
+    expect(gateRunProblems([...waiting, ...stop])).toEqual([
+      "a outbound-gate run 1 has verdicts and no decision",
+    ]);
   });
   it.each([
     ["fail", "go"],
@@ -161,6 +186,111 @@ describe("the rules for a gate run", () => {
     ).toHaveLength(1);
     expect(gateRunProblems([into("source"), into("source", "fail"), admit])).toEqual([]);
   });
+  it("takes the hold before the ask for more, and a refusal before both (CORE-C-3a)", () => {
+    const ends = (outcome: string, ...checks: Event[]) =>
+      gateRunProblems([...checks, decide(outcome, { part: "inbound-gate" })]);
+    const hold = into("authority", "ask-principal");
+    const askMore = into("authority", "ask-more");
+    expect(ends("ask-principal", askMore, hold)).toEqual([]);
+    expect(ends("ask-principal", hold, into("fitness", "ask-more"))).toEqual([
+      "event 1: a inbound-gate run 1 checks fitness after a hold",
+    ]);
+    expect(ends("refuse", hold, into("terms", "fail"))).toHaveLength(2);
+    expect(ends("ask-more", askMore)).toEqual([]);
+    expect(ends("ask-more", askMore, hold)).toHaveLength(1);
+    // The hold is the decision of its run, with its own reason.
+    expect(ends("refuse", askMore, hold)).toEqual([
+      "event 2: a inbound-gate run 1 ends in refuse for undefined after a hold for undefined",
+    ]);
+    const asked = into("authority", "ask-principal", 1, "approval-required");
+    const decided = (reason: string) =>
+      gateRunProblems([
+        askMore,
+        asked,
+        decide("ask-principal", { part: "inbound-gate", reason } as Partial<TraceEvent>),
+      ]);
+    expect(decided("approval-required")).toEqual([]);
+    expect(decided("representation-out-of-scope")).toHaveLength(1);
+    // No message waits for a person that no check asked for.
+    expect(ends("ask-principal", askMore)).toEqual([
+      "event 1: a inbound-gate run 1 asks the principal without a hold",
+    ]);
+    expect(ends("ask-principal", into("authority"))).toHaveLength(1);
+    for (const verdict of ["fail", "indeterminate"]) {
+      const refused = into("authority", verdict, 1, "representation-invalid");
+      // A candidate reason cures an item. It says nothing about the message as a whole, so a
+      // mandate that the sender can replace gives ask-more itself.
+      const outOfScope = into("authority", verdict, 1, "representation-out-of-scope");
+      const stale = into("authority", verdict, 1, "stale-data");
+      const integrity = into("integrity", verdict, 1, "stale-data");
+      for (const outcome of ["ask-principal", "ask-more"]) {
+        const asked = outcome === "ask-more" ? askMore : hold;
+        expect(ends(outcome, refused, asked)).toHaveLength(1);
+        expect(ends(outcome, outOfScope, asked)).toHaveLength(1);
+        expect(ends(outcome, stale, asked)).toHaveLength(1);
+        expect(ends(outcome, integrity)).toHaveLength(1);
+      }
+    }
+  });
+  it("finds a message admitted or held over a failure of its own terms or needed evidence", () => {
+    const text = "A rule.";
+    const verdict = (check: string, verdict: string, rule?: string, reason?: string) => ({
+      ...into(check, verdict, 1, reason),
+      ...(rule ? { rule: { id: rule, text } } : {}),
+    });
+    for (const outcome of ["admit", "ask-principal"]) {
+      const end = decide(outcome, { part: "inbound-gate" });
+      const hold = outcome === "admit" ? [] : [into("authority", "ask-principal")];
+      // Only what is wrong with the decision counts here, and not the order of the checks.
+      const run = (event: Event) =>
+        gateRunProblems([into("source"), event, ...hold, end]).filter((p) => p.includes("ends in"));
+      for (const failed of ["fail", "indeterminate"]) {
+        expect(run(verdict("terms", failed))).toHaveLength(1);
+        expect(run(verdict("terms", failed, "default-terms"))).toEqual([]);
+        // Terms that cannot be read refuse the message, also where only one item carries them.
+        // A term that could not be decided leaves that item out (section 5.2).
+        expect(run(verdict("terms", failed, "default-terms", "unsupported-term"))).toHaveLength(1);
+        expect(run(verdict("terms", failed, "default-terms", "indeterminate-policy"))).toEqual([]);
+        // A source failure that the gate marks as the message's own cannot be left out.
+        expect(run({ ...verdict("source", failed), decidesMessage: true })).toHaveLength(1);
+        expect(run(verdict("source", failed))).toEqual([]);
+      }
+      // The hold comes before an ask for more (CORE-C-3a).
+      expect(run(verdict("fitness", "ask-more", "CORE-IN-21"))).toHaveLength(
+        outcome === "admit" ? 1 : 0,
+      );
+      expect(run(verdict("fitness", "fail", "CORE-IN-20"))).toHaveLength(1);
+      expect(run(verdict("fitness", "fail", "urn:rule:fitness"))).toEqual([]);
+    }
+  });
+  it("asks for a needed kind that never arrived before an item's unreadable terms refuse", () => {
+    const text = "A rule.";
+    const unreadable = {
+      ...into("terms", "fail", 1, "unsupported-term"),
+      rule: { id: "default-terms", text },
+    };
+    const uncovered = (verdict: string) => ({
+      ...into("fitness", verdict, 1, "evidence-missing"),
+      rule: { id: "CORE-IN-21", text },
+    });
+    const ends = (outcome: string, ...events: Event[]) =>
+      gateRunProblems([unreadable, ...events, decide(outcome, { part: "inbound-gate" })]);
+    // Section 5.2: the coverage rule comes first, and it asks for more.
+    expect(ends("ask-more", uncovered("ask-more"))).toEqual([]);
+    expect(ends("refuse", uncovered("ask-more"))).toEqual([]);
+    expect(ends("admit", uncovered("ask-more"))).toHaveLength(1);
+    expect(ends("admit", uncovered("pass"))).toHaveLength(1);
+    // Nothing else that could be asked for comes before those terms, and no other failure waits.
+    expect(ends("ask-more", uncovered("pass"))).toHaveLength(1);
+    expect(ends("ask-more", into("fitness", "ask-more"))).toHaveLength(1);
+    expect(
+      ends("ask-more", { ...uncovered("fail"), rule: { id: "CORE-IN-20", text } }),
+    ).toHaveLength(1);
+    expect(ends("ask-more", into("terms", "fail"), uncovered("ask-more"))).toHaveLength(1);
+    expect(
+      ends("ask-principal", uncovered("ask-more"), into("authority", "ask-principal")),
+    ).not.toEqual([]);
+  });
   it("finds a run that starts again, goes on after its decision, or never decides", () => {
     expect(gateRunProblems([out("recipient"), out("mandate"), decide("go")])).toEqual([
       "event 1: a outbound-gate run 1 goes back to mandate",
@@ -173,6 +303,13 @@ describe("the rules for a gate run", () => {
       "a outbound-gate run 1 has verdicts and no decision",
     ]);
   });
+  it("places conversation between integrity and source and ends on failure", () => {
+    const refuse = decide("refuse", { part: "inbound-gate", reason: "protocol-violation" });
+    const failed = into("conversation", "fail", 1, "protocol-violation");
+    expect(gateRunProblems([into("integrity"), failed, refuse])).toEqual([]);
+    expect(gateRunProblems([into("integrity"), failed, into("source"), refuse])).not.toEqual([]);
+    expect(gateRunProblems([into("integrity"), into("source"), failed, refuse])).not.toEqual([]);
+  });
   it("finds a check after integrity failed, and an event with no run", () => {
     const refuse = decide("refuse", { part: "inbound-gate" });
     expect(gateRunProblems([into("integrity", "fail"), into("source"), refuse])).toEqual([
@@ -182,11 +319,50 @@ describe("the rules for a gate run", () => {
       "event 0: a check of the a outbound-gate names no gate run",
     ]);
   });
+  it.each([
+    "stopped-by-principal",
+    "status-withdrawn",
+    "approval-denied",
+  ])("requires an open hold for %s", (reason) => {
+    const subject = { actionDigest: "sha-256:x" };
+    const held = [out("limits-approval", "ask-principal"), decide("ask-principal", subject)];
+    const request = event({ ...subject, kind: "ask-principal", part: "principal" });
+    const close = decide("stop", { ...subject, reason, gateRun: 3 });
+    const go = [out("mandate", "pass", 2), decide("go", { actionDigest: "sha-256:y", gateRun: 2 })];
+    expect(gateRunProblems([...held, close])).not.toEqual([]);
+    expect(gateRunProblems([...held, request, ...go, close])).toEqual([]);
+    expect(
+      gateRunProblems([...go, ...held, request, { ...close, actionDigest: "sha-256:y" }]),
+    ).not.toEqual([]);
+    expect(gateRunProblems([close])).not.toEqual([]);
+    expect(gateRunProblems([...held, { ...close, actionDigest: "sha-256:y" }])).not.toEqual([]);
+    expect(gateRunProblems([...held, request, close, { ...close, gateRun: 4 }])).not.toEqual([]);
+  });
+  it("requires the inbound request for this exact message", () => {
+    const subject = { messageId: "urn:test:request", messageDigest: "sha-256:x" };
+    const held = [
+      into("source", "ask-principal"),
+      decide("ask-principal", { part: "inbound-gate", ...subject }),
+    ];
+    const request = event({ ...subject, kind: "ask-principal", part: "principal" });
+    const close = decide("refuse", {
+      ...subject,
+      part: "inbound-gate",
+      gateRun: 2,
+      reason: "approval-denied",
+    });
+    expect(gateRunProblems([...held, request, close])).toEqual([]);
+    expect(
+      gateRunProblems([...held, { ...request, messageDigest: "sha-256:y" }, close]),
+    ).not.toEqual([]);
+    expect(
+      gateRunProblems([...held, request, { ...close, messageId: "urn:test:other" }]),
+    ).not.toEqual([]);
+  });
   it("allows a decision without a verdict only where nothing goes ahead", () => {
     const alone = (outcome: string, reason: string) =>
       gateRunProblems([decide(outcome, { reason } as Partial<TraceEvent>)]);
-    expect(alone("stop", "approval-denied")).toEqual([]);
-    expect(alone("refuse", "approval-denied")).toEqual([]);
+    expect(alone("stop", "approval-denied")).toHaveLength(1);
     // DA-13: a holder's refusal of a query does not show which check gave it.
     expect(alone("refuse", "rule-not-accepted")).toEqual([]);
     expect(alone("stop", "not-authorised")).toHaveLength(1);

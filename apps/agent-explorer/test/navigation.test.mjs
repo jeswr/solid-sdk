@@ -489,14 +489,14 @@ test("navigation anchors exist in the bundled production views", async (t) => {
       [
         "Five checks on the way in",
         { agent: "sams-agent", kind: "check", check: "fitness", verdict: "pass" },
-        /lets in the bank's statement of Sam's balance.*accepted source.*recent enough.*mandate check does not apply/,
+        /lets in the bank's statement of Sam's balance.*accepted source.*recent enough.*bank speaking for itself/,
         ({ event, run }) => {
           assert.match(event.caption, /bank's deposit balance statement is fit/);
           assert.partialDeepStrictEqual(run("source"), [
             { verdict: "pass", reason: "source-accepted" },
           ]);
           assert.partialDeepStrictEqual(run("authority"), [
-            { verdict: "not-applicable", reason: "no-action" },
+            { verdict: "pass", reason: "authority-valid" },
           ]);
           assert.equal(run(undefined, "decision")[0].outcome, "admit");
         },
@@ -551,11 +551,11 @@ test("navigation anchors exist in the bundled production views", async (t) => {
       [
         "Step-up authorization",
         { agent: "sams-agent", kind: "ask-principal" },
-        /who wants them, what for and for how long.*that one action/,
+        /whose offer.*hands over, what for and for how long.*these two steps/,
         ({ event, after }) => {
           assert.match(
             event.chat.text,
-            /lender asks for two of your statements.*use them for .*keep them for \d+ days/,
+            /accept the offer from The fictional lender.*kept at most \d+ days.*then deliver .*balance statement/,
           );
           const reply = after[0];
           assert.partialDeepStrictEqual(reply, {
@@ -745,7 +745,7 @@ test("navigation anchors exist in the bundled production views", async (t) => {
         const group = page.locator("#inspector .rdf-linked");
         await page.evaluate(() =>
           window.AX.go(
-            "#/explore?scenario=mortgage-main&config=baseline&step=11&seq=244&level=checks",
+            "#/explore?scenario=mortgage-main&config=baseline&step=11&seq=245&level=checks",
           ),
         );
         await group.waitFor();
@@ -765,7 +765,7 @@ test("navigation anchors exist in the bundled production views", async (t) => {
         // It stays open from one event to the next, and the table is not asked for again.
         await page.evaluate(() =>
           window.AX.go(
-            "#/explore?scenario=mortgage-main&config=baseline&step=11&seq=226&level=checks",
+            "#/explore?scenario=mortgage-main&config=baseline&step=11&seq=227&level=checks",
           ),
         );
         await group.getByRole("heading", { name: "The rule as policy" }).waitFor();

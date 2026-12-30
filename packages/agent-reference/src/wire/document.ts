@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 // AUTHORED-BY Claude Opus 5.5
-import { type DatasetCore, parseRdf } from "@jeswr/fetch-rdf";
+import { type DatasetCore, parseRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { serialize } from "@jeswr/rdf-serialize";
 import { digestQuads } from "@jeswr/solid-vc";
 import jsonld from "jsonld";
@@ -15,6 +15,7 @@ import { IndexedStore } from "../model/indexed-store.js";
 import { Buffer, packageText } from "../platform/index.js";
 import { AWP } from "../profile/vocabulary.js";
 import {
+  ANSWERABLE_CHANGE_CONTEXT,
   ANSWERABLE_CONTEXT,
   ANSWERABLE_REFUSAL_CONTEXT,
   checkDocumentTerms,
@@ -30,7 +31,13 @@ export interface DocumentNode {
 }
 export type Refusal = {
   readonly ok: false;
-  readonly reason: "malformed" | "bounds-exceeded" | "bad-signature" | "unknown-key";
+  readonly reason:
+    | "malformed"
+    | "bounds-exceeded"
+    | "bad-signature"
+    | "unknown-key"
+    | "evidence-invalid"
+    | "configuration-mismatch";
   readonly detail: string;
 };
 export type ReadResult =
@@ -58,6 +65,9 @@ export function refusal(error: unknown): Refusal {
       reason: ["not-json", "duplicate-key"].includes(error.code) ? "malformed" : "bounds-exceeded",
       detail: error.code,
     };
+  // The graph parser stopped at a limit, such as the number of statements.
+  if (error instanceof RdfFetchError && error.code === "PARSE_LIMIT")
+    return { ok: false, reason: "bounds-exceeded", detail: "parse-limit" };
   return { ok: false, reason: "malformed", detail: "invalid-rdf-document" };
 }
 
@@ -113,12 +123,31 @@ export function assertBlankNodeLimit(dataset: Store): void {
 // Pure conversion only: never cache signature/key attribution or a mutable graph.
 // The exact JSON bytes and all expansion/parser limits form the cache key.
 const convertedDocuments = new Map<string, Store>();
+function usesChangeContext(dataset: Store): boolean {
+  return (
+    ["replaces", "nothingFurtherDue"].some((name) =>
+      dataset.countQuads(
+        null,
+        namedNode("https://schema.org/propertyID"),
+        namedNode(AWP + name),
+        null,
+      ),
+    ) ||
+    dataset
+      .getSubjects(namedNode(RDF_TYPE), namedNode(AWP + "EvidenceItem"), null)
+      .some((item) => dataset.countQuads(item, namedNode(AWP + "terms"), null, null))
+  );
+}
+
 export async function documentDataset(
   document: JsonLdDocument,
   limits: PilotLimits = DEFAULT_LIMITS,
 ): Promise<Store> {
   const bytes = JSON.stringify(document);
-  document = readJson(bytes, limits);
+  return datasetOfDocument(readJson(bytes, limits), bytes, limits);
+}
+
+async function datasetOfDocument(document: JsonLdDocument, bytes: string, limits: PilotLimits) {
   const key = digestBytes(bytes) + JSON.stringify(limits);
   const cached = convertedDocuments.get(key);
   if (cached) return new IndexedStore([...cached]);
@@ -157,6 +186,8 @@ export async function documentDataset(
       DataFactory.quad(term(q.subject), q.predicate, term(q.object), term(q.graph)),
     ),
   );
+  if (usesChangeContext(dataset) && document["@context"] !== ANSWERABLE_CHANGE_CONTEXT)
+    throw new DocumentError("context-not-accepted");
   if (convertedDocuments.size >= 16)
     convertedDocuments.delete(convertedDocuments.keys().next().value!);
   convertedDocuments.set(key, new IndexedStore([...dataset]));
@@ -184,6 +215,31 @@ export async function validateRoot(dataset: Store, root: string): Promise<void> 
   if (required.length === 0) throw new DocumentError(`shape=${AWP}MessageShape;path=${RDF_TYPE}`);
   const validator = validators.pop() ?? new SHACLValidator(shapeGraph, { maxErrors: 8 });
   try {
+    // Only change offers need the extra checks on their ordered terms. Applying the
+    // nested shape to unrelated domain values would consume their SHACL work budget.
+    if (kinds.includes(AWP + "Propose")) {
+      const body = dataset.getObjects(namedNode(root), namedNode(AWP + "body"), null)[0];
+      const terms = body && dataset.getObjects(body, namedNode(AWP + "terms"), null)[0];
+      if (
+        terms &&
+        dataset
+          .getObjects(terms, namedNode("https://schema.org/itemListElement"), null)
+          .some((item) =>
+            ["replaces", "nothingFurtherDue"].some((name) =>
+              dataset.countQuads(
+                item,
+                namedNode("https://schema.org/propertyID"),
+                namedNode(AWP + name),
+                null,
+              ),
+            ),
+          )
+      ) {
+        const shape = namedNode(AWP + "ChangeTermsShape");
+        const report = await validator.validateNode(dataset, terms, shape);
+        if (!report.conforms) throw new DocumentError(`shape=${shape.value};path=${AWP}terms`);
+      }
+    }
     for (const type of required) {
       const targets = shapeGraph.getSubjects(
         namedNode("http://www.w3.org/ns/shacl#targetClass"),
@@ -222,7 +278,11 @@ export function clearDocumentCaches(): void {
 export async function readDocument(
   bytes: string | Uint8Array,
   mediaType: string,
-  options: { limits?: PilotLimits; suite?: "jws" | "data-integrity" } = {},
+  options: {
+    limits?: PilotLimits;
+    suite?: "jws" | "data-integrity";
+    receivedBounds?: boolean;
+  } = {},
 ): Promise<ReadResult> {
   try {
     const limits = options.limits ?? DEFAULT_LIMITS;
@@ -230,7 +290,11 @@ export async function readDocument(
       throw new DocumentError("too-large", "bounds-exceeded");
     const format = mediaType.split(";")[0]?.trim().toLowerCase();
     if (format !== "application/ld+json") throw new DocumentError("unsupported-media-type");
-    const key = digestBytes(bytes) + JSON.stringify(limits) + (options.suite ?? "jws");
+    const key =
+      digestBytes(bytes) +
+      JSON.stringify(limits) +
+      (options.suite ?? "jws") +
+      (options.receivedBounds ?? false);
     const cached = admittedDocuments.get(key);
     if (cached)
       return { ok: true, root: cached.root, dataset: new IndexedStore([...cached.dataset]) };
@@ -243,7 +307,9 @@ export async function readDocument(
       id.length > 512
     )
       throw new DocumentError(`shape=${AWP}MessageShape;path=@id`);
-    const dataset = await documentDataset(document, limits);
+    const dataset = await (options.receivedBounds
+      ? datasetOfDocument(document, JSON.stringify(document), limits)
+      : documentDataset(document, limits));
     if (options.suite === "data-integrity") assertBlankNodeLimit(dataset);
     await validateRoot(dataset, id);
     if (admittedDocuments.size >= 32)
@@ -303,9 +369,11 @@ export async function writeDocument(
     throw new DocumentError("invalid-root-iri");
   const dataset = new IndexedStore([...node.dataset]);
   const expanded = JSON.parse(await serialize([...dataset], { format: "application/ld+json" }));
-  const context = dataset.countQuads(null, namedNode(`${AWP}acceptedConfigurations`), null, null)
-    ? ANSWERABLE_REFUSAL_CONTEXT
-    : ANSWERABLE_CONTEXT;
+  const context = usesChangeContext(dataset)
+    ? ANSWERABLE_CHANGE_CONTEXT
+    : dataset.countQuads(null, namedNode(AWP + "acceptedConfigurations"), null, null)
+      ? ANSWERABLE_REFUSAL_CONTEXT
+      : ANSWERABLE_CONTEXT;
   const compacted = await jsonld.compact(
     expanded,
     context as unknown as NonNullable<Parameters<typeof jsonld.compact>[1]>,

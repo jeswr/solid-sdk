@@ -4,7 +4,7 @@
 
 ## The harness, December 2026
 
-The harness was corrected after the run on file. `E0-SUMMARY.md` and `e0-compact.json` still describe that earlier run, whose validation is in the next section. They change with the next full run.
+The harness was corrected after the run of 13 November 2026. `E0-SUMMARY.md` and `e0-compact.json` now describe the run of 29 December 2026 with the corrected harness. A second run, of 30 December 2026, is in `runs/2026-12-30/`.
 
 | What was wrong | What changed | What checks it |
 |---|---|---|
@@ -33,6 +33,76 @@ The harness was corrected after the run on file. `E0-SUMMARY.md` and `e0-compact
 Checks on 28 December 2026: `npx vitest run --config eval/e0/vitest.config.ts --maxWorkers=1` passed 98 of 98 tests. On `benefit-claim` and `credit-file-dispute`, both paths of each, B made the same number of changes with the same scores as in November, except that the three messages without a required claim are now refused.
 
 A sample of 8 scenarios (21 paths, 7 minutes) ran to the end on the same day, at commit `7f8f05eca`. It found no false admit in 1,352 specified changes. The checker named the right party and clause in 70 of 71 faults and could not tell in one, a withheld receipt. The six false admits of November were in three of these paths: `benefit-claim/main` (3), `insurance-claim-photos/main` (1) and `small-business-loan/main` (2). The gate now asks for the missing claim in all six. No approved action ran in another form than the one shown (16 ran), and no changed action ran on an old approval. No proposal to share an item got a go in the sample, so it says nothing about A2. The sample is a check of the harness, not a result to cite.
+
+## Correction after the run of 29 December 2026
+
+The 77 failures of A3 on `insurance-claim-photos/branch-2` came from two signed statements,
+`original` and `photo`, that bind the digests of the policyholder's account and image. The
+receiver recorded passing source, terms and fitness checks for both. It asked for a replacement
+estimate because the garage was an unaccepted source. The statements stayed admitted under
+CORE-IN-20. The message and its content parts never reached the core.
+
+The harness watched `InboundGate.storeEvent`, which runs when the message is admitted or
+when a required kind is missing. The request to replace a failed statement returned before
+that call. On `ask-more`, the `Admission.complete` hook now records the digests of the gate's
+admitted claims only. The regression in `e0.test.ts` checks A3 on the scripted proposals
+with no random proposals. The results below and the published counts retain the original run.
+
+We also corrected two expectations in method B after seeing the ten false admits. The next
+run's count must be read with those changes in mind. The count of ten below is the original one.
+
+For six changes to the valuer's register entry, the receiver had accepted the invoice issuer
+from its principal's own list. Under Core section 6 the harness now reads the source decision
+for that claim in the unchanged run. It expects refusal only when the decision rested on the
+entry changed. An unused entry is a control. The claim should still be admitted.
+
+For four changes to the mandate on a refuse message, CORE-E-1 now says that a notice which
+only ends the exchange needs no authority. The harness checks the kind, the absence of claims
+and data, and whether the notice withdraws an offer. It expects admission with no authority
+given and checks that the receiver kept no new authority from the notice. A refuse that
+withdraws an offer still needs its mandate.
+
+## The run of 30 December 2026
+
+The run used commit `f5745cf6194974b83a0f498e91becd67351943f2` with one change to `run.mjs`, in three
+parts, with seed 20261113 and N = 200. Each part ended with exit code 0. It was run once. The files
+are in `runs/2026-12-30/`, and `E0-SUMMARY.md` here still describes the run of 29 December.
+
+**The change to the script.** For its trials the harness saves the state of a runtime and restores
+it later. Two things were missing from what it saved, and both stopped the run with an error.
+
+| What was missing | Where it showed |
+|---|---|
+| The verified messages that the runtime keeps beside its state. A later erasure removed one | `erasure-request`: the restored copy had another earlier mandate than the saved one |
+| The record chain as it was at that moment. A record policy later removed old entries | `record-policy`, a scenario added after the run of 29 December: the restored state named an entry that was gone |
+
+No expected result was changed. Without the second change, `mortgage-income-answer` gave the same
+rows as with it, apart from the computing time.
+
+**The four false admits.** They were read after the run from the events stored with each one. The
+harness and the scores were not changed.
+
+| Path and change | What the gate recorded | Reading |
+|---|---|---|
+| `mortgage-status-answer/main`, one delivery: `mandate-missing`, `mandate-expired`, `mandate-other-key` and `mandate-scope` | `authority` passes with `authority-valid`: a fresh signed answer says that the mandate shown earlier is still in force | A later message rests on the mandate accepted earlier in the conversation, unless it shows another that passes the whole check ([delegated authority](../../../../docs/specs/agent/14-delegated-authority.md), "Later messages"). The table expects a refusal for every changed mandate. To be corrected in the harness before its next run |
+
+## The run of 29 December 2026
+
+The run used commit `3fe31e0aabe01b11733d99112ea93525910126db` from a clean checkout, in three parts (`--part=1/3` to `3/3`), with seed 20261113 and N = 200. Each part ended with exit code 0. It was run once, so this run does not show again that two runs give the same bytes.
+
+**The ten false admits.** They were read after the run from the events stored with each one. The harness and the scores were not changed.
+
+| Path and change | What the gate recorded | Reading |
+|---|---|---|
+| `mortgage-main`: `main`, `fee-amount-differs` and `fee-payee-differs`, each with `issuer-withdrawn` and `issuer-suspended` | `source` passes with `source-accepted`, by an entry in the principal's own list. No register is in the path | The change is to a register entry that this decision did not use. The table expects `status-withdrawn` for any claim whose issuer has a register entry. To be corrected in the harness before its next run |
+| `mortgage-conversation-refusals/after-close`: `mandate-missing`, `mandate-expired`, `mandate-other-key` and `mandate-scope` | `authority` is `not-applicable` with `no-action` | A refuse message asks for nothing. CORE-IN-7 makes no exception for it. Open: the clause or the gate |
+
+SHA-256 digests of the results. The first three files are not committed.
+
+- a-worst-case.json: `1fdfcda456646b7f4f7e1ae393b42cee566261a86892bbaff02dab06303d6c07`
+- b-mutations.json: `b01fb3fee866e71cb6640bcccee0b7cb6632ca453e2451b317ae50692a590930`
+- c-faults.json: `dca6f5232a4a39a5ef9e4cc8d41a96cbc706d6739adf84a8a37d5cc0d7809f37`
+- e0-compact.json: `025f48ac300d9c99473fcca84acffc601b371718f6170b02a72f5a5e2d5cf8ae`
 
 ## The run of 13 November 2026
 

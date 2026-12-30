@@ -20,7 +20,13 @@ import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { operationKey } from "../src/runtime/operations.js";
 import { wireDigest } from "../src/runtime/transmission.js";
 import { FileLedger, MemoryLedger, verifyLedger, verifyLedgerAtHead } from "../src/store/ledger.js";
-import { controlsFixture, operation, required, sender } from "./helpers/runtime-controls.js";
+import {
+  controlsFixture,
+  operation,
+  owedReceipt,
+  required,
+  sender,
+} from "./helpers/runtime-controls.js";
 
 it("signs one statement in force and updates it when a handler is installed", async () => {
   const f = await controlsFixture();
@@ -75,6 +81,22 @@ it("signs one statement in force and updates it when a handler is installed", as
       .every((entry) => entry.statement === updated.record.digest),
   ).toBe(true);
   expect(verifyLedger(f.ledger.entries()).ok).toBe(true);
+});
+
+it("keeps the sent unsupported reply when an opening invokes an unknown operation", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  const message = f.message(1);
+  message.body.operation = { ...operation, version: "0.2" };
+  const { craftSigned } = await import("../src/scenarios/common.js");
+  const result = await runtime.receive(await craftSigned(f.peer, message));
+  const reply = required(result.outbound[0]);
+  expect(reply.kind).toBe("unsupported");
+  expect(f.store.load().conversations[message.conversation]).toMatchObject({
+    phase: "unsupported",
+    messageCount: 1,
+    history: [{ id: reply.id, kind: "unsupported", direction: "out" }],
+  });
 });
 
 it("stops an unlisted operation and an unlisted effect before consulting mandate rules", async () => {
@@ -405,7 +427,8 @@ it("records a refusal when reconciling an effect whose adapter was removed", asy
     .filter(({ record }) => record.type === "outcome" && record.conclusion === "uncertain");
   expect(outcomes.at(-1)?.record).toMatchObject({
     method: "reconciliation",
-    reason: expect.stringMatching(/^adapter-removed/),
+    reason: "result-uncertain",
+    detail: expect.stringMatching(/^adapter-removed/),
   });
   const recorded = f.ledger.entries().length;
   expect((await narrowed.reconcile()).decisions).toEqual([]);
@@ -468,65 +491,17 @@ it("concludes an unreconcilable conversation effect under a stop and sends its r
   expect(execute).toHaveBeenCalledOnce();
 });
 
-/**
- * An effect left `attempting` on an agreed conversation that still owes the peer a final
- * receipt (re-review 2: an owed receipt must always end in a defined state).
- */
-async function owedReceipt(
-  f: Awaited<ReturnType<typeof controlsFixture>>,
-  id: string,
-  extra: Parameters<Awaited<ReturnType<typeof controlsFixture>>["make"]>[0] = {},
-) {
-  const taskId = `${id}:task`;
-  const execute = vi.fn(async () => ({ conclusion: "uncertain" as const, reason: "fixture" }));
-  const runtime = await f.make({ effects: [{ id, execute, reconcile: vi.fn() }], ...extra });
-  const conversation = required((await f.start(runtime)).outbound[0]).conversation;
-  const result = await runtime.runTask({
-    taskId,
-    kind: "example",
-    plan: {
-      adapter: id,
-      key: id,
-      activityType: "example",
-      params: {},
-      intent: {
-        action: "use",
-        operation: operation.id,
-        target: operation.id,
-        conversation: taskId,
-        parameters: {},
-      },
-    },
-  });
-  expect(result.effect?.status).toBe("attempting");
-  await runtime.close();
-  const state = f.store.load();
-  state.effects[id] = {
-    ...required(state.effects[id]),
-    conversation,
-    receiptSent: false,
-    attempts: 3,
-  };
-  state.conversations[conversation] = {
-    ...required(state.conversations[conversation]),
-    phase: "agreed",
-    requiredOutcomes: ["self"],
-  };
-  f.store.save(state);
-  return conversation;
-}
-
 const undeliverable = (f: Awaited<ReturnType<typeof controlsFixture>>) =>
   f.ledger.entries().filter(({ record }) => record.type === "receipt-undeliverable");
 
-it("records once an owed receipt whose failed release closed its conversation", async () => {
+it("undoes the failed release of an owed receipt, and recovery sends that receipt once", async () => {
   const f = await controlsFixture();
   const id = "urn:test:flush-failure-effect";
   const conversation = await owedReceipt(f, id);
   const reconcile = vi.fn(async () => ({ conclusion: "not-executed" as const, reason: "fixture" }));
   const runtime = await f.make({ effects: [{ id, execute: vi.fn(), reconcile }] });
   // The second record-mirror flush of the receipt fails, after the final not-executed receipt
-  // has moved the conversation to `failed` (re-review 2, High).
+  // has moved the conversation on. The release is undone, so the conversation stays open.
   const outbound = (
     runtime as unknown as { outbound: { ensureRecord(key: string): Promise<boolean> } }
   ).outbound;
@@ -544,25 +519,17 @@ it("records once an owed receipt whose failed release closed its conversation", 
   });
   flush.mockRestore();
   const saved = f.store.load();
-  expect(saved.conversations[conversation]?.phase).toBe("failed");
+  expect(saved.conversations[conversation]?.phase).toBe("agreed");
   expect(saved.effects[id]).toMatchObject({
     status: "concluded",
     conclusion: "not-executed",
     receiptSent: false,
   });
-  // The receipt can no longer be sent; recovery records that instead of dropping it.
-  expect((await runtime.reconcile()).outbound).toEqual([]);
-  expect(undeliverable(f)).toHaveLength(1);
-  expect(required(undeliverable(f)[0]).record).toMatchObject({
-    effect: id,
-    conversation,
-    phase: "failed",
-    outcome: "not-executed",
-  });
-  expect(f.store.load().effects[id]).toMatchObject({
-    receiptSent: false,
-    receiptDisposition: "conversation-closed",
-  });
+  // The receipt is still owed and can still be sent, so recovery sends it, once.
+  expect((await runtime.reconcile()).outbound).toMatchObject([{ kind: "receipt", conversation }]);
+  expect(undeliverable(f)).toEqual([]);
+  expect(f.store.load().effects[id]).toMatchObject({ receiptSent: true });
+  expect(f.store.load().conversations[conversation]?.phase).toBe("failed");
   const recorded = f.ledger.entries().length;
   expect((await runtime.reconcile()).outbound).toEqual([]);
   expect(f.ledger.entries()).toHaveLength(recorded);
@@ -638,6 +605,40 @@ it("settles in one recovery pass the receipt of a planned effect whose conversat
   expect((await runtime.reconcile()).outbound).toEqual([]);
   expect(f.ledger.entries()).toHaveLength(recorded);
   expect(execute).not.toHaveBeenCalled();
+});
+
+it("records an undeliverable receipt once when the state save after it fails", async () => {
+  const f = await controlsFixture();
+  const id = "urn:test:unsaved-disposition-effect";
+  const conversation = await owedReceipt(f, id);
+  const state = f.store.load();
+  state.effects[id] = {
+    ...required(state.effects[id]),
+    status: "concluded",
+    conclusion: "uncertain",
+  };
+  state.conversations[conversation] = {
+    ...required(state.conversations[conversation]),
+    phase: "expired",
+  };
+  f.store.save(state);
+  const failing = await f.make({ effects: [] });
+  const save = f.store.save.bind(f.store);
+  const error = new Error("save failed");
+  const fault = vi.spyOn(f.store, "save").mockImplementation((next) => {
+    if (undeliverable(f).length) throw error;
+    save(next);
+  });
+  await expect(failing.reconcile()).rejects.toBe(error);
+  fault.mockRestore();
+  expect(undeliverable(f)).toHaveLength(1);
+  expect(f.store.load().effects[id]).not.toHaveProperty("receiptDisposition");
+
+  // The same live ledger, with the snapshot saved before its last row.
+  const restarted = await f.make({ effects: [] });
+  await restarted.reconcile();
+  expect(undeliverable(f)).toHaveLength(1);
+  expect(f.store.load().effects[id]).toMatchObject({ receiptDisposition: "conversation-closed" });
 });
 
 it("refuses re-sealed entries that downgrade or name a statement outside its activation interval", async () => {
@@ -721,4 +722,38 @@ it("preserves the activation before each retained statement interval through rep
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+it("withholds a receipt when the stop arrives while the adapter is answering (sst-ans.59)", async () => {
+  const f = await controlsFixture();
+  const id = "urn:test:slow-adapter-effect";
+  const conversation = await owedReceipt(f, id);
+  let answer = () => {};
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  let asked = () => {};
+  const started = new Promise<void>((resolve) => {
+    asked = resolve;
+  });
+  const reconcile = vi.fn(async () => {
+    asked();
+    await answered;
+    return { conclusion: "not-executed" as const, reason: "fixture" };
+  });
+  const runtime = await f.make({ effects: [{ id, execute: vi.fn(), reconcile }] });
+  const step = runtime.reconcile();
+  await started;
+  const stopped = runtime.stop(await f.instruction("stop", 1));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  answer();
+  expect((await step).outbound).toEqual([]);
+  expect(await stopped).toMatchObject({ disposition: "local" });
+  // The outcome is recorded; only the receipt waits for the principal.
+  expect(f.store.load().effects[id]).toMatchObject({
+    conclusion: "not-executed",
+    receiptSent: false,
+  });
+  await runtime.resume(await f.instruction("resume", 2));
+  expect((await runtime.reconcile()).outbound).toMatchObject([{ kind: "receipt", conversation }]);
 });

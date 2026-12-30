@@ -1,4 +1,5 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 // AUTHORED-BY Codex GPT-6.2 Sol (merge with main)
 import { DIRECT, encodeEnvelope } from "@jeswr/agent-channels";
@@ -62,15 +63,21 @@ async function fixture({
   maxBytes = 256,
   gateMandate = "permit",
   reply = {},
-  clearContext = true,
+  otherItem = false,
+  requestTerms = false,
   autonomous = false,
+  carriesProse,
 }: {
   maxBytes?: number;
   gateMandate?: "permit" | "ask";
   reply?: ReplyOverrides;
-  clearContext?: boolean;
+  /** Put one of the agent's own items, with no terms, in the task's context. */
+  otherItem?: boolean;
+  /** Give the request terms that permit answering the peer; only a prose reply needs none. */
+  requestTerms?: boolean;
   /** Grant the send in the executor mandate's autonomous set instead of withApproval. */
   autonomous?: boolean;
+  carriesProse?: (text: string) => boolean;
 } = {}) {
   const cast = new Cast(now);
   const sender = await cast.add(
@@ -182,23 +189,34 @@ async function fixture({
       message: direct.ingest.parse({ id: inbound.id, raw: encodeEnvelope(jws) }),
     }),
   ).toMatchObject({ outcome: "admitted", messageId: inbound.id });
-  if (clearContext) {
-    // The peer's own request sits in the task context with default (interaction-only) terms,
-    // under which the reference gate never finds free text clear (see the report). Give it
-    // terms that permit answering the peer, as the reference engine's own prose tests do.
+  if (otherItem || requestTerms) {
     await gate.close();
     const store = new FileStateStore(join(options.directory, "state.json"));
     try {
       const state = store.load();
-      state.contextItems.meeting = (state.contextItems.meeting ?? []).map((item) => ({
-        ...item,
-        terms: {
-          policy: {
-            id: "urn:test:policy:answer-peer",
-            permissions: [permit("distribute", item.id, [PURPOSE.scheduling], [peer.party])],
+      if (requestTerms) {
+        state.contextItems.meeting = (state.contextItems.meeting ?? []).map((item) => ({
+          ...item,
+          terms: {
+            policy: {
+              id: "urn:test:policy:answer-peer",
+              permissions: [permit("distribute", item.id, [PURPOSE.scheduling], [peer.party])],
+            },
           },
-        },
-      }));
+        }));
+      }
+      if (otherItem) {
+        const digest = `sha256:${"a".repeat(64)}`;
+        state.contextItems.meeting?.push({
+          id: "urn:test:item:own-note",
+          kind: "memory",
+          label: "The owner's note",
+          claimType: "memory:note",
+          source: agent.actor,
+          subject: agent.party,
+          digest,
+        });
+      }
       store.save(state);
     } finally {
       store.close();
@@ -213,6 +231,7 @@ async function fixture({
     carriage: DIRECT,
     send: {
       ...direct.send,
+      ...(carriesProse && { carriesProse }),
       async validate(wire, { renderable, expected, account: destination }) {
         return destination.id === account.id
           ? direct.send.validate(wire, renderable, expected)
@@ -287,6 +306,7 @@ async function fixture({
       bindings: { direct: binding },
       accounts: { direct: account },
       sign: (value) => gate.release(value),
+      prose: (candidate) => outbound.reply?.(candidate)?.text,
     })(candidate);
     stores.entries.set(candidate.id, entry);
     return entry;
@@ -422,6 +442,31 @@ it("signs a free-text reply as one deliver and sends it only after an approval o
   }
 });
 
+it("leaves a request answerable when its binding refuses the draft before signing", async () => {
+  const carriesProse = vi.fn((text: string) => text.length <= 10);
+  const f = await fixture({ carriesProse });
+  try {
+    const release = vi.spyOn(f.gate, "release");
+    await expect(f.project(f.draft("Too long for this binding."))).rejects.toMatchObject({
+      reason: "bounds-exceeded",
+    });
+    expect(release).not.toHaveBeenCalled();
+    expect(await f.receipts()).toEqual([]);
+    const entry = await f.project(f.draft("Hi"));
+    expect(release).toHaveBeenCalledOnce();
+    expect(carriesProse).toHaveBeenLastCalledWith("Hi");
+    expect(entry.renderable.message.inReplyTo).toBe(f.inbound.id);
+    await expect(
+      f.gate.verifyOwn(entry.renderable.compactJws, {
+        proposalId: entry.proposal.id,
+        conversation: entry.proposal.intent.conversation,
+      }),
+    ).resolves.toEqual(entry.renderable.message);
+  } finally {
+    await f.close();
+  }
+});
+
 it.each([
   [
     "text that does not match its digest",
@@ -537,8 +582,16 @@ it("refuses a reply to a message the gate never admitted in that conversation", 
   }
 });
 
-it("stops a reply while the peer's own request makes the task context unclear", async () => {
-  const f = await fixture({ clearContext: false });
+it("clears the plain request alone, and stops a reply while another item is in the context", async () => {
+  // Without this the case below could not tell the item from the request.
+  const plain = await fixture();
+  try {
+    expect(await plain.gate.release(plain.proposal)).toMatchObject({ ok: true });
+  } finally {
+    await plain.close();
+  }
+  await rm(root, { recursive: true, force: true });
+  const f = await fixture({ otherItem: true });
   try {
     await refusedRelease(f, "context-not-clear");
     expect(await f.receipts()).toEqual([
@@ -721,12 +774,12 @@ it("leaves free-text replies off unless the host configures the reply operation"
   }
 });
 
-it("refuses a reply the gate mandate would only allow with a second, action-level approval", async () => {
+it("refuses a reply when the gate mandate asks the owner for the action", async () => {
   const f = await fixture({ gateMandate: "ask" });
   try {
-    await refusedRelease(f, "approval-required");
+    await refusedRelease(f, "ask-principal");
     expect(await f.receipts()).toEqual([
-      expect.objectContaining({ state: "refused", reason: "approval-required" }),
+      expect.objectContaining({ state: "refused", reason: "ask-principal" }),
     ]);
   } finally {
     await f.close();
@@ -767,6 +820,56 @@ it("refuses a draft both mappings claim, instead of choosing one", async () => {
       await gate.close();
     }
     await f.reopen();
+  } finally {
+    await f.close();
+  }
+});
+
+it("releases, renders and verifies a structured delivery with model-written text", async () => {
+  const f = await fixture({ requestTerms: true });
+  try {
+    f.options.outbound.reply = () => undefined;
+    f.options.outbound.plan = (draft) => ({
+      conversation: draft.intent.conversation,
+      plan: {
+        kind: "deliver",
+        intent: {
+          action: "use",
+          operation: draft.intent.operation,
+          target: draft.intent.target,
+          purpose: draft.intent.purpose,
+          recipient: peer.party,
+          parameters: draft.intent.parameters,
+          conversation: draft.intent.conversation,
+        },
+        body: {
+          ref: f.inbound.id,
+          basis: { kind: "invocation", invocation: f.inbound.id },
+          operation: SCHEDULE_OP,
+          output: { note: TEXT },
+        },
+      },
+    });
+    const expected = { proposalId: f.proposal.id, conversation: f.proposal.intent.conversation };
+    const entry = await f.project();
+    expect(entry.renderable.message.authorship).toEqual({
+      method: "model-output",
+      onBehalfOf: agent.party,
+    });
+    expect(entry.renderable.message).not.toHaveProperty("content");
+    expect(JSON.parse(daemon.summarizeGateDecision(entry.renderable))).toEqual({
+      kind: "deliver",
+      operation: SCHEDULE_OP.id,
+      recipient: peer.actor,
+      onBehalfOf: peer.party,
+      authoredBy: "model",
+    });
+    await expect(f.gate.verifyOwn(entry.renderable.compactJws, expected)).resolves.toEqual(
+      entry.renderable.message,
+    );
+    await expect(f.direct.send.render(entry.renderable, DIRECT, expected)).resolves.toEqual(
+      entry.wire,
+    );
   } finally {
     await f.close();
   }

@@ -7,6 +7,8 @@ import { expect, it } from "vitest";
 import { digestBytes } from "../src/core/canonical.js";
 import { readDocument } from "../src/wire/document.js";
 import {
+  REJECTION_CONTEXT,
+  REJECTION_CONTEXT_SHA256,
   STORE_CONTEXT,
   STORE_CONTEXT_SHA256,
   STORE_CONTEXT_V1,
@@ -23,6 +25,14 @@ it("defines the store classes, properties and context terms", () => {
   const existing = parseRdfSync(read("answerable.ttl"));
   const shapes = parseRdfSync(read("answerable-stores.shacl.ttl"));
   expect(ontology.size).toBeGreaterThan(0);
+  expect(
+    ontology.countQuads(
+      "https://w3id.org/jeswr/awp#approval-decision/timeout",
+      rdf + "type",
+      "http://www.w3.org/2002/07/owl#NamedIndividual",
+      null,
+    ),
+  ).toBe(1);
   const reused = new Set([
     "http://www.w3.org/ns/prov#generatedAtTime",
     "http://www.w3.org/ns/prov#wasAttributedTo",
@@ -108,6 +118,8 @@ function topLevelContextKeys(bytes: string): string[] {
 it.each([
   "context/store-v1.jsonld",
   "context/store-v1.1.jsonld",
+  "context/store-v1.2.jsonld",
+  "context/store-v1.3.jsonld",
 ])("defines each term of %s once", (file) => {
   const keys = topLevelContextKeys(read(file));
   expect(keys.length).toBeGreaterThan(0);
@@ -135,6 +147,23 @@ it("keeps store/v1 byte-identical for views written before store/v1.1", async ()
     expect(v1, key).not.toHaveProperty(key);
     const iri = typeof value === "string" ? value : (value as { "@id": string })["@id"];
     expect(ontology.countQuads(iri, null, null, null), key).toBeGreaterThan(0);
+  }
+});
+
+it("pins the rejection extension to store/v1.1 and the typed store vocabulary", async () => {
+  const bytes = read("context/store-v1.2.jsonld");
+  expect(digestBytes(bytes)).toBe(
+    "sha-256:35d6777b0d9576bf507e588aa0e3c5fdcd52a6a6e0ed1aeb1b62f704d1657fc1",
+  );
+  expect(digestBytes(bytes)).toBe("sha-256:" + REJECTION_CONTEXT_SHA256);
+  expect(await storeDocumentLoader.load(REJECTION_CONTEXT)).toEqual(JSON.parse(bytes));
+  const [base, terms] = JSON.parse(bytes)["@context"];
+  expect(base).toBe(STORE_CONTEXT);
+  const ontology = parseRdfSync(read("answerable-stores.ttl"));
+  for (const [key, term] of Object.entries(terms)) {
+    if (key.startsWith("@")) continue;
+    const { "@id": iri, "@type": datatype } = term as { "@id": string; "@type": string };
+    expect(ontology.countQuads(iri, rdfs + "range", datatype, null), key).toBe(1);
   }
 });
 

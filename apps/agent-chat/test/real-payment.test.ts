@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Errand real erl-pay)
+// AUTHORED-BY Codex GPT-6.1 Sol (sst-ans.252)
 
 import { AgentRuntime, MemoryLedger } from "@jeswr/agent-reference/host";
 import { generateSigningKey } from "@jeswr/agent-reference/mechanisms/jws";
@@ -17,12 +18,13 @@ import {
   type PaymentPayload,
   realHeaders,
 } from "@jeswr/agent-reference/settlement/x402/real-objects";
-import { compactVerify, importJWK } from "jose";
+import { compactVerify, decodeJwt, importJWK } from "jose";
 import { afterEach, expect, it, vi } from "vitest";
 import { EngineHost } from "../src/engine/host/host.js";
 import type { EngineSnapshot } from "../src/engine/host/persist.js";
 import { PROVIDER, SAM } from "../src/engine/host/world.js";
-import { GenerationConflict, type TestRealTransaction } from "../src/engine/storage.js";
+import { POD_UNVERIFIED } from "../src/engine/pod-counter.js";
+import { GenerationConflict } from "../src/engine/storage.js";
 import type { FromHost } from "../src/engine/worker/protocol.js";
 import { WorkerHost } from "../src/engine/worker/proxy.js";
 import { readHostView } from "../src/engine/worker/serve.js";
@@ -360,6 +362,61 @@ async function approve(host: EngineHost) {
   if (!ask) throw new Error("The gate did not offer an approval");
   return host.answerApproval(ask, "approve", verify);
 }
+
+it.each([
+  "before",
+  "after",
+] as const)("records a pod spending refusal only before submission (%s submission)", async (when) => {
+  const f = await fixture();
+  try {
+    expect(await f.host.tools.buyProduct("sticker")).toMatchObject({ status: "approval" });
+    const [ask] = f.host.pending();
+    if (!ask) throw new Error("Missing payment approval");
+    const jws = await f.host.signApproval(ask, "approve", verify);
+    const submitted = vi.spyOn(AgentRuntime.prototype, "submitApproval");
+    const refused = vi.spyOn(AgentRuntime.prototype, "refuseApproval");
+    if (when === "before") f.setPodReachable(false);
+    else {
+      const append = MemoryLedger.prototype.append;
+      vi.spyOn(MemoryLedger.prototype, "append").mockImplementation(function (
+        this: MemoryLedger,
+        record,
+        at,
+      ) {
+        if (record.type === "errand-spend-intent") f.setPodReachable(false);
+        return append.call(this, record, at);
+      });
+    }
+    await expect(f.host.answer(ask, jws)).rejects.toThrow(POD_UNVERIFIED);
+    const snapshot = (await f.storage.load()).snapshot as EngineSnapshot;
+    const records = snapshot.runtimes[SAM]?.entries.map(({ record }) => record) ?? [];
+    const refusals = records.filter(
+      ({ type, id }) => type === "approval-refused" && id === decodeJwt(jws).id,
+    );
+    if (when === "before") {
+      expect(submitted).not.toHaveBeenCalled();
+      expect(refusals).toEqual([
+        expect.objectContaining({
+          id: decodeJwt(jws).id,
+          actionDigest: ask.actionDigest,
+          reason: "execution-failed",
+        }),
+      ]);
+      expect(refused).toHaveBeenCalledExactlyOnceWith(jws, "execution-failed");
+      expect(f.host.pending()).toMatchObject([{ actionDigest: ask.actionDigest }]);
+      expect(records.map(({ type }) => type)).not.toContain("payment-reserved");
+      expect(records.map(({ type }) => type)).not.toContain("errand-spend-intent");
+    } else {
+      expect(submitted).toHaveBeenCalledExactlyOnceWith(jws);
+      expect(refusals).toEqual([]);
+      expect(refused).not.toHaveBeenCalled();
+      expect(records.map(({ type }) => type)).toContain("errand-spend-intent");
+    }
+    expect(f.paid).not.toHaveBeenCalled();
+  } finally {
+    await f.host.close();
+  }
+});
 
 it("gates a test-real purchase and records a verified receipt after ETH readback", async () => {
   const f = await fixture();

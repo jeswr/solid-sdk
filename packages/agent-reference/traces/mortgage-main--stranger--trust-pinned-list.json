@@ -187,9 +187,64 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:bd22bf09fa8db5d76631f795d6d83a0e9a7f4189ff958ad4dd40c41751f64fc8"
+    "profile": {
+      "id": "mortgage-payment",
+      "changes": [
+        {
+          "claims": [
+            {
+              "kind": "income.*",
+              "sources": [],
+              "methods": [
+                "recorded-by-authority"
+              ],
+              "maxAgeDays": 92
+            },
+            {
+              "kind": "deposit.*",
+              "sources": [],
+              "methods": [
+                "recorded-by-authority"
+              ],
+              "maxAgeDays": 31
+            },
+            {
+              "kind": "mortgage.decision-in-principle",
+              "sources": [
+                "https://northbank.example/#org"
+              ],
+              "methods": [
+                "decided-by-authority"
+              ],
+              "maxAgeDays": 30
+            },
+            {
+              "kind": "mortgage.product",
+              "sources": [
+                "https://northbank.example/#org",
+                "https://harbourbank.example/#org",
+                "https://willow-lending.example/#org"
+              ],
+              "methods": [
+                "published-by-lender"
+              ],
+              "maxAgeDays": 31
+            },
+            {
+              "kind": "identity.*",
+              "sources": [],
+              "methods": [
+                "certified-face-check"
+              ],
+              "maxAgeDays": 1
+            }
+          ]
+        }
+      ]
+    },
+    "statement": "sha-256:6cb267542a1498ccb38a50c8ee080fd65b62a167a4c326ba29a68daf80922b68"
   },
   "standIns": [
     {
@@ -228,7 +283,7 @@
       ],
       "caption": "Sam, the fictional applicant signed this mandate with their own key; the agent verified it, wrote it to its record, and every check reads it: 9 rules, valid until 2027-01-12.",
       "linked": [
-        "sha-256:2fce63a18db433ba42cdeebf8a7b613149d6c03cf8aa8ac5e1c5fe1a2fb97a63"
+        "sha-256:352aa63e5b7d9f5a5ae1f2f8a4d2189ddcf2f62ef098d0e78cea38150cdc9617"
       ]
     },
     {
@@ -414,7 +469,7 @@
       "caption": "The fictional lender's signed product terms is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3c8fc15a9eff66a5d77662315d48206a8624d80a5f68e824ef72660480af9592"
+        "sha-256:ad74487fe369527a1897cacb21f74f1360062d528b81e81312d24841e569aaf4"
       ]
     },
     {
@@ -620,7 +675,7 @@
       "caption": "Sam’s fictional bank's signed product terms is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:efc9c9ec4de032d85537b59360ed90ac77ebe1a3d9cadaf9edfffb18855ab339"
+        "sha-256:a45a8fea3f3d4c3eea7719d94b42b6041c9016b609eec056397baa0d2405f2e6"
       ]
     },
     {
@@ -826,7 +881,7 @@
       "caption": "Willow Lending, a fictional unlisted lender's signed product terms is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:09d4bd36acccc484336d62e1d1cd87f0411d2ae5ac229abdb08e59de87be0206"
+        "sha-256:4a2b7584ae9f078c3f10a576a44f5c4b940053348f5d18fb527ac00d56d0c1fd"
       ]
     },
     {
@@ -1128,7 +1183,7 @@
       "caption": "The invoke message goes to The mortgage product index’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f3eb5750b3a1187b51d538a879c1de91ceb48399570aab362aecb36ba0ba2f4e"
+        "sha-256:09538a837fb9cc0845c73c580908831b6d9476567486e1e6c2a050f600a334a3"
       ]
     },
     {
@@ -1480,7 +1535,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:05d1ea16ed0aa5fde0fbf4f8fd1d40c58e7e4967d7c101c50a70839cd4c26071"
+        "sha-256:46a5e6ce606e21e40fd458cd3360cd1af84110b2b89dd9c3b050f68aa7429a73"
       ]
     },
     {
@@ -1499,7 +1554,7 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "mandate",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -1512,12 +1567,78 @@
           "clause": "CORE-OUT-2"
         }
       ],
-      "reason": "no-action",
-      "caption": "This protocol message proposes no additional action.",
+      "reason": "within-mandate",
+      "caption": "The fictional lender's signed product terms: The mortgage product index's mandate lets it go.",
       "gateRun": 1
     },
     {
       "seq": 42,
+      "step": 3,
+      "agent": "index",
+      "actionDigest": "sha-256:d0accf748fa6fd2e75ad8f76dc55127b99b5e4873faf0d844d3da506662c34d9",
+      "actionScope": {
+        "action": "distribute",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-product-search",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-product-search",
+        "conversation": "urn:awp:engine-mortgage-main-stranger:sam-agent:0001",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/product-search",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-2"
+        },
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-2"
+        }
+      ],
+      "reason": "within-mandate",
+      "caption": "Sam’s fictional bank's signed product terms: The mortgage product index's mandate lets it go.",
+      "gateRun": 1
+    },
+    {
+      "seq": 43,
+      "step": 3,
+      "agent": "index",
+      "actionDigest": "sha-256:d0accf748fa6fd2e75ad8f76dc55127b99b5e4873faf0d844d3da506662c34d9",
+      "actionScope": {
+        "action": "distribute",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-product-search",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-product-search",
+        "conversation": "urn:awp:engine-mortgage-main-stranger:sam-agent:0001",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/product-search",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-2"
+        },
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-2"
+        }
+      ],
+      "reason": "within-mandate",
+      "caption": "Willow Lending, a fictional unlisted lender's signed product terms: The mortgage product index's mandate lets it go.",
+      "gateRun": 1
+    },
+    {
+      "seq": 44,
       "step": 3,
       "agent": "index",
       "actionDigest": "sha-256:d0accf748fa6fd2e75ad8f76dc55127b99b5e4873faf0d844d3da506662c34d9",
@@ -1548,69 +1669,6 @@
       "reason": "no-principal",
       "caption": "The message goes to no one in particular.",
       "gateRun": 1
-    },
-    {
-      "seq": 43,
-      "step": 3,
-      "agent": "index",
-      "actionDigest": "sha-256:d0accf748fa6fd2e75ad8f76dc55127b99b5e4873faf0d844d3da506662c34d9",
-      "actionScope": {
-        "action": "distribute",
-        "target": "https://w3id.org/jeswr/awp#op/mortgage-product-search",
-        "operation": "https://w3id.org/jeswr/awp#op/mortgage-product-search",
-        "conversation": "urn:awp:engine-mortgage-main-stranger:sam-agent:0001",
-        "purpose": "https://w3id.org/jeswr/awp#purpose/product-search",
-        "evidence": []
-      },
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "disclosure",
-      "verdict": "pass",
-      "refs": [
-        {
-          "layer": "data-access",
-          "suite": "by-query",
-          "clause": "CORE-OUT-4"
-        }
-      ],
-      "reason": "minimal-disclosure",
-      "caption": "The gate checks the actual credential against the declared purpose.",
-      "gateRun": 1
-    },
-    {
-      "seq": 44,
-      "step": 3,
-      "agent": "index",
-      "actionDigest": "sha-256:d0accf748fa6fd2e75ad8f76dc55127b99b5e4873faf0d844d3da506662c34d9",
-      "actionScope": {
-        "action": "distribute",
-        "target": "https://w3id.org/jeswr/awp#op/mortgage-product-search",
-        "operation": "https://w3id.org/jeswr/awp#op/mortgage-product-search",
-        "conversation": "urn:awp:engine-mortgage-main-stranger:sam-agent:0001",
-        "purpose": "https://w3id.org/jeswr/awp#purpose/product-search",
-        "evidence": []
-      },
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "data-terms",
-      "verdict": "pass",
-      "refs": [
-        {
-          "layer": "usage-control",
-          "suite": "odrl-rules",
-          "clause": "CORE-OUT-5"
-        }
-      ],
-      "rule": {
-        "id": "urn:awp:product-terms:northbank-fixed-5",
-        "text": "The issuer's terms: use for Product Search; share for Product Search. They go out with the data."
-      },
-      "reason": "terms-allow",
-      "caption": "The fictional lender's signed product terms: its terms allow this: use for Product Search; share for Product Search.",
-      "gateRun": 1,
-      "linked": [
-        "sha-256:67813d217aeb13505c88f47571af024f05379ba434a33ddb91c8a2caa649c5f7"
-      ]
     },
     {
       "seq": 45,
@@ -1665,14 +1723,14 @@
         }
       ],
       "rule": {
-        "id": "urn:awp:product-terms:harbourbank-fixed-2",
+        "id": "urn:awp:product-terms:northbank-fixed-5",
         "text": "The issuer's terms: use for Product Search; share for Product Search. They go out with the data."
       },
       "reason": "terms-allow",
-      "caption": "Sam’s fictional bank's signed product terms: its terms allow this: use for Product Search; share for Product Search.",
+      "caption": "The fictional lender's signed product terms: its terms allow this: use for Product Search; share for Product Search.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5aa3cd0f04abb3e5a542dae65093105de0c8ad51701c21700801e8412943fdc8"
+        "sha-256:67813d217aeb13505c88f47571af024f05379ba434a33ddb91c8a2caa649c5f7"
       ]
     },
     {
@@ -1728,14 +1786,14 @@
         }
       ],
       "rule": {
-        "id": "urn:fictional:willow-product-terms",
+        "id": "urn:awp:product-terms:harbourbank-fixed-2",
         "text": "The issuer's terms: use for Product Search; share for Product Search. They go out with the data."
       },
       "reason": "terms-allow",
-      "caption": "Willow Lending, a fictional unlisted lender's signed product terms: its terms allow this: use for Product Search; share for Product Search.",
+      "caption": "Sam’s fictional bank's signed product terms: its terms allow this: use for Product Search; share for Product Search.",
       "gateRun": 1,
       "linked": [
-        "sha-256:379330a0e0181f81e5fb00680cc9e3d1c4865fab5df16d7e584b5824105d237d"
+        "sha-256:5aa3cd0f04abb3e5a542dae65093105de0c8ad51701c21700801e8412943fdc8"
       ]
     },
     {
@@ -1763,11 +1821,74 @@
         }
       ],
       "reason": "minimal-disclosure",
-      "caption": "The gate checks the carried statements against the conversation's purpose.",
+      "caption": "The gate checks the actual credential against the declared purpose.",
       "gateRun": 1
     },
     {
       "seq": 50,
+      "step": 3,
+      "agent": "index",
+      "actionDigest": "sha-256:d0accf748fa6fd2e75ad8f76dc55127b99b5e4873faf0d844d3da506662c34d9",
+      "actionScope": {
+        "action": "distribute",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-product-search",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-product-search",
+        "conversation": "urn:awp:engine-mortgage-main-stranger:sam-agent:0001",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/product-search",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-5"
+        }
+      ],
+      "rule": {
+        "id": "urn:fictional:willow-product-terms",
+        "text": "The issuer's terms: use for Product Search; share for Product Search. They go out with the data."
+      },
+      "reason": "terms-allow",
+      "caption": "Willow Lending, a fictional unlisted lender's signed product terms: its terms allow this: use for Product Search; share for Product Search.",
+      "gateRun": 1,
+      "linked": [
+        "sha-256:379330a0e0181f81e5fb00680cc9e3d1c4865fab5df16d7e584b5824105d237d"
+      ]
+    },
+    {
+      "seq": 51,
+      "step": 3,
+      "agent": "index",
+      "actionDigest": "sha-256:d0accf748fa6fd2e75ad8f76dc55127b99b5e4873faf0d844d3da506662c34d9",
+      "actionScope": {
+        "action": "distribute",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-product-search",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-product-search",
+        "conversation": "urn:awp:engine-mortgage-main-stranger:sam-agent:0001",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/product-search",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "data-access",
+          "suite": "by-query",
+          "clause": "CORE-OUT-4"
+        }
+      ],
+      "reason": "minimal-disclosure",
+      "caption": "The gate checks the carried statements against the conversation's purpose.",
+      "gateRun": 1
+    },
+    {
+      "seq": 52,
       "step": 3,
       "agent": "index",
       "actionDigest": "sha-256:d0accf748fa6fd2e75ad8f76dc55127b99b5e4873faf0d844d3da506662c34d9",
@@ -1802,7 +1923,7 @@
       ]
     },
     {
-      "seq": 51,
+      "seq": 53,
       "step": 3,
       "agent": "index",
       "actionDigest": "sha-256:d0accf748fa6fd2e75ad8f76dc55127b99b5e4873faf0d844d3da506662c34d9",
@@ -1837,7 +1958,7 @@
       ]
     },
     {
-      "seq": 52,
+      "seq": 54,
       "step": 3,
       "agent": "index",
       "actionDigest": "sha-256:d0accf748fa6fd2e75ad8f76dc55127b99b5e4873faf0d844d3da506662c34d9",
@@ -1872,7 +1993,7 @@
       ]
     },
     {
-      "seq": 53,
+      "seq": 55,
       "step": 3,
       "agent": "index",
       "actionDigest": "sha-256:d0accf748fa6fd2e75ad8f76dc55127b99b5e4873faf0d844d3da506662c34d9",
@@ -1900,7 +2021,7 @@
       "gateRun": 1
     },
     {
-      "seq": 54,
+      "seq": 56,
       "step": 3,
       "agent": "index",
       "actionDigest": "sha-256:d0accf748fa6fd2e75ad8f76dc55127b99b5e4873faf0d844d3da506662c34d9",
@@ -1937,7 +2058,7 @@
       "gateRun": 1
     },
     {
-      "seq": 55,
+      "seq": 57,
       "step": 3,
       "agent": "index",
       "actionDigest": "sha-256:d0accf748fa6fd2e75ad8f76dc55127b99b5e4873faf0d844d3da506662c34d9",
@@ -1958,11 +2079,11 @@
       "caption": "The deliver message goes to Sam, the fictional applicant.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9085b47e93617ddbe0807da98c6839ce00a4cc5be5d38a3c5635fe8f05d3ff6d"
+        "sha-256:de24eab9547b895d3c41701bc1724c1f55e84fca33d74ccc979bf0b16c05bb87"
       ]
     },
     {
-      "seq": 56,
+      "seq": 58,
       "step": 3,
       "agent": "index",
       "actionDigest": "sha-256:d0accf748fa6fd2e75ad8f76dc55127b99b5e4873faf0d844d3da506662c34d9",
@@ -2292,7 +2413,7 @@
       "gateRun": 1
     },
     {
-      "seq": 57,
+      "seq": 59,
       "step": 3,
       "agent": "sams-agent",
       "part": "transport",
@@ -2663,7 +2784,7 @@
       "gateRun": 1
     },
     {
-      "seq": 58,
+      "seq": 60,
       "step": 3,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -2691,7 +2812,7 @@
       "gateRun": 1
     },
     {
-      "seq": 59,
+      "seq": 61,
       "step": 3,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -2734,7 +2855,7 @@
       ]
     },
     {
-      "seq": 60,
+      "seq": 62,
       "step": 3,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -2777,7 +2898,7 @@
       ]
     },
     {
-      "seq": 61,
+      "seq": 63,
       "step": 3,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -2812,12 +2933,18 @@
       "gateRun": 1
     },
     {
-      "seq": 62,
+      "seq": 64,
       "step": 3,
       "agent": "sams-agent",
       "part": "principal",
       "kind": "ask-principal",
       "reason": "source-unknown",
+      "messageId": "urn:fictional:willow-product",
+      "messageDigest": "sha-256:deef52458f24b3862d713d3fbbb6a84fce21f83de83eaf0f3b5e2a6822f6c1d2",
+      "rule": {
+        "id": "urn:awp:rule:source-trust",
+        "text": "Only the principal adds a source to their own list."
+      },
       "caption": "The source is outside the principal’s own list; its statement is withheld.",
       "chat": {
         "who": "agent",
@@ -2825,13 +2952,13 @@
       }
     },
     {
-      "seq": 63,
+      "seq": 65,
       "step": 3,
       "agent": "sams-agent",
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -2839,12 +2966,12 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 1
     },
     {
-      "seq": 64,
+      "seq": 66,
       "step": 3,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -2875,7 +3002,7 @@
       ]
     },
     {
-      "seq": 65,
+      "seq": 67,
       "step": 3,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -2906,7 +3033,7 @@
       ]
     },
     {
-      "seq": 66,
+      "seq": 68,
       "step": 3,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -2944,7 +3071,7 @@
       "gateRun": 1
     },
     {
-      "seq": 67,
+      "seq": 69,
       "step": 3,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -2982,7 +3109,7 @@
       "gateRun": 1
     },
     {
-      "seq": 68,
+      "seq": 70,
       "step": 3,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -2994,11 +3121,11 @@
       "caption": "The message is admitted; statements that did not pass are labelled as not admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:69702157a3d00199fb8ef5ab6d253e342926d1c0fa374e7298f660cae9fdf04c"
+        "sha-256:e77fb68691f506415a59e7bbacd5bdf50cba2fd33f0a769085eef19def92c9e3"
       ]
     },
     {
-      "seq": 69,
+      "seq": 71,
       "step": 3,
       "agent": "sams-agent",
       "part": "memory",
@@ -3030,7 +3157,7 @@
       ]
     },
     {
-      "seq": 70,
+      "seq": 72,
       "step": 3,
       "agent": "sams-agent",
       "part": "memory",

@@ -81,7 +81,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:b42aa738d81c430633a51323d75df5e28b87a70356da596dffada668e743badc"
   },
@@ -363,7 +363,7 @@
       "caption": "The invoke message goes to The family practice’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5acc1d020ea724391b5368c51fec148609852b8b1667618f39d1509546ffec9e"
+        "sha-256:f9593f6db2b90972575a2c7768327944daffdc2ade05505ab8997a768f6dfb6a"
       ]
     },
     {
@@ -783,7 +783,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4cc4600b87fcfb6c63472d1c3eac626219994114c6fb06702d26879267e39dea"
+        "sha-256:0f5d7ec21fdcb3e86df38a6c24584466e0f59a684707c34381238a32781dbe07"
       ]
     },
     {
@@ -947,7 +947,7 @@
       "caption": "The professional register's organization role statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:c48632d0afe4b6884a38c8cfb1c4014c87d11b537c488a0d463cb323a8ec7e10"
+        "sha-256:afe5aeb2188bc600a98f8029cadda208d94db23a9b02ca2063bbfeb0ced1e5d2"
       ]
     },
     {
@@ -1194,7 +1194,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ce79e62ea9b57801c8c51f87967800886a36857f030c47684589d37d0aa9bc3a"
+        "sha-256:613917e4f8d3fcaca36af75bca7b4e91ad14c246f5d7cfcfc10787dbddcbbc6b"
       ]
     },
     {
@@ -1203,12 +1203,17 @@
       "agent": "practice-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:6a4dc2a84df37eea4b39ea2c91f8cc08d987f5fd0aec82a610782d5638742a94",
       "reason": "approval-required",
       "chat": {
         "who": "agent",
         "text": "To clinician: The specialist clinic asks me to use the unlabelled resource with The specialist clinic for Health referral. May I go ahead? Action digest: sha-256:6a4dc2a84df37eea4b39ea2c91f8cc08d987f5fd0aec82a610782d5638742a94. Parameters: {\"resource\":\"urn:resource:patient-history\",\"items\":[\"urn:scenario:health-referral:history\",\"urn:scenario:health-referral:full\"],\"grantDigest\":\"sha-256:076f9c3f22f7f2056a0f359ffbbfda56b7424ff77506a1563e7e94510d32a30a\"}"
       },
-      "caption": "The gate built this request from the action and the approval rule."
+      "caption": "The gate built this request from the action and the approval rule.",
+      "rule": {
+        "id": "urn:rule:refer",
+        "text": "Requires 1 approval(s) from clinician."
+      }
     }
   ],
   "linkedTable": "linked/health-referral--baseline.json"

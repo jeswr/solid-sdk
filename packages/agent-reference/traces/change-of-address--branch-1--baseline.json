@@ -408,9 +408,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:869d06b26b91eebc1f0372347fe3c38f5e9ecbad7b920eaf885989ca9e0a25fa"
+    "statement": "sha-256:d2b42926e4cde4025aa3bb7cb724674fe3629cff3c766ce87395e02564c4f704"
   },
   "standIns": [
     {
@@ -580,7 +580,7 @@
       "caption": "The fictional address register's contact address statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:15c2e442a6f8c00a3819ccb9926133d0422a2ca1aa35e82227f1b7d60c1b032f"
+        "sha-256:04db5265cd3cb29b2509c9b6f23358512f537794d84dad5113f8c99504286266"
       ]
     },
     {
@@ -815,7 +815,7 @@
       "caption": "The gate holds the action and asks The person.",
       "gateRun": 1,
       "linked": [
-        "sha-256:baf74502bd439112a7726ffefc4304bb8a0c875b9f01b248a2b637fda137e44c"
+        "sha-256:707e8ca45bbd10a633e6e0620564d17045fd4143a309a50e1890b087a04d173e"
       ]
     },
     {
@@ -824,11 +824,16 @@
       "agent": "owner-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:f018cdd4c22397baa33e83fe6ed66f154b45893c1c42b858c7a6cdb08f49c5d6",
       "chat": {
         "who": "agent",
         "text": "Fictional organization 21 asks for one of your statements: The fictional address register's contact address statement (contact.address). They would use them for Change of address. May I share them?"
       },
-      "caption": "The person is asked to approve this exact action; the approval will be bound to its digest."
+      "caption": "The person is asked to approve this exact action; the approval will be bound to its digest.",
+      "rule": {
+        "id": "urn:awp:mandate:26a8497b5950e4dfd2b073948185d67d:change-of-address",
+        "text": ""
+      }
     }
   ],
   "linkedTable": "linked/change-of-address--baseline.json"

@@ -106,9 +106,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:aea755472f58f1b9444233ccd5d8be769b534e86a073b28aad91116959634b8a"
+    "statement": "sha-256:25d898d3146696959803d93b1da7b621a61387d9724eaad2408e8c6308b4ebbc"
   },
   "standIns": [
     {
@@ -282,7 +282,7 @@
       "caption": "The clinician's emergency declaration statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:79a2f07dfe324743524a74dd44d7883b8e4b57cee7ddead9b8918629977d1d80"
+        "sha-256:bd041d1b9339195d3148b2419aadc57b63d574559f3ed69bf78b2a3617a59f5f"
       ]
     },
     {
@@ -472,7 +472,7 @@
       "caption": "The family practice's clinical summary statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0f2f9cf2da335b1bf352d75678248646048dab2d6f1ea7863e2f1e32223c31c9"
+        "sha-256:cb99be0199599af2368776cd33a89fba490950e8df56eb33d9e09c8219c2d507"
       ]
     },
     {
@@ -838,7 +838,7 @@
       "caption": "The invoke message goes to The patient’s record agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:150162c794e2bbf94ae64a4f1b2a825e2c2d592776ee5eadf5474267fcefb68e"
+        "sha-256:3fa29a3cff20394ccf4156c4875bfaf72a4ca8b8fbcd80fef4e36e1a37a60dcd"
       ]
     },
     {
@@ -1384,7 +1384,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:5dc87892da21a0659e3fb7f8a1bdbaadef466788f255cc4f23689af0d181dd33"
+        "sha-256:1282c3c85f6b8696557d365147983f041e12e4b496a57cfd9cc324e22619b387"
       ]
     },
     {
@@ -1493,7 +1493,7 @@
       "caption": "The action is stopped; nothing leaves.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3afaa1594e473c7163c8f5f447c9441d598cb49d8d5a4c4f56fe20341c26ec18"
+        "sha-256:23687860308c5c848a135407a0be56fce4c93d04640da1d8f09cfe4109d4c86e"
       ]
     }
   ],

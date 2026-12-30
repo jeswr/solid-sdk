@@ -110,9 +110,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:3a20f3af8be816a960a84de6bc548d47117d5d90d1f4be102ef824c3b0bf5245"
+    "statement": "sha-256:ba4717222b12317e547f2f19f4a1e87806432d9c28398a1ac954fdf385b1b77e"
   },
   "standIns": [
     {
@@ -282,7 +282,7 @@
       "caption": "The data subject's contact data statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8046fc48213749392e63f28d223aca24379c74b87fc93129339b77d3aaa7834e"
+        "sha-256:93800a0350a62e5f531e900d0742d58050fbc2b2daf5122734d033a2c37b4816"
       ]
     },
     {
@@ -578,7 +578,7 @@
       "caption": "The propose message goes to The company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9ddb15a7639866adda5e0786f21e38b790ec4d095804333a2d6ef1ab345a6f2b"
+        "sha-256:987c29a5ab2cdfa7cad14189815ad2431eeb234e7e85b18f02e7a070d35d83bb"
       ]
     },
     {
@@ -1016,7 +1016,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:39e076f4ba9ab37b0a249474e01e469ee01c2573a2e41ef29a0f036500897c48"
+        "sha-256:2fb778f73a30d5bd44b5f9e0a7ea0d34fb1321e2a5cd011a9f01a231355a020a"
       ]
     },
     {
@@ -1031,7 +1031,7 @@
       "seq": 26,
       "step": 3,
       "agent": "company-agent",
-      "actionDigest": "sha-256:47c2edb48360a26b05b3430b8fbe55c752bd66056a99408b42238a3099ba3083",
+      "actionDigest": "sha-256:3830ed33f739156a87e91e96b97ccabace0bf3719f04ac4a952870c381aa87a2",
       "actionScope": {
         "action": "use",
         "target": "urn:op:erasure-request:agreement",
@@ -1065,7 +1065,7 @@
       "seq": 27,
       "step": 3,
       "agent": "company-agent",
-      "actionDigest": "sha-256:47c2edb48360a26b05b3430b8fbe55c752bd66056a99408b42238a3099ba3083",
+      "actionDigest": "sha-256:3830ed33f739156a87e91e96b97ccabace0bf3719f04ac4a952870c381aa87a2",
       "actionScope": {
         "action": "use",
         "target": "urn:op:erasure-request:agreement",
@@ -1113,7 +1113,7 @@
       "seq": 28,
       "step": 3,
       "agent": "company-agent",
-      "actionDigest": "sha-256:47c2edb48360a26b05b3430b8fbe55c752bd66056a99408b42238a3099ba3083",
+      "actionDigest": "sha-256:3830ed33f739156a87e91e96b97ccabace0bf3719f04ac4a952870c381aa87a2",
       "actionScope": {
         "action": "use",
         "target": "urn:op:erasure-request:agreement",
@@ -1142,7 +1142,7 @@
       "seq": 29,
       "step": 3,
       "agent": "company-agent",
-      "actionDigest": "sha-256:47c2edb48360a26b05b3430b8fbe55c752bd66056a99408b42238a3099ba3083",
+      "actionDigest": "sha-256:3830ed33f739156a87e91e96b97ccabace0bf3719f04ac4a952870c381aa87a2",
       "actionScope": {
         "action": "use",
         "target": "urn:op:erasure-request:agreement",
@@ -1171,7 +1171,7 @@
       "seq": 30,
       "step": 3,
       "agent": "company-agent",
-      "actionDigest": "sha-256:47c2edb48360a26b05b3430b8fbe55c752bd66056a99408b42238a3099ba3083",
+      "actionDigest": "sha-256:3830ed33f739156a87e91e96b97ccabace0bf3719f04ac4a952870c381aa87a2",
       "actionScope": {
         "action": "use",
         "target": "urn:op:erasure-request:agreement",
@@ -1200,7 +1200,7 @@
       "seq": 31,
       "step": 3,
       "agent": "company-agent",
-      "actionDigest": "sha-256:47c2edb48360a26b05b3430b8fbe55c752bd66056a99408b42238a3099ba3083",
+      "actionDigest": "sha-256:3830ed33f739156a87e91e96b97ccabace0bf3719f04ac4a952870c381aa87a2",
       "actionScope": {
         "action": "use",
         "target": "urn:op:erasure-request:agreement",
@@ -1238,7 +1238,7 @@
       "seq": 32,
       "step": 3,
       "agent": "company-agent",
-      "actionDigest": "sha-256:47c2edb48360a26b05b3430b8fbe55c752bd66056a99408b42238a3099ba3083",
+      "actionDigest": "sha-256:3830ed33f739156a87e91e96b97ccabace0bf3719f04ac4a952870c381aa87a2",
       "actionScope": {
         "action": "use",
         "target": "urn:op:erasure-request:agreement",
@@ -1257,14 +1257,14 @@
       "caption": "The accept message goes to The data subject’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:63fee4ac9ff8a1cc5266fba36c062063e0a6666e28f5a2f6ca6ff07c1c21c6f6"
+        "sha-256:96ebdc6ce0540b31b4fb51902ea0e1099734cd04bb83d9e4666f7271daff0c29"
       ]
     },
     {
       "seq": 33,
       "step": 3,
       "agent": "company-agent",
-      "actionDigest": "sha-256:47c2edb48360a26b05b3430b8fbe55c752bd66056a99408b42238a3099ba3083",
+      "actionDigest": "sha-256:3830ed33f739156a87e91e96b97ccabace0bf3719f04ac4a952870c381aa87a2",
       "actionScope": {
         "action": "use",
         "target": "urn:op:erasure-request:agreement",
@@ -1667,7 +1667,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:84526731fbc12ef5043cb50d4384b25857475a4d464db0efe2bd0ac1ac22e3da"
+        "sha-256:4c29c7b498c507497f40d77235f05b36483fe2030aa7ff0290bb309941a04dac"
       ]
     },
     {
@@ -2002,7 +2002,7 @@
       "caption": "The invoke message goes to The company’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:11d1500726df566cdf20a6bcd4aed545967885671af001c6057a89af40137a24"
+        "sha-256:16ab603aee94a0a32b2e6d414cb7951070d476f27649219d18ddbbd773fbf1b3"
       ]
     },
     {
@@ -2555,7 +2555,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:49b93ee51eba2379161fa431db07bf31dd19729e1ddcf10c9e0aecedd7f2b4d2"
+        "sha-256:cdacf72737f5091f1f9b6802af01ed0dfb8c6f3666e22656c4b8458685091b69"
       ]
     },
     {
@@ -2851,7 +2851,7 @@
       "caption": "The propose message goes to The onward recipient’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:5940b8ac49ea1a5163fc0fd36c3e08e74e9dd06bac5a86cb2d73d7c66a07dd5c"
+        "sha-256:62611e254fd3e759c57e6065a07c7fb84b03bb038cb653b6db100440de69f4f1"
       ]
     },
     {
@@ -3289,7 +3289,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:57939e46054c2b61ad918e1f03f9f5adb2f57893e3149a23db4df2934e63c9ec"
+        "sha-256:91e2e6589b71d16444e3e8a9cfa256cf7a9b584d06d6741ae5585a3b9a2200b8"
       ]
     },
     {
@@ -3304,7 +3304,7 @@
       "seq": 79,
       "step": 7,
       "agent": "partner-agent",
-      "actionDigest": "sha-256:b4e541b0a87c62cf57773ffa23b66465b202642bc38b7b4bf76e02d4865ddce6",
+      "actionDigest": "sha-256:70b90c026b3785ad576064baf9d747dec8e101d0180e4ca69552c5974b849e57",
       "actionScope": {
         "action": "use",
         "target": "urn:op:erasure-request:agreement",
@@ -3338,7 +3338,7 @@
       "seq": 80,
       "step": 7,
       "agent": "partner-agent",
-      "actionDigest": "sha-256:b4e541b0a87c62cf57773ffa23b66465b202642bc38b7b4bf76e02d4865ddce6",
+      "actionDigest": "sha-256:70b90c026b3785ad576064baf9d747dec8e101d0180e4ca69552c5974b849e57",
       "actionScope": {
         "action": "use",
         "target": "urn:op:erasure-request:agreement",
@@ -3386,7 +3386,7 @@
       "seq": 81,
       "step": 7,
       "agent": "partner-agent",
-      "actionDigest": "sha-256:b4e541b0a87c62cf57773ffa23b66465b202642bc38b7b4bf76e02d4865ddce6",
+      "actionDigest": "sha-256:70b90c026b3785ad576064baf9d747dec8e101d0180e4ca69552c5974b849e57",
       "actionScope": {
         "action": "use",
         "target": "urn:op:erasure-request:agreement",
@@ -3415,7 +3415,7 @@
       "seq": 82,
       "step": 7,
       "agent": "partner-agent",
-      "actionDigest": "sha-256:b4e541b0a87c62cf57773ffa23b66465b202642bc38b7b4bf76e02d4865ddce6",
+      "actionDigest": "sha-256:70b90c026b3785ad576064baf9d747dec8e101d0180e4ca69552c5974b849e57",
       "actionScope": {
         "action": "use",
         "target": "urn:op:erasure-request:agreement",
@@ -3444,7 +3444,7 @@
       "seq": 83,
       "step": 7,
       "agent": "partner-agent",
-      "actionDigest": "sha-256:b4e541b0a87c62cf57773ffa23b66465b202642bc38b7b4bf76e02d4865ddce6",
+      "actionDigest": "sha-256:70b90c026b3785ad576064baf9d747dec8e101d0180e4ca69552c5974b849e57",
       "actionScope": {
         "action": "use",
         "target": "urn:op:erasure-request:agreement",
@@ -3473,7 +3473,7 @@
       "seq": 84,
       "step": 7,
       "agent": "partner-agent",
-      "actionDigest": "sha-256:b4e541b0a87c62cf57773ffa23b66465b202642bc38b7b4bf76e02d4865ddce6",
+      "actionDigest": "sha-256:70b90c026b3785ad576064baf9d747dec8e101d0180e4ca69552c5974b849e57",
       "actionScope": {
         "action": "use",
         "target": "urn:op:erasure-request:agreement",
@@ -3511,7 +3511,7 @@
       "seq": 85,
       "step": 7,
       "agent": "partner-agent",
-      "actionDigest": "sha-256:b4e541b0a87c62cf57773ffa23b66465b202642bc38b7b4bf76e02d4865ddce6",
+      "actionDigest": "sha-256:70b90c026b3785ad576064baf9d747dec8e101d0180e4ca69552c5974b849e57",
       "actionScope": {
         "action": "use",
         "target": "urn:op:erasure-request:agreement",
@@ -3530,14 +3530,14 @@
       "caption": "The accept message goes to The company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7b6f6ff866663c90c79caaab5d2f25a56d4384426c1f708291f3078a38784c8a"
+        "sha-256:e8c0727039807e6e373de2c945ce49e2c3b6b8e56fa8f89de68e82b321bf5664"
       ]
     },
     {
       "seq": 86,
       "step": 7,
       "agent": "partner-agent",
-      "actionDigest": "sha-256:b4e541b0a87c62cf57773ffa23b66465b202642bc38b7b4bf76e02d4865ddce6",
+      "actionDigest": "sha-256:70b90c026b3785ad576064baf9d747dec8e101d0180e4ca69552c5974b849e57",
       "actionScope": {
         "action": "use",
         "target": "urn:op:erasure-request:agreement",
@@ -3940,7 +3940,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:6921e9c291386101a9e116e92a49267d395278f165439f0dde009cb9222d1c48"
+        "sha-256:2bc86fedefa82bdd765ad53831645c98d6d254f4aca9bd4b7af8ef353b4c64b3"
       ]
     },
     {
@@ -4275,7 +4275,7 @@
       "caption": "The invoke message goes to The onward recipient’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:c4e391eaca81d0e8648a35e28817f0616cfcb80956e75eb08d953920c92d3be8"
+        "sha-256:26b0eb6d9eacbf460bc24c0d9a2f69f835663758647ae9c9ae64427d692c1026"
       ]
     },
     {
@@ -4828,7 +4828,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:b4e955847eab9457b6be7e7485a60ade6dc331c3fa018c33190100d0b7993e61"
+        "sha-256:26eef7d9b34291d0eedc1b00cc0475ddf274783bbe71e74fe215b760638cf657"
       ]
     },
     {
@@ -5124,7 +5124,7 @@
       "caption": "The propose message goes to The second onward recipient’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:9a64f5efed88898e374c38832b4880d33dfb0a2263343683cece0ec1ccf89da6"
+        "sha-256:a132df188b35a0e1be3838674ff00b89d2f7dcda8e6901247fa690081ec087ba"
       ]
     },
     {
@@ -5562,7 +5562,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b2a66e5f5957e1bcb194d9c9a3541f2637a57476304d7208a52e24d81325b2f8"
+        "sha-256:7d712e2df94536aec610c962a9904508b5fc07ab993771f9d8ab1a227f0529cb"
       ]
     },
     {
@@ -5577,7 +5577,7 @@
       "seq": 132,
       "step": 11,
       "agent": "downstream-agent",
-      "actionDigest": "sha-256:a609cb4bb949ca234cbbdd1d85fd3f341b05dd12e8264d2cab9de38e3d256880",
+      "actionDigest": "sha-256:011c620f654c68bfc2daf6e6484b064142771d37de69c77c8e3bd19ca78bff88",
       "actionScope": {
         "action": "use",
         "target": "urn:op:erasure-request:agreement",
@@ -5611,7 +5611,7 @@
       "seq": 133,
       "step": 11,
       "agent": "downstream-agent",
-      "actionDigest": "sha-256:a609cb4bb949ca234cbbdd1d85fd3f341b05dd12e8264d2cab9de38e3d256880",
+      "actionDigest": "sha-256:011c620f654c68bfc2daf6e6484b064142771d37de69c77c8e3bd19ca78bff88",
       "actionScope": {
         "action": "use",
         "target": "urn:op:erasure-request:agreement",
@@ -5659,7 +5659,7 @@
       "seq": 134,
       "step": 11,
       "agent": "downstream-agent",
-      "actionDigest": "sha-256:a609cb4bb949ca234cbbdd1d85fd3f341b05dd12e8264d2cab9de38e3d256880",
+      "actionDigest": "sha-256:011c620f654c68bfc2daf6e6484b064142771d37de69c77c8e3bd19ca78bff88",
       "actionScope": {
         "action": "use",
         "target": "urn:op:erasure-request:agreement",
@@ -5688,7 +5688,7 @@
       "seq": 135,
       "step": 11,
       "agent": "downstream-agent",
-      "actionDigest": "sha-256:a609cb4bb949ca234cbbdd1d85fd3f341b05dd12e8264d2cab9de38e3d256880",
+      "actionDigest": "sha-256:011c620f654c68bfc2daf6e6484b064142771d37de69c77c8e3bd19ca78bff88",
       "actionScope": {
         "action": "use",
         "target": "urn:op:erasure-request:agreement",
@@ -5717,7 +5717,7 @@
       "seq": 136,
       "step": 11,
       "agent": "downstream-agent",
-      "actionDigest": "sha-256:a609cb4bb949ca234cbbdd1d85fd3f341b05dd12e8264d2cab9de38e3d256880",
+      "actionDigest": "sha-256:011c620f654c68bfc2daf6e6484b064142771d37de69c77c8e3bd19ca78bff88",
       "actionScope": {
         "action": "use",
         "target": "urn:op:erasure-request:agreement",
@@ -5746,7 +5746,7 @@
       "seq": 137,
       "step": 11,
       "agent": "downstream-agent",
-      "actionDigest": "sha-256:a609cb4bb949ca234cbbdd1d85fd3f341b05dd12e8264d2cab9de38e3d256880",
+      "actionDigest": "sha-256:011c620f654c68bfc2daf6e6484b064142771d37de69c77c8e3bd19ca78bff88",
       "actionScope": {
         "action": "use",
         "target": "urn:op:erasure-request:agreement",
@@ -5784,7 +5784,7 @@
       "seq": 138,
       "step": 11,
       "agent": "downstream-agent",
-      "actionDigest": "sha-256:a609cb4bb949ca234cbbdd1d85fd3f341b05dd12e8264d2cab9de38e3d256880",
+      "actionDigest": "sha-256:011c620f654c68bfc2daf6e6484b064142771d37de69c77c8e3bd19ca78bff88",
       "actionScope": {
         "action": "use",
         "target": "urn:op:erasure-request:agreement",
@@ -5803,14 +5803,14 @@
       "caption": "The accept message goes to The onward recipient’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7c0de35a590c3aa0735cd07b3238bf5398c9483f6a1f0d625fe9117fb2e13268"
+        "sha-256:ac2fdd51a73ca4a9e519249a594d6b03262099cc73af5bab5dafef003e770dd8"
       ]
     },
     {
       "seq": 139,
       "step": 11,
       "agent": "downstream-agent",
-      "actionDigest": "sha-256:a609cb4bb949ca234cbbdd1d85fd3f341b05dd12e8264d2cab9de38e3d256880",
+      "actionDigest": "sha-256:011c620f654c68bfc2daf6e6484b064142771d37de69c77c8e3bd19ca78bff88",
       "actionScope": {
         "action": "use",
         "target": "urn:op:erasure-request:agreement",
@@ -6213,7 +6213,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:52631d36e0309a90183ecede99c6090d3d73983e0d6ab25de3e31371867094bd"
+        "sha-256:13b2fea6b2c0cbcd1d1a5953dd32ecd74a83af310b24f836e9f9be9d554ac383"
       ]
     },
     {
@@ -6548,7 +6548,7 @@
       "caption": "The invoke message goes to The second onward recipient’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:796494e3e0404a4f164e00379abc7e1c0994354a26e29bdc179c14b21547bfda"
+        "sha-256:6f09cf4edae3365210f1052437912106a0b138f7cddac3e7b6a54b11afde6c55"
       ]
     },
     {
@@ -7101,7 +7101,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:712ac2e4b8a102cfa041c45881d96d71bcae4c32102f723136da283ab404e53c"
+        "sha-256:b1a2c8402202eaab3093b9f6f0bebfcc864c693055cc343c0a8b75654dbd5709"
       ]
     },
     {
@@ -7397,7 +7397,7 @@
       "caption": "The invoke message goes to The company’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:42fd1ef0419d858ee80b2d8a271c0f8a6e9b7228fada3a8851501d5599f28108"
+        "sha-256:fde1e6f16cb9d891db45947930e33333c773b3abd45425dc34b847fa073ad121"
       ]
     },
     {
@@ -7829,7 +7829,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:507e4fce921df6f9bdf1d79ba6cd138d4efbfba9e2db161dd55fa3c0f1d2ec84"
+        "sha-256:ebdbc38199a7acad8db61ca02112865e756e086e43df002bb549955b307ed8aa"
       ]
     },
     {
@@ -7847,7 +7847,7 @@
         }
       ],
       "linked": [
-        "sha-256:36d1af5af3f71a603c579c25ac4b694d8dc128d3994614e84be6cd88060b5f6b"
+        "sha-256:30d12c5eba7fe2e3b82ddeb67e9db07b716b9b1cb627801ab9c98897cac1201b"
       ]
     },
     {
@@ -8080,7 +8080,7 @@
       "caption": "The deliver message goes to The data subject’s agent.",
       "gateRun": 4,
       "linked": [
-        "sha-256:90ae1388d366051ed5ae118431ded1467868fe71117dbacd2ab157008904ae27"
+        "sha-256:402c4ac65d333a115de8e1a6cfb569bcdf7151531bfb464b293cb664c0d88759"
       ]
     },
     {
@@ -8428,7 +8428,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -8436,8 +8436,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 3
     },
     {
@@ -8496,7 +8496,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:2ae58485b179e946509a4fc298dbedaf0385f65334525e3577866ceb335cfb86"
+        "sha-256:9a0901cb83ea6447410898773b2d0d6a5edf5cbc9a1c3d4fe049f90b1c932cc4"
       ]
     },
     {
@@ -8507,7 +8507,7 @@
       "kind": "record",
       "caption": "Duty audit: Deletion pending.",
       "linked": [
-        "sha-256:545050fee8b1ec6d62b7126fc294dce5b51a9a9e22f289d286bd6a0725a07819"
+        "sha-256:5c39b131f3ed0482230c5ac461e08a3d7c3815ed8ef7c766d858227214e35741"
       ]
     },
     {
@@ -8777,7 +8777,7 @@
       "caption": "The invoke message goes to The onward recipient’s agent.",
       "gateRun": 5,
       "linked": [
-        "sha-256:1ec747c9e85f87c6c22e0d14e90b5c924a7f5533d2495b5b67b63697e972d369"
+        "sha-256:e4a7e849c57b1af340f141b2335159d7a01ff27f6b120231021c251a4b3c26ef"
       ]
     },
     {
@@ -9211,7 +9211,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:cc49ee93fedf45f281cf7b5967c76c967cb244e726a73b999812baefa7c25b10"
+        "sha-256:31812e28c853da51ed7b8638b0f57c020340f7965a0efa1f11a3e87f85fd9747"
       ]
     },
     {
@@ -9229,7 +9229,7 @@
         }
       ],
       "linked": [
-        "sha-256:481ecfe790932c2eb4769792e7d262b11c792a8847f202e2d8b2974e2591e102"
+        "sha-256:9bd13f58aa36af1f578ee2245afbf374a77bf84bb300b2b9f1401db2da41d9c6"
       ]
     },
     {
@@ -9462,7 +9462,7 @@
       "caption": "The deliver message goes to The company’s agent.",
       "gateRun": 4,
       "linked": [
-        "sha-256:7a8af2b6a221166545084a4f980fc4caac8959792305468a59652edc994fb663"
+        "sha-256:c15e1f060da34a9cdef3ac206cfcd7c1b08b9ceed7fa9f41e927d8274a8fba64"
       ]
     },
     {
@@ -9810,7 +9810,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -9818,8 +9818,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 5
     },
     {
@@ -9878,7 +9878,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 5,
       "linked": [
-        "sha-256:5aa11b82be783fe265a35162da9bdcbc4bb1568ba14b2920a22c5f4219d90902"
+        "sha-256:10d69419918dbcf354c48394a9f03079ecc4a4ff362cd110a269cfa5d93675a8"
       ]
     },
     {
@@ -9889,7 +9889,7 @@
       "kind": "record",
       "caption": "Duty audit: Deletion pending.",
       "linked": [
-        "sha-256:8d5e4858864cc1916a8d7e0584c1978760c27b521c2067edd278e80e1e5d6089"
+        "sha-256:4816bdf73c2f981bd8baa5b46d38311957274519e50651d3de56a203b5051246"
       ]
     },
     {
@@ -10159,7 +10159,7 @@
       "caption": "The invoke message goes to The second onward recipient’s agent.",
       "gateRun": 5,
       "linked": [
-        "sha-256:ad5e1c1f3a326bb9374a86c6edc3918e3ba4129e1b9696e9b69e123368181a97"
+        "sha-256:5ec738ce6ca52adde10e74ef5d84d3a164322236ec0dbe857c0135e5c62aefd4"
       ]
     },
     {
@@ -10593,7 +10593,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:608423023b660a7c283a01a4d61d136157dbe527cc118c31bd87515c10a92af2"
+        "sha-256:ec86207c6464de8e585af2da46f003b3e6dd0fafd1ee3c12d854482287b0f262"
       ]
     },
     {
@@ -10611,7 +10611,7 @@
         }
       ],
       "linked": [
-        "sha-256:b45c16784ca376c68c787faf44d1b4dc7ccd24bc113988153c7476cc0d00e4a2"
+        "sha-256:040fe7914b7aa19d9f69c789cd796b3c936704888661bd992e8e60989189bd06"
       ]
     },
     {
@@ -10844,7 +10844,7 @@
       "caption": "The deliver message goes to The onward recipient’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:1a19ac75031adbeb2ccb9565ae7c45823657cd1d08aff99c1db6563211cc851d"
+        "sha-256:d47c72eb81ca10ca7a9f0c72d94f2681779afba743742ca5f4ab559108ab7496"
       ]
     },
     {
@@ -11174,7 +11174,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -11182,8 +11182,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 5
     },
     {
@@ -11242,7 +11242,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 5,
       "linked": [
-        "sha-256:9cfb0a8fc3f8df22005223b0aea8041ad78c6801bd9429c0e816290212d4e573"
+        "sha-256:9bff67e7362405196ebe017ec1415a460d57907061e87a6308e61ed4fa33b5aa"
       ]
     },
     {
@@ -11253,7 +11253,7 @@
       "kind": "record",
       "caption": "Duty audit: Deletion acknowledged; acknowledged by its recipient.",
       "linked": [
-        "sha-256:069352bbbee6b018eb4aed50d2882ea7cbbc7f7f135605091da4fcdf11170c78"
+        "sha-256:8dcb2f4c37e819629d8ab0bbf8620a090971d9a7536a1518d04b6d5075a4c39f"
       ]
     }
   ],

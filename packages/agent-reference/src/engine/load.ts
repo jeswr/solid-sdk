@@ -135,6 +135,7 @@ export async function readCaseGraph(path: string) {
     document["@type"] = profile ? "DomainProfile" : "Scenario";
     checkDocumentTerms(document, { allowJson: true, resolveContext: scenarioContext });
     if (profile) {
+      domainProfileSchema.shape.sources.parse(document.sources);
       linkActionClaimReferences(document);
       linkRuleInputs(document.rules);
     } else {
@@ -215,6 +216,13 @@ export function validateReferences(
     scenario.statements.map((s) => s.id),
     "statement",
   );
+  for (const { agent, holder } of scenario.mandateStatusAnswers?.statusKeys ?? []) {
+    const held = scenario.parties.find((party) => party.id === holder);
+    const named = scenario.parties.find((party) => party.id === agent);
+    // The holder answers for the mandate, so it is a party of its own (AU-7, the status key).
+    if (named?.runs !== "agent" || held?.runs !== "issuer-only" || held.id === named.actsFor)
+      throw new Error("a status key needs an agent and an independent holder");
+  }
   if (scenario.branches.some((branch) => branch.id === "main"))
     throw new Error("branch id main is reserved");
   unique(

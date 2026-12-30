@@ -28,7 +28,7 @@
       "state": "scenario=mortgage-main&config=baseline&step=10&level=checks&focus=sams-agent.check.fitness",
       "target": "stage.inbound-gate",
       "title": "Five checks on the way in",
-      "text": "Integrity, trust framework, mandate, conditions of use and reliance, always in that order. Each gives its own verdict, and the gate fills up as you step. Here the gate lets in the bank's statement of Sam's balance: the bank is an accepted source for it, and it is recent enough. The mandate check does not apply, because the message asks for nothing."
+      "text": "Integrity, trust framework, mandate, conditions of use and reliance, always in that order. Each gives its own verdict, and the gate fills up as you step. Here the gate lets in the bank's statement of Sam's balance: the bank is an accepted source for it, and it is recent enough. The mandate check finds the bank speaking for itself, with the key it is known by."
     },
     {
       "view": "explore",
@@ -39,14 +39,14 @@
     },
     {
       "view": "explore",
-      "state": "scenario=mortgage-main&config=baseline&step=11&seq=243&level=checks",
+      "state": "scenario=mortgage-main&config=baseline&step=11&seq=244&level=checks",
       "target": "stage.outbound-gate",
       "title": "Five checks on the way out",
       "text": "Mandate, recipient, disclosure, conditions of use and accountability. The mandate check includes spending and rate limits. Here all five have passed the message that carries two statements to the lender, the bank's on the balance and the payroll provider's on income. The message leaves next."
     },
     {
       "view": "explore",
-      "state": "scenario=mortgage-main&config=baseline&step=11&seq=245&level=checks",
+      "state": "scenario=mortgage-main&config=baseline&step=11&seq=246&level=checks",
       "target": "inspector.layers",
       "title": "The verifiable message",
       "text": "This is the message with the two statements. Every message has the same layers. The carriage is never trusted. Everything inside the sender's signature can be checked. Open any layer to see its raw content and digest."
@@ -63,7 +63,7 @@
       "state": "scenario=mortgage-main&config=baseline&step=11&level=checks&focus=sams-agent.ask-principal",
       "target": "chat",
       "title": "Step-up authorization",
-      "text": "Sharing Sam's statements with the lender requires step-up authorization, so the outbound gate asks Sam first. The request says who wants them, what for and for how long. Sam's signed answer covers that one action and no other."
+      "text": "Sharing Sam's statements with the lender requires step-up authorization, so the outbound gate asks Sam first. The request says whose offer the agent accepts, what it then hands over, what for and for how long. Sam's signed answer covers these two steps and no other."
     },
     {
       "view": "explore",

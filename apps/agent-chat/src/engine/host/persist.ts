@@ -1023,6 +1023,7 @@ export class RuntimeCursor {
   }: Omit<AgentRuntimeOptions, "ledger" | "store"> & {
     recordedMessages?: RecordedMessageRestore;
   }): Promise<AgentRuntime> {
+    AgentRuntime.assertHostAgreementSupport(options.gates);
     const { state, ledger } = this;
     const store: AgentRuntimeOptions["store"] = {
       load: () => {
@@ -1043,6 +1044,7 @@ export class RuntimeCursor {
       reloaded: ledger.reloaded,
       head: () => ledger.head(),
       entries: () => ledger.entries(),
+      takeBack: (head) => ledger.takeBack(head),
       enableRangeCommitments: () => ledger.enableRangeCommitments(),
       append: (record, at, statement) => {
         const prior =

@@ -21,7 +21,7 @@ request action, a multi-valued or malformed request attribute, a value for an op
 compares as an instant (`dateTime`, or any constraint typed `xsd:dateTime`/`xsd:date`) that is not a
 dateTime string with a timezone (and no precision past milliseconds, which the evaluator drops), a value for an operand the chain compares as numbers that does not
 read as a number, a signed bound the evaluator would compare as text (a temporal bound that is not an
-instant, such as an `xsd:date` with an offset, an `xsd:date` under any operator but `lt` or `gteq`
+instant, such as an `xsd:date` without an explicit `Z`, an `xsd:date` under any operator but `lt` or `gteq`
 (which would match only its UTC midnight), a dateTime finer than milliseconds, or an ordering over durations or names), or a chain
 prohibition that may apply but constrains an operand the request leaves out,
 denies in Phase D, as does any evaluator failure. The prohibition check probes each policy exactly
@@ -48,6 +48,9 @@ npm install github:jeswr/agent-authz-verifier#main
 ```
 
 Requires Node.js 24 or newer.
+
+The bundle inlines `@jeswr/fetch-rdf`. Its `jsonld-context-parser` and
+`canonicalize` runtime dependencies stay external and are installed by the package manager.
 
 ## Minimal usage
 

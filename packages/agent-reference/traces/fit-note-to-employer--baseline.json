@@ -70,9 +70,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:b6c3ae9c4f432364608229d169230ac446bf1ce971db536412bd4961e744ed04"
+    "statement": "sha-256:bad6dd42da3911689737620c064c6fba3245563fc5cbc807e579170bb2b56e06"
   },
   "standIns": [
     {
@@ -242,7 +242,7 @@
       "caption": "The clinician's work fitness statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:72c18f1b07470466ecab28241bb40f9760705ee71676f4b1518f55ef71f6b590"
+        "sha-256:a4a4f8db24d930227706bc0177a185d0b8b2d206a31ba6c53eb95a89985adbbc"
       ]
     },
     {
@@ -538,7 +538,7 @@
       "caption": "The invoke message goes to The employee’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7a9ec214737962754584391264aa995786d45b452a5b7d8a4bbe17185a5204f3"
+        "sha-256:0b34e1957c13506dae882213f019b034f888fc09c3c55cec736394e11259a14b"
       ]
     },
     {
@@ -954,7 +954,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:df24a102f4ab3b00d8d8fc6149481084c590a683c4c24afd9f2c821753d8ce66"
+        "sha-256:f7332e56b2a3c0cf953dcbbebcc36e79556e10407f191ce4213fc03ce1f493d6"
       ]
     },
     {
@@ -1289,7 +1289,7 @@
       "caption": "The invoke message goes to The employer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c9c3e003d0d872472b209413dff66566c0e0089b39e124e3559b73579ad9b2c5"
+        "sha-256:a0493dc143252faf822900b377f4e88668ee6053a9c01fec3aabdff216ec8e4d"
       ]
     },
     {
@@ -1866,7 +1866,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:dd64209e63a2af854a80142d7b17316ac77048217ac91dd04b03c52e6dd4e3ea"
+        "sha-256:6c14d425eded3148af5fbd7b2f6f6a5b67c15af3f75b7c0c573d89086a0075f7"
       ]
     },
     {
@@ -2125,7 +2125,7 @@
       "caption": "The deliver message goes to The employee’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:1eee648f376b7acc5485b7912674bfd9ff55c935f2fb8a096c315d0df3ae07aa"
+        "sha-256:f9173d183d951821a2b8f45fdfe390892aa0637c5e1eefec28ac53b35691d327"
       ]
     },
     {
@@ -2435,7 +2435,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -2443,8 +2443,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 3
     },
     {
@@ -2503,7 +2503,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:93d47f812592bb161bfed1d0b546a9f6da3e30d305dc2a53c373216ab0e17b87"
+        "sha-256:eece5351fb02d74865655ba2b2f99155599a24f9ad09e3666d92abedc413327c"
       ]
     },
     {
@@ -2512,9 +2512,9 @@
       "agent": "receiver-agent",
       "part": "record",
       "kind": "record",
-      "caption": "32 entries in this agent's hash-chained record; the chain verifies.",
+      "caption": "36 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:1eee648f376b7acc5485b7912674bfd9ff55c935f2fb8a096c315d0df3ae07aa"
+        "sha-256:29a6f957eced94402732e2b4641bb3d08a7ec4aa455b09cfd045be7d6c23fd15"
       ]
     }
   ],

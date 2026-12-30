@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge) -->
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol -->
@@ -311,11 +312,15 @@ match the configured WebIDs when the daemon starts.
 - `awp gate init --owner-dir <dir>` creates the actor key and a deny-all reference
   mandate after confirmation. Keep the owner signing key outside the gate
   directory. The executor independently enforces the owner's VC mandate.
-- `awp gate pin <card.json>` displays the public thumbprints and notice for
+- `awp gate pin <card.json> [--default-lifetime-days <days>]` displays the public thumbprints, expiries and notice for
   comparison with the peer through a separate trusted channel. Stop the daemon
   before pinning because the command takes its process lease after confirmation.
   The pin API also takes a per-gate lease and merges each confirmed card into
   the latest trust store. The operator's pins supply the counterparty verification keys.
+  Give a positive whole number of days if either key lacks `validUntil`. Each pin
+  expires at the earlier of the key's stated expiry and the end of that period,
+  counted from the start of the review. Pin older cards again if their stored
+  entries lack an expiry. The programmatic option is `defaultLifetimeDays`.
 - `awp gate mandate <mandate.jws>` installs the reference mandate after verifying
   its `awp-mandate+jws` proof against the pinned owner key and checking the actor,
   validity and revocation. Stop the daemon first so the command can acquire its
@@ -507,12 +512,13 @@ scope; no acceptance outlives it.
   A register's answer makes the party it named a source only within the receive that looked it
   up, and only when the purpose the engine relies on the claim for (an agreement's purpose
   before the message's own) is the register's `purpose` and the kind of claim is one of its
-  `claimTypes`, exactly as written. The operator's own source rules answer first. A question
-  with no purpose, an expired answer, one that a later signed answer ended for that kind of
-  claim, or a chain through a blocked root or register accepts nothing. The register says what
-  kinds of claim the party may state, not about whom. This does not yet admit a statement that
-  a register-only sender signs itself: the engine verifies statements only with pinned keys, so
-  its source check fails `unknown-key` before the resolver is asked. A
+  `claimTypes`, exactly as written. The operator's own source rules answer first. An entry
+  for that source and kind stands even when it refuses the claim. A question with no purpose,
+  an expired answer, one that a later signed answer ended for that kind of claim, or a chain
+  through a blocked root or register accepts nothing. The register says what kinds of claim
+  the party may state, not about whom. Under the same conditions the engine can use the
+  register's key to verify a statement the verified sender signs itself. The sender must be
+  the issuer and any named subject, and must sign with the key that verified the message. A
   register acceptance answers a recipient question only within its receive and for the
   operations the operator listed (`operations`), never for a registered role. Outbound, an
   intent with a task that is not a reply to the verified sender, to a party neither pinned
@@ -550,8 +556,8 @@ without granting approval.
 Free-text replies are **off by default**. The operation exists only when the host
 composition supplies `outbound.reply`; no shipped composition does. Leave it off until
 the reference engine can treat an answer to the peer's own request as clear
-(sst-ans.293) and the gate checks a draft against its binding's own limits before it
-signs (see Limits).
+(sst-ans.293). The projector checks the binding's prose limits before signing when
+the host supplies the mapping below (see Limits).
 
 `outbound.reply(proposal)` is the explicit free-text reply operation (UNS-13a). It
 returns `{ inReplyTo, text, action, recipient? }` for a draft that answers one peer
@@ -596,21 +602,28 @@ binds the preview and the compact JWS, so it covers the exact text. A changed dr
 for the same proposal is refused with `proposal-conflict`; a second reply to an
 answered request is refused by the runtime.
 
-Limits. The reference gate refuses a prose reply whose mandate decision needs an
-action-level approval (`approval-required`). It stops or asks (`context-not-clear`)
+Limits. The reference gate holds a prose reply for the owner's answer when its mandate
+asks the owner for the action. The daemon has no way to give the gate that answer, so it
+refuses the release with `ask-principal`. The gate stops or asks (`context-not-clear`)
 whenever a task-context item lacks terms that permit distributing it to the
-recipient; the peer's own request always enters the context with default terms, so
-in practice every prose reply stops until the engine treats an answer to that request
-as clear. The suite message schema and the shipped send bindings carry a prose payload,
-except the bindings with a 256-byte human-text limit (Bluesky, iMessage, Mastodon, SMS
-and Telegram), which refuse every one. The checks before signing don't know the binding's
-own limits. What only the binding refuses is refused after the release is signed, and the
-request can then no longer be answered: any reply on those five bindings, tabs and
-invisible joiners on Discord and Teams, and text that makes the whole rendered message
-longer than 2,000 characters on Discord or a section longer than 3,000 on Slack. The
-rendered message also holds the summary, the attribution, a prefix on each line (Discord)
-and JSON escapes (Slack), so the draft itself must be well below that. See
-`BRIEF-60-80f-REPORT.md`.
+recipient. The one exception is the request being answered, when it carried no terms
+of its own and the reply goes back to the party that sent it.
+Pass `prose: (p) => mapping.reply?.(p)?.text` to
+`createDaemonOutboxProjector`, using the same deterministic mapping as the gate.
+Non-string text and text with a lone surrogate are refused as `malformed`. Before
+signing, the projector asks the binding's optional `carriesProse(text)`. If it throws,
+the draft is refused as `malformed`. A false result is `bounds-exceeded`. A corrected
+draft can still answer the same request. The check counts only the text
+as rendered and fixed attribution, prefix and footer words. It covers the 256-byte
+bindings (Bluesky, iMessage, Mastodon, SMS and Telegram), Discord's 2,000-character
+content, Slack's 3,000-character section, Teams' wire cap, and Discord and Teams'
+refused control and format characters.
+
+A true result does not promise the full message will fit. The party, identifiers,
+summary and signed envelope are checked only after signing. They can still exceed
+a binding's limit then, leaving the request answered. In particular, a short draft
+can pass the minimum check on a 256-byte binding even though a full prose reply
+does not fit. Bindings without this method retain their existing render checks.
 
 Pass `gate.verifyOwn` as the `verify` option of **every** send half. It checks the
 actor signature and requires the exact compact JWS in the gate's durable record
@@ -620,18 +633,24 @@ processed. Preserve it through any send binding wrapper. Pass the executor's
 `expected` context to the channel's `send.validate(wire, renderable, expected)`
 when implementing the trusted validator that binds all intent terms and the
 destination account to the wire. Forward the channel's `send.preview` in the
-same wrapper.
+same wrapper. Forward `send.carriesProse` too when the binding provides it.
 
 ```ts
+const mapping = { handlers, plan, reply };
 const gate = createInboundGate({
   directory: join(stateDirectory, "gate"),
   admission: { taskId, reliance, handlers },
-  outbound: { handlers, plan },
+  outbound: mapping,
 });
 // Configure every send half used by bindings with verify: gate.verifyOwn.
 // Configure createExecutor with summarize: summarizeGateDecision.
 const project: DaemonOptions["project"] = (proposal, sign) =>
-  createDaemonOutboxProjector({ bindings, accounts: outboundAccountsByBinding, sign })(proposal);
+  createDaemonOutboxProjector({
+    bindings,
+    accounts: outboundAccountsByBinding,
+    sign,
+    prose: (p) => mapping.reply?.(p)?.text,
+  })(proposal);
 // Host's idempotent write to the store behind the executor's `proposals`.
 const enqueue: DaemonOptions["enqueue"] = (entry) => persistOutboxEntry(entry);
 // Supply gate, project and enqueue to createDaemon or composeDaemon.
@@ -658,6 +677,9 @@ records a `malformed` refusal and nothing is offered for approval. `approvalRule
 when present, is unsigned host metadata bound by the
 approval digest. Full terms appear in the signed-message portion of channels that
 carry it. Footer-only channels such as Mastodon still show the gate's summary.
+For a structured message with an authorship mark, the summary adds `authoredBy: "model"`.
+The mark must name the sender's represented party. The executor still requires the
+owner's verified approval of that text.
 The daemon refuses any projection, including one from a host's own projector, whose content the
 executor would not send. It asks the executor instance (`executor.checkEntry(entry, release)`),
 so the check uses the bindings, summary and account records that executor sends with, not a

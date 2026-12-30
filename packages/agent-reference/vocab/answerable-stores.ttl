@@ -12,9 +12,12 @@
 # AUTHORED-BY Codex GPT-6
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
+# AUTHORED-BY Claude Opus 5.6
+# AUTHORED-BY Codex GPT-6
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 @prefix sec: <https://w3id.org/security#> .
 @prefix awp: <https://w3id.org/jeswr/awp#> .
+@prefix ans: <https://answerableagents.org/ns#> .
 @prefix prov: <http://www.w3.org/ns/prov#> .
 @prefix vc: <https://www.w3.org/2018/credentials#> .
 @prefix odrl: <http://www.w3.org/ns/odrl/2/> .
@@ -109,6 +112,10 @@ awp:MandateRevokedRecord a owl:Class;
     rdfs:label "Mandate revoked record";
     rdfs:comment "The recording of a mandate revocation.".
 
+awp:MandateStatusAnswerRecord a owl:Class;
+    rdfs:label "Mandate status answer record";
+    rdfs:comment "A verified answer, signed by the principal, that says whether a mandate is withdrawn. The digest names the mandate and the protected object names the signed answer.".
+
 awp:RecordCheckpoint a owl:Class;
     rdfs:label "Record checkpoint";
     rdfs:comment "An attestation of the ledger prefix removed under a retention bound.".
@@ -183,6 +190,18 @@ awp:derivationRule a rdf:Property;
     rdfs:domain awp:DerivationRecord;
     rdfs:range xsd:string.
 
+awp:mandateStatusPlace a rdf:Property;
+    rdfs:label "Mandate status place";
+    rdfs:comment "The place the mandate names for its status, where the recorded answer was fetched. Absent when the principal handed the answer over directly.";
+    rdfs:domain awp:MandateStatusAnswerRecord;
+    rdfs:range rdfs:Resource.
+
+awp:mandateWithdrawn a rdf:Property;
+    rdfs:label "Mandate withdrawn";
+    rdfs:comment "Whether the recorded answer says that the mandate is withdrawn.";
+    rdfs:domain awp:MandateStatusAnswerRecord;
+    rdfs:range xsd:boolean.
+
 awp:recordInterrupted a rdf:Property;
     rdfs:label "Processing interrupted";
     rdfs:comment "Whether processing of the recorded message was interrupted before it completed.";
@@ -206,6 +225,42 @@ awp:rejectionDropped a rdf:Property;
     rdfs:comment "The number of rejected messages whose details were not retained.";
     rdfs:domain rdfs:Resource;
     rdfs:range xsd:integer.
+
+awp:rejectionFirstAt a rdf:Property;
+    rdfs:label "First rejection time";
+    rdfs:comment "When the first message covered by this record was refused.";
+    rdfs:domain awp:RejectionRecord;
+    rdfs:range xsd:dateTime.
+
+awp:rejectionLastAt a rdf:Property;
+    rdfs:label "Last rejection time";
+    rdfs:comment "When the last message covered by this record was refused.";
+    rdfs:domain awp:RejectionRecord;
+    rdfs:range xsd:dateTime.
+
+awp:rejectionSizeCount a rdf:Property;
+    rdfs:label "Oversized message count";
+    rdfs:comment "The number of messages in the counted run that exceeded a size limit.";
+    rdfs:domain awp:RejectionRecord;
+    rdfs:range xsd:integer.
+
+awp:releaseDecision a rdf:Property;
+    rdfs:label "Release decision sequence";
+    rdfs:comment "The sequence of the authorisation decision for this message in the same record.";
+    rdfs:domain awp:MessageRecord;
+    rdfs:range xsd:integer.
+
+awp:stoppedActionDigest a rdf:Property;
+    rdfs:label "Stopped action digest";
+    rdfs:comment "The digest of the action whose stop the refusal explains.";
+    rdfs:domain awp:MessageRecord;
+    rdfs:range xsd:string.
+
+awp:stoppedActionId a rdf:Property;
+    rdfs:label "Stopped action identifier";
+    rdfs:comment "The action whose stop the refusal explains.";
+    rdfs:domain awp:MessageRecord;
+    rdfs:range rdfs:Resource.
 
 awp:rejectionRefusals a rdf:Property;
     rdfs:label "Retained rejection details";
@@ -550,6 +605,10 @@ awp:checkpointNote a rdf:Property;
     rdfs:label "Deny";
     rdfs:comment "The principal denied the requested action.".
 
+<https://w3id.org/jeswr/awp#approval-decision/timeout> a owl:NamedIndividual;
+    rdfs:label "Timeout";
+    rdfs:comment "The time allowed for an answer passed without a decision.".
+
 <https://w3id.org/jeswr/awp#approval-decision/decline> a owl:NamedIndividual;
     rdfs:label "Decline";
     rdfs:comment "The principal declined the requested action.".
@@ -658,6 +717,14 @@ awp:Register a owl:Class;
 awp:TrustRoot a owl:Class;
     rdfs:label "trust root";
     rdfs:comment "A configured local root and the registers to which it delegates trust queries." .
+
+awp:RootStore a owl:Class;
+    rdfs:label "root store";
+    rdfs:comment "The trust roots that one principal accepts, apart from keys and blocks." .
+
+awp:AcceptedRoot a owl:Class;
+    rdfs:label "accepted root";
+    rdfs:comment "An identifier accepted as a starting point for trust lookups, for a stated scope and time." .
 
 awp:MemoryScope a owl:Class;
     rdfs:label "memory scope";
@@ -959,9 +1026,77 @@ awp:trustRegister a rdf:Property; rdfs:label "trust register";
     rdfs:comment "Records the trust register in a durable store projection.";
     rdfs:domain awp:TrustRoot; rdfs:range rdfs:Resource .
 
+awp:rootStoreVersion a rdf:Property; rdfs:label "root store version";
+    rdfs:comment "The version of the root store's format.";
+    rdfs:domain awp:RootStore; rdfs:range xsd:integer .
+
+awp:rootPrincipal a rdf:Property; rdfs:label "root principal";
+    rdfs:comment "The one principal whose accepted roots the store holds.";
+    rdfs:domain awp:RootStore; rdfs:range rdfs:Resource .
+
+awp:acceptedRoot a rdf:Property; rdfs:label "accepted root";
+    rdfs:comment "A starting point for trust lookups that the principal accepts.";
+    rdfs:domain awp:RootStore; rdfs:range awp:AcceptedRoot .
+
+awp:rootIdentifier a rdf:Property; rdfs:label "root identifier";
+    rdfs:comment "The identifier that the principal accepts. It names no key.";
+    rdfs:domain awp:AcceptedRoot; rdfs:range rdfs:Resource .
+
+awp:rootKind a rdf:Property; rdfs:label "root kind";
+    rdfs:comment "Whether the root answers for itself only or may delegate.";
+    rdfs:domain awp:AcceptedRoot; rdfs:range rdfs:Resource .
+
+awp:rootPurposes a rdf:Property; rdfs:label "root purposes";
+    rdfs:comment "The purposes the root is accepted for.";
+    rdfs:domain awp:AcceptedRoot; rdfs:range rdfs:Resource .
+
+awp:rootClaimTypes a rdf:Property; rdfs:label "root claim types";
+    rdfs:comment "The exact kinds of claim the root is accepted for.";
+    rdfs:domain awp:AcceptedRoot; rdfs:range rdfs:Resource .
+
+awp:rootActions a rdf:Property; rdfs:label "root actions";
+    rdfs:comment "The kinds of action the root is accepted for.";
+    rdfs:domain awp:AcceptedRoot; rdfs:range rdfs:Resource .
+
+awp:rootExpiresAt a rdf:Property; rdfs:label "root expires at";
+    rdfs:comment "When the principal's acceptance ends.";
+    rdfs:domain awp:AcceptedRoot; rdfs:range rdfs:Literal .
+
+awp:rootAddedBy a rdf:Property; rdfs:label "root added by";
+    rdfs:comment "Who added the root.";
+    rdfs:domain awp:AcceptedRoot; rdfs:range rdfs:Resource .
+
+awp:rootAddedAt a rdf:Property; rdfs:label "root added at";
+    rdfs:comment "When the root was added.";
+    rdfs:domain awp:AcceptedRoot; rdfs:range rdfs:Literal .
+
+awp:rootApproval a rdf:Property; rdfs:label "root approval";
+    rdfs:comment "The approval that whoever added the root acted on.";
+    rdfs:domain awp:AcceptedRoot; rdfs:range xsd:string .
+
+awp:rootOnlyKey a rdf:Property; rdfs:label "root only key";
+    rdfs:comment "The thumbprint of the only key that may authenticate the root, in addition to its address.";
+    rdfs:domain awp:AcceptedRoot; rdfs:range xsd:string .
+
 awp:memoryItem a rdf:Property; rdfs:label "memory item";
     rdfs:comment "Records the memory item in a durable store projection.";
     rdfs:domain awp:MemoryScope; rdfs:range rdfs:Resource .
+
+awp:compactProof a rdf:Property; rdfs:label "admitted compact proof";
+    rdfs:comment "The signed statement bytes retained independently of its delivery.";
+    rdfs:domain awp:MemoryItem; rdfs:range xsd:string .
+
+awp:compactProofBytesDigest a rdf:Property; rdfs:label "compact proof bytes digest";
+    rdfs:comment "The digest of the retained compact proof bytes.";
+    rdfs:domain awp:MemoryItem; rdfs:range xsd:string .
+
+awp:erasedProofDigest a rdf:Property; rdfs:label "erased proof digest";
+    rdfs:comment "The proof digest left after the message content is erased.";
+    rdfs:domain awp:RecordedMessage; rdfs:range xsd:string .
+
+awp:erasedMessageKind a rdf:Property; rdfs:label "erased message kind";
+    rdfs:comment "The kind of the message whose content was erased.";
+    rdfs:domain awp:RecordedMessage; rdfs:range xsd:string .
 
 awp:compactProofDigest a rdf:Property; rdfs:label "compact proof digest";
     rdfs:comment "Records the compact proof digest in a durable store projection.";
@@ -1006,6 +1141,10 @@ awp:itemKind a rdf:Property; rdfs:label "item kind";
 awp:accepted a rdf:Property; rdfs:label "accepted";
     rdfs:comment "Records the accepted in a durable store projection.";
     rdfs:domain awp:MemoryItem; rdfs:range xsd:boolean .
+
+awp:answerableTo a rdf:Property; rdfs:label "answerable to";
+    rdfs:comment "The party a message's proof established as its sender, kept only when the message carried no terms of its own.";
+    rdfs:domain awp:MemoryItem; rdfs:range rdfs:Resource .
 
 awp:exposedToCore a rdf:Property; rdfs:label "exposed to core";
     rdfs:comment "Records that a describe hook saw a held revision and its terms apply to outbound context.";
@@ -1159,6 +1298,46 @@ awp:recordJwsDigest a rdf:Property; rdfs:label "record jws digest";
     rdfs:comment "Records the record jws digest in a durable store projection.";
     rdfs:domain awp:RecordedMessage; rdfs:range xsd:string .
 
+awp:settledAccept a rdf:Property; rdfs:label "settled acceptance";
+    rdfs:comment "The acceptance that received the first final decision on this offer.";
+    rdfs:domain awp:RecordedMessage; rdfs:range rdfs:Resource .
+
+awp:settledDigest a rdf:Property; rdfs:label "acceptance digest";
+    rdfs:comment "The digest of the acceptance that settled this offer.";
+    rdfs:domain awp:RecordedMessage; rdfs:range xsd:string .
+
+awp:settledWire a rdf:Property; rdfs:label "acceptance wire digest";
+    rdfs:comment "The digest of the acceptance as received.";
+    rdfs:domain awp:RecordedMessage; rdfs:range xsd:string .
+
+awp:settledConfiguration a rdf:Property; rdfs:label "acceptance configuration";
+    rdfs:comment "The configuration used to admit or refuse the acceptance.";
+    rdfs:domain awp:RecordedMessage; rdfs:range rdfs:Resource .
+
+awp:settledUsage a rdf:Property; rdfs:label "usage control selection digest";
+    rdfs:comment "The digest of the usage control version and vocabularies at admission.";
+    rdfs:domain awp:RecordedMessage; rdfs:range xsd:string .
+
+awp:recordedRequestPurpose a rdf:Property; rdfs:label "recorded request purpose";
+    rdfs:comment "The purpose stated by a request whose content was erased.";
+    rdfs:domain awp:RecordedMessage; rdfs:range rdfs:Resource .
+
+awp:performancePending a rdf:Property; rdfs:label "performance pending";
+    rdfs:comment "The offeror still owes its agreement plan for the admitted acceptance.";
+    rdfs:domain awp:RecordedMessage; rdfs:range xsd:boolean .
+
+awp:settledUntil a rdf:Property; rdfs:label "acceptance validity";
+    rdfs:comment "The original validity deadline of the acceptance.";
+    rdfs:domain awp:RecordedMessage; rdfs:range xsd:dateTime .
+
+awp:refusalReason a rdf:Property; rdfs:label "refusal reason";
+    rdfs:comment "The reason for a final refusal. Absence records an admission when the offer is settled.";
+    rdfs:domain awp:RecordedMessage; rdfs:range xsd:string .
+
+awp:settlementAnswer a rdf:Property; rdfs:label "settlement answer";
+    rdfs:comment "The identifier of the signed final answer once it is available.";
+    rdfs:domain awp:RecordedMessage; rdfs:range rdfs:Resource .
+
 awp:credentialsAdmitted a rdf:Property; rdfs:label "credentials admitted";
     rdfs:comment "Records the credentials admitted in a durable store projection.";
     rdfs:domain awp:RecordedMessage; rdfs:range xsd:boolean .
@@ -1177,6 +1356,18 @@ awp:credentialsAdmitted a rdf:Property; rdfs:label "credentials admitted";
 
 <https://w3id.org/jeswr/awp#key-role/issuer> a owl:NamedIndividual; rdfs:label "issuer";
     rdfs:comment "Public key pinned for the issuer role." .
+
+<https://w3id.org/jeswr/awp#root-kind/direct-party> a owl:NamedIndividual; rdfs:label "direct party";
+    rdfs:comment "A party accepted for itself. It cannot delegate." .
+
+<https://w3id.org/jeswr/awp#root-kind/trust-framework> a owl:NamedIndividual; rdfs:label "trust framework";
+    rdfs:comment "A framework whose members its signed answers name." .
+
+<https://w3id.org/jeswr/awp#root-kind/register> a owl:NamedIndividual; rdfs:label "register";
+    rdfs:comment "A register that answers for the parties it lists." .
+
+<https://w3id.org/jeswr/awp#root-kind/root-authority> a owl:NamedIndividual; rdfs:label "root authority";
+    rdfs:comment "An authority that delegates to registers." .
 
 <https://w3id.org/jeswr/awp#item-kind/statement> a owl:NamedIndividual; rdfs:label "statement";
     rdfs:comment "An item admitted under the statement memory kind." .
@@ -1232,6 +1423,11 @@ awp:configurationHoldSettlement a rdf:Property;
     rdfs:comment "The held message resumes through the host-only settlement gate.";
     rdfs:domain awp:ConfigurationHold; rdfs:range xsd:boolean .
 
+awp:configurationHoldReplay a rdf:Property;
+    rdfs:label "Held settlement replay";
+    rdfs:comment "The sender-scoped key and verified delivery identity for a denied settlement receipt.";
+    rdfs:domain awp:ConfigurationHold; rdfs:range rdfs:Resource .
+
 awp:configurationHoldIntent a rdf:Property;
     rdfs:label "Configuration approval intent";
     rdfs:comment "The gate-built scope of the pending principal decision.";
@@ -1276,8 +1472,379 @@ awp:subjectConsentApprovalLevel a rdf:Property;
     rdfs:comment "The level stated in the subject's signed consent.";
     rdfs:domain awp:SubjectQueryRecord; rdfs:range xsd:string .
 
+# The record policy of accountability profile local-ledger 0.2 (AC-4a), and the entries it needs.
+ans:RecordPolicy a owl:Class;
+    rdfs:label "Record policy";
+    rdfs:comment "Who may read an agent's record, how long each entry is kept, what an entry still holds once the data it concerns is deleted, and what happens at the end of the period (AC-4a).".
+
+ans:RecordReader a owl:Class;
+    rdfs:label "Record reader";
+    rdfs:comment "One class of reader in a record policy, with the entries it may read.".
+
+ans:recordPolicy a rdf:Property;
+    rdfs:label "Record policy";
+    rdfs:comment "The record policy an agent publishes in its description (AC-4a, CORE-L-9).";
+    rdfs:domain rdfs:Resource;
+    rdfs:range ans:RecordPolicy.
+
+ans:recordReader a rdf:Property;
+    rdfs:label "Record reader";
+    rdfs:comment "A class of reader the policy admits. No other reader is admitted.";
+    rdfs:domain ans:RecordPolicy;
+    rdfs:range ans:RecordReader.
+
+ans:readerClass a rdf:Property;
+    rdfs:label "Reader class";
+    rdfs:comment "Whom the reader entry is about.";
+    rdfs:domain ans:RecordReader;
+    rdfs:range skos:Concept.
+
+ans:mayRead a rdf:Property;
+    rdfs:label "May read";
+    rdfs:comment "The entries the reader may read.";
+    rdfs:domain ans:RecordReader;
+    rdfs:range skos:Concept.
+
+ans:readOnlyFor a rdf:Property;
+    rdfs:label "Read only for";
+    rdfs:comment "The one purpose the reader may read the entries for.";
+    rdfs:domain ans:RecordReader;
+    rdfs:range skos:Concept.
+
+ans:recordPeriod a rdf:Property;
+    rdfs:label "Record period";
+    rdfs:comment "How long an entry is kept, counted from the entry's start. Stated in whole days, and at least 30 days under local-ledger 0.2.";
+    rdfs:domain ans:RecordPolicy;
+    rdfs:range xsd:duration.
+
+ans:timeForClaimsGiven a rdf:Property;
+    rdfs:label "Time for claims given";
+    rdfs:comment "Whether the domain profile gives a time for bringing a claim about an exchange.";
+    rdfs:domain ans:RecordPolicy;
+    rdfs:range xsd:boolean.
+
+ans:timeForClaims a rdf:Property;
+    rdfs:label "Time for claims";
+    rdfs:comment "How long after an exchange closes the domain profile lets a party bring a claim about it, in whole days.";
+    rdfs:domain ans:RecordPolicy;
+    rdfs:range xsd:duration.
+
+ans:afterDeletion a rdf:Property;
+    rdfs:label "After deletion";
+    rdfs:comment "What an entry still holds once the data it concerns is deleted.";
+    rdfs:domain ans:RecordPolicy;
+    rdfs:range skos:Concept.
+
+ans:endOfPeriod a rdf:Property;
+    rdfs:label "End of period";
+    rdfs:comment "What happens to an entry when its period ends.";
+    rdfs:domain ans:RecordPolicy;
+    rdfs:range skos:Concept.
+
+<https://answerableagents.org/ns/record-policy/principal> a skos:Concept;
+    rdfs:label "Principal";
+    rdfs:comment "The principal of the agent whose record it is.".
+
+<https://answerableagents.org/ns/record-policy/operator> a skos:Concept;
+    rdfs:label "Operator";
+    rdfs:comment "The operator of the agent.".
+
+<https://answerableagents.org/ns/record-policy/other-party> a skos:Concept;
+    rdfs:label "Other party";
+    rdfs:comment "The other party to an exchange.".
+
+<https://answerableagents.org/ns/record-policy/forum> a skos:Concept;
+    rdfs:label "Forum";
+    rdfs:comment "A forum that a claim is filed with.".
+
+<https://answerableagents.org/ns/record-policy/every-entry> a skos:Concept;
+    rdfs:label "Every entry";
+    rdfs:comment "Every entry of the record.".
+
+<https://answerableagents.org/ns/record-policy/witnessed-range> a skos:Concept;
+    rdfs:label "Witnessed range";
+    rdfs:comment "A witnessed range the reader is shown, and nothing more.".
+
+<https://answerableagents.org/ns/record-policy/filed-claim> a skos:Concept;
+    rdfs:label "Filed claim";
+    rdfs:comment "What a claim files under regulator-claim.".
+
+<https://answerableagents.org/ns/record-policy/run-and-repair> a skos:Concept;
+    rdfs:label "Run and repair";
+    rdfs:comment "Running and repairing the agent.".
+
+<https://answerableagents.org/ns/record-policy/entry-unchanged> a skos:Concept;
+    rdfs:label "Entry unchanged";
+    rdfs:comment "The entry stays byte for byte what it was, and the deletion is an entry of its own.".
+
+<https://answerableagents.org/ns/record-policy/oldest-segments-removed> a skos:Concept;
+    rdfs:label "Oldest segments removed";
+    rdfs:comment "Entries are removed in whole segments from the oldest end, and a point is kept that the rest verifies from.".
+
+ans:keptStatement a rdf:Property;
+    rdfs:label "Kept statement";
+    rdfs:comment "The digest of the implementation statement in force at the last entry removed.";
+    rdfs:domain awp:RecordCheckpoint;
+    rdfs:range xsd:string.
+
+ans:keptRecordPolicy a rdf:Property;
+    rdfs:label "Kept record policy";
+    rdfs:comment "The record policy in force at the last entry removed, as the agent published it. It stays in force until the agent states another.";
+    rdfs:domain awp:RecordCheckpoint;
+    rdfs:range awp:NamedValueCollection.
+
+ans:keptWitnessReceipts a rdf:Property;
+    rdfs:label "Kept witness receipts";
+    rdfs:comment "An ordered list of the signed witness receipts that name a removed point and that a remaining range relies on.";
+    rdfs:domain awp:RecordCheckpoint;
+    rdfs:range schema:ItemList.
+
+ans:keptAgreementEnds a rdf:Property;
+    rdfs:label "Kept agreement ends";
+    rdfs:comment "The recorded end of each agreement that a remaining entry names and whose formation or end was among the entries removed, by the name the entry uses. Only the last checkpoint of a removal carries it.";
+    rdfs:domain awp:RecordCheckpoint;
+    rdfs:range awp:NamedValueCollection.
+
+ans:RecordRangeReleased a owl:Class;
+    rdfs:label "Record range released";
+    rdfs:comment "A range the agent recorded as filed that no claim stands behind, because the filing was not executed.".
+
+ans:RecordRangeFiled a owl:Class;
+    rdfs:label "Record range filed";
+    rdfs:comment "A range of the agent's own record that it files with a forum, recorded before the forum is asked. The entries in it are held until the claim is closed, or until an entry says that no claim was filed.".
+
+ans:ForumClaimClosed a owl:Class;
+    rdfs:label "Forum claim closed";
+    rdfs:comment "A claim the agent filed a range for is closed: by the forum's admitted decision, whether or not it settles who was at fault, or on the instruction of the agent's operator.".
+
+ans:AgreementEnded a owl:Class;
+    rdfs:label "Agreement ended";
+    rdfs:comment "An agreement ended at the time or on the condition its own terms state.".
+
+ans:WitnessReceiptHeld a owl:Class;
+    rdfs:label "Witness receipt held";
+    rdfs:comment "A receipt another party signed for a point of this agent's record, kept with the record.".
+
+ans:forumCase a rdf:Property;
+    rdfs:label "Forum case";
+    rdfs:comment "The identifier the claimant gave its claim. The forum uses it for the case.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdfs:Resource.
+
+ans:forum a rdf:Property;
+    rdfs:label "Forum";
+    rdfs:comment "The forum a claim is filed with.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdfs:Resource.
+
+ans:filingActivity a rdf:Property;
+    rdfs:label "Filing activity";
+    rdfs:comment "The agent's own activity that filed the range.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range rdfs:Resource.
+
+ans:rangeFrom a rdf:Property;
+    rdfs:label "Range from";
+    rdfs:comment "The sequence number of the point the range follows, or 0 for the start of the record.";
+    rdfs:domain ans:RecordRangeFiled;
+    rdfs:range xsd:integer.
+
+ans:rangeThrough a rdf:Property;
+    rdfs:label "Range through";
+    rdfs:comment "The sequence number of the last entry in the range.";
+    rdfs:domain ans:RecordRangeFiled;
+    rdfs:range xsd:integer.
+
+ans:rangeSegmentDigest a rdf:Property;
+    rdfs:label "Range segment digest";
+    rdfs:comment "The digest of the signed record segment that was filed.";
+    rdfs:domain ans:RecordRangeFiled;
+    rdfs:range xsd:string.
+
+ans:forumDecisionDigest a rdf:Property;
+    rdfs:label "Forum decision digest";
+    rdfs:comment "The digest of the admitted decision statement.";
+    rdfs:domain ans:ForumClaimClosed;
+    rdfs:range xsd:string.
+
+ans:claimCloseReason a rdf:Property;
+    rdfs:label "Claim close reason";
+    rdfs:comment "Why the operator had the claim recorded as closed without an admitted decision.";
+    rdfs:domain ans:ForumClaimClosed;
+    rdfs:range xsd:string.
+
+ans:agreementEndCondition a rdf:Property;
+    rdfs:label "Agreement end condition";
+    rdfs:comment "The time or condition in the agreement's own terms that ended it.";
+    rdfs:domain ans:AgreementEnded;
+    rdfs:range xsd:string.
+
+ans:agreementEndedAt a rdf:Property;
+    rdfs:label "Agreement ended at";
+    rdfs:comment "The time the end of the agreement was recorded, from which the period of its entries runs. The agreement can have ended earlier.";
+    rdfs:domain ans:AgreementEnded;
+    rdfs:range xsd:dateTime.
+
+ans:witness a rdf:Property;
+    rdfs:label "Witness";
+    rdfs:comment "The agent that signed the receipt.";
+    rdfs:domain ans:WitnessReceiptHeld;
+    rdfs:range rdfs:Resource.
+
+ans:witnessedSequence a rdf:Property;
+    rdfs:label "Witnessed sequence";
+    rdfs:comment "The sequence number of the point the receipt names.";
+    rdfs:domain ans:WitnessReceiptHeld;
+    rdfs:range xsd:integer.
+
+ans:witnessedHash a rdf:Property;
+    rdfs:label "Witnessed hash";
+    rdfs:comment "The chain digest of the point the receipt names.";
+    rdfs:domain ans:WitnessReceiptHeld;
+    rdfs:range xsd:string.
+
+ans:witnessReceipt a rdf:Property;
+    rdfs:label "Witness receipt";
+    rdfs:comment "The signed receipt as received.";
+    rdfs:domain ans:WitnessReceiptHeld;
+    rdfs:range xsd:string.
+
+# AUTHORED-BY OpenAI Codex GPT-6
+awp:ItemDeletionDutyRecord a owl:Class;
+    rdfs:label "Item deletion duty record";
+    rdfs:comment "The schedule, cancellation, missed deadline or discharge of a duty to erase a specific version of an item.".
+
+awp:deletionWork a rdf:Property; rdfs:label "deletion work";
+    rdfs:comment "The identifier of this scheduled deletion.";
+    rdfs:domain awp:ItemDeletionDutyRecord; rdfs:range xsd:string.
+awp:deletionKind a rdf:Property; rdfs:label "deletion kind";
+    rdfs:comment "The kind of work required by the duty.";
+    rdfs:domain awp:ItemDeletionDutyRecord; rdfs:range xsd:string.
+awp:deletionDuty a rdf:Property; rdfs:label "deletion duty";
+    rdfs:comment "The rule or policy that requires deletion.";
+    rdfs:domain awp:ItemDeletionDutyRecord; rdfs:range xsd:string.
+awp:deletionDigests a rdf:Property; rdfs:label "deletion digests";
+    rdfs:comment "The signed statements this duty covers, identified by claim digest.";
+    rdfs:domain awp:ItemDeletionDutyRecord; rdfs:range schema:ItemList.
+awp:deletionDue a rdf:Property; rdfs:label "deletion due";
+    rdfs:comment "The deadline for erasure.";
+    rdfs:domain awp:ItemDeletionDutyRecord; rdfs:range xsd:dateTime.
+awp:deletionStatus a rdf:Property; rdfs:label "deletion status";
+    rdfs:comment "The recorded state of this deletion.";
+    rdfs:domain awp:ItemDeletionDutyRecord; rdfs:range xsd:string.
+awp:deletionMissedAt a rdf:Property; rdfs:label "deletion missed at";
+    rdfs:comment "The time the runtime found that the deadline had passed.";
+    rdfs:domain awp:ItemDeletionDutyRecord; rdfs:range xsd:dateTime.
+
+awp:ItemsDeletedRecord a owl:Class;
+    rdfs:label "Items deleted record";
+    rdfs:comment "The agent deleted the payloads of the listed items and retained their digest tombstones.".
+
+awp:deletedItems a rdf:Property;
+    rdfs:label "Deleted items";
+    rdfs:comment "The identifiers of the deleted items in the order recorded by the agent.";
+    rdfs:domain awp:ItemsDeletedRecord;
+    rdfs:range schema:ItemList.
+
+awp:QuestionDroppedRecord a owl:Class;
+    rdfs:label "Question dropped record";
+    rdfs:comment "A question about an action or message ceased to hold the record.".
+
+awp:questionDropReason a rdf:Property;
+    rdfs:label "Reason for dropping the question";
+    rdfs:comment "The reason given when the question ended, including an operator's explanation.";
+    rdfs:domain awp:QuestionDroppedRecord;
+    rdfs:range xsd:string.
+
+awp:recordLate a rdf:Property;
+    rdfs:label "Late approval";
+    rdfs:comment "The answer arrived after the question had ended.";
+    rdfs:domain awp:ApprovalRecord;
+    rdfs:range xsd:boolean.
+
 awp:recordGateRun a rdf:Property;
     rdfs:label "Recorded gate run";
     rdfs:comment "A positive identifier for one evaluation by one agent and gate, shared by the checks and their decision.";
     rdfs:domain rdfs:Resource;
     rdfs:range xsd:integer.
+
+awp:recordStatementDigest a rdf:Property;
+    rdfs:label "Recorded statement digest";
+    rdfs:comment "The digest of the bytes of the one statement a gate check is about. A check that finds a held statement superseded gives the digest of its content, as the entry that says what replaced it does. Absent when the check is about the whole message or action.";
+    rdfs:domain awp:GateCheckRecord;
+    rdfs:range xsd:string.
+
+# AUTHORED-BY OpenAI Codex GPT-6
+awp:AgreementRecord a owl:Class;
+    rdfs:label "Agreement record";
+    rdfs:comment "The signed terms, parties and time of formation under the recorded commitments profile.".
+
+awp:AgreementPendingRecord a owl:Class;
+    rdfs:label "Pending agreement change";
+    rdfs:comment "The acceptor sent its acceptance and awaits the offeror's answer.".
+
+awp:AgreementSettledRecord a owl:Class;
+    rdfs:label "Settled agreement change";
+    rdfs:comment "The offeror admitted the acceptance or the acceptor verified its receipt.".
+
+awp:AgreementConditionTermsRecord a owl:Class;
+    rdfs:label "Agreement condition terms";
+    rdfs:comment "The service did not establish permission to use a claim for an agreement condition.".
+
+awp:QueryRefusalRecord a owl:Class;
+    rdfs:label "Query refusal";
+    rdfs:comment "The service recorded the internal and public reasons for refusing a query.".
+
+awp:commitmentsVersion a rdf:Property;
+    rdfs:label "Commitments version";
+    rdfs:comment "The version under which the agreement was formed.";
+    rdfs:domain awp:AgreementRecord;
+    rdfs:range xsd:string.
+
+awp:acceptDigest a rdf:Property;
+    rdfs:label "Acceptance digest";
+    rdfs:comment "The digest of the acceptance that identifies this change.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:string.
+
+awp:replacedTerms a rdf:Property;
+    rdfs:label "Replaced terms";
+    rdfs:comment "The ordered terms digests named in the change.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range schema:ItemList.
+
+awp:replacedConversations a rdf:Property;
+    rdfs:label "Replaced conversations";
+    rdfs:comment "The conversations selected in this record for the named parties and terms.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range schema:ItemList.
+
+awp:effectiveAt a rdf:Property;
+    rdfs:label "Effective at";
+    rdfs:comment "The time of admission of the acceptance at the offeror.";
+    rdfs:domain awp:AgreementSettledRecord;
+    rdfs:range xsd:dateTime.
+
+awp:recordClaim a rdf:Property;
+    rdfs:label "Recorded claim";
+    rdfs:comment "The claim considered for the agreement condition.";
+    rdfs:domain awp:AgreementConditionTermsRecord;
+    rdfs:range xsd:string.
+
+awp:recordVerdict a rdf:Property;
+    rdfs:label "Recorded verdict";
+    rdfs:comment "The outcome of checking the terms of a claim.";
+    rdfs:domain awp:AgreementConditionTermsRecord;
+    rdfs:range xsd:string.
+
+awp:publicReason a rdf:Property;
+    rdfs:label "Public reason";
+    rdfs:comment "The reason the service may disclose to the requester.";
+    rdfs:domain rdfs:Resource;
+    rdfs:range xsd:string.
+
+awp:admittedAt a rdf:Property;
+    rdfs:label "Admitted at";
+    rdfs:comment "The original admission time used to evaluate relative limits on the item.";
+    rdfs:domain awp:MemoryItem;
+    rdfs:range xsd:string.

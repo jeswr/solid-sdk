@@ -41,6 +41,7 @@ export const evidenceItemSpec: ModelSpec = {
   fields: {
     role: { term: AWP + "role", kind: "enum", prefix: AWP + "evidence-role/", values: roles },
     format: { term: AWP + "format", kind: "text" },
+    terms: { term: AWP + "terms", kind: "open", optional: true },
     value: { term: VC + "verifiableCredential", kind: "node", model: "EmbeddedCredential" },
   },
 };
@@ -383,6 +384,12 @@ export class EvidenceItemNode extends CoreNode<EvidenceItem> {
   set format(value: string) {
     this.setField("format", value);
   }
+  get terms(): NamedValuesNode | undefined {
+    return this.getField("terms") as NamedValuesNode | undefined;
+  }
+  set terms(value: NamedValuesNode | JsonObject | undefined) {
+    this.setField("terms", value);
+  }
   get credential(): EmbeddedCredentialNode | undefined {
     return this.child(VC + "verifiableCredential", EmbeddedCredentialNode);
   }
@@ -417,7 +424,7 @@ export class EvidenceItemNode extends CoreNode<EvidenceItem> {
     return name === "value" ? this.statement : super.getField(name);
   }
   override toObject(): EvidenceItem {
-    return { role: this.role, format: this.format, value: this.statement };
+    return super.toObject();
   }
   static toNode(object: EvidenceItem, id?: string, dataset?: Store): EvidenceItemNode {
     return makeNode("EvidenceItem", object, id, dataset) as EvidenceItemNode;
@@ -431,6 +438,7 @@ export class EvidenceItemNode extends CoreNode<EvidenceItem> {
       role: node.role,
       format: node.format,
       value: node.resolvePrior(resolve ?? (() => undefined)),
+      ...(node.terms && { terms: node.terms.toObject() }),
     };
   }
   static byDigest(

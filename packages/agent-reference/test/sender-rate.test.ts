@@ -6,19 +6,657 @@ import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 import { expect, it, vi } from "vitest";
+import { a2aRequest, a2aResponse } from "../src/bindings/a2a.js";
+import {
+  type ByteMessage,
+  copyOf,
+  envelopeBytes,
+  type HttpExchange,
+} from "../src/bindings/bytes.js";
+import { writeEmail } from "../src/bindings/email.js";
+import { FictionalAuthorizationServer, mcpRequest, mcpResponse } from "../src/bindings/mcp.js";
 import { digestBytes } from "../src/core/canonical.js";
-import { InboundGate } from "../src/gates/inbound.js";
+import { DEFAULT_LIMITS } from "../src/core/limits.js";
+import { verifyCoreRecord } from "../src/engine/core-record.js";
+import { Admission, InboundGate } from "../src/gates/inbound.js";
 import { peekHeader, signCompact } from "../src/mechanisms/jws.js";
 import { TYP } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { MessageNode } from "../src/model/message-nodes.js";
 import { CONFIG_ED25519, CONFIG_WEBID } from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
+import { signedReadable } from "../src/runtime/carriage-gate.js";
 import { FileLedger } from "../src/store/ledger.js";
 import { FileStateStore } from "../src/store/state.js";
+import { ATTACHMENT_LIMITS } from "../src/wire/attachments.js";
+import { carriageBytes } from "../src/wire/carriage.js";
 import { decodeJws } from "../src/wire/inspect.js";
 import { writeMessagePacket } from "../src/wire/message-packet.js";
 import { controlsFixture, principal, required } from "./helpers/runtime-controls.js";
+
+it.each([
+  { limits: { maxOpenConversations: 1 }, reason: "capacity" },
+  { limits: { maxMessagesPerConversation: 1 }, reason: "protocol-violation" },
+])("records one gate refusal for $limits", async ({ limits, reason }) => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ limits });
+  const opening = required((await f.start(runtime)).outbound[0]);
+  const message = f.message(1);
+  const wire =
+    reason === "capacity"
+      ? await f.signed(1)
+      : await compact(f.peer.actorKey, {
+          ...message,
+          conversation: opening.conversation,
+          kind: "refuse",
+          body: { ref: opening.id, reason: "not-authorised" },
+        });
+  expect(await runtime.receive(wire)).toMatchObject({ disposition: "rejected", reason });
+  const rows = f.ledger
+    .entries()
+    .map(({ record }) => record)
+    .filter((row) => row.messageId === message.id && row.reason === reason);
+  expect(rows).toEqual([
+    expect.objectContaining({ type: "gate-check", check: "conversation", verdict: "fail" }),
+    expect.objectContaining({ type: "gate-decision", outcome: "refuse" }),
+  ]);
+  runtime.close();
+});
+
+it("distinguishes a rate refusal from a permanent size limit", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ limits: { maxMessagesPerSenderWindow: 1 } });
+  const oversized = await compact(f.peer.actorKey, {
+    ...f.message(1),
+    body: { label: "x".repeat(DEFAULT_LIMITS.maxEnvelopeBytes) },
+  });
+  const before = f.ledger.entries().length;
+  const result = await runtime.receive(oversized);
+  const sizeRows = f.ledger.entries().slice(before);
+  expect(sizeRows.filter(({ record }) => record.type === "rejection")).toHaveLength(1);
+  expect(sizeRows.at(-1)?.record).toMatchObject({
+    reason: "bounds-exceeded",
+    detail: "JWS too large",
+  });
+  expect(f.store.load().senderWindows?.unattributed).toHaveLength(1);
+  expect(result.reason).toBe("bounds-exceeded");
+  expect(result).not.toHaveProperty("rateRefused");
+  expect(result).not.toHaveProperty("retryAfter");
+  const accepted = await runtime.receive(await f.signed(2));
+  expect(accepted.admitted).toBe(true);
+  expect(accepted).not.toHaveProperty("rateRefused");
+  const proof = vi.spyOn(InboundGate.prototype, "provesSender");
+  const integrity = vi.spyOn(InboundGate.prototype, "verifyIntegrity");
+  try {
+    const rows = f.ledger.entries().length;
+    const blocked = await runtime.receive(oversized);
+    await runtime.receive(oversized);
+    expect(f.ledger.entries()).toHaveLength(rows);
+    await runtime.checkpoint();
+    expect(f.ledger.entries()).toHaveLength(rows + 1);
+    expect(f.ledger.entries().at(-1)?.record).toMatchObject({ type: "rejection", count: 2 });
+    expect(blocked.reason).toBe("bounds-exceeded");
+    expect(blocked).not.toHaveProperty("rateRefused");
+    expect(blocked).not.toHaveProperty("retryAfter");
+    expect(proof).not.toHaveBeenCalled();
+    expect(integrity).not.toHaveBeenCalled();
+  } finally {
+    proof.mockRestore();
+    integrity.mockRestore();
+  }
+  expect(await runtime.receive(await f.signed(3))).toMatchObject({
+    reason: "bounds-exceeded",
+    rateRefused: true,
+  });
+});
+
+it.each([
+  "email",
+  "a2a-request",
+  "a2a-result",
+  "mcp-request",
+  "mcp-result",
+] as const)("admits %s with an oversized unrelated copy", async (carriage) => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  const invocation = f.message(1);
+  const packet = await writeMessagePacket(
+    MessageNode.toNode({
+      ...invocation,
+      kind: "invoke",
+      body: { ...invocation.body, basis: { kind: "public" } },
+    }),
+    {
+      suite: "jws",
+      key: f.peer.actorKey,
+      verificationMethod: `urn:awp:key:${f.peer.actorKey.kid}`,
+      created: f.now().toISOString(),
+    },
+  );
+  const message = carriageBytes(packet);
+  let frame: ByteMessage | HttpExchange;
+  let server: FictionalAuthorizationServer | undefined;
+  if (carriage === "email") {
+    const unselected = carriageBytes({
+      ...f.unsigned(2),
+      payload: "x".repeat(DEFAULT_LIMITS.maxEnvelopeBytes),
+    });
+    const readable = await signedReadable(
+      packet,
+      f.peer.actorKey,
+      (id) => id ?? "the represented party",
+    );
+    const mail = writeEmail(message, readable);
+    frame = {
+      ...mail,
+      bytes: new TextEncoder().encode(
+        `X-Unrelated-Copy: ${copyOf(unselected).bytes}\r\n${new TextDecoder().decode(mail.bytes)}`,
+      ),
+    };
+  } else {
+    let http: HttpExchange;
+    if (carriage === "a2a-request") http = a2aRequest(message, "id", "/a2a");
+    else if (carriage === "a2a-result") http = a2aResponse(message, "id", "/a2a");
+    else if (carriage === "mcp-result") http = mcpResponse(message, "id");
+    else {
+      const channel = await carriageChannel();
+      server = channel.server;
+      http = mcpRequest("tools/call", "id", "/mcp", channel.token, server.resource, message);
+    }
+    frame = withMetadata(http, nativeCopy("x".repeat(3 * 1024 * 1024)));
+  }
+  expect(await runtime.receive({ carriage, frame, server })).toMatchObject({ admitted: true });
+});
+
+function nativeCopy(jsonld: string): ByteMessage {
+  return carriageBytes({ format: "awp-jsonld/0.1", jsonld, attachments: [] });
+}
+
+function withMetadata(http: HttpExchange, metadata: ByteMessage): HttpExchange {
+  const body = JSON.parse(new TextDecoder().decode(http.body));
+  return { ...http, body: envelopeBytes({ ...body, metadata: copyOf(metadata) }) };
+}
+
+async function carriageChannel() {
+  const server = new FictionalAuthorizationServer(
+    "https://channel-authority.example",
+    "https://lender.example/mcp",
+    await testKey("channel-authority"),
+  );
+  const grant = server.authorize({ resource: server.resource });
+  const token = await server.token({ code: grant.code, resource: server.resource, iss: grant.iss });
+  return { server, token };
+}
+
+const httpCarriages = ["a2a-request", "a2a-result", "mcp-request", "mcp-result"] as const;
+
+async function httpDelivery(carriage: (typeof httpCarriages)[number], message: ByteMessage) {
+  if (carriage === "a2a-request") return { carriage, frame: a2aRequest(message, "id", "/a2a") };
+  if (carriage === "a2a-result") return { carriage, frame: a2aResponse(message, "id", "/a2a") };
+  if (carriage === "mcp-result") return { carriage, frame: mcpResponse(message, "id") };
+  const { server, token } = await carriageChannel();
+  return {
+    carriage,
+    server,
+    frame: mcpRequest("tools/call", "id", "/mcp", token, server.resource, message),
+  };
+}
+
+it.each(
+  httpCarriages,
+)("measures %s by its HTTP body even if the adapter supplies bytes", async (carriage) => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  const delivery = await httpDelivery(carriage, carriageBytes(await f.signed(1)));
+  const frame = { ...delivery.frame, bytes: new Uint8Array(2_000_001) };
+  expect(await runtime.receive({ ...delivery, frame })).toMatchObject({ admitted: true });
+});
+
+it("keeps a long unselected A2A text part malformed without charging it as oversized", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ limits: { maxMessagesPerSenderWindow: 1 } });
+  const message = carriageBytes(await f.signed(1));
+  const frame = a2aRequest(message, "id", "/a2a", "x".repeat(17_000));
+  expect(frame.body.byteLength).toBeLessThan(DEFAULT_LIMITS.maxEnvelopeBytes);
+  expect(await runtime.receive({ carriage: "a2a-request", frame })).toMatchObject({
+    disposition: "rejected",
+    reason: "malformed",
+  });
+  expect(f.store.load().senderWindows?.unattributed ?? []).toHaveLength(0);
+  expect(
+    await runtime.receive({ carriage: "a2a-request", frame: a2aRequest(message, "id", "/a2a") }),
+  ).toMatchObject({ admitted: true });
+});
+
+it.each(
+  httpCarriages,
+)("keeps ordinary %s bounds with an over-count metadata packet", async (carriage) => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  const delivery = await httpDelivery(carriage, carriageBytes(await f.signed(1)));
+  const metadata = carriageBytes({
+    format: "awp-jsonld/0.1",
+    jsonld: "{}",
+    attachments: Array(ATTACHMENT_LIMITS.count + 1).fill({}),
+  });
+  const frame = withMetadata(delivery.frame, metadata);
+  const body = JSON.parse(new TextDecoder().decode(frame.body));
+  const withLongNote = { ...frame, body: envelopeBytes({ ...body, note: "x".repeat(17_000) }) };
+  expect(await runtime.receive({ ...delivery, frame: withLongNote })).toMatchObject({
+    disposition: "rejected",
+    reason: "malformed",
+  });
+});
+
+const carriages = ["direct", "email", ...httpCarriages] as const;
+
+async function delivery(carriage: (typeof carriages)[number], message: ByteMessage) {
+  const input =
+    carriage === "direct"
+      ? message
+      : carriage === "email"
+        ? { carriage, frame: writeEmail(message, "readable") }
+        : await httpDelivery(carriage, message);
+  const outer = "frame" in input ? input.frame : input;
+  const digest = digestBytes("body" in outer ? outer.body : outer.bytes);
+  return { input, digest };
+}
+
+async function oversizedPacket(
+  carriage: (typeof carriages)[number],
+  copy: number,
+  byteLength: number,
+) {
+  const bytes = new Uint8Array(byteLength);
+  const attachments = Array.from({ length: ATTACHMENT_LIMITS.count + 1 }, (_, index) => {
+    bytes[0] = index + copy;
+    return {
+      bytes: Buffer.from(bytes).toString("base64"),
+      digest: digestBytes(bytes),
+      mediaType: "application/octet-stream",
+      byteLength,
+    };
+  });
+  const message = carriageBytes({ format: "awp-jsonld/0.1", jsonld: "{}", attachments });
+  return delivery(carriage, message);
+}
+
+it.each(
+  carriages,
+)("records the %s frame when decoded JWS exceeds the envelope limit", async (carriage) => {
+  const f = await controlsFixture();
+  const runtime = await f.make({
+    recordPolicy: { period: "P30D" },
+    limits: { maxMessagesPerSenderWindow: 1, maxEnvelopeBytes: 1024 },
+  });
+  const digests = [];
+  for (const id of [1, 2]) {
+    const wire = await compact(f.peer.actorKey, {
+      ...f.message(id),
+      body: { label: "x".repeat(2000) },
+    });
+    const { input, digest } = await delivery(carriage, carriageBytes(wire));
+    digests.push(digest);
+    expect((await runtime.receive(input)).reason).toBe("bounds-exceeded");
+  }
+  await runtime.checkpoint();
+  const entries = f.ledger.entries();
+  expect(entries.map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({
+      type: "gate-decision",
+      digestBasis: "frame",
+      messageDigest: digests[0],
+    }),
+  );
+  expect(entries.at(-1)?.record).toMatchObject({
+    count: 1,
+    sizeCount: 1,
+    dropped: 0,
+    refusals: [{ wireDigest: digests[1] }],
+  });
+  const { findings } = verifyCoreRecord(entries, f.ledger.head());
+  expect(findings.filter(({ problem }) => problem === "subject-placeholder")).toEqual([]);
+});
+
+it.each(carriages)("keeps recent oversized %s frame digests in a full window", async (carriage) => {
+  const f = await controlsFixture();
+  const runtime = await f.make({
+    recordPolicy: { period: "P30D" },
+    limits: { maxMessagesPerSenderWindow: 1 },
+  });
+  const refusals = [];
+  for (let copy = 0; copy < 66; copy++) {
+    const { input, digest } = await oversizedPacket(carriage, copy, 1);
+    expect((await runtime.receive(input, { binding: "urn:test:binding" })).reason).toBe(
+      "bounds-exceeded",
+    );
+    if (copy > 0) refusals.push({ wireDigest: digest, at: f.now().toISOString() });
+  }
+  await runtime.checkpoint();
+  expect(f.ledger.entries().at(-1)?.record).toMatchObject({
+    count: 65,
+    sizeCount: 65,
+    dropped: 1,
+    refusals: refusals.slice(-64),
+  });
+});
+
+it.each(
+  carriages,
+)("enforces envelope and attachment limits for a selected %s packet", async (carriage) => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ recordPolicy: { period: "P30D" } });
+  const digests: string[] = [];
+  // Exercise copies on both sides of the ordinary HTTP envelope's string limit.
+  for (const [copy, byteLength] of [1, 1, 384].entries()) {
+    const { input, digest } = await oversizedPacket(carriage, copy, byteLength);
+    digests.push(digest);
+    const start = f.ledger.entries().length;
+    const result = await runtime.receive(input, { binding: "urn:test:binding" });
+    // A large HTTP copy must first pass the ordinary envelope bounds.
+    const reason =
+      byteLength === 384 && carriage !== "direct" && carriage !== "email"
+        ? "malformed"
+        : "bounds-exceeded";
+    expect(result).toMatchObject({ disposition: "rejected", reason });
+    expect(result).not.toHaveProperty("rateRefused");
+    expect(result).not.toHaveProperty("retryAfter");
+    const rows = f.ledger
+      .entries()
+      .slice(start)
+      .map(({ record }) => record);
+    for (const type of ["gate-check", "gate-decision"]) {
+      expect(rows).toContainEqual(
+        expect.objectContaining({ type, digestBasis: "frame", messageDigest: digest }),
+      );
+    }
+  }
+  expect(digests[0]).not.toBe(digests[1]);
+  const { findings } = verifyCoreRecord(f.ledger.entries(), f.ledger.head());
+  expect(findings.filter(({ problem }) => problem === "subject-placeholder")).toEqual([]);
+});
+
+it.each([
+  "legacy",
+  "native",
+  "native packet",
+  "email",
+  "email message copy",
+  "a2a-request",
+  "a2a-result",
+  "mcp-request",
+  "mcp-result",
+  "mcp text copy",
+] as const)("charges oversized %s carriage once and batches subsequent size refusals", async (kind) => {
+  const f = await controlsFixture();
+  const runtime = await f.make({
+    recordPolicy: { period: "P30D" },
+    limits: { maxMessagesPerSenderWindow: 1 },
+  });
+  const native = nativeCopy("x".repeat(3 * 1024 * 1024));
+  // A readable native copy allows the wider envelope bounds even when the selected copy fails.
+  const metadata = nativeCopy("{}");
+  let wrapper: unknown = native;
+  if (kind === "legacy") {
+    wrapper = carriageBytes(
+      await compact(f.peer.actorKey, {
+        ...f.message(1),
+        body: { label: "x".repeat(DEFAULT_LIMITS.maxEnvelopeBytes) },
+      }),
+    );
+  } else if (kind === "native packet") {
+    wrapper = { ...native, bytes: new Uint8Array(12 * 1024 * 1024 + 1) };
+  } else if (kind === "email") {
+    wrapper = { carriage: kind, frame: writeEmail(native, "readable") };
+  } else if (kind === "email message copy") {
+    const message = carriageBytes({
+      ...f.unsigned(1),
+      payload: "x".repeat(DEFAULT_LIMITS.maxEnvelopeBytes),
+    });
+    wrapper = { carriage: "email", frame: writeEmail(message, "readable") };
+  } else if (kind === "a2a-request" || kind === "a2a-result") {
+    const send = kind === "a2a-request" ? a2aRequest : a2aResponse;
+    wrapper = { carriage: kind, frame: withMetadata(send(native, "id", "/a2a"), metadata) };
+  } else if (kind === "mcp-request") {
+    const { server, token } = await carriageChannel();
+    wrapper = {
+      carriage: kind,
+      server,
+      frame: withMetadata(
+        mcpRequest("tools/call", "id", "/mcp", token, server.resource, native),
+        metadata,
+      ),
+    };
+  } else if (kind === "mcp-result") {
+    const frame = mcpResponse(native, "id");
+    const body = JSON.parse(new TextDecoder().decode(frame.body));
+    // Send only the structured copy to exercise its bound independently of the text limit.
+    body.result.content = [];
+    wrapper = {
+      carriage: kind,
+      frame: withMetadata({ ...frame, body: envelopeBytes(body) }, metadata),
+    };
+  } else if (kind === "mcp text copy") {
+    const message = nativeCopy("x".repeat(1_000_000));
+    wrapper = { carriage: "mcp-result", frame: mcpResponse(message, "id") };
+  }
+  const refuse = async () => {
+    const result = await runtime.receive(wrapper);
+    expect(result).toMatchObject({ disposition: "rejected", reason: "bounds-exceeded" });
+    expect(result).not.toHaveProperty("rateRefused");
+    expect(result).not.toHaveProperty("retryAfter");
+  };
+  await refuse();
+  expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({ type: "gate-check", digestBasis: "observation" }),
+  );
+  expect(f.store.load().senderWindows?.unattributed).toHaveLength(1);
+  const rows = f.ledger.entries().length;
+  for (let i = 0; i < 10; i++) await refuse();
+  expect(f.ledger.entries()).toHaveLength(rows);
+  await runtime.checkpoint();
+  expect(f.ledger.entries()).toHaveLength(rows + 1);
+  expect(f.ledger.entries().at(-1)?.record).toMatchObject({
+    type: "rejection",
+    count: 10,
+    sizeCount: 10,
+    dropped: 10,
+    refusals: [],
+  });
+});
+
+it("charges oversized unsigned mail even when the size refusal takes priority", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ limits: { maxMessagesPerSenderWindow: 1 } });
+  const mail = { from: "fictional@example.invalid", purpose: "urn:purpose:test" };
+  const before = f.ledger.entries().length;
+  const refuse = async (text: string) => {
+    const result = await runtime.receiveEmail({ ...mail, text });
+    expect(result.reason).toBe("bounds-exceeded");
+    expect(result).not.toHaveProperty("rateRefused");
+    expect(result).not.toHaveProperty("retryAfter");
+  };
+  await refuse("é".repeat(16_385));
+  expect(
+    f.ledger
+      .entries()
+      .slice(before)
+      .map(({ record }) => record),
+  ).toMatchObject([
+    { type: "gate-check", reason: "bounds-exceeded" },
+    { type: "gate-decision", outcome: "refuse", reason: "bounds-exceeded" },
+  ]);
+  const rows = f.ledger.entries().length;
+  await refuse("x".repeat(32_769));
+  await refuse("x".repeat(32_770));
+  expect(f.ledger.entries()).toHaveLength(rows);
+  expect(await runtime.receiveEmail({ ...mail, text: "Hello" })).toMatchObject({
+    rateRefused: true,
+  });
+  await runtime.checkpoint();
+  expect(f.ledger.entries()).toHaveLength(rows + 1);
+  expect(f.ledger.entries().at(-1)?.record).toMatchObject({ type: "rejection", count: 3 });
+});
+
+it("keeps rate digests and both endpoints through a flood of oversized emails", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ limits: { maxMessagesPerSenderWindow: 1 } });
+  const mail = { from: "fictional@example.invalid", purpose: "urn:purpose:test", text: "Hello" };
+  await runtime.receiveEmail(mail);
+  f.advance(1);
+  const firstAt = f.now().toISOString();
+  expect(await runtime.receiveEmail(mail)).toMatchObject({ rateRefused: true });
+  for (let i = 0; i < 64; i++) {
+    f.advance(1);
+    await runtime.receiveEmail({ ...mail, text: "x".repeat(32_769) });
+  }
+  await runtime.checkpoint();
+  expect(f.ledger.entries().at(-1)?.record).toMatchObject({
+    type: "rejection",
+    count: 65,
+    dropped: 64,
+    firstAt,
+    lastAt: f.now().toISOString(),
+    sizeCount: 64,
+    refusals: [{ wireDigest: digestBytes(mail.text), at: firstAt }],
+  });
+});
+
+it("moves a re-encoded unsigned retry to the duplicate window", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ limits: { maxMessagesPerSenderWindow: 2 } });
+  const wire = f.unsigned(1);
+  expect((await runtime.receive(wire)).admitted).toBe(true);
+  expect((await runtime.receive({ ...wire, payload: wire.payload + " " })).disposition).toBe(
+    "duplicate",
+  );
+  expect((await runtime.receive(f.unsigned(2))).admitted).toBe(true);
+  expect(f.store.load().senderWindows?.unsigned).toHaveLength(2);
+  expect(f.store.load().senderWindows?.duplicate).toHaveLength(1);
+});
+
+it("charges a verified key once even when its payload fails schema validation", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ limits: { maxMessagesPerSenderWindow: 1 } });
+  const malformed = await compact(f.peer.actorKey, { ...f.message(1), id: undefined });
+  expect((await runtime.receive(malformed)).reason).toBe("malformed");
+  expect(f.store.load().senderWindows?.["key:" + f.peer.actorKey.kid]).toHaveLength(1);
+  expect(await runtime.receive(await f.signed(2))).toMatchObject({ rateRefused: true });
+});
+
+it("uses the byte limit before the full unsigned window for JSON and RDF", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ limits: { maxMessagesPerSenderWindow: 1 } });
+  const payload = "é".repeat(DEFAULT_LIMITS.maxEnvelopeBytes / 2 + 1);
+  const unsigned = { ...f.unsigned(1), payload };
+  const packet = { format: "awp-jsonld/0.1", jsonld: payload, attachments: [] };
+  for (const wire of [unsigned, unsigned, packet, packet]) {
+    const result = await runtime.receive(wire);
+    expect(result.reason).toBe("bounds-exceeded");
+    expect(result).not.toHaveProperty("rateRefused");
+    expect(result).not.toHaveProperty("retryAfter");
+  }
+  expect(await runtime.receive(f.unsigned(2))).toMatchObject({ rateRefused: true });
+  expect(f.store.load().senderWindows?.unattributed).toHaveLength(1);
+});
+
+it("refuses an oversized settlement receipt at the integrity gate even with a full sender window", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ limits: { maxMessagesPerSenderWindow: 1 } });
+  expect((await runtime.receive(await f.signed(1))).admitted).toBe(true);
+  const receipt = await compact(f.peer.actorKey, {
+    ...f.message(2),
+    kind: "receipt",
+    body: {
+      ref: "urn:test:payment",
+      activity: "urn:test:payment",
+      outcome: "completed",
+      final: true,
+      observed: { note: "x".repeat(DEFAULT_LIMITS.maxEnvelopeBytes) },
+    },
+  });
+  const failed = vi.spyOn(Admission.prototype, "failIntegrity");
+  const integrity = vi.spyOn(InboundGate.prototype, "verifyIntegrity");
+  try {
+    await expect(runtime.admitSettlementMessage(receipt)).rejects.toMatchObject({
+      reason: "bounds-exceeded",
+    });
+    expect(failed).toHaveBeenCalledWith("bounds-exceeded", "JWS too large");
+    const rows = f.ledger.entries().length;
+    for (let i = 0; i < 2; i++)
+      await expect(runtime.admitSettlementMessage(receipt)).rejects.toMatchObject({
+        reason: "bounds-exceeded",
+      });
+    expect(f.ledger.entries()).toHaveLength(rows);
+    await runtime.checkpoint();
+    expect(f.ledger.entries()).toHaveLength(rows + 1);
+    expect(f.ledger.entries().at(-1)?.record).toMatchObject({ type: "rejection", count: 2 });
+    expect(integrity).not.toHaveBeenCalled();
+  } finally {
+    failed.mockRestore();
+    integrity.mockRestore();
+  }
+});
+
+it("persists a settlement evidence-limit refusal and its sender charge across restart", async () => {
+  const f = await controlsFixture();
+  const dir = mkdtempSync(join(tmpdir(), "settlement-refusal-"));
+  const statePath = join(dir, "state.nq");
+  const ledgerPath = join(dir, "ledger.nq");
+  let store = new FileStateStore(statePath);
+  let ledger = new FileLedger(ledgerPath);
+  const options = () => ({
+    store,
+    ledger,
+    recordPolicy: { period: "P30D" },
+    limits: { maxEvidenceItems: 1 },
+  });
+  try {
+    const runtime = await f.make(options());
+    const receipt = await compact(f.peer.actorKey, {
+      ...f.message(1),
+      kind: "receipt",
+      body: {
+        ref: "urn:test:payment",
+        activity: "urn:test:payment",
+        outcome: "completed",
+        final: true,
+      },
+      evidence: [
+        { role: "credential", format: "test", value: "first" },
+        { role: "credential", format: "test", value: "second" },
+      ],
+    });
+    await expect(runtime.admitSettlementMessage(receipt)).rejects.toMatchObject({
+      reason: "bounds-exceeded",
+    });
+    expect(ledger.entries().map(({ record }) => record)).toContainEqual(
+      expect.objectContaining({
+        type: "gate-decision",
+        outcome: "refuse",
+        reason: "bounds-exceeded",
+      }),
+    );
+    // Simulate a stop before the runtime can checkpoint on close.
+    store.close();
+    store = new FileStateStore(statePath);
+    ledger = new FileLedger(ledgerPath);
+    const reopened = await f.make(options());
+    await reopened.commitBindingEvent({ type: "reopened", binding: "urn:test:binding" });
+    expect(ledger.entries().map(({ record }) => record)).toContainEqual(
+      expect.objectContaining({
+        type: "gate-decision",
+        outcome: "refuse",
+        reason: "bounds-exceeded",
+      }),
+    );
+    expect(store.load().senderWindows?.[`key:${f.peer.actorKey.kid}`]).toHaveLength(1);
+    reopened.close();
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 it("counts by verified key across carriage hints, short-circuits and slides the window across restart", async () => {
   const f = await controlsFixture();
@@ -34,6 +672,8 @@ it("counts by verified key across carriage hints, short-circuits and slides the 
     expect(blocked).toMatchObject({
       disposition: "rejected",
       reason: "bounds-exceeded",
+      rateRefused: true,
+      retryAfter: new Date(f.now().getTime() + limits.senderWindowMs).toISOString(),
       outbound: [],
     });
     expect(blocked.detail).toBeUndefined();
@@ -259,6 +899,53 @@ it.each([
   expect((await runtime.receive(await compact(key, message(10)))).reason).toBe("lookup-failed");
 });
 
+it("evaluates the same delivery again once the lookup of its sender works (TA-20)", async () => {
+  const f = await controlsFixture();
+  const key = await testKey("fictional-discovered-sender");
+  const actor = "https://fictional.example/profile#agent";
+  let found = false;
+  const resolveDeclared = async (configuration: unknown, kid: string | undefined) => {
+    if (configuration !== CONFIG_WEBID || kid !== key.kid) return undefined;
+    if (!found) return { ok: false as const, reason: "lookup-failed" as const };
+    const { alg, publicJwk } = key;
+    return {
+      ok: true as const,
+      key: { kid: key.kid, alg, publicJwk, subject: actor, role: "actor" as const },
+    };
+  };
+  const resolve = (jws: string) =>
+    resolveDeclared(decodeJws(jws).payload?.configuration, peekHeader(jws).kid);
+  const runtime = await f.make({
+    accepted: [CONFIG_ED25519, CONFIG_WEBID],
+    gates: {
+      sink: f.trace.sink("receiver"),
+      webId: { ...compactDirectory(resolve), resolveDeclared },
+    },
+  });
+  const base = f.message(1);
+  const wire = await compact(key, {
+    ...base,
+    kind: "invoke" as const,
+    configuration: CONFIG_WEBID,
+    from: { actor },
+    body: { ...base.body, basis: { kind: "public" as const } },
+  });
+  const integrity = () =>
+    f.trace
+      .events()
+      .filter(({ check }) => check === "integrity")
+      .map(({ verdict, reason }) => [verdict, reason]);
+  expect(await runtime.receive(wire)).toMatchObject({
+    disposition: "rejected",
+    reason: "lookup-failed",
+  });
+  expect(integrity()).toEqual([["indeterminate", "lookup-failed"]]);
+  expect(f.store.load().seen).toEqual({});
+  found = true;
+  expect((await runtime.receive(wire)).disposition).not.toBe("duplicate");
+  expect(integrity().slice(1)).toEqual([["pass", "intact"]]);
+});
+
 it("refuses an exact replay that fails verification after the unattributed window fills", async () => {
   const f = await controlsFixture();
   const limits = { maxMessagesPerSenderWindow: 1 };
@@ -306,7 +993,10 @@ it("uses a separate quota for replays instead of charging the verified sender", 
   });
   const verify = vi.spyOn(InboundGate.prototype, "verifyIntegrity");
   try {
-    expect((await runtime.receive({ ...first })).reason).toBe("bounds-exceeded");
+    expect(await runtime.receive({ ...first })).toMatchObject({
+      reason: "bounds-exceeded",
+      rateRefused: true,
+    });
     expect(verify).not.toHaveBeenCalled();
   } finally {
     verify.mockRestore();
@@ -395,6 +1085,26 @@ it.each([
   }
 });
 
+it("writes pending rate refusals at a checkpoint, so close has nothing left to lose", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({
+    limits: { maxMessagesPerSenderWindow: 1, senderWindowMs: 1_000 },
+  });
+  const mail = { from: "fictional@example.invalid", text: "Hello", purpose: "urn:purpose:test" };
+  expect((await runtime.receiveEmail(mail)).reason).toBe("source-unknown");
+  expect(await runtime.receiveEmail(mail)).toMatchObject({
+    reason: "bounds-exceeded",
+    rateRefused: true,
+  });
+  const refusals = () =>
+    f.ledger.entries().filter(({ record }) => record.type === "rejection" && record.count === 1);
+  expect(refusals()).toHaveLength(0);
+  await runtime.checkpoint();
+  expect(refusals()).toHaveLength(1);
+  runtime.close();
+  expect(refusals()).toHaveLength(1);
+});
+
 it("does no writes on rate refusal and flushes unsaved counters on normal close", async () => {
   const f = await controlsFixture();
   const limits = { maxMessagesPerSenderWindow: 2, senderWindowMs: 1_000 };
@@ -438,6 +1148,9 @@ it("does no writes on rate refusal and flushes unsaved counters on normal close"
       reason: "bounds-exceeded",
       count: 70,
       dropped: 6,
+      firstAt: refusals[0]?.at,
+      lastAt: refusals.at(-1)?.at,
+      sizeCount: 0,
       refusals: refusals.slice(-64),
     });
     runtime = await f.make(options());
@@ -483,7 +1196,10 @@ it("separates unsigned and signed traffic and remembers a verified key after its
   });
   expect((await runtime.receive(f.unsigned(1))).reason).not.toBe("bounds-exceeded");
   expect((await runtime.receive(f.unsigned(2))).reason).not.toBe("bounds-exceeded");
-  expect((await runtime.receive(f.unsigned(3))).reason).toBe("bounds-exceeded");
+  expect(await runtime.receive(f.unsigned(3))).toMatchObject({
+    reason: "bounds-exceeded",
+    rateRefused: true,
+  });
   expect((await runtime.receive(first)).reason).toBe("wrong-audience");
   f.advance(1_000);
   for (let i = 4; i < 6; i++)
@@ -517,7 +1233,10 @@ function compactDirectory(
 }
 
 async function compact(key: Awaited<ReturnType<typeof testKey>>, message: object) {
-  return { format: "awp-jws-compact/0.1", jws: await signCompact(key, TYP.message, message) };
+  return {
+    format: "awp-jws-compact/0.1" as const,
+    jws: await signCompact(key, TYP.message, message),
+  };
 }
 
 it("shares a thumbprint window between compact JWS and RDF Data Integrity", async () => {
@@ -612,4 +1331,17 @@ it("reserves pinned slots when the discovered-key table fills and frees expired 
   f.advance(1000);
   expect((await runtime.receive(extra)).reason).toBe("wrong-audience");
   expect(Object.keys(f.store.load().senderWindows ?? {})).toHaveLength(1);
+});
+
+it("judges a message refused for the rate once the window has passed, and then only once", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ limits: { maxMessagesPerSenderWindow: 1, senderWindowMs: 1000 } });
+  expect((await runtime.receive(await f.signed(1))).admitted).toBe(true);
+  const late = await f.signed(2);
+  const refused = await runtime.receive(late);
+  expect(refused).toMatchObject({ reason: "bounds-exceeded" });
+  f.advance(Date.parse(required(refused.retryAfter)) - f.now().getTime());
+  expect((await runtime.receive(late)).admitted).toBe(true);
+  expect((await runtime.receive(late)).disposition).toBe("duplicate");
+  expect(f.onInvoke).toHaveBeenCalledTimes(2);
 });

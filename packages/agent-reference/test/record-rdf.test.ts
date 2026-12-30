@@ -14,6 +14,7 @@ import ShaclValidator from "rdf-validate-shacl";
 import { fileURLToPath } from "url";
 import { expect, it } from "vitest";
 import { digestBytes, digestOf } from "../src/core/canonical.js";
+import type { JsonObject } from "../src/core/types.js";
 import { GateMemory } from "../src/gates/common.js";
 import { OutboundGate } from "../src/gates/outbound.js";
 import { entities } from "../src/generated/model.js";
@@ -35,6 +36,7 @@ import {
 } from "../src/profile/configurations.js";
 import { craftSigned } from "../src/scenarios/common.js";
 import {
+  FileLedger,
   LEDGER_GENESIS,
   legacyApprovalRedaction,
   MemoryLedger,
@@ -75,8 +77,38 @@ const gateCheck = {
   reason: "intact",
   at,
 };
+const formation = {
+  type: "agreement",
+  id: "urn:agreement",
+  conversation: "urn:conversation",
+  operation: { id: "urn:operation", version: "0.1" },
+  offer: "urn:offer",
+  acceptance: "urn:acceptance",
+  termsDigest: digest,
+  terms: { replaces: [digest], purpose: "urn:purpose" },
+  selection: { option: 1 },
+  offeror: { actor: "urn:offeror", onBehalfOf: "urn:party:one" },
+  acceptor: { actor: "urn:acceptor", onBehalfOf: "urn:party:two" },
+  formedAt: at,
+  commitmentsVersion: "0.2",
+  expiresAt: at,
+};
 const records = [
   gateCheck,
+  {
+    type: "message-out",
+    id: "urn:message:reply",
+    kind: "deliver",
+    conversation: "urn:conversation",
+    digest,
+    approvalBinding: {
+      type: "approval-message-binding",
+      message: "urn:message:reply",
+      messageDigest: digest,
+      replyContext: { request: "urn:message:request", requestPurpose: "urn:purpose:request" },
+    },
+    at,
+  },
   {
     type: "gate-decision",
     agent: "urn:actor",
@@ -147,6 +179,53 @@ const records = [
     duties: [{ kind: "delete", items: ["urn:item"] }],
     at,
   })),
+  formation,
+  ...["agreement-pending", "agreement-settled"].map((type) => ({
+    type,
+    agreement: "urn:agreement",
+    conversation: "urn:conversation",
+    acceptDigest: digest,
+    replaces: [digest, digestOf("other")],
+    replacedConversations: ["urn:old", "urn:other"],
+    nothingFurtherDue: true,
+    ...(type === "agreement-settled" && { effectiveAt: at }),
+  })),
+  {
+    type: "agreement-settled",
+    agreement: "urn:agreement",
+    conversation: "urn:conversation",
+    acceptDigest: digest,
+    replaces: [digest],
+    effectiveAt: at,
+  },
+  {
+    type: "agreement-condition-terms",
+    agreement: "urn:agreement",
+    claim: "claim:one",
+    reason: "purpose-not-permitted",
+    verdict: "fail",
+  },
+  {
+    type: "query-refusal",
+    gateRun: 1,
+    reason: "purpose-not-permitted",
+    publicReason: "not-authorised",
+  },
+  {
+    type: "subject-query-consent",
+    grant: digest,
+    consent: digest,
+    reason: "purpose-not-permitted",
+    publicReason: "not-authorised",
+  },
+  {
+    type: "question-dropped",
+    conversation: "urn:conversation",
+    actionDigest: digest,
+    reason: "expired",
+    expiresAt: at,
+    at,
+  },
   {
     type: "agreement-voided",
     agreement: "urn:agreement",
@@ -159,6 +238,35 @@ const records = [
   },
   { type: "approval-requested", actionDigest: digest, conversation: "urn:conversation", at },
   { type: "approval", jws: "exact.compact.jws" },
+  { type: "approval", decision: "approve", actionDigest: digest, late: true, at },
+  {
+    type: "approval-refused",
+    reason: "expired",
+    conversation: "urn:conversation",
+    signer: "urn:signer",
+    at,
+  },
+  {
+    type: "items-deleted",
+    items: ["urn:item:2", "urn:item:1"],
+    conversation: "urn:conversation",
+    at,
+  },
+  {
+    type: "question-dropped",
+    conversation: "urn:conversation",
+    actionDigest: digest,
+    reason: "expired",
+    at,
+    expiresAt: at,
+  },
+  {
+    type: "question-dropped",
+    conversation: "urn:conversation",
+    messageDigest: digest,
+    reason: "Closed by the operator",
+    at,
+  },
   {
     type: "ledger-checkpoint",
     prunedSegments: ["record.seg-2", "record.seg-1"],
@@ -182,7 +290,10 @@ it.each(records)("round-trips and shape-validates $type", async (record) => {
   const graph = recordGraphIri(entry.hash);
   const dataset = recordEntryDataset(entry);
   expect(dataset.getGraphs(null, null, null).map((term) => term.value)).toEqual([graph]);
-  const payloadType = REQUIRED_TYPED_RECORDS.get(record.type) ?? awp + "UntypedRecord";
+  const payloadType =
+    record.type === "agreement"
+      ? awp + "AgreementRecord"
+      : (REQUIRED_TYPED_RECORDS.get(record.type) ?? awp + "UntypedRecord");
   const payload = dataset.getObjects(graph, awp + "record", graph)[0]!;
   expect(dataset.countQuads(payload, rdfType, payloadType, graph)).toBe(1);
   const decoded = recordEntryFrom(readNQuads(writeNQuads(dataset)), graph);
@@ -195,6 +306,46 @@ it.each(records)("round-trips and shape-validates $type", async (record) => {
     report.conforms,
     report.results.map((result) => result.message.map((term) => term.value).join(" ")).join("\n"),
   ).toBe(true);
+});
+
+it("round-trips a checkpointed flood as an ordered list with typed bounds", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ limits: { maxMessagesPerSenderWindow: 1 } });
+  const mail = { from: "fictional@example.invalid", text: "Hello", purpose: "urn:purpose:test" };
+  await runtime.receiveEmail(mail);
+  const firstAt = f.now().toISOString();
+  await runtime.receiveEmail(mail);
+  f.advance(1);
+  const lastAt = f.now().toISOString();
+  await runtime.receiveEmail({ ...mail, text: "x".repeat(32_769) });
+  f.advance(1);
+  await runtime.checkpoint();
+
+  const entry = f.ledger.entries().at(-1)!;
+  const graph = recordGraphIri(entry.hash);
+  const dataset = recordEntryDataset(entry);
+  const projection = storeProjection(dataset, graph);
+  const report = await (await shapes()).validate(projection as never);
+  expect(report.conforms).toBe(true);
+  expect(recordEntryFrom(readNQuads(writeNQuads(dataset)), graph)).toEqual(entry);
+  expect(entry.record).toMatchObject({
+    type: "rejection",
+    count: 2,
+    dropped: 1,
+    firstAt,
+    lastAt,
+    sizeCount: 1,
+    refusals: [{ wireDigest: digestBytes(mail.text), at: firstAt }],
+    at: f.now().toISOString(),
+  });
+  const view = await linkedViewOfProjection(projection, "record");
+  expect(view.context).toBe("https://w3id.org/jeswr/awp/context/store/v1.2");
+  expect(view.jsonld).toContain('"rejectionFirstAt"');
+  const restored = await parseRdf(view.jsonld, "application/ld+json", {
+    documentLoader: storeDocumentLoader,
+  });
+  expect(restored.size).toBe(projection.size);
+  for (const quad of restored) expect(projection.has(quad)).toBe(true);
 });
 
 it("reconstructs an inbound decision and its checks from the stored record alone", async () => {
@@ -405,6 +556,29 @@ it("re-verifies a sealed segment with a legacy untyped derivation", () => {
   expect(verifyLedgerAtHead(entries, head).ok).toBe(true);
 });
 
+it("opens a ledger whose approval uses were written before they had a type", () => {
+  const file = new URL("fixtures/legacy/approval-consumed-record.nq", import.meta.url);
+  const text = readFileSync(file, "utf8");
+  expect(readNQuads(text).countQuads(null, rdfType, awp + "UntypedRecord", null)).toBe(2);
+  const entries = readLedgerSegment(fileURLToPath(file));
+  const actionDigest = `sha-256:${"a".repeat(64)}`;
+  expect(entries.map(({ record }) => record)).toEqual([
+    {
+      type: "approval-consumed",
+      conversation: "urn:conversation",
+      id: "urn:approval:1",
+      actionDigest,
+    },
+    { type: "approval-consumed", id: "urn:approval:2", actionDigest },
+  ]);
+  const head = {
+    seq: 2,
+    hash: "sha-256:d621320610a5075104dc8a47e62c67773b2691c26f9c630b0d4d5519ad7dc878",
+  };
+  expect(verifyLedgerAtHead(entries, head).ok).toBe(true);
+  expect(new FileLedger(fileURLToPath(file)).entries()).toHaveLength(2);
+});
+
 it("falls back to a shape-valid untyped record when the payload timestamp is invalid", async () => {
   const entry = new MemoryLedger().append({ type: "approval", at: "invalid" }, at);
   const graph = recordGraphIri(entry.hash);
@@ -466,11 +640,30 @@ it.each([
   ],
   [
     "ApprovalRefusedRecord",
-    { type: "approval-refused", reason: "stopped-by-principal", id: "urn:approval", at },
+    {
+      type: "approval-refused",
+      reason: "stopped-by-principal",
+      id: "urn:approval",
+      actionDigest: digest,
+      at,
+    },
   ],
   [
     "MandateRevokedRecord",
     { type: "mandate-revoked", mandate: "urn:mandate", version: 1, digest, at },
+  ],
+  [
+    "MandateStatusAnswerRecord",
+    {
+      type: "mandate-status-answer",
+      place: "https://status.example/mandate",
+      statement: digest,
+      mandate: digest,
+      withdrawn: false,
+      madeAt: at,
+      validUntil: at,
+      at,
+    },
   ],
 ] as const)("encodes %s as a typed ledger payload", async (className, record) => {
   const entry = new MemoryLedger().append(record, at);
@@ -486,10 +679,16 @@ it.each([
   );
 });
 
-it.each([
+const legacyRecords: (JsonObject & { type: string })[] = [
+  formation,
   { type: "duplicate", message: "urn:message", interrupted: false, at },
+  { type: "items-deleted", items: ["urn:item:1"], at },
+  { ...gateCheck, conversation: "urn:conversation" },
+  { type: "approval", decision: "approve", actionDigest: digest, late: true, at },
+  { type: "approval-consumed", id: "urn:approval", actionDigest: digest },
   withdrawal,
-])("still reads the canonical legacy untyped encoding of $type", (record) => {
+];
+it.each(legacyRecords)("still reads the canonical legacy untyped encoding of $type", (record) => {
   const entry = new MemoryLedger().append(record, at);
   const graph = recordGraphIri(entry.hash);
   const encoded = recordEntryDataset(entry);
@@ -782,6 +981,27 @@ it("writes an applied rule as an IRI when it is one and as an identifier otherwi
   ).toBe(false);
 });
 
+it("writes the one statement that a check is about, and only a digest", async () => {
+  const validator = await shapes();
+  for (const [statementDigest, conforms] of [
+    [digest, true],
+    ["the income statement", false],
+  ] as const) {
+    const entry = new MemoryLedger().append(
+      { ...gateCheck, digestBasis: "message-object", statementDigest },
+      at,
+    );
+    const graph = recordGraphIri(entry.hash);
+    const dataset = recordEntryDataset(entry);
+    const [payload] = dataset.getObjects(graph, awp + "record", graph);
+    expect(dataset.getObjects(payload!, `${awp}recordStatementDigest`, graph)).toHaveLength(1);
+    expect(recordEntryFrom(readNQuads(writeNQuads(dataset)), graph)).toEqual(entry);
+    expect((await validator.validate(storeProjection(dataset, graph) as never)).conforms).toBe(
+      conforms,
+    );
+  }
+});
+
 // PR 885 review M3: a stop helper attributes its record to the subject it was given.
 it("attributes a stop to the helper's own subject, not the subject bound before it", () => {
   const events: TraceEventInput[] = [];
@@ -828,4 +1048,41 @@ it("compacts every gate attribution term in a record's linked view", async () =>
     const view = await linkedView(recordEntryDataset(entry), recordGraphIri(entry.hash), "record");
     expect(view.jsonld).not.toMatch(/"https:\/\/w3id\.org\/jeswr\/awp#record[A-Za-z]*"\s*:/);
   }
+});
+
+it("round-trips the released and stopped actions and approval links in store/v1.3", async () => {
+  const entry = new MemoryLedger().append(
+    {
+      type: "message-out",
+      id: "urn:test:refusal",
+      kind: "refuse",
+      conversation: "urn:test:conversation",
+      digest: digestOf("message"),
+      at: "2026-11-13T09:00:00.000Z",
+      actionId: "urn:test:action",
+      actionDigest: digestOf("action"),
+      releaseDecision: 1,
+      stoppedActionId: "urn:test:stopped",
+      stoppedActionDigest: digestOf("stopped"),
+      approvalBinding: {
+        links: [{ id: "urn:test:approval", decision: "approve", actionDigest: digestOf("action") }],
+      },
+    },
+    "2026-11-13T09:00:00.000Z",
+  );
+  const graph = recordGraphIri(entry.hash);
+  const dataset = recordEntryDataset(entry);
+  const projection = storeProjection(dataset, graph);
+  expect((await (await shapes()).validate(projection as never)).conforms).toBe(true);
+  expect(recordEntryFrom(readNQuads(writeNQuads(dataset)), graph)).toEqual(entry);
+  const view = await linkedViewOfProjection(projection, "record");
+  expect(JSON.parse(view.jsonld)["@graph"]).toContainEqual(
+    expect.objectContaining({
+      type: "MessageRecord",
+      releaseDecision: "1",
+      stoppedActionId: "urn:test:stopped",
+      stoppedActionDigest: digestOf("stopped"),
+    }),
+  );
+  expect(view.context).toBe("https://w3id.org/jeswr/awp/context/store/v1.3");
 });

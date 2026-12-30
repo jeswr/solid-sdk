@@ -28,7 +28,8 @@ import {
   LEDGER_GENESIS,
   MemoryLedger,
 } from "../src/store/ledger.js";
-import { FileStateStore, MemoryStateStore } from "../src/store/state.js";
+import { FileStateStore, MemoryStateStore, SnapshotNotSyncedError } from "../src/store/state.js";
+import { BASELINE } from "../src/suites/baseline.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
 import { TrustResolver } from "../src/trust/resolver.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
@@ -39,19 +40,25 @@ const address = "mailto:shop@fictional.example",
   op = "urn:op:email";
 const publication = "urn:op:publication";
 const host = "urn:test:host";
+const recipientRole = "urn:role:registered";
+const registrationAuthority = "urn:test:register";
 async function fixture({
   mailTrust = true,
   uncertainDelivery = false,
   stateDir,
   emailApprovalOnly = false,
+  prohibitEmail = false,
   approvePublication = false,
+  blockRegistration = false,
   ledgerBounds,
 }: {
   mailTrust?: boolean;
   uncertainDelivery?: boolean;
   stateDir?: string;
   emailApprovalOnly?: boolean;
+  prohibitEmail?: boolean;
   approvePublication?: boolean;
+  blockRegistration?: boolean;
   ledgerBounds?: FileLedgerOptions;
 } = {}) {
   let at = new Date("2026-11-13T09:00:00.000Z");
@@ -76,6 +83,7 @@ async function fixture({
         { type: "permission", action: "distribute", target: op },
         { type: "permission", action: "transfer", target: "urn:op:email-bind" },
       ],
+      prohibitEmail ? [{ type: "prohibition", action: "distribute", target: op }] : [],
     ),
     [op, "urn:op:email-bind", publication],
   );
@@ -166,6 +174,9 @@ async function fixture({
     accepted: [CONFIG_EMAIL],
     gates: {
       taskId: "urn:task",
+      ...(blockRegistration && {
+        configuration: { ...BASELINE, versions: { "usage-control": "0.2" as const } },
+      }),
       reliance: {
         id: "urn:private-reliance",
         rules: [
@@ -195,7 +206,31 @@ async function fixture({
         ownList: [
           { party: address, tasks: [op, "urn:op:email-bind"] },
           { party: host, tasks: [publication] },
+          ...(blockRegistration ? [{ party: registrationAuthority, tasks: [], block: true }] : []),
         ],
+        ...(blockRegistration && {
+          root: {
+            id: "urn:test:root",
+            name: "Test root",
+            delegates: [
+              {
+                id: registrationAuthority,
+                name: "Recipient register",
+                answersFor: "recipients",
+                answerTtlMs: 60_000,
+                entries: [
+                  {
+                    id: "urn:test:registration",
+                    party: address,
+                    authorizedFor: [recipientRole],
+                    claimTypes: [],
+                    status: "authorized" as const,
+                  },
+                ],
+              },
+            ],
+          },
+        }),
       }),
       sink: recorder.sink("a"),
       email: {
@@ -271,7 +306,7 @@ it("requires a fresh exact-send approval, including the runtime footer, for ever
   await f.send();
   expect(f.mailbox.inbox()).toHaveLength(0);
   const ask = f.recorder.events().find((e) => e.kind === "ask-principal");
-  expect(ask?.chat?.text).toContain("Is the item available?");
+  expect(ask?.chat?.text).toContain("Proposed text:\n> Is the item available?");
   expect(ask?.chat?.text).toContain("Written by an agent");
   expect(ask?.chat?.text).toContain("urn:owner");
   expect(ask?.chat?.text).toContain("https://fictional.example/form");
@@ -352,6 +387,22 @@ it("never interprets an acceptance or an instruction in prose as claims, command
     expect(bind.pendingApproval).toBeDefined();
   }
 });
+it("reports the byte limit for oversized prose from a pinned endpoint", async () => {
+  const f = await fixture();
+  expect(
+    await f.runtime.receiveEmail({ from: address, purpose, text: "x".repeat(32_769) }),
+  ).toEqual({
+    ok: false,
+    reason: "bounds-exceeded",
+  });
+  expect(f.recorder.events().findLast((event) => event.kind === "check")).toMatchObject({
+    check: "integrity",
+    verdict: "fail",
+    reason: "bounds-exceeded",
+    caption: expect.stringContaining("32768 bytes"),
+  });
+});
+
 it("rejects another endpoint, an expired pin and an unpinned send before any release", async () => {
   const f = await fixture();
   expect(
@@ -458,15 +509,23 @@ it("describes exact-text review against the item's restriction when the approved
   expect(event?.caption).toContain("reviewed this exact text against");
   expect(event?.caption).toContain("restriction");
 });
-it.each([
-  ["SECRET-1234", "The reference is secret-1234."],
-  [1234, "The reference is 1234."],
-  [{ b: 2, a: 1 }, 'The reference is {"a":1,"b":2}.'],
-] as const)("stops approved verbatim disclosure of %j under an explicit recipient/purpose prohibition", async (value, text) => {
+it.each(
+  [
+    ["SECRET-1234", "The reference is secret-1234."],
+    [1234, "The reference is 1234."],
+    [{ b: 2, a: 1 }, 'The reference is {"a":1,"b":2}.'],
+  ].flatMap(([value, text]) => [false, true].map((asked) => [value, text, asked] as const)),
+)("stops verbatim disclosure of %j under an explicit recipient/purpose prohibition (%s, asked before: %s)", async (value, text, asked) => {
   const f = await fixture();
-  await privateContext(f, value);
-  await f.send("urn:restricted-email", text);
-  await f.approve();
+  // An approval given before the prohibition was known does not waive it. Once it is known,
+  // nobody is asked for one (CORE-C-3a).
+  if (!asked) await privateContext(f, value as never);
+  await f.send("urn:restricted-email", text as string);
+  expect(f.runtime.pendingApprovals()).toHaveLength(asked ? 1 : 0);
+  if (asked) {
+    await privateContext(f, value as never);
+    await f.approve();
+  }
   expect(f.mailbox.inbox()).toEqual([]);
   expect(f.recorder.events().findLast((e) => e.kind === "decision")).toMatchObject({
     outcome: "stop",
@@ -477,6 +536,139 @@ it.each([
       .events()
       .some((e) => e.check === "data-terms" && e.verdict === "fail" && e.reason === "prohibited"),
   ).toBe(true);
+});
+it("records a confirmed mandate prohibition on email as prohibited", async () => {
+  const f = await fixture({ prohibitEmail: true });
+  await f.send("urn:mandate-prohibits-email", "Hello.");
+  expect(f.mailbox.inbox()).toEqual([]);
+  expect(f.runtime.pendingApprovals()).toHaveLength(0);
+  const events = f.recorder.events();
+  expect(events.findLast((event) => event.check === "mandate")).toMatchObject({
+    verdict: "fail",
+    reason: "prohibited",
+  });
+  expect(events.findLast((event) => event.kind === "decision")).toMatchObject({
+    outcome: "stop",
+    reason: "prohibited",
+  });
+});
+
+it.each([
+  false,
+  true,
+])("stops a repeated value under an unreadable prohibition (asked before: %s)", async (asked) => {
+  const f = await fixture();
+  const admit = () =>
+    privateContext(f, "SECRET-1234", {
+      policy: {
+        id: "urn:private:terms",
+        permissions: [{ type: "permission", action: "use" }],
+        prohibitions: [
+          {
+            type: "prohibition",
+            action: "distribute",
+            constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand: "2027-01-01" }],
+          },
+        ],
+      },
+    });
+  if (!asked) await admit();
+  await f.send("urn:unreadable-email", "The reference is SECRET-1234.");
+  if (asked) {
+    expect(f.runtime.pendingApprovals()).toHaveLength(1);
+    await admit();
+    await f.approve();
+  }
+  expect(f.mailbox.inbox()).toEqual([]);
+  expect(f.runtime.pendingApprovals()).toHaveLength(0);
+  const events = f.recorder.events();
+  expect(events.findLast((e) => e.check === "data-terms")).toMatchObject({
+    verdict: "indeterminate",
+    reason: "indeterminate-policy",
+  });
+  expect(events.findLast((e) => e.kind === "decision")).toMatchObject({
+    outcome: "stop",
+    reason: "indeterminate-policy",
+  });
+});
+it("stops approved email with a zone-free xsd:dateTime prohibition", async () => {
+  const reason = "indeterminate-policy";
+  const f = await fixture();
+  await f.send("urn:typed-email", "The reference is SECRET-1234.");
+  expect(f.runtime.pendingApprovals()).toHaveLength(1);
+  await privateContext(f, "SECRET-1234", {
+    policy: {
+      id: "urn:private:terms",
+      permissions: [{ type: "permission", action: "use" }],
+      prohibitions: [
+        {
+          type: "prohibition",
+          action: "distribute",
+          constraints: [
+            {
+              leftOperand: "dateTime",
+              operator: "lt",
+              datatype: "http://www.w3.org/2001/XMLSchema#dateTime",
+              rightOperand: "2027-01-01T00:00:00",
+            },
+          ],
+        },
+      ],
+    },
+  });
+  await f.approve();
+  expect(f.mailbox.inbox()).toEqual([]);
+  const events = f.recorder.events();
+  expect(events.findLast((e) => e.check === "data-terms")).toMatchObject({
+    verdict: "indeterminate",
+    reason,
+  });
+  expect(events.findLast((e) => e.kind === "decision")).toMatchObject({ outcome: "stop", reason });
+});
+it("stops approved email repeating a saved value with an unsupported prohibition", async () => {
+  const f = await fixture();
+  await f.send("urn:unsupported-email", "The reference is SECRET-1234.");
+  const state = f.memoryStore.load();
+  state.contextItems["*"] = [
+    {
+      id: "urn:private:item",
+      kind: "statement",
+      accepted: true,
+      digest: "sha-256:secret",
+      label: "private reference",
+      claimType: "private.secret",
+      source: "urn:owner",
+      subject: "urn:owner",
+      statement: { value: "SECRET-1234" },
+      terms: {
+        policy: {
+          id: "urn:private:terms",
+          prohibitions: [
+            {
+              type: "prohibition",
+              action: "distribute",
+              constraints: [
+                {
+                  leftOperand: "dateTime",
+                  operator: "lt",
+                  datatype: "http://www.w3.org/2001/XMLSchema#string",
+                  rightOperand: "2027-01-01T00:00:00Z",
+                },
+              ],
+            },
+          ],
+        },
+      },
+    },
+  ];
+  f.memoryStore.save(state);
+  await f.reopen();
+  await f.approve();
+  expect(f.mailbox.inbox()).toEqual([]);
+  expect(f.recorder.events().findLast((e) => e.check === "data-terms")).toMatchObject({
+    verdict: "indeterminate",
+    reason: "unsupported-term",
+  });
 });
 it("retains exact-text review for default terms and the specified four-character comparison threshold", async () => {
   for (const [value, text, explicit] of [
@@ -522,14 +714,15 @@ it("stops an exactly approved email when the repeated value requires inherited r
 });
 
 it.each([
-  ["text", "SYNTHETIC SENSITIVE RÉFÉRENCE"],
-  ["UTF-8 bytes", "SYNTHETIC SENSITIVE RÉFÉRENCE"],
-  ["text", "X"],
-  ["text", "QZ"],
-  ["UTF-8 bytes", "QZX"],
-  ["UTF-8 bytes", "é"],
-] as const)("stops an exactly approved email repeating retained raw content as %s (%s) with inherited registration", async (encoding, raw) => {
-  const f = await fixture();
+  ["text", "SYNTHETIC SENSITIVE RÉFÉRENCE", false],
+  ["UTF-8 bytes", "SYNTHETIC SENSITIVE RÉFÉRENCE", false],
+  ["text", "X", false],
+  ["text", "QZ", false],
+  ["UTF-8 bytes", "QZX", false],
+  ["UTF-8 bytes", "é", false],
+  ["text", "SECRET-1234", true],
+] as const)("stops approved email repeating %s (%s) with inherited registration", async (encoding, raw, blockRegistration) => {
+  const f = await fixture({ blockRegistration });
   const bytes = encoding === "text" ? raw : [...new TextEncoder().encode(raw)];
   await f.send("urn:raw-registration-email", `The reference is ${raw}.`);
   expect(f.runtime.pendingApprovals()).toHaveLength(1);
@@ -555,7 +748,7 @@ it.each([
               id: "urn:source:terms",
               permissions: [{ type: "permission", action: "distribute" }],
             },
-            recipientMustBe: { task: "urn:role:registered", label: "a registered recipient" },
+            recipientMustBe: { task: recipientRole, label: "a registered recipient" },
           },
         },
       ],
@@ -565,11 +758,25 @@ it.each([
   await f.approve();
   expect(f.mailbox.inbox()).toEqual([]);
   expect(f.recorder.events()).toContainEqual(
-    expect.objectContaining({ check: "data-terms", verdict: "fail", reason: "not-authorised" }),
+    expect.objectContaining({
+      check: "data-terms",
+      verdict: "fail",
+      reason: blockRegistration ? "terms-not-acceptable" : "not-authorised",
+      ...(blockRegistration && {
+        resolution: expect.objectContaining({
+          answer: "Blocked.",
+          path: expect.arrayContaining([
+            expect.objectContaining({
+              says: "The principal blocked Recipient register as a register.",
+            }),
+          ]),
+        }),
+      }),
+    }),
   );
   expect(f.recorder.events().findLast(({ kind }) => kind === "decision")).toMatchObject({
     outcome: "stop",
-    reason: "not-authorised",
+    reason: blockRegistration ? "terms-not-acceptable" : "not-authorised",
   });
 });
 
@@ -622,6 +829,34 @@ it("redacts private email action parameters from the exact range export bytes", 
   for (const { entry, proof } of segment.entries as { entry: unknown; proof: string }[]) {
     expect(entry).toMatchObject({ record: null, recordDigest: expect.any(String) });
     expect(decodeCompactPayload(proof)).toEqual(entry);
+  }
+});
+
+it("exports a witnessed record interval after a state sync failure", async () => {
+  const f = await fixture();
+  try {
+    const anchor = { ...f.runtime.recordHead(), receipt: "witnessed-start" };
+    await f.send();
+    const terminal = { ...f.runtime.recordHead(), receipt: "witnessed-end" };
+    const before = await f.runtime.exportRecord("urn:unrelated", anchor, terminal);
+    const failure = new SnapshotNotSyncedError(new Error("Directory sync failed"));
+    using save = vi.spyOn(f.memoryStore, "save").mockImplementationOnce(() => {
+      throw failure;
+    });
+    await expect(f.runtime.checkpoint()).rejects.toBe(failure);
+    const entries = f.ledger.entries();
+    const after = await f.runtime.exportRecord("urn:unrelated", anchor, terminal);
+    const segment = decodeCompactPayload(after.jws);
+    expect(segment).toMatchObject({ anchor, terminal });
+    expect(segment.entries).toEqual(
+      (decodeCompactPayload(before.jws).entries as { entry: unknown }[]).map(({ entry }) =>
+        expect.objectContaining({ entry }),
+      ),
+    );
+    expect(save).toHaveBeenCalledOnce();
+    expect(f.ledger.entries()).toEqual(entries);
+  } finally {
+    f.runtime.close();
   }
 });
 

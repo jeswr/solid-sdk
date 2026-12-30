@@ -4,13 +4,22 @@
 
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { AclResource } from "@solid/object";
-import { readFileSync } from "fs";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { AsyncResource } from "async_hooks";
+import fs, { fstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { syncBuiltinESMExports } from "module";
 import { DataFactory } from "n3";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { tmpdir } from "os";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { join } from "path";
 import { beforeAll, expect, it, vi } from "vitest";
 import { digestBytes } from "../src/core/canonical.js";
 import type { EvidenceItem } from "../src/core/types.js";
 import { ConsumerMortgageHandler, LenderPrequalHandler } from "../src/domains/mortgage.js";
 import { addedSegmentDifferences } from "../src/engine/confinement.js";
+import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { loadCase } from "../src/engine/load.js";
 import { matrixWorld } from "../src/engine/matrix.js";
 import { runScenario } from "../src/engine/run.js";
@@ -20,13 +29,26 @@ import {
   isAccessPointer,
   signAccessPointer,
 } from "../src/mechanisms/access-pointer.js";
+import { signApproval } from "../src/mechanisms/mandate.js";
+import { signPrincipalInstruction } from "../src/mechanisms/statements.js";
+import { TrustStore } from "../src/mechanisms/trust.js";
 import { accessDocument } from "../src/model/solid-storage.js";
 import { testKey } from "../src/reference/keys.js";
-import type { OutboundMessage } from "../src/runtime/agent.js";
+import {
+  AgentRuntime,
+  type AgentRuntimeOptions,
+  type OutboundMessage,
+} from "../src/runtime/agent.js";
 import { EvidencePod, type PodGrant, WITHDRAW_ACCESS } from "../src/standins/pod-access.js";
 import { FictionalSolidStorage } from "../src/standins/storage.js";
-import type { MemoryLedger } from "../src/store/ledger.js";
-import { domainValue, MemoryStateStore, type RuntimeState } from "../src/store/state.js";
+import { FileLedger, type MemoryLedger } from "../src/store/ledger.js";
+import {
+  domainValue,
+  FileStateStore,
+  MemoryStateStore,
+  type RuntimeState,
+} from "../src/store/state.js";
+import type { TraceSink } from "../src/trace/recorder.js";
 import { INBOUND_CHECKS, type TraceFile } from "../src/trace/types.js";
 import { inspectEvidenceJws } from "../src/wire/evidence-jws.js";
 
@@ -44,6 +66,15 @@ const load = () => loadCase(root, "mortgage-main");
 const solidTest = (name: string, test: () => Promise<void> | void) => it(name, test, 300_000);
 type FixtureHook = NonNullable<NonNullable<Parameters<typeof runScenario>[2]>["beforeSolidStep"]>;
 type Fixture = Parameters<FixtureHook>[0];
+
+/** One yes covers an acceptance and its delivery, unless the profile separates them. */
+function separateApprovals(runtimes: Fixture["runtimes"]) {
+  for (const handler of runtimes.get("sam-agent")?.["handlers"].values() ?? [])
+    if (handler.contentProfile)
+      Object.assign(handler, {
+        contentProfile: { ...handler.contentProfile, separateAcceptanceApproval: true },
+      });
+}
 
 async function run(
   beforeSolidStep: FixtureHook,
@@ -462,6 +493,38 @@ solidTest("the reader traces a block on the issuer named by a signed pod pointer
   expect(decision.outcome).toBe("refuse");
 });
 
+solidTest(
+  "rechecks the delivery's representation before admitting a referenced statement",
+  async () => {
+    const original = TrustStore.prototype.resolver;
+    const path = await run(
+      (fixture) => {
+        if (fixture.step.id !== "balance-read") return;
+        vi.spyOn(TrustStore.prototype, "resolver").mockImplementation(function (
+          this: TrustStore,
+          role,
+          algs,
+          at,
+        ) {
+          const resolve = original.call(this, role, algs, at);
+          return (kid) => {
+            const pin = resolve(kid);
+            return role === "party" && pin?.subject === owner ? undefined : pin;
+          };
+        });
+      },
+      { stopAfter: "balance-read" },
+    ).finally(() => vi.restoreAllMocks());
+    const { checks, decision } = readDecision(path.trace!, "representation-invalid");
+    expect(checks.at(-1)).toMatchObject({
+      check: "authority",
+      verdict: "fail",
+      reason: "representation-invalid",
+    });
+    expect(decision.outcome).toBe("refuse");
+  },
+);
+
 solidTest("the reader refuses bytes the pointer did not name", async () => {
   const path = await run(
     (fixture) => {
@@ -684,7 +747,7 @@ solidTest("fences an in-flight ACL PUT before clearing its cleanup journal", asy
   let inFlight: Promise<Response> | undefined;
   let fixture: Fixture | undefined;
   let journal: MemoryStateStore | undefined;
-  let firstBarrier = true;
+  let podRefuses = true;
   const save = MemoryStateStore.prototype.save;
   const snapshot = vi.spyOn(MemoryStateStore.prototype, "save").mockImplementation(function (
     this: MemoryStateStore,
@@ -708,10 +771,7 @@ solidTest("fences an in-flight ACL PUT before clearing its cleanup journal", asy
                 inFlight = putMayComplete.then(() => request(url, init));
                 throw new Error("The connection closed before the ACL PUT completed");
               }
-              if (firstBarrier) {
-                firstBarrier = false;
-                return new Response(null, { status: 503 });
-              }
+              if (podRefuses) return new Response(null, { status: 503 });
             }
             return request(url, init);
           };
@@ -724,6 +784,7 @@ solidTest("fences an in-flight ACL PUT before clearing its cleanup journal", asy
     const before = await acl(pod);
     expect(before).not.toContain(lender);
     expect(Object.keys(journal!.load().pendingPodGrants)).toHaveLength(1);
+    podRefuses = false;
     await runtimes.get("sam-agent")!.recover();
     expect(journal!.load().pendingPodGrants).toEqual({});
     expect(await acl(pod)).toBe(before);
@@ -764,6 +825,78 @@ it.each([
     expect.objectContaining({ type: "access-withdrawn", reason: "expiry" }),
   );
 }, 300_000);
+
+it.each([
+  "withdrawn",
+  "unreachable",
+] as const)("withdraws a due grant when the signed mandate status is %s", async (kind) => {
+  let fixture: Fixture | undefined;
+  await run(
+    async (input) => {
+      if (input.step.id !== "balance-read") return;
+      fixture = input;
+      const sender = input.runtimes.get("sam-agent")!;
+      if (kind === "withdrawn")
+        expect(await sender.revokeMandate()).toMatchObject({ revoked: true });
+      input.advance(59 * day + 1);
+      await sender.dischargeDuties();
+    },
+    {
+      stopAfter: "balance-read",
+      change: (scenario) => {
+        scenario.mandateStatusAnswers = {
+          withoutPlace: [],
+          statusKeys: [],
+          changes: [{ at: "balance-read", agent: "sam-agent", kind }],
+        };
+      },
+    },
+  );
+  const kept = records(fixture!, "sam-agent");
+  expect(kept).toContainEqual(expect.objectContaining({ type: "mandate-status-answer" }));
+  expect(kept).toContainEqual(
+    expect.objectContaining({ type: "access-withdrawn", reason: "expiry" }),
+  );
+  const reader = fixture!.pod.storage.client(lender, await testKey("engine/north-agent/actor"));
+  expect((await reader(resource)).status).toBe(403);
+}, 300_000);
+
+solidTest("writes no access rule on a mandate status that has expired by then", async () => {
+  const puts = async (expires: boolean) => {
+    let written = 0;
+    let arrived = false;
+    await run(
+      (input) => {
+        if (input.step.id !== "consent") return;
+        const storage = input.pod.storage;
+        const client = storage.client.bind(storage);
+        vi.spyOn(storage, "client").mockImplementation((...args) => {
+          const request = client(...args);
+          return async (url, init) => {
+            const access = args[0] === sam && String(url) === aclUrl;
+            const response = await request(url, init);
+            if (access && init?.method === "PUT") written++;
+            else if (access && expires && !arrived) {
+              // The pod is slow to say what the rules are now.
+              arrived = true;
+              input.advance(3_600_000);
+            }
+            return response;
+          };
+        });
+      },
+      {
+        stopAfter: "consent",
+        change: (scenario) => {
+          scenario.mandateStatusAnswers = { withoutPlace: [], statusKeys: [], changes: [] };
+        },
+      },
+    );
+    return written;
+  };
+  expect(await puts(false)).toBeGreaterThan(0);
+  expect(await puts(true)).toBe(0);
+});
 
 solidTest("retries a due withdrawal that was stopped before execution", async () => {
   const release = OutboundGate.prototype.release;
@@ -855,49 +988,506 @@ solidTest("a failed final readiness check leaves neither a delivery record nor a
   }
 });
 
-solidTest("records no delivery go before the durable outbox commit", async () => {
-  let fixture: Fixture | undefined;
-  let boundary:
-    | { go: boolean; messageOut: boolean; journaled: boolean; committed: boolean }
-    | undefined;
-  const save = MemoryStateStore.prototype.save;
-  const snapshots = vi.spyOn(MemoryStateStore.prototype, "save").mockImplementation(function (
-    this: MemoryStateStore,
-    state,
-  ) {
-    const entry = Object.values(state.outbox).find(
-      (entry) => entry.kind === "deliver" && entry.message?.evidence?.some(isAccessPointer),
-    );
-    if (!boundary && entry && fixture) {
-      const ledger = records(fixture, "sam-agent");
-      const release = ledger.slice(
-        ledger.findIndex((r) => r.type === "message-release-intended" && r.id === entry.id),
+type LostRow = {
+  type?: string;
+  check?: string;
+  verdict?: string;
+  outcome?: string;
+  gateRun?: number;
+};
+it.each([
+  ["delivery row", (row: LostRow) => row.type === "message-out"],
+  ["last check", (row: LostRow) => row.check === "evidence" && row.verdict === "pass"],
+  ["go", (row: LostRow) => row.type === "gate-decision" && row.outcome === "go"],
+  ["save after its go", undefined],
+  ["save after the go that a person approved", undefined],
+] as const)(
+  "keeps a delivery back, and closes its access, when its %s fails, also after a restart (CORE-OUT-9a)",
+  async (what, lost) => {
+    let fixture: Fixture | undefined;
+    let failures = 0;
+    /** The approvals that the delivery uses. */
+    const approvals: string[] = [];
+    const byPerson = what.includes("a person");
+    let intended: string | undefined;
+    let over = false;
+    let exposed = false;
+    let store: MemoryStateStore | undefined;
+    const save = MemoryStateStore.prototype.save;
+    const snapshots = vi.spyOn(MemoryStateStore.prototype, "save").mockImplementation(function (
+      this: MemoryStateStore,
+      state,
+    ) {
+      if (Object.keys(state.pendingPodGrants).length) store = this;
+      if (!lost && intended && state.outbox[intended]) {
+        exposed ||= !!fixture!.runtimes.get("sam-agent")!["state"].outbox[intended];
+        failures++;
+        throw new Error("Fictional save failure");
+      }
+      save.call(this, state);
+    });
+    try {
+      const running = run(
+        (input) => {
+          if (byPerson) separateApprovals(input.runtimes);
+          if (input.step.id !== "consent" || fixture) return;
+          fixture = input;
+          const agent = input.runtimes.get("sam-agent")!;
+          if (byPerson)
+            for (const gate of [agent["options"].gates, agent["outbound"]["deps"].gate])
+              Object.assign(gate!, { personDecisions: [{ action: "distribute" }] });
+          const ledger = input.ledgers.get("sam-agent")!;
+          const append = ledger.append.bind(ledger);
+          ledger.append = (record, ...rest) => {
+            const row = record as LostRow & { id?: string };
+            if (row.type === "message-release-sealed") intended = row.id;
+            if (intended && row.type === "approval-consumed") approvals.push(String(row.id));
+            exposed ||= !!intended && !!input.runtimes.get("sam-agent")!["state"].outbox[intended];
+            // The fault ends with the delivery: the withdrawal of its access is recorded too.
+            if (row.type === "gate-decision" && row.outcome === "stop") over = true;
+            if (intended && !over && lost?.(row)) {
+              failures++;
+              throw new Error("Fictional append failure");
+            }
+            return append(record, ...rest);
+          };
+        },
+        { stopAfter: "consent" },
       );
-      const prior = this.load();
-      boundary = {
-        go: release.some((r) => r.type === "gate-decision" && r.outcome === "go"),
-        messageOut: release.some((r) => r.type === "message-out" && r.id === entry.id),
-        journaled: Object.keys(prior.pendingPodGrants).length > 0,
-        committed: !!prior.outbox[entry.id],
+      const path = await running;
+      if (byPerson) {
+        const agent = fixture!.runtimes.get("sam-agent")!;
+        const { actionDigest, conversation } = agent.pendingApprovals()[0]!;
+        const at = agent["now"]();
+        const approval = await signApproval(await testKey("engine/sam-agent/owner"), {
+          type: "OwnerApproval",
+          id: "urn:approval:delivery",
+          issuer: agent.identity.party!,
+          actor: agent.identity.actor,
+          conversation,
+          actionDigest,
+          decision: "approve",
+          issuedAt: at,
+          validUntil: new Date(Date.parse(at) + 3_600_000).toISOString(),
+        });
+        await agent.submitApproval(approval);
+      }
+      expect(failures).toBeGreaterThan(0);
+      expect(exposed).toBe(false);
+      const sender = fixture!.runtimes.get("sam-agent")!;
+      const ledger = fixture!.ledgers.get("sam-agent")!;
+      expect(sender["state"].outbox).not.toHaveProperty([intended!]);
+      // The use of an approval is recorded with the save, after the rows that the other cases lose.
+      const used = byPerson ? "urn:approval:delivery" : expect.stringContaining("-approval:");
+      expect(approvals).toEqual(lost ? [] : [used]);
+      for (const id of approvals) expect(sender["state"].usedApprovals).not.toHaveProperty([id]);
+      expect(sender["state"].pendingPodGrants).toEqual({});
+      expect(Object.values(sender["state"].duties.work)).toEqual([]);
+      expect(await acl(fixture!.pod)).not.toContain(lender);
+      const events = path.trace!.events.filter(({ agent }) => agent === "sams-agent");
+      expect(events).not.toContainEqual(
+        expect.objectContaining({
+          kind: "message-out",
+          packet: expect.objectContaining({ kind: "deliver" }),
+        }),
+      );
+      // The trace of the path ends before the person approves.
+      const written = [...(byPerson ? [] : [events]), records(fixture!, "sam-agent")];
+      for (const rows of written as LostRow[][]) {
+        const run = rows.filter(({ gateRun }) => gateRun !== undefined);
+        // The delivery stops, and the end of the access it had opened is a run of its own.
+        expect(run.filter(({ outcome }) => outcome).slice(-2)).toMatchObject([
+          { outcome: "stop", reason: "record-unavailable" },
+          { outcome: "go" },
+        ]);
+        expect(run.filter(({ check }) => check === "evidence").slice(-2)).toMatchObject([
+          { verdict: "indeterminate", reason: "record-unavailable" },
+          { verdict: "pass" },
+        ]);
+      }
+      expect(gateRunProblems(path.trace!.events)).toEqual([]);
+      // The process ends here, and another opens what was saved.
+      snapshots.mockRestore();
+      const saved = store!.load();
+      expect(saved.outbox).not.toHaveProperty([intended!]);
+      for (const id of approvals) expect(saved.usedApprovals).not.toHaveProperty([id]);
+      const { options, presentationSink: sink } = sender as unknown as {
+        options: AgentRuntimeOptions;
+        presentationSink: TraceSink;
       };
-      throw new Error("Interrupted before the outbox snapshot committed");
+      sender.close();
+      const reopened = await AgentRuntime.create({
+        ...options,
+        gates: { ...options.gates!, sink },
+        trackHandOff: true,
+        store: store!,
+        ledger,
+      });
+      expect(reopened.undeliveredOutbound().map(({ message }) => message.id)).not.toContain(
+        intended,
+      );
+      await reopened.recover();
+      expect(await acl(fixture!.pod)).not.toContain(lender);
+      expect(reopened["state"].pendingPodGrants).toEqual({});
+      for (const id of approvals) expect(reopened["state"].usedApprovals).not.toHaveProperty([id]);
+    } finally {
+      snapshots.mockRestore();
     }
-    save.call(this, state);
+  },
+  300_000,
+);
+
+solidTest(
+  "leaves both grant attempts for recovery when the second journal sync fails",
+  async () => {
+    const dir = mkdtempSync(join(tmpdir(), "awp-grant-save-"));
+    const statePath = join(dir, "state");
+    const ledgerPath = join(dir, "ledger");
+    const ledger = new FileLedger(ledgerPath);
+    const store = new FileStateStore(statePath);
+    let created: AgentRuntimeOptions | undefined;
+    let fixture: Fixture | undefined;
+    const create = AgentRuntime.create.bind(AgentRuntime);
+    using creating = vi.spyOn(AgentRuntime, "create").mockImplementation((setup, messages) => {
+      if (setup.identity.actor !== sam) return create(setup, messages);
+      created = { ...setup, store, ledger, trackHandOff: true };
+      return create(created, messages);
+    });
+    let reopened: AgentRuntime | undefined;
+    try {
+      await run(
+        (input) => {
+          separateApprovals(input.runtimes);
+          if (input.step.id !== "consent") return;
+          fixture = input;
+          const agent = input.runtimes.get("sam-agent")!;
+          for (const gate of [agent["options"].gates, agent["outbound"]["deps"].gate])
+            Object.assign(gate!, { personDecisions: [{ action: "distribute" }] });
+        },
+        { stopAfter: "consent" },
+      );
+      creating.mockRestore();
+      const { pod, runtimes } = fixture!;
+      const agent = runtimes.get("sam-agent")!;
+      const { actionDigest, conversation } = agent.pendingApprovals()[0]!;
+      const original = pod.stored(item)!;
+      const secondItem = {
+        id: "urn:test:second-grant",
+        issuer: original.issuer,
+        claimType: original.claimType,
+      };
+      await pod.store(secondItem, "Second test statement", () => {});
+      const second = pod.stored(secondItem.id)!;
+      const outbound = agent["outbound"];
+      const grants = outbound.accessGrants.bind(outbound);
+      using granting = vi.spyOn(outbound, "accessGrants").mockImplementation((intent) => {
+        const checked = grants(intent);
+        if (!checked?.length) return checked;
+        const { pointer, fragment } = checked[0]!;
+        return [
+          ...checked,
+          {
+            fragment,
+            pointer: {
+              ...pointer,
+              item: secondItem,
+              resource: second.resource,
+              digest: second.digest,
+              id: `${second.resource}.acl#${fragment}`,
+            },
+          },
+        ];
+      });
+      const at = agent["now"]();
+      const approval = await signApproval(await testKey("engine/sam-agent/owner"), {
+        type: "OwnerApproval",
+        id: "urn:approval:two-grants",
+        issuer: owner,
+        actor: sam,
+        conversation,
+        actionDigest,
+        decision: "approve",
+        issuedAt: at,
+        validUntil: new Date(Date.parse(at) + 3_600_000).toISOString(),
+      });
+      const save = store.save.bind(store);
+      const fsync = fs.fsyncSync;
+      let requestsAtFailure: number | undefined;
+      const cause = new Error("Directory sync failed");
+      using saving = vi.spyOn(store, "save").mockImplementation((state) => {
+        if (requestsAtFailure !== undefined || Object.keys(state.pendingPodGrants).length !== 2)
+          return save(state);
+        const sync = vi.spyOn(fs, "fsyncSync").mockImplementation((fd) => {
+          if (fstatSync(fd).isDirectory()) {
+            requestsAtFailure = pod.storage.accessLog.length;
+            throw cause;
+          }
+          fsync(fd);
+        });
+        syncBuiltinESMExports();
+        try {
+          save(state);
+        } finally {
+          sync.mockRestore();
+          syncBuiltinESMExports();
+        }
+      });
+      const result = await agent.submitApproval(approval).catch((error: unknown) => error);
+      expect(requestsAtFailure).toBeDefined();
+      expect.soft(result).toMatchObject({ name: "SnapshotNotSyncedError", cause });
+      expect.soft(pod.storage.accessLog.slice(requestsAtFailure)).toEqual([]);
+      expect.soft(ledger.head()).toEqual(store.load().ledgerAuditHead);
+      const saved = store.load();
+      expect(
+        Object.values(saved.pendingPodGrants).map(({ grant }) => grant.pointer.resource),
+      ).toEqual([resource, second.resource]);
+      const read = pod.storage.client(lender, await testKey("engine/north-agent/actor"));
+      expect.soft((await read(resource)).status).toBe(200);
+      expect((await read(second.resource)).status).toBe(403);
+      agent.close();
+
+      const again = new FileStateStore(statePath);
+      reopened = await create({ ...created!, store: again, ledger: new FileLedger(ledgerPath) });
+      reopened.recoverRecord();
+      await reopened.recover();
+      expect((await read(resource)).status).toBe(403);
+      expect((await read(second.resource)).status).toBe(403);
+      const settled = again.load();
+      expect(settled.pendingPodGrants).toEqual({});
+      expect(settled.usedApprovals["urn:approval:two-grants"]).toBeUndefined();
+      expect(Object.values(settled.outbox).some(({ kind }) => kind === "deliver")).toBe(false);
+      expect(Object.values(settled.duties.work)).toEqual([]);
+    } finally {
+      reopened?.close();
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+it.each([
+  "new snapshot survives",
+  "old snapshot survives",
+] as const)("settles an approved delivery after a directory sync failure (%s)", async (outcome) => {
+  const dir = mkdtempSync(join(tmpdir(), "awp-release-save-"));
+  const statePath = join(dir, "state");
+  const ledgerPath = join(dir, "ledger");
+  const ledger = new FileLedger(ledgerPath);
+  let store = new FileStateStore(statePath);
+  let runtime: AgentRuntime | undefined;
+  let options: AgentRuntimeOptions | undefined;
+  const create = AgentRuntime.create.bind(AgentRuntime);
+  const creating = vi.spyOn(AgentRuntime, "create").mockImplementation((setup, messages) => {
+    if (setup.identity.actor !== sam) return create(setup, messages);
+    options = { ...setup, store, ledger, trackHandOff: true };
+    return create(options, messages);
   });
   try {
     await run(
-      (input) => {
-        if (input.step.id === "consent") fixture = input;
+      ({ step, runtimes }) => {
+        separateApprovals(runtimes);
+        if (step.id !== "consent") return;
+        runtime = runtimes.get("sam-agent")!;
+        for (const gate of [runtime["options"].gates, runtime["outbound"]["deps"].gate])
+          Object.assign(gate!, { personDecisions: [{ action: "distribute" }] });
       },
       { stopAfter: "consent" },
     );
-    expect(boundary).toEqual({ go: false, messageOut: false, journaled: true, committed: false });
-    await fixture!.runtimes.get("sam-agent")!.recover();
-    expect(await acl(fixture!.pod)).not.toContain(lender);
+    creating.mockRestore();
+    const agent = runtime!;
+    const { actionDigest, conversation } = agent.pendingApprovals()[0]!;
+    const approvalId = "urn:approval:failed-delivery-save";
+    const at = agent["now"]();
+    const approval = await signApproval(await testKey("engine/sam-agent/owner"), {
+      type: "OwnerApproval",
+      id: approvalId,
+      issuer: owner,
+      actor: sam,
+      conversation,
+      actionDigest,
+      decision: "approve",
+      issuedAt: at,
+      validUntil: new Date(Date.parse(at) + 3_600_000).toISOString(),
+    });
+    const failure = new Error("Fictional snapshot write failure");
+    const save = store.save.bind(store);
+    let before: Buffer | undefined;
+    let id: string | undefined;
+    const saving = vi.spyOn(store, "save").mockImplementation((state) => {
+      const delivery = Object.values(state.outbox).find((entry) => entry.kind === "deliver");
+      if (before || !delivery) return save(state);
+      before = readFileSync(statePath);
+      const sync = fs.fsyncSync;
+      const fault = vi.spyOn(fs, "fsyncSync").mockImplementation((fd) => {
+        if (!id && fstatSync(fd).isDirectory()) {
+          id = delivery.id;
+          throw failure;
+        }
+        sync(fd);
+      });
+      syncBuiltinESMExports();
+      try {
+        save(state);
+      } catch (cause) {
+        if (outcome === "old snapshot survives")
+          throw new Error("Release checkpoint failed", { cause });
+        throw cause;
+      } finally {
+        fault.mockRestore();
+        syncBuiltinESMExports();
+      }
+    });
+    const takingBack = vi.spyOn(ledger, "takeBack");
+    const attempt = await agent.submitApproval(approval).catch((error: unknown) => error);
+    saving.mockRestore();
+    expect(id).toBeDefined();
+    expect(agent.undeliveredOutbound().map(({ id }) => id)).not.toContain(id);
+    const completed = () =>
+      ledger
+        .entries()
+        .filter(({ record }) => record.type === "approval-consumed" && record.id === approvalId);
+    expect(takingBack).not.toHaveBeenCalled();
+    expect(completed()).toHaveLength(1);
+    expect(store.load().usedApprovals[approvalId]).toBe(true);
+    expect(store.load().pending[actionDigest]).toBeUndefined();
+    await expect(agent.checkpoint()).rejects.toThrow(/reopen.*runtime/i);
+    expect(attempt).toMatchObject(
+      outcome === "new snapshot survives"
+        ? { name: "SnapshotNotSyncedError", cause: failure }
+        : { cause: { name: "SnapshotNotSyncedError", cause: failure } },
+    );
+    const savedHead = store.load().ledgerAuditHead!;
+    expect(ledger.entries().find(({ seq }) => seq === savedHead.seq)?.hash).toBe(savedHead.hash);
+    agent.close();
+    if (outcome === "old snapshot survives") writeFileSync(statePath, before!);
+    store = new FileStateStore(statePath);
+    const reopenedLedger = new FileLedger(ledgerPath);
+    runtime = await create({ ...options!, store, ledger: reopenedLedger });
+    runtime.recoverRecord();
+    await runtime.recover();
+    const queued = runtime.undeliveredOutbound().map(({ id }) => id);
+    if (outcome === "new snapshot survives") {
+      expect(queued.filter((queuedId) => queuedId === id)).toHaveLength(1);
+      await runtime.markHandedOff([id!]);
+      await runtime.recover();
+      expect(runtime.undeliveredOutbound().map(({ id }) => id)).not.toContain(id);
+    } else {
+      expect(queued).not.toContain(id);
+      expect(
+        reopenedLedger
+          .entries()
+          .some(({ record }) => record.type === "approval-consumed" && record.id === approvalId),
+      ).toBe(false);
+    }
   } finally {
-    snapshots.mockRestore();
+    creating.mockRestore();
+    runtime?.close();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
   }
-});
+}, 300_000);
+
+it.each([
+  ["gives false", "record-unavailable"],
+  ["throws", "record-unavailable"],
+  ["gives false and recovers", undefined],
+  ["waits for a stop", "stopped-by-principal"],
+  ["gives false and recovers after a stop", "stopped-by-principal"],
+] as const)(
+  "ends a delivery in one decision when a mirror write %s (CORE-OUT-9a)",
+  async (how, reason) => {
+    /** Lose the mirror write with this number, and give the number of writes. */
+    const attempt = async (failing: number) => {
+      let fixture: Fixture | undefined;
+      let from = 0;
+      let writes = 0;
+      let stopping: Promise<unknown> | undefined;
+      const path = await run(
+        async (input) => {
+          if (input.step.id !== "consent") return;
+          fixture = input;
+          from = records(input, "sam-agent").length;
+          const sender = input.runtimes.get("sam-agent")!;
+          const at = sender["now"]();
+          const instruction = await signPrincipalInstruction(
+            await testKey("engine/sam-agent/owner"),
+            {
+              type: "PrincipalInstruction",
+              action: "stop",
+              sequence: 1,
+              issuer: sender.identity.party!,
+              actor: sender.identity.actor,
+              issuedAt: at,
+              validUntil: new Date(Date.parse(at) + 3_600_000).toISOString(),
+            },
+          );
+          // The stop comes from outside the step that is waiting.
+          const stop = AsyncResource.bind(async () => {
+            stopping = sender.stop(instruction);
+            await vi.waitFor(() => expect(sender["stopped"]).toBe(true));
+          });
+          Object.assign(sender["outbound"]["deps"].gate, {
+            recordMirror: {
+              flush: async () => {
+                if (++writes !== failing) return true;
+                if (how === "throws") throw new Error("Fictional mirror failure");
+                if (how !== "waits for a stop") return false;
+                await stop();
+                return true;
+              },
+              ...(how.includes("recovers") && {
+                recover: async () => {
+                  if (how.endsWith("stop")) await stop();
+                },
+                maxWaitMs: 60_000,
+              }),
+            },
+          });
+        },
+        { stopAfter: "consent" },
+      );
+      await stopping;
+      const sender = fixture!.runtimes.get("sam-agent")!;
+      const events = path.trace!.events.filter(
+        ({ agent, part }) => agent === "sams-agent" && part === "outbound-gate",
+      );
+      const rows = records(fixture!, "sam-agent");
+      return {
+        writes,
+        problems: gateRunProblems(path.trace!.events),
+        decision: events.findLast(({ kind }) => kind === "decision"),
+        decisions: events.filter(({ kind }) => kind === "decision").length,
+        recorded: rows.filter(
+          ({ type, gate }) => type === "gate-decision" && gate === "outbound-gate",
+        ).length,
+        delivered: rows.slice(from).some((r) => r.type === "message-out" && r.kind === "deliver"),
+        queued: Object.values(sender["state"].outbox).filter(({ message }) =>
+          message?.evidence?.some(isAccessPointer),
+        ).length,
+        grants: Object.keys(sender["state"].pendingPodGrants).length,
+        open: (await acl(fixture!.pod)).includes(lender),
+      };
+    };
+    const whole = await attempt(0);
+    const sent = { queued: 1, delivered: true, open: true };
+    expect(whole).toMatchObject({ ...sent, problems: [], decision: { outcome: "go" } });
+    // The delivery makes the last three writes: one after its checks, two after the access opens.
+    for (let failing = whole.writes - 2; failing <= whole.writes; failing++) {
+      const { decision, ...found } = await attempt(failing);
+      expect.soft(found, `write ${failing}`).toMatchObject({
+        ...(reason ? { queued: 0, delivered: false, open: false } : sent),
+        grants: 0,
+        problems: [],
+        decisions: whole.decisions,
+        recorded: whole.recorded,
+      });
+      expect
+        .soft(decision, `write ${failing}`)
+        .toMatchObject(reason ? { outcome: "stop", reason } : { outcome: "go" });
+    }
+  },
+  300_000,
+);
 
 solidTest("flushes the confirmed grant and seal before committing the outbox", async () => {
   let fixture: Fixture | undefined;
@@ -1086,5 +1676,46 @@ solidTest(
         fact: expect.objectContaining({ id: item }),
       }),
     );
+  },
+);
+
+solidTest(
+  "repeats a separately approved delivery by reference when the request arrives again",
+  async () => {
+    let request: OutboundMessage | undefined;
+    let runtime: AgentRuntime | undefined;
+    await run(
+      ({ step, queued, runtimes }) => {
+        separateApprovals(runtimes);
+        if (step.id === "terms-arrive") request = queued.find((out) => out.kind === "propose");
+        if (step.id !== "consent") return;
+        runtime = runtimes.get("sam-agent")!;
+        for (const gate of [runtime["options"].gates, runtime["outbound"]["deps"].gate])
+          Object.assign(gate!, { personDecisions: [{ action: "distribute" }] });
+      },
+      { stopAfter: "consent" },
+    );
+    const agent = runtime!;
+    const { actionDigest, conversation } = agent.pendingApprovals()[0]!;
+    const at = agent["now"]();
+    const released = await agent.submitApproval(
+      await signApproval(await testKey("engine/sam-agent/owner"), {
+        type: "OwnerApproval",
+        id: "urn:approval:repeated-delivery",
+        issuer: agent.identity.party!,
+        actor: agent.identity.actor,
+        conversation,
+        actionDigest,
+        decision: "approve",
+        issuedAt: at,
+        validUntil: new Date(Date.parse(at) + 3_600_000).toISOString(),
+      }),
+    );
+    const first = released.outbound.find((out) => out.kind === "deliver")!;
+    pointerOf(first);
+    const result = await agent.receive(request!.wire);
+    expect(result).toMatchObject({ disposition: "duplicate" });
+    expect(result.reason).toBeUndefined();
+    expect(result.outbound.filter((out) => out.kind === "deliver")).toEqual([first]);
   },
 );
