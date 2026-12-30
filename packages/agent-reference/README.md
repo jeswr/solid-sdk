@@ -280,14 +280,16 @@ limits are checked again when a waiting or queued `accept` is released. A queued
 limit stays in `undeliveredOutbound()`, where hand-off is tracked: each attempt to `transmit` it is
 refused and recorded. Under commitments 0.2, `recover()` leaves it out of what it returns and
 records the stop each time, unless an earlier check, such as a missing status answer, already holds
-it back. Under 0.1, `recover()` never returns a queued `accept`, so only the attempt to send it
-records the stop. If a later mandate allows the terms and the offer is still valid, the `accept` can
-leave. If the mandate that was in force is not loaded, no queued `accept` leaves.
+it back. It skips an `accept` that the peer has already acknowledged, and a stop that it records
+sends the peer nothing. Under 0.1, `recover()` never returns a queued `accept`, so only the attempt
+to send it records the stop. If a later mandate allows the terms and the offer is still valid, the
+`accept` can leave. If the mandate that was in force is not loaded, no queued `accept` leaves.
 
 A question that was open when a limit became tighter stays open until its own deadline, but nobody
-else is asked. The first valid answer from somebody the current mandate still names is recorded, the
-step stops with `limit-exceeded` and the question closes. If a wider mandate comes first, the answer
-can release the `accept`.
+else is asked. A valid answer from somebody the current mandate still names is recorded. With the
+last answer that the mandate requires, the step stops with `limit-exceeded` and the question closes.
+If a wider mandate comes first, the answers can release the `accept`. An owner's no is recorded as a
+decline, also when the offer is over a limit.
 
 A peer that is refused is told only `not-authorised`. `StepResult.peerReason` carries that code
 beside the owner's own `reason`, and a host must give a peer no other. There is one exception: under

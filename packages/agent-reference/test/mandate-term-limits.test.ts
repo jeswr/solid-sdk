@@ -108,7 +108,7 @@ async function offer(
     /** Both agents use version 0.2 of the commitments profile, where a step can wait. */
     waiting?: boolean;
     /** Sam's agent states how long it keeps its record, so each question has an entry for its end. */
-    recordPolicy?: { period: string };
+    recordPolicy?: { period: string } | undefined;
     /** Values that only the lender's agent lets out, so that Sam's agent has to judge them. */
     lenderVocabulary?: ContentVocabulary;
     /** An offer that Sam's agent admits and refuses before this one. */
@@ -116,7 +116,8 @@ async function offer(
     intent?: (intent: ActionIntent) => ActionIntent;
   } = {},
 ) {
-  const now = () => new Date("2026-11-13T09:00:00.000Z");
+  let time = Date.parse("2026-11-13T09:00:00.000Z");
+  const now = () => new Date(time);
   const cast = new Cast(now);
   const { limits = LIMITS } = options;
   const accept = {
@@ -204,8 +205,17 @@ async function offer(
     north,
     bus,
     conversation,
+    advance: (ms: number) => {
+      time += ms;
+    },
     /** Sam's agent started again on its saved state and record. */
-    open: async (extra: { trackHandOff?: boolean; mandateJws?: string } = {}) => {
+    open: async (
+      extra: {
+        trackHandOff?: boolean;
+        mandateJws?: string;
+        recordPolicy?: { period: string } | undefined;
+      } = {},
+    ) => {
       const agent = cast.get(SAM.name);
       const trust = await TrustStore.load(cast.trust.get(SAM.name));
       return AgentRuntime.create({
@@ -233,7 +243,9 @@ async function offer(
         withoutPaper = false,
         approvers,
         forbidden = false,
+        validUntil,
       }: {
+        validUntil?: string;
         version?: number;
         withoutPaper?: boolean;
         approvers?: string[];
@@ -279,6 +291,7 @@ async function offer(
       return signMandate(agent.ownerKey, {
         ...current,
         version,
+        ...(validUntil ? { validUntil } : {}),
         autonomous: change(current.autonomous),
         withApproval: change(current.withApproval),
       });
@@ -710,7 +723,6 @@ describe("a mandate's limits on the terms of an offer", () => {
     const people = ["urn:test:ada", "urn:test:ben"];
     const run = await offer(TERMS, { approval: true, people });
     const { runtime } = run.sam;
-    const digest = run.pending()[0]?.actionDigest as string;
     const requests = await runtime.pendingNamedApprovalRequests();
     expect(requests.map(({ party }) => party)).toEqual(people);
     expect(await runtime.reloadMandate(await run.tighter())).toMatchObject({ ok: true });
@@ -721,27 +733,6 @@ describe("a mandate's limits on the terms of an offer", () => {
     if (!request) throw new Error("a request expected");
     expect(await runtime.transmit(request, { send })).toMatchObject({ status: "refused" });
     expect(send).not.toHaveBeenCalled();
-    const answered = await runtime.submitOrganisationApproval(
-      await signStatement(run.cast.get(people[0] as string).actorKey, ORGANISATION_APPROVAL_TYP, {
-        type: "OrganisationApproval",
-        id: "urn:test:approval:ada",
-        actionDigest: digest,
-        signer: people[0],
-        actor: SAM.actor,
-        conversation: run.conversation,
-        issuedAt: "2026-11-13T09:00:00.000Z",
-        validUntil: "2026-11-13T10:00:00.000Z",
-      }),
-    );
-    expect(answered).toMatchObject({ disposition: "rejected", reason: "limit-exceeded" });
-    expect(answered.outbound.map(({ kind }) => kind)).toEqual(["refuse"]);
-    // The question is closed, also after a restart, and one stop is recorded.
-    expect(run.pending()).toEqual([]);
-    expect(run.limitStops()).toHaveLength(1);
-    runtime.close();
-    expect((await run.open()).pendingApprovals()).toEqual([]);
-    expect(run.stop()).toMatchObject({ reason: "limit-exceeded" });
-    expect(JSON.stringify(run.stop())).toContain("urn:test:limit:rate");
   });
 
   it("reports a term that is over its limit before one that cannot be read", async () => {
@@ -814,17 +805,26 @@ describe("a mandate's limits on the terms of an offer", () => {
       validUntil: "2026-11-13T10:00:00.000Z",
     });
 
-  it("keeps an open question until somebody answers, and then stops", async () => {
-    const ada = "urn:test:ada";
-    const run = await offer(TERMS, {
-      approval: true,
-      people: [ada],
-      recordPolicy: { period: "P30D" },
-    });
-    const { runtime, ledger } = run.sam;
+  const rowsOf = (run: Awaited<ReturnType<typeof offer>>, from = 0) =>
+    run.sam.ledger
+      .entries()
+      .slice(from)
+      .map(({ record }) => record as JsonObject);
+
+  it.each([
+    [undefined],
+    [{ period: "P30D" }],
+  ])("keeps a question open until its last answer, and then stops (record policy: %j)", async (recordPolicy) => {
+    const [ada, ben] = ["urn:test:ada", "urn:test:ben"] as const;
+    const run = await offer(TERMS, { approval: true, people: [ada, ben], recordPolicy });
     const digest = run.pending()[0]?.actionDigest as string;
-    const before = ledger.entries().length;
-    expect(await runtime.reloadMandate(await run.tighter())).toMatchObject({ ok: true });
+    const mandateJws = await run.tighter();
+    expect(await run.sam.runtime.reloadMandate(mandateJws)).toMatchObject({ ok: true });
+    const from = run.sam.ledger.entries().length;
+    run.sam.runtime.close();
+    const runtime = await run.open({ mandateJws, recordPolicy });
+    const kinds = () => rowsOf(run, from).map(({ type, outcome }) => outcome ?? type);
+
     // Neither a restart nor a signature that doesn't verify ends the question.
     expect((await runtime.recover()).outbound).toEqual([]);
     const [head, , tail] = (await signed(run, ada, digest)).split(".");
@@ -833,12 +833,23 @@ describe("a mandate's limits on the terms of an offer", () => {
       disposition: "rejected",
       outbound: [],
     });
-    expect(run.pending()).toHaveLength(1);
+    expect(runtime.pendingApprovals()).toHaveLength(1);
+
+    // One of two answers is recorded. Nobody is asked again and nothing is decided.
+    expect(await runtime.submitOrganisationApproval(await signed(run, ada, digest))).toMatchObject({
+      disposition: "pending-approval",
+      reason: "approval-required",
+      outbound: [],
+    });
+    expect(runtime.pendingApprovals()).toHaveLength(1);
+    expect(kinds()).toContain("organisation-approval");
+    expect(kinds()).not.toContain("approval-requested");
+    expect(kinds()).not.toContain("ask-principal");
     expect(run.limitStops()).toEqual([]);
 
-    const ended = await runtime.submitOrganisationApproval(await signed(run, ada, digest));
+    const last = await signed(run, ben, digest, "urn:test:approval:ben");
+    const ended = await runtime.submitOrganisationApproval(last);
     expect(ended).toMatchObject({
-      disposition: "rejected",
       reason: "limit-exceeded",
       peerReason: "not-authorised",
       detail: expect.stringContaining("rate"),
@@ -846,22 +857,66 @@ describe("a mandate's limits on the terms of an offer", () => {
     expect(ended.outbound.map(({ message }) => [message.kind, message.body])).toEqual([
       ["refuse", expect.objectContaining({ reason: "not-authorised" })],
     ]);
-    expect(run.pending()).toEqual([]);
+    expect(runtime.pendingApprovals()).toEqual([]);
     expect(run.limitStops()).toHaveLength(1);
-    const rows = ledger
-      .entries()
-      .slice(before)
-      .map(({ record }) => record as JsonObject);
-    expect(rows.filter(({ type }) => type === "organisation-approval")).toEqual([
-      expect.objectContaining({ actionDigest: digest, signer: ada }),
-    ]);
-    expect(rows.filter(({ type }) => type === "question-dropped")).toEqual([]);
-    // A signature that comes later meets a closed question.
-    expect(await runtime.submitOrganisationApproval(await signed(run, ada, digest))).toMatchObject({
+    const answers = rowsOf(run, from).filter(({ type }) => type === "organisation-approval");
+    expect(answers.map(({ signer }) => signer)).toEqual([ada, ben]);
+
+    // A new signature meets a closed question, also after a restart.
+    runtime.close();
+    const again = await run.open({ mandateJws, recordPolicy });
+    const late = await signed(run, ada, digest, "urn:test:approval:again");
+    expect(await again.submitOrganisationApproval(late)).toMatchObject({
       disposition: "rejected",
+      reason: "approval-denied",
       outbound: [],
     });
     expect(run.limitStops()).toHaveLength(1);
+  });
+
+  it.each([
+    [undefined],
+    [{ period: "P30D" }],
+  ])("refuses an answer by somebody whom the mandate no longer names (record policy: %j)", async (recordPolicy) => {
+    const [ada, ben] = ["urn:test:ada", "urn:test:ben"] as const;
+    const run = await offer(TERMS, { approval: true, people: [ada, ben], recordPolicy });
+    const { runtime } = run.sam;
+    const digest = run.pending()[0]?.actionDigest as string;
+    const narrow = await run.tighter(undefined, undefined, { approvers: [ben] });
+    expect(await runtime.reloadMandate(narrow)).toMatchObject({ ok: true });
+    const from = run.sam.ledger.entries().length;
+    expect(await runtime.submitOrganisationApproval(await signed(run, ada, digest))).toMatchObject({
+      disposition: "rejected",
+      reason: "approval-denied",
+      outbound: [],
+    });
+    expect(run.pending()).toHaveLength(1);
+    expect(rowsOf(run, from).filter(({ type }) => type === "organisation-approval")).toEqual([]);
+    expect(run.limitStops()).toEqual([]);
+    // One answer from Ben is all that the mandate now requires.
+    const answer = await signed(run, ben, digest, "urn:test:approval:ben");
+    expect(await runtime.submitOrganisationApproval(answer)).toMatchObject({
+      reason: "limit-exceeded",
+    });
+    expect(run.pending()).toEqual([]);
+  });
+
+  it.each([
+    ["mandate", 60_000, "2026-11-13T09:00:30.000Z"],
+    ["message", 86_400_000, undefined],
+  ])("does not name a limit once the %s itself has expired", async (_name, wait, validUntil) => {
+    const run = await offer(TERMS, { paper: true });
+    const { runtime } = run.sam;
+    const digest = run.pending()[0]?.actionDigest as string;
+    const narrow = await run.tighter(undefined, undefined, { validUntil });
+    expect(await runtime.reloadMandate(narrow)).toMatchObject({ ok: true });
+    run.advance(wait);
+    const released = await runtime.submitApproval(
+      await run.cast.approval(SAM.name, digest, run.conversation),
+    );
+    expect(released.outbound).toEqual([]);
+    expect(released.reason).not.toBe("limit-exceeded");
+    expect(run.limitStops()).toEqual([]);
   });
 
   it("lets an answer release the acceptance if a wider mandate comes first", async () => {

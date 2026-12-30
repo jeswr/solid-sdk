@@ -17863,8 +17863,10 @@ export class AgentRuntime {
         }
         const rule = ended?.rule ?? (waiting && this.namedApprovalRule(waiting, this.now()));
         if (!rule) return refuse("approval-denied");
-        // Check designation before an answer can enter the record or spend an id.
-        if (target) {
+        // Check designation before an answer can enter the record or spend an id. Over a
+        // limit the gate below isn't asked about the other answers, so it can't refuse this one.
+        const overTerm = waiting && this.heldTermFailure(waiting);
+        if (target || overTerm) {
           const conversation =
             ended?.conversation ?? waiting?.intent.conversation ?? a.conversation;
           const { valid } = this.designatedApprovals(
@@ -17933,9 +17935,15 @@ export class AgentRuntime {
         if (this.statusAnswers)
           await this.statusAnswers.readAction(waiting.intent, waiting.conversation);
         this.selectConversation(waiting.conversation);
-        // The answer can't lift a limit (MG-8), and nobody else is asked. The resumed step stops the
-        // action and closes the question. A mandate whose status isn't shown leaves it open.
-        const over = !this.statusAnswers?.refusal(a.actionDigest) && this.heldTermFailure(waiting);
+        // The question waits for its other answers. The gate would ask for them again.
+        if (
+          overTerm &&
+          !this.statusAnswers?.refusal(a.actionDigest) &&
+          this.designatedApprovals(waiting.intent, rule, this.now()).state === "missing"
+        ) {
+          this.persist();
+          return this.result("pending-approval", { reason: "approval-required", outbound: [] });
+        }
         this.submittedOrganisationApproval = submitted;
         let decision: AuthorisationDecision;
         try {
@@ -17968,7 +17976,7 @@ export class AgentRuntime {
         } finally {
           this.submittedOrganisationApproval = undefined;
         }
-        if (decision.outcome !== "permit" && !over) {
+        if (decision.outcome !== "permit") {
           const status = this.statusAnswers?.refusal(a.actionDigest);
           if (decision.outcome === "deny" || status)
             this.state.organisationApprovals[a.actionDigest] = prior;
@@ -18015,7 +18023,7 @@ export class AgentRuntime {
           for (const approval of this.state.organisationApprovals[a.actionDigest] ?? [])
             this.state.usedApprovals[approval.id] = true;
         this.persist();
-        return over ? { ...result, disposition: "rejected" } : result;
+        return result;
       } finally {
         this.resuming = false;
       }
@@ -18984,9 +18992,20 @@ export class AgentRuntime {
       }
     }
     // A held acceptance stays bound to the limits on the offer it accepts, whoever approves it and
-    // whatever else the mandate now says (MG-8).
+    // whatever else the mandate now says (MG-8). An expired message, or a mandate that is not in
+    // force, has its own reason below.
+    const now = this.now();
+    const current = this.mandate;
+    const inForce =
+      current &&
+      !this.mandateFailure &&
+      !this.isRevoked(current) &&
+      !instantBefore(now, current.mandate.validFrom) &&
+      instantBefore(now, current.mandate.validUntil) &&
+      instantBefore(now, message.expiresAt);
     const held = this.state.conversations[message.conversation];
-    const over = held && this.outbound.acceptedTermRefusal(message, this.operationOf(held));
+    const over =
+      inForce && held && this.outbound.acceptedTermRefusal(message, this.operationOf(held));
     if (over) {
       this.outbound.refuseQueuedRelease(message, over);
       return { reason: over.term.reason, detail: over.detail };
