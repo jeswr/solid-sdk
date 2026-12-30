@@ -78,6 +78,12 @@ code none of its clauses prints. It lists the codes that stand only in the text.
   `ans:excludesVersion` name published versions, so that a tool can decide them against what a
   configuration selects. When neither decides, the answer is unknown, and never yes.
 
+## The recorded runs
+
+The part [`flows`](src/parts/flows.ts) compares what a recording says with the model of a
+conversation. A match is no proof that the run followed the specification, and "not checked" means
+just that. See [`formal/flows`](../../docs/specs/agent/formal/flows/README.md).
+
 ## The overview tables
 
 [`formal/overview/checks-and-layers.ttl`](../../docs/specs/agent/formal/overview/checks-and-layers.ttl)
@@ -94,6 +100,11 @@ are written by hand. To check them, with Lean 4.33.0 on the path:
 ```sh
 bash docs/specs/agent/formal/lean/check.sh
 ```
+
+The part `proofs` holds [`results.ttl`](../../docs/specs/agent/formal/lean/results.ttl) to those
+proofs. Every theorem that a result names has to exist, and each guarantee needs a result for the
+architecture and for each published configuration. It writes `Answerable/Results.lean`, with which
+the build of the proofs compares the premises and the rules. The words of a result need a reader.
 
 [`lean-toolchain.lock`](lean-toolchain.lock) installs that version from conda-forge on Linux. A
 proof is about the model of the specification under the assumptions that it names. It does not

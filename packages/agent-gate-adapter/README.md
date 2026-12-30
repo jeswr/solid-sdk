@@ -197,11 +197,10 @@ canonical compact JWS that names that request's digest and the hash of that exac
 signed request; an answer to an earlier issuance (for example an older request a group
 writer put back) is refused. It first claims the answer by renaming it, so a newer answer
 is never deleted. It marks the answer `in-flight` before submission and `submitted`
-after, under the hash of its canonical form, so an answer counts once and a stop
-cannot lose one. The same answer can be handed to the engine more than once: claims a stopped
-process left behind are taken up again at the next poll, and an `in-flight` answer is submitted
-again as long as the same hold waits, also when the record already has the engine's approval row
-for it. It saves the outcome before
+after, under the hash of its canonical form, so the same answer is never submitted twice
+and a stop cannot lose one: claims a stopped process left behind are taken up again at
+the next poll, and an `in-flight` answer is submitted again unless the committed record
+already holds the engine's approval row for its exact bytes. It saves the outcome before
 removing any folder entry; a removal that fails is reported and does not stop other
 approvals. Answers that name another request or issuance, unreadable or non-canonical
 answer entries, already-submitted answers and answers the engine does not accept are
@@ -234,9 +233,8 @@ While the record is unsettled (rows past the saved checkpoint, for example after
 state save) the adapter neither publishes requests nor takes answers: the engine's pending
 entry may belong to a hold that is not on the record yet. Answers wait in the folder. An
 answer that went to the engine stays claimed and `in-flight` until the engine definitively
-refused it with its state saved, or until its hold was released or closed; a submission
-that throws, or that ends in a failed lookup with the hold still open, is submitted again at a
-later poll, and after a restart the engine's saved
+refused it with its state saved, or the saved record holds its approval row; a submission
+that throws is submitted again at a later poll, and after a restart the engine's saved
 state decides whether it is still waiting. Signed requests and prompts are kept while the record is unsettled
 and while a claimed answer names them, so a restart that restores the hold can still use
 the answer.

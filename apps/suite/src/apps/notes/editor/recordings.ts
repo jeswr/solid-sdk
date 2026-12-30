@@ -1,7 +1,7 @@
 // AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import type { Extensions, Node, NodeViewRenderer } from "@tiptap/react";
-import { recordingNodeView } from "../components/recording-player";
+import { recordingNodeView } from "../components/recording-in-note";
 import { noteImageSource } from "../lib/images";
 import { isRecording } from "../lib/recordings";
 import type { RestoreBody } from "../state/use-note-draft";

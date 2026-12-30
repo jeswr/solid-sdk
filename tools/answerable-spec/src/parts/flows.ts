@@ -1,16 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
-import { loadConversation } from "../flows/conversation.ts";
+import { decidedBefore, loadConversation } from "../flows/conversation.ts";
 import { checkOrder, compareWithTrace } from "../flows/flow.ts";
 import { graphOf } from "../flows/graph.ts";
 import { checkFields, checkParts, checkRecorded, checkSources } from "../flows/messages.ts";
-import { readTraces, replayTrace } from "../flows/traces.ts";
+import { observations, readTraces, replayTrace } from "../flows/traces.ts";
 import type { Finding, Part } from "../model.ts";
-
-/** Recorded messages that do not fit, each with the reason. One that fits again is a finding. */
-const KNOWN: Readonly<Record<string, string>> = {
-  "mortgage-main--one-proof-missing--commitments-agreement-credential valuer-agent":
-    "the profile agreement-credential asks for two proofs, and the conversation knows no profile",
-};
 
 /** The messages, the conversation and the flows in RDF, compared with the text and the traces. */
 const part: Part = {
@@ -28,22 +22,38 @@ const part: Part = {
     ];
     const notes: string[] = [];
 
+    const { rules, unknown } = decidedBefore(data);
+    findings.push(
+      ...unknown.map((where) => ({ where, what: "is decided before, and is no ans:CheckRule" })),
+    );
     let sides = 0;
-    const known = new Set<string>();
-    for (const trace of traces)
-      for (const { agent, misfit } of replayTrace(model, trace)) {
+    let misfits = 0;
+    let unknownSubjects = 0;
+    let unadmitted = 0;
+    for (const trace of traces) {
+      const seen = observations(trace);
+      unadmitted += seen.unadmitted;
+      findings.push(
+        ...seen.unjoined.map(({ seq, agent }) => ({
+          where: `${trace.name}[${seq}] ${agent}`,
+          what: "admits a message that is not one recorded arrival",
+        })),
+      );
+      for (const { agent, misfit, unchecked } of replayTrace(model, trace)) {
         sides++;
+        unknownSubjects += unchecked;
         if (!misfit) continue;
-        const name = `${trace.name} ${agent}`;
-        if (KNOWN[name]) known.add(name);
-        else findings.push({ where: `${trace.name}[${misfit.seq}] ${agent}`, what: misfit.what });
+        misfits++;
+        findings.push({ where: `${trace.name}[${misfit.seq}] ${agent}`, what: misfit.what });
       }
-    for (const name of Object.keys(KNOWN))
-      if (!known.has(name))
-        findings.push({ where: name, what: "fits now, so take it off the list" });
+    }
     notes.push(
-      `${traces.length} traces: ${recorded.messages} messages have the parts and fields of their kind, and ${sides - known.size} of ${sides} sides of a conversation fit`,
-      ...[...known].map((name) => `does not fit: ${name}: ${KNOWN[name]}`),
+      `${traces.length} traces: ${recorded.messages} messages have the parts and fields of their kind`,
+      `${sides} sides of a conversation: ${misfits > 0 ? `${misfits} have a message that does not match one transition` : "each message that was released or admitted matches one transition"}${unknownSubjects > 0 ? `, and ${unknownSubjects} receipts about something else were not checked` : ""}. Who owes a delivery under an agreement is not recorded, and is chosen for each side so that it fits`,
+      `the conversation is the phase that one side keeps, not the rule for admitting a message. ${rules.length} rules are decided before it, and only their existence is checked`,
+      `not judged: ${unadmitted} received messages that no gate admitted, and every deadline. The recordings have the time when a message was made, not when it was admitted, and not the deadline of an offer`,
+      "left out of the conversation: the rules of commitments 0.2 on the final answer and on the state of agreements, a change of an agreement, configuration proposals, standalone requests beside an open offer or an agreement (with challenges to such requests that were not admitted, and the retries), the reply after a failed integrity check, and performance outcomes. Deliveries and receipts are followed",
+      "the flows show structured deliveries only",
     );
 
     for (const flow of graphOf(data).all("Flow")) {
@@ -55,10 +65,11 @@ const part: Part = {
         findings.push({ where: flow.value, what: `there is no trace ${name}` });
         continue;
       }
-      const { findings: different, omitted } = compareWithTrace(data, flow.value, trace);
+      const { findings: different, omitted, unchecked } = compareWithTrace(data, flow.value, trace);
       findings.push(...different);
       notes.push(
         `"${flow.label}" is in ${name}${omitted.length ? `, and leaves out: ${omitted.join(", ")}` : ""}`,
+        ...unchecked.map(({ where, what }) => `not checked in ${name}: ${what} (${where})`),
       );
     }
 

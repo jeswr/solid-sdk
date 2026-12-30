@@ -6,7 +6,6 @@ import { Star } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useEffect, useState } from "react";
 import { encodeRef } from "@/lib/refs";
-import { thumbnailLines } from "../lib/convert/thumbnail";
 import type { DocsStore, DocumentEntry } from "../lib/model";
 import { ModifiedTime } from "./modified-time";
 
@@ -44,11 +43,16 @@ function Thumbnail({ url, store }: { url: string; store: Pick<DocsStore, "read">
     let active = true;
     setLines(null);
     void limited(
-      () => store.read(url),
+      async () => {
+        const stored = await store.read(url);
+        if (!stored || !active) return [];
+        const { thumbnailLines } = await import("../lib/convert/thumbnail");
+        return thumbnailLines(stored.data.body, stored.data.format);
+      },
       () => !active,
     ).then(
-      (stored) => {
-        if (active) setLines(stored ? thumbnailLines(stored.data.body, stored.data.format) : []);
+      (read) => {
+        if (active) setLines(read ?? []);
       },
       () => {
         if (active) setLines([]);

@@ -4,10 +4,10 @@ import Answerable.Basic
 /-!
 # Runs written out, and a way to check what they assume
 
-A guarantee whose hypotheses nobody can meet says nothing, and neither does a rule that makes no
-difference. So each guarantee comes with a run that meets every rule and assumption and in which
-something happens, and with one run for each rule and each assumption it uses, in which only that
-one fails and the guarantee is false. The kernel evaluates these runs (`decide`).
+The examples give satisfying runs and counterexamples for selected model switches and premises. G-4
+counterexamples illustrate checks also used by the approval branches of G-2 and G-3. They establish
+failure of G-4. There is no separate counterexample for dropping `Ordered`. The kernel evaluates these
+runs (`decide`).
 -/
 
 namespace Answerable
@@ -76,18 +76,19 @@ def Asm.check (env : Env D) (run : Run D) : Asm → Bool
           | _ => true
       | _ => true
   | .devicesHonest => (hist run).all fun (e, h) => match e.ev with
-      | .sign p _ (.approval ap) => !decide (ap.approver = p) || h.any fun e₁ => match e₁.ev with
-          | .ask p' r b => decide (p' = p) && decide (b = ap.covers)
-              && decide (ap.relies = r.unvouched) && h.any fun e₂ => match e₂.ev with
-                | .display p'' r' => decide (p'' = p) && decide (r' = r)
-                | _ => false
+      | .sign p _ (.approval ap) => !decide (ap.approver = p) || (hist h).any fun (e₂, g) =>
+          match e₂.ev with
+          | .display p' r => decide (p' = p) && decide (r.id = ap.request)
+              && decide (ap.relies = r.unvouched)
+              && g.any fun e₁ => decide (e₁.ev = .ask p r ap.covers)
           | _ => false
       | _ => true
-  | .statusHonest => run.all fun e' => match e'.ev with
-      | .status m k (.inForce i made exp) => (hist run).all fun (e, h) => match e.ev with
+  | .statusHonest => (hist run).all fun (e', h') => match e'.ev with
+      | .status m k (.inForce i made exp) => !statusKeyOk h' m k || (hist run).all fun (e, h) =>
+          match e.ev with
           | .sign _ k' s => !(decide (k' = k) && decide (s = .inForce i made exp))
               || decide (made ≤ e.time) && h.all fun e₀ => match e₀.ev with
-                  | .sign q _ s₀ => !(decide (q = m.principal) && decide (s₀ = .withdraw i))
+                  | .sign _ k₀ s₀ => !(statusKeyOk run m k₀ && decide (s₀ = .withdraw i))
                   | _ => true
           | _ => true
       | _ => true
@@ -122,23 +123,22 @@ theorem Asm.check_sound {env : Env D} {run : Run D} (a : Asm)
     intro h t p k ap o e
     have := List.all_eq_true.1 c _ (mem_hist.1 o)
     simp only [e, decide_true, Bool.not_true, Bool.false_or] at this
-    obtain ⟨⟨t₁, e₁⟩, m₁, p₁⟩ := List.any_eq_true.1 this
-    cases e₁ <;> simp only [Bool.false_eq_true] at p₁
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at p₁
-    obtain ⟨⟨⟨rfl, rfl⟩, u⟩, p₂⟩ := p₁
-    obtain ⟨⟨t₂, e₂⟩, m₂, p₂⟩ := List.any_eq_true.1 p₂
+    obtain ⟨⟨⟨t₂, e₂⟩, g⟩, m₂, p₂⟩ := List.any_eq_true.1 this
     cases e₂ <;> simp only [Bool.false_eq_true] at p₂
     simp only [Bool.and_eq_true, decide_eq_true_eq] at p₂
-    obtain ⟨rfl, rfl⟩ := p₂
-    exact ⟨t₁, t₂, _, m₁, m₂, u⟩
+    obtain ⟨⟨⟨rfl, i⟩, u⟩, p₁⟩ := p₂
+    obtain ⟨⟨t₁, e₁⟩, m₁, p₁⟩ := List.any_eq_true.1 p₁
+    obtain rfl := of_decide_eq_true p₁
+    exact ⟨g, t₁, t₂, _, mem_hist.2 m₂, m₁, i, u⟩
   | statusHonest =>
-    intro h t m k made exp h' t' o' q o
-    have := List.all_eq_true.1 c _ o'.mem
+    intro h t m k made exp h' t' o' sk q o
+    have := List.all_eq_true.1 c _ (mem_hist.1 o')
+    simp only [statusKeyOk_iff.2 sk, Bool.not_true, Bool.false_or] at this
     have := List.all_eq_true.1 this _ (mem_hist.1 o)
     simp only [decide_true, Bool.and_self, Bool.not_true, Bool.false_or, Bool.and_eq_true,
       decide_eq_true_eq] at this
-    refine ⟨this.1, fun t₀ k₀ m₀ => ?_⟩
-    simpa using List.all_eq_true.1 this.2 _ m₀
+    refine ⟨this.1, fun t₀ q₀ k₀ sk₀ m₀ => ?_⟩
+    simpa [statusKeyOk_iff.2 sk₀] using List.all_eq_true.1 this.2 _ m₀
 
 /-- The assumptions of a run that is written out, by evaluation. -/
 theorem allBut_of_check {but : List Asm} {env : Env D} {run : Run D}
@@ -171,9 +171,11 @@ def world : Env Action where
   digest := id
   clock := id
   gives n k _ := decide (n = k)
-  accepts n _ _ := decide (n = 5)
+  accepts n _ s _ := decide (n = 5) && decide (s ≠ 3)
+  needs a := if a.object = 8 then [(1, 4)] else []
   recipientOk n _ := decide (n ≠ 3)
-  maxAge _ := 5
+  plain o := decide (o ≠ 13)
+  maxAge _ := 10
   canKeep ds := !ds.contains 99
   mayRely k := decide (k = 7)
 

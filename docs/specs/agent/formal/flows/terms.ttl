@@ -12,13 +12,11 @@
 ans:MessagePart a owl:Class ; vs:term_status "unstable" ; rdfs:label "Message part" ;
     rdfs:comment "A part of the verifiable message (Core section 4.1): the carriage, which is never trusted, or one of the six signed parts." .
 ans:ConversationState a owl:Class ; vs:term_status "unstable" ; rdfs:label "Conversation state" ;
-    rdfs:comment "Where one side of a conversation stands. Each side keeps its own state, and the two can differ while a message is on its way." .
-ans:LocalEvent a owl:Class ; vs:term_status "unstable" ; rdfs:label "Local event" ;
-    rdfs:comment "Something other than a message that changes the state of one side, such as an approval that is asked for." .
+    rdfs:comment "The phase that one side keeps for a conversation. Each side keeps its own, and the two can differ while a message is on its way." .
 ans:Transition a owl:Class ; vs:term_status "unstable" ; rdfs:label "Transition" ;
-    rdfs:comment "A change of state of one side that a message or a local event causes. A message that no transition allows is refused and leaves the state as it was." .
+    rdfs:comment "A local phase update for a released outbound message or an admitted inbound message. The interpreter requires at most one matching transition for each fully specified event and pre-state. A missing match identifies a gap in this model." .
 ans:Guard a owl:Class ; vs:term_status "unstable" ; rdfs:label "Guard" ;
-    rdfs:comment "A condition on a message and on what this side remembers of the conversation. The interpreter in tools/answerable-spec decides it." .
+    rdfs:comment "A selector on an event and local record. Reference selectors use the established sender and message identifier. The applicable profile and gate supply the checked facts used by the selector." .
 ans:Effect a owl:Class ; vs:term_status "unstable" ; rdfs:label "Effect" ;
     rdfs:comment "What this side remembers after a transition, besides its state." .
 ans:Direction a owl:Class ; vs:term_status "unstable" ; rdfs:label "Direction" ;
@@ -35,10 +33,13 @@ ans:MessageStep a owl:Class ; vs:term_status "unstable" ; rdfs:label "Message st
     rdfs:comment "A step in which one agent sends a message to another." ;
     rdfs:subClassOf ans:Step .
 ans:ApprovalRequestStep a owl:Class ; vs:term_status "unstable" ; rdfs:label "Approval request" ;
-    rdfs:comment "A step in which an agent asks an approver to approve one exact action (CORE-E-7)." ;
+    rdfs:comment "A step in which an agent asks an approver to approve one or more exact actions, as CORE-E-7 permits." ;
     rdfs:subClassOf ans:Step .
 ans:ApprovalStep a owl:Class ; vs:term_status "unstable" ; rdfs:label "Approval" ;
     rdfs:comment "A step in which an approver answers an approval request." ;
+    rdfs:subClassOf ans:Step .
+ans:ApprovalCancellationStep a owl:Class ; vs:term_status "unstable" ; rdfs:label "Approval cancellation" ;
+    rdfs:comment "A local event that closes a pending approval question without an answer." ;
     rdfs:subClassOf ans:Step .
 ans:LookupStep a owl:Class ; vs:term_status "unstable" ; rdfs:label "Lookup" ;
     rdfs:comment "A step in which an agent looks a party or a fact up in a source of its own choice." ;
@@ -63,10 +64,6 @@ ans:onKind a rdf:Property ; vs:term_status "unstable" ; rdfs:label "On kind" ;
     rdfs:comment "The kind of message that causes the transition." ;
     rdfs:domain ans:Transition ;
     rdfs:range skos:Concept .
-ans:onEvent a rdf:Property ; vs:term_status "unstable" ; rdfs:label "On event" ;
-    rdfs:comment "The local event that causes the transition." ;
-    rdfs:domain ans:Transition ;
-    rdfs:range ans:LocalEvent .
 ans:direction a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Direction" ;
     rdfs:comment "Whether this side sent or received the message that causes the transition." ;
     rdfs:domain ans:Transition ;
@@ -80,21 +77,17 @@ ans:to a rdf:Property ; vs:term_status "unstable" ; rdfs:label "To" ;
     rdfs:domain ans:Transition ;
     rdfs:range ans:ConversationState .
 ans:guard a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Guard" ;
-    rdfs:comment "A condition that must hold. All guards of a transition must hold." ;
+    rdfs:comment "A condition that must hold for this transition to match. All guards of a transition must hold." ;
     rdfs:domain ans:Transition ;
     rdfs:range ans:Guard .
+ans:decidedBefore a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Decided before" ;
+    rdfs:comment "A rule that a gate applies before a message becomes an event of this model. The link says neither when the rule applies nor in which order. The rule itself says so." ;
+    rdfs:domain ans:Guard ;
+    rdfs:range ans:CheckRule .
 ans:effect a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Effect" ;
     rdfs:comment "What this side remembers after the transition." ;
     rdfs:domain ans:Transition ;
     rdfs:range ans:Effect .
-ans:refusalReason a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Refusal reason" ;
-    rdfs:comment "The reason code for a message that fails this guard. A guard without one only chooses between transitions." ;
-    rdfs:domain ans:Guard ;
-    rdfs:range skos:Concept .
-ans:elsewhereReason a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Elsewhere reason" ;
-    rdfs:comment "The reason code for a message that means this transition, in a state where the transition does not start. Without it the code is protocol-violation." ;
-    rdfs:domain ans:Transition ;
-    rdfs:range skos:Concept .
 ans:statedBy a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Stated by" ;
     rdfs:comment "A numbered clause that states this rule, or part of it." ;
     rdfs:range ans:Clause .
@@ -205,6 +198,22 @@ ans:names a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Names" ;
     rdfs:comment "The step whose message the body names." ;
     rdfs:domain ans:MessageStep ;
     rdfs:range ans:MessageStep .
+ans:namesAgreementFrom a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Names agreement from" ;
+    rdfs:comment "The body names the agreement identified by this acceptance step." ;
+    rdfs:domain ans:MessageStep ;
+    rdfs:range ans:MessageStep .
+ans:answersChallengeNeeds a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Answers challenge needs" ;
+    rdfs:comment "The retry names the needs node of this challenge step and echoes its nonce. The needs node has an identifier of its own, which is not that of the message." ;
+    rdfs:domain ans:MessageStep ;
+    rdfs:range ans:MessageStep .
+ans:asksToApprove a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Asks to approve" ;
+    rdfs:comment "The document for which a challenge asks a stronger approval: the mandate, where its approval is too weak. The gate that sends the challenge knows this. The needs in the message do not say it." ;
+    rdfs:domain ans:MessageStep ;
+    rdfs:range ans:Document .
+ans:renewsRequest a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Renews request" ;
+    rdfs:comment "The step sends the same request content under a fresh message identifier." ;
+    rdfs:domain ans:MessageStep ;
+    rdfs:range ans:MessageStep .
 ans:part a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Part" ;
     rdfs:comment "A part of the message of a step." ;
     rdfs:domain ans:MessageStep ;
@@ -245,7 +254,7 @@ ans:namesKey a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Names key"
     rdfs:domain ans:Document ;
     rdfs:range ans:Key .
 ans:namesAction a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Names action" ;
-    rdfs:comment "The exact action that an approval is for (CORE-E-7)." ;
+    rdfs:comment "An exact action that an approval is for (CORE-E-7). The approval holds a description of the action, and not the digest of the message that carries the approval. For an acceptance, the description has the digest of the terms." ;
     rdfs:subPropertyOf ans:refersTo ;
     rdfs:domain ans:Document ;
     rdfs:range ans:Step .
@@ -267,7 +276,7 @@ ans:approver a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Approver" 
     rdfs:domain ans:Step ;
     rdfs:range ans:Entity .
 ans:forAction a rdf:Property ; vs:term_status "unstable" ; rdfs:label "For action" ;
-    rdfs:comment "The step that the approval is about." ;
+    rdfs:comment "A step that the approval is about. One question can show more than one exact action, and each is bound by its own digest (CORE-E-7)." ;
     rdfs:domain ans:Step ;
     rdfs:range ans:Step .
 ans:produces a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Produces" ;
@@ -288,9 +297,14 @@ ans:register a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Register" 
     rdfs:domain ans:LookupStep ;
     rdfs:range ans:Entity .
 ans:about a rdf:Property ; vs:term_status "unstable" ; rdfs:label "About" ;
-    rdfs:comment "What is looked up." ;
-    rdfs:domain ans:LookupStep ;
+    rdfs:comment "The subject of a step." ;
+    rdfs:domain ans:Step ;
     rdfs:range rdfs:Resource .
+
+ans:recordReason a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Record reason" ;
+    rdfs:comment "The reason code that the agent's own record gives for this step. It is no reply to anyone." ;
+    rdfs:domain ans:Step ;
+    rdfs:range skos:Concept .
 
 ans:Sent a ans:Direction ; rdfs:label "Sent" ; rdfs:comment "This side sent the message." .
 ans:Received a ans:Direction ; rdfs:label "Received" ; rdfs:comment "This side received the message." .
