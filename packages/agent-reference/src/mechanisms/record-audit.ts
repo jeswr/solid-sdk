@@ -453,7 +453,7 @@ async function verifyLinks(
     const combined = binding.intent && binding.ruleDigest && binding.approval === link.id;
     const other = link.actionDigest !== release.actionDigest && link.id !== pairedApproval;
     // The question about the reply itself can have the purpose of the request that it answers.
-    const reply = combined || (other && binding.replyContext && binding.approval === link.id);
+    const reply = combined || (other && binding.replyContext);
     // An action that states no purpose leaves it to the question about the message.
     const stated = reply ? held.known : release.action.purpose !== undefined;
     const expected = reply ? held.purpose : release.action.purpose;

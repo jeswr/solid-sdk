@@ -80,7 +80,11 @@ function heldPacket(f: ReplyFixture, result: StepResult): MessagePacket {
   return packet;
 }
 
-async function heldActionAndText(inheritedPurpose = false) {
+async function heldActionAndText(
+  inheritedPurpose = false,
+  actionPurpose = purpose,
+  extra: Partial<AgentRuntimeOptions> = {},
+) {
   const f = await fixture({ mandateAsk: true, note: false });
   const original = decodeCompactPayload(await f.signedMandate(true)) as unknown as ReturnType<
     ReturnType<typeof mandateOf>
@@ -111,6 +115,7 @@ async function heldActionAndText(inheritedPurpose = false) {
           ? { effect: "prohibited", reason: "temporary action stop" }
           : solidOdrlEngine.evaluate(policy, request),
     },
+    ...extra,
   });
   const incoming = await runtime.receive(
     await craftSigned(f.peer, {
@@ -122,6 +127,7 @@ async function heldActionAndText(inheritedPurpose = false) {
   const conversation = required(incoming.conversation);
   const intent: ActionIntent = {
     ...plan(incoming).intent,
+    purpose: actionPurpose,
     parameters: {},
     ...(inheritedPurpose ? { purpose: undefined } : {}),
   };
@@ -166,6 +172,34 @@ it("audits a real action approval and text approval with inherited purpose, incl
     id: out.id,
   });
   expect(await f.runtime.auditRecord()).toMatchObject({ ok: true, outside: [] });
+  f.runtime.close();
+});
+
+it("audits both approvals of a reply whose request has another purpose than its action", async () => {
+  const configuration = {
+    ...BASELINE,
+    versions: { "usage-control": "0.2", commitments: "0.2" },
+    vocabularies: ["uses", "purposes"].map(
+      (name) => `https://answerableagents.org/ns/vocab/${name}/0.1`,
+    ),
+  };
+  const f = await heldActionAndText(false, "urn:purpose:booking", {
+    gates: { configuration, taskId: task, name: String },
+  });
+  const [out] = (await f.runtime.submitApproval(await f.approve(f.document))).outbound;
+  const row = required(
+    f.ledger
+      .entries()
+      .find(({ record }) => record.type === "message-out" && record.id === required(out).id),
+  ).record;
+  expect(row.approvalBinding).toMatchObject({
+    replyContext: { request: required(out).message.inReplyTo, requestPurpose: purpose },
+    links: [
+      { actionDigest: actionDigest(f.intent) },
+      { actionDigest: required(f.document.pendingApproval).actionDigest },
+    ],
+  });
+  expect(await f.runtime.auditRecord()).toMatchObject({ judged: 1, inside: 1, outside: [] });
   f.runtime.close();
 });
 

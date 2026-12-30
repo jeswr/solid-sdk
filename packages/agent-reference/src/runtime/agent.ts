@@ -8109,6 +8109,8 @@ export class AgentRuntime {
   private isRequest(
     row: LedgerEntry["record"],
     subject: { actionDigest?: string; messageDigest?: string },
+    /** A question that closes gets its closing decision also without a record policy. */
+    closing = false,
   ) {
     if (row.producer === "core") return false;
     if (row.type === "approval-requested")
@@ -8116,7 +8118,7 @@ export class AgentRuntime {
         ? row.actionDigest === subject.actionDigest
         : !row.actionDigest && row.messageDigest === subject.messageDigest;
     return (
-      this.keepsRecordByPolicy() &&
+      (closing || this.keepsRecordByPolicy()) &&
       !!subject.actionDigest &&
       (row.type === "trust-requested"
         ? row.digest === subject.actionDigest
@@ -8126,11 +8128,14 @@ export class AgentRuntime {
   }
 
   /** The last question on this subject, and only the entries that came after it. */
-  private heldQuestion(question: Pick<RecordQuestion, "actionDigest" | "messageDigest">) {
+  private heldQuestion(
+    question: Pick<RecordQuestion, "actionDigest" | "messageDigest">,
+    closing = false,
+  ) {
     const { actionDigest, messageDigest } = question;
     const subject = actionDigest ? { actionDigest } : { messageDigest };
     const entries = this.auditEntries();
-    const request = entries.findLastIndex(({ record }) => this.isRequest(record, subject));
+    const request = entries.findLastIndex(({ record }) => this.isRequest(record, subject, closing));
     const about = this.rowAbout(entries[request]?.record);
     const matches = (row: LedgerEntry["record"]) =>
       actionDigest ? row.actionDigest === actionDigest : row.messageDigest === messageDigest;
@@ -8191,7 +8196,10 @@ export class AgentRuntime {
 
   private finishHold(question: RecordQuestion, reason: string, closesWithoutAnswer = false): void {
     const { conversation, expiresAt } = question;
-    const { subject, about, dropped, answer, hold } = this.heldQuestion(question);
+    const { subject, about, dropped, answer, hold } = this.heldQuestion(
+      question,
+      closesWithoutAnswer,
+    );
     if (dropped) return;
     const at = this.now();
     if (hold?.record.outcome === "ask-principal") {
@@ -21325,6 +21333,10 @@ export class AgentRuntime {
         approval: approval.id,
         approvals: links.map((a) => a.id),
         intentDigest: actionDigest(approvedIntent!),
+        // The question about the message keeps the purpose of the request that it answers.
+        ...(approvalBindingRecord?.replyContext
+          ? { replyContext: approvalBindingRecord.replyContext }
+          : {}),
         termsDigest: approval.releaseBinding.termsDigest ?? null,
         message: message.id,
         messageDigest: preparedDigest,
@@ -22254,10 +22266,11 @@ export class AgentRuntime {
       const { announce } = sealed;
       payment = sealed.payment;
       if (payment) {
-        // The row names the rule that the payment is charged to. A change after this stops the
-        // release, also when the row is not written yet.
+        // The row names the rule that the payment is charged to. Without a mirror the row is
+        // already written, and it keeps its own basis: a rule that changed since stops the
+        // release, and so does one that changes after this.
         lastDecision = payment.decision;
-        recordedBasis = releaseBasis();
+        recordedBasis ??= releaseBasis();
       }
       if (relayed) {
         this.recordItemTransfer(message, conv, false);

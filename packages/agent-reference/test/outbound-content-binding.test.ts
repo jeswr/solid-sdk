@@ -1131,6 +1131,35 @@ it.each([
   expect(types.filter((type) => type === "payment-reservation-released")).toHaveLength(1);
 });
 
+it("stops a payment whose rule ends between its delivery row and its reservation", async () => {
+  const f = await fixture({ nextRule: true, payment: true });
+  const evidence = await f.admit("urn:statement:catalogue", { subject });
+  const before = f.store.load();
+  const gate = f.runtime["outbound"];
+  const ensure = gate.ensureRecord.bind(gate);
+  let advanced = false;
+  // Without a mirror, the delivery row comes first. This is the last wait before the payment.
+  const rowWritten = () =>
+    records(f).some((r) => r.type === "message-out" && r.conversation === releaseConversation);
+  const wait = vi.spyOn(gate, "ensureRecord").mockImplementation((...args) => {
+    if (!advanced && rowWritten()) {
+      expect(ledgerTypes(f)).not.toContain("payment-reserved");
+      advanced = true;
+      f.advance(1000);
+    }
+    return ensure(...args);
+  });
+  refused(await f.send(evidence), "approval-mismatch");
+  wait.mockRestore();
+  expect(advanced).toBe(true);
+  const after = f.store.load();
+  for (const section of ["outbox", "paymentTotals", "paymentReservations"] as const)
+    expect(after[section], section).toEqual(before[section]);
+  const types = ledgerTypes(f);
+  expect(types).toContain("message-release-aborted");
+  expect(types.filter((type) => type === "payment-reservation-released")).toHaveLength(1);
+});
+
 it("keeps every admission scope instead of the last one written", async () => {
   const f = await fixture();
   const jws = await f.statement("urn:statement:catalogue");

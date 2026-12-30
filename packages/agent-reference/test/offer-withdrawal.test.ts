@@ -5123,6 +5123,47 @@ it("restarts between two waiting publications without publishing the first again
 });
 
 it.each([
+  ["", false],
+  [", also after a restart", true],
+])("closes a question about a sender on a stop without a record policy%s", async (_, restart) => {
+  const f = await fixture(quote, undefined, false, true, false);
+  const accept = await f.approveAccept();
+  const gates = required(f.a["options"].gates);
+  Object.assign(gates, { trust: { levels: ["own-list"], onUnknown: "ask-principal" } });
+  expect((await f.a.receive(accept.wire)).disposition).toBe("pending-approval");
+  const { digest } = required(Object.values(f.a.pendingTrustRequests())[0]);
+  let runtime = f.a;
+  if (restart) {
+    f.a.close();
+    runtime = await f.open(offeror);
+  }
+  const { ledger } = required(f.stores.get(offeror.name));
+  await runtime.stop(
+    await signPrincipalInstruction(f.cast.get(offeror.name).ownerKey, {
+      type: "PrincipalInstruction",
+      actor: offeror.actor,
+      issuer: offeror.party,
+      action: "stop",
+      sequence: 1,
+      issuedAt: f.now().toISOString(),
+      validUntil: new Date(f.now().getTime() + 3600000).toISOString(),
+    }),
+  );
+  const rows = ledger.entries().map((entry) => entry.record);
+  const reason = "stopped-by-principal";
+  expect(rows).toContainEqual(
+    expect.objectContaining({ type: "gate-decision", outcome: "refuse", reason }),
+  );
+  expect(rows).toContainEqual(
+    expect.objectContaining({ type: "question-dropped", actionDigest: digest, reason }),
+  );
+  expect(rows).not.toContainEqual(
+    expect.objectContaining({ type: "approval", actionDigest: digest }),
+  );
+  runtime.close();
+});
+
+it.each([
   "sender-established",
   "expired",
   "stopped-by-principal",
