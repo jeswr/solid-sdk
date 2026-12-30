@@ -7835,6 +7835,7 @@ it("answers an acceptance in a refused configuration with one signed refusal", a
     kind: "refuse",
     body: { ref: accept.id, reason: "unsupported-configuration" },
   });
+  expect(refusal.message.body).not.toHaveProperty("accepted");
   expect((await f.a.receive(accept.wire)).outbound.map((o) => o.wire)).toEqual([refusal.wire]);
   f.a.close();
   const a = await f.open(offeror);
@@ -7847,12 +7848,8 @@ it("answers an acceptance in a refused configuration with one signed refusal", a
   f.b.close();
 });
 
-it.each([
-  "at once",
-  "after a restart",
-])("refuses a configuration by reference where the mandate forbids free text, %s", async (when) => {
-  const f = await fixture(quote, undefined, false, true);
-  const accept = await f.approveAccept();
+/** The offeror's mandate forbids the use that a free text would be released under. */
+const forbidText = async (f: Awaited<ReturnType<typeof fixture>>) => {
   const agent = f.cast.get(offeror.name);
   const mandate = required(f.a["mandate"]).mandate;
   const prohibitions = [
@@ -7865,9 +7862,18 @@ it.each([
   });
   f.cast.agents.set(offeror.name, { ...agent, mandateJws });
   expect(await f.a.reloadMandate(mandateJws)).toMatchObject({ ok: true });
+};
+
+it.each([
+  "at once",
+  "when the first try to release it fails",
+])("refuses a configuration by reference where the mandate forbids free text, %s", async (when) => {
+  const f = await fixture(quote, undefined, false, true);
+  const accept = await f.approveAccept();
+  await forbidText(f);
   weaker(f);
   let a = f.a;
-  if (when === "after a restart") {
+  if (when !== "at once") {
     a["releaseAnswer"] = async () => {
       throw new Error("disk full");
     };
@@ -7880,6 +7886,44 @@ it.each([
     { kind: "refuse", body: { ref: accept.id, reason: "unsupported-configuration" } },
   ]);
   a.close();
+  f.b.close();
+});
+
+it("names a declined acceptance to the gate where the mandate forbids free text", async () => {
+  const f = await fixture(quote, undefined, false, true, true, { configurationApproval: true });
+  const accept = await f.approveAccept();
+  weaker(f);
+  const { actionDigest } = required((await f.a.receive(accept.wire)).pendingApproval);
+  await forbidText(f);
+  const { outbound } = await f.a.submitApproval(
+    await f.cast.approval(offeror.name, actionDigest, f.conversation, "deny"),
+  );
+  expect(outbound.map(({ message }) => message)).toMatchObject([
+    { kind: "refuse", body: { ref: accept.id } },
+  ]);
+  f.a.close();
+  f.b.close();
+});
+
+it("gives the final refusal in each direct HTTP response", async () => {
+  const f = await fixture(quote, undefined, false, true);
+  const accept = await f.approveAccept();
+  weaker(f);
+  const binding = new DirectHttpBinding(f.a);
+  const answerTo = async (wire: Parameters<typeof carriageBytes>[0]) => {
+    const { status, body } = await binding.handle(directHttpRequest(carriageBytes(wire)));
+    expect(status).toBe(200);
+    return Buffer.from(body as Uint8Array).toString();
+  };
+  const first = await answerTo(accept.wire);
+  expect(first).toContain("unsupported-configuration");
+  expect(await answerTo(accept.wire)).toBe(first);
+  const second = await craftSigned(f.cast.get(offeree.name), {
+    ...accept.message,
+    id: "urn:test:second",
+  });
+  expect(await answerTo(second)).toContain("conversation-closed");
+  f.a.close();
   f.b.close();
 });
 
@@ -8015,9 +8059,11 @@ it("keeps an offer for the acceptance that waits when another one has a refused 
   undecided.mockRestore();
   const other = (id: string) => craftSigned(f.cast.get(offeree.name), { ...accept.message, id });
   withOtherIdentity(f.a);
-  expect((await f.a.receive(await other("urn:test:second"))).outbound[0]?.message).toMatchObject({
-    kind: "indeterminate",
-    body: { reason: "missing-context", ref: "urn:test:second" },
+  // After a failed integrity check nothing but a refusal may go, and the offer is still open.
+  expect(await f.a.receive(await other("urn:test:second"))).toMatchObject({
+    disposition: "pending-approval",
+    reason: "missing-context",
+    outbound: [],
   });
   expect((await f.a.receive(accept.wire)).outbound[0]?.kind).toBe("receipt");
   withOtherIdentity(f.a);

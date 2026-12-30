@@ -3580,6 +3580,8 @@ export class AgentRuntime {
     ],
   ) {
     const offer = this.state.recordMessages[msg.body.proposal]!;
+    // The answer names the acceptance, and the gate may not have seen its identifier yet.
+    this.gateMemory.rememberIdentifiers(msg.conversation, [msg.id]);
     offer.settledAccept = msg.id;
     offer.settledDigest = digestOf(msg);
     const seen = this.state.seen[msg.id];
@@ -10915,6 +10917,7 @@ export class AgentRuntime {
               if (!(error instanceof MessageReleaseError)) throw error;
               this.persist();
               return this.result("duplicate", {
+                messageId: msg.id,
                 outbound,
                 reason: error.result.reason,
                 detail: error.result.detail,
@@ -10924,6 +10927,7 @@ export class AgentRuntime {
         }
         this.persist();
         return this.result("duplicate", {
+          messageId: msg.id,
           outbound,
           reason: offer.refusalReason,
           ...(pending && { pendingApproval: pending }),
@@ -12446,6 +12450,12 @@ export class AgentRuntime {
     if (!reason) return;
     if (checked) admission.passIntegrity(checked);
     admission.refuse(reason, "The offer already has an acceptance.");
+    // CORE-E-9: after a failed integrity check the only answer is a refusal. The acceptor sends
+    // its message again, and gets one once the offer is settled.
+    if (!checked && reason === "missing-context") {
+      this.persist();
+      return this.result("pending-approval", { reason, outbound: [] });
+    }
     const temporary = !this.state.conversations[msg.conversation];
     if (temporary) this.restoreClosedOffer(msg);
     try {
@@ -12455,7 +12465,7 @@ export class AgentRuntime {
         { ref: msg.id, reason },
         { inReplyTo: msg.id, force: true, provisional: true },
       );
-      return this.result("accepted", { reason, outbound: [answer] });
+      return this.result("accepted", { messageId: msg.id, reason, outbound: [answer] });
     } finally {
       if (temporary) delete this.state.conversations[msg.conversation];
     }
@@ -12502,11 +12512,9 @@ export class AgentRuntime {
         : "The offered configuration is outside the receiver’s acceptance policy.",
     );
     if (!this.state.conversations[msg.conversation]) this.restoreClosedOffer(msg);
-    // The answer names the acceptance, and the gate has not seen its identifier yet.
-    this.gateMemory.rememberIdentifiers(msg.conversation, [msg.id]);
     const { outbound } = await this.releaseAnswer(this.decideOffer(msg, reason, undefined, replay));
     this.persist();
-    return this.result("rejected", { reason, outbound });
+    return this.result("rejected", { messageId: msg.id, reason, outbound });
   }
 
   private async refuseConfiguration(
@@ -23062,7 +23070,9 @@ export class AgentRuntime {
     );
     if (
       (kind === "refuse" || kind === "unsupported" || kind === "indeterminate") &&
-      (body as { reason?: string }).reason === "unsupported-configuration"
+      (body as { reason?: string }).reason === "unsupported-configuration" &&
+      // The final answer to an acceptance settles the offer, so a list is of no use to the peer.
+      !(kind === "refuse" && this.settlement(replyTo ?? ""))
     ) {
       body = {
         ref: (body as { ref: Iri }).ref,
