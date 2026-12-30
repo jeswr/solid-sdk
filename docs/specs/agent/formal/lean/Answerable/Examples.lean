@@ -76,11 +76,11 @@ def Asm.check (env : Env D) (run : Run D) : Asm → Bool
           | _ => true
       | _ => true
   | .devicesHonest => (hist run).all fun (e, h) => match e.ev with
-      | .sign p _ (.approval ap) => !decide (ap.approver = p) || h.any fun e₁ => match e₁.ev with
-          | .ask p' r b => decide (p' = p) && decide (b = ap.covers)
-              && decide (ap.relies = r.unvouched) && h.any fun e₂ => match e₂.ev with
-                | .display p'' r' => decide (p'' = p) && decide (r' = r)
-                | _ => false
+      | .sign p _ (.approval ap) => !decide (ap.approver = p) || (hist h).any fun (e₂, g) =>
+          match e₂.ev with
+          | .display p' r => decide (p' = p) && decide (r.id = ap.request)
+              && decide (ap.relies = r.unvouched)
+              && g.any fun e₁ => decide (e₁.ev = .ask p r ap.covers)
           | _ => false
       | _ => true
   | .statusHonest => run.all fun e' => match e'.ev with
@@ -122,15 +122,13 @@ theorem Asm.check_sound {env : Env D} {run : Run D} (a : Asm)
     intro h t p k ap o e
     have := List.all_eq_true.1 c _ (mem_hist.1 o)
     simp only [e, decide_true, Bool.not_true, Bool.false_or] at this
-    obtain ⟨⟨t₁, e₁⟩, m₁, p₁⟩ := List.any_eq_true.1 this
-    cases e₁ <;> simp only [Bool.false_eq_true] at p₁
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at p₁
-    obtain ⟨⟨⟨rfl, rfl⟩, u⟩, p₂⟩ := p₁
-    obtain ⟨⟨t₂, e₂⟩, m₂, p₂⟩ := List.any_eq_true.1 p₂
+    obtain ⟨⟨⟨t₂, e₂⟩, g⟩, m₂, p₂⟩ := List.any_eq_true.1 this
     cases e₂ <;> simp only [Bool.false_eq_true] at p₂
     simp only [Bool.and_eq_true, decide_eq_true_eq] at p₂
-    obtain ⟨rfl, rfl⟩ := p₂
-    exact ⟨t₁, t₂, _, m₁, m₂, u⟩
+    obtain ⟨⟨⟨rfl, i⟩, u⟩, p₁⟩ := p₂
+    obtain ⟨⟨t₁, e₁⟩, m₁, p₁⟩ := List.any_eq_true.1 p₁
+    obtain rfl := of_decide_eq_true p₁
+    exact ⟨g, t₁, t₂, _, mem_hist.2 m₂, m₁, i, u⟩
   | statusHonest =>
     intro h t m k made exp h' t' o' q o
     have := List.all_eq_true.1 c _ o'.mem

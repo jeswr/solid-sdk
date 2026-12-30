@@ -142,7 +142,7 @@ theorem g2_text
     (rk : R.keyLookup = true) (rn : R.named = true)
     (ra : R.approver = true) (re : R.exact = true) (rv : R.approvalExpiry = true)
     (ro : R.once = true) (rb : R.builtFromAction = true) (rp : R.oneOrPair = true)
-    (rq : R.pairOrder = true)
+    (rq : R.pairOrder = true) (rj : R.newRequest = true)
     (a1 : Mediated run) (a1' : MediatedIn run) (a8 : StateKept run) (a9 : ClockTrue env)
     (a10 : DevicesHonest run) (a14 : Unforgeable run) (a14' : DigestExact env)
     (a15 : KeysAreParties env run) : G2Text env run := by
@@ -171,7 +171,7 @@ theorem g2_text
         ((mem_mem_iff (a8.sub o.suffix)).2 ⟨hl, rfl⟩)
       exact Terms.allows_of_atLeast le this
     · exact absurd (cl _ (inMem hm)) (by simp)
-  | approved m ap => exact (na ⟨m, ap, g4_exact_approval f rk rn ra re rv ro rb rp rq a8 a9 a10 a14 a14' a15 h t x
+  | approved m ap => exact (na ⟨m, ap, g4_exact_approval f rk rn ra re rv ro rb rp rq rj a8 a9 a10 a14 a14' a15 h t x
       m ap o hb⟩).elim
   | publicRead =>
     simp only [hb, rr, req_true, Bool.and_eq_true] at ck

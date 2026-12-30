@@ -20,18 +20,24 @@ approval. It breaks G-1, and the row of G-4 in `07-threat-model.md` leaves out A
 namespace Answerable
 variable {D : Type} [DecidableEq D] {env : Env D} {R : Rules} {run : Run D}
 
+/-- Approval `ap` answers request `r`: the gate asked for these digests, then the device of the approver
+showed them `r`, and then they signed. All three belong to one question: the approval names the
+identifier of `r`, and the gate used it for no other request. -/
+def Answers (env : Env D) (h : Run D) (ap : Approval D) (r : Request) : Prop :=
+  (∃ t₁ t₂ t₃ k g g', Occurs h g ⟨t₃, .sign ap.approver k (.approval ap)⟩
+    ∧ Occurs g g' ⟨t₂, .display ap.approver r⟩
+    ∧ (⟨t₁, .ask ap.approver r ap.covers⟩ : Entry D) ∈ g')
+  ∧ ap.request = r.id ∧ ap.covers = r.actions.map env.digest ∧ ap.relies = r.unvouched
+  ∧ ∀ t p r' b, (⟨t, .ask p r' b⟩ : Entry D) ∈ h → r'.id = r.id → r' = r
+
 /-- The meaning of G-4 for one action `a`, taken at `t` after `h`, that relies on approval `ap` under
 mandate `m`. -/
 structure ExactlyApproved (env : Env D) (h : Run D) (t : Time) (m : Mandate) (ap : Approval D)
     (a : Action) : Prop where
   /-- The mandate lets this approver approve this action. -/
   mayApprove : ∃ g ∈ m.grants, covers {} g a = true ∧ ap.approver ∈ g.approvers
-  /-- The approver was shown the action itself, by a request that the gate built from it, and then
-  signed this approval. -/
-  shown : ∃ t₁ t₂ t₃ k r g, Occurs h g ⟨t₃, .sign ap.approver k (.approval ap)⟩
-    ∧ (⟨t₁, .ask ap.approver r ap.covers⟩ : Entry D) ∈ g
-    ∧ (⟨t₂, .display ap.approver r⟩ : Entry D) ∈ g
-    ∧ a ∈ r.actions ∧ r.actions.map env.digest = ap.covers ∧ oneOrPair r.actions = true
+  /-- The approver was shown the action itself, in the request that this approval answers. -/
+  shown : ∃ r, Answers env h ap r ∧ a ∈ r.actions ∧ oneOrPair r.actions = true
   /-- It has not expired. -/
   live : t < ap.expires
   /-- It was not used for this action before. -/
@@ -58,7 +64,7 @@ theorem g4_exact_approval
     (f : follows env R run = true) (rk : R.keyLookup = true) (rn : R.named = true)
     (ra : R.approver = true) (re : R.exact = true) (rx : R.approvalExpiry = true)
     (ro : R.once = true) (rb : R.builtFromAction = true) (rp : R.oneOrPair = true)
-    (rq : R.pairOrder = true)
+    (rq : R.pairOrder = true) (ri : R.newRequest = true)
     -- the assumptions
     (a8 : StateKept run) (a9 : ClockTrue env) (a10 : DevicesHonest run)
     (a14 : Unforgeable run) (a14' : DigestExact env) (a15 : KeysAreParties env run) :
@@ -74,12 +80,26 @@ theorem g4_exact_approval
     exact ⟨g, gm, gc.1, by simpa using gc.2⟩
   · obtain ⟨_, t₃, k, g, _, sgh⟩ := genuine f rk a14 a15 o.suffix v
     have sg := sgh.trans o.suffix
-    obtain ⟨t₁, t₂, r, hask, hdis, _⟩ := a10 g t₃ _ k ap sg rfl
-    obtain ⟨g', oask, _⟩ := Occurs.earlier sg hask
+    obtain ⟨g', t₁, t₂, r, hdis, hask, id_, rel⟩ := a10 g t₃ _ k ap sg rfl
+    have ask : (⟨t₁, .ask ap.approver r ap.covers⟩ : Entry D) ∈ h := sgh.sub (hdis.sub hask)
+    obtain ⟨g'', oask, _⟩ := Occurs.earlier o ask
     have st := step_of_follows f oask
     simp only [stepOk, rb, rp, req_true, Bool.and_eq_true, decide_eq_true_eq] at st
-    obtain ⟨st, pair⟩ := st
-    refine ⟨t₁, t₂, t₃, k, r, g, sgh, hask, hdis, ?_, st.symm, pair⟩
+    obtain ⟨⟨⟨st, pair⟩, _⟩, _⟩ := st
+    refine ⟨r, ⟨⟨t₁, t₂, t₃, k, g, g', sgh, hdis, hask⟩, id_.symm, st, rel, ?_⟩, ?_, pair⟩
+    · -- a second request with this identifier would not have been made
+      have twice : ∀ {t p r₁ b t' p' r₂ b' g}, Occurs h g ⟨t, .ask p r₁ b⟩ →
+          (⟨t', .ask p' r₂ b'⟩ : Entry D) ∈ g → r₁.id ≠ r₂.id := by
+        intro t p r₁ b t' p' r₂ b' g oc m eq
+        have st := step_of_follows f (oc.trans o.suffix)
+        simp only [stepOk, ri, req_true, Bool.and_eq_true, Bool.not_eq_true', askedIn,
+          List.any_eq_false] at st
+        simpa [eq] using st.1.2 _ ((mem_mem_iff (a8.sub (oc.suffix.trans o.suffix))).2 ⟨m, rfl⟩)
+      intro t' p' r' b' hm eq
+      apply Classical.byContradiction; intro ne
+      rcases one_first hm ask (fun c => ne (by cases c; rfl)) with ⟨g, oc, m⟩ | ⟨g, oc, m⟩
+      · exact twice oc m eq
+      · exact twice oc m eq.symm
     have hm : env.digest x.action ∈ r.actions.map env.digest := by
       rw [← st]; simpa using cov
     obtain ⟨a, ma, ea⟩ := List.mem_map.1 hm

@@ -27,12 +27,13 @@ def Vouched (env : Env D) (h : Run D) (c : Claim) (p : Purpose) : Prop :=
 def FreshAt (env : Env D) (t : Time) (c : Claim) : Prop :=
   c.madeAt ≤ t ∧ t ≤ c.madeAt + env.maxAge c.kind
 
-/-- A person was shown that nobody vouches for the claim, together with this very action, and signed.
-Their approval has not expired and wasn't used for this action before (G-4). -/
+/-- A person chose to rely on the claim for this action. A statement of it had arrived when they were
+asked. The one request that their approval answers shows this very action, which rests on the claim, and
+lists the claim as one that nobody vouches for. The approval is exact, as in G-4. -/
 def ChosenByPerson (env : Env D) (h : Run D) (t : Time) (c : Claim) (a : Action) : Prop :=
-  env.mayRely c.kind = true ∧ ∃ m ap, ExactlyApproved env h t m ap a ∧
-    ∃ g t₁ t₂ k r, Occurs h g ⟨t₁, .sign ap.approver k (.approval ap)⟩
-      ∧ (⟨t₂, .display ap.approver r⟩ : Entry D) ∈ g ∧ c ∈ r.unvouched
+  env.mayRely c.kind = true ∧ ∃ m ap r, ExactlyApproved env h t m ap a ∧ Answers env h ap r
+    ∧ a ∈ r.actions ∧ c ∈ r.unvouched ∧ ∃ t' t'' g, Occurs h g ⟨t'', .ask ap.approver r ap.covers⟩
+      ∧ (⟨t', .arrive c⟩ : Entry D) ∈ g
 
 /-- The first two sentences of G-3, for a whole run. -/
 def G3Content (env : Env D) (run : Run D) : Prop :=
@@ -84,7 +85,8 @@ theorem g3_support
     (rs : R.endAccess = true)
     (rn : R.named = true) (rv : R.approver = true) (re : R.exact = true)
     (rx : R.approvalExpiry = true) (ro : R.once = true) (rb : R.builtFromAction = true)
-    (rp' : R.oneOrPair = true) (rq : R.pairOrder = true)
+    (rp' : R.oneOrPair = true) (rq : R.pairOrder = true) (rj : R.newRequest = true)
+    (rw' : R.showArrived = true)
     (a1 : Mediated run) (a8 : StateKept run) (a9 : ClockTrue env) (a10 : DevicesHonest run)
     (a14 : Unforgeable run) (a14' : DigestExact env) (a15 : KeysAreParties env run) :
     G3Support env run := by
@@ -108,10 +110,19 @@ theorem g3_support
     · split at s
       · rename_i m ap hb
         simp only [Bool.and_eq_true] at s
-        have ex := g4_exact_approval f rk rn rv re rx ro rb rp' rq a8 a9 a10 a14 a14' a15 h t x m ap o hb
-        obtain ⟨_, _, t₃, k, _, g, sg, _⟩ := ex.shown
-        obtain ⟨_, t₂, r, _, hd, hr⟩ := a10 g t₃ _ k ap (sg.trans o.suffix) rfl
-        exact .inr ⟨s.2, m, ap, ex, g, t₃, t₂, k, r, sg, hd, by rw [← hr]; simpa using s.1⟩
+        have ex := g4_exact_approval f rk rn rv re rx ro rb rp' rq rj a8 a9 a10 a14 a14' a15 h t x m ap o hb
+        have may := s.2
+        obtain ⟨r, an, ha, _⟩ := ex.shown
+        have hr : c ∈ r.unvouched := by rw [← an.2.2.2.1]; simpa using s.1
+        obtain ⟨t₁, _, _, _, g, g', sg, di, ask⟩ := an.1
+        obtain ⟨g₁, oa⟩ := List.append_of_mem (sg.sub (di.sub ask))
+        obtain ⟨g₂, rfl⟩ := oa
+        have oa : Occurs (g₁ ++ _ :: g₂) g₂ ⟨t₁, .ask ap.approver r ap.covers⟩ := List.suffix_append ..
+        have st := step_of_follows f (oa.trans o.suffix)
+        simp only [stepOk, rw', req_true, Bool.and_eq_true] at st
+        obtain ⟨⟨t', ev⟩, hm, e⟩ := List.any_eq_true.1 (List.all_eq_true.1 st.2 c hr)
+        obtain rfl : ev = .arrive c := of_decide_eq_true e
+        exact .inr ⟨may, m, ap, r, ex, an, ha, hr, t', t₁, g₂, oa, mem_subset hm⟩
       · exact absurd s (by simp)
   cases hb : x.basis with
   | endAccess =>

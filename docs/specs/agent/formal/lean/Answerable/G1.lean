@@ -137,7 +137,7 @@ theorem g1_authorized_actions_only
     (rl : R.limits = true) (rd : R.withdrawn = true) (rr : R.bareRead = true)
     (rs : R.endAccess = true) (ra : R.approver = true) (re : R.exact = true)
     (rx : R.approvalExpiry = true) (ro : R.once = true) (rb : R.builtFromAction = true)
-    (rp' : R.oneOrPair = true) (rq : R.pairOrder = true)
+    (rp' : R.oneOrPair = true) (rq : R.pairOrder = true) (rj : R.newRequest = true)
     -- the assumptions
     (a1 : Mediated run) (a8 : StateKept run) (a9 : ClockTrue env) (a10 : DevicesHonest run)
     (a14 : Unforgeable run) (a14' : DigestExact env) (a15 : KeysAreParties env run) :
@@ -159,7 +159,7 @@ theorem g1_authorized_actions_only
     simp only [hb, Bool.and_eq_true] at c
     obtain ⟨⟨⟨⟨_, mo⟩, _⟩, _⟩, _⟩ := c
     exact .inr (.inl ⟨m, ap, force mo,
-      g4_exact_approval f rk rn ra re rx ro rb rp' rq a8 a9 a10 a14 a14' a15 h t x m ap o hb⟩)
+      g4_exact_approval f rk rn ra re rx ro rb rp' rq rj a8 a9 a10 a14 a14' a15 h t x m ap o hb⟩)
   | publicRead =>
     simp only [hb, rr, req_true, Bool.and_eq_true, decide_eq_true_eq] at c
     exact .inr (.inr (.inl c.1.2))

@@ -125,6 +125,7 @@ deriving DecidableEq, Repr
 /-- What an approver is shown: the actions, and statements that nobody vouches for (RL-8). One
 request shows two actions when one approval covers an acceptance and its delivery (CORE-E-7). -/
 structure Request where
+  id : Nat
   actions : List Action
   unvouched : List Claim
 deriving DecidableEq, Repr
@@ -140,9 +141,10 @@ def oneOrPair : List Action → Bool
 
 variable {D : Type} [DecidableEq D]
 
-/-- An approval, bound to actions by digest. `serial` tells two approvals of like content apart. -/
+/-- An approval, bound to actions by digest. `request` is the identifier of the question it answers, and
+`relies` holds the statements that the person was told nobody vouches for. -/
 structure Approval (D : Type) where
-  serial : Nat
+  request : Nat
   approver : Party
   covers : List D
   relies : List Claim
@@ -196,6 +198,8 @@ inductive Event (D : Type) where
   | verify (name : Party) (key : Key) (s : Statement D)
   /-- The gate accepts an answer about the status of a mandate, signed with this key. -/
   | status (m : Mandate) (key : Key) (s : Statement D)
+  /-- A statement of the claim reaches the gate, from anyone. -/
+  | arrive (c : Claim)
   /-- The gate admits a claim for a purpose. -/
   | admit (c : Claim) (p : Purpose)
   /-- The gate fixes terms on an item. `inputs` names the items it was derived from. -/
@@ -313,6 +317,10 @@ structure Rules where
   /-- CORE-E-7: under one approval the delivery comes after the acceptance, and lapses when the offer or
   the agreement ends. -/
   pairOrder : Bool := true
+  /-- CORE-M-2: a request has an identifier of its own. -/
+  newRequest : Bool := true
+  /-- RL-8, CORE-OUT-15: a request only lists statements that arrived. -/
+  showArrived : Bool := true
   /-- CORE-E-4, CORE-OUT-9: the decision is in the record first. -/
   recordFirst : Bool := true
   /-- CORE-C-1d: one gate run releases at most one action. -/
@@ -446,6 +454,14 @@ def admittedAny (M : Run D) (c : Claim) : Bool :=
     | .admit c' _ => decide (c' = c)
     | _ => false
 
+def arrivedIn (M : Run D) (c : Claim) : Bool := M.any fun e => decide (e.ev = .arrive c)
+
+/-- A request with this identifier was made. -/
+def askedIn (M : Run D) (i : Nat) : Bool :=
+  M.any fun e => match e.ev with
+    | .ask _ r _ => decide (r.id = i)
+    | _ => false
+
 /-- Every label of the item passes the test. -/
 def labels (M : Run D) (i : Nat) (test : Terms → Bool) : Bool :=
   M.all fun e => match e.ev with
@@ -567,6 +583,8 @@ def stepOk (h : Run D) (e : Entry D) : Bool :=
       | .item _ => true
   | .ask _ r bound => req R.builtFromAction (decide (bound = r.actions.map env.digest))
       && req R.oneOrPair (oneOrPair r.actions)
+      && req R.newRequest (!askedIn M r.id)
+      && req R.showArrived (r.unvouched.all (arrivedIn M))
   | .act x true => actOk env R h now x
   | _ => true
 
@@ -625,10 +643,10 @@ def KeysAreParties : Prop := ∀ h t n k s, Occurs run h ⟨t, .verify n k s⟩ 
     ∀ t' q s', (⟨t', .sign q k s'⟩ : Entry D) ∈ h → q = n
 
 /-- ASM-10 and ASM-11, the device. A person signs an approval only for a request that the gate
-made, that their own device showed them unchanged. -/
+made, after their own device showed them that very request, unchanged. The approval names it. -/
 def DevicesHonest : Prop := ∀ h t p k ap, Occurs run h ⟨t, .sign p k (.approval ap)⟩ →
-  ap.approver = p → ∃ t₁ t₂ r, (⟨t₁, .ask p r ap.covers⟩ : Entry D) ∈ h ∧
-    (⟨t₂, .display p r⟩ : Entry D) ∈ h ∧ ap.relies = r.unvouched
+  ap.approver = p → ∃ g t₁ t₂ r, Occurs h g ⟨t₂, .display p r⟩ ∧
+    (⟨t₁, .ask p r ap.covers⟩ : Entry D) ∈ g ∧ r.id = ap.request ∧ ap.relies = r.unvouched
 
 /-- Whoever signs status answers for a mandate says when they made each one, and doesn't say
 "in force" once the principal has withdrawn it. `07`, section 5.2, states this in prose. The table

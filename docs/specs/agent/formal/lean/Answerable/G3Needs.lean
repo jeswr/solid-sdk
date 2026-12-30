@@ -93,20 +93,20 @@ theorem content_needs_keysAreParties : Breaks G3Content {} [.keysAreParties] :=
 def word : Claim := { claim with source := 4, kind := 7 }
 def wordPay : Action := { pay with rests := [word] }
 def wordApproval : Approval Action :=
-  { serial := 1, approver := 1, covers := [wordPay], relies := [word], expires := 50 }
+  { request := 1, approver := 1, covers := [wordPay], relies := [word], expires := 50 }
 def onWord (ap := wordApproval) : Act Action :=
   { run := 2, action := wordPay, basis := .approved mandate ap }
-def wordRequest : Request := { actions := [wordPay], unvouched := [word] }
+def wordRequest : Request := { id := 1, actions := [wordPay], unvouched := [word] }
 
 /-- One payment rests on an admitted claim, and one on a statement that the principal chose to rely
 on. -/
 theorem support_not_vacuous :
     let run := runOf (given outright ++ says claim ++ [.admit claim 1] ++ goes (resting claim)
-      ++ given { mandate with id := 1 } ++ asked wordApproval wordRequest ++ goes onWord)
+      ++ given { mandate with id := 1 } ++ [.arrive word] ++ asked wordApproval wordRequest ++ goes onWord)
     follows world {} run = true ∧ AllBut [] world run
       ∧ ∃ h t, Occurs run h ⟨t, .act onWord true⟩ :=
   ⟨by decide, allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide),
-    _, 14, List.suffix_refl _⟩
+    _, 15, List.suffix_refl _⟩
 
 theorem breaks_support {R : Rules} {but : List Asm} (env : Env Action) (t : Time) (x : Act Action)
     (b : Bool) (h : Run Action) (c : Claim) (hc : c ∈ x.action.rests)
@@ -123,7 +123,7 @@ theorem no_choice {env : Env Action} {h : Run Action} {t : Time} {c : Claim} {a 
 /-- No approval in the past was exact and valid, for any mandate. -/
 theorem no_approval {env : Env Action} {h : Run Action} {t : Time} {c : Claim} {a : Action}
     (n : ∀ m, approvedB env h t a m = false) : ¬ ChosenByPerson env h t c a := by
-  rintro ⟨_, m, ap, x, _⟩
+  rintro ⟨_, m, ap, _, x, _⟩
   simpa [n m] using approvedB_complete env h t a x
 
 theorem support_needs_keyLookup : Breaks G3Support { keyLookup := false } [] :=
@@ -193,8 +193,8 @@ theorem support_needs_keysAreParties : Breaks G3Support {} [.keysAreParties] :=
 
 /-- One yes, two payments. The second one rests on a choice nobody made. -/
 theorem support_needs_once : Breaks G3Support { once := false } [] :=
-  breaks_support world 9 { onWord with run := 3 } true
-    (runOf (given mandate ++ asked wordApproval wordRequest ++ goes onWord
+  breaks_support world 10 { onWord with run := 3 } true
+    (runOf (given mandate ++ [.arrive word] ++ asked wordApproval wordRequest ++ goes onWord
       ++ [.decide { onWord with run := 3 }])) word (by decide) (by decide)
     (allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide))
     (fun v => not_vouched (by decide) v.1) (no_approval fun m => by
@@ -203,6 +203,17 @@ theorem support_needs_once : Breaks G3Support { once := false } [] :=
         cases (m.grants.any fun g => covers {} g wordPay && decide (1 ∈ g.approvers)) <;> simp
       rcases this with e | e <;>
         simp [approvedB, runOf, given, asked, goes, onWord, wordApproval, wordPay, List.zipIdx])
+/-- The core made the statement up: none ever arrived. -/
+theorem support_needs_showArrived : Breaks G3Support { showArrived := false } [] :=
+  breaks_support world 7 onWord true
+    (runOf (given mandate ++ asked wordApproval wordRequest ++ [.decide onWord])) word (by decide)
+    (by decide)
+    (allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide))
+    (fun v => not_vouched (by decide) v.1) (by
+      rintro ⟨_, _, _, _, _, _, _, _, t, _, g, o, m⟩
+      have : (runOf (given mandate ++ asked wordApproval wordRequest ++ [.decide onWord])).all
+        (fun e => decide (e.ev ≠ .arrive word)) = true := by decide
+      simpa using List.all_eq_true.1 this _ (o.sub m))
 /-- ASM-10. The device never showed that nobody vouches for the statement. -/
 theorem support_needs_devicesHonest : Breaks G3Support {} [.devicesHonest] :=
   breaks_support world 5 onWord true

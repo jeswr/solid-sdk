@@ -7,8 +7,8 @@ import Answerable.G4
 namespace Answerable.G4Needs
 
 def approval : Approval Action :=
-  { serial := 1, approver := 1, covers := [pay], relies := [], expires := 50 }
-def request : Request := { actions := [pay], unvouched := [] }
+  { request := 1, approver := 1, covers := [pay], relies := [], expires := 50 }
+def request : Request := { id := 1, actions := [pay], unvouched := [] }
 def paid (n : Nat) (m : Mandate := mandate) (ap := approval) (a := pay) : Act Action :=
   { run := n, action := a, basis := .approved m ap }
 
@@ -29,7 +29,7 @@ theorem not_vacuous : follows world {} good = true ∧ AllBut [] world good
 
 /-- A request that shows three payments, and the approval of all of them. -/
 def batchRequest : Request :=
-  { actions := [pay, { pay with amount := 9 }, { pay with amount := 8 }], unvouched := [] }
+  { id := 1, actions := [pay, { pay with amount := 9 }, { pay with amount := 8 }], unvouched := [] }
 def batch : Approval Action := { approval with covers := batchRequest.actions }
 
 /-- Accepting offer 3, and delivering what it needs. The principal may approve both. -/
@@ -37,7 +37,7 @@ def acceptance : Action := { pay with kind := .accept 3 }
 def delivery : Action := { pay with kind := .deliver 3 }
 def trade : Mandate :=
   { mandate with grants := [{ grantPay with kind := .accept 3 }, { grantPay with kind := .deliver 3 }] }
-def bothRequest : Request := { actions := [acceptance, delivery], unvouched := [] }
+def bothRequest : Request := { id := 1, actions := [acceptance, delivery], unvouched := [] }
 def both : Approval Action := { approval with covers := bothRequest.actions }
 
 /-- One yes to an acceptance and its delivery: both go out, in that order. -/
@@ -65,8 +65,8 @@ theorem not_shown {env : Env Action} {h : Run Action} {t : Time} {m : Mandate} {
       | .ask p r b => !(decide (p = ap.approver) && decide (b = ap.covers)
           && decide (r.actions.map env.digest = ap.covers) && decide (a ∈ r.actions))
       | _ => true) = true) : ¬ ExactlyApproved env h t m ap a := by
-  rintro ⟨_, ⟨t₁, _, _, _, r, g, o, k, _, i, e, _⟩, _, _, _⟩
-  have := List.all_eq_true.1 n _ (o.sub k)
+  rintro ⟨_, ⟨r, ⟨⟨t₁, _, _, _, g, g', o, d, k⟩, _, e, _⟩, i, _⟩, _, _, _⟩
+  have := List.all_eq_true.1 n _ (o.sub (d.sub k))
   simp [i, e] at this
 
 theorem not_signed {env : Env Action} {h : Run Action} {t : Time} {m : Mandate}
@@ -74,7 +74,7 @@ theorem not_signed {env : Env Action} {h : Run Action} {t : Time} {m : Mandate}
     (n : h.all (fun e => match e.ev with
       | .sign p _ s => !(decide (p = ap.approver) && decide (s = .approval ap))
       | _ => true) = true) : ¬ ExactlyApproved env h t m ap a := by
-  rintro ⟨_, ⟨_, _, _, _, _, _, o, _⟩, _, _, _⟩
+  rintro ⟨_, ⟨_, ⟨⟨_, _, _, _, _, _, o, _⟩, _⟩, _⟩, _, _, _⟩
   simpa using List.all_eq_true.1 n _ o.mem
 
 /-- A stranger signs with their own key and says they are the principal. -/
@@ -129,7 +129,7 @@ theorem needs_once : Breaks G4 { once := false } [] :=
 
 /-- The core writes the request: the approver reads "pay 1", and approves the digest of "pay 10". -/
 theorem needs_builtFromAction : Breaks G4 { builtFromAction := false } [] :=
-  let r : Request := { actions := [{ pay with amount := 1 }], unvouched := [] }
+  let r : Request := { id := 1, actions := [{ pay with amount := 1 }], unvouched := [] }
   breaks world 7 (paid 1) (runOf (given mandate ++ asked approval r ++ [.decide (paid 1)]))
     mandate approval rfl (by decide)
     (allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide))
@@ -141,8 +141,8 @@ theorem needs_oneOrPair : Breaks G4 { oneOrPair := false } [] :=
     (runOf (given mandate ++ asked batch batchRequest ++ [.decide (paid 1 mandate batch)])) mandate
     batch rfl (by decide)
     (allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide))
-    fun ⟨_, ⟨_, _, _, _, r, _, _, _, _, _, e, p⟩, _, _, _⟩ => by
-      have e : r.actions = batchRequest.actions := by simpa [world, batch] using e
+    fun ⟨_, ⟨r, ⟨_, _, e, _⟩, _, p⟩, _, _, _⟩ => by
+      have e : r.actions = batchRequest.actions := by simpa [world, batch] using e.symm
       rw [e] at p; exact absurd p (by decide)
 
 /-- What the offer needs goes out before the offer is accepted, or after the offer was withdrawn. -/
@@ -154,6 +154,18 @@ theorem needs_pairOrder : Breaks G4 { pairOrder := false } [] :=
     (fun e => by
       obtain ⟨⟨t', y, _, hy, _⟩, _⟩ := e.inOrder 3 rfl (by decide)
       simp [runOf, given, asked] at hy)
+
+/-- Two questions share an identifier, so the yes to one could be taken for a yes to the other. -/
+theorem needs_newRequest : Breaks G4 { newRequest := false } [] :=
+  let other : Request := { id := 1, actions := [{ pay with amount := 1 }], unvouched := [] }
+  breaks world 8 (paid 1)
+    (runOf (given mandate ++ [.ask 1 other other.actions] ++ asked ++ [.decide (paid 1)])) mandate
+    approval rfl (by decide)
+    (allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide))
+    fun ⟨_, ⟨r, ⟨_, i, _, _, only⟩, _⟩, _, _, _⟩ => by
+      have a := only 2 1 other other.actions (by decide) i
+      have b := only 3 1 request approval.covers (by decide) i
+      exact absurd (a.trans b.symm) (by decide)
 
 theorem delivery_lapses :
     follows world {} (runOf (given trade ++ asked both bothRequest

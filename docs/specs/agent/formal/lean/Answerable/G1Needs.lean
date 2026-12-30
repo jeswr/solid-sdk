@@ -21,6 +21,10 @@ def approvedB (m : Mandate) : Bool := h.any fun e => match e.ev with
         | _ => true)
       && (h.any fun e => match e.ev with
         | .ask p r b => decide (p = ap.approver) && decide (b = ap.covers) && decide (a ∈ r.actions)
+            && decide (r.id = ap.request)
+            && (h.all fun e => match e.ev with
+              | .ask _ r' _ => !decide (r'.id = r.id) || decide (r' = r)
+              | _ => true)
             && decide (r.actions.map env.digest = ap.covers) && oneOrPair r.actions
             && (h.any fun e => decide (e.ev = .display p r))
         | _ => false)
@@ -58,11 +62,12 @@ def authorizedB : Bool :=
 
 theorem approvedB_complete {m : Mandate} {ap : Approval Action}
     (x : ExactlyApproved env h t m ap a) : approvedB env h t a m = true := by
-  obtain ⟨⟨g, gm, gc, ga⟩, ⟨t₁, t₂, t₃, k, r, h', o, ha, hd, hr, hm, hp⟩, hl, hu, hq⟩ := x
+  obtain ⟨⟨g, gm, gc, ga⟩, ⟨r, ⟨⟨t₁, t₂, t₃, k, h', h'', o, hd, ha⟩, hi, hm, _, only⟩, hr, hp⟩,
+    hl, hu, hq⟩ := x
   refine List.any_eq_true.2 ⟨_, o.mem, ?_⟩
   simp only [Bool.and_eq_true, decide_eq_true_eq, true_and]
   refine ⟨⟨⟨⟨List.any_eq_true.2 ⟨g, gm, by simp [gc, ga]⟩, hl⟩, List.all_eq_true.2 ?_⟩,
-    List.any_eq_true.2 ⟨_, o.sub ha, ?_⟩⟩, ?_⟩
+    List.any_eq_true.2 ⟨_, o.sub (hd.sub ha), ?_⟩⟩, ?_⟩
   · rintro ⟨s, ev⟩ hs
     dsimp only
     split
@@ -75,7 +80,16 @@ theorem approvedB_complete {m : Mandate} {ap : Approval Action}
       · rfl
     · rfl
   · simp only [Bool.and_eq_true, decide_eq_true_eq, true_and]
-    exact ⟨⟨⟨hr, hm⟩, hp⟩, List.any_eq_true.2 ⟨_, o.sub hd, by simp⟩⟩
+    refine ⟨⟨⟨⟨⟨hr, hi.symm⟩, List.all_eq_true.2 ?_⟩, hm.symm⟩, hp⟩,
+      List.any_eq_true.2 ⟨_, o.sub hd.mem, by simp⟩⟩
+    rintro ⟨s, ev⟩ hs
+    dsimp only
+    split
+    · rename_i p' r' b'
+      by_cases e : r'.id = r.id
+      · simp [only s p' r' b' hs e]
+      · simp [e]
+    · rfl
   · split
     · rename_i o' hk
       by_cases two : 1 < ap.covers.length
@@ -226,7 +240,7 @@ theorem needs_once : Breaks G1 { once := false } [] :=
     (by decide) (by decide) (by decide) (by decide)
 theorem needs_builtFromAction : Breaks G1 { builtFromAction := false } [] :=
   breaks_rule 7 (paid 1) (given mandate
-      ++ asked approval { actions := [{ pay with amount := 1 }], unvouched := [] }
+      ++ asked approval { id := 1, actions := [{ pay with amount := 1 }], unvouched := [] }
       ++ [.decide (paid 1)])
     (by decide) (by decide) (by decide) (by decide)
 

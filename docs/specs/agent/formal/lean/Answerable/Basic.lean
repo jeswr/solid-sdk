@@ -70,6 +70,17 @@ theorem mem_subset : e ∈ mem h → e ∈ h := by
         · exact List.mem_cons_of_mem _ (ih m)
       · exact List.mem_cons_of_mem _ (ih m)
 
+/-- Of two events that happened, one is in the past of the other. -/
+theorem one_first {x y : Entry D} (hx : x ∈ h) (hy : y ∈ h) (ne : x ≠ y) :
+    (∃ g, Occurs h g x ∧ y ∈ g) ∨ ∃ g, Occurs h g y ∧ x ∈ g := by
+  obtain ⟨a, b, rfl⟩ := List.append_of_mem hx
+  rcases List.mem_append.1 hy with m | m
+  · obtain ⟨c, d, rfl⟩ := List.append_of_mem m
+    exact .inr ⟨d ++ x :: b, by simp [Occurs], by simp⟩
+  · rcases List.mem_cons.1 m with rfl | m
+    · exact absurd rfl ne
+    · exact .inl ⟨b, List.suffix_append .., m⟩
+
 theorem mem_ledger {x : Act D} : x ∈ ledger h → ∃ t, (⟨t, .decide x⟩ : Entry D) ∈ h := by
   induction h with
   | nil => intro m; cases m
