@@ -1466,6 +1466,34 @@ it.each([
   b.close();
 });
 
+it("keeps a step due when a call for another binding comes while it is in flight", async () => {
+  const f = await pair();
+  const step = required((await f.step(f.conversation)).outbound[0]);
+  const engine = f.b as unknown as {
+    sendOutside(...args: unknown[]): Promise<unknown>;
+    state: { domain: Record<string, unknown> };
+  };
+  const due = () => engine.state.domain[`_agreementDue:${step.id}`];
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "ref" }));
+  const outside = engine.sendOutside.bind(f.b);
+  let kept: unknown;
+  vi.spyOn(engine, "sendOutside").mockImplementationOnce(async (...args) => {
+    // The attempt is saved, nothing has left, and the step is still due.
+    expect(due()).toBeDefined();
+    expect(
+      await f.b.transmit({ ...transmitRequest(step), binding: "other" }, { send }),
+    ).toMatchObject({ status: "refused", reason: "wire-mismatch" });
+    kept = due();
+    return outside(...args);
+  });
+  expect(await f.b.transmit(transmitRequest(step), { send })).toMatchObject({ status: "sent" });
+  expect(kept).toBeDefined();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(due()).toBeUndefined();
+  f.a.close();
+  f.b.close();
+});
+
 it("does not repeat an uncertain step, and repeats one that a stop of the process cut off", async () => {
   const f = await pair();
   const lost = required((await f.step(f.conversation)).outbound[0]);

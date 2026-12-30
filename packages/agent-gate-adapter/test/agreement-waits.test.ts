@@ -1000,6 +1000,92 @@ test("a new question that names no message keeps an approved proposal from being
   });
 });
 
+test("a refused reply does not complete the step that it names", async () => {
+  const f = await fixture();
+  f.lose("invoke");
+  const proposed = await f.adapter.propose("step", { conversation: f.first.conversation });
+  expect(proposed).toMatchObject({ outcome: "go", receipt: { delivery: "unresolved" } });
+  if (proposed.outcome !== "go") throw new Error("not released");
+  const id = required(proposed.receipt.messages[0]);
+  const file = join(f.directory, "proposals", proposed.id);
+  const open = () => JSON.parse(readFileSync(file, "utf8")).exchanging ?? [];
+  expect(open()).toEqual([id]);
+  const own = required(f.answers.find(({ message }) => message.inReplyTo === id));
+  const receive = vi.spyOn(f.runtime, "receive").mockResolvedValueOnce({
+    decisions: [],
+    disposition: "rejected",
+    messageId: own.id,
+    reason: "not-authorised",
+    outbound: [],
+  });
+  vi.spyOn(f.runtime, "answeredMessage").mockReturnValueOnce(id);
+  await f.deliver(own);
+  expect(open()).toEqual([id]);
+  receive.mockRestore();
+  vi.mocked(f.runtime.answeredMessage).mockRestore();
+  await f.deliver(own);
+  expect(open()).toEqual([]);
+});
+
+test("a proposal with an acceptance is completed only with the final answer", async () => {
+  const f = await fixture();
+  const change = await f.offer({ ...quote, replaces: [f.digest] });
+  const { options } = f.adapter as unknown as Internals;
+  const { carry } = options;
+  // The peer gives a result, and its final answer is not in it.
+  options.carry = async (runtime, out) => {
+    await carry(runtime, out);
+    return [];
+  };
+  f.pin({
+    custom: (runtime) => runtime.receive(carriageBytes(change.wire), { binding: DIRECT_BINDING }),
+  });
+  const proposed = await f.adapter.propose("custom", {});
+  expect(proposed).toMatchObject({ outcome: "go", receipt: { delivery: "unresolved" } });
+  options.carry = carry;
+  await f.deliver(required(f.answers.at(-1)));
+  expect(await f.adapter.status(proposed.id)).toMatchObject({
+    outcome: "go",
+    receipt: { delivery: "completed" },
+  });
+});
+
+test("a refused approval takes no message that another caller parks", async () => {
+  const f = await fixture({ ask: true });
+  const asked = await f.adapter.propose("step", { conversation: f.first.conversation });
+  if (asked.outcome !== "ask-principal") throw new Error(JSON.stringify(asked));
+  // The question names no message.
+  const file = join(f.directory, "proposals", asked.id);
+  const { members: _, ...unnamed } = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify(unnamed));
+  await f.answer(asked.requestId);
+  let parked = false;
+  const holds = f.runtime.pendingApprovals.bind(f.runtime);
+  vi.spyOn(f.runtime, "pendingApprovals").mockImplementation(() =>
+    parked ? [] : holds().map(({ message: _message, ...hold }) => hold),
+  );
+  const messages = f.runtime.agreementMessages.bind(f.runtime);
+  vi.spyOn(f.runtime, "agreementMessages").mockImplementation(
+    () =>
+      [
+        ...messages(),
+        ...(parked
+          ? [{ id: "urn:uuid:parked", conversation: f.first.conversation, state: "waiting" }]
+          : []),
+      ] as ReturnType<typeof messages>,
+  );
+  vi.spyOn(f.runtime, "submitApproval").mockImplementation(async () => {
+    // The mandate no longer allows the action, and another caller's step comes to wait.
+    parked = true;
+    const adapter = f.adapter as unknown as { evidence(): unknown };
+    vi.spyOn(adapter, "evidence").mockReturnValue({ kind: "refused", reason: "not-authorised" });
+    return { decisions: [], disposition: "rejected", reason: "not-authorised", outbound: [] };
+  });
+  const outcome = await f.adapter.status(asked.id);
+  expect(outcome).toMatchObject({ outcome: "stop", reason: "not-authorised" });
+  expect(readFileSync(file, "utf8")).not.toContain("urn:uuid:parked");
+});
+
 test("a message parked beside an approved one belongs to the proposal", async () => {
   const f = await fixture({ ask: true });
   const asked = await f.adapter.propose("step", { conversation: f.first.conversation });

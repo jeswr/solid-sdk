@@ -863,10 +863,10 @@ export class Adapter {
           const parent = this.answers(step);
           if (parent) answered.add(parent);
         }
-        this.closeExchange(message.id, opened);
+        if (!this.owed(message.id)) this.closeExchange(message.id, opened);
         // An exchange that was open before ends with the answer to its own message, whichever
         // message that answer came back for.
-        for (const parent of answered) this.closeExchange(parent, this.owners.get(parent));
+        for (const parent of answered) this.closeAnswered(parent);
       } catch {
         // While the engine keeps the message, nothing of its exchange has been lost.
         if (this.kept(message.id)) this.closeExchange(message.id, opened);
@@ -877,10 +877,24 @@ export class Adapter {
   }
 
   /** The message of a proposal that this admitted message answers. */
-  private answers({ messageId }: StepResult): string | undefined {
+  private answers({ messageId, admitted, disposition }: StepResult): string | undefined {
+    // A refused reply answers nothing. One that waits for a person here has arrived.
+    if (admitted !== true && disposition !== "pending-approval") return;
     if (!messageId || this.owners.size === 0) return;
     const parent = this.options.runtime.answeredMessage(messageId);
     return parent !== undefined && this.owners.has(parent) ? parent : undefined;
+  }
+
+  private closeAnswered(message: string) {
+    if (!this.owed(message)) this.closeExchange(message, this.owners.get(message));
+  }
+
+  /** An acceptance waits for its final answer, whatever other reply came first. */
+  private owed(message: string) {
+    const { runtime } = this.options;
+    return (
+      !!runtime.holdsForAgreement && runtime.owedCommitments().some(({ id }) => id === message)
+    );
   }
 
   private kept(message: string) {
@@ -1461,7 +1475,7 @@ export class Adapter {
     return this.serial(async () => {
       const step = await this.accept(delivery);
       const parent = this.answers(step);
-      if (parent) this.closeExchange(parent, this.owners.get(parent));
+      if (parent) this.closeAnswered(parent);
       await this.publishApprovals();
       await this.dispatch(step.outbound);
       await this.publishApprovals();
@@ -1789,12 +1803,17 @@ export class Adapter {
     const result = step;
     // Read before anything is sent, so that nothing a reply leads to is counted.
     const questions = runtime.pendingApprovals().filter((next) => !before.has(next.actionDigest));
-    const made = [
-      ...(waitsForAgreement(result) ? [result.messageId] : []),
-      ...this.keptMessages().filter((message) => !keptBefore.has(message)),
-      ...questions.flatMap(({ message }) => (message ? [message] : [])),
-      ...(evidence.kind === "released" ? result.outbound.map((message) => message.id) : []),
-    ];
+    const waits = waitsForAgreement(result);
+    // When the approval let nothing through, a message that comes up now is another caller's.
+    const made =
+      waits || evidence.kind === "released"
+        ? [
+            ...(waits ? [result.messageId] : []),
+            ...this.keptMessages().filter((message) => !keptBefore.has(message)),
+            ...questions.flatMap(({ message }) => (message ? [message] : [])),
+            ...(evidence.kind === "released" ? result.outbound.map(({ id }) => id) : []),
+          ]
+        : [];
     const unnamed = questions.some(({ message }) => !message);
     const settle = (handoff: Handoff) => {
       const held = this.held(before, result);

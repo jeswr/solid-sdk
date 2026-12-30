@@ -16854,8 +16854,10 @@ export class AgentRuntime {
       this.setDomain(due, true, this.state.outbox[req.messageId]?.conversation);
       return { status: "waiting", reason, detail };
     }
-    // A stop ends with a resume, and a failed lookup can pass. Any other refusal is final.
-    if (reason !== "stopped-by-principal" && reason !== "lookup-failed")
+    // A stop ends with a resume, and a failed lookup can pass. A call for another binding says
+    // nothing about the request that is in flight. Any other refusal is final.
+    const other = reason === "wire-mismatch" && this.inFlight.has(req.messageId);
+    if (reason !== "stopped-by-principal" && reason !== "lookup-failed" && !other)
       delete this.state.domain[due];
     this.record({
       type: "transmission-refused",
