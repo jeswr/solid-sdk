@@ -50,3 +50,20 @@ vocabularies `answerable`, `answerable-registries` and `answerable-profiles`. Th
 
 Terms that several areas share are declared in [`formal/terms.ttl`](../../docs/specs/agent/formal/terms.ttl).
 An area declares its own terms in its own folder.
+
+## The proofs
+
+The part `lean` writes the decision rules and the published configurations as Lean data into
+`docs/specs/agent/formal/lean/Answerable/Generated/`. The statements and proofs beside that folder
+are written by hand. To check them, with Lean 4.33.0 on the path:
+
+```sh
+bash docs/specs/agent/formal/lean/check.sh
+```
+
+[`lean-toolchain.lock`](lean-toolchain.lock) installs that version from conda-forge on Linux. A
+proof is about the model of the specification under the assumptions that it names. It does not
+cover the cryptography or the running code.
+
+[`answerable-spec.yml`](../../.github/workflows/answerable-spec.yml) runs the check, the tests and
+the proofs on a pull request that changes anything they read.
