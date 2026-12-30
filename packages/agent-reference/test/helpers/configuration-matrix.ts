@@ -12,6 +12,7 @@ import { runScenario } from "../../src/engine/run.js";
 import { scenarioSchema } from "../../src/engine/schema.js";
 import { alternativeWireId, configurationById } from "../../src/profile/configurations.js";
 import { BASELINE } from "../../src/suites/baseline.js";
+import { withoutExactTerms } from "./chat.js";
 
 const root = join(import.meta.dirname, "../..");
 
@@ -64,7 +65,7 @@ export async function checkConfiguration(configuration: string): Promise<void> {
     const reviewed =
       event.part === "core" &&
       event.caption === "Agent-written plain text for exact principal review.";
-    const chat = reviewed ? "" : (event.chat?.text ?? "").split(" Parameters: ")[0];
+    const chat = reviewed ? "" : withoutExactTerms(event.chat?.text).split(" Parameters: ")[0];
     expect(chat).not.toMatch(/https?:\/\/|urn:/);
   }
   expect(Object.keys(header?.layers ?? {})).toEqual(Object.keys(BASELINE.layers));

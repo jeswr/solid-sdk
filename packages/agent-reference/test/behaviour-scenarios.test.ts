@@ -138,7 +138,11 @@ describe.each(Object.entries(TABLE))("%s", (id, rows) => {
           (e) => e.outcome === "refuse" || e.outcome === "stop",
         );
         if (!row.decides) {
-          expect(blocking, row.path).toEqual([]);
+          // A withdrawal also closes the question that the principal has not answered yet.
+          expect(
+            blocking.filter((e) => e.reason !== "status-withdrawn"),
+            row.path,
+          ).toEqual([]);
           continue;
         }
         const { agent, part, outcome, check, reason } = row.decides;
@@ -176,6 +180,12 @@ it("withdraws the offer on the main path and records it on both sides (CM-7)", a
   const events = main?.trace?.events ?? [];
   const outs = events.filter((e) => e.kind === "message-out" && e.agent === "lender");
   expect(outs.at(-1)?.caption).toMatch(/refuse/);
-  const lastIn = decisionsOf(events).findLast((e) => e.agent === "sams-agent");
-  expect(lastIn).toMatchObject({ part: "inbound-gate", outcome: "admit" });
+  expect(
+    decisionsOf(events)
+      .filter((e) => e.agent === "sams-agent")
+      .slice(-2),
+  ).toMatchObject([
+    { part: "inbound-gate", outcome: "admit" },
+    { part: "outbound-gate", outcome: "stop", reason: "status-withdrawn" },
+  ]);
 }, 600_000);

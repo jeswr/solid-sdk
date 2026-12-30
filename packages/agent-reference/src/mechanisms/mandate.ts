@@ -25,10 +25,12 @@
  * SPARQ; see docs/PILOT-PROFILE.md "SPARQ integration gaps".
  */
 import {
+  classifyPolicyTimes,
   constraintSatisfied,
+  couldApply,
   type OdrlPolicy,
   type OdrlRule,
-  type RequestContext,
+  unreadablePolicyTime,
 } from "@jeswr/solid-odrl";
 import { Store } from "n3";
 import { z } from "zod";
@@ -52,7 +54,15 @@ import { scopedId } from "../model/named-values.js";
 import type { LedgerEntry } from "../store/ledger.js";
 import type { RuntimeState } from "../store/state.js";
 import type { SigningKey } from "./jws.js";
-import { type EngineRequest, type PolicyEngine, solidOdrlEngine } from "./policy-engine.js";
+import {
+  type EngineRequest,
+  type EngineVerdict,
+  type PolicyEngine,
+  requestContext,
+  screenPolicy,
+  solidOdrlEngine,
+  undecidedPolicy,
+} from "./policy-engine.js";
 import {
   approvalSchema,
   type OwnerApproval,
@@ -337,36 +347,78 @@ function engineRequest(intent: ActionIntent, agent: Iri, at: string): EngineRequ
 }
 
 const originalPayeeRule = Symbol("original payee rule");
+type RuleSide = "permission" | "prohibition";
 
-/** Scope pay rules before invoking the selected policy engine. */
+/** Unsupported terms leave the policy undecided unless a readable prohibition decides it. */
 export function evaluateMandatePolicy(
   engine: PolicyEngine,
   policy: OdrlPolicy,
   request: EngineRequest,
   verifiedPayee?: Iri,
 ): ReturnType<PolicyEngine["evaluate"]> {
-  if (
-    request.action !== "pay" ||
-    ![...(policy.permissions ?? []), ...(policy.prohibitions ?? [])].some(isPayeeScopedRule)
-  )
-    return engine.evaluate(policy, request);
-  const payeeContext: RequestContext = {
-    agent: request.agent,
-    action: "compensate" as const,
-    target: request.target,
-    attributes: verifiedPayee ? { recipient: verifiedPayee } : {},
+  const issues = subsetIssues(policy, "mandate");
+  if (!issues.length) return evaluateScopedPolicy(engine, policy, request, verifiedPayee);
+  const prohibitions = policy.prohibitions?.filter(
+    (rule) => !subsetIssues({ id: policy.id, prohibitions: [rule] }, "mandate").length,
+  );
+  if (prohibitions?.length) {
+    const verdict = evaluateScopedPolicy(
+      engine,
+      { id: policy.id, assignee: policy.assignee, prohibitions },
+      request,
+      verifiedPayee,
+    );
+    if (verdict.effect === "prohibited") return verdict;
+  }
+  return {
+    effect: "indeterminate",
+    reason: `unsupported-term: ${issues
+      .map((i) => i.term)
+      .sort()
+      .join("; ")}`,
   };
-  const at = new Date(request.at);
-  const scope = (rules: readonly OdrlRule[] | undefined, prohibition: boolean) =>
+}
+
+/** Scope pay rules before invoking the selected policy engine. */
+function evaluateScopedPolicy(
+  engine: PolicyEngine,
+  policy: OdrlPolicy,
+  request: EngineRequest,
+  verifiedPayee?: Iri,
+): ReturnType<PolicyEngine["evaluate"]> {
+  if (request.action !== "pay") return engine.evaluate(policy, request);
+  // RDF-backed policies return fresh rule objects on each read. Use the same
+  // objects when classifying and scoping the rules.
+  const permissions = [...(policy.permissions ?? [])];
+  const prohibitions = [...(policy.prohibitions ?? [])];
+  if (![...permissions, ...prohibitions].some(isPayeeScopedRule))
+    return engine.evaluate(policy, request);
+  const payeeContext = requestContext({ ...request, recipient: verifiedPayee });
+  const now = new Date(request.at);
+  const applies = (rule: OdrlRule, side: RuleSide) =>
+    couldApply(rule, policy, payeeContext, side, { now });
+  // Check payee rules before removing recipient constraints. Other rules keep
+  // their original request context, including a general prohibition on use.
+  const times = classifyPolicyTimes(
+    {
+      permissions: permissions.filter(isPayeeScopedRule),
+      prohibitions: prohibitions.filter(isPayeeScopedRule),
+    },
+    applies,
+  );
+  const scope = (rules: readonly OdrlRule[] | undefined, side: RuleSide) =>
     rules?.flatMap((rule) => {
       if (!isPayeeScopedRule(rule)) return [rule];
       const constraints = rule.constraints ?? [];
-      if (
-        verifiedPayee
-          ? constraints.some(
-              (c) => c.leftOperand === "recipient" && !constraintSatisfied(c, payeeContext, at),
-            )
-          : !prohibition
+      if (side === "prohibition") {
+        // An unreadable prohibition can still need context after the payee is resolved.
+        if (!applies(rule, side)) return [];
+      } else if (
+        !times.permissions.includes(rule) ||
+        !verifiedPayee ||
+        constraints.some(
+          (c) => c.leftOperand === "recipient" && !constraintSatisfied(c, payeeContext, now),
+        )
       )
         return [];
       // With no verified payee, the recipient cannot narrow an otherwise applicable prohibition.
@@ -374,18 +426,22 @@ export function evaluateMandatePolicy(
         {
           ...rule,
           [originalPayeeRule]: rule,
-          constraints: constraints.filter((c) => c.leftOperand !== "recipient"),
+          constraints: constraints.filter(
+            (c) => c.leftOperand !== "recipient" || unreadablePolicyTime(c),
+          ),
         },
       ];
     });
-  const verdict = engine.evaluate(
-    {
-      ...policy,
-      permissions: scope(policy.permissions, false),
-      prohibitions: scope(policy.prohibitions, true),
-    },
-    request,
-  );
+  const scoped = {
+    ...policy,
+    permissions: scope(permissions, "permission"),
+    prohibitions: scope(prohibitions, "prohibition"),
+  };
+  if (times.blockedProhibition || times.blockedDuty) {
+    const screened = screenPolicy(scoped, request, true);
+    if ("verdict" in screened) return screened.verdict;
+  }
+  const verdict = engine.evaluate(scoped, request);
   const matched = verdict.matchedPermission;
   return matched && originalPayeeRule in matched
     ? { ...verdict, matchedPermission: matched[originalPayeeRule] as OdrlRule }
@@ -490,6 +546,12 @@ export interface EvaluateInput {
   readonly onMatchedProhibition?: (rule: MandateRule) => void;
 }
 
+/** A permission without an id is named by its digest, so that a decision always says which. */
+function namedRule({ matchedRule, matchedPermission }: EngineVerdict): { matchedRule?: string } {
+  const rule = matchedRule ?? (matchedPermission && digestOf(matchedPermission));
+  return rule ? { matchedRule: rule } : {};
+}
+
 /**
  * Evaluate one action intent against the owner mandate. Deterministic given `at` (and a
  * deterministic engine). The mandate layering — validity, the pilot subset, autonomous vs
@@ -523,17 +585,6 @@ export function evaluateIntent(input: EvaluateInput): AuthorisationDecision {
   const m = input.loaded.mandate;
   const windowFailure = mandateWindowFailure(m, input.at);
   if (windowFailure) return { ...base, outcome: "deny", reason: windowFailure };
-  const issues = [
-    ...subsetIssues(m.autonomous, "autonomous"),
-    ...subsetIssues(m.withApproval, "withApproval"),
-  ];
-  if (issues.length > 0) {
-    return {
-      ...base,
-      outcome: "indeterminate",
-      reason: `unsupported-term: ${issues.map((i) => `${i.term} @${i.where}`).join("; ")}`,
-    };
-  }
   if (!(PILOT_ODRL_SUBSET.actions as readonly string[]).includes(input.intent.action)) {
     return {
       ...base,
@@ -548,11 +599,6 @@ export function evaluateIntent(input: EvaluateInput): AuthorisationDecision {
   if (evaluator) {
     policyRef = { ...policyRef, evaluator };
     base.policy = policyRef;
-  }
-  // Undecidable in either policy → indeterminate (never permit, never ask for approval).
-  if (auto.effect === "indeterminate" || withApproval.effect === "indeterminate") {
-    const reasons = [auto, withApproval].filter((v) => v.effect === "indeterminate");
-    return { ...base, outcome: "indeterminate", reason: reasons.map((v) => v.reason).join("; ") };
   }
   if (input.onMatchedProhibition) {
     const policy =
@@ -582,6 +628,9 @@ export function evaluateIntent(input: EvaluateInput): AuthorisationDecision {
       reason: `prohibited (with-approval policy): ${withApproval.reason}`,
     };
   }
+  // A confirmed prohibition in either policy decides before an unreadable rule.
+  const undecided = undecidedPolicy([auto, withApproval]);
+  if (undecided) return { ...base, outcome: "indeterminate", reason: undecided.reason };
   // An evaluator must identify the permission before its local approval or limit can be enforced.
   if (
     (
@@ -611,7 +660,7 @@ export function evaluateIntent(input: EvaluateInput): AuthorisationDecision {
       ...base,
       outcome: "permit",
       basis: "autonomous",
-      ...(auto.matchedRule ? { matchedRule: auto.matchedRule } : {}),
+      ...namedRule(auto),
       reason: auto.reason,
     };
   }
@@ -619,14 +668,13 @@ export function evaluateIntent(input: EvaluateInput): AuthorisationDecision {
     const rule = withApproval.matchedPermission as MandateRule | undefined;
     if (rule) input.onMatchedPermission?.({ rule, withApproval: true });
     const approval = rule?.approvals ? undefined : input.approvals?.get(digest);
-    const matchedRule = withApproval.matchedRule;
     if (approval?.decision === "approve") {
       return {
         ...base,
         outcome: "permit",
         basis: "owner-approval",
         approval: approval.id,
-        ...(matchedRule ? { matchedRule } : {}),
+        ...namedRule(withApproval),
         reason: "permitted with owner approval bound to this action digest",
       };
     }
@@ -641,7 +689,7 @@ export function evaluateIntent(input: EvaluateInput): AuthorisationDecision {
     return {
       ...base,
       outcome: "approval-required",
-      ...(matchedRule ? { matchedRule } : {}),
+      ...namedRule(withApproval),
       reason: "action is within the with-approval policy; no approval for this exact action",
     };
   }

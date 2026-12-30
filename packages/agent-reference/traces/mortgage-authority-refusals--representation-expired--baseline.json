@@ -72,7 +72,7 @@
     }
   ],
   "generated": {
-    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:b17c4a75c2161afaf7e44befbbaed8c0ea28f6ff8f3ae91c21591c16d628ae14"
   },
@@ -371,7 +371,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0fb6d4ba71b336cfe2e2d01ca1fe485338dab7b107cc0052fc674ac1d1af37bb"
+        "sha-256:5ef65965726af53239b2cd9a24ccb0755128aebd910e21005015fb52395a5983"
       ]
     },
     {
@@ -781,11 +781,11 @@
       "seq": 16,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:a7cf434b7e0afdb8326d30cfbf95c20d91f3ac5571afa0caeb067fc1eb5c8502",
+      "actionDigest": "sha-256:9613c315e9ae0b871fae66f5ae520b57e98b8f679ace2ed9580ef2665c108d32",
       "actionScope": {
         "action": "distribute",
-        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
-        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-authority-refusals-representation-expired:sam-agent:0001",
         "recipient": "https://sam.example/#me",
         "evidence": []
@@ -814,11 +814,11 @@
       "seq": 17,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:a7cf434b7e0afdb8326d30cfbf95c20d91f3ac5571afa0caeb067fc1eb5c8502",
+      "actionDigest": "sha-256:9613c315e9ae0b871fae66f5ae520b57e98b8f679ace2ed9580ef2665c108d32",
       "actionScope": {
         "action": "distribute",
-        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
-        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-authority-refusals-representation-expired:sam-agent:0001",
         "recipient": "https://sam.example/#me",
         "evidence": []
@@ -839,39 +839,19 @@
           "clause": "CORE-OUT-3"
         }
       ],
-      "resolution": {
-        "question": "Is Sam, the fictional applicant a party I can send Mortgage decision in principle to?",
-        "path": [
-          {
-            "at": "The fictional lender's own list",
-            "kind": "own-list",
-            "says": "No entry for Sam, the fictional applicant."
-          },
-          {
-            "at": "National trust root",
-            "kind": "root",
-            "says": "No register it delegates to lists Sam, the fictional applicant."
-          }
-        ],
-        "answer": "No register answers for this party."
-      },
-      "rule": {
-        "id": "urn:awp:engine-mortgage-authority-refusals-representation-expired:sam-agent:0001",
-        "text": "Replies go to the verified sender of the request."
-      },
       "reason": "recipient-established",
-      "caption": "A reply to Sam, the fictional applicant's verified agent, which opened this conversation; no register lists private persons.",
+      "caption": "Sam, the fictional applicant's agent is reached through the key pinned when the two were introduced.",
       "gateRun": 1
     },
     {
       "seq": 18,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:a7cf434b7e0afdb8326d30cfbf95c20d91f3ac5571afa0caeb067fc1eb5c8502",
+      "actionDigest": "sha-256:9613c315e9ae0b871fae66f5ae520b57e98b8f679ace2ed9580ef2665c108d32",
       "actionScope": {
         "action": "distribute",
-        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
-        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-authority-refusals-representation-expired:sam-agent:0001",
         "recipient": "https://sam.example/#me",
         "evidence": []
@@ -895,11 +875,11 @@
       "seq": 19,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:a7cf434b7e0afdb8326d30cfbf95c20d91f3ac5571afa0caeb067fc1eb5c8502",
+      "actionDigest": "sha-256:9613c315e9ae0b871fae66f5ae520b57e98b8f679ace2ed9580ef2665c108d32",
       "actionScope": {
         "action": "distribute",
-        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
-        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-authority-refusals-representation-expired:sam-agent:0001",
         "recipient": "https://sam.example/#me",
         "evidence": []
@@ -923,11 +903,11 @@
       "seq": 20,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:a7cf434b7e0afdb8326d30cfbf95c20d91f3ac5571afa0caeb067fc1eb5c8502",
+      "actionDigest": "sha-256:9613c315e9ae0b871fae66f5ae520b57e98b8f679ace2ed9580ef2665c108d32",
       "actionScope": {
         "action": "distribute",
-        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
-        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-authority-refusals-representation-expired:sam-agent:0001",
         "recipient": "https://sam.example/#me",
         "evidence": []
@@ -951,11 +931,11 @@
       "seq": 21,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:a7cf434b7e0afdb8326d30cfbf95c20d91f3ac5571afa0caeb067fc1eb5c8502",
+      "actionDigest": "sha-256:9613c315e9ae0b871fae66f5ae520b57e98b8f679ace2ed9580ef2665c108d32",
       "actionScope": {
         "action": "distribute",
-        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
-        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-authority-refusals-representation-expired:sam-agent:0001",
         "recipient": "https://sam.example/#me",
         "evidence": []
@@ -988,11 +968,11 @@
       "seq": 22,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:a7cf434b7e0afdb8326d30cfbf95c20d91f3ac5571afa0caeb067fc1eb5c8502",
+      "actionDigest": "sha-256:9613c315e9ae0b871fae66f5ae520b57e98b8f679ace2ed9580ef2665c108d32",
       "actionScope": {
         "action": "distribute",
-        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
-        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-authority-refusals-representation-expired:sam-agent:0001",
         "recipient": "https://sam.example/#me",
         "evidence": []
@@ -1006,18 +986,18 @@
       "caption": "The refuse message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b6f0fb0cbf7ab162b4c3393e0f92b5e82bb972922f8c43173569b1f5ab039381"
+        "sha-256:663c7478c102d2ac3722b13b1394870d287d43ab5b9d636272646f138cc14841"
       ]
     },
     {
       "seq": 23,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:a7cf434b7e0afdb8326d30cfbf95c20d91f3ac5571afa0caeb067fc1eb5c8502",
+      "actionDigest": "sha-256:9613c315e9ae0b871fae66f5ae520b57e98b8f679ace2ed9580ef2665c108d32",
       "actionScope": {
         "action": "distribute",
-        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
-        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-authority-refusals-representation-expired:sam-agent:0001",
         "recipient": "https://sam.example/#me",
         "evidence": []

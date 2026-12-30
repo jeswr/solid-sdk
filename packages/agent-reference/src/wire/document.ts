@@ -31,7 +31,13 @@ export interface DocumentNode {
 }
 export type Refusal = {
   readonly ok: false;
-  readonly reason: "malformed" | "bounds-exceeded" | "bad-signature" | "unknown-key";
+  readonly reason:
+    | "malformed"
+    | "bounds-exceeded"
+    | "bad-signature"
+    | "unknown-key"
+    | "evidence-invalid"
+    | "configuration-mismatch";
   readonly detail: string;
 };
 export type ReadResult =
@@ -138,7 +144,10 @@ export async function documentDataset(
   limits: PilotLimits = DEFAULT_LIMITS,
 ): Promise<Store> {
   const bytes = JSON.stringify(document);
-  document = readJson(bytes, limits);
+  return datasetOfDocument(readJson(bytes, limits), bytes, limits);
+}
+
+async function datasetOfDocument(document: JsonLdDocument, bytes: string, limits: PilotLimits) {
   const key = digestBytes(bytes) + JSON.stringify(limits);
   const cached = convertedDocuments.get(key);
   if (cached) return new IndexedStore([...cached]);
@@ -269,7 +278,11 @@ export function clearDocumentCaches(): void {
 export async function readDocument(
   bytes: string | Uint8Array,
   mediaType: string,
-  options: { limits?: PilotLimits; suite?: "jws" | "data-integrity" } = {},
+  options: {
+    limits?: PilotLimits;
+    suite?: "jws" | "data-integrity";
+    receivedBounds?: boolean;
+  } = {},
 ): Promise<ReadResult> {
   try {
     const limits = options.limits ?? DEFAULT_LIMITS;
@@ -277,7 +290,11 @@ export async function readDocument(
       throw new DocumentError("too-large", "bounds-exceeded");
     const format = mediaType.split(";")[0]?.trim().toLowerCase();
     if (format !== "application/ld+json") throw new DocumentError("unsupported-media-type");
-    const key = digestBytes(bytes) + JSON.stringify(limits) + (options.suite ?? "jws");
+    const key =
+      digestBytes(bytes) +
+      JSON.stringify(limits) +
+      (options.suite ?? "jws") +
+      (options.receivedBounds ?? false);
     const cached = admittedDocuments.get(key);
     if (cached)
       return { ok: true, root: cached.root, dataset: new IndexedStore([...cached.dataset]) };
@@ -290,7 +307,9 @@ export async function readDocument(
       id.length > 512
     )
       throw new DocumentError(`shape=${AWP}MessageShape;path=@id`);
-    const dataset = await documentDataset(document, limits);
+    const dataset = await (options.receivedBounds
+      ? datasetOfDocument(document, JSON.stringify(document), limits)
+      : documentDataset(document, limits));
     if (options.suite === "data-integrity") assertBlankNodeLimit(dataset);
     await validateRoot(dataset, id);
     if (admittedDocuments.size >= 32)

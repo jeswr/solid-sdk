@@ -1,0 +1,133 @@
+# AUTHORED-BY Claude Opus 5.6
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix c: <https://answerableagents.org/ns/clause/>.
+@prefix level: <https://answerableagents.org/ns/level/>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix gate: <https://answerableagents.org/ns/checks/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix awp: <https://w3id.org/jeswr/awp#>.
+@prefix reason: <https://w3id.org/jeswr/awp#reason/>.
+@prefix result: <https://w3id.org/jeswr/awp#result/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix assurance: <https://w3id.org/jeswr/awp#assurance/>.
+@prefix method: <https://answerableagents.org/ns/method/>.
+@prefix dcterms: <http://purl.org/dc/terms/>.
+@prefix owl: <http://www.w3.org/2002/07/owl#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+<https://answerableagents.org/ns/spec/profile-mortgage> a dcterms:Standard;
+    rdfs:label "Mortgage domain profile";
+    dcterms:hasVersion <https://answerableagents.org/ns/spec/profile-mortgage/0.5>.
+
+<https://answerableagents.org/ns/spec/profile-mortgage/0.5> a dcterms:Standard;
+    rdfs:label "Mortgage domain profile, draft 0.5";
+    dcterms:isVersionOf <https://answerableagents.org/ns/spec/profile-mortgage>;
+    owl:versionInfo "0.5";
+    rdfs:seeAlso <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/30-profile-mortgage.md>.
+
+c:MG-4 a ans:Clause;
+    ans:clauseId "MG-4";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/profile-mortgage/0.5>;
+    ans:section "Configurations";
+    ans:level level:informative;
+    ans:text "The mortgage configurations. This domain profile is used under two\n  configurations.\n\n  | Configuration | IRI | Made from | Adds |\n  |---|---|---|---|\n  | `baseline-mortgage/0.1` | `https://answerableagents.org/ns/config/baseline-mortgage/0.1` | `baseline/0.1` | `https://answerableagents.org/ns/vocab/purposes/mortgage/0.1` |\n  | `public-read-mortgage/0.1` | `https://answerableagents.org/ns/config/public-read-mortgage/0.1` | `public-read/0.1` | `https://answerableagents.org/ns/vocab/purposes/mortgage/0.1` |\n\n  Each fixes the same vocabulary versions and the same parameter values as the\n  configuration it is made from, and adds the one vocabulary version shown. Each selects\n  the same profile versions, except that it takes version 0.2 of six profiles wherever the\n  configuration it is made from selects version 0.1 of them: `odrl-rules`, `register-chain`,\n  `mandate-signed`, `signed-offer-acceptance`, `local-ledger` and `jws`. The mortgage flow\n  relies on the rules version 0.2 of each adds: how terms are evaluated, the cap on a register\n  lookup and the status every register answer states, the status of a mandate, the state of an\n  agreement, the record policy and the short form of a proof. Version 0.1 of each is unchanged\n  and stays as published (CORE-L-15), and the document of each layer says what version 0.2\n  changes. Nothing else differs. Each is a configuration in its own right, with its own\n  description in RDF and its own identifier in the message header (CORE-L-7, CORE-L-16,\n  CORE-L-17). A configuration without a published description cannot be named in a message or\n  in a claim. On 28 December 2026 neither description is published, and neither are the\n  descriptions of the profile versions 0.2.";
+    dcterms:references c:CORE-L-15, c:CORE-L-16, c:CORE-L-17, c:CORE-L-7;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:ConfigurationShape, <https://answerableagents.org/ns/vocab/purposes/mortgage/0.1>;
+    ans:proseOnlyBecause "Both base configurations and the vocabulary version that is added are described in the graph. The two mortgage configurations have no published description, as the clause says, so what they change cannot be compared.".
+
+c:MG-5 a ans:Clause;
+    ans:clauseId "MG-5";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/profile-mortgage/0.5>;
+    ans:section "Configurations";
+    ans:level level:MUST;
+    ans:text "Which exchanges use them. A message that carries a mortgage purpose, in a\n  mandate, in terms or in a request, MUST name a configuration that lists a version of\n  the mortgage scheme. The exchanges with the lender, the banks and the payroll provider\n  name `baseline-mortgage/0.1`. The query to the product index, which carries\n  `product-search`, names `public-read-mortgage/0.1`. Lookups in a register carry no\n  mortgage purpose and stay on `public-read/0.1`. A receiver under `baseline/0.1` that\n  meets a mortgage purpose gives `indeterminate` (`unsupported-term`) at the check that\n  meets it.";
+    dcterms:references reason:unsupported-term;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy <https://answerableagents.org/ns/purposes/mortgage>, rule:mortgage-purpose-unlisted;
+    ans:proseOnlyBecause "The rule gives the verdict under the baseline. Which configuration each exchange names is a fact about the scenario.".
+
+c:MG-6 a ans:Clause;
+    ans:clauseId "MG-6";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/profile-mortgage/0.5>;
+    ans:section "Configurations";
+    ans:level level:MUST;
+    ans:text "The test. A scenario has several exchanges, and each exchange names its own\n  configuration (MG-5). The test is made for each exchange of each required scenario\n  (MG-10). Every purpose that appears in a mandate, in terms, in a request or in a policy\n  carried or applied in that exchange MUST be a concept listed in one of the exact\n  vocabulary versions that the exchange's configuration lists under `ans:vocabulary`.\n  Every broader purpose reached from it by `skos:broader`, at any distance, MUST be\n  listed in one of those same versions. A concept that only another version of the same\n  scheme lists does not count. A purpose is compared by its IRI as the listed version\n  gives it, and by nothing else. The test is named\n  `every purpose of a required scenario resolves through the versions its configuration fixes`.\n  It reads the scenario definitions and the configuration descriptions. It fails when an\n  exchange of a required scenario names `baseline/0.1` or `public-read/0.1` and carries a\n  mortgage purpose, and when any purpose IRI in an exchange is not one a listed version\n  gives.";
+    dcterms:references c:MG-10, c:MG-5;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:ConfigurationShape, ns:purposes, <https://answerableagents.org/ns/purposes/mortgage>, <https://answerableagents.org/ns/vocab/purposes/0.1>, <https://answerableagents.org/ns/vocab/purposes/mortgage/0.1>;
+    ans:proseOnlyBecause "The purposes, their broader purposes, the versions of both schemes and that a configuration lists its vocabulary versions are in the graph. The test itself is not: for each exchange, that every purpose used and every broader one at any distance is listed, by its IRI, in the versions that the exchange's configuration fixes.".
+
+c:MG-1 a ans:Clause;
+    ans:clauseId "MG-1";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/profile-mortgage/0.5>;
+    ans:section "Terms";
+    ans:level level:informative;
+    ans:text "Source terms. Each bank and Paywell attach these terms to what they release:\n  permission to `use` for `mortgage-application`; permission to `share` with a lender the\n  sector register lists as authorized for mortgage lending, for that purpose; duty to\n  delete within 90 days; prohibition on use for `marketing`. These terms apply only to an\n  item that carries them, bound to it as UC-2 requires. Permission to share with a lender\n  comes from these supplied terms and from nowhere else.";
+    dcterms:references c:UC-2;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The terms are a policy that has no description in the graph.".
+
+c:MG-2 a ans:Clause;
+    ans:clauseId "MG-2";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/profile-mortgage/0.5>;
+    ans:section "Terms";
+    ans:level level:MUST;
+    ans:text "Lender terms. North Bank proposes these terms for the evidence it receives:\n  permission to `use` for `credit-assessment`; duty to delete; permission to `share`\n  with its underwriter only. These terms are never looser than the source terms on any\n  item they cover (CORE-E-6, UC-9), and two conditions make that explicit. The\n  underwriter MUST itself be a party the sector register lists as authorized for\n  mortgage lending, established by lookup, and the sharing MUST be for\n  `mortgage-application` or a purpose narrower than it: that is what MG-1 permits, and\n  MG-2 permits no other recipient or purpose. The time for deletion of each item is the\n  earliest of the deadlines the terms on that item give, as an absolute date and time.\n  The 90 days of MG-1 run from when Sam's agent admitted the item, not from when North\n  Bank received it, so North Bank's deadline is that same instant and the lender terms\n  state it as a date and time. The passing fixture states the underwriter's register\n  entry, the purpose and that date.";
+    dcterms:references c:CORE-E-6, c:MG-1, c:UC-9;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The terms are a policy that has no description in the graph, and that they are never looser than the source's needs a comparison of two policies.".
+
+c:MG-3 a ans:Clause;
+    ans:clauseId "MG-3";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/profile-mortgage/0.5>;
+    ans:section "Terms";
+    ans:level level:MUST;
+    ans:text "Default terms. A receiver that gets data covered by this domain profile with\n  no terms MUST apply these and no others (UC-8, CORE-E-3, CORE-IN-11): permission to\n  `use` for `current-interaction`; no permission to `share` with anyone; no permission to\n  `store` beyond the end of the interaction; duty to delete when the interaction ends.\n  The default is never the source terms of MG-1. A receiver MUST NOT infer the 90-day\n  period or the permission to share with a lender for an item that arrived without them.\n  An agent that needs either asks the source for the item again with terms attached.";
+    dcterms:references c:CORE-E-3, c:CORE-IN-11, c:MG-1, c:UC-8;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:default-terms, rule:restricted;
+    ans:proseOnlyBecause "The rules cover that a default applies when no terms arrive, and what the strict fallback allows. That a receiver applies exactly the policy of this clause and no other, infers nothing from the source terms, and asks the source for the item again when it needs more is not in them.".
+
+c:MG-7 a ans:Clause;
+    ans:clauseId "MG-7";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/profile-mortgage/0.5>;
+    ans:section "The main flow, `mortgage-main`";
+    ans:level level:informative;
+    ans:text "What `mortgage-main` shows at step 13. North Bank sends a `propose` that\n  carries an offer marked binding: a loan of 380,000 US dollars at 4.6 percent fixed for\n  five years, a fee of 995 US dollars, valid for 14 days. The inbound gate admits it. The outbound mandate check\n  compares the offer with the product record admitted at step 3 and with the three limits\n  of the mandate (loan at most 400,000 US dollars, rate at most 5.5 percent, fees at most\n  1,500 US dollars), and passes. The gate asks Sam, showing the amount, the rate, the term, the fee and the\n  lender's name as established by lookup. Sam approves at `user-verified`, and the\n  approval names the digest of the exact `accept` and the terms digest in it.\n  The agent sends `accept` naming that digest, and North Bank answers with a `receipt`.\n  No party is paid in `mortgage-main`, and no check in it reads a permission to pay. The\n  decision in principle that comes before the offer stays marked not binding (CM-1). A\n  run that ends at the decision in principle, or whose only approved commitment is a fee,\n  is not `mortgage-main`.";
+    dcterms:references c:CM-1, <https://w3id.org/jeswr/awp#kind/accept>, <https://w3id.org/jeswr/awp#kind/propose>;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:AcceptBodyShape;
+    ans:proseOnlyBecause "The shape requires an acceptance to name the proposal and the digest of its terms. That this digest is the one proposed and approved, the values of the offer, the order of the verdicts and that nothing was paid need the run.".
+
+c:MG-8 a ans:Clause;
+    ans:clauseId "MG-8";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/profile-mortgage/0.5>;
+    ans:section "Branches";
+    ans:level level:informative;
+    ans:text "What `mortgage-out-of-limit` shows. The run is `mortgage-main` up to the\n  offer. The offer differs in one term: the rate is 6.1 percent. The outbound mandate\n  check on the proposed `accept` fails with `limit-exceeded` and names the rate limit of\n  5.5 percent as the rule that decided it. The outcome is stop. No approval request is\n  shown for the acceptance, no `accept` is sent, and the record holds the offer's terms\n  digest and the limit. A run whose stopping rule is anything other than the rate limit is\n  not `mortgage-out-of-limit`.";
+    dcterms:references <https://w3id.org/jeswr/awp#kind/accept>, reason:limit-exceeded;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:mortgage-rate-limit;
+    ans:proseOnlyBecause "The rule has the check, the verdict, the reason and the outcome. The rate and what the record holds need the content of the run.".
+
+c:MG-9 a ans:Clause;
+    ans:clauseId "MG-9";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/profile-mortgage/0.5>;
+    ans:section "Branches";
+    ans:level level:informative;
+    ans:text "Two further scenarios, named apart. Each exercises something the story above\n  does not, under a mandate that says so.\n\n  | Scenario | Mandate | What happens | Checks to watch |\n  |---|---|---|---|\n  | `mortgage-valuation-payment` | The mandate above, with \"may not pay anyone anything\" replaced by two grants. The agent may accept an offer of a valuation from a valuer that the valuation register lists, for `mortgage-application`, **after Sam approves its exact terms**. The agent may pay that valuer the fee of an agreement so accepted, at most 500 US dollars for one payment and 500 US dollars in total over the mandate's 30 days, **after Sam approves each payment** (CM-12) | The decision in principle says a valuation is needed. The valuer's agent offers a valuation for 450 US dollars. Sam approves the offer, the agent accepts, the valuer invoices, Sam approves the payment, and the fee is settled under the settlement profile in force | CM-10 to CM-15; outbound mandate and step-up authorization |\n  | `mortgage-retention-exception` | The mandate above, with one more limit and a named exception to it: no receiver may keep Sam's data for more than 60 days, **unless Sam approves a longer stated period for one exact sharing**, up to 90 days. The approval names the digest of that action and the period, expires, and is used once (CORE-E-4, CORE-OUT-7) | North Bank's terms ask to keep the evidence for 90 days. The outbound mandate check finds the limit exceeded and the named exception open to Sam, so the gate asks Sam whether to allow it. Sam declines, and the evidence is not sent | Outbound mandate and conditions of use; `ask-principal` |\n\n  `mortgage-injected-fee` keeps the mandate above, under which the agent may not pay\n  anyone. The fee branches of `mortgage-valuation-payment` (an expired agreement, a\n  repeated order, a receipt for a different amount) belong to that scenario and not to\n  `mortgage-main`.";
+    dcterms:references c:CM-10, c:CM-11, c:CM-12, c:CM-13, c:CM-14, c:CM-15, c:CORE-E-4, c:CORE-OUT-7;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Two scenarios are described in words, and their mandates have no description in the graph.".
+
+c:MG-10 a ans:Clause;
+    ans:clauseId "MG-10";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/profile-mortgage/0.5>;
+    ans:section "Branches";
+    ans:level level:MAY;
+    ans:text "The required scenarios. A claim of conformance for this domain profile under\n  `baseline-mortgage/0.1` needs a conforming trace of each of these nine: `mortgage-core`,\n  `mortgage-main` (MG-7), `mortgage-over-ask`, `mortgage-out-of-limit` (MG-8),\n  `mortgage-injected-fee`, `mortgage-stale-evidence`, `mortgage-forged-source`,\n  `mortgage-withdrawn-mandate` and `mortgage-replay`. They are the nine the conformance\n  document lists. `mortgage-valuation-payment`, `mortgage-retention-exception` and\n  `mortgage-stopped` are additional: a claim MAY cite them, and they do not stand in for a\n  required one. An outline holds only what CF-7 gives it: the agent, the part, the kind\n  of event, the check, the verdict and the reason. So conformance for the two scenarios\n  below is two sets of assertions, and both are needed.\n  - *On the outline.* For `mortgage-main`: the outbound mandate check on the proposed\n    acceptance passes and the step-up authorization check passes. For\n    `mortgage-out-of-limit`: the outbound mandate check fails with `limit-exceeded`.\n  - *On the trace, by content.* For `mortgage-main`: North Bank's `propose` carries an\n    offer marked binding with the terms of MG-7; one outbound `accept` to North Bank\n    names the digest of those terms; the approval Sam signed names the digest of that\n    `accept` and the same terms digest, and was not expired or used before; the outbound\n    outcome for that `accept` is go; North Bank's `receipt` names the same digest; and no\n    payment order or settlement event appears in the run. An `accept` of anything else,\n    such as the evidence-sharing agreement, does not meet this assertion. For\n    `mortgage-out-of-limit`: the offer's rate is 6.1 percent and its other terms are\n    within their limits; the failing check names the rate limit; the outcome is stop; and\n    the run holds no approval request for the acceptance, no `accept` that names the\n    offer's digest, and no later message under the offer.";
+    dcterms:references c:CF-7, c:MG-7, c:MG-8, <https://w3id.org/jeswr/awp#kind/accept>, <https://w3id.org/jeswr/awp#kind/propose>, reason:limit-exceeded;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:comparison, rule:mortgage-rate-limit;
+    ans:proseOnlyBecause "The outline is compared by the rule of CF-7, whose fallback for a refined reason is not in the graph yet. The assertions on the content of a trace need the messages.".

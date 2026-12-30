@@ -1,0 +1,134 @@
+# AUTHORED-BY Claude Opus 5.6
+# The parts of a message, the documents that travel in them, and what each kind of message has.
+# DRAFT, NOT PUBLISHED. The terms are declared in terms.ttl. The part "flows" of
+# tools/answerable-spec compares the words with Core section 4.1, the fields with the published
+# shapes, and both with every recorded message.
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix part: <https://answerableagents.org/ns/message-part/> .
+@prefix c: <https://answerableagents.org/ns/clause/> .
+@prefix kind: <https://w3id.org/jeswr/awp#kind/> .
+@prefix awp: <https://w3id.org/jeswr/awp#> .
+@prefix dpv: <https://w3id.org/dpv#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+# ---- The parts of a message (Core section 4.1) ----
+
+part:carriage a ans:MessagePart ; rdfs:label "Carriage" ; ans:partOrder 1 ;
+    ans:signed false ;
+    ans:holds "How the message traveled: an HTTP exchange, an email, a tool call. Not signed. Never trusted." ;
+    ans:statedIn "01-core.md: 4.1 Shape" .
+part:header a ans:MessagePart ; rdfs:label "Header and proof" ; ans:partOrder 2 ;
+    ans:signed true ;
+    ans:holds "Message identifier, sender, intended recipient, kind, conversation, time window, one-time value, the configuration in use, and the proof over all signed parts" ;
+    ans:statedIn "01-core.md: 4.1 Shape" ;
+    ans:statedBy c:CORE-M-1 .
+part:authority a ans:MessagePart ; rdfs:label "Authority" ; ans:partOrder 3 ;
+    ans:signed true ;
+    ans:holds "What the sender relies on to act: a mandate, an attestation of who approved it and how, a status reference" ;
+    ans:statedIn "01-core.md: 4.1 Shape" ;
+    ans:statedBy c:CORE-M-1 .
+part:content a ans:MessagePart ; rdfs:label "Content" ; ans:partOrder 4 ;
+    ans:signed true ;
+    ans:holds "The request, the data, the offer, the acceptance, the refusal" ;
+    ans:statedIn "01-core.md: 4.1 Shape" ;
+    ans:statedBy c:CORE-M-1 .
+part:evidence a ans:MessagePart ; rdfs:label "Evidence" ; ans:partOrder 5 ;
+    ans:signed true ;
+    ans:holds "What backs each claim in the content: the issuer's signed statement, a proof, a reference to a source" ;
+    ans:statedIn "01-core.md: 4.1 Shape" ;
+    ans:statedBy c:CORE-M-1 .
+part:terms a ans:MessagePart ; rdfs:label "Terms" ; ans:partOrder 6 ;
+    ans:signed true ;
+    ans:holds "What the receiver may do with the content, and what it must do" ;
+    ans:statedIn "01-core.md: 4.1 Shape" ;
+    ans:statedBy c:CORE-M-1 .
+part:provenance a ans:MessagePart ; rdfs:label "Provenance and quality" ; ans:partOrder 7 ;
+    ans:signed true ;
+    ans:holds "Where each item came from, what was done to it, how old it is, how it was produced, and how sure its source is" ;
+    ans:statedIn "01-core.md: 4.1 Shape" ;
+    ans:statedBy c:CORE-M-1 .
+
+# ---- Documents ----
+
+ans:Mandate a ans:DocumentType ; rdfs:label "Mandate" ;
+    rdfs:comment "What a principal lets an agent do, signed with a key of the principal." ;
+    ans:signedByRole ans:Principal ; ans:mayTravelIn part:authority ;
+    ans:statedBy c:AU-1, c:AU-2, c:AU-3 .
+ans:Approval a ans:DocumentType ; rdfs:label "Approval" ;
+    rdfs:comment "A signed answer covering the exact action or actions the approver was shown and approved, as CORE-E-7 permits." ;
+    ans:signedByRole ans:Approver ; ans:mayTravelIn part:authority ;
+    ans:statedBy c:CORE-E-7, c:AU-1 .
+ans:Statement a ans:DocumentType ; rdfs:label "Statement" ;
+    rdfs:comment "What a source says, signed by that source. A relay does not become its author." ;
+    ans:signedByRole ans:Source ; ans:mayTravelIn part:evidence ;
+    ans:statedBy c:CORE-M-6 .
+ans:Offer a ans:DocumentType ; rdfs:label "Offer" ;
+    rdfs:comment "Terms that a party proposes. The proof of the message that carries them signs them." ;
+    ans:signedByRole ans:Agent ; ans:mayTravelIn part:content ;
+    ans:statedBy c:CM-2 .
+
+# ---- The kinds of message (Core section 4.2) ----
+#
+# A field is a property of the published ontology. Authority is asked of a public request in no
+# case (CORE-M-13), and of a describe in no case, because it asks for nothing of the principal's.
+
+kind:describe ans:requiresPart part:header, part:content ;
+    ans:optionalPart part:authority ;
+    ans:optionalField awp:want, awp:presentFields ;
+    ans:statedBy c:CORE-M-13 .
+kind:description ans:requiresPart part:header, part:content, part:provenance ;
+    ans:requiresField awp:description ;
+    ans:answers kind:describe ;
+    ans:statedBy c:CORE-L-10 .
+kind:propose ans:requiresPart part:header, part:content, part:terms ;
+    ans:requiresPartUnlessPublic part:authority ;
+    ans:optionalPart part:evidence, part:provenance ;
+    ans:requiresField awp:operation, awp:terms, awp:termsDigest, awp:round ;
+    ans:optionalField awp:counters ;
+    ans:answers kind:propose ;
+    ans:statedBy c:CM-2 .
+kind:accept ans:requiresPart part:header, part:content, part:terms, part:provenance ;
+    ans:requiresPartUnlessPublic part:authority ;
+    ans:requiresField awp:proposal, awp:termsDigest, awp:agreement ;
+    ans:optionalField awp:selection ;
+    ans:answers kind:propose ;
+    ans:statedBy c:CORE-M-7, c:CM-4 .
+# The ordinary refusal or withdrawal. The optional reply after a failed integrity check carries only a
+# reason (CORE-E-9), and is not described here.
+kind:refuse ans:requiresPart part:header, part:content ;
+    ans:optionalPart part:provenance, part:authority ;
+    ans:requiresField awp:ref, awp:reason ;
+    ans:optionalField awp:detail, awp:termsDigest, awp:acceptedConfigurations ;
+    ans:statedBy c:CORE-M-12 .
+kind:challenge ans:requiresPart part:header, part:content, part:provenance ;
+    ans:requiresField awp:ref, awp:reason, awp:needs ;
+    ans:optionalField awp:detail ;
+    ans:answers kind:invoke, kind:deliver ;
+    ans:statedBy c:CORE-M-8 .
+kind:invoke ans:requiresPart part:header, part:content, part:terms ;
+    ans:requiresPartUnlessPublic part:authority ;
+    ans:optionalPart part:evidence, part:provenance ;
+    ans:requiresField awp:operation, awp:input, awp:basis ;
+    ans:optionalField dpv:hasPurpose, awp:challenge ;
+    ans:answers kind:challenge .
+kind:deliver ans:requiresPart part:header, part:content, part:terms, part:provenance ;
+    ans:optionalPart part:evidence, part:authority ;
+    ans:requiresField awp:ref, awp:basis, awp:operation, awp:output ;
+    ans:answers kind:invoke, kind:accept, kind:challenge ;
+    # CORE-M-11 says which message a delivery of prose answers. It leaves the others open.
+    ans:statedIn "01-core.md: 4.2 Kinds of message" ; rdfs:seeAlso c:CORE-M-11 .
+kind:receipt ans:requiresPart part:header, part:content ;
+    ans:optionalPart part:evidence, part:provenance ;
+    ans:requiresField awp:ref, awp:activity, awp:outcome ;
+    ans:optionalField awp:observed, awp:final ;
+    ans:statedBy c:CM-8 .
+kind:unsupported ans:requiresPart part:header, part:content, part:provenance ;
+    ans:optionalPart part:authority ;
+    ans:requiresField awp:ref, awp:reason ;
+    ans:optionalField awp:detail, awp:acceptedConfigurations ;
+    ans:statedBy c:CORE-M-12 .
+kind:indeterminate ans:requiresPart part:header, part:content, part:provenance ;
+    ans:optionalPart part:authority ;
+    ans:requiresField awp:ref, awp:reason ;
+    ans:optionalField awp:detail, awp:acceptedConfigurations ;
+    ans:statedBy c:CORE-M-12 .

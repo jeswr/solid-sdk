@@ -23,6 +23,7 @@ import { CORE_REASON_CODES } from "../core/types.js";
 import { queryPolicyOptions } from "../derive/adapters/sparq-zk-query.js";
 import { ruleSchema, validateRules } from "../derive/rules.js";
 import { approvalsRuleSchema } from "../gates/approvals.js";
+import { closesHold, HOLD_CLOSURES } from "../gates/ruled-out.js";
 import { agreementDefinitionSchema } from "../mechanisms/agreements.js";
 import { chainPolicySchema } from "../mechanisms/authority-chain.js";
 import { mappingPolicySchema, mappingTableSchema } from "../mechanisms/code-mapping.js";
@@ -45,7 +46,7 @@ import { qualityCertificatePolicySchema } from "../suites/reliance-certificate.j
 import { statedConfidenceSchema } from "../suites/reliance-confidence.js";
 import { relianceCorroborationSchema } from "../suites/reliance-corroboration.js";
 import { scenarioRegistry } from "../suites/scenario.js";
-import { INBOUND_CHECKS, OUTBOUND_CHECKS } from "../trace/types.js";
+import { CONVERSATION_CHECK, INBOUND_CHECKS, OUTBOUND_CHECKS } from "../trace/types.js";
 import { SCENARIO_CONTEXT } from "../wire/store-contexts.js";
 
 const iri = z.string().regex(/^[a-z][a-z0-9+.-]*:[^\s<>"{}|\\^`]+$/i);
@@ -59,11 +60,12 @@ const authoredMandateRule = z.intersection(
 );
 const reason = z.enum([
   ...CORE_REASON_CODES,
+  "fits-conversation",
   "no-structured-content",
   "conflicting-structured-copies",
   "human-parity-mismatch",
 ]);
-const check = z.enum([...INBOUND_CHECKS, ...OUTBOUND_CHECKS]);
+const check = z.enum([...INBOUND_CHECKS, CONVERSATION_CHECK, ...OUTBOUND_CHECKS]);
 const ref = z.strictObject({ id: iri, version: z.string() });
 const contentType = z.strictObject({
   type: z.enum(["identifier", "code", "number", "date", "term"]),
@@ -319,18 +321,23 @@ const branchExpectation = expectation
     ({ check, outcome, reason, continues }) =>
       check !== undefined ||
       (outcome === "refuse" && continues === undefined) ||
-      (outcome === "stop" && reason === "approval-denied"),
+      (outcome === "stop" && (reason === "approval-denied" || closesHold(reason))),
     {
-      error: "Only a refusal without continues, or a denied approval, may omit the deciding check",
+      error: "Only a refusal without continues, or a closed question, may omit the deciding check",
       path: ["check"],
     },
   )
-  // A principal's denial is a decision the gate records, not a check it ran.
+  // A closing decision under CORE-C-7 carries no deciding check.
   .meta({
     anyOf: [
       { required: ["check"] },
       { properties: { outcome: { const: "refuse" } }, not: { required: ["continues"] } },
-      { properties: { outcome: { const: "stop" }, reason: { const: "approval-denied" } } },
+      {
+        properties: {
+          outcome: { const: "stop" },
+          reason: { enum: ["approval-denied", ...HOLD_CLOSURES] },
+        },
+      },
     ],
   });
 const party = z.strictObject({

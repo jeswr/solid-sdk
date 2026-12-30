@@ -81,9 +81,9 @@
     }
   ],
   "generated": {
-    "commit": "2615ecaffd015701a77e6d1e63fe945d98eeb438",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:00f9f94751116399b3ad7efc49e00deecb9e5062289931f7db033e43e114d87a"
+    "statement": "sha-256:659e562cc58716a07f9a4520541b09b57629cc89a91a2db6ef9350fb6b353815"
   },
   "standIns": [
     {
@@ -262,7 +262,7 @@
       "caption": "The credit reference agency's payment status statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:bc45f4f68e8278569c24b15f94c9b5543197574ab3c933e3efd1e37c00c6102e"
+        "sha-256:fdd897995815a4c2c52531ac12e18188f56d007e4233cf362275ea55da8cb038"
       ]
     },
     {
@@ -461,7 +461,7 @@
       "caption": "The lender which received the payment's payment status statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:164840b8a6c25ae3908ca4000651ae60c6cf179b9d1166028f580d7210f9bc1f"
+        "sha-256:f2b8e835bbc828c97aa01f20dc110e7bc848504cc4ad6abe289733428d0e8d6c"
       ]
     },
     {
@@ -534,7 +534,7 @@
       "caption": "Both statements stay on record. The better source is used for this purpose.",
       "gateRun": 3,
       "linked": [
-        "sha-256:57be95aab3c262400d442cfe02a1a2765b905f0625b22aa7e617708016110bfc"
+        "sha-256:083704a0989da8f9c3c9f102bb893a7318f652953a76ed7199f8ea1c126d1c18"
       ]
     },
     {
@@ -903,7 +903,7 @@
       "caption": "The propose message goes to The credit reference agency’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a7849c6a7485a35d77451a97667755d8e4bdc8bacffc86006f2a67cf9b1f8c03"
+        "sha-256:173e5716b2aaf9b0efc97ccdfa652bf10a259af82dbd920db31d561905bb0791"
       ]
     },
     {
@@ -1505,7 +1505,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7231ec3435b2a09fcb6b313280cdd3096ad1ee19b3fec7fa907ed04b49f09a4d"
+        "sha-256:0fc10400fe2c5b19f8b0a0838fb97f25ae20fec629469be9e37491f71f5d68f0"
       ]
     },
     {
@@ -1550,7 +1550,7 @@
       "seq": 39,
       "step": 3,
       "agent": "agency-agent",
-      "actionDigest": "sha-256:6602502628e98b07fd6d498bcfd833af0544ff58f80d991186b74cbabe8213ea",
+      "actionDigest": "sha-256:92a0fadac2156cd5ba6c17b6be76b87acaf76279a073cd18dc66a2627f623c1f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:credit-file-dispute:agreement",
@@ -1584,7 +1584,7 @@
       "seq": 40,
       "step": 3,
       "agent": "agency-agent",
-      "actionDigest": "sha-256:6602502628e98b07fd6d498bcfd833af0544ff58f80d991186b74cbabe8213ea",
+      "actionDigest": "sha-256:92a0fadac2156cd5ba6c17b6be76b87acaf76279a073cd18dc66a2627f623c1f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:credit-file-dispute:agreement",
@@ -1632,7 +1632,7 @@
       "seq": 41,
       "step": 3,
       "agent": "agency-agent",
-      "actionDigest": "sha-256:6602502628e98b07fd6d498bcfd833af0544ff58f80d991186b74cbabe8213ea",
+      "actionDigest": "sha-256:92a0fadac2156cd5ba6c17b6be76b87acaf76279a073cd18dc66a2627f623c1f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:credit-file-dispute:agreement",
@@ -1661,7 +1661,7 @@
       "seq": 42,
       "step": 3,
       "agent": "agency-agent",
-      "actionDigest": "sha-256:6602502628e98b07fd6d498bcfd833af0544ff58f80d991186b74cbabe8213ea",
+      "actionDigest": "sha-256:92a0fadac2156cd5ba6c17b6be76b87acaf76279a073cd18dc66a2627f623c1f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:credit-file-dispute:agreement",
@@ -1690,7 +1690,7 @@
       "seq": 43,
       "step": 3,
       "agent": "agency-agent",
-      "actionDigest": "sha-256:6602502628e98b07fd6d498bcfd833af0544ff58f80d991186b74cbabe8213ea",
+      "actionDigest": "sha-256:92a0fadac2156cd5ba6c17b6be76b87acaf76279a073cd18dc66a2627f623c1f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:credit-file-dispute:agreement",
@@ -1719,7 +1719,7 @@
       "seq": 44,
       "step": 3,
       "agent": "agency-agent",
-      "actionDigest": "sha-256:6602502628e98b07fd6d498bcfd833af0544ff58f80d991186b74cbabe8213ea",
+      "actionDigest": "sha-256:92a0fadac2156cd5ba6c17b6be76b87acaf76279a073cd18dc66a2627f623c1f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:credit-file-dispute:agreement",
@@ -1757,7 +1757,7 @@
       "seq": 45,
       "step": 3,
       "agent": "agency-agent",
-      "actionDigest": "sha-256:6602502628e98b07fd6d498bcfd833af0544ff58f80d991186b74cbabe8213ea",
+      "actionDigest": "sha-256:92a0fadac2156cd5ba6c17b6be76b87acaf76279a073cd18dc66a2627f623c1f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:credit-file-dispute:agreement",
@@ -1776,14 +1776,14 @@
       "caption": "The accept message goes to The person’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1dd7cbaf555990295f74c186e88af88188dbefaa88b86f3848c25e41e86f3be6"
+        "sha-256:3c6160a41a502334b323ebb9ce1e86881ed974b7ee46128eb3e2c2cca1237de1"
       ]
     },
     {
       "seq": 46,
       "step": 3,
       "agent": "agency-agent",
-      "actionDigest": "sha-256:6602502628e98b07fd6d498bcfd833af0544ff58f80d991186b74cbabe8213ea",
+      "actionDigest": "sha-256:92a0fadac2156cd5ba6c17b6be76b87acaf76279a073cd18dc66a2627f623c1f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:credit-file-dispute:agreement",
@@ -2190,7 +2190,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:0d12cecf0c1a8424a8edc7b35ce3ea7b821527a285e6811bc9b7f31401f5e394"
+        "sha-256:8c485a61b0ca51740a840f2a4bb43e776f50f72eb031f0fae526cb548a47d3b8"
       ]
     },
     {
@@ -2201,7 +2201,7 @@
       "kind": "record",
       "caption": "Duty audit: Notification pending.",
       "linked": [
-        "sha-256:8a423988093cda7d0da5225db4dba1b6ee48fd68098d124ea09becc8eca23ca1"
+        "sha-256:2360dbdb4567dce09a1dfac73e0aafaffa5814a8a5752fb333bf2037c0f7af30"
       ]
     },
     {
@@ -2212,7 +2212,7 @@
       "kind": "record",
       "caption": "Duty audit: Notification pending.",
       "linked": [
-        "sha-256:8a423988093cda7d0da5225db4dba1b6ee48fd68098d124ea09becc8eca23ca1"
+        "sha-256:2360dbdb4567dce09a1dfac73e0aafaffa5814a8a5752fb333bf2037c0f7af30"
       ]
     },
     {
@@ -2482,7 +2482,7 @@
       "caption": "The invoke message goes to The person’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:dbe51d9a23aab1713b920ec68a954931418334b5797fad4d8150f9375dfb2327"
+        "sha-256:9d52d889ab503dcf0e8b5af4e3a63676438c4c90f9d680e79994e884c415fad1"
       ]
     },
     {
@@ -2910,7 +2910,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 5,
       "linked": [
-        "sha-256:45897273fa4744c0745a7a08488fb18e9c76389d213613e10962f4faebd7912e"
+        "sha-256:56fb05d2e9eb480b79d5a1ce0d0eba48c3dfaa621667662b86855b284d22498c"
       ]
     },
     {
@@ -3143,7 +3143,7 @@
       "caption": "The deliver message goes to The credit reference agency’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:fce13cb1eb738121c1423ef9b0c8f5dd7f34e2800b6e8b53944e175aa55fda90"
+        "sha-256:64a170db35ea232cf689bde87e9537d45462c3a3d0919f5f2d6f1adf40768dca"
       ]
     },
     {
@@ -3457,7 +3457,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -3465,8 +3465,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 2
     },
     {
@@ -3525,7 +3525,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:0d3f57f23f2c54f724bf26526b828f71704b3cfe98f7afb5ad3c602c63236201"
+        "sha-256:1da01de5f966773c65d6500655a774b722b42310389a526c2260f6913d9585a5"
       ]
     },
     {
@@ -3536,7 +3536,7 @@
       "kind": "record",
       "caption": "Duty audit: Notification acknowledged; acknowledged by its recipient.",
       "linked": [
-        "sha-256:7c94c7026e8d6306d5031478963ce179c486e733fcaff841fc41ae83145a0d9c"
+        "sha-256:dcec51becff3f8728deb6856fd38776dab3952f7d504277195915fb800f50c0d"
       ]
     }
   ],

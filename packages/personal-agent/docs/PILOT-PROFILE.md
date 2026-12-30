@@ -797,7 +797,10 @@ bindings, extended or signed Agent Cards, v0.3 compatibility.
   is held across network I/O, so two agents sending to each other at once cannot deadlock
   (tested). Order is kept per conversation: an unsent message holds the later messages of its
   conversation until the next dispatch. A message counts as handed off only when `transmit`
-  reports `sent` (or `duplicate` of an earlier `sent`).
+  reports `sent` (or `duplicate` of an earlier `sent`). Under version 0.2 of
+  `signed-offer-acceptance` a running server also looks every five seconds for messages whose
+  agreement took effect. With auto-dispatch it sends them, and it sends an acceptance again after a
+  growing pause until its final answer comes.
 - **Agent Card** (`/.well-known/agent-card.json`): name, description, the loopback JSON-RPC
   interface (protocol 1.0), version, the required carriage extension (binding, profile version,
   actor, party, media types, size limit), the bearer scheme, one skill. No keys, tokens or local

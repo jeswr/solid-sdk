@@ -31,7 +31,7 @@
  *    statements (CORE-E-2), so a question about source, terms, fitness or evidence that says it is
  *    about one statement does not stop `admit`. The record cannot show whether the message could do
  *    without that statement. Any other question is about the whole message.
- * 4. After a no or a timeout the next decision stands alone, with `approval-denied` (CORE-C-7).
+ * 4. After a no, timeout, principal stop or offer withdrawal, the closing decision stands alone (CORE-C-7).
  *    An action needs a `go` that no later outcome of another kind has replaced.
  * 5. Each question, request, answer, action and result is used once, and an approval is used once
  *    in the whole record (CORE-E-7).
@@ -61,6 +61,7 @@
 import { digestOf } from "../core/canonical.js";
 import { CORE_REASON_CODES, REASON_CODES } from "../core/types.js";
 import { NOT_APPLICABLE, PASS_CODE } from "../gates/common.js";
+import { closesHold } from "../gates/ruled-out.js";
 import { CONFIGURATION_NONE_SELECTED, CONFIGURATIONS } from "../profile/configurations.js";
 import { type LedgerEntry, type LedgerHead, verifyLedgerAtHead } from "../store/ledger.js";
 
@@ -310,12 +311,17 @@ function subjectsOf(record: LedgerEntry["record"]) {
   const basis = text("digestBasis");
   // The digest of the action a person was asked about, beside the message that is held for it.
   const beside = text("messageId") && text("messageDigest") && !text("actionId");
+  // A message release also names the action it carries out. Its basis identifies the subject.
+  const sent = record.type === "activity" && record.activityType === "message-release";
+  const aboutAction = sent && basis === "action-intent";
   return [
     ...(record.type === "message-out"
       ? [{ id: text("id"), digest: text("digest"), of: "message-object" }]
       : []),
-    { id: text("messageId"), digest: text("messageDigest"), of: basis },
-    { id: text("actionId"), digest: beside ? undefined : text("actionDigest"), of: basis },
+    ...(aboutAction ? [] : [{ id: text("messageId"), digest: text("messageDigest"), of: basis }]),
+    ...(sent && !aboutAction && text("messageId")
+      ? []
+      : [{ id: text("actionId"), digest: beside ? undefined : text("actionDigest"), of: basis }]),
   ].filter(({ id, digest }) => id || digest);
 }
 
@@ -731,22 +737,31 @@ export function checkCoreRecord(
     if (turnsDown) about.turnedDown++;
     const answer = hold?.reply;
     const denied = answer !== undefined && answer.result !== "approve";
+    const closed =
+      !!hold?.request &&
+      !answer &&
+      closesHold(reason) &&
+      (outcome.run?.gate === undefined
+        ? DENIED.has(result)
+        : result === (outcome.run.gate === INBOUND ? "refuse" : "stop"));
     const follows =
-      denied &&
+      (denied || closed) &&
       !names.length &&
       !evaluation.length &&
-      reason === "approval-denied" &&
+      (closed || reason === "approval-denied") &&
       DENIED.has(result);
     if (denied && !follows) find("CORE-R-1", "denial-not-followed", `${result} ${reason}`, outcome);
     const couldBeRemoved = canLose && (names.length > 0 || !!outcome.question);
     const rests =
-      denied && !names.length ? evaluation : restsOn(outcome, evaluation, couldBeRemoved);
+      (denied || closed) && !names.length
+        ? evaluation
+        : restsOn(outcome, evaluation, couldBeRemoved);
     const missingEarlier =
       couldBeRemoved &&
       (!names.length || names.some((name) => !evaluation.some((q) => q.id === name)));
     // A question about another subject is reported as that, and says nothing about this one.
     const own = rests.filter((q) => same(q, outcome) && runOf(q) === runOf(outcome));
-    if (!denied) {
+    if (!denied && !follows) {
       const claimed = [outcome, ...own].some(({ reason }) => reason === "approval-given");
       if (hold ? !answer : claimed && ahead) {
         const missing = about.hasOutcome ? find : predecessor;
@@ -784,7 +799,8 @@ export function checkCoreRecord(
         unsure(clause, `${unknown.question} ${unknown.result} ${unknown.reason}`, outcome);
       else if (missingEarlier) unsure(clause, "Earlier questions were removed", outcome);
     }
-    if (hold && !answer) unanswered(hold);
+    if (hold && !answer && !follows) unanswered(hold);
+    if (closed && follows) about.endedWithoutAnswer = true;
     about.hasOutcome = true;
     about.hold = result === HOLD ? { entry: outcome } : undefined;
     if (about.hold) about.endedWithoutAnswer = false;

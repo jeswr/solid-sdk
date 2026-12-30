@@ -3,6 +3,7 @@
   "compilerOptions": {
     "forceConsistentCasingInFileNames": true,
     "verbatimModuleSyntax": true,
+    "rewriteRelativeImportExtensions": true,
     "resolveJsonModule": true,
     "outDir": "dist",
     // test/money.test.ts reads the table of agent-consent; the build sets its own rootDir.

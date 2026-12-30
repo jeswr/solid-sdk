@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import { confinementDifferences } from "../src/engine/confinement.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
+import { withoutExactTerms } from "./helpers/chat.js";
 
 it("admits source-signed indexed records only with inclusion and extension of the earlier independently held head", async () => {
   const { profile, scenario } = loadCase(new URL("../", import.meta.url).pathname, "mortgage-main");
@@ -26,6 +27,6 @@ it("admits source-signed indexed records only with inclusion and extension of th
   for (const trace of [paths[0]!.trace!, paths.at(-1)!.trace!])
     for (const event of trace.events) {
       expect(event.caption).not.toMatch(/https?:\/\/|urn:/);
-      expect(event.chat?.text ?? "").not.toMatch(/https?:\/\/|urn:/);
+      expect(withoutExactTerms(event.chat?.text)).not.toMatch(/https?:\/\/|urn:/);
     }
 }, 180_000);

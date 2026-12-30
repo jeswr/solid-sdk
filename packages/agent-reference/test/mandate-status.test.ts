@@ -5,6 +5,7 @@ import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import { MandateStatusLists } from "../src/mechanisms/mandate-status.js";
 import { testKey } from "../src/reference/keys.js";
+import { withoutExactTerms } from "./helpers/chat.js";
 
 it("verifies signed lists, suspension, resumption, revocation and unavailable status", async () => {
   let at = "2026-11-13T09:00:00.000Z";
@@ -67,7 +68,7 @@ it("runs the credential mortgage, confines it and stops a suspended mandate", as
   ).toEqual([]);
   for (const trace of [main.trace, failure.trace])
     for (const e of trace.events) {
-      expect(`${e.caption} ${e.rule?.text ?? ""} ${e.chat?.text ?? ""}`).not.toMatch(
+      expect(`${e.caption} ${e.rule?.text ?? ""} ${withoutExactTerms(e.chat?.text)}`).not.toMatch(
         /https?:\/\/|urn:|did:/,
       );
     }

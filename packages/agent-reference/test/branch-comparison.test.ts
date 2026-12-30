@@ -179,7 +179,18 @@ it("witnesses a stop for a denial only after the principal denied that exact act
     actionDigest,
   };
   const found = (events: TraceEvent[], as = witness) => witnessedDecision({ events }, as, "agent");
-  expect(found([reply, denial])).toBe(denial);
+  const hold = { ...denial, seq: 0, outcome: "ask-principal" as const };
+  const request = { ...reply, seq: 1, kind: "ask-principal" as const, approvalDecision: undefined };
+  const open = [hold, request];
+  expect(found([reply, denial])).toBeUndefined();
+  for (const reason of ["stopped-by-principal", "status-withdrawn"]) {
+    const close = { ...denial, reason };
+    expect(found([hold, close], { ...witness, reason })).toBeUndefined();
+    expect(found([...open, close], { ...witness, reason })).toBe(close);
+    expect(found([close], { ...witness, reason })).toBeUndefined();
+    expect(found([...open, reply, close], { ...witness, reason })).toBeUndefined();
+  }
+  expect(found([...open, reply, denial])).toBe(denial);
   expect(found([denial])).toBeUndefined();
   expect(found([{ ...reply, approvalDecision: "approve" }, denial])).toBeUndefined();
   expect(found([{ ...reply, agent: "another-agent" }, denial])).toBeUndefined();
@@ -189,9 +200,9 @@ it("witnesses a stop for a denial only after the principal denied that exact act
   const later = { ...denial, seq: 4 };
   const second = { ...reply, seq: 3 };
   const approval: TraceEvent = { ...second, approvalDecision: "approve" };
-  expect(found([reply, approval, later])).toBeUndefined();
-  expect(found([reply, { ...approval, agent: "another-agent" }, later])).toBe(later);
-  expect(found([{ ...approval, seq: 2 }, second, later])).toBe(later);
+  expect(found([...open, reply, approval, later])).toBeUndefined();
+  expect(found([...open, reply, { ...approval, agent: "another-agent" }, later])).toBe(later);
+  expect(found([...open, { ...approval, seq: 2 }, second, later])).toBeUndefined();
   expect(
     found([
       { ...reply, actionDigest: undefined },
@@ -1940,15 +1951,23 @@ it.each([
     approvalDecision: "deny",
     actionDigest: "proposal",
   });
-  const stop = { ...decision(reason, 3), actionDigest: "proposal", outcome: "stop" } as const;
+  const request = checked(2, {
+    part: "principal",
+    kind: "ask-principal",
+    actionDigest: "proposal",
+  });
+  const stop = { ...decision(reason, 4), actionDigest: "proposal", outcome: "stop" } as const;
   const step = (decision: string) => ({
     id: "effect",
     descriptor: { type: "effect", items: [], decision },
   });
-  const result = compareBranch(
-    { events: [ask], steps: new Map([[1, step("review")]]) },
-    { events: [ask, reply, stop], steps: new Map([[1, step(action)]]) },
-  );
+  const compare = (events: TraceEvent[]) =>
+    compareBranch(
+      { events: [ask], steps: new Map([[1, step("review")]]) },
+      { events, steps: new Map([[1, step(action)]]) },
+    );
+  expect(compare([ask, reply, stop]).denial).toBeUndefined();
+  const result = compare([ask, request, { ...reply, seq: 3 }, stop]);
   expect(result.judged).toEqual(judgesAsk ? ask : stop);
   expect(result.denial).toEqual(judgesAsk ? stop : undefined);
 });

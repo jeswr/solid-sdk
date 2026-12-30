@@ -202,6 +202,16 @@ it("persists stop, cancels a pending and unused grant, then permits a fresh appr
     expect(runtime.undeliveredOutbound()).toEqual([]);
     await runtime.resume(await f.instruction("resume", 2));
     f.advance(1);
+    const late = await f.cast.approval(
+      principal.name,
+      first.actionDigest,
+      first.intent.conversation,
+    );
+    expect(await runtime.submitApproval(late)).toMatchObject({
+      disposition: "rejected",
+      outbound: [],
+    });
+    f.advance(1);
     const reparked = await runtime.sendMessage(first.intent.conversation, {
       kind: "invoke",
       body: { operation, input: {}, basis: { kind: "public" } },
@@ -209,6 +219,11 @@ it("persists stop, cancels a pending and unused grant, then permits a fresh appr
     });
     const fresh = required(reparked.pendingApproval);
     expect(fresh.actionDigest).toBe(first.actionDigest);
+    expect(await runtime.submitApproval(late)).toMatchObject({
+      disposition: "rejected",
+      outbound: [],
+    });
+
     const refused = await runtime.submitApproval(old);
     // An approval issued before the stop is refused for the stop; caller and record agree (60-03-c).
     expect(refused).toMatchObject({
