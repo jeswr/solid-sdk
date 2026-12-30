@@ -55,9 +55,9 @@
     ans:namesAction :ask-again ;
     ans:limitedBy :sams-mandate .
 :attestation a ans:Document ; rdfs:label "Attestation of the face check" ;
-    rdfs:comment "Sam approved this request with a certified face check." ;
+    rdfs:comment "The accepted identity provider attests that Sam approved this mandate with a certified face check." ;
     ans:documentType ans:Statement ; ans:issuer :identity-provider ; ans:signingKey :identity-provider-key ;
-    ans:refersTo :ask-again .
+    ans:refersTo :sams-mandate .
 :deposit-statement a ans:Document ; rdfs:label "Statement of savings" ;
     rdfs:comment "The balance of Sam's account, as the bank recorded it." ;
     ans:documentType ans:Statement ; ans:issuer :harbour-bank ; ans:signingKey :harbour-bank-key ;
@@ -85,7 +85,8 @@
 :ask-again a ans:MessageStep ; rdfs:label "The same request, with the face check" ;
     ans:sender :sams-agent ; ans:recipient :banks-agent ; ans:kind kind:invoke ;
     ans:signingKey :sams-agent-key ;
-    ans:names :challenge ;
+    ans:answersChallengeNeeds :challenge ; ans:renewsRequest :request ;
+    ans:reliesOn :sams-mandate, :approval ;
     ans:part [ ans:messagePart part:header ],
         [ ans:messagePart part:authority ; ans:carries :sams-mandate ],
         [ ans:messagePart part:content ],
