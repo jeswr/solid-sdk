@@ -25,7 +25,9 @@
  * Where that leaves no subject or more than one, the event is linked to nothing, so a reason it
  * might have explained is `not-shown`.
  */
+
 import { digestOf } from "../core/canonical.js";
+import { closesHold } from "../gates/ruled-out.js";
 import { configurationById } from "../profile/configurations.js";
 import {
   PACKET_LAYERS,
@@ -314,10 +316,13 @@ export function projectCore(
     return one;
   };
   /** The message a decision at the inbound gate ends or holds: rule 5 above. */
-  const decidedOn = (one: Delivery, { outcome }: TraceEvent): Subject => {
+  const decidedOn = (one: Delivery, event: TraceEvent): Subject => {
     const first = one.repeats?.subject;
     if (!first?.open || one.unsound) return one.subject;
-    return outcome !== "refuse" || holdOf(first)?.reply ? first : one.subject;
+    const closed =
+      closesHold(event.reason) &&
+      !checks.get(`${event.agent} ${event.part} ${event.gateRun}`)?.length;
+    return event.outcome !== "refuse" || holdOf(first)?.reply || closed ? first : one.subject;
   };
 
   /** The delivery that carried a statement a question names. */
@@ -420,9 +425,17 @@ export function projectCore(
     // no there are none, and the answer is what the decision rests on (CORE-C-7).
     const waited = subject.approvals.filter((a) => a.hold && !a.over);
     const denied = !made.length && waited.some((a) => a.reply === "deny" && joins(a.about, about));
-    subject.notEstablished = denied
-      ? ["approval-denied"]
-      : [...new Set(made.flatMap(({ open }) => open ?? []))];
+    const closed =
+      !made.length &&
+      closesHold(event.reason) &&
+      event.outcome === (event.part === "inbound-gate" ? "refuse" : "stop") &&
+      waited.some((a) => !a.reply && joins(a.about, about));
+    subject.notEstablished =
+      closed && event.reason
+        ? [event.reason]
+        : denied
+          ? ["approval-denied"]
+          : [...new Set(made.flatMap(({ open }) => open ?? []))];
     for (const approval of waited) approval.over = true;
     if (!subject.about.message) subject.about = about;
     subject.decided = event.seq;

@@ -33,6 +33,9 @@ import type { ProofSystem, StoredDerivedRequest } from "../derive/verifiers.js";
 import { JOINT_INPUT_ATTESTATION } from "../mechanisms/joint-attestation.js";
 import type { TrustStore } from "../mechanisms/trust.js";
 import { qualityCertificateSchema } from "../suites/reliance-certificate.js";
+import { routesFor } from "../trust/roots/authority.js";
+import type { RootQuestion } from "../trust/roots/question.js";
+import { sourceVeto } from "../trust/roots/resolver.js";
 import {
   activeConfiguration,
   type ContextItem,
@@ -59,6 +62,7 @@ export interface Trial {
 
 export interface CurabilityInput {
   readonly gate: GateContext;
+  readonly rootQuestion?: RootQuestion;
   readonly trust: TrustStore;
   readonly at: string;
   readonly subject?: string;
@@ -107,7 +111,24 @@ interface Supply {
   readonly contents: readonly Content[];
 }
 
+function hasRoute(input: CurabilityInput, claimType: string, issuer?: Iri): boolean {
+  const { rootQuestion, gate, at } = input;
+  if (!rootQuestion || !gate.trustRoots) return true;
+  const { store, domain } = gate.trustRoots.settings();
+  const question: RootQuestion = {
+    ...rootQuestion,
+    claimTypes: [claimType],
+    ...(issuer && { identifier: issuer, party: issuer, role: "issuer", actions: [] }),
+  };
+  return routesFor(question, {
+    roots: store.roots,
+    requiresRegister: domain?.requiresRegister === true,
+    at,
+  }).some(({ inScope }) => inScope);
+}
+
 export async function couldPass(input: CurabilityInput, claimType: string): Promise<boolean> {
+  if (!hasRoute(input, claimType)) return false;
   try {
     return await new Curability(input).passes(claimType);
   } catch (error) {
@@ -129,7 +150,12 @@ class Curability {
   constructor(private readonly input: CurabilityInput) {
     const { gate, trust, subject } = input;
     this.subject = subject ?? "urn:hypothetical:subject";
-    this.evidenced = !!(gate.resolver?.readsAnswers || gate.federation || gate.reputation);
+    this.evidenced = !!(
+      gate.trustRoots ||
+      gate.resolver?.readsAnswers ||
+      gate.federation ||
+      gate.reputation
+    );
     this.trust = answering(trust, "assessSource", this.optimistic);
     const { resolver, qualityCertificate: certificate } = gate;
     // An accepted certificate makes up for how a product was recorded. It needs a resolver and an
@@ -281,7 +307,24 @@ class Curability {
     if (support && candidates.size < support.sources) return undefined;
     this.spend(candidates.size);
     const sources = this.trial();
-    const issuers = [...candidates].filter((issuer) => sources.accepts(issuer, kind, this.subject));
+    const roots = this.input.gate.trustRoots;
+    const policy = roots?.settings().policy;
+    const issuers = [...candidates].filter(
+      (issuer) =>
+        (!roots || !named || named.includes(issuer)) &&
+        hasRoute(this.input, kind, issuer) &&
+        (!policy ||
+          !roots ||
+          !sourceVeto(
+            policy,
+            roots.principal,
+            issuer,
+            [kind],
+            this.input.subject,
+            this.input.at,
+          )) &&
+        sources.accepts(issuer, kind, this.subject),
+    );
     const leads = issuers.filter((issuer) => !scope || scope.includes(issuer));
     const pool = support ? this.supporters(support, issuers, scope) : [];
     const controllers = this.trust.data.controllers ?? {};

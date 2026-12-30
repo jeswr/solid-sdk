@@ -32,6 +32,9 @@ export const STORE_CONTEXT_SHA256 =
 export const REJECTION_CONTEXT = "https://w3id.org/jeswr/awp/context/store/v1.2";
 export const REJECTION_CONTEXT_SHA256 =
   "35d6777b0d9576bf507e588aa0e3c5fdcd52a6a6e0ed1aeb1b62f704d1657fc1";
+export const RELEASE_CONTEXT = "https://w3id.org/jeswr/awp/context/store/v1.3";
+export const RELEASE_CONTEXT_SHA256 =
+  "a085a970b26ffd61d7495fba56d23a8f172b67a9a69a12dd76f57dd277ce82a7";
 export const SCENARIO_CONTEXT = "https://w3id.org/jeswr/awp/context/scenario/v1";
 export const SCENARIO_CONTEXT_SHA256 =
   "04823069ba6492048875fdfa061c486822f4bcc0e4c83937ad72bc6a025e3d72";
@@ -45,6 +48,7 @@ const STORE_FILES = new Map<string, readonly [() => string, string]>([
     REJECTION_CONTEXT,
     [() => packageText("vocab/context/store-v1.2.jsonld"), REJECTION_CONTEXT_SHA256],
   ],
+  [RELEASE_CONTEXT, [() => packageText("vocab/context/store-v1.3.jsonld"), RELEASE_CONTEXT_SHA256]],
 ]);
 let scenario: Record<string, unknown> | undefined;
 

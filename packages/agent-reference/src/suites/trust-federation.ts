@@ -11,6 +11,7 @@ import {
   type FederationKey,
   federationKeyCurrent,
   LAST_EXPIRY_SECONDS,
+  sharedScope,
 } from "../wire/federation.js";
 export interface FederationPolicy {
   readonly anchor: string;
@@ -108,8 +109,8 @@ export async function verifyFederationChain(
       claims: readonly string[],
       purposes: readonly string[],
     ) => ({
-      claims: allowed.claims.filter((type) => claims.includes(type)),
-      purposes: allowed.purposes.filter((purpose) => purposes.includes(purpose)),
+      claims: sharedScope(allowed.claims, claims),
+      purposes: sharedScope(allowed.purposes, purposes),
     });
     for (let i = 0; i < statements.length; i++) {
       const { value } = statements[i]!;

@@ -73,9 +73,9 @@
     }
   ],
   "generated": {
-    "commit": "1dceaf42ea6c261a4aeeb878634a7eb47d13542c",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:b7d465b2192be9a6ddffaf7a5465d9cba3eb5735cf832de639e58abba9e3109c"
+    "statement": "sha-256:e89111aad53a946005b71fe7bf0e1c0531ed2de3bc3938c5daaf7b63618c1b26"
   },
   "standIns": [
     {
@@ -321,7 +321,7 @@
       "caption": "The describe message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:759973986f489be1e3f5c9e2cbe216b1b1c7d565c4da10b7ed48edb277efb233"
+        "sha-256:62b593834a25bc66764c4f69c473ab86fe7124d54d8fc11cfb3760809deea67d"
       ]
     },
     {
@@ -578,7 +578,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -586,8 +586,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 1
     },
     {
@@ -646,7 +646,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e3f2a4c15db5d764e9f1bc922a1a2d87ec700c964de47b73096807172ed2b353"
+        "sha-256:46a05daf9671124adf772fe229ebeac221068305ad8c4ff7e347bad6732cce5e"
       ]
     },
     {
@@ -858,7 +858,7 @@
       "caption": "The description message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:12e292daf389a781228e799520714e6eedb9d9d4f1ccd5b6ac1a1a9292a7adad"
+        "sha-256:29ba359d548e0b08afdbfb18234fd29b8be3e4f5d1c07c2317780e197dd981bf"
       ]
     },
     {
@@ -1926,7 +1926,7 @@
       "gateRun": 1,
       "segmentEnd": "payment",
       "linked": [
-        "sha-256:06b878cb6e2e8ce8773e8cae27fb9195f5372668224aa52733431ce7555314f9"
+        "sha-256:cd5069b878b73b4f78b3ab506f0cc41f09fcfc6d97e198057ad08241874a0529"
       ]
     }
   ],

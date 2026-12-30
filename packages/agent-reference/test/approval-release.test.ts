@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+
 import { expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import type { ActionIntent, AnyMessage } from "../src/core/types.js";
@@ -13,8 +14,9 @@ import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
 import { testKey } from "../src/reference/keys.js";
 import { Cast, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
+import { runMortgage } from "../src/scenarios/mortgage.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
-import { snapshotApprovalRelease } from "../src/wire/approval-release.js";
+import { identifiedAction, snapshotApprovalRelease } from "../src/wire/approval-release.js";
 import * as authenticity from "../src/wire/authenticity.js";
 import { type MessagePacket, packetDocumentDigest } from "../src/wire/message-packet.js";
 
@@ -277,9 +279,29 @@ it.each([
       expect(result.outbound).toHaveLength(1);
       const binding = ledger
         .entries()
-        .find((entry) => entry.record.type === "message-out" && entry.record.approvalBinding);
-      if (!binding) throw new Error("Missing approval message binding");
+        .find((entry) => entry.record.type === "approval-message-binding");
+      const sent = ledger.entries().find((entry) => entry.record.type === "message-out");
+      if (!binding || !sent) throw new Error("Missing approval message binding");
+      // The sent row can be shown in a record range, so the approval is only in the row before.
+      expect(sent.seq).toBe(binding.seq + 1);
+      expect(sent.record).not.toHaveProperty("approvalBinding");
+      const { conversation } = pending.intent;
+      expect(runtime["rangeMessageRecord"](sent.record, conversation)).toBe(true);
+      expect(runtime["rangeMessageRecord"](binding.record, conversation)).toBe(false);
+      expect(binding.record).toMatchObject({ id: result.outbound[0]!.id, kind: "invoke" });
+      expect(sent.record).toMatchObject({
+        actionId: `urn:awp:action:${pending.actionDigest}`,
+        actionDigest: pending.actionDigest,
+      });
       expect(binding.record.approvalBinding).toMatchObject({
+        links: [
+          expect.objectContaining({
+            id: expect.any(String),
+            decision: "approve",
+            actionDigest: pending.actionDigest,
+          }),
+          // The rule asks the owner only, so another matching approval is not named as used.
+        ],
         approval: expect.any(String),
         message: result.outbound[0]!.id,
         messageDigest: expect.stringMatching(/^sha-256:/),
@@ -421,3 +443,112 @@ it("checks record-backed credentials before asking approval for an agreement inv
     ),
   ).toBe(false);
 }, 90_000);
+
+it("cannot use an acceptance-only approval for a delivery of the same items", () => {
+  const accepted = acceptance();
+  if (accepted.kind !== "accept") throw new Error("Expected acceptance");
+  const scope = { ...intent, action: "distribute", parameters: { evidence: [] } };
+  const delivery: AnyMessage = {
+    ...accepted,
+    kind: "deliver",
+    body: {
+      ref: accepted.body.agreement,
+      basis: { kind: "agreement", agreement: accepted.body.agreement },
+      operation: op,
+      output: {},
+    },
+  };
+  expect(
+    checkApprovalRelease({
+      message: MessageNode.toNode(delivery),
+      intent: ActionIntentNode.toNode(scope),
+      binding: { intentDigest: actionDigest(scope), kind: "accept", fields: { ...accepted.body } },
+    }),
+  ).toBe(false);
+});
+
+it("requires a released acceptance, even if the agreement is already present", () => {
+  const accepted = acceptance();
+  if (accepted.kind !== "accept") throw new Error("Expected acceptance");
+  const { proposal, termsDigest, agreement } = accepted.body;
+  const acceptanceScope = { offer: proposal, termsDigest, selection: null };
+  const acceptanceIntent = { ...intent, parameters: { acceptance: acceptanceScope } };
+  const deliveryIntent = { ...intent, parameters: { evidence: [], output: {} } };
+  const pair = {
+    ...intent,
+    parameters: {
+      acceptance: { ...acceptanceScope, ...identifiedAction(acceptanceIntent) },
+      delivery: { ...identifiedAction(deliveryIntent), intent: deliveryIntent },
+    },
+  };
+  const delivery: AnyMessage = {
+    ...accepted,
+    kind: "deliver",
+    body: {
+      ref: agreement,
+      basis: { kind: "agreement", agreement },
+      operation: op,
+      output: {},
+    },
+  };
+  const input = {
+    message: MessageNode.toNode(delivery),
+    intent: ActionIntentNode.toNode(pair),
+    binding: {
+      intentDigest: actionDigest(pair),
+      kind: "accept",
+      fields: { ...accepted.body },
+      termsDigest,
+    },
+    termsDigest,
+    agreement: {
+      type: "agreement" as const,
+      id: agreement,
+      offer: proposal,
+      acceptance: accepted.id,
+      termsDigest,
+      conversation: intent.conversation,
+      operation: op,
+      terms: { amount: 450 },
+      offeror: accepted.to!,
+      acceptor: accepted.from,
+      formedAt: at,
+    },
+  };
+  expect(checkApprovalRelease(input)).toBe(false);
+  const released = { ...input, acceptanceRelease: accepted.id };
+  expect(checkApprovalRelease(released)).toBe(true);
+  for (const changed of [
+    { ...delivery, body: { ...delivery.body, output: { answer: 1 } } },
+    { ...delivery, to: { ...delivery.to, party: "urn:test:another-party" } },
+    { ...delivery, body: { ...delivery.body, purpose: "urn:test:different-purpose" } },
+  ]) {
+    expect(
+      checkApprovalRelease({
+        ...released,
+        message: { live: changed } as Pick<MessageNode, "live">,
+      }),
+    ).toBe(false);
+  }
+  expect(
+    checkApprovalRelease({
+      ...released,
+      agreement: { ...released.agreement, terms: { amount: 495 } },
+    }),
+  ).toBe(false);
+});
+
+it("pays the fee that an approved order prescribes, under that one approval", async () => {
+  let time = Date.parse("2026-10-05T09:00:00Z");
+  const { obs } = await runMortgage({
+    now: () => new Date(time),
+    advance: (ms) => {
+      time += ms;
+    },
+  });
+  expect(obs.valuation).toMatchObject({
+    samDecisionBeforeApproval: "approval-required",
+    instruction: "submitted",
+    samPhase: "completed",
+  });
+});

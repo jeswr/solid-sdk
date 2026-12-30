@@ -619,6 +619,10 @@ it("spends a second countersignature once after the question was answered, inclu
   const before = f.ledger.head();
   expect((await runtime.submitOrganisationApproval(late)).disposition).toBe("rejected");
   expect(f.ledger.head()).toEqual(before);
+  // The mark is not among the handlers' own entries, which have a limit.
+  const saved = runtime["state"];
+  expect(saved.refusedApprovals).toEqual({ "urn:approval:late": end });
+  expect(Object.keys(saved.domain).filter((key) => key.includes("urn:approval:late"))).toEqual([]);
   expect(f.released()).toBe(1);
 });
 
@@ -1189,6 +1193,45 @@ it("shows the tool input when a person decides, a role approves or a recipient a
   expect(f.released()).toBe(1);
 });
 
+it("shows the terms and the chosen slot in the question about a meeting", async () => {
+  const cast = new Cast(() => new Date(at));
+  const alice = { name: "alice", party: "https://alice.example/#me", actor: "urn:alice:agent" };
+  const bob = { name: "bob", party: "https://bob.example/#me", actor: "urn:bob:agent" };
+  await cast.add(alice, schedulingMandate([bob.party]), [SCHEDULE_OP.id]);
+  await cast.add(bob, schedulingMandate([]), [SCHEDULE_OP.id]);
+  cast.introduce("alice", "bob");
+  const calendar = new SyntheticCalendar({
+    timeZone: "UTC",
+    workingHours: { start: "09:00", end: "17:00", days: [5] },
+    busy: [],
+    holds: {},
+  });
+  const terms = buildMeetingTerms({
+    title: "meeting",
+    calendar,
+    durationMinutes: 30,
+    window: { start: end, end: "2026-11-13T12:00:00.000Z" },
+    now: at,
+  });
+  const local = await cast.runtime("alice", [new SchedulingHandler(calendar)]);
+  const remote = await cast.runtime("bob", [new SchedulingHandler(calendar)], [], undefined, {
+    retainApprovalPrompts: true,
+  });
+  const start = await local.runtime.startNegotiation({
+    peer: { actor: bob.actor, party: bob.party },
+    operation: SCHEDULE_OP,
+    terms: terms as unknown as JsonObject,
+    models: [MEETING_MODEL],
+  });
+  await new DirectBus().register(local.runtime, remote.runtime).send(local.runtime, start).run();
+  const [pending] = remote.runtime.pendingApprovals();
+  // The approval binds the calendar action itself, so the action names no separate acceptance.
+  expect(pending!.intent.parameters).not.toHaveProperty("acceptance");
+  const question = remote.runtime.approvalPrompt(pending!.actionDigest);
+  expect(question).toContain("title = meeting");
+  expect(question?.split("The choice:")[1]).toContain(terms.candidates[0]!.start);
+});
+
 it("refuses a calendar effect for a different offered slot than the one accepted", async () => {
   const cast = new Cast(() => new Date(at));
   const alice = { name: "alice", party: "https://alice.example/#me", actor: "urn:alice:agent" };
@@ -1374,6 +1417,318 @@ it("counts a current quorum when a surplus approval expires during the final flu
   ).toBe("accepted");
   expect(flushes).toBe(2);
   expect(f.released()).toBe(1);
+  // The record names the two that counted, and the rule they answer (CORE-R-2).
+  const rows = f.ledger.entries().map(({ record }) => record);
+  const asked = required(rows.find(({ type }) => type === "approval-requested"));
+  expect(asked.rule).toEqual(expect.any(String));
+  const { rule, appliedRule, appliedRuleId } = asked;
+  const used = rows.filter(({ type }) => type === "approval-consumed");
+  expect(used.map(({ id }) => id)).toEqual(["urn:approval:current", "urn:approval:other"]);
+  for (const row of used)
+    expect({
+      rule: row.rule,
+      appliedRule: row.appliedRule,
+      appliedRuleId: row.appliedRuleId,
+    }).toEqual({ rule, appliedRule, appliedRuleId });
+});
+
+it("spends one approval for each person that a quorum counted", async () => {
+  const f = await fixture({
+    peopleRule: { ...namedRule, count: 2, people: [person, "urn:other"] },
+  });
+  expect((await f.submit({ id: "urn:approval:first" })).disposition).toBe("pending-approval");
+  expect((await f.submit({ id: "urn:approval:second" })).disposition).toBe("pending-approval");
+  const last = await f.submit({ id: "urn:approval:other", signer: "urn:other" }, f.other.actorKey);
+  expect(last.disposition).toBe("accepted");
+  expect(f.released()).toBe(1);
+  const used = f.ledger.entries().filter(({ record }) => record.type === "approval-consumed");
+  expect(used.map(({ record }) => record.id)).toEqual(["urn:approval:first", "urn:approval:other"]);
+  const saved = f.store.load().usedApprovals;
+  expect(Object.keys(saved).sort()).toEqual(["urn:approval:first", "urn:approval:other"]);
+});
+
+it.each([
+  "autonomous",
+  "another rule",
+] as const)("spends what the last check counted, and names its rule: %s", async (then) => {
+  const changeAt = "2026-11-13T09:00:00.001Z";
+  const until = (operator: "lt" | "gteq") => [
+    { leftOperand: "dateTime" as const, operator, rightOperand: changeAt },
+  ];
+  const later = { ...permission, id: "urn:rule:later", constraints: until("gteq") };
+  let onFlush = () => {};
+  const f = await fixture({
+    rules: [
+      { ...permission, id: "urn:rule:first", approvals: namedRule, constraints: until("lt") },
+      ...(then === "autonomous" ? [] : [{ ...later, approvals: namedRule }]),
+    ],
+    autonomousRules: then === "autonomous" ? [later] : [],
+    recordMirror: {
+      async flush() {
+        onFlush();
+        return true;
+      },
+    },
+  });
+  let flushes = 0;
+  onFlush = () => {
+    if (++flushes === 2) f.advance(changeAt);
+  };
+  await f.submit();
+  expect(flushes).toBeGreaterThanOrEqual(2);
+  expect(f.released()).toBe(1);
+  const used = f.ledger
+    .entries()
+    .map(({ record }) => record)
+    .filter(({ type }) => type === "approval-consumed");
+  if (then === "autonomous") {
+    expect(used).toEqual([]);
+    expect(f.store.load().usedApprovals).toEqual({});
+  } else
+    expect(used).toEqual([
+      expect.objectContaining({ id: "urn:approval:note", appliedRule: "urn:rule:later" }),
+    ]);
+});
+
+it("spends no more approvals than the last rule asks for", async () => {
+  const changeAt = "2026-11-13T09:00:00.001Z";
+  const until = (operator: "lt" | "gteq") => [
+    { leftOperand: "dateTime" as const, operator, rightOperand: changeAt },
+  ];
+  const either = { ...namedRule, people: [person, "urn:other"] };
+  let onFlush = () => {};
+  const f = await fixture({
+    rules: [
+      { ...permission, approvals: { ...either, count: 2 }, constraints: until("lt") },
+      { ...permission, id: "urn:rule:one", approvals: either, constraints: until("gteq") },
+    ],
+    recordMirror: {
+      async flush() {
+        onFlush();
+        return true;
+      },
+    },
+  });
+  expect((await f.submit()).disposition).toBe("pending-approval");
+  let flushes = 0;
+  onFlush = () => {
+    if (++flushes === 2) f.advance(changeAt);
+  };
+  await f.submit({ id: "urn:approval:other", signer: "urn:other" }, f.other.actorKey);
+  expect(f.released()).toBe(1);
+  expect(f.store.load().usedApprovals).toEqual({ "urn:approval:note": true });
+});
+
+it("binds, spends and audits only the approvals that a message rests on", async () => {
+  const f = await fixture({
+    invoke: true,
+    peopleRule: { ...namedRule, count: 2, people: [person, "urn:other"] },
+  });
+  const { recipient } = f.pending.intent;
+  expect(recipient).toBe("urn:other");
+  await f.submit({ id: "urn:approval:first" });
+  await f.submit({ id: "urn:approval:second" });
+  const last = await f.submit({ id: "urn:approval:other", signer: "urn:other" }, f.other.actorKey);
+  expect(last.outbound.map(({ kind }) => kind)).toEqual(["invoke"]);
+  const counted = ["urn:approval:first", "urn:approval:other"];
+  const rows = f.ledger.entries().map(({ record }) => record);
+  const binding = required(rows.find(({ type }) => type === "approval-message-binding"));
+  expect(binding.approvalBinding).toMatchObject({
+    approval: counted[0],
+    approvals: counted,
+    links: counted.map((id) => ({ id })),
+  });
+  expect(rows.flatMap((r) => (r.type === "approval-consumed" ? [r.id] : []))).toEqual(counted);
+  expect(Object.keys(f.store.load().usedApprovals)).toEqual(counted);
+  expect(await f.runtime.auditRecord()).toMatchObject({ judged: 1, inside: 1, outside: [] });
+  f.runtime.close();
+  const restored = await f.open(MemoryStateStore.from(f.store.snapshot()));
+  expect(await restored.auditRecord()).toMatchObject({ judged: 1, inside: 1, outside: [] });
+  restored.close();
+});
+
+it.each([
+  "WebID",
+  "organisation",
+  "role",
+  "person",
+] as const)("audits an effect that a %s approved", async (kind) => {
+  const f = await fixture({
+    webId: kind === "WebID",
+    organization: kind === "organisation",
+    ...(kind === "role"
+      ? { role: true, peopleRule: { ...namedRule, people: undefined, roles: ["controller"] } }
+      : {}),
+  });
+  await (kind === "role" ? f.submit({ signer: roleHolder }, f.roleKey) : f.submit());
+  expect(f.released()).toBe(1);
+  expect(await f.runtime.auditRecord()).toMatchObject({ judged: 1, inside: 1, outside: [] });
+});
+
+it.each([
+  "autonomous",
+  "another rule",
+] as const)("lets a message rest on its last check: %s", async (then) => {
+  const changeAt = "2026-11-13T09:00:00.001Z";
+  const until = (operator: "lt" | "gteq") => [
+    { leftOperand: "dateTime" as const, operator, rightOperand: changeAt },
+  ];
+  const later = { ...permission, id: "urn:rule:later", constraints: until("gteq") };
+  let onFlush = () => {};
+  const f = await fixture({
+    invoke: true,
+    rules: [
+      { ...permission, id: "urn:rule:first", approvals: namedRule, constraints: until("lt") },
+      ...(then === "autonomous" ? [] : [{ ...later, approvals: namedRule }]),
+    ],
+    autonomousRules: then === "autonomous" ? [later] : [],
+    recordMirror: {
+      async flush() {
+        onFlush();
+        return true;
+      },
+    },
+  });
+  let flushes = 0;
+  onFlush = () => {
+    if (++flushes === 2) f.advance(changeAt);
+  };
+  const sent = await f.submit();
+  expect(flushes).toBeGreaterThanOrEqual(2);
+  expect(sent.outbound.map(({ kind }) => kind)).toEqual(["invoke"]);
+  const entries = f.ledger.entries();
+  const out = required(entries.find(({ record }) => record.type === "message-out")).record;
+  const decision = required(entries.find(({ seq }) => seq === out.releaseDecision)).record;
+  expect(decision).toMatchObject({ type: "authorisation-decision", matchedRule: "urn:rule:later" });
+  const used = entries.flatMap(({ record }) => (record.type === "approval-consumed" ? record : []));
+  const binding = entries.find(({ record }) => record.type === "approval-message-binding");
+  if (then === "autonomous") {
+    expect(used).toEqual([]);
+    expect(f.store.load().usedApprovals).toEqual({});
+    expect(binding).toBeUndefined();
+  } else {
+    expect(used).toEqual([
+      expect.objectContaining({ id: "urn:approval:note", appliedRule: "urn:rule:later" }),
+    ]);
+    expect(binding).toBeDefined();
+  }
+  expect(await f.runtime.auditRecord()).toMatchObject({ judged: 1, inside: 1, outside: [] });
+});
+
+it("stops an effect when an answer it counted ends while the attempt is saved", async () => {
+  const f = await fixture({
+    peopleRule: { ...namedRule, count: 2, people: [person, "urn:other"] },
+  });
+  const soon = "2026-11-13T09:00:00.001Z";
+  await f.submit({ id: "urn:approval:short", validUntil: soon });
+  await f.submit({ id: "urn:approval:long" });
+  const save = f.store.save.bind(f.store);
+  const saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+    save(state);
+    if (Object.values(state.effects).some(({ status }) => status === "attempting")) f.advance(soon);
+  });
+  await f.submit({ id: "urn:approval:other", signer: "urn:other" }, f.other.actorKey);
+  saving.mockRestore();
+  // The other answer of the same person was not counted, so it does not let the effect run.
+  expect(f.released()).toBe(0);
+  const rows = f.ledger.entries().map(({ record }) => record);
+  expect(rows).toContainEqual(
+    expect.objectContaining({
+      type: "outcome",
+      conclusion: "not-executed",
+      reason: "approval-denied",
+    }),
+  );
+  expect(f.store.load().usedApprovals["urn:approval:long"]).toBeUndefined();
+});
+
+it("sends a queued message while another answer of the same person still holds", async () => {
+  const f = await fixture({
+    invoke: true,
+    trackHandOff: true,
+    peopleRule: { ...namedRule, count: 2, people: [person, "urn:other"] },
+  });
+  const soon = "2026-11-13T09:00:01.000Z";
+  await f.submit({ id: "urn:approval:short", validUntil: soon });
+  await f.submit({ id: "urn:approval:long" });
+  const last = await f.submit({ id: "urn:approval:other", signer: "urn:other" }, f.other.actorKey);
+  const out = required(last.outbound[0]);
+  expect(Object.keys(f.store.load().usedApprovals)).toContain("urn:approval:short");
+  const save = f.store.save.bind(f.store);
+  const saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+    save(state);
+    if (state.transmissions[out.id]?.status === "attempting") f.advance(soon);
+  });
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "queued" }));
+  const wire = wireDigest(out.wire);
+  const attempt = { messageId: out.id, binding: "test", externalId: "queued", wireDigest: wire };
+  expect(await f.runtime.transmit(attempt, { send })).toMatchObject({ status: "sent" });
+  saving.mockRestore();
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it("refuses a late answer for good without recording it as used", async () => {
+  const f = await fixture({ invoke: true, recordPolicy: { period: "P30D" } });
+  // The last check before the release fails, so nothing leaves the agent.
+  const last = vi
+    .spyOn(f.runtime as unknown as { stillPermitted(): boolean }, "stillPermitted")
+    .mockReturnValue(false);
+  expect(await f.submit()).toMatchObject({ outbound: [] });
+  expect(last).toHaveBeenCalled();
+  last.mockRestore();
+  expect(f.store.load().pending).toEqual({});
+  const late = async (runtime: typeof f.runtime) => {
+    expect(await runtime.submitOrganisationApproval(await f.sign())).toMatchObject({
+      disposition: "rejected",
+      reason: "approval-denied",
+      outbound: [],
+    });
+    expect(f.store.load().usedApprovals).toEqual({});
+  };
+  await late(f.runtime);
+  await late(f.runtime);
+  f.runtime.close();
+  const reopened = await f.open();
+  await late(reopened);
+  const rows = f.ledger.entries().map(({ record }) => record);
+  expect(rows.filter(({ type }) => type === "approval-refused")).toHaveLength(1);
+  expect(rows.filter(({ type }) => type === "approval-consumed")).toEqual([]);
+  // The same action asked again does not find the refused answer.
+  // Nor does the check of a release that may count an answer it already used.
+  for (const allowUsed of [false, true]) {
+    const again = reopened["designatedApprovals"](f.pending.intent, namedRule, at, { allowUsed });
+    expect(again, String(allowUsed)).toMatchObject({ state: "missing", valid: [] });
+  }
+});
+
+it("audits named answers as of the release", async () => {
+  const f = await fixture({
+    role: true,
+    peopleRule: { ...namedRule, people: undefined, roles: ["controller"] },
+  });
+  await f.submit({ signer: roleHolder }, f.roleKey);
+  const rule = { ...namedRule, people: undefined, roles: ["controller"] };
+  const entries = f.ledger
+    .entries()
+    .filter(({ record }) => record.type === "organisation-approval");
+  const audit = (change: Partial<typeof rule> = {}, when = at) =>
+    f.runtime["auditDesignated"](entries, {
+      action: f.pending.intent,
+      at: when,
+      rule: { ...rule, ...change },
+    });
+  expect(await audit()).toEqual(["urn:approval:note"]);
+  // An answer that had ended, or whose signer had another role, is known not to count.
+  expect(await audit({}, end)).toEqual([]);
+  expect(await audit({ roles: ["treasurer"] })).toEqual([]);
+  // The withdrawal of a role is kept without its time, so the audit cannot say.
+  const facts = f.runtime["gateMemory"].context(conversation);
+  const role = required(facts.find(({ claimType }) => claimType === "organization.role"));
+  vi.spyOn(f.runtime["gateMemory"], "context").mockReturnValue([
+    ...facts,
+    { ...role, statement: { ...role.statement, status: "withdrawn" } },
+  ] as typeof facts);
+  expect(await audit()).toBeUndefined();
 });
 
 it("does not execute or consume an approval that expires during the final record flush", async () => {
