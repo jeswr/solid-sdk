@@ -1764,3 +1764,52 @@ it("saves the only in-memory layout and the refused words together before leavin
     pendingSaves.drop(opened.container, service.webId);
   }
 });
+
+it("offers words and unsaved layouts in a single notice that explains which copy is which", async () => {
+  const here = await shared();
+  await strand(here);
+  const local = { ...here.book.snapshot, charts: { version: 2, entries: [{ title: "Earlier" }] } };
+  const version = keepVersion(BOB.webId, here.book.container, "Private layout", local);
+  expect(await version.saved).toBe(true);
+  const editor = await openEditor(here);
+  try {
+    await vi.waitFor(() => expect(labelled("View unsaved versions")).toBeDefined());
+    expect(editor.host.querySelectorAll(".sht-access-notice")).toHaveLength(1);
+    const notice = editor.host.querySelector('[role="alert"]');
+    expect(notice?.textContent).toContain("On this device");
+    expect(notice?.textContent).toContain("View unsaved versions");
+    await click(labelled("View unsaved versions") as HTMLButtonElement);
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Private layout");
+    await click(labelled("Save as a copy") as HTMLButtonElement);
+    await act(() => vi.waitFor(() => expect(mocks.push).toHaveBeenCalledOnce()));
+    const address = decodeURIComponent(
+      String(mocks.push.mock.calls[0]?.[0]).slice("/sheets/".length),
+    );
+    const saved = await mocks.service?.open(address);
+    expect(saved?.snapshot.charts).toEqual(local.charts);
+    expect(await privateVersions(BOB.webId, here.book.container)).toHaveLength(0);
+  } finally {
+    await editor.unmount();
+  }
+  const again = await openEditor(here);
+  try {
+    expect(labelled("View unsaved versions")).toBeUndefined();
+    expect(labelled("Keep my changes as a copy")).toBeTruthy();
+  } finally {
+    await again.unmount();
+  }
+});
+
+it("explains that earlier layouts stay on the device after a new editable visit", async () => {
+  const here = await shared();
+  const kept = keepVersion(BOB.webId, here.book.container, "Held layout", here.book.snapshot);
+  expect(await kept.saved).toBe(true);
+  const editor = await openEditor(here);
+  try {
+    await vi.waitFor(() => expect(labelled("View unsaved versions")).toBeDefined());
+    expect(editor.host.textContent).toContain("Earlier changes stay on this device");
+    expect(mocks.mount.mock.calls[0]?.[1].readOnly).toBe(false);
+  } finally {
+    await editor.unmount();
+  }
+});

@@ -986,6 +986,56 @@ export function SheetEditor({ container }: { container: string }) {
         await checkAccess();
       } else router.push(workbookHref(copy.container));
     });
+  const versionsDialog = otherVersions.length > 0 && (
+    <Dialog>
+      <DialogTrigger asChild>
+        <Button size="sm" variant="outline">
+          View unsaved versions
+        </Button>
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Unsaved versions on this device</DialogTitle>
+          <DialogDescription>
+            Each version keeps the sheets and charts as you left them. Saving a copy leaves the
+            shared spreadsheet unchanged.
+          </DialogDescription>
+        </DialogHeader>
+        <ul className="max-h-[50dvh] space-y-4 overflow-y-auto">
+          {otherVersions.map((item) => (
+            <li key={item.key} className="space-y-2">
+              <p className="break-words">
+                <bdi>{item.title}</bdi>
+              </p>
+              <p>
+                {new Date(item.savedAt).toLocaleString("en-GB", {
+                  dateStyle: "medium",
+                  timeStyle: "short",
+                })}
+              </p>
+              <div className="sht-access-actions">
+                <Button
+                  size="sm"
+                  disabled={busy || offline || !chartEngine}
+                  onClick={() => void saveCopy(`${item.title} (my copy)`, false, false, item)}
+                >
+                  Save as a copy
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => void action(() => downloadAsExcel(item.title, item.snapshot))}
+                >
+                  Download
+                </Button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </DialogContent>
+    </Dialog>
+  );
   const locked = state.readOnly || commentsLoading;
   const file: MenuEntry[] = [
     { label: "New spreadsheet", href: "/sheets/new" },
@@ -1361,6 +1411,11 @@ export function SheetEditor({ container }: { container: string }) {
               </Button>
             </div>
           )}
+          {unsent && state.shared && (
+            <p>
+              In a copy, unsent cell values appear on <strong>On this device</strong>.
+            </p>
+          )}
           {onlyHere && <p>Only this tab has your changes. Keep a copy before you close it.</p>}
           {viewOnly !== "own" && (
             <div className="sht-access-actions">
@@ -1369,22 +1424,9 @@ export function SheetEditor({ container }: { container: string }) {
                   Open with your account
                 </Button>
               )}
-              {state.shared && state.workbook?.account && (!outdated || resumeAfterCopy) && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={offline || busy || !chartEngine}
-                  onClick={() => {
-                    if (resumeAfterCopy) void saveCopy(`${title} (my copy)`, true, true);
-                    else void action(checkAccess);
-                  }}
-                >
-                  {resumeAfterCopy ? "Keep a copy and edit here" : "Check access"}
-                </Button>
-              )}
               <Button
                 size="sm"
-                variant="outline"
+                variant={keeping && !resumeAfterCopy ? "default" : "outline"}
                 disabled={busy || !chartEngine}
                 onClick={() =>
                   void saveCopy(
@@ -1409,64 +1451,29 @@ export function SheetEditor({ container }: { container: string }) {
               >
                 Download
               </Button>
+              {state.shared && state.workbook?.account && (!outdated || resumeAfterCopy) && (
+                <Button
+                  size="sm"
+                  variant={resumeAfterCopy ? "default" : "outline"}
+                  disabled={offline || busy || !chartEngine}
+                  onClick={() => {
+                    if (resumeAfterCopy) void saveCopy(`${title} (my copy)`, true, true);
+                    else void action(checkAccess);
+                  }}
+                >
+                  {resumeAfterCopy ? "Keep a copy and edit here" : "Check access"}
+                </Button>
+              )}
+              {versionsDialog}
             </div>
           )}
         </SheetsAccessNotice>
-        {otherVersions.length > 0 && (
+        {!state.readOnly && versionsDialog && (
           <div className="sht-access-notice">
-            <p role="status">This device has an unsaved version of the spreadsheet.</p>
-            <Dialog>
-              <DialogTrigger asChild>
-                <Button size="sm" variant="outline">
-                  View unsaved versions
-                </Button>
-              </DialogTrigger>
-              <DialogContent>
-                <DialogHeader>
-                  <DialogTitle>Unsaved versions on this device</DialogTitle>
-                  <DialogDescription>
-                    Each version keeps the sheets and charts as you left them. Saving a copy leaves
-                    the shared spreadsheet unchanged.
-                  </DialogDescription>
-                </DialogHeader>
-                <ul className="max-h-[50dvh] space-y-4 overflow-y-auto">
-                  {otherVersions.map((item) => (
-                    <li key={item.key} className="space-y-2">
-                      <p className="break-words">
-                        <bdi>{item.title}</bdi>
-                      </p>
-                      <p>
-                        {new Date(item.savedAt).toLocaleString("en-GB", {
-                          dateStyle: "medium",
-                          timeStyle: "short",
-                        })}
-                      </p>
-                      <div className="sht-access-actions">
-                        <Button
-                          size="sm"
-                          disabled={busy || offline || !chartEngine}
-                          onClick={() =>
-                            void saveCopy(`${item.title} (my copy)`, false, false, item)
-                          }
-                        >
-                          Save as a copy
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={busy}
-                          onClick={() =>
-                            void action(() => downloadAsExcel(item.title, item.snapshot))
-                          }
-                        >
-                          Download
-                        </Button>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              </DialogContent>
-            </Dialog>
+            <p role="status">
+              Earlier changes stay on this device. They won’t be sent to the shared spreadsheet.
+            </p>
+            {versionsDialog}
           </div>
         )}
         {earlier &&

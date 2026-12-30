@@ -99,7 +99,7 @@ const VIEW_ONLY: Record<ViewOnlyReason, string> = {
   "maybe-editor": "View only. If its owner made you an editor, open it with your account to edit.",
   unsent:
     "This device has changes of yours that its owner's storage never received. They won't be sent. You can keep them in a copy of your own.",
-  lost: "You can't edit this spreadsheet any more, so your latest changes aren't saved. They won't be sent. Keep them in a copy or download them.",
+  lost: "You can't edit this spreadsheet any more, so your latest changes aren't saved. They won't be sent.",
   version:
     "You're viewing the shared spreadsheet. Your latest changes won't be sent. A copy will keep the sheets and charts as you left them.",
   returning:
