@@ -18,9 +18,14 @@ function withCases(data: Store, lists: ReturnType<Store["extractLists"]>, rule: 
   return rules;
 }
 
-/** The reason codes that a rule names itself: in its fields, its verdicts and its order. */
+/** The reason codes that a rule names itself: in its fields, verdicts, order and unnamed cases. */
 function reasonsOf(data: Store, lists: ReturnType<Store["extractLists"]>, rule: string) {
-  const nodes = [rule, ...data.getObjects(rule, `${ANS}checkVerdict`, null)];
+  const cases = values(data, rule, `${ANS}orderedCases`).flatMap((list) => lists[list] ?? []);
+  const nodes = [
+    rule,
+    ...data.getObjects(rule, `${ANS}checkVerdict`, null),
+    ...cases.filter(({ termType }) => termType === "BlankNode"),
+  ];
   const named = nodes.flatMap((node) =>
     CODES.flatMap((name) => data.getObjects(node, ANS + name, null)),
   );
@@ -33,10 +38,12 @@ function reasonsOf(data: Store, lists: ReturnType<Store["extractLists"]>, rule: 
 /**
  * The rules state the reason codes that the clauses print. A code that a rule gives, and that no
  * clause linked to it prints, is a finding. A case of a rule counts as linked to the clauses of
- * that rule. A code that a clause prints and no rule linked to it gives is only listed, because
- * that part of the clause may be prose still.
+ * that rule. The link stands on the clause (ans:formalisedBy) or on the rule (ans:clause). A code
+ * that a clause prints and no rule linked to it gives is only listed, because that part of the
+ * clause may be prose still. A rule that no numbered clause states quotes its sentence (ans:quotes)
+ * from `prose`, the text of the documents with one space for each break.
  */
-export function compareReasons(data: Store, rules: readonly string[]) {
+export function compareReasons(data: Store, rules: readonly string[], prose: string) {
   const lists = data.extractLists();
   const known = new Set(
     SCHEMES.flatMap((scheme) => data.getSubjects(`${SKOS}inScheme`, scheme, null)).flatMap((code) =>
@@ -48,7 +55,10 @@ export function compareReasons(data: Store, rules: readonly string[]) {
   const open: string[] = [];
   let printed = 0;
   for (const { subject, object: text } of data.getQuads(null, `${ANS}text`, null, null)) {
-    const linked = values(data, subject.value, `${ANS}formalisedBy`);
+    const linked = [
+      ...values(data, subject.value, `${ANS}formalisedBy`),
+      ...data.getSubjects(`${ANS}clause`, subject, null).map((rule) => rule.value),
+    ];
     if (!linked.some((link) => own.has(link))) continue;
     const reached = new Set(linked.flatMap((link) => [...withCases(data, lists, link)]));
     for (const rule of reached) texts.set(rule, [...(texts.get(rule) ?? []), text.value]);
@@ -60,15 +70,27 @@ export function compareReasons(data: Store, rules: readonly string[]) {
       }
   }
   const findings: Finding[] = [];
+  for (const rule of rules)
+    for (const quote of values(data, rule, `${ANS}quotes`)) {
+      if (!prose.includes(quote))
+        findings.push({ where: rule, what: `quotes "${quote}", which no document says` });
+      texts.set(rule, [...(texts.get(rule) ?? []), quote]);
+    }
   for (const rule of rules) {
     const clauses = texts.get(rule);
     if (!clauses) {
-      findings.push({ where: rule, what: "no clause is linked to this rule" });
+      findings.push({
+        where: rule,
+        what: "no clause is linked to this rule",
+      });
       continue;
     }
     for (const code of reasonsOf(data, lists, rule))
       if (!clauses.some((text) => text.includes(`\`${code}\``)))
-        findings.push({ where: rule, what: `gives ${code}, which no clause linked to it prints` });
+        findings.push({
+          where: rule,
+          what: `gives ${code}, which no clause linked to it and no sentence it quotes prints`,
+        });
   }
   return { findings, printed, open };
 }
