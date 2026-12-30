@@ -1451,7 +1451,7 @@ awp:configurationHoldReceipt a rdf:Property;
 awp:questionAskedAt a rdf:Property;
     rdfs:label "Question time";
     rdfs:comment "The time at which the principal was asked about a held message.";
-    rdfs:range xsd:dateTime .
+    rdfs:domain rdfs:Resource; rdfs:range xsd:dateTime .
 
 awp:configurationHoldPrompt a rdf:Property;
     rdfs:label "Held message question";

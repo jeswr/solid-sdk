@@ -32,7 +32,7 @@ import {
   TrustWorld,
   WEB,
 } from "../src/standins/trust-roots-world.js";
-import { MemoryLedger } from "../src/store/ledger.js";
+import { FileLedger, MemoryLedger } from "../src/store/ledger.js";
 import { FileStateStore, normaliseState } from "../src/store/state.js";
 import { deferred } from "./helpers/deferred.js";
 import {
@@ -1260,6 +1260,7 @@ describe("outbound trust roots", () => {
       peer = robin,
       gates: Parameters<Fixture["make"]>[1] = {},
       handler: Partial<OperationHandler> = {},
+      withMandate = true,
     ) {
       const f = await fixture();
       const publish = (key: "bankAgent" | "new") =>
@@ -1292,7 +1293,7 @@ describe("outbound trust roots", () => {
         }),
       });
       const wire = represented
-        ? await f.wire([await mandate()], f.world.key("new"), peer, {
+        ? await f.wire(withMandate ? [await mandate()] : [], f.world.key("new"), peer, {
             basis: { kind: "represented" },
           })
         : await f.wire([], f.world.key("new"), peer);
@@ -1708,19 +1709,49 @@ describe("outbound trust roots", () => {
 
     it("writes the row about a late yes again when its first write was not saved", async () => {
       const f = await held();
+      const directory = mkdtempSync(join(tmpdir(), "agent-late-yes-"));
+      try {
+        const open = () => new FileLedger(join(directory, "record.jsonl"));
+        const first = open();
+        for (const { record, at, statement } of f.ledger.entries())
+          first.append(record, at, statement);
+        expect(first.head()).toEqual(f.ledger.head());
+        const agent = await f.make({ ledger: first });
+        const yes = await f.answer("approve");
+        f.world.pass(1);
+        await agent.stop(await instruct(f, "stop", 1));
+        const spy = vi.spyOn(f.store, "save").mockImplementation(() => {
+          throw new Error("disk full");
+        });
+        // The row stays in the file when the process ends before it can be taken back.
+        const back = vi.spyOn(first, "takeBack").mockImplementation(() => {});
+        await expect(agent.submitTrustDecision(f.id, yes)).rejects.toThrow("disk full");
+        spy.mockRestore();
+        back.mockRestore();
+        const refusals = (ledger: FileLedger) =>
+          ledger.entries().filter(({ record }) => record.type === "approval-refused");
+        expect(refusals(open())).toHaveLength(1);
+        const second = open();
+        const again = await f.make({ ledger: second });
+        for (let i = 0; i < 2; i++) await again.submitTrustDecision(f.id, yes);
+        expect(refusals(second)).toHaveLength(1);
+        expect(refusals(second)[0]?.seq).toBeLessThanOrEqual(again.recordHead().seq);
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    });
+
+    it("closes the question after a yes when its message can never come in", async () => {
+      const f = await held(bank, {}, {}, false);
       const yes = await f.answer("approve");
-      f.world.pass(1);
-      await f.agent.stop(await instruct(f, "stop", 1));
-      const spy = vi.spyOn(f.store, "save").mockImplementation(() => {
-        throw new Error("disk full");
+      expect(await f.agent.submitTrustDecision(f.id, yes)).toMatchObject({
+        disposition: "rejected",
+        reason: "representation-missing",
       });
-      await expect(f.agent.submitTrustDecision(f.id, yes)).rejects.toThrow("disk full");
-      spy.mockRestore();
-      const { agent } = f;
-      for (let i = 0; i < 2; i++) await agent.submitTrustDecision(f.id, yes);
-      expect(f.rows("approval-refused")).toHaveLength(1);
-      await (await f.make()).receive(f.wire);
-      expect(f.rows("approval-refused")).toHaveLength(1);
+      expect(f.store.load().trustHolds).toEqual({});
+      expect(Object.values(f.store.load().seen)).toMatchObject([{ disposition: "rejected" }]);
+      expect(f.rows("question-dropped")).toMatchObject([{ reason: "representation-missing" }]);
+      expect(await f.agent.receive(f.wire)).toMatchObject({ disposition: "duplicate" });
     });
 
     it("replaces a question also when there is no room for another", async () => {
