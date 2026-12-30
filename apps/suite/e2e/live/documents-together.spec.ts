@@ -280,6 +280,15 @@ test.describe("in one spreadsheet", () => {
       expect(await cells(page)).not.toContain("Too late");
       expect(await cells(theirs)).not.toContain("Too late");
       await reviewReader(theirs, "reading");
+      const versions = theirs.getByRole("button", { name: "View unsaved versions" });
+      if (process.env.SHEETS_REVIEW_DIR && (await versions.isVisible())) {
+        await versions.click();
+        await expect(
+          theirs.getByRole("dialog", { name: "Unsaved versions on this device" }),
+        ).toBeVisible();
+        await reviewReader(theirs, "versions");
+        await theirs.keyboard.press("Escape");
+      }
     });
     await test.step("the reader follows a new sheet by its identity through a rename", async () => {
       await type(page, 3, "Cord");
@@ -344,6 +353,8 @@ test.describe("in one spreadsheet", () => {
       await theirs.getByRole("button", { name: "Check access" }).click();
       await expect(theirs.getByRole("button", { name: "Keep a copy and edit here" })).toBeVisible();
       await expect(grid(theirs)).toHaveAttribute("data-editable", "false");
+      await expect(theirs.getByRole("button", { name: "Keep a copy and edit here" })).toBeEnabled();
+      await expect(theirs.getByText("Opening this spreadsheet…")).toHaveCount(0);
       await reviewReader(theirs, "editing-again");
       const original = theirs.url();
       await theirs.getByRole("button", { name: "Keep my changes as a copy" }).click();

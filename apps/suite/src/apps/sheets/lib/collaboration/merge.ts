@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import type { ICellData, IRange, IWorkbookData, IWorksheetData } from "@univerjs/core";
 import type { Snapshot } from "../contract";
@@ -147,7 +148,7 @@ class Merge {
       new Map(
         (Array.isArray(list) ? list : [])
           .filter(plain)
-          .map((entry) => [String(entry.name), entry.data]),
+          .map(({ name, data, ...extra }) => [String(name), { data, extra }]),
       );
     const [before, ours, others] = [index(base), index(mine), index(theirs)];
     if (!ours.size && !others.size) return mine ?? theirs;
@@ -161,17 +162,19 @@ class Merge {
     };
     return [...new Set([...ours.keys(), ...others.keys()])].flatMap((name) => {
       const seen = this.adopted;
-      const value = this.three(
-        parse(before.get(name)),
-        parse(ours.get(name)),
-        parse(others.get(name)),
-      );
+      const old = before.get(name);
+      const local = ours.get(name);
+      const remote = others.get(name);
+      const value = this.three(parse(old?.data), parse(local?.data), parse(remote?.data));
+      const extra = this.three(old?.extra, local?.extra, remote?.extra) as Plain;
       // Each person chooses their own hidden rows: theirs are kept in the file, not shown here.
       if (name === FILTERS) this.adopted = seen;
       if (value === undefined) return [];
-      const untouched = same(value, parse(ours.get(name))) ? ours.get(name) : undefined;
+      // Reuse even a JSON string's original quoting and spacing when unchanged.
+      const untouched = [local, remote].find((entry) => same(value, parse(entry?.data)))?.data;
       return [
         {
+          ...extra,
           name,
           data: untouched ?? (typeof value === "string" ? value : JSON.stringify(value)),
         },

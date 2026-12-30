@@ -1100,13 +1100,21 @@ export const mountUniver: MountEngine = async (container, options) => {
   const live = () => workbook.getWorkbook().getSnapshot();
   const snapshot = (): Snapshot => {
     // What the engine's own `save` holds, copied once rather than twice.
-    const resources = injector
-      .get(IResourceManagerService)
-      .getResources(workbook.getId(), UniverInstanceType.UNIVER_SHEET);
+    const manager = injector.get(IResourceManagerService);
+    // Installed plugins write only their name and serialised data. Extra
+    // fields can belong to a newer editor. Keep those fields, but never
+    // reintroduce a rule the installed plugin has deliberately removed.
+    const resources = manager
+      .getResources(workbook.getId(), UniverInstanceType.UNIVER_SHEET)
+      ?.map((saved) => ({
+        ...originalResources?.find((item) => item.name === saved.name),
+        ...saved,
+      }));
     const kept = originalResources?.filter(
       (item) =>
         item.name !== SHEET_FILTER_SNAPSHOT_ID &&
-        !resources?.some(({ name }) => name === item.name),
+        !resources?.some(({ name }) => name === item.name) &&
+        !manager.getAllResourceHooks().some(({ pluginName }) => pluginName === item.name),
     );
     const data: Snapshot = JSON.parse(
       JSON.stringify({

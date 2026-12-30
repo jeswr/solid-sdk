@@ -659,3 +659,45 @@ describe.each([
     await expect(home.guest.openShared(home.book.container)).rejects.toThrow("too large");
   });
 });
+
+it("preserves fields from a newer workbook when a reader later makes an unrelated edit", async () => {
+  const future = { version: 2, options: ["compact", "expanded"] };
+  const data = (base.sheets as Record<string, Snapshot>).data as Snapshot;
+  const resource = { name: "FUTURE_PLUGIN", data: JSON.stringify(future), extra: 3 };
+  const rule = { name: "SHEET_DATA_VALIDATION_PLUGIN", data: "{}", extra: 5, id: "rules" };
+  const next = {
+    ...base,
+    future,
+    resources: [resource, rule],
+    sheets: { data: { ...data, future } },
+  };
+  const engine = await mountUniver({} as HTMLElement, {
+    snapshot: base,
+    dark: false,
+    compact: false,
+    readOnly: true,
+  });
+  try {
+    const current = headless.current?.univerAPI.getActiveWorkbook() as NonNullable<Facade>;
+    Object.getPrototypeOf(current).getScrollStateBySheetId = () => null;
+    engine.adopt?.(next, '"next"');
+    const expected = {
+      future,
+      resources: expect.arrayContaining([
+        resource,
+        expect.objectContaining({ name: rule.name, extra: 5, id: "rules" }),
+      ]),
+      sheets: { data: { future } },
+    };
+    expect(engine.snapshot()).toMatchObject(expected);
+    engine.setReadOnly(false);
+    headless.current?.univerAPI
+      .getActiveWorkbook()
+      ?.getActiveSheet()
+      .getRange("B3")
+      .setValue("Local edit");
+    expect(engine.snapshot()).toMatchObject(expected);
+  } finally {
+    engine.dispose();
+  }
+});

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
 import { mergeSnapshots } from "../src/apps/sheets/lib/collaboration/merge";
@@ -384,4 +385,18 @@ describe("mergeSnapshots", () => {
     expect(merged({ id: "b" }, { id: "b" }, { id: "b" }).snapshot).toEqual({ id: "b" });
     expect(merged(book({ sheets: { s: 1 } }), book(), book()).snapshot.sheets).toHaveProperty("s");
   });
+});
+
+it("keeps resource metadata and original text while merging independent edits", () => {
+  const item = { name: "FUTURE_PLUGIN", data: '{"a":1}', id: "one", config: { labels: true } };
+  const edited = { ...item, data: '{ "a": 2 }' };
+  const fresh = { ...item, config: { labels: true, enabled: true } };
+  const imported = { name: "MORE_PLUGIN", data: '"plain text"', version: 5 };
+  const result = merged(
+    book({ resources: [item] }),
+    book({ resources: [edited] }),
+    book({ resources: [fresh, imported] }),
+  );
+  expect(result.snapshot.resources).toEqual([{ ...fresh, data: edited.data }, imported]);
+  expect(result.adopted).toBe(true);
 });

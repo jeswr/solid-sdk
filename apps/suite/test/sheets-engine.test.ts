@@ -84,6 +84,7 @@ const mock = vi.hoisted(() => {
     intercept: vi.fn(() => ({ dispose: vi.fn() })),
     getDefaultStyle: () => ({}),
     getResources: () => data.resources,
+    getAllResourceHooks: () => [{ pluginName: "SHEET_DATA_VALIDATION_PLUGIN" }],
     getConfig: vi.fn(() => ({})),
     setConfig: vi.fn(),
     registerShortcut: vi.fn(() => ({ dispose: vi.fn() })),
@@ -1384,4 +1385,24 @@ it("keeps resources from a newer file when the local engine has no matching plug
   delete data.resources;
   expect(engine.snapshot().resources).toEqual(resources);
   engine.dispose();
+});
+
+it("honours deletion of a final validation rule while preserving an unfamiliar resource", async () => {
+  const extra = { name: "NEW_PLUGIN", data: '{"display":false}' };
+  const engine = await (await loadEngine())({} as HTMLElement, {
+    snapshot: {
+      ...initial(),
+      resources: [{ name: "SHEET_DATA_VALIDATION_PLUGIN", data: '{"rules":[]}' }, extra],
+    },
+    dark: false,
+    compact: false,
+  });
+  try {
+    const data = mock.api.createWorkbook.mock.calls.at(-1)?.[0];
+    if (!data) throw new Error("Missing workbook");
+    data.resources = [];
+    expect(engine.snapshot().resources).toEqual([extra]);
+  } finally {
+    engine.dispose();
+  }
 });
