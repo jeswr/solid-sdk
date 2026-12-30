@@ -7982,7 +7982,7 @@ it("takes a request for a named person's approval while an agreement change is p
 it.each([
   "accept",
   "receipt",
-] as const)("sends an unanswered commitment again after more rejected sends than the limit (%s)", async (kind) => {
+] as const)("sends an unanswered commitment again after more rejected sends than the limit (control, %s)", async (kind) => {
   const f = await pair();
   const change = await f.change();
   const [runtime, out] =
@@ -8023,20 +8023,42 @@ it("does not send an acceptance for the first time after its final answer", asyn
 });
 
 it.each([
-  true,
-  false,
-])("asks nothing more of a change that ended before its receipt (ended: %s)", async (ended) => {
-  const onAgreement = vi.fn(() => ({ type: "stop" as const }));
-  const f = await pair(false, undefined, [], quote, onAgreement as never);
-  const change = await f.change();
+  { settled: "while it is in effect", status: "in-effect", owed: true },
+  { settled: "after its end date", status: "expired", owed: true },
+  { settled: "after it was recorded as ended", status: "ended", owed: true },
+  { settled: "after it ended at the moment it began", status: "ended", owed: false },
+] as const)("keeps the deletion that a change agreed to when its receipt comes $settled", async ({
+  settled,
+  status,
+  owed,
+}) => {
+  const duties = [{ kind: "delete", items: ["urn:test:item"], by: "2026-11-13T12:00:00Z" }];
+  const onAgreement = vi.fn<NonNullable<OperationHandler["onAgreement"]>>(() => ({
+    requiredOutcomes: ["self"],
+  }));
+  const f = await pair(false, undefined, [], { ...quote, duties }, onAgreement);
+  const change = await f.propose({
+    ...quote,
+    duties,
+    end: "2026-11-13T15:00:00Z",
+    replaces: [f.offerDigest],
+  });
   const { agreement } = (change.message as Message<"accept">).body;
-  const settled = required((await f.a.receive(change.wire)).outbound[0]);
-  if (ended) await f.b.recordAgreementEnded(agreement, "The buyer left the scheme");
-  const duties = vi.spyOn(f.b as unknown as DutyInstaller, "installAgreementDuties");
+  const receipt = required((await f.a.receive(change.wire)).outbound[0]);
+  if (settled === "after its end date") f.advance(8 * 60 * 60_000);
+  if (settled === "after it was recorded as ended") f.advance(60 * 60_000);
+  if (settled !== "while it is in effect" && settled !== "after its end date")
+    await f.b.recordAgreementEnded(agreement, "The buyer left the scheme");
   onAgreement.mockClear();
-  expect(await f.b.receive(settled.wire)).toMatchObject({ disposition: "accepted" });
-  expect(duties).toHaveBeenCalledTimes(ended ? 0 : 1);
-  expect(onAgreement).toHaveBeenCalledTimes(ended ? 0 : 1);
+  expect(await f.b.receive(receipt.wire)).toMatchObject({ disposition: "accepted" });
+  expect(f.b["currentAgreement"](agreement, change.conversation)?.status).toBe(status);
+  // The change set a date for the deletion, and it counted for a while.
+  expect(
+    Object.values(f.b["state"].duties.work).filter(({ source }) => source === agreement),
+  ).toMatchObject(
+    owed ? [{ kind: "delete", items: ["urn:test:item"], due: "2026-11-13T12:00:00Z" }] : [],
+  );
+  expect(onAgreement).toHaveBeenCalledTimes(status === "in-effect" ? 1 : 0);
   f.a.close();
   f.b.close();
 });

@@ -1262,13 +1262,25 @@ test.each([
 });
 
 const internalError = { code: -32603, message: "Internal error" };
+/** Under 0.2 these answers were already read this way. */
+const control = { "0.1": "", "0.2": " (control)" } as const;
 const unknownMethod = { code: -32601, message: "Method not found" };
 test.each(
   (["0.1", "0.2"] as const).flatMap(
     (version) =>
       [
-        [version, "an error in place of a result", { error: internalError }, "uncertain"],
-        [version, "an error beside a result", { error: internalError, result: {} }, "uncertain"],
+        [
+          version,
+          `an error in place of a result${control[version]}`,
+          { error: internalError },
+          "uncertain",
+        ],
+        [
+          version,
+          `an error beside a result${control[version]}`,
+          { error: internalError, result: {} },
+          "uncertain",
+        ],
         [version, "an unknown method", { error: unknownMethod }, "uncertain"],
         [
           version,
@@ -1276,8 +1288,8 @@ test.each(
           { error: unknownMethod, result: {} },
           "uncertain",
         ],
-        [version, "no result and no error", {}, "uncertain"],
-        [version, "a null error beside a result", { error: null, result: {} }, "sent"],
+        [version, `no result and no error${control[version]}`, {}, "uncertain"],
+        [version, "a null error beside a result (control)", { error: null, result: {} }, "sent"],
       ] as const,
   ),
 )("under version %s, %s is recorded as it was", async (version, _name, answer, status) => {

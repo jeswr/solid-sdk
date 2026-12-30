@@ -278,13 +278,13 @@ the new agreement. The engine keeps such a step, and the adapter follows it:
   was read. Otherwise the delivery is `unresolved`. What a reply leads to, such as a further
   message or question, is sent or asked in its own conversation and is not part of the
   proposal's outcome.
-- A send with an uncertain result is `unresolved` and is not repeated. The engine sends the
-  same signed bytes again in two cases only: the process stopped in the middle of the send,
-  or the protocol asks for the repeat (an acceptance without its final answer, until its
-  agreement ends by its own terms, and that answer when the acceptance comes again). The
-  receiving agent drops a second copy. Each JSON-RPC error in place of a result is an uncertain
+- A send with an uncertain result is `unresolved`. The engine doesn't repeat an ordinary
+  message, unless the process stopped in the middle of the send. Under version 0.2 it does
+  go on with two messages, with the same signed bytes: an acceptance without its final
+  answer, until its agreement ends by its own terms, and a final answer that is still owed,
+  when the acceptance comes again. The receiving agent drops a second copy. Each JSON-RPC error in place of a result is an uncertain
   send, also when its HTTP status is not 2xx. A gateway that has passed the message on can still
-  answer with one.
+  answer with one. The adapter then goes on with the other messages of the batch.
 - `unknown` with `outcome-not-recorded` means that neither the engine's state nor its
   verified record shows what became of a message, for example after the record was pruned.
   An outcome that was read from them before stays as it is. `unknown` with `interrupted` means

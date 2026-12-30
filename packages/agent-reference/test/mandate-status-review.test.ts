@@ -2,13 +2,14 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6.2 Sol
 /** Faults an independent review found in the status answer of `mandate-signed` 0.2. */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import { ORGANISATION_APPROVAL_TYP } from "../src/gates/approvals.js";
 import { type OwnerMandate, signMandate } from "../src/mechanisms/mandate.js";
 import { signPrincipalInstruction, signStatement, TYP } from "../src/mechanisms/statements.js";
 import type { AgentRuntime } from "../src/runtime/agent.js";
 import type { MandateStatusGate } from "../src/runtime/mandate-status-gate.js";
+import { BASELINE } from "../src/suites/baseline.js";
 import { APPLY, ASK, statusFixture, type Who } from "./helpers/mandate-status.js";
 import { required } from "./helpers/runtime-controls.js";
 
@@ -1148,4 +1149,73 @@ it.each([
     disposition: "rejected",
     outbound: [],
   });
+});
+
+it.each([
+  { by: "the principal", version: "0.1" },
+  { by: "the principal", version: "0.2" },
+  { by: "a named approver", version: "0.1" },
+  { by: "a named approver", version: "0.2" },
+])("keeps the question when the status can't be read for an approved answer (by $by, commitments $version)", async ({
+  by,
+  version,
+}) => {
+  const named = by === "a named approver";
+  const f = await statusFixture({ held: true, countersigned: named });
+  const options =
+    version === "0.2"
+      ? { gates: { configuration: { ...BASELINE, versions: { commitments: "0.2" } } } }
+      : {};
+  const sam = await f.make("sam", options);
+  const bank = await f.make("bank", options);
+  const held = await bank.receive(f.first(await f.propose(sam)).wire);
+  const conversation = required(held.conversation);
+  const { actionDigest } = required(held.pendingApproval);
+  const { store, ledger } = f.agents.bank;
+  const before = store.load();
+  f.advance(1000);
+  const id = "urn:approval:harbour";
+  const signed = named
+    ? await signStatement(f.cast.get("harbour").actorKey, ORGANISATION_APPROVAL_TYP, {
+        type: "OrganisationApproval",
+        id,
+        signer: "urn:party:harbour-bank",
+        actor: f.people.bank.actor,
+        actionDigest,
+        conversation,
+        issuedAt: f.now().toISOString(),
+        validUntil: new Date(f.now().getTime() + 10 * MINUTE).toISOString(),
+      })
+    : await f.cast.approval("bank", actionDigest, conversation);
+  const submit = (runtime: AgentRuntime) =>
+    named ? runtime.submitOrganisationApproval(signed) : runtime.submitApproval(signed);
+
+  // The status is there when the approval is checked, and gone when the answer is made.
+  const publish = f.places.bank;
+  const reader = required(bank["statusAnswers"]);
+  const read = reader.readAction.bind(reader);
+  let reads = 0;
+  vi.spyOn(reader, "readAction").mockImplementation(async (...args) => {
+    reads += 1;
+    if (reads === (named ? 2 : 1)) {
+      f.advance(61_000);
+      f.places.bank = async () => undefined;
+    }
+    return read(...args);
+  });
+  expect(await submit(bank)).toMatchObject({ reason: "lookup-failed", outbound: [] });
+  expect(reads).toBe(named ? 2 : 1);
+  const after = store.load();
+  expect(after.pending).toEqual(before.pending);
+  expect(after.conversations[conversation]).toEqual(before.conversations[conversation]);
+  expect(after.usedApprovals).toEqual(before.usedApprovals);
+  expect(after.outbox).toEqual(before.outbox);
+  expect(ledger.entries().map(({ record }) => record.type)).not.toContain("closed");
+
+  f.places.bank = publish;
+  const reopened = await f.make("bank", options);
+  const result = await submit(reopened);
+  expect(kinds(result)).toEqual(["accept"]);
+  expect(await sam.receive(f.first(result).wire)).toMatchObject({ disposition: "accepted" });
+  expect(await submit(reopened)).toMatchObject({ outbound: [] });
 });
