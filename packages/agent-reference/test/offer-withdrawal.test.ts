@@ -4366,6 +4366,66 @@ it("keeps the conversation and a held step open after a receipt that names other
   f.b.close();
 });
 
+it.each([
+  "approve",
+  "deny",
+] as const)("acts on the answer (%s) to an effect at once, although its plan closed the exchange", async (decision) => {
+  const f = await fixture(quote, undefined, false, true, true, {
+    askStep: true,
+    onAgreement: (ctx, agreement, side) => {
+      if (side !== "offeror") return { requiredOutcomes: ["self"] };
+      return {
+        requiredOutcomes: ["self"],
+        messages: [
+          {
+            kind: "receipt",
+            body: {
+              activity: required(ctx.message).id,
+              ref: agreement.termsDigest,
+              outcome: "completed",
+              final: true,
+            },
+          },
+        ],
+        effects: [1, 2].map((i) => ({
+          adapter: "urn:test:adapter",
+          key: `urn:test:effect:${i}`,
+          activityType: "use",
+          params: { i },
+          intent: {
+            action: "use",
+            operation: operation.id,
+            target: "urn:step:ask",
+            recipient: offeree.party,
+            conversation: ctx.conversation.id,
+            parameters: { i },
+          },
+        })),
+      };
+    },
+  });
+  const accept = await f.approveAccept();
+  await f.a.receive(accept.wire);
+  expect(f.a.conversation(f.conversation)?.phase).toBe("completed");
+  expect(f.a.pendingApprovals()).toHaveLength(2);
+  for (const done of [1, 2]) {
+    f.advance(1000);
+    const { actionDigest } = required(f.a.pendingApprovals()[0]);
+    const answered = await f.a.submitApproval(
+      await f.cast.approval(offeror.name, actionDigest, f.conversation, decision),
+    );
+    expect(answered.disposition, answered.detail).toBe("accepted");
+    expect(f.a.effectStates().filter(({ status }) => status === "concluded")).toHaveLength(done);
+    expect(f.execute).toHaveBeenCalledTimes(decision === "approve" ? done : 0);
+  }
+  // A later recovery has nothing left to do or to ask.
+  await f.a.recover();
+  expect(f.execute).toHaveBeenCalledTimes(decision === "approve" ? 2 : 0);
+  expect(f.a.pendingApprovals()).toEqual([]);
+  f.a.close();
+  f.b.close();
+});
+
 const holdRoutes = ["trust", "configuration", "named", "context"] as const;
 const endings = [
   "grant",

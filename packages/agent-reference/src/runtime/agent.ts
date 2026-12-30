@@ -19340,6 +19340,31 @@ export class AgentRuntime {
         this.persist();
         return this.result("rejected", { reason: "conversation-closed", outbound: [] });
       }
+      const effect = cont.type === "effect" ? this.state.effects[cont.plan.key] : undefined;
+      if (
+        conv &&
+        cont.type === "effect" &&
+        effect?.status === "planned" &&
+        this.commitments02(conv.id) &&
+        this.closedByPlan(conv, effect.closedBy)
+      ) {
+        // The plan's own last message closed the exchange. The rest of the plan still runs, so
+        // the answer counts now and not only at the next recovery.
+        const outbound =
+          a.decision === "deny"
+            ? await this.conclude(
+                effect,
+                { conclusion: "not-executed", reason: "owner declined" },
+                "direct-response",
+              )
+            : await this.runEffect(conv.id, cont.plan, cont.basis ?? effect.basis);
+        this.persist();
+        return this.result("accepted", {
+          conversation: conv.id,
+          phase: conv.phase,
+          outbound,
+        });
+      }
       if (cont.type === "release-message" && cont.replyDigest)
         this.rejectReplyPlan(
           pending.conversation,
