@@ -1,10 +1,21 @@
 // AUTHORED-BY Claude Opus 5.6
+import { execFileSync } from "node:child_process";
 import { byNumber, printedClauses } from "../ids.ts";
 import type { Context, Finding } from "../model.ts";
 import { AWP, NS, RDF } from "../names.ts";
 import type { Profile, ThreatGraph } from "./model.ts";
 
 const TRACES = "packages/agent-reference/traces";
+
+/** The recorded runs, from git: CI does not check out the traces, which are more than 1 GB. */
+function recordedRuns(): Set<string> {
+  const files = execFileSync(
+    "git",
+    ["ls-files", "--full-name", "--cached", "--others", `:/${TRACES}`],
+    { cwd: import.meta.dirname, encoding: "utf8" },
+  );
+  return new Set(files.split("\n"));
+}
 
 /** The addresses of the threats, assumptions, clauses and profiles that a text names. */
 export function named(text: string, known: Known): string[] {
@@ -57,6 +68,7 @@ export function checkThreats(graph: ThreatGraph, context: Context) {
   for (const { value, lookFirst, lookFirstAt } of graph.deployments)
     links(value, lookFirst.replace(/\(section .*?\)|TH-\d+/g, ""), lookFirstAt);
 
+  const recorded = recordedRuns();
   const layers = new Set(layerChoices.map(({ value }) => value));
   const varying = threats.filter(({ variesWith }) => variesWith.some((one) => layers.has(one)));
   for (const { iri, configuration, answers, trust } of configurations) {
@@ -79,7 +91,7 @@ export function checkThreats(graph: ThreatGraph, context: Context) {
       findings.push({ where: iri, what: "says what is trusted for other profiles than selected" });
     for (const { value, runs } of answers)
       for (const { trace } of runs)
-        if (!context.exists(`${TRACES}/${trace}--baseline.json`))
+        if (!recorded.has(`${TRACES}/${trace}--baseline.json`))
           findings.push({ where: value, what: `cites the run ${trace}, which is not recorded` });
   }
 
