@@ -1814,3 +1814,34 @@ it("explains that earlier layouts stay on the device after a new editable visit"
     await editor.unmount();
   }
 });
+
+it("releases the matching held file after saving it from the versions dialog", async () => {
+  const here = await shared();
+  const { service, opened } = await here.visit();
+  await strand(here);
+  const writer = pendingSaves.acquire(service, opened);
+  const local = { ...opened.snapshot, charts: { version: 2, entries: [{ title: "My chart" }] } };
+  writer.schedule(() => local);
+  writer.setReadOnly(true);
+  expect(await writer.keptVersion?.saved).toBe(true);
+  const editor = await openEditor(here);
+  try {
+    await vi.waitFor(() => expect(labelled("View unsaved versions")).toBeDefined());
+    await click(labelled("View unsaved versions") as HTMLButtonElement);
+    await click(labelled("Save as a copy") as HTMLButtonElement);
+    await act(() => vi.waitFor(() => expect(mocks.push).toHaveBeenCalledOnce()));
+    expect(writer.dirty).toBe(false);
+    expect(writer.keptVersion).toBeUndefined();
+    expect(await privateVersions(BOB.webId, opened.container)).toHaveLength(0);
+  } finally {
+    await editor.unmount();
+    pendingSaves.drop(opened.container, service.webId);
+  }
+  const again = await openEditor(here);
+  try {
+    expect(labelled("View unsaved versions")).toBeUndefined();
+    expect(labelled("Keep my changes as a copy")).toBeTruthy();
+  } finally {
+    await again.unmount();
+  }
+});

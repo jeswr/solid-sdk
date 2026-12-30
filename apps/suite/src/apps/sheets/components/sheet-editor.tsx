@@ -957,7 +957,7 @@ export function SheetEditor({ container }: { container: string }) {
       if (engine.current !== current) return;
       const snapshot =
         held && !leaving ? held.snapshot : forCopy(held?.snapshot ?? current.snapshot());
-      const finish = leaving ? state.discardAfterCopy() : undefined;
+      const finish = leaving || held ? state.discardAfterCopy(held?.key) : undefined;
       const copying = service.create({ title: name, snapshot, copy: true });
       // Capture the local state before awaiting the pod. Later edits need their own copy.
       const release =

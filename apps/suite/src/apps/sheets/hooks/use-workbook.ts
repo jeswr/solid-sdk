@@ -217,10 +217,17 @@ export function useWorkbook(container: string) {
     flush: () => writer.current?.flush(),
     discard: () => writer.current?.discard(),
     /** Capture before uploading. The writer may be replaced or receive edits meanwhile. */
-    discardAfterCopy() {
+    discardAfterCopy(copiedKey?: string) {
       const edit = writer.current?.edit;
       return () => {
         if (writer.current?.edit !== edit) return false;
+        const kept = writer.current?.keptVersion;
+        // Copying an earlier layout has no bearing on the active writer.
+        if (copiedKey && copiedKey !== kept?.key) return true;
+        // A copy of just the words leaves the original file on this device.
+        // It may have been stored since this screen listed the earlier files.
+        if (kept && !copiedKey)
+          setVersions((items) => [kept, ...items.filter((item) => item.key !== kept.key)]);
         writer.current?.discard();
         return true;
       };

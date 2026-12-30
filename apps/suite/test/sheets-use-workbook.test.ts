@@ -752,7 +752,11 @@ it("follows the public file without attaching this account's waiting edits", asy
 
 it("rechecks access against the active workbook and follows its shared title", async () => {
   const { book, options } = await setup();
-  const reader = createWorkbookService({ ...options, podRoot: "https://pod.example/reader/" });
+  const reader = createWorkbookService({
+    ...options,
+    podRoot: "https://pod.example/checking/",
+    webId: "https://pod.example/checking/profile/card#me",
+  });
   context.service = reader;
   const held = pendingSaves.acquire(reader, { ...book, account: true });
   held.schedule(() => snapshot("Local value"));
@@ -859,5 +863,38 @@ it("reloads an anonymous reader without joining an account or unlocking the edit
     expect(state.isUnsaved()).toBe(false);
   } finally {
     await editor.unmount();
+  }
+});
+
+it("keeps a separately saved layout within reach after copying just the cell values", async () => {
+  const { book, options } = await setup();
+  const reader = createWorkbookService({
+    ...options,
+    podRoot: "https://pod.example/copying/",
+    webId: "https://pod.example/copying/profile/card#me",
+  });
+  context.service = reader;
+  const opened = { ...book, account: true as const };
+  vi.spyOn(reader, "openShared").mockResolvedValue(opened);
+  const editor = await mount(h(Editor, { container: book.container }));
+  try {
+    await act(() => {
+      state.scheduleSave(() => snapshot("Local layout"));
+      state.refuse();
+    });
+    const held = state.privateVersions[0];
+    if (!held) throw new Error("Expected the held layout");
+    const finish = state.discardAfterCopy();
+    await act(async () => {
+      expect(finish()).toBe(true);
+      expect(await state.checkAccess()).toBe(true);
+    });
+    expect(state.readOnly).toBe(false);
+    expect(state.privateVersions).toEqual([held]);
+    await act(() => state.copiedVersion(held.key));
+    expect(state.privateVersions).toEqual([]);
+  } finally {
+    await editor.unmount();
+    pendingSaves.drop(book.container, reader.webId);
   }
 });
