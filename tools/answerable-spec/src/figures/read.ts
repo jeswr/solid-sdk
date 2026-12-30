@@ -101,7 +101,21 @@ export interface Part {
   readonly drawnFrom: readonly string[];
 }
 
-export type StepType = "Message" | "ApprovalRequest" | "Approval" | "Lookup" | "Action";
+export type StepType =
+  | "Message"
+  | "ApprovalRequest"
+  | "Approval"
+  | "ApprovalCancellation"
+  | "Lookup"
+  | "Action";
+
+export interface ApprovedAction {
+  readonly id: string;
+  /** Who would carry it out, also when it is described and is no step of the flow. */
+  readonly by?: string;
+  /** The kind of its message, when it is one. */
+  readonly kind?: string;
+}
 
 export interface Step extends Named {
   readonly type?: StepType;
@@ -114,9 +128,10 @@ export interface Step extends Named {
   readonly names?: string;
   readonly signingKey?: string;
   readonly parts: readonly Part[];
-  readonly forAction?: string;
-  /** Who would carry out that action, also when it is described and is no step of the flow. */
-  readonly actionBy?: string;
+  /** The actions that a question, an answer or a cancellation is about. */
+  readonly forActions: readonly ApprovedAction[];
+  /** The question that a cancellation closes. */
+  readonly closes?: string;
   readonly approved: boolean;
   readonly produces: readonly string[];
   readonly presents: readonly string[];
@@ -136,8 +151,8 @@ export interface Flow extends Named {
   readonly invented?: string;
   /** Profiles that this flow uses together, where no published configuration does. */
   readonly profiles: readonly string[];
-  /** Proposals that this flow follows in place of the published rule. */
-  readonly proposals: readonly string[];
+  /** Accepted rules of a later version, which this flow follows in place of the registered ones. */
+  readonly laterRules: readonly string[];
   readonly entities: readonly Entity[];
   readonly keys: ReadonlyMap<string, string>;
   readonly documents: readonly Document[];
@@ -195,6 +210,8 @@ export interface Figure extends Named {
   readonly caption: string;
   readonly flow: string;
   readonly message?: string;
+  /** The cases that the figure shows in place of a flow. */
+  readonly cases: readonly string[];
   readonly height: number;
   readonly demonstrates: readonly string[];
   readonly depictions: readonly Depiction[];
@@ -220,6 +237,7 @@ const STEP_TYPES: readonly StepType[] = [
   "Message",
   "ApprovalRequest",
   "Approval",
+  "ApprovalCancellation",
   "Lookup",
   "Action",
 ];
@@ -230,11 +248,12 @@ function readStep(step: Thing): Step {
     Message: ["sender", "recipient"],
     ApprovalRequest: ["agent", "approver"],
     Approval: ["approver", "agent"],
+    ApprovalCancellation: ["agent", "approver"],
     Lookup: ["asker", "register"],
     Action: ["agent", ""],
   };
   const [from, to] = type ? ends[type] : ["", ""];
-  const [action] = step.things("forAction");
+  const [question] = type === "ApprovalCancellation" ? step.things("refersTo") : [];
   return {
     id: step.value,
     label: step.label,
@@ -245,8 +264,12 @@ function readStep(step: Thing): Step {
     ...optional("inReplyTo", step.id("inReplyTo")),
     ...optional("names", step.id("names")),
     ...optional("signingKey", step.id("signingKey")),
-    ...optional("forAction", action?.value),
-    ...optional("actionBy", action?.id("sender") ?? action?.id("agent")),
+    forActions: step.things("forAction").map((action) => ({
+      id: action.value,
+      ...optional("by", action.id("sender") ?? action.id("agent")),
+      ...optional("kind", action.id("kind")),
+    })),
+    ...optional("closes", question?.value),
     ...optional("completes", step.id("completes")),
     parts: step.things("part").map((part) => ({
       part: part.id("messagePart") ?? "",
@@ -310,7 +333,7 @@ export function readFlows(data: Store): Map<string, Flow> {
       label: flow.label,
       ...optional("configuration", flow.id("configuration")),
       ...optional("invented", flow.text("invented")),
-      proposals: flow.ids("assumesProposal"),
+      laterRules: flow.ids("followsLaterRule"),
       profiles: flow.ids("assumesProfile"),
       entities: entities.map((entity) => ({
         id: entity.value,
@@ -388,6 +411,7 @@ export function readFigures(data: Store): Figure[] {
     caption: figure.text("caption") ?? "",
     flow: figure.id("drawsFlow") ?? "",
     ...optional("message", figure.id("drawsMessage")),
+    cases: figure.list("drawsCases").map((one) => one.value),
     height: figure.number("height") ?? 0,
     demonstrates: figure.ids("demonstrates").map(localName),
     depictions: figure.list("depicts").map((one) => ({

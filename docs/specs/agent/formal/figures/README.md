@@ -9,10 +9,13 @@ clause. The terms are in [`terms.ttl`](terms.ttl), and the drawings are in [`dra
 |---|---|
 | [`approval`](drawn/approval.md) | An approval covers one exact action |
 | [`request-with-evidence`](drawn/request-with-evidence.md) | A request brings its evidence |
+| [`offer-and-acceptance`](drawn/offer-and-acceptance.md) | An offer becomes an agreement |
 | [`withdrawal`](drawn/withdrawal.md) | An offer is withdrawn before it is accepted |
 | [`asking-for-more`](drawn/asking-for-more.md) | A challenge says what would be enough |
 | [`mortgage-application`](drawn/mortgage-application.md) | How one signed mortgage application fits together |
 | [`mortgage-acceptance`](drawn/mortgage-acceptance.md) | How an approval becomes a binding acceptance |
+| [`key-change`](drawn/key-change.md) | What a change of key does to a mandate, under version 0.1 and version 0.2 of the rule |
+| [`stolen-key`](drawn/stolen-key.md) | What happens when somebody else has a key, under both rules |
 
 For each figure the tool writes a drawing that follows the reader's light or dark theme, one for
 print, and a page with the caption, the figure in words, what is checked, and some of what the figure
@@ -27,6 +30,9 @@ leaves out.
    steps in order and places them itself.
 3. Run `pnpm --filter @jeswr/answerable-spec write figures`. A fault names the clause that the flow
    breaks, or what does not fit in the drawing.
+
+A figure with `ans:drawsCases` has no flow. It shows cases of [`../key-change/`](../key-change/), one
+in each row, and works out each result again.
 
 `ans:leavesOut` hides an arrow, and the page of the figure says so. `ans:unsettled` draws a dotted
 arrow for something that no clause supports, and needs a reason.

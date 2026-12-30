@@ -2,6 +2,7 @@
 import { printedClauses } from "../ids.ts";
 import type { Part } from "../model.ts";
 import { checkThreats } from "../threats/check.ts";
+import { checkTable } from "../threats/checks.ts";
 import { ThreatGraph } from "../threats/model.ts";
 import { renderTables } from "../threats/render.ts";
 
@@ -12,7 +13,7 @@ const part: Part = {
     const graph = new ThreatGraph(context.data);
     return {
       ...checkThreats(graph, context),
-      blocks: renderTables(graph, printedClauses(context)),
+      blocks: [...renderTables(graph, printedClauses(context)), checkTable(context.data)],
     };
   },
 };

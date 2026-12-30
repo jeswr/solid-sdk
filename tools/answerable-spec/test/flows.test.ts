@@ -5,7 +5,7 @@ import { openContext } from "../src/context.ts";
 import { loadConversation } from "../src/flows/conversation.ts";
 import { checkOrder, compareWithTrace } from "../src/flows/flow.ts";
 import { checkFields, checkParts, checkRecorded, checkSources } from "../src/flows/messages.ts";
-import { readTraces, replayTrace, type Trace } from "../src/flows/traces.ts";
+import { readTraces, replayTrace, type Trace, type TraceEvent } from "../src/flows/traces.ts";
 import { FORMAL, NS } from "../src/names.ts";
 
 interface Packet {
@@ -78,6 +78,62 @@ describe("the order of a flow", () => {
       "cannot have sent this deliver",
     ],
     [
+      "an approval of fewer actions than were asked about",
+      "offer-and-acceptance",
+      "ans:forAction :accept, :send-evidence ;\n    ans:approved",
+      "ans:forAction :accept ;\n    ans:approved",
+      "a question that nobody asked",
+    ],
+    [
+      "an approval document that names fewer actions than the answer",
+      "offer-and-acceptance",
+      "ans:namesAction :accept, :send-evidence",
+      "ans:namesAction :accept",
+      "names other actions than the question",
+    ],
+    [
+      "an answer to a question that the withdrawal closed",
+      "withdrawal",
+      ":cancel-approval ) .",
+      ":cancel-approval :late ) .\n:late a ans:ApprovalStep ; ans:agent :sams-agent ; ans:approver :sam ; ans:forAction :accept ; ans:approved true .",
+      "answers a question that is closed",
+    ],
+    [
+      "a question that closes before the withdrawal",
+      "withdrawal",
+      ":withdraw :cancel-approval )",
+      ":cancel-approval :withdraw )",
+      "follows no withdrawal of the offer in question",
+    ],
+    [
+      "a question that closes and was never asked",
+      "withdrawal",
+      ":ask :withdraw",
+      ":withdraw",
+      "closes a question that is not open",
+    ],
+    [
+      "a retry that names no challenge",
+      "asking-for-more",
+      "ans:answersChallengeNeeds :challenge ; ",
+      "",
+      "cannot have sent this invoke",
+    ],
+    [
+      "a retry that asks for something else",
+      "asking-for-more",
+      "ans:renewsRequest :request ;",
+      "",
+      "cannot have sent this invoke",
+    ],
+    [
+      "a delivery under an agreement that it does not name",
+      "offer-and-acceptance",
+      "ans:namesAgreementFrom :accept ;\n    ans:reliesOn",
+      "ans:names :accept ;\n    ans:reliesOn",
+      "cannot have sent this deliver",
+    ],
+    [
       "a withdrawal of the other side's offer",
       "withdrawal",
       ':withdraw a ans:MessageStep ; rdfs:label "I withdraw my offer" ;\n    ans:sender :lenders-agent ; ans:recipient :sams-agent',
@@ -91,7 +147,11 @@ describe("the order of a flow", () => {
   });
 
   it("refuses an acceptance after the withdrawal", () => {
-    const { data } = changed("withdrawal", ":ask :withdraw )", ":withdraw :accept )");
+    const { data } = changed(
+      "withdrawal",
+      ":ask :withdraw :cancel-approval )",
+      ":withdraw :accept )",
+    );
     const [sent, received, ...rest] = checkOrder(data, flow("withdrawal"));
     expect(sent?.what).toContain('cannot have sent this accept in state "refused"');
     expect(received?.what).toContain('cannot have received this accept in state "refused"');
@@ -115,6 +175,7 @@ describe("the trace of a flow", () => {
       "the issuers",
     ],
     ["another reply", "ans:inReplyTo :offer ;", "ans:inReplyTo :apply ;", "inReplyTo"],
+    ["another offer", "ans:names :offer ;", "ans:names :apply ;", "what the body names"],
     [
       "another part",
       "[ ans:messagePart part:provenance ] .",
@@ -133,6 +194,75 @@ describe("the trace of a flow", () => {
     expect(compareWithTrace(unchanged.data, flow(name), trace).findings).toEqual([]);
     const { data } = changed(name, before, after);
     expect(whats(compareWithTrace(data, flow(name), trace).findings)).toContain(expected);
+  });
+
+  /** A trace with some of its events changed. */
+  const altered = (name: string, change: (event: TraceEvent) => Partial<TraceEvent>) => {
+    const trace = traceOf(name);
+    return { ...trace, events: trace.events.map((event) => ({ ...event, ...change(event) })) };
+  };
+  it.each<[string, string, string, (event: TraceEvent) => Partial<TraceEvent>, string]>([
+    [
+      "another approval for the second action",
+      "offer-and-acceptance",
+      "mortgage-core--baseline",
+      ({ seq }) => (seq === 104 ? { rule: { id: "another" } } : {}),
+      "released with different approvals",
+    ],
+    [
+      "no approval for the second action",
+      "offer-and-acceptance",
+      "mortgage-core--baseline",
+      ({ seq }) => (seq === 104 ? { reason: "no-action" } : {}),
+      "no approval of this action",
+    ],
+    [
+      "another reason for closing the question",
+      "withdrawal",
+      "mortgage-offer-withdrawn--baseline",
+      ({ outcome }) => (outcome === "stop" ? { reason: "approval-denied" } : {}),
+      "no such closing of the question",
+    ],
+    [
+      "the closing of another question",
+      "withdrawal",
+      "mortgage-offer-withdrawn--baseline",
+      ({ outcome }) => (outcome === "stop" ? { actionDigest: "another" } : {}),
+      "no such closing of the question",
+    ],
+  ])("does not match %s", (_, name, trace, change, expected) => {
+    expect(compareWithTrace(unchanged.data, flow(name), traceOf(trace)).findings).toEqual([]);
+    const { findings } = compareWithTrace(unchanged.data, flow(name), altered(trace, change));
+    expect(whats(findings)).toContain(expected);
+  });
+
+  it.each([
+    [
+      "names the message of the challenge",
+      (body: Record<string, unknown>) => ({ ...body, challenge: { id: "another", nonce: "x" } }),
+      "the needs that it answers",
+    ],
+    [
+      "changes the request",
+      (body: Record<string, unknown>) => ({ ...body, input: "another" }),
+      "the content differs",
+    ],
+  ])("does not match a retry that %s", (_, change, expected) => {
+    const trace = structuredClone(traceOf("mortgage-main--baseline")) as unknown as {
+      name: string;
+      events: { packet?: Packet; kind: string }[];
+    };
+    for (const { packet, kind } of trace.events) {
+      if (kind !== "message-out" || packet?.kind !== "invoke") continue;
+      const { content } = packet.layers;
+      if (content.raw.challenge) content.raw = change(content.raw);
+    }
+    const { findings } = compareWithTrace(
+      unchanged.data,
+      flow("asking-for-more"),
+      trace as unknown as Trace,
+    );
+    expect(whats(findings)).toContain(expected);
   });
 
   it("does not match an approval of another action", () => {

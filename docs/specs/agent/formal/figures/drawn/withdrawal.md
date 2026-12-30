@@ -9,7 +9,7 @@
 
 **Configuration.** <https://answerableagents.org/ns/config/baseline/0.1>
 
-Checked: each answer of an approver has a question before it (CORE-E-14); a message names one that was sent before it (CORE-M-12). Not checked: how long a question stays open (CORE-E-14); that both are in the same conversation (CORE-M-12); CM-7 as a whole. [All checks](checks.md).
+Checked: each answer of an approver, and each end of a question, has the question before it (CORE-E-14); a message names one that was sent before it (CORE-M-12). Not checked: how long a question stays open (CORE-E-14); that both are in the same conversation (CORE-M-12); CM-7 as a whole. [All checks](checks.md).
 
 ## The figure in words
 
@@ -17,6 +17,7 @@ Checked: each answer of an approver has a question before it (CORE-E-14); a mess
 - 2. North Bank's agent sends propose to Sam's agent: Send me these statements and I will decide (with North Bank's mandate, signed by North Bank; North Bank's offer, signed by North Bank's agent)
 - 3. Sam's agent asks Sam: May I accept North Bank's offer?
 - 4. North Bank's agent sends refuse to Sam's agent: I withdraw my offer
+- 5. Sam's agent ends the question to Sam: No need to answer: the offer is gone
 
 ## Some of what the figure leaves out
 

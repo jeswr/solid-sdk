@@ -70,6 +70,17 @@ theorem mem_subset : e ∈ mem h → e ∈ h := by
         · exact List.mem_cons_of_mem _ (ih m)
       · exact List.mem_cons_of_mem _ (ih m)
 
+/-- Of two events that happened, one is in the past of the other. -/
+theorem one_first {x y : Entry D} (hx : x ∈ h) (hy : y ∈ h) (ne : x ≠ y) :
+    (∃ g, Occurs h g x ∧ y ∈ g) ∨ ∃ g, Occurs h g y ∧ x ∈ g := by
+  obtain ⟨a, b, rfl⟩ := List.append_of_mem hx
+  rcases List.mem_append.1 hy with m | m
+  · obtain ⟨c, d, rfl⟩ := List.append_of_mem m
+    exact .inr ⟨d ++ x :: b, by simp [Occurs], by simp⟩
+  · rcases List.mem_cons.1 m with rfl | m
+    · exact absurd rfl ne
+    · exact .inl ⟨b, List.suffix_append .., m⟩
+
 theorem mem_ledger {x : Act D} : x ∈ ledger h → ∃ t, (⟨t, .decide x⟩ : Entry D) ∈ h := by
   induction h with
   | nil => intro m; cases m
@@ -97,6 +108,19 @@ theorem verified_iff {M : Run D} {n : Party} {s : Statement D} :
     exact ⟨t, _, m⟩
   · rintro ⟨t, k, m⟩
     exact ⟨_, m, by simp⟩
+
+theorem statusKeyOk_iff {M : Run D} {m : Mandate} {k : Key} :
+    statusKeyOk M m k = true ↔ StatusKeyOf M m k := by
+  simp only [statusKeyOk, StatusKeyOf, Bool.or_eq_true, decide_eq_true_eq, List.any_eq_true]
+  refine or_congr_right ⟨?_, fun ⟨t, m⟩ => ⟨_, m, by simp⟩⟩
+  rintro ⟨⟨t, ev⟩, m, p⟩
+  cases ev <;> simp at p
+  obtain ⟨⟨rfl, rfl⟩, rfl⟩ := p
+  exact ⟨t, m⟩
+
+theorem StatusKeyOf.mono {g h : Run D} {m : Mandate} {k : Key} (s : StatusKeyOf g m k)
+    (sub : ∀ e ∈ g, e ∈ h) : StatusKeyOf h m k :=
+  s.imp_right fun ⟨t, m⟩ => ⟨t, sub _ m⟩
 
 /-- **Authenticity.** What the gate verified as signed by a party was signed by that party, before.
 This is where the key lookup (CORE-IN-1), ASM-14 and ASM-15 come together. -/

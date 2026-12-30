@@ -51,15 +51,20 @@ export function layoutSequence(
       ...new Set([
         ...step.parts.flatMap((part) => part.carries),
         ...step.produces,
-        ...step.reliesOn,
+        // What a message only relies on stays with its sender.
+        ...(step.type === "Message" ? [] : step.reliesOn),
         ...step.presents,
       ]),
     ].flatMap((id) => {
       const document = documents.get(id);
       if (!document) return [];
-      // An approval is for one step, and the number says which.
-      const action = document.references.find((one) => one.property === "namesAction")?.target;
-      const place = flow.steps.findIndex((one) => one.id === action) + 1;
+      // The numbers say which steps an approval is for.
+      const place = document.references
+        .filter((one) => one.property === "namesAction")
+        .map(({ target }) => flow.steps.findIndex((one) => one.id === target) + 1)
+        .filter((at) => at > 0)
+        .sort((a, b) => a - b)
+        .join(", ");
       return [
         {
           signer: look.get(document.issuer ?? "")?.label ?? "nobody",
@@ -179,6 +184,7 @@ export function layoutSequence(
       Message: `sends ${kind} to`,
       ApprovalRequest: "asks",
       Approval: step.approved ? "approves for" : "says no to",
+      ApprovalCancellation: "ends the question to",
       Lookup: "asks",
       Action: "acts",
     }[step.type ?? "Action"];
