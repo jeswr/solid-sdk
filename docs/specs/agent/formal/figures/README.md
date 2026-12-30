@@ -11,14 +11,15 @@ clause. The terms are in [`terms.ttl`](terms.ttl), and the drawings are in [`dra
 | [`request-with-evidence`](drawn/request-with-evidence.md) | A request brings its evidence |
 | [`offer-and-acceptance`](drawn/offer-and-acceptance.md) | An offer becomes an agreement |
 | [`withdrawal`](drawn/withdrawal.md) | An offer is withdrawn before it is accepted |
-| [`asking-for-more`](drawn/asking-for-more.md) | A refusal says what would be enough |
+| [`asking-for-more`](drawn/asking-for-more.md) | A challenge says what would be enough |
 | [`mortgage-application`](drawn/mortgage-application.md) | How one signed mortgage application fits together |
 | [`mortgage-acceptance`](drawn/mortgage-acceptance.md) | How an approval becomes a binding acceptance |
 | [`key-change`](drawn/key-change.md) | What a change of key does to a mandate, under the published and the proposed rule |
 | [`stolen-key`](drawn/stolen-key.md) | What happens when somebody else has a key, under both rules |
 
 For each figure the tool writes a drawing that follows the reader's light or dark theme, one for
-print, and a page with the caption, the figure in words, and what the figure leaves out.
+print, and a page with the caption, the figure in words, what is checked, and some of what the figure
+leaves out.
 
 ## Making a figure
 
@@ -38,12 +39,9 @@ arrow for something that no clause supports, and needs a reason.
 
 ## What is checked
 
-- The parts that each kind of message has, and which document can travel in which part.
-- Who signs: the key belongs to the sender or issuer, whose role may sign that document.
-- A mandate comes from the principal of the agent that it names. An approval names exactly the action
-  that was asked about, and comes before it.
-- The steps can happen in this order, for both sides of each conversation.
-- Whoever signs is in the figure, and has a color that no other signer there has.
+[`drawn/checks.md`](drawn/checks.md) lists each clause with what the tool checks and what it does not.
+The page of each figure repeats that for its own clauses. The tool also refuses a drawing in which two
+signers have one color, or a label touches something else.
 
 A flow in this folder can be invented. Then its caption says so. The check covers what the flow states.
 It does not show that a company named in it works this way.

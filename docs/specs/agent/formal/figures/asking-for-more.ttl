@@ -1,12 +1,12 @@
 # AUTHORED-BY Claude Opus 5.6
-# A refusal that asks for more, on the flow that a trace recorded.
+# A challenge that asks for more, on the flow that a trace recorded.
 @prefix ans: <https://answerableagents.org/ns#> .
 @prefix c: <https://answerableagents.org/ns/clause/> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix flow: <https://answerableagents.org/ns/flow/asking-for-more/> .
 
 <https://answerableagents.org/ns/figure/asking-for-more> a ans:Figure ;
-    rdfs:label "A refusal says what would be enough" ;
+    rdfs:label "A challenge says what would be enough" ;
     ans:caption "Sam's bank wants a stronger approval before it gives out a statement. Its agent says so in a challenge. Sam does a face check, and the agent sends the same request again with the attestation." ;
     ans:drawsFlow <https://answerableagents.org/ns/flow/asking-for-more> ;
     ans:demonstrates c:CORE-M-8, c:CORE-E-9, c:AU-5 ;

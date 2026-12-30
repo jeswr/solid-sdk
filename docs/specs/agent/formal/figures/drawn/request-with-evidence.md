@@ -3,11 +3,13 @@
 
 ![A request brings its evidence](request-with-evidence.svg)
 
-**Caption.** A person claims a benefit. Their agent sends the claim with a statement from each source that the office needs. The office can check each statement against the key of whoever signed it. The color of an arrow or a document shows whose key signs.
+**Caption.** A person claims a benefit. Their agent sends the claim with a statement from each source that the office needs. The office can check each statement against the key of whoever signed it. The color of a document shows whose key signs it, and the color of an arrow shows who acts.
 
-**Clauses.** CORE-E-9, CORE-M-5, CORE-M-6
+**Clauses.** CORE-M-5, CORE-M-6
 
 **Configuration.** <https://answerableagents.org/ns/config/baseline/0.1>
+
+Checked: each document has its own signer, and the figure shows them (CORE-M-6). Not checked: whether a statement is true or allowed to be passed on (CORE-M-6); CORE-M-5 as a whole. [All checks](checks.md).
 
 ## The figure in words
 
@@ -23,7 +25,7 @@
 - "Statement of income" travels in the part "Evidence" of "I claim this benefit, and here is what you need"
 - "Statement of rent" travels in the part "Evidence" of "I claim this benefit, and here is what you need"
 
-## What the figure leaves out
+## Some of what the figure leaves out
 
 - The claimant controls Key of the claimant
 - The claimant's agent controls Key of the claimant's agent

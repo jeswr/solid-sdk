@@ -102,7 +102,7 @@ describe("the files", () => {
 
   it("say what a figure leaves out", () => {
     const page = openContext().read(`${FORMAL}/figures/drawn/mortgage-application.md`);
-    expect(page).toContain("## What the figure leaves out");
+    expect(page).toContain("## Some of what the figure leaves out");
     expect(page).toContain("Rocket Mortgage's agent");
     expect(page).toContain("The published rule names its key.");
   });

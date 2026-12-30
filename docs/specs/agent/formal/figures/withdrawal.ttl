@@ -7,7 +7,7 @@
 
 <https://answerableagents.org/ns/figure/withdrawal> a ans:Figure ;
     rdfs:label "An offer is withdrawn before it is accepted" ;
-    ans:caption "North Bank withdraws its offer while Sam's agent is still waiting for Sam. The question to Sam closes, and nothing is accepted." ;
+    ans:caption "North Bank withdraws its offer while Sam's agent is still waiting for Sam. The signed refuse names the open offer and has the digest of its terms. The question to Sam closes, and nothing is accepted." ;
     ans:drawsFlow <https://answerableagents.org/ns/flow/withdrawal> ;
     ans:demonstrates c:CM-7, c:CORE-E-14, c:CORE-M-12 ;
     ans:depicts (

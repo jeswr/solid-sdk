@@ -2,6 +2,9 @@
 import { parseRdfSync } from "@jeswr/fetch-rdf";
 import { describe, expect, it } from "vitest";
 import { openContext } from "../../src/context.ts";
+import { checks, checksOf } from "../../src/figures/checks.ts";
+import { flowFacts } from "../../src/figures/facts.ts";
+import { type Flow, readFlows } from "../../src/figures/read.ts";
 import type { Context } from "../../src/model.ts";
 import { FORMAL } from "../../src/names.ts";
 import part from "../../src/parts/figures.ts";
@@ -29,6 +32,33 @@ async function faultsWith(path: string, before: string, now: string) {
 
 const part_ = (name: string, rest = "") =>
   `[ a ans:StepPart ; ans:messagePart part:${name}${rest} ]`;
+
+describe("the list of checks", () => {
+  it("names the clauses that the rules check, and no other", () => {
+    const { read } = openContext();
+    const sources = ["flow-rules", "figure", "sequence"].map((name) =>
+      read(`tools/answerable-spec/src/figures/${name}.ts`),
+    );
+    const named = new Set(sources.join().match(/(?<=")(?:CORE-[A-Z]+|[A-Z]{2})-\d+(?=")/g));
+    expect(checks.map((one) => one.clause).sort()).toEqual([...named].sort());
+  });
+
+  it("says for a figure what is not checked at all", () => {
+    expect(checksOf(["CM-6"])).toBe("Not checked: CM-6 as a whole. [All checks](checks.md).");
+  });
+});
+
+describe("a lookup", () => {
+  it("lists someone only when its answer says so", async () => {
+    const source = openContext().read(FLOW);
+    const changed = openContext(undefined, {
+      [FLOW]: source.replace(" ; ans:answerLists :lender", ""),
+    });
+    const flow = readFlows(changed.data).get("https://answerableagents.org/ns/flow/mortgage");
+    const said = flowFacts(flow as Flow).filter((fact) => fact.property === "answerLists");
+    expect(said.map((fact) => fact.verb)).toEqual(["lists"]);
+  });
+});
 
 describe("the order of a flow", () => {
   it("refuses a figure whose steps could not happen in this order", async () => {
@@ -244,7 +274,28 @@ describe("a flow is refused", () => {
       "ans:canBeIssuedBy :identity-provider",
       "ans:canBeIssuedBy :bank-register",
       "can be issued by FDIC, who has no key",
-      "AU-1",
+      "AU-2",
+    ],
+    [
+      "when a second issuer needs a profile that the flow does not use",
+      "profile/authority/mandate-credential>",
+      "profile/authority/mandate-signed>",
+      "has a second issuer, and the flow does not use mandate-credential",
+      "AU-2",
+    ],
+    [
+      "when an acceptance leaves out the approval that was asked for",
+      "ans:carries :mandate, :approval",
+      "ans:carries :mandate",
+      "needed an approval and does not carry it",
+      "CM-4",
+    ],
+    [
+      "when an acceptance carries no mandate",
+      "ans:carries :mandate, :approval",
+      "ans:carries :approval",
+      "accepts and carries no mandate",
+      "CM-4",
     ],
     [
       "when an identity provider could issue a statement of someone else",

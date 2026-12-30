@@ -122,6 +122,8 @@ export interface Step extends Named {
   readonly presents: readonly string[];
   readonly reliesOn: readonly string[];
   readonly about: readonly string[];
+  /** What the answer to a lookup lists. A question alone lists nothing. */
+  readonly answerLists: readonly string[];
   readonly completes?: string;
 }
 
@@ -132,6 +134,8 @@ export interface Agreement extends Named {
 export interface Flow extends Named {
   readonly configuration?: string;
   readonly invented?: string;
+  /** Profiles that this flow uses together, where no published configuration does. */
+  readonly profiles: readonly string[];
   /** Proposals that this flow follows in place of the published rule. */
   readonly proposals: readonly string[];
   readonly entities: readonly Entity[];
@@ -209,7 +213,7 @@ const REFERENCES = [
   "namesKey",
   "namesAction",
   "limitedBy",
-  "accepts",
+  "namesOffer",
   "identifies",
   "givesKey",
   "refersTo",
@@ -256,6 +260,7 @@ function readStep(step: Thing): Step {
     presents: step.ids("presents"),
     reliesOn: step.ids("reliesOn"),
     about: step.ids("about"),
+    answerLists: step.ids("answerLists"),
   };
 }
 
@@ -308,6 +313,7 @@ export function readFlows(data: Store): Map<string, Flow> {
       ...optional("configuration", flow.id("configuration")),
       ...optional("invented", flow.text("invented")),
       proposals: flow.ids("assumesProposal"),
+      profiles: flow.ids("assumesProfile"),
       entities: entities.map((entity) => ({
         id: entity.value,
         label: entity.label,
