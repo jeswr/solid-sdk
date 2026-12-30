@@ -199,8 +199,8 @@ export const solidOdrlEngine: PolicyEngine = {
     const attributes: NonNullable<Intent["attributes"]> = { ...q.attributes, dateTime: q.at };
     const times = policyTimes(p, q, attributes);
     p = { ...p, permissions: times.permissions, prohibitions: times.prohibitions };
-    const permitted = (p.permissions ?? []).filter((r) => candidate(r, p, q, "permission"));
-    const prohibited = (p.prohibitions ?? []).filter((r) => candidate(r, p, q, "prohibition"));
+    const permitted = times.permissions.filter((r) => candidate(r, p, q, "permission"));
+    const prohibited = times.prohibitions.filter((r) => candidate(r, p, q, "prohibition"));
     const missing = [...permitted, ...prohibited].some((r) =>
       (r.constraints ?? []).some((c) => !knownOperand(c, attributes[c.leftOperand])),
     );
@@ -232,8 +232,8 @@ export const solidOdrlEngine: PolicyEngine = {
       ) ||
       prohibited.some((r) => (r.constraints ?? []).some(unsafeSet("prohibition"))) ||
       (p.obligations ?? []).some((d) => (d.constraints ?? []).some(unsafeSet("permission")));
-    const lower = (rs: readonly Rule[] | undefined, kind: RuleKind): OdrlRule[] =>
-      (rs ?? [])
+    const lower = (rs: readonly Rule[], kind: RuleKind): OdrlRule[] =>
+      rs
         .filter(
           (r) =>
             candidate(r, p, q, kind) &&
@@ -244,12 +244,12 @@ export const solidOdrlEngine: PolicyEngine = {
           action: "use",
           constraints: r.constraints as OdrlRule["constraints"],
         }));
-    const permissions = lower(p.permissions, "permission");
+    const permissions = lower(times.permissions, "permission");
     const lowered: OdrlPolicy = {
       ...p,
       conflict: "prohibit",
       permissions,
-      prohibitions: lower(p.prohibitions, "prohibition"),
+      prohibitions: lower(times.prohibitions, "prohibition"),
       obligations: [], // Checked independently below, including when no rule matches.
     };
     const request = { ...q, action: "use" as const, attributes };

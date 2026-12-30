@@ -160,7 +160,7 @@ export function sparqPolicyEngine(
                 !["string", "iri"].includes(contextType(operandDatatype(c)))) &&
               representableSet(c, attributes.get(leftOperandIri(c.leftOperand))),
           );
-        const rules = [...(policy.permissions ?? []), ...(policy.prohibitions ?? [])];
+        const rules = [...times.permissions, ...times.prohibitions];
         const unresolved =
           !supported ||
           times.blockedDuty ||
@@ -168,25 +168,25 @@ export function sparqPolicyEngine(
           (policy.obligations ?? []).length > 0 ||
           rules.some((r) => (r.duties ?? []).length > 0) ||
           [
-            ...(policy.permissions ?? []).filter(
+            ...times.permissions.filter(
               (r) => candidate(r, policy, request, "permission") && !comparable(r, "permission"),
             ),
-            ...(policy.prohibitions ?? []).filter(
+            ...times.prohibitions.filter(
               (r) => candidate(r, policy, request, "prohibition") && !comparable(r, "prohibition"),
             ),
           ].length > 0;
         // Only a definite prohibition may decide a policy with unresolved candidates.
         if (
           unresolved &&
-          !(policy.prohibitions ?? []).some(
+          !times.prohibitions.some(
             (r) => candidate(r, policy, request, "prohibition") && comparable(r, "prohibition"),
           )
         )
           return { effect: "indeterminate" };
         // The backend's use umbrella is broader than the shared suite profile.
         // Select candidates here, then use one exact action for rules and request.
-        const lower = (rules: readonly Rule[] | undefined, kind: RuleKind) =>
-          (rules ?? [])
+        const lower = (rules: readonly Rule[], kind: RuleKind) =>
+          rules
             .filter((r) => candidate(r, policy, request, kind) && comparable(r, kind))
             .map(({ assignee: _assignee, assigner: _assigner, duties: _duties, ...rule }) => ({
               ...rule,
@@ -194,8 +194,8 @@ export function sparqPolicyEngine(
               constraints: rule.constraints?.map((c) => ({ ...c, datatype: operandDatatype(c) })),
             }));
         // Unresolved policies can establish only a prohibition; permissions add no evidence.
-        const permissions = unresolved ? [] : lower(policy.permissions, "permission");
-        const prohibitions = lower(policy.prohibitions, "prohibition");
+        const permissions = unresolved ? [] : lower(times.permissions, "permission");
+        const prohibitions = lower(times.prohibitions, "prohibition");
         if (times.dropped.length && !permissions.length && !prohibitions.length)
           return { effect: "not-applicable" };
         const decide = async (

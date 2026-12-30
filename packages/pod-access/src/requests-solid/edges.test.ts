@@ -302,7 +302,7 @@ describe("protocol and RDF boundaries", () => {
   it("checks every instant in a typed constraint before projecting a permission", () => {
     const offer = { id: ID, type: "Offer", assignee: REQUESTER } as const;
     const valid = "2027-02-28Z";
-    const projectDates = (rightOperand: string[]) => {
+    const projectDates = (rightOperand: string[], operator: "isAnyOf" | "lt" = "isAnyOf") => {
       const permission = {
         type: "permission",
         action: "read",
@@ -310,7 +310,7 @@ describe("protocol and RDF boundaries", () => {
         constraints: [
           {
             leftOperand: "dateTime",
-            operator: "isAnyOf",
+            operator,
             datatype: "http://www.w3.org/2001/XMLSchema#date",
             rightOperand,
           },
@@ -321,6 +321,8 @@ describe("protocol and RDF boundaries", () => {
     };
     expect(projectDates([valid])).toBe("pending");
     expect(projectDates([valid, "2027-02-30Z"])).toBe("unreadable");
+    // One deadline has to be one value.
+    expect(projectDates([valid, "2027-03-01Z"], "lt")).toBe("unreadable");
   });
   it("cancels a member read without silently turning the abort into an unreadable entry", async () => {
     const pod = buildPod();

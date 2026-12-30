@@ -60,10 +60,12 @@ function evaluableConstraint(constraint: OdrlConstraint): boolean {
   });
 }
 
-function evaluablePolicy(policy: OdrlPolicy): boolean {
+function evaluablePolicy(
+  policy: OdrlPolicy & Required<Pick<OdrlPolicy, "permissions" | "prohibitions">>,
+): boolean {
   // The core evaluator cannot interpret profiles or verify delegation authority.
   if (policy.profile !== undefined || policy.delegatedUnder !== undefined) return false;
-  const rules = [...(policy.permissions ?? []), ...(policy.prohibitions ?? [])];
+  const rules = [...policy.permissions, ...policy.prohibitions];
   const duties = [...(policy.obligations ?? []), ...rules.flatMap((rule) => rule.duties ?? [])];
   return [...rules, ...duties].every((rule) => (rule.constraints ?? []).every(evaluableConstraint));
 }
