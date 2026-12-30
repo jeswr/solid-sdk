@@ -421,6 +421,27 @@ awp:TrustRootShape a sh:NodeShape;
     sh:property [ sh:path rdfs:label; sh:name "label"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:trustRegister; sh:name "trustRegister"; sh:node awp:RegisterShape ] .
 
+awp:RootStoreShape a sh:NodeShape;
+    sh:targetClass awp:RootStore;
+    sh:name "RootStore";
+    sh:property [ sh:path awp:rootStoreVersion; sh:name "rootStoreVersion"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:integer ];
+    sh:property [ sh:path awp:rootPrincipal; sh:name "rootPrincipal"; sh:maxCount 1; sh:minCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:acceptedRoot; sh:name "acceptedRoot"; sh:node awp:AcceptedRootShape ] .
+
+awp:AcceptedRootShape a sh:NodeShape;
+    sh:targetClass awp:AcceptedRoot;
+    sh:name "AcceptedRoot";
+    sh:property [ sh:path awp:rootIdentifier; sh:name "rootIdentifier"; sh:maxCount 1; sh:minCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:rootKind; sh:name "rootKind"; sh:maxCount 1; sh:minCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:rootPurposes; sh:name "rootPurposes"; sh:maxCount 1; sh:minCount 1; sh:node awp:StoreOrderedValuesShape ];
+    sh:property [ sh:path awp:rootClaimTypes; sh:name "rootClaimTypes"; sh:maxCount 1; sh:minCount 1; sh:node awp:StoreOrderedValuesShape ];
+    sh:property [ sh:path awp:rootActions; sh:name "rootActions"; sh:maxCount 1; sh:minCount 1; sh:node awp:StoreOrderedValuesShape ];
+    sh:property [ sh:path awp:rootExpiresAt; sh:name "rootExpiresAt"; sh:maxCount 1; sh:minCount 1; sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:string ] ) ];
+    sh:property [ sh:path awp:rootAddedBy; sh:name "rootAddedBy"; sh:maxCount 1; sh:minCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:rootAddedAt; sh:name "rootAddedAt"; sh:maxCount 1; sh:minCount 1; sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:string ] ) ];
+    sh:property [ sh:path awp:rootApproval; sh:name "rootApproval"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:rootOnlyKey; sh:name "rootOnlyKey"; sh:maxCount 1; sh:datatype xsd:string ] .
+
 awp:MemoryScopeShape a sh:NodeShape;
     sh:targetClass awp:MemoryScope;
     sh:name "MemoryScope";
