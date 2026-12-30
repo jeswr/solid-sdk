@@ -140,9 +140,11 @@ async function fixture(
     offeror,
     mandateOf(
       "offeror",
-      changes
-        ? [permission, { ...permission, id: "urn:rule:step", target: "urn:step:quote" }]
-        : [permission],
+      [
+        permission,
+        ...(changes ? [{ ...permission, id: "urn:rule:step", target: "urn:step:quote" }] : []),
+        ...(relay ? [{ ...distribution, target: "urn:statement:withdrawal-notice" }] : []),
+      ],
       [
         ...(options.configurationApproval
           ? [

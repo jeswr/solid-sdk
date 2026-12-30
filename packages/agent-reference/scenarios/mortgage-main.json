@@ -38987,7 +38987,31 @@
                   "segmentEnd": "added",
                   "atStep": 39
                 }
-              ]
+              ],
+              "mandates": {
+                "sam-agent": {
+                  "autonomous": {
+                    "urn:rule:share:fault-claim": {
+                      "id": "urn:rule:share:fault-claim",
+                      "type": "permission",
+                      "action": "distribute",
+                      "target": "urn:scenario:mortgage-main:fault-claim",
+                      "constraints": [
+                        {
+                          "leftOperand": "purpose",
+                          "operator": "eq",
+                          "rightOperand": "urn:purpose:redress"
+                        },
+                        {
+                          "leftOperand": "recipient",
+                          "operator": "eq",
+                          "rightOperand": "urn:fictional:latchmere-gate-operations"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
             },
             "expect": {
               "outcome": "ask-principal",
@@ -40130,7 +40154,31 @@
                   "atStep": 39
                 }
               ],
-              "stopAfter": "fault-claim-send"
+              "stopAfter": "fault-claim-send",
+              "mandates": {
+                "sam-agent": {
+                  "autonomous": {
+                    "urn:rule:share:fault-claim": {
+                      "id": "urn:rule:share:fault-claim",
+                      "type": "permission",
+                      "action": "distribute",
+                      "target": "urn:scenario:mortgage-main:fault-claim",
+                      "constraints": [
+                        {
+                          "leftOperand": "purpose",
+                          "operator": "eq",
+                          "rightOperand": "urn:purpose:redress"
+                        },
+                        {
+                          "leftOperand": "recipient",
+                          "operator": "eq",
+                          "rightOperand": "urn:fictional:latchmere-gate-operations"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
             },
             "expect": {
               "outcome": "stop",
@@ -40151,24 +40199,6 @@
               }
             },
             "autonomous": {
-              "urn:rule:share:fault-claim": {
-                "id": "urn:rule:share:fault-claim",
-                "type": "permission",
-                "action": "distribute",
-                "target": "urn:scenario:mortgage-main:fault-claim",
-                "constraints": [
-                  {
-                    "leftOperand": "purpose",
-                    "operator": "eq",
-                    "rightOperand": "urn:purpose:redress"
-                  },
-                  {
-                    "leftOperand": "recipient",
-                    "operator": "eq",
-                    "rightOperand": "urn:fictional:latchmere-gate-operations"
-                  }
-                ]
-              },
               "urn:rule:share:sam-agent-components": {
                 "id": "urn:rule:share:sam-agent-components",
                 "type": "permission",
