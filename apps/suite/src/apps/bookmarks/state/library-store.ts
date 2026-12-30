@@ -158,7 +158,9 @@ export function createLibraryStore(
    * the next change, and only build on it while the bookmark is still as it was written. */
   type Versioned = StoredBookmark & { etag: string };
   const versioned = async (record: StoredBookmark): Promise<Versioned> => {
-    if (isStrongEtag(record.etag)) return { ...record, etag: record.etag };
+    // A sibling row may have changed the file's ETag since we read this one.
+    if (!record.url.includes("#") && isStrongEtag(record.etag))
+      return { ...record, etag: record.etag };
     const fresh = await read(record.url);
     if (fresh && content(fresh.data) === content(record.data)) {
       if (!isStrongEtag(fresh.etag)) throw new Error("Couldn't check the bookmark's version.");
@@ -178,7 +180,8 @@ export function createLibraryStore(
   };
   /** Moves it to the bin. Returns false when it was deleted for good instead. */
   const discard = async (record: Versioned): Promise<boolean> => {
-    if (bin) {
+    // The bin moves whole resources. A SolidOS row shares its document.
+    if (bin && !record.url.includes("#")) {
       try {
         await bin.put({ url: record.url, etag: record.etag });
         return true;
@@ -301,7 +304,9 @@ export function createLibraryStore(
           publish();
         }
       };
-      await Promise.all(Array.from({ length: AT_ONCE }, work));
+      // Two rows in one SolidOS file must not race for the same version.
+      const shared = ids.some((id) => confirmed.get(id)?.url.includes("#"));
+      await Promise.all(Array.from({ length: shared ? 1 : AT_ONCE }, work));
       const left = ids.length - done;
       snapshot = { ...snapshot, progress: null };
       finishPending(change);

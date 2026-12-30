@@ -5,7 +5,11 @@
 "use client";
 import { verifyPrivateDemoAccess } from "@jeswr/pod-access/roles";
 import { type BookmarkData, parseBookmark } from "@jeswr/solid-bookmark";
-import { BookmarkPrivacyError, createBookmarkRepository } from "@jeswr/solid-bookmark/pod";
+import {
+  BookmarkPrivacyError,
+  createBookmarkRepository,
+  readStoredBookmark,
+} from "@jeswr/solid-bookmark/pod";
 import { StorageError } from "@jeswr/storage-client";
 import { toast } from "@jeswr/suite-ui";
 import {
@@ -33,8 +37,6 @@ const Context = createContext<LibraryStore | null>(null);
 const BinContext = createContext<Bin<BookmarkData> | null>(null);
 const COPY_REFUSED = "bookmarks.copy-refused";
 const DISCOVERY_TIMEOUT_MS = 30_000;
-/** The same bound as the bookmark package's own reads. */
-const BOOKMARK_MAX_BYTES = 1_048_576;
 function failureReason(error: unknown): string {
   if (accessDenied(error)) return `${NO_ACCESS} Check your permissions before trying again.`;
   if (error instanceof BookmarkPrivacyError || error instanceof PrivateContainerError)
@@ -181,12 +183,7 @@ export function BookmarksProvider({
           },
           async (url) => {
             try {
-              const { dataset, etag } = await storage.readRdf(url, {
-                maxBytes: BOOKMARK_MAX_BYTES,
-                revalidate: true,
-              });
-              const data = parseBookmark(url, dataset);
-              return data && { url, etag, data };
+              return await readStoredBookmark(storage, url);
             } catch (error) {
               if (error instanceof StorageError && error.code === "not-found") return undefined;
               throw error;

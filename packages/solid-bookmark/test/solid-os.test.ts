@@ -209,3 +209,21 @@ it("treats a dual-format bookmark in another app's document as a row even when i
   await repo.remove(updated);
   expect((await storage.readRdf(url)).dataset.size).toBe(0);
 });
+
+it("uses a single index read to find both existing private registrations on reopening", async () => {
+  const { repo, storage, index } = await setup();
+  await repo.initialize();
+  const read = vi.spyOn(storage, "readRdf");
+  const register = vi.spyOn(index, "register");
+  const next = createBookmarkRepository({
+    storage,
+    profile,
+    index,
+    verifyOwnerOnly: async () => true,
+  });
+  expect((await next.list()).items).toHaveLength(2);
+  await next.registrationSettled;
+  expect(next.registration).toBe("registered");
+  expect(read.mock.calls.filter(([url]) => url === `${root}profile/card`)).toHaveLength(1);
+  expect(register).not.toHaveBeenCalled();
+});

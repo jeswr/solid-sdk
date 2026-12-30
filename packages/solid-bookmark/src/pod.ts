@@ -19,7 +19,7 @@ import {
   parseBookmark,
   storeToTurtle,
 } from "./bookmark.js";
-import { extraBookmarkFiles } from "./bookmark-sources.js";
+import { type BookmarkSources, extraBookmarkFiles } from "./bookmark-sources.js";
 import { createBreather } from "./breather.js";
 import { httpIriOrUndefined } from "./iri.js";
 import {
@@ -238,7 +238,7 @@ export function createBookmarkRepository(options: {
     return ready;
   };
   /** Joins the attempt under way, or starts one while any is left. Never rejects. */
-  const register = (): Promise<void> => {
+  const register = (sources?: Promise<BookmarkSources>): Promise<void> => {
     if (registering) return registering;
     if (registration === "registered" || attempts >= 2) return Promise.resolve();
     const task = (async () => {
@@ -246,8 +246,12 @@ export function createBookmarkRepository(options: {
       try {
         const index = typeIndex();
         if (storage.protocol === "solid") await verify(container);
-        const hint = await index.register(BOOKMARK_CLASS, { container }, { index: "private" });
-        if (storage.protocol === "solid" && index.find)
+        const found = await sources;
+        if (found?.unavailable) throw new Error("Could not check the type index");
+        const hint = found?.registered.has(BOOKMARK_CLASS)
+          ? undefined
+          : await index.register(BOOKMARK_CLASS, { container }, { index: "private" });
+        if (storage.protocol === "solid" && index.find && !found?.registered.has(SOLID_OS_BOOKMARK))
           await index.register(SOLID_OS_BOOKMARK, { container }, { index: "private" });
         links = [...(hint?.links ?? [])];
         registration = "registered";
@@ -304,30 +308,30 @@ export function createBookmarkRepository(options: {
     },
     initialize,
     async list({ onProgress, onlyChanged = false } = {}) {
+      const skipped: BookmarkListing["skipped"] = [];
+      const index =
+        storage.protocol === "solid" && storage.isWithinStorage(options.profile)
+          ? typeIndex()
+          : undefined;
+      // Read the index while opening the folder. A folder error can finish first.
+      const sources = index?.find
+        ? extraBookmarkFiles(storage, index, options.profile, conventional, skipped)
+        : undefined;
+      sources?.catch(() => {});
       await openCollection();
       const started = Date.now();
       // Registration only helps other apps find the folder. On LWS it sends nothing.
-      const registered = register();
+      const registered = register(sources);
       if (storage.protocol === "lws") await registered;
       const records: StoredBookmark[] = [];
-      const skipped: BookmarkListing["skipped"] = [];
       const found: { url: string; written: number }[] = [];
       for await (const entry of storage.listAll(container, { maxBytes: 4_000_000 }))
         if (entry.kind !== "container")
           found.push({ url: entry.url, written: entry.modified?.getTime() ?? 0 });
-      if (storage.protocol === "solid" && storage.isWithinStorage(options.profile)) {
-        const index = typeIndex();
-        if (index.find) {
-          const extra = await extraBookmarkFiles(
-            storage,
-            index,
-            options.profile,
-            container,
-            skipped,
-          );
-          for (const { url } of found) extra.delete(url);
-          for (const url of extra) found.push({ url, written: 0 });
-        }
+      if (sources) {
+        const { files } = await sources;
+        for (const { url } of found) files.delete(url);
+        for (const url of files) found.push({ url, written: 0 });
       }
       // What was saved last is what a collection opens on.
       found.sort((a, b) => b.written - a.written);

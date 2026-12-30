@@ -2,10 +2,15 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // @vitest-environment jsdom
+import { Blob as NodeBlob } from "node:buffer";
+import { addIriTriple } from "@jeswr/rdf-serialize/wrapper";
 import { type BookmarkData, buildBookmark, parseBookmark } from "@jeswr/solid-bookmark";
 import type { BookmarkRepository } from "@jeswr/solid-bookmark/pod";
 import { BookmarkPrivacyError, createBookmarkRepository } from "@jeswr/solid-bookmark/pod";
 import { createPodClient, StorageError } from "@jeswr/storage-client";
+import { createMemoryStorage } from "@jeswr/storage-client/memory";
+import { TermWrapper } from "@rdfjs/wrapper";
+import { DataFactory, Store } from "n3";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
@@ -754,6 +759,65 @@ it("tells the opening screen to explain access denied for a 403", async () => {
     );
     expect(f.host.textContent).toBe("You don't have access");
     expect(f.repo.list).not.toHaveBeenCalled();
+  } finally {
+    await f.close();
+  }
+});
+
+it("retags two SolidOS rows and deletes one without binning their shared file", async () => {
+  vi.stubGlobal("Blob", NodeBlob);
+  const f = fixture();
+  const root = f.session.storageUrl;
+  const file = `${root}bookmarks.ttl`;
+  const storage = createMemoryStorage({ root, protocol: "solid" });
+  const book = "http://www.w3.org/2002/01/bookmark#";
+  const ids = [`${file}#original`, `${file}#second`];
+  const graph = new Store();
+  for (const id of ids) {
+    const subject = new TermWrapper(id, graph, DataFactory);
+    addIriTriple(subject, "http://www.w3.org/1999/02/22-rdf-syntax-ns#type", `${book}Bookmark`);
+    addIriTriple(subject, `${book}recalls`, "https://example.org/page");
+  }
+  await storage.writeRdf(file, graph, { ifMatch: "*" });
+  await storage.create(root, "", { name: "profile", contentType: "text/turtle" });
+  const actual = await vi.importActual<typeof import("@jeswr/solid-bookmark/pod")>(
+    "@jeswr/solid-bookmark/pod",
+  );
+  const repo = actual.createBookmarkRepository({
+    storage,
+    profile: f.session.webId,
+    verifyOwnerOnly: async () => true,
+  });
+  await repo.initialize();
+  vi.mocked(createPodClient).mockResolvedValueOnce({ storage } as never);
+  vi.mocked(createBookmarkRepository).mockReturnValueOnce(repo);
+  let store!: NonNullable<ReturnType<typeof useBookmarks>>;
+  function Library() {
+    const value = useBookmarks();
+    if (value) store = value;
+    return null;
+  }
+  try {
+    await act(async () =>
+      f.root.render(
+        <BookmarksProvider session={f.session} fallback={fallback}>
+          <Library />
+        </BookmarksProvider>,
+      ),
+    );
+    await store.load();
+    expect(store.getSnapshot().items.map(({ id }) => id)).toEqual(ids);
+    expect(await store.tag(ids, ["wetlands"])).toBe(true);
+    expect((await repo.list()).items.map(({ data }) => data.tags)).toEqual([
+      ["wetlands"],
+      ["wetlands"],
+    ]);
+    store.remove(ids.slice(0, 1), () => {});
+    store.dispose();
+    await store.settled();
+    expect(put).not.toHaveBeenCalled();
+    expect((await repo.list()).items.map(({ url }) => url)).toEqual(ids.slice(1));
+    expect(notify).not.toHaveBeenCalled();
   } finally {
     await f.close();
   }
