@@ -340,6 +340,17 @@ it("tells the repeat of an admitted answer from another sender's message with it
   });
 });
 
+it("does not take another sender's refused message for an admitted answer when it comes first", async () => {
+  const f = await fixture();
+  const { receipt } = await f.replace();
+  const refused = await f.fromOther(receipt);
+  const step = async () => required((await f.deliver(refused)).step);
+  expect((await step()).disposition).toBe("rejected");
+  const repeat = await step();
+  expect(repeat).toMatchObject({ disposition: "duplicate", messageId: receipt.id });
+  expect(repeat.repeatsAdmittedAnswer).toBeUndefined();
+});
+
 it("tells the repeat of an admitted answer from another signed document that says the same", async () => {
   const f = await fixture();
   const { receipt } = await f.replace();
