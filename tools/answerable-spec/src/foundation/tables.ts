@@ -15,7 +15,7 @@ export interface Table {
 }
 
 /**
- * The tables of the overview and of Answerable Core whose content is in RDF, each row as the
+ * The tables of documents 00, 01 and 06 whose content is in RDF, each row as the
  * document prints it.
  */
 export function foundationTables(data: Store): Table[] {
@@ -34,26 +34,39 @@ export function foundationTables(data: Store): Table[] {
   const code = (subject: string) => `\`${one(subject, `${SKOS}notation`)}\``;
   const label = (subject: string) => one(subject, `${SKOS}prefLabel`);
 
+  /** The checks of a gate in order. The second part of a check has no row of its own. */
+  const checks = (side: string) =>
+    list(`${NS}checks/${side}`, `${ANS}checkOrder`).filter(
+      (check) => values(check, `${ANS}secondPartOf`).length === 0,
+    );
   const checkRows = ["Inbound", "Outbound"].flatMap((side) =>
-    list(`${NS}checks/${side.toLowerCase()}`, `${ANS}checkOrder`)
-      .filter((check) => values(check, `${ANS}secondPartOf`).length === 0)
-      .map((check, index) => {
-        // The table shortens the name of the layer "Accountability and redress".
-        const names = list(check, `${ANS}drawsOn`).map((layer) =>
-          label(layer).replace(" and redress", ""),
-        );
-        const layers = names.join(", ");
-        const name = one(check, `${ANS}checkName`);
-        return row([
-          `${side} ${index + 1}. ${name}`,
-          layers.charAt(0) + layers.slice(1).toLowerCase(),
-        ]);
-      }),
+    checks(side.toLowerCase()).map((check, index) => {
+      // The table shortens the name of the layer "Accountability and redress".
+      const names = list(check, `${ANS}drawsOn`).map((layer) =>
+        label(layer).replace(" and redress", ""),
+      );
+      const layers = names.join(", ");
+      const name = one(check, `${ANS}checkName`);
+      return row([
+        `${side} ${index + 1}. ${name}`,
+        layers.charAt(0) + layers.slice(1).toLowerCase(),
+      ]);
+    }),
   );
+  const questions = (side: string): Table => ({
+    name: `${side} checks`,
+    file: `${SPECS}/06-decision-semantics.md`,
+    header: "| # | Check | Question |",
+    rows: checks(side).map((check, index) =>
+      row([`${index + 1}`, one(check, `${ANS}checkName`), one(check, `${ANS}question`)]),
+    ),
+    block: `${side}-checks`,
+  });
   const members = (scheme: string) =>
     data.getSubjects(`${SKOS}topConceptOf`, `${NS}${scheme}`, null).map((term) => term.value);
 
   return [
+    questions("inbound"),
     {
       name: "checks and layers",
       file: `${SPECS}/00-overview.md`,
