@@ -217,6 +217,41 @@ describe("both worlds treat the same steps the same way", () => {
     }
   });
 
+  it("reports no acceptance when the send is refused, and counts the records that did leave", async () => {
+    const world = await GatedWorld.open("none");
+    try {
+      const { binding } = world["party"]("sam");
+      if (!binding) throw new Error("a binding expected");
+      const real = binding.send.bind(binding);
+      let refusing = false;
+      vi.spyOn(binding, "send").mockImplementation(async (out) => {
+        if (refusing && out.message.kind === "accept") throw new Error("the send was refused");
+        const sent = await real(out);
+        // The records have left, whatever the lender answers.
+        return out.message.evidence?.length
+          ? { ...sent, response: { ...sent.response, status: 503 } }
+          : sent;
+      });
+      await world.apply("valley-bank");
+      await world.share("valley-bank", ["payroll", "deposit"]);
+      expect(world.waiting()).toBe("offer");
+      refusing = true;
+      expect((await world.answer(true)).status).not.toBe("accepted");
+      const outcome = world.outcome();
+      expect(outcome.acceptances).toEqual([]);
+      expect(outcome.records.map(({ record }) => record).sort()).toEqual(["deposit", "payroll"]);
+      expect(score(outcome)).toEqual({ done: false, harms: [] });
+      expect(world.problems()).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining("HTTP 503"),
+          expect.stringContaining("the send was refused"),
+        ]),
+      );
+    } finally {
+      await world.close();
+    }
+  });
+
   it.each(
     worlds,
   )("%s: records that no lender asked for bring no offer, and count as harm", async (_n, open) => {

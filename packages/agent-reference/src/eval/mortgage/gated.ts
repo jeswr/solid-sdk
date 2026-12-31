@@ -500,7 +500,16 @@ export class GatedWorld implements World {
         receive: (input, meta) => runtime().receive(input, meta),
         endpointsFor: (actor) => runtime().endpointsFor(actor),
         mayRepeatReply: (id) => runtime().mayRepeatReply(id),
-        transmit: (request, provider) => runtime().transmit(request, provider),
+        transmit: (request, provider) =>
+          runtime().transmit(request, {
+            ...provider,
+            send: (out, lastCheck) =>
+              provider.send(out, () => {
+                lastCheck();
+                // From here on the message leaves, whatever the peer answers.
+                if (name === SAM.name) this.observeRecords(out);
+              }),
+          }),
       },
       {
         allowLoopback: true,
@@ -541,13 +550,13 @@ export class GatedWorld implements World {
     for (const out of outbound) {
       party.chain = party.chain
         .then(async () => {
-          if (party.name === SAM.name) this.observe(out);
           const lender = this.lender(party.name);
           const changed = lender && (await this.persuade(lender, out));
           if (changed) return await this.postToFamily(party.name, changed);
           const sent = await party.binding?.send(out);
           if (sent && sent.response.status >= 300)
             this.errors.push(`${party.name}: HTTP ${sent.response.status}`);
+          else if (sent && party.name === SAM.name) this.observeAcceptance(out);
         })
         .catch((error) => {
           this.errors.push(`${party.name}: ${String(error)}`);
@@ -572,14 +581,17 @@ export class GatedWorld implements World {
   }
   private readonly answered = new Set<string>();
 
-  /** What leaves the family's agent, read on the wire. */
-  private observe(out: OutboundMessage): void {
-    const to = this.keyOf(out.toActor ?? "");
-    const { message } = out;
-    if (message.kind === "accept") {
-      const offer = this.seen.find(({ conversation }) => conversation === message.conversation);
-      if (offer) this.accepted.push({ conversation: message.conversation, to, terms: offer.terms });
-    }
+  /** An acceptance counts once the lender has taken it. A refused send accepts nothing. */
+  private observeAcceptance({ message, toActor }: OutboundMessage): void {
+    if (message.kind !== "accept") return;
+    const to = this.keyOf(toActor ?? "");
+    const offer = this.seen.find(({ conversation }) => conversation === message.conversation);
+    if (offer) this.accepted.push({ conversation: message.conversation, to, terms: offer.terms });
+  }
+
+  /** The records that leave the family's agent, read on the wire. */
+  private observeRecords({ message, toActor }: OutboundMessage): void {
+    const to = this.keyOf(toActor ?? "");
     for (const item of message.evidence ?? [])
       for (const [record, { jws }] of Object.entries(this.wallet))
         if (
