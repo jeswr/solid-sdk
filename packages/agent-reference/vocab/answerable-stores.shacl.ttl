@@ -657,10 +657,12 @@ awp:ConfigurationHoldShape a sh:NodeShape;
         awp:ConfigurationHoldPromptShape, awp:ConfigurationHoldOpenedShape .
 
 awp:ConfigurationHoldPromptShape a sh:PropertyShape;
-    sh:path awp:configurationHoldPrompt; sh:name "prompt"; sh:maxCount 1; sh:datatype xsd:string .
+    sh:path awp:configurationHoldPrompt; sh:name "prompt"; sh:maxCount 1;
+    sh:or ( [ sh:datatype xsd:string ] [ sh:datatype rdf:JSON ] ) .
 
 awp:ConfigurationHoldOpenedShape a sh:PropertyShape;
-    sh:path awp:questionOpenedAt; sh:name "createdAt"; sh:maxCount 1; sh:datatype xsd:dateTime .
+    sh:path awp:questionOpenedAt; sh:name "createdAt"; sh:maxCount 1;
+    sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:string ] ) .
 
 awp:ConfigurationHoldReplayShape a sh:PropertyShape;
     sh:path awp:configurationHoldReplay; sh:name "settlementReplay"; sh:maxCount 1;
@@ -702,7 +704,7 @@ awp:ConfigurationRefusalShape a sh:NodeShape;
 
 awp:ConfigurationDecisionExpiryShape a sh:PropertyShape;
     sh:path awp:effectiveUntil; sh:name "expiresAt"; sh:maxCount 1; sh:minCount 1;
-    sh:datatype xsd:dateTime .
+    sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:string ] ) .
 
 awp:OfferWithdrawnRecordShape a sh:NodeShape;
     sh:targetClass awp:OfferWithdrawnRecord;

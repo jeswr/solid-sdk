@@ -1451,7 +1451,7 @@ awp:configurationHoldReceipt a rdf:Property;
 awp:configurationHoldPrompt a rdf:Property;
     rdfs:label "Configuration question text";
     rdfs:comment "The words of the question that waits for the principal's decision.";
-    rdfs:domain awp:ConfigurationHold; rdfs:range xsd:string .
+    rdfs:domain awp:ConfigurationHold; rdfs:range rdfs:Literal .
 
 awp:questionOpenedAt a rdf:Property;
     rdfs:label "question opened at";

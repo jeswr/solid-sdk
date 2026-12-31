@@ -744,6 +744,9 @@ no snapshot digest and becomes version 2 on the next successful save.
 Startup and offline audit refuse empty, malformed, or incomplete RDF snapshots,
 including earlier version 2 snapshots without a digest. Restore a trusted backup
 if you have one. A trusted version 1 JSON backup can still be opened and migrated.
+Version 2 snapshots containing `questionOpenedAt`, `configurationHoldPrompt`, or a
+trust hold without `admittedPurpose` require a reader that supports those fields. Keep a
+pre-upgrade snapshot if you need to roll back.
 
 File saves compare each entry's JSON text with the previous save and reuse its
 N-Quads block when unchanged. Positions can change independently of payloads.

@@ -15,6 +15,19 @@ import { CONFIG_ED25519, CONFIGURATION_STEP_DOWN } from "../src/profile/configur
 import { emptyState, normaliseState } from "../src/store/state.js";
 import { readNQuads, writeNQuads } from "../src/wire/store-quads.js";
 
+async function conforms(quads: ReturnType<typeof readNQuads>): Promise<boolean> {
+  const shapes = parseRdfSync(
+    readFileSync(new URL("../vocab/answerable-stores.shacl.ttl", import.meta.url), "utf8"),
+  );
+  const projection = new Store(
+    [...quads].map(({ subject, predicate, object }) =>
+      DataFactory.quad(subject, predicate, object),
+    ),
+  );
+  const report = await new ShaclValidator(shapes as never).validate(projection as never);
+  return report.conforms;
+}
+
 it("round-trips a populated real state across every section, including native order", async () => {
   const fixture = JSON.parse(
     readFileSync(new URL("fixtures/state-complete.json", import.meta.url), "utf8"),
@@ -102,17 +115,7 @@ it("round-trips a populated real state across every section, including native or
     if (expected && typeof expected === "object")
       expect(Object.keys(decoded[section]!)).toEqual(Object.keys(expected));
   }
-  const shapes = parseRdfSync(
-    readFileSync(new URL("../vocab/answerable-stores.shacl.ttl", import.meta.url), "utf8"),
-  );
-  const projection = new Store(
-    [...quads].map(({ subject, predicate, object }) =>
-      DataFactory.quad(subject, predicate, object),
-    ),
-  );
-  expect((await new ShaclValidator(shapes as never).validate(projection as never)).conforms).toBe(
-    true,
-  );
+  expect(await conforms(quads)).toBe(true);
   expect(
     [...quads].every(({ subject, object, graph }) =>
       [subject, object, graph].every((term) => term.termType !== "BlankNode"),
@@ -149,4 +152,32 @@ it("keeps the generic sections at the ratchet and rejects an unclassified sectio
   expect(() => stateDataset(emptyState())).not.toThrow();
   const unclassified = { ...emptyState(), addedSection: {} };
   expect(() => stateDataset(unclassified)).toThrow(/unsupported native snapshot section/i);
+});
+
+it.each([
+  ["an opening time without seconds", { createdAt: "2026-11-13T09:00Z" }],
+  ["an end without seconds", { expiresAt: "2026-11-13T10:00Z" }],
+  ["a question with half of a character", { prompt: "\ud800" }],
+])("keeps a held configuration with %s, as its shapes allow", async (_, change) => {
+  const state = normaliseState({
+    ...emptyState(),
+    configurationHolds: {
+      "urn:question:fictional": {
+        wire: { format: "awp-jsonld/0.1", jsonld: "{}" },
+        intent: {
+          action: "use",
+          operation: "urn:op:fictional",
+          target: "urn:op:fictional",
+          parameters: {},
+          conversation: "urn:conversation:fictional",
+        },
+        messageId: "urn:message:fictional",
+        expiresAt: "2026-11-13T10:00:00.000Z",
+        ...change,
+      },
+    },
+  });
+  const quads = readNQuads(writeNQuads(stateDataset(state)));
+  expect(digestOf(stateFromRdf(quads))).toBe(digestOf(state));
+  expect(await conforms(quads)).toBe(true);
 });
