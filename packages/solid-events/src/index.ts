@@ -21,6 +21,7 @@ export {
   type Receipt,
   sendProposal,
 } from "./hosting-brief.js";
+export { isHostingAddress, readHostedInvitation } from "./hosting-guests.js";
 export {
   changeForReview,
   DETAILS,
