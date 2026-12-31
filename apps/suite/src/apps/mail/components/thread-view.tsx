@@ -17,7 +17,7 @@ import {
 import { ArrowLeft, MailOpen, Star, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { changeQuery } from "@/lib/change-query";
 import { formatDateTime } from "@/lib/dates";
 import { encodeRef } from "@/lib/refs";
@@ -26,10 +26,12 @@ import { AppHeading } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import {
   type AttachmentView,
+  type Conversation,
   legacyReplyTo,
   type MessageView,
   mailErrorMessage,
   placesOf,
+  replyAddressProblem,
 } from "../lib/client";
 import { PLACES, type Place } from "../lib/model";
 import { downloadMessage } from "../state/files";
@@ -121,19 +123,34 @@ function MessageCard({
   useEffect(() => {
     if (expandAll !== undefined) setOpen(expandAll);
   }, [expandAll]);
-  const [legacy, setLegacy] = useState<string[]>([]);
   const stored = message.replyTo;
+  const original = !message.fromMe && stored?.length === 0 ? message.originalUrl : undefined;
+  const lookup = useMemo(
+    () => ({ client, iri: message.iri, original, etag: message.etag ?? null }),
+    [client, message.iri, original, message.etag],
+  );
+  const [checked, setChecked] = useState<{
+    lookup: typeof lookup;
+    addresses: string[];
+    error?: string;
+  }>();
+  const legacy = checked?.lookup === lookup ? checked : undefined;
   useEffect(() => {
-    if (!open || message.fromMe || stored?.length !== 0 || !message.originalUrl) return;
+    if (!open || !lookup.original || legacy) return;
     let live = true;
-    void legacyReplyTo(client, message.iri, message.originalUrl).then((addresses) => {
-      if (live) setLegacy(addresses.map((a) => a.email));
-    });
+    void legacyReplyTo(lookup.client, lookup.iri, lookup.original, lookup.etag).then(
+      (addresses) => {
+        if (live) setChecked({ lookup, addresses: addresses.map((a) => a.email) });
+      },
+      (error: unknown) => {
+        if (live) setChecked({ lookup, addresses: [], error: replyAddressProblem(error) });
+      },
+    );
     return () => {
       live = false;
     };
-  }, [client, open, message.fromMe, message.iri, message.originalUrl, stored?.length]);
-  const destinations = stored?.length ? stored : legacy;
+  }, [open, lookup, legacy]);
+  const destinations = stored?.length ? stored : (legacy?.addresses ?? []);
   if (printing && message.draft) return null;
   const visible = printing || open;
   const said = message.quoted.segments
@@ -145,11 +162,9 @@ function MessageCard({
   // Details retain the original header. The notice above the message should
   // agree with Reply even when the header includes one of my addresses.
   const others = destinations.filter((value) => !ownAddresses?.has(value));
+  const writer = message.senderEmail ?? sender.address ?? message.from;
   const different =
-    !mine &&
-    destinations.some(
-      (value) => value.toLowerCase() !== (sender.address ?? message.from).toLowerCase(),
-    );
+    !mine && destinations.some((value) => value.toLowerCase() !== writer.toLowerCase());
   const initials = sender.name
     .split(/[\s@.]+/)
     .slice(0, 2)
@@ -196,12 +211,23 @@ function MessageCard({
           </time>
         )}
       </button>
+      {visible && legacy?.error && (
+        <div role="alert" className="mail-reply-destination">
+          {legacy.error}{" "}
+          <Button variant="outline" size="sm" onClick={() => setChecked(undefined)}>
+            Retry
+          </Button>
+        </div>
+      )}
       {visible && different && (
         <p className="mail-reply-destination">
-          Reply to:{" "}
-          <bdi dir="ltr">
-            {others.length ? others.join(", ") : (sender.address ?? message.from)}
-          </bdi>
+          {!others.length && message.senderEmail === null ? (
+            "Choose an address when you reply."
+          ) : (
+            <>
+              Reply to: <bdi dir="ltr">{others.length ? others.join(", ") : writer}</bdi>
+            </>
+          )}
           {others.length < destinations.length && " (your own addresses are left out)"}
         </p>
       )}
@@ -358,7 +384,7 @@ export function ThreadView({
   const online = useConnectionState() === "online" && !offlineCopy;
   const actions = useMailActions();
   const router = useRouter();
-  const [choosing, setChoosing] = useState<{ iri: string; subject: string; snoozedUntil?: Date }>();
+  const [choosing, setChoosing] = useState<Conversation>();
   const [deleting, setDeleting] = useState(false);
   const pathname = usePathname();
   const params = useSearchParams();
@@ -461,6 +487,7 @@ export function ThreadView({
             setChoosing({
               iri,
               subject: thread.subject,
+              ...(thread.inboxMessages ? { inboxMessages: thread.inboxMessages } : {}),
               ...(thread.snoozedUntil ? { snoozedUntil: thread.snoozedUntil } : {}),
             });
           const move = (place: Place) => {

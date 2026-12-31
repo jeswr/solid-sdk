@@ -634,6 +634,11 @@ describe("reply, reply-all and forward drafts", () => {
     rejects(() => reply({ ...original, to: [] }, [alice.email]));
     rejects(() => reply({ from: alice, subject: "s", text: "", date: time }, [alice.email]));
   });
+  it("replies to the writer when the requested address is only mine", () => {
+    const sentToUs = { ...original, replyTo: [bob], to: [bob, cara] };
+    expect(reply(sentToUs, [bob.email]).to).toEqual([alice]);
+    expect(replyAll(sentToUs, [bob.email]).to).toEqual([alice, cara]);
+  });
   it("handles reply-all with an absent To list and no display name", () => {
     const draft = replyAll({ from: { email: alice.email }, subject: "", text: "", date: time }, [
       bob.email,

@@ -2,7 +2,7 @@
 import { parseMailbox } from "@jeswr/solid-mail";
 import { expect, type Page, test } from "@playwright/test";
 import { editSavedPod, savedSnapshot } from "../demo-storage";
-import { resetMailDemo } from "./helpers";
+import { allowMailFaults, mailFault, resetMailDemo } from "./helpers";
 
 test.use({ locale: "en" });
 async function settings(page: Page) {
@@ -44,6 +44,44 @@ test("A signature follows the pod to another device", async ({ page, browser }) 
   } finally {
     await second.close();
   }
+});
+test("Two offline tabs keep both signature edits after closing", async ({ page, context }) => {
+  await allowMailFaults(page);
+  const field = await settings(page);
+  const other = await context.newPage();
+  try {
+    await allowMailFaults(other);
+    await other.goto(page.url());
+    const first = other.getByRole("textbox", { name: "Signature", exact: true });
+    await expect(first).toBeEnabled();
+    await expect(other.getByText("Checking signature…")).toHaveCount(0);
+    await mailFault(other, "signature");
+    await first.fill("At the allotment");
+    await expect(other.getByText("Saved on this device", { exact: true })).toBeVisible();
+    await expect(
+      other.getByRole("region", { name: "Signature" }).getByRole("button", { name: "Retry" }),
+    ).toBeVisible();
+  } finally {
+    await other.close();
+  }
+  await mailFault(page, "signature");
+  await field.fill("At the office");
+  const signature = page.getByRole("region", { name: "Signature" });
+  await expect(signature.getByText("Saved on this device", { exact: true })).toBeVisible();
+  await expect(signature.getByRole("button", { name: "Retry" })).toBeVisible();
+  await page.reload();
+  await expect(signature.getByRole("button", { name: "Keep my text" })).toBeVisible();
+  const choice = await field.inputValue();
+  expect([choice, await signature.locator("pre").innerText()].sort()).toEqual([
+    "At the allotment",
+    "At the office",
+  ]);
+  await signature.getByRole("button", { name: "Keep my text" }).click();
+  await expect(signature.getByText("Saved", { exact: true })).toBeVisible();
+  await signatureSnapshot(page, choice);
+  await page.reload();
+  await expect(field).toHaveValue(choice);
+  await expect(signature.getByRole("button", { name: "Keep my text" })).toHaveCount(0);
 });
 test("Two devices changing the signature keep both texts until a choice", async ({
   page,

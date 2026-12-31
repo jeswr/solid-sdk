@@ -250,6 +250,28 @@ export function countLocalUnsentChat(webId: string): number {
   return local.unsentCount();
 }
 
+/** Keep just the IDs, never the words, while another tab finishes importing its copies.
+ * Direct sends can add to the same room without taking the migration lock. */
+function captureLocalMessages(local: ChatLocalState) {
+  const copies = (room: string) => {
+    const value = local.read("outbox", room);
+    return Array.isArray(value) ? value : undefined;
+  };
+  const rooms = local.pendingRooms().map((room) => ({
+    room,
+    ids: new Set(copies(room)?.map((row) => row?.localId)),
+  }));
+  return () => {
+    for (const { room, ids } of rooms) {
+      const current = copies(room);
+      if (!current?.length || !ids.size) continue;
+      const keep = current.filter((row) => !ids.has(row?.localId));
+      if (!keep.length) local.removeOutbox(room);
+      else if (keep.length !== current.length) local.write("outbox", room, keep);
+    }
+  };
+}
+
 /**
  * Delete what an account typed in Chat and never sent from this device: its queued messages
  * (Chat's own IndexedDB queue for that WebID and storage, and its former namespace), legacy
@@ -270,8 +292,9 @@ export async function discardUnsentChat(
   // by the time the queue migration lock is available.
   const local = includeLocal ? new ChatLocalState(account.webId) : undefined;
   local?.discardUnsent(["draft"]);
+  const discardCopies = local && captureLocalMessages(local);
   const run = async () => {
-    local?.discardUnsent(["outbox"]);
+    discardCopies?.();
     await eachQueue(account, idb, true, async (outbox, rows, whole) => {
       if (whole) await outbox.purge();
       else for (const row of rows) await outbox.discard(row.id);

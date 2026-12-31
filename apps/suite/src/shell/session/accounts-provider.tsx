@@ -5,6 +5,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 
 import type { FetchForOptions, GrantResourceOptions } from "@jeswr/pod-auth";
@@ -16,6 +17,7 @@ import {
   countUnsentChat,
   discardUnsentChat,
 } from "@/apps/chat/state/discard-unsent";
+import { onPollMarkersChecked } from "@/apps/chat/state/local-state";
 import { canonicalStorage } from "@/apps/chat/state/outbox";
 import { discardQueuedContactChangesFor } from "@/apps/contacts/state/offline-cache";
 import { purgeDrivePins } from "@/apps/drive/state/pins";
@@ -120,7 +122,7 @@ interface Waiting {
    * and legacy queue copies are kept per WebID only: `includeLocal` marks the one entry per WebID
    * that covers them, and none while another account of that WebID is signed in (review F1).
    */
-  chat: readonly { account: PodOwner; count: number; includeLocal: boolean }[];
+  chat: readonly { account: PodOwner; count: number; includeLocal: boolean; local: number }[];
 }
 type PodOwner = Pick<SuiteAccount, "webId" | "storageUrl">;
 /** Chat and the edits queue each keep their own data per WebID and storage root. */
@@ -180,6 +182,8 @@ function noticeQueuedNotes(
           const unsent = chat.filter(
             ({ account }) => !signedIn.some((item) => samePod(item, account)),
           );
+          // Do not let a late poll check reopen a notice whose Discard was used.
+          if (unsent.length) onDismiss(id);
           if (left.length < owners.length || departed.length < pods.length)
             toast(
               left.length + departed.length
@@ -561,7 +565,7 @@ export function AccountsProvider({
         const includeLocal = !localCounted.has(account.webId);
         localCounted.add(account.webId);
         const local = includeLocal ? countLocalUnsentChat(account.webId) : 0;
-        return { account, count: count + local, includeLocal };
+        return { account, count: count + local, includeLocal, local };
       });
       const waiting: Waiting = {
         owners: departed.filter(({ webId }) => !listed.some((item) => item.webId === webId)),
@@ -576,6 +580,21 @@ export function AccountsProvider({
       if (id !== undefined) notesNotices.current.set(id, waiting);
     },
     [onDevice],
+  );
+  // A tab may have closed while waiting to save a poll. Refresh only an open notice
+  // whose count changed, preserving other accounts and other kinds of unsaved work.
+  useEffect(
+    () =>
+      onPollMarkersChecked((webId, count) => {
+        for (const [id, { owners, pods, chat }] of notesNotices.current) {
+          const old = chat.find((entry) => entry.includeLocal && entry.account.webId === webId);
+          if (!old || old.local === count) continue;
+          notesNotices.current.delete(id);
+          toast.dismiss(id);
+          void noticeNotes(owners, pods).catch(reportNoticeFailure);
+        }
+      }),
+    [noticeNotes],
   );
   // When an account signs in again, here or in another tab, its waiting notes will be sent: its
   // sign-out notice must no longer offer to discard them (review D6). Other accounts' waiting

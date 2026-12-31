@@ -7,6 +7,7 @@ import { PrivateContainerError } from "@/lib/private-container-error";
 import { deviceWritesEnded } from "@/lib/session/device-storage";
 import { registerOpenCopy, signedOutHere } from "@/lib/session/open-copies";
 import type { PodSession } from "@/lib/session/pod-session";
+import { isStrongEtag } from "@/lib/strong-etag";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { isForbidden, type MailClient, mailErrorMessage } from "../lib/client";
 import {
@@ -16,35 +17,24 @@ import {
   mailHttpError,
   settingsDocument,
 } from "../lib/model";
+import {
+  keep,
+  pendingSignatures,
+  readRecord,
+  readSignature,
+  remove,
+  SIGNATURE_COPY,
+  SIGNATURE_PENDING,
+  type SignatureRecord,
+  saveSignature,
+} from "./signature-storage";
 
-/** The old device setting, shared by this person's mail accounts on one pod. */
-export const SIGNATURE_PREFIX = "suite.mail.signature.v1.";
+export { readSignature, SIGNATURE_PREFIX, saveSignature } from "./signature-storage";
 /** A longer one would crowd the message out of the link that hands it to an email app. */
 export const MAX_SIGNATURE = 500;
 /** The line that mail apps put between a message and its signature. */
 const SEPARATOR = "\n\n-- \n";
 
-type Owner = Pick<PodSession, "webId" | "storageUrl">;
-const signatureKey = ({ webId, storageUrl }: Owner) =>
-  `${SIGNATURE_PREFIX}${webId}\u0000${storageUrl}`;
-
-export function readSignature(owner: Owner): string {
-  try {
-    return localStorage.getItem(signatureKey(owner)) ?? "";
-  } catch {
-    return ""; /* Private browsing may block storage. */
-  }
-}
-/** Whether it could be kept. */
-export function saveSignature(owner: Owner, signature: string): boolean {
-  try {
-    if (signature.trim()) localStorage.setItem(signatureKey(owner), signature);
-    else localStorage.removeItem(signatureKey(owner));
-    return true;
-  } catch {
-    return false;
-  }
-}
 /** What a new message opens with: the signature, and under it what is quoted. */
 export const signed = (signature: string, quoted = "") =>
   signature.trim() ? `${SEPARATOR}${signature.trim()}${quoted}` : quoted;
@@ -60,44 +50,6 @@ interface SignatureState {
   error?: string;
   status: string;
 }
-interface Draft {
-  text: string;
-  base: string | null;
-  /** Editing a long signature may outlive the version of it on the pod. */
-  limit?: number;
-}
-const copyPrefix = "suite.mail.signature.copy.v1.";
-const pendingPrefix = "suite.mail.signature.pending.v1.";
-function read(key: string): Draft | undefined {
-  try {
-    const value = JSON.parse(localStorage.getItem(key) ?? "null");
-    if (
-      value?.key === key &&
-      typeof value.text === "string" &&
-      (value.base === null || typeof value.base === "string")
-    )
-      return value;
-  } catch {
-    /* Storage is optional. */
-  }
-  return undefined;
-}
-function keep(key: string, draft: Draft) {
-  try {
-    localStorage.setItem(key, JSON.stringify({ ...draft, key }));
-    return true;
-  } catch {
-    return false;
-  }
-}
-function remove(key: string, text: string) {
-  try {
-    if (read(key)?.text === text) localStorage.removeItem(key);
-  } catch {
-    /* Reconcile again on the next read. */
-  }
-}
-
 // Each settings document is beneath the strictly private Mail folder. An existing account
 // folder or settings document can have a rule of its own. Never change those rules to save.
 async function prepareSettings(session: PodSession, url: string, exists: boolean) {
@@ -126,6 +78,8 @@ function signatureOf(doc: LoadedMail) {
     throw new UnreadableSignature();
   return value ?? null;
 }
+const versionOf = (doc: LoadedMail, text: string | null) =>
+  text === null ? null : isStrongEtag(doc.etag) ? doc.etag : undefined;
 const deviceStatus = (saved: boolean) =>
   saved
     ? "Saved on this device"
@@ -142,17 +96,20 @@ function problem(error: unknown) {
   return "Couldn't reach your mail settings. Try again.";
 }
 
-/** One editor per account. The base travels with an unsent edit across reloads. */
+/** Each editor saves in its own slot. Only the version of the base travels with an edit. */
 export class SignatureSync {
   readonly url: string;
   private readonly pending: string;
+  private readonly waiting: SignatureRecord[];
+  private draft: SignatureRecord | undefined;
   private readonly copy: string;
   private readonly claim: string;
   private legacy: string;
-  private base: string | null;
+  private base: string | null | undefined;
+  private version: SignatureRecord["version"];
+  private conflictVersion: SignatureRecord["version"];
   private allowance: number;
   private dirty: boolean;
-  private draftText: string | undefined;
   private listeners = new Set<() => void>();
   private running: Promise<void> | undefined;
   private timer?: ReturnType<typeof setTimeout>;
@@ -167,23 +124,34 @@ export class SignatureSync {
     this.url = settingsDocument(client.root(account));
     const identity = [owner.webId, owner.storageUrl];
     const suffix = JSON.stringify([...identity, this.url]);
-    this.pending = pendingPrefix + suffix;
-    this.copy = copyPrefix + suffix;
-    this.claim = copyPrefix + JSON.stringify(identity);
-    const draft = read(this.pending);
-    this.draftText = draft?.text;
+    this.pending = SIGNATURE_PENDING + JSON.stringify([...identity, this.url, crypto.randomUUID()]);
+    this.copy = SIGNATURE_COPY + suffix;
+    this.claim = SIGNATURE_COPY + JSON.stringify(identity);
+    this.waiting = pendingSignatures(suffix);
     this.legacy = migrate ? this.legacyForAccount() : "";
-    this.base = draft ? draft.base : this.legacy ? null : (read(this.copy)?.base ?? null);
-    const limit = draft?.limit;
-    this.allowance =
-      limit && Number.isSafeInteger(limit) && limit >= MAX_SIGNATURE && limit <= 2000
-        ? limit
-        : signatureLimit(this.base);
-    this.dirty = !!draft || !!this.legacy;
+    const copy = this.legacy ? undefined : readRecord(this.copy);
+    this.base = copy?.text ?? null;
+    this.version = copy ? copy.version : null;
+    this.allowance = signatureLimit(this.base);
+    this.dirty = !!this.legacy;
+    const draft = this.waiting.shift();
+    if (draft) this.resume(draft);
     this.state = {
       text: draft?.text ?? (this.legacy || this.base || ""),
       status: "Checking signature…",
     };
+  }
+
+  private resume(draft: SignatureRecord) {
+    this.draft = draft;
+    this.dirty = true;
+    this.version = draft.version;
+    this.base = this.version === null ? null : undefined;
+    const limit = draft.limit;
+    this.allowance =
+      limit && Number.isSafeInteger(limit) && limit >= MAX_SIGNATURE && limit <= 2000
+        ? limit
+        : MAX_SIGNATURE;
   }
 
   subscribe = (fn: () => void) => {
@@ -201,14 +169,14 @@ export class SignatureSync {
   // A device used to have one signature. Keep migration with the first chosen account.
   private legacyForAccount() {
     const text = readSignature(this.owner);
-    const claimed = read(this.claim);
+    const claimed = readRecord(this.claim);
     return claimed?.text === text && claimed.base !== this.url ? "" : text;
   }
   // Two tabs may have opened before either account was ready. A different
   // account may since have taken the old text. Never discard a new edit here.
   private checkMigration() {
     if (!this.legacy || this.legacyForAccount() === this.legacy) return;
-    const untouched = this.draftText === undefined && this.state.text === this.legacy;
+    const untouched = !this.draft && this.state.text === this.legacy;
     this.legacy = "";
     if (untouched) {
       this.dirty = false;
@@ -236,14 +204,19 @@ export class SignatureSync {
   }
   get needsWarning() {
     if (!this.dirty || (this.legacy && this.legacy === this.state.text)) return false;
-    const pending = read(this.pending);
-    return !pending || pending.text !== this.state.text || pending.base !== this.base;
+    const pending = this.draft && readRecord(this.draft.key);
+    return !pending || pending.text !== this.state.text || pending.version !== this.version;
   }
   edit(text: string) {
     if (!this.active()) return;
     this.dirty = true;
-    const saved = keep(this.pending, { text, base: this.base, limit: this.limit });
-    if (saved) this.draftText = text;
+    const draft = { key: this.pending, text, version: this.version, limit: this.limit };
+    const saved = keep(draft);
+    if (saved) {
+      // Copy a recovered edit to this editor before releasing its old slot.
+      if (this.draft && this.draft.key !== this.pending) remove(this.draft.key, this.draft.text);
+      this.draft = draft;
+    }
     this.show({
       text,
       status: deviceStatus(saved),
@@ -252,11 +225,12 @@ export class SignatureSync {
     clearTimeout(this.timer);
     if (this.state.conflict === undefined) this.timer = setTimeout(() => void this.sync(), 450);
   }
-  private confirmed(text: string | null) {
+  private confirmed(text: string | null, version: SignatureRecord["version"]) {
     this.base = text;
+    this.version = version;
     this.allowance = signatureLimit(text);
     this.dirty = false;
-    if (text === null || !keep(this.copy, { text, base: text })) {
+    if (text === null || !keep({ key: this.copy, text, version })) {
       try {
         localStorage.removeItem(this.copy);
       } catch {
@@ -264,21 +238,36 @@ export class SignatureSync {
       }
     }
     // Never delete a newer edit from another tab.
-    if (this.draftText !== undefined) remove(this.pending, this.draftText);
-    this.draftText = undefined;
+    if (this.draft) remove(this.draft.key, this.draft.text);
+    this.draft = undefined;
     if (this.legacy && this.legacyForAccount() === this.legacy) {
       saveSignature(this.owner, "");
       remove(this.claim, this.legacy);
       this.legacy = "";
     }
+    // More than one tab may have closed offline. Reconcile each remaining
+    // version against the confirmed one without losing either text.
+    for (let entry = this.waiting.shift(); entry; entry = this.waiting.shift()) {
+      const next = readRecord(entry.key);
+      if (!next) continue;
+      if (next.text === text) {
+        remove(next.key, next.text);
+        continue;
+      }
+      this.resume(next);
+      this.conflictVersion = version;
+      return this.show({ text: next.text, conflict: text, status: "" });
+    }
     this.show({ text: text ?? "", status: text === null ? "" : "Saved" });
   }
   usePod = () => {
-    if (this.active() && this.state.conflict !== undefined) this.confirmed(this.state.conflict);
+    if (this.active() && this.state.conflict !== undefined)
+      this.confirmed(this.state.conflict, this.conflictVersion);
   };
   keepMine = () => {
     if (!this.active() || this.state.conflict === undefined) return;
     this.base = this.state.conflict;
+    this.version = this.conflictVersion;
     this.show({ text: this.state.text, status: "Saving…" });
     this.edit(this.state.text);
     return this.sync();
@@ -312,7 +301,7 @@ export class SignatureSync {
   private async update() {
     if (!this.active()) return;
     this.checkMigration();
-    if (this.legacy) keep(this.claim, { text: this.legacy, base: this.url });
+    if (this.legacy) keep({ key: this.claim, text: this.legacy, base: this.url });
     const { store } = this.client;
     const load = async () => {
       const doc = await store.load(this.url, true);
@@ -323,9 +312,13 @@ export class SignatureSync {
     if (!this.active()) return;
     this.checkMigration();
     const remote = signatureOf(doc);
-    if (!this.dirty || remote === this.state.text) return this.confirmed(remote);
+    const version = versionOf(doc, remote);
+    if (!this.dirty || remote === this.state.text) return this.confirmed(remote, version);
     const { text } = this.state;
-    if (remote !== this.base) return this.show({ text, status: "", conflict: remote });
+    if (remote !== this.base && (version === undefined || version !== this.version)) {
+      this.conflictVersion = version;
+      return this.show({ text, status: "", conflict: remote });
+    }
     if (Array.from(text).length > this.limit)
       return this.show({
         text,
@@ -346,11 +339,15 @@ export class SignatureSync {
     }
     if (!this.active()) return;
     const current = signatureOf(doc);
-    if (current === this.state.text) return this.confirmed(current);
-    if (current !== text)
+    const savedVersion = versionOf(doc, current);
+    if (current === this.state.text) return this.confirmed(current, savedVersion);
+    if (current !== text) {
+      this.conflictVersion = savedVersion;
       return this.show({ text: this.state.text, status: "", conflict: current });
+    }
     // A keystroke landed while the earlier version was being saved.
     this.base = text;
+    this.version = savedVersion;
     this.edit(this.state.text);
   }
 }

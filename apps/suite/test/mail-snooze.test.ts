@@ -1,11 +1,13 @@
 // AUTHORED-BY GPT-6.3 Astra
 import { afterEach, expect, it, vi } from "vitest";
 import { podItems } from "../src/apps/ask/lib/items";
+import { readPodItems } from "../src/apps/ask/lib/pod-items";
 import { folderIriFromKey, leavesFolder, MailClient } from "../src/apps/mail/lib/client";
 import { documentOf, MailError, type MessageChange, returnTime } from "../src/apps/mail/lib/model";
 import { changeOf, patchRows, undone } from "../src/apps/mail/state/patches";
 import { searchItems } from "../src/apps/mail/state/search-items";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
+import type { PodSession } from "../src/lib/session/pod-session";
 
 const account = "personal";
 const root = "https://snooze.demo.pod/";
@@ -40,7 +42,7 @@ async function setup() {
   const messages = await Promise.all(
     rows.map(async (row) => (await client.filed(row.iri))[0]?.iri as string),
   );
-  return { client, page, rows, messages };
+  return { client, page, rows, messages, pod };
 }
 afterEach(() => vi.useRealTimers());
 it("snoozes in place, orders returns and keeps read state, counts and search in step", async () => {
@@ -143,9 +145,14 @@ it("leaves Snoozed on filing, and counts two snoozes in either chronological ord
 it("uses the same conversation and clock in Ask, Inbox search and the Inbox sample", async () => {
   const { client, rows, messages } = await setup();
   const iri = messages[0] as string;
-  const subject = rows[0]?.subject as string;
+  const [conversation] = rows;
+  if (!conversation) throw new Error("Missing conversation");
+  const subject = conversation.subject;
   await client.change(new Map([[iri, { snoozedUntil: later }]]));
   const titles = async (at: number) => {
+    // The healthy conversation includes its thread. The same message files
+    // on their own describe independent rows, checked separately below.
+    const thread = await client.store.load(documentOf(conversation.iri));
     const docs = await Promise.all(
       (await client.folderSample(account, ["inbox"], 10))
         .map((m) => m.value)
@@ -157,7 +164,11 @@ it("uses the same conversation and clock in Ask, Inbox search and the Inbox samp
         }),
     );
     const results = await podItems(
-      [...docs, { url: `${root}mail/personal/messages/one.eml` }],
+      [
+        ...docs,
+        { url: thread.url, dataset: thread.mailbox },
+        { url: `${root}mail/personal/messages/one.eml` },
+      ],
       {
         storageUrl: root,
         webId: `${root}me`,
@@ -175,6 +186,114 @@ it("uses the same conversation and clock in Ask, Inbox search and the Inbox samp
   );
   expect(await titles(now)).toContain(subject);
   expect((await client.search(account, "in:inbox")).length).toBe(2);
+});
+async function awakeSibling() {
+  const fixture = await setup();
+  const { client, rows, messages } = fixture;
+  const [row] = rows;
+  const [first] = messages;
+  if (!row || !first) throw new Error("Missing conversation");
+  await client.importMailbox(account, chunks(source("new arrival", row.subject)));
+  const members = await client.filed(row.iri);
+  const reply = members.find((member) => member.iri !== first)?.iri;
+  if (!reply) throw new Error("Missing reply");
+  await client.change(new Map([[first, { snoozedUntil: later }]]));
+  const removeIndex = async () => {
+    const url = documentOf(row.iri);
+    const { etag } = await client.store.load(url);
+    if (!etag) throw new Error("Missing thread version");
+    const removed = await client.store.fetch(url, {
+      method: "DELETE",
+      headers: { "if-match": etag },
+    });
+    expect(removed.ok).toBe(true);
+  };
+  return { ...fixture, first, row, reply, removeIndex };
+}
+
+it("applies the Inbox single-message fallback to search and samples when a thread disappears", async () => {
+  const { client, page, first, reply, row, removeIndex } = await awakeSibling();
+  const inbox = async () => (await client.search(account, "in:inbox")).map((r) => r.iri);
+  const sleeping = async () => (await client.search(account, "in:snoozed")).map((r) => r.iri);
+  const sample = async () =>
+    (await client.folderSample(account, ["inbox"], 10)).map((m) => m.value);
+  expect(await inbox()).toContain(row.iri);
+  expect(await sleeping()).toEqual([]);
+  expect(await sample()).toContain(first);
+  await removeIndex();
+  expect((await page()).items.map((r) => r.iri)).toContain(reply);
+  expect((await page("snoozed")).items.map((r) => r.iri)).toEqual([first]);
+  expect(await inbox()).not.toContain(first);
+  expect(await inbox()).toContain(reply);
+  expect(await sleeping()).toEqual([first]);
+  expect(await sample()).not.toContain(first);
+  expect(await sample()).toContain(reply);
+  vi.setSystemTime(later);
+  expect(await inbox()).toContain(first);
+  expect(await sleeping()).toEqual([]);
+});
+it("keeps an orphan out of Ask even with both messages and an awake sibling in the snapshot", async () => {
+  const { client, first, row, reply } = await awakeSibling();
+  const docs = await Promise.all(
+    [first, reply].map(async (iri) => {
+      const { url, mailbox } = await client.store.load(documentOf(iri));
+      return { url, dataset: mailbox };
+    }),
+  );
+  const ask = async (at: number) =>
+    (
+      await podItems(
+        docs,
+        {
+          storageUrl: root,
+          webId: `${root}me`,
+          name: "Pat",
+        },
+        { now: new Date(at), timeZone: "Europe/London" },
+      )
+    ).filter((item) => item.app === "mail");
+  expect((await ask(now)).map((item) => item.title)).toEqual(["new arrival"]);
+  expect((await ask(+later)).map((item) => item.title)).toEqual([row.subject, "new arrival"]);
+});
+it("checks the relevant thread during the bounded Ask scan and respects its disappearance", async () => {
+  const { pod, row, removeIndex } = await awakeSibling();
+  const opened: string[] = [];
+  const session: PodSession = {
+    mode: "demo",
+    webId: `${root}profile/card#me`,
+    storageUrl: root,
+    displayName: "Pat",
+    subscribe: pod.subscribe,
+    reset: async () => {},
+    fetch: async (input, init) => {
+      const request = new Request(input, init);
+      if (
+        request.method === "GET" &&
+        request.url.includes("/threads/") &&
+        !request.url.endsWith("/")
+      )
+        opened.push(request.url);
+      return pod.fetch(request);
+    },
+  };
+  const titles = async () =>
+    (
+      await readPodItems(session, {
+        signal: new AbortController().signal,
+        now: new Date(now),
+        timeZone: "Europe/London",
+      })
+    ).items
+      .filter((item) => item.app === "mail")
+      .map((item) => item.title);
+  expect(await titles()).toContain(row.subject);
+  expect(opened).toEqual([documentOf(row.iri)]);
+  await removeIndex();
+  opened.length = 0;
+  const remaining = await titles();
+  expect(remaining).toContain("new arrival");
+  expect(remaining).not.toContain(row.subject);
+  expect(opened).toEqual([]);
 });
 it("shows mail in the Inbox if only part of its conversation carries a new time", async () => {
   const { client, page, messages, rows } = await setup();
@@ -278,6 +397,65 @@ it("counts the read Inbox part of a mixed conversation once and leaves Archive a
 it("does not use malformed dates for display or ordering", () => {
   const folderIris = [folderIriFromKey(root, "inbox")];
   expect(returnTime([{ folderIris, snoozedUntil: new Date("not a date") }])).toBeUndefined();
+});
+
+it.each([
+  "lost",
+  "unavailable",
+  "interrupted read",
+  "changed",
+  "moved",
+  "spare",
+  "refused",
+])("checks a snooze after an uncertain PUT using only the current pod message (%s)", async (outcome) => {
+  const { client, messages } = await setup();
+  const iri = messages[0] as string;
+  const url = documentOf(iri);
+  const requests: string[] = [];
+  let copy: string | undefined;
+  let lost = false;
+  const device = new MailClient(async (input, init) => {
+    const request = new Request(input, init);
+    if (request.url !== url) return client.store.fetch(request);
+    requests.push(request.method);
+    if (request.method === "PUT") {
+      const stored = await client.store.fetch(request);
+      expect(stored.ok).toBe(true);
+      lost = true;
+      if (outcome === "unavailable") return new Response(null, { status: 503 });
+      if (outcome === "changed")
+        await client.change(new Map([[iri, { snoozedUntil: new Date(+later + 60000) }]]));
+      if (outcome === "moved") await client.file([{ iri, places: ["archive"] }]);
+      if (outcome === "spare") copy = await (await client.store.fetch(url)).text();
+      throw new TypeError("Lost reply");
+    }
+    if (lost && outcome === "interrupted read" && requests.length === 3)
+      throw new TypeError("Still reconnecting");
+    if (lost && outcome === "spare") throw new TypeError("Offline");
+    if (lost && outcome === "refused") return new Response(null, { status: 403 });
+    return client.store.fetch(request);
+  }, root);
+  device.store.keep();
+  device.store.standIn({
+    offline: () => !!copy,
+    document: (at) => (at === url ? copy : undefined),
+    children: () => undefined,
+  });
+  const result = await device.change(
+    new Map([[iri, { snoozedUntil: later, ifSnoozedUntil: null }]]),
+  );
+  expect(requests).toEqual(
+    outcome === "interrupted read" ? ["GET", "PUT", "GET", "GET"] : ["GET", "PUT", "GET"],
+  );
+  if (outcome === "lost" || outcome === "unavailable" || outcome === "interrupted read") {
+    expect(result).toEqual({ done: [iri], failed: [] });
+    expect((await client.filed(iri))[0]?.snoozedUntil).toEqual(later);
+  } else {
+    expect(result.done).toEqual([]);
+    expect(result.failed).toMatchObject([
+      { iri, error: { code: outcome === "refused" ? "forbidden" : "http" } },
+    ]);
+  }
 });
 
 it("reads a fresh version after a server omits the PUT ETag, including for an immediate Undo", async () => {

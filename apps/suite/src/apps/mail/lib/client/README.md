@@ -71,14 +71,16 @@ callbacks are fenced by wizard lifetime and import generation.
 - `replyPrefill(client, messageIri, "reply" | "all" | "forward")` (`reply.ts`) builds the
   draft fields with `lib/compose` in the message's own account (`client.accountOf`). Replies
   go to the email addresses in `Message.replyTo`. If none are usable, Mail checks the original
-  message's `Reply-To` header, then falls back to the sender. The draft carries `inReplyTo`
+  message's `Reply-To` header. The reader and composer share a check for the same version.
+  A missing header permits a sender fallback. A failed check returns `replyError`, which
+  the composer must show with Retry before using any suggested fields. The draft carries `inReplyTo`
   and joins the answered conversation. `draftThreading` gives
   In-Reply-To / References for a future `composeMessage` transport.
 - The importer learns the owner's own addresses (Delivered-To, senders of Sent mail;
   `owner.ts`) and keeps them in `mail/<account>/account.ttl` (`schema:email`); Reply all
   leaves them out. `client.ownerAddresses(account)` reads them.
 - `recentCorrespondents` (`correspondents.ts`) lists people from at most 500 message documents
-  of Sent and Inbox (`client.folderSample`; only those documents are read) for
+  of Sent and Inbox (`client.folderSample`, plus thread metadata for mixed snoozes) for
   `rankRecipients`; Compose reads it, and Contacts (`state/people.ts`), only once an address is
   typed.
 - `emailAppLink` (`handoff.ts`) hands a message to the device's email app, since a pod can't

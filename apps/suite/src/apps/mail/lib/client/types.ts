@@ -15,10 +15,14 @@ export interface FolderView {
   total: number;
   unread: number;
 }
-export interface ThreadRow {
+export interface Conversation {
   snoozedUntil?: Date | undefined;
+  /** Inbox members when the person chose this conversation. New replies stay awake. */
+  inboxMessages?: readonly string[];
   iri: string;
   subject: string;
+}
+export interface ThreadRow extends Conversation {
   /** Who wrote, the latest first; "me" for the reader. */
   participants: string[];
   /** Who it went to, when only the reader wrote in it. */
@@ -58,7 +62,11 @@ export interface AttachmentView {
 }
 export interface MessageView {
   iri: string;
+  /** The message version used to check an original file's reply header. */
+  etag?: string | null;
   from: string;
+  /** Null when the sender has no usable email address. */
+  senderEmail?: string | null;
   /** Sent from one of the reader's own addresses, whatever name the message gives its sender. */
   fromMe: boolean;
   replyTo?: string[];
@@ -88,12 +96,9 @@ export interface MessageView {
 }
 /** Where each message is kept: its new places for a move, its old ones for Undo. */
 export type Placement = { iri: string; places: Place[] }[];
-export interface ThreadView {
+export interface ThreadView extends Conversation {
   /** Used to distinguish the header as sent from where Reply will go. */
   ownAddresses?: ReadonlySet<string>;
-  snoozedUntil?: Date | undefined;
-  iri: string;
-  subject: string;
   messages: MessageView[];
 }
 export type BatchResult = ChangeResult;

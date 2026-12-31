@@ -9,10 +9,12 @@ import {
   saveSignature,
   useSignature,
 } from "../src/apps/mail/state/signature";
+import { SIGNATURE_PENDING } from "../src/apps/mail/state/signature-storage";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import * as access from "../src/lib/folder-access";
 import {
   allowDeviceWrites,
+  clearCopiedKeys,
   countUnsavedKeys,
   discardUnsavedKeys,
   purgeDeviceKeys,
@@ -55,6 +57,192 @@ afterEach(() => {
   localStorage.clear();
   allowDeviceWrites(owner);
 });
+it.each([".work", ":work"])("does not count or discard a longer WebID ending in %s", (suffix) => {
+  const personal = { ...owner, webId: `${root}profile#alex` };
+  const work = { ...owner, webId: personal.webId + suffix };
+  try {
+    saveSignature(work, "Work only");
+    expect(countUnsavedKeys([personal.webId])).toEqual({});
+    saveSignature(personal, "Personal");
+    expect(countUnsavedKeys([personal.webId])).toEqual({ signatures: 1 });
+    discardUnsavedKeys(personal.webId);
+    expect(readSignature(personal)).toBe("");
+    expect(readSignature(work)).toBe("Work only");
+    expect(countUnsavedKeys([work.webId])).toEqual({ signatures: 1 });
+  } finally {
+    allowDeviceWrites(personal);
+  }
+});
+
+it("recovers both offline tabs' edits after they have closed and offers a choice", async () => {
+  await other("Original");
+  const first = device();
+  const second = device();
+  await Promise.all([first.sync(), second.sync()]);
+  const offline = vi.spyOn(client.store, "load").mockRejectedValue(new MailError("http", 0));
+  first.edit("In the garden");
+  await first.sync();
+  expect(first.state.status).toBe("Saved on this device");
+  expect(first.needsWarning).toBe(false);
+  await second.sync();
+  second.edit("In the office");
+  await second.sync();
+  expect(second.needsWarning).toBe(false);
+  expect(first.needsWarning).toBe(false);
+  expect(countUnsavedKeys([owner.webId])).toEqual({ signatures: 2 });
+  purgeDeviceKeys(owner);
+  offline.mockRestore();
+
+  const reopened = device();
+  await reopened.sync();
+  expect([reopened.state.text, reopened.state.conflict].sort()).toEqual([
+    "In the garden",
+    "In the office",
+  ]);
+  expect(await stored()).toBe(reopened.state.conflict);
+  expect(countUnsavedKeys([owner.webId])).toEqual({ signatures: 1 });
+  const choice = reopened.state.text;
+  await reopened.keepMine();
+  expect(await stored()).toBe(choice);
+  expect(countUnsavedKeys([owner.webId])).toEqual({});
+});
+
+it.each([
+  "sign-out",
+  "clear saved copies",
+])("keeps the old signature assigned to the first mailbox through %s", async (action) => {
+  saveSignature(owner, "Personal number");
+  await other("Pod signature");
+  const personal = device();
+  await personal.sync();
+  expect(personal.state.conflict).toBe("Pod signature");
+  if (action === "sign-out") purgeDeviceKeys(owner);
+  else clearCopiedKeys([owner.webId]);
+  const work = new SignatureSync(client, session(), "work");
+  expect(work.state.text).toBe("");
+  await work.sync();
+  expect((await client.store.load(work.url, true)).exists).toBe(false);
+  expect(readSignature(owner)).toBe("Personal number");
+  expect(countUnsavedKeys([owner.webId])).toEqual({ signatures: 1 });
+  const reopened = device();
+  await reopened.sync();
+  expect(reopened.state).toMatchObject({ text: "Personal number", conflict: "Pod signature" });
+  reopened.usePod();
+  expect(readSignature(owner)).toBe("");
+  purgeDeviceKeys(owner);
+  expect(localStorage.length).toBe(0);
+});
+
+it.each([
+  "sign-out",
+  "clear saved copies",
+])("retains a pending removal without the confirmed signature text after %s", async (action) => {
+  const old = "Phone 01234";
+  await other(old);
+  const sync = device();
+  await sync.sync();
+  sync.edit("");
+  vi.spyOn(client.store, "load").mockRejectedValueOnce(new MailError("http", 0));
+  await sync.sync();
+  if (action === "sign-out") purgeDeviceKeys(owner);
+  else clearCopiedKeys([owner.webId]);
+  expect(countUnsavedKeys([owner.webId])).toEqual({ signatures: 1 });
+  expect(localStorage.length).toBe(1);
+  expect(localStorage.getItem(String(localStorage.key(0)))).not.toContain(old);
+  const reopened = device();
+  expect(reopened.state.text).toBe("");
+  await reopened.sync();
+  expect(await stored()).toBe("");
+  expect(countUnsavedKeys([owner.webId])).toEqual({});
+});
+
+it("asks before replacing a version that was unknown when the edit was made", async () => {
+  await other("Saved elsewhere");
+  const doc = await client.store.load(url());
+  vi.spyOn(client.store, "load").mockResolvedValueOnce({ ...doc, etag: null });
+  const sync = device();
+  await sync.sync();
+  sync.edit("New");
+  vi.spyOn(client.store, "load").mockRejectedValueOnce(new MailError("http", 0));
+  await sync.sync();
+  purgeDeviceKeys(owner);
+  const reopened = device();
+  await reopened.sync();
+  expect(reopened.state).toMatchObject({ text: "New", conflict: "Saved elsewhere" });
+  expect(await stored()).toBe("Saved elsewhere");
+  await reopened.keepMine();
+  expect(await stored()).toBe("New");
+});
+
+it("removes the old base from an existing draft without losing the unsent edit", async () => {
+  await other("Previous number");
+  const key = SIGNATURE_PENDING + JSON.stringify([owner.webId, root, url()]);
+  localStorage.setItem(key, JSON.stringify({ key, text: "Private", base: "Previous number" }));
+  purgeDeviceKeys(owner);
+  expect(localStorage.getItem(key)).not.toContain("Previous number");
+  const reopened = device();
+  await reopened.sync();
+  expect(reopened.state).toMatchObject({ text: "Private", conflict: "Previous number" });
+  reopened.usePod();
+  expect(countUnsavedKeys([owner.webId])).toEqual({});
+});
+
+it("recovers a first edit from the old shared slot and ignores a damaged record", async () => {
+  const key = SIGNATURE_PENDING + JSON.stringify([owner.webId, root, url()]);
+  localStorage.setItem(key, "broken");
+  expect(device().pendingSave).toBe(false);
+  localStorage.setItem(key, JSON.stringify({ key, text: "Here", base: null }));
+  const reopened = device();
+  expect(reopened.needsWarning).toBe(false);
+  await reopened.sync();
+  expect(await stored()).toBe("Here");
+  expect(localStorage.getItem(key)).toBeNull();
+});
+
+it("reconciles identical drafts once and skips one already resolved in another tab", async () => {
+  const first = device();
+  const second = device();
+  const third = device();
+  for (const tab of [first, second, third]) tab.edit("Same");
+  const offline = vi.spyOn(client.store, "load").mockRejectedValue(new MailError("http", 0));
+  await Promise.all([first.sync(), second.sync(), third.sync()]);
+  offline.mockRestore();
+  const reopened = device();
+  const write = vi.spyOn(client.store, "saveVersion");
+  await third.sync();
+  await reopened.sync();
+  expect(write).toHaveBeenCalledOnce();
+  expect(reopened.state).toEqual({ text: "Same", status: "Saved" });
+  expect(countUnsavedKeys([owner.webId])).toEqual({});
+});
+
+it("never clears a newer revision of a recovered edit", async () => {
+  const first = device();
+  first.edit("First");
+  const reopened = device();
+  first.edit("Updated");
+  await reopened.sync();
+  expect(device().state.text).toBe("Updated");
+  await first.sync();
+  expect(first.state.conflict).toBe("First");
+  await first.keepMine();
+  expect(await stored()).toBe("Updated");
+  expect(countUnsavedKeys([owner.webId])).toEqual({});
+});
+
+it("removes an abandoned mailbox claim and discards a live one with its text", async () => {
+  await other("Elsewhere");
+  saveSignature(owner, "Old");
+  await device().sync();
+  saveSignature(owner, "");
+  purgeDeviceKeys(owner);
+  expect(localStorage.length).toBe(0);
+  saveSignature(owner, "Later");
+  await device().sync();
+  discardUnsavedKeys(owner.webId);
+  expect(localStorage.length).toBe(0);
+});
+
 it("moves the legacy copy once and keeps both versions of a concurrent edit", async () => {
   saveSignature(owner, "Robin");
   const first = device();

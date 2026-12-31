@@ -36,6 +36,7 @@ import { useConnectionState } from "@/shell/sync/connection-state";
 import { useOptionalUndo } from "@/shell/undo/provider";
 import { useLeftUnsaved } from "@/shell/unsaved/use-left-unsaved";
 import {
+  type Conversation,
   type FiledMessage,
   folderIriFromKey,
   folderKey,
@@ -186,9 +187,9 @@ export function MailProvider({ session, children }: { session: PodSession; child
     return () => clearTimeout(clear);
   }, [returned]);
   useEffect(() => {
-    if (due === undefined) return;
     let timer: ReturnType<typeof setTimeout>;
     const check = () => {
+      if (due === undefined) return;
       clearTimeout(timer);
       const delay = due - Date.now();
       if (delay <= 0) {
@@ -197,15 +198,25 @@ export function MailProvider({ session, children }: { session: PodSession; child
         invalidate();
       } else timer = setTimeout(check, Math.min(delay, 60000));
     };
+    const restore = () => {
+      // A fast clock can have woken even the last snooze. Recompute both
+      // views from the message dates when the person returns to the page.
+      const now = Date.now();
+      if (due === undefined || due > now) {
+        announceReturn((last) => (last !== undefined && last > now ? undefined : last));
+        invalidate();
+      }
+      check();
+    };
     check();
-    document.addEventListener("visibilitychange", check);
+    document.addEventListener("visibilitychange", restore);
     window.addEventListener("focus", check);
-    window.addEventListener("pageshow", check);
+    window.addEventListener("pageshow", restore);
     return () => {
       clearTimeout(timer);
-      document.removeEventListener("visibilitychange", check);
+      document.removeEventListener("visibilitychange", restore);
       window.removeEventListener("focus", check);
-      window.removeEventListener("pageshow", check);
+      window.removeEventListener("pageshow", restore);
     };
   }, [due, invalidate]);
   // Only the active account this session is for (same WebID and storage) owns the choice: a
@@ -644,7 +655,6 @@ export function useMailSearch(query: string) {
   );
   return { ...result, data: usePatchedRows(result.data, result.loadedVersion) };
 }
-type Conversation = Pick<ThreadRow, "iri" | "subject" | "snoozedUntil">;
 const MOVED: Record<Place, string> = {
   inbox: "moved to Inbox",
   archive: "archived",
@@ -838,6 +848,7 @@ export function useMailActions() {
                 undo.set(iri, {
                   places: placesOf(message.labels),
                   ifPlaces: places,
+                  ifSnoozedUntil: places.includes("inbox") ? (message.snoozedUntil ?? null) : null,
                   ...(message.snoozedUntil ? { snoozedUntil: message.snoozedUntil } : {}),
                 });
             }
@@ -966,7 +977,7 @@ export function useMailActions() {
       notify.error("Choose a time in the future.");
       return false;
     }
-    const expected = new Map(conversations.map((row) => [row.iri, row.snoozedUntil?.getTime()]));
+    const expected = new Map(conversations.map((row) => [row.iri, row]));
     const threads = [...expected.keys()];
     const shown = new Map(threads.map((iri) => [iri, rows.get(iri)]));
     const changes = conversations.map(({ iri, subject }) => {
@@ -982,13 +993,16 @@ export function useMailActions() {
     });
     const previous = new Map<string, Map<string, MessageChange>>();
     const next = new Map<string, Map<string, MessageChange>>();
+    const partial = new Map<string, Set<string>>();
     const plan = (thread: string, messages: FiledMessage[]) => {
       // A different device may have changed the time while the chooser was open.
       // Also guard each member below against a change after this read.
       const current = returnTime(
         messages.map(({ labels, snoozedUntil }) => ({ folderIris: labels, snoozedUntil })),
       );
-      if (current?.getTime() !== expected.get(thread)) throw new MailError("conflict", 412);
+      const selected = expected.get(thread) as Conversation;
+      if (current?.getTime() !== selected.snoozedUntil?.getTime())
+        throw new MailError("conflict", 412);
       if (until && !snoozed(until)) throw new TypeError("Choose a time in the future.");
       const back = new Map<string, MessageChange>();
       const edits = new Map<string, MessageChange>();
@@ -997,14 +1011,25 @@ export function useMailActions() {
         back.set(iri, { snoozedUntil: snoozedUntil ?? null, ifSnoozedUntil: until });
         edits.set(iri, { snoozedUntil: until, ifSnoozedUntil: snoozedUntil ?? null });
       }
-      if (!edits.size) throw new MailError("conflict", 412);
+      // A new reply can leave the shared time unchanged. Keep the conversation
+      // awake and continue with the other rows the person selected.
+      const members = selected.inboxMessages;
+      if (
+        !edits.size ||
+        (members && (members.length !== edits.size || members.some((iri) => !edits.has(iri))))
+      )
+        throw new MailError("conflict", 412);
       previous.set(thread, back);
       next.set(thread, edits);
       return edits;
     };
     const applyTimes = (patches: Change[], undo: boolean) => {
       let pending = patches.map(({ thread }) => thread);
-      const restore = (thread: string) => previous.get(thread) as Map<string, MessageChange>;
+      const restore = (thread: string) => {
+        const saved = previous.get(thread) as Map<string, MessageChange>;
+        const remaining = partial.get(thread);
+        return remaining ? [...saved].filter(([iri]) => remaining.has(iri)) : saved;
+      };
       const reverse = undo ? next : previous;
       return run(
         patches,
@@ -1020,17 +1045,40 @@ export function useMailActions() {
               .flatMap((thread) => [...(reverse.get(thread) ?? [])])
               .filter(([iri]) => written.has(iri)),
           );
-          if (rollback.size) await client.change(rollback);
+          if (rollback.size) {
+            const result = await client.change(rollback).catch((error: unknown) => ({
+              failed: Array.from(rollback.keys(), (iri) => ({ iri, error })),
+            }));
+            const stuck = new Map(result.failed.map(({ iri, error }) => [iri, error]));
+            for (const thread of pending) {
+              const members = [...(reverse.get(thread)?.keys() ?? [])].filter((iri) =>
+                stuck.has(iri),
+              );
+              if (!members.length) continue;
+              // These messages were saved. Keep their conditional Undo, even
+              // though the conversation as a whole could not be rescheduled.
+              if (!undo) partial.set(thread, new Set(members));
+              const reasons = new Set(
+                [failed.get(thread), ...members.map((iri) => stuck.get(iri))].map(mailErrorMessage),
+              );
+              failed.set(
+                thread,
+                new TypeError(`Some messages couldn't be put back. ${[...reasons].join(" ")}`),
+              );
+            }
+          }
           return failed;
         },
         undo ? "put back" : "save",
       );
     };
     const failed = await applyTimes(changes, false);
-    const done = changes.filter((c) => !failed.has(c.thread));
+    const done = changes.filter((c) => !failed.has(c.thread) || partial.has(c.thread));
     if (done.length) {
       const undo = async () => {
         const restore = done.map((c) => {
+          // A partially saved row has no whole-conversation count to reverse.
+          if (partial.has(c.thread)) return { thread: c.thread, subject: c.subject, fields: {} };
           const row = shown.get(c.thread);
           return { ...undone(c, row), subject: c.subject };
         });
@@ -1038,7 +1086,12 @@ export function useMailActions() {
         if (back.size) throw new Error("Couldn't put the mail back.");
       };
       offerUndo(
-        said(until ? `snoozed until ${formatDateTime(until)}` : "returned to Inbox", done.length),
+        partial.size
+          ? "Some messages changed"
+          : said(
+              until ? `snoozed until ${formatDateTime(until)}` : "returned to Inbox",
+              done.length,
+            ),
         undo,
         `mail-snooze-${crypto.randomUUID()}`,
       );

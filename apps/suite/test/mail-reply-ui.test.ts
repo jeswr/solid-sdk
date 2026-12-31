@@ -995,6 +995,59 @@ it.each([
   localStorage.clear();
 });
 
+it.each([
+  "reply",
+  "all",
+])("offers Retry instead of silently addressing the sender on a failed %s lookup", async (mode) => {
+  mocks.params = new URLSearchParams({ reply: encodeRef(first), mode });
+  const fetch = vi
+    .spyOn(client, "binaryFetch")
+    .mockRejectedValueOnce(new TypeError("timeout"))
+    .mockResolvedValueOnce(new Response("Reply-To: support@example.org\r\n\r\n"));
+  const view = await mount(h(ComposePage));
+  await settle();
+  expect(view.host.querySelector('[role="alert"]')?.textContent).toContain(
+    "Couldn't check the reply address",
+  );
+  expect(view.host.querySelector("form")).toBeNull();
+  await click(button(view.host, "Retry"));
+  await settle();
+  expect(field(view.host, "To").value).toBe("support@example.org");
+  expect(view.host.querySelector(".mail-reply-destination")?.textContent).toContain(
+    "support@example.org",
+  );
+  expect(fetch).toHaveBeenCalledTimes(2);
+  await view.unmount();
+});
+
+it("retries a refused header on a saved answer without reseeding the edited fields", async () => {
+  const draft = await client.saveDraft("personal", {
+    to: ["chosen@example.org"],
+    cc: [],
+    subject: "Garden",
+    text: "I will.",
+    inReplyTo: first,
+  });
+  mocks.params = new URLSearchParams({ draft: encodeRef(draft.iri) });
+  vi.spyOn(client, "binaryFetch")
+    .mockResolvedValueOnce(new Response(null, { status: 403 }))
+    .mockResolvedValueOnce(new Response("Reply-To: desk@example.org\r\n\r\n"));
+  const view = await mount(h(ComposePage));
+  await settle();
+  expect(view.host.querySelector('[role="alert"]')?.textContent).toContain("You don't have access");
+  expect(field(view.host, "To").value).toBe("chosen@example.org");
+  await type(field(view.host, "To"), "mychoice@example.org");
+  await type(field(view.host, "Message"), "Since changed");
+  await click(button(view.host, "Retry"));
+  await settle();
+  expect(view.host.querySelector(".mail-reply-destination")?.textContent).toContain(
+    "desk@example.org",
+  );
+  expect(field(view.host, "To").value).toBe("mychoice@example.org");
+  expect(field(view.host, "Message").value).toBe("Since changed");
+  await view.unmount();
+});
+
 it("keeps the reply destination visible on reopening a saved answer without changing its To field", async () => {
   await client.store.mutate(first.replace("#it", ""), (box) =>
     box.message(first).replyTo.add("mailto:away@example.org"),

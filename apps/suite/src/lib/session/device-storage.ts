@@ -23,6 +23,13 @@ import { HEALTH_PENDING_PREFIX } from "@/apps/health/lib/browser/pending-key";
 import { GET_STARTED_PREFIX } from "@/apps/home/state/get-started";
 import { HOME_TODAY_PREFIX } from "@/apps/home/state/today-copy-key";
 import { INSIGHTS_CACHE_PREFIX } from "@/apps/insights/state/offline-cache-key";
+import {
+  clearSignatureCopy,
+  compactSignatureDraft,
+  SIGNATURE_COPY,
+  SIGNATURE_PENDING,
+  SIGNATURE_PREFIX,
+} from "@/apps/mail/state/signature-storage";
 import { ENDINGS_PREFIX, FILES_PREFIX } from "@/apps/music/state/unfinished";
 import {
   CAPTURE_QUEUE_PREFIX,
@@ -213,28 +220,30 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   },
   // Often a name, a job and a phone number.
   {
-    prefix: "suite.mail.signature.v1.",
-    owns: byWebId,
+    prefix: SIGNATURE_PREFIX,
+    owns: (rest, { webId }) => rest.startsWith(`${webId}\u0000`),
     shared: true,
     atSignOut: "unsaved",
     counts: "signatures",
     items: (rest) => [rest],
   },
   {
-    prefix: "suite.mail.signature.pending.v1.",
+    prefix: SIGNATURE_PENDING,
     owns: byJson,
     shared: true,
     atSignOut: "unsaved",
+    compact: compactSignatureDraft,
     counts: "signatures",
     items: (rest) => [rest],
   },
   {
-    prefix: "suite.mail.signature.copy.v1.",
+    prefix: SIGNATURE_COPY,
     owns: (rest, account, value) =>
       byJson(rest, account, value) &&
       (!account.storageUrl || (parsed(rest) as unknown[])[1] === account.storageUrl),
     atSignOut: "delete",
     copy: true,
+    remove: clearSignatureCopy,
   },
   {
     prefix: "suite.mail.cache.v1.",

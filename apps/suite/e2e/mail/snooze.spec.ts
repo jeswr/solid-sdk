@@ -2,7 +2,13 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { finger, hideKeyboard, keyboardOverlay } from "../touch";
-import { importSampleMailbox, openThread, resetMailDemo } from "./helpers";
+import {
+  allowMailFaults,
+  importSampleMailbox,
+  mailFault,
+  openThread,
+  resetMailDemo,
+} from "./helpers";
 
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
 const subject = "Dinner on Friday?";
@@ -63,8 +69,30 @@ test("Snooze returns an unread conversation at the top of the open Inbox", async
   await expect(page.locator("tr[data-thread]").first()).toContainText(subject);
   await expect(dinner).toHaveAttribute("data-unread", "true");
   await expect(dinner.locator(".mail-return")).toContainText("Snoozed until");
+  // Correct a fast clock after the last timer has already fired.
+  await page.clock.setSystemTime(new Date("2027-03-28T07:30:00Z"));
+  await page.evaluate(() => window.dispatchEvent(new Event("pageshow")));
+  await expect(dinner).toHaveCount(0);
+  await expect(row(page, second)).toBeVisible();
+  await page.clock.fastForward(31 * 60000);
+  await expect(dinner).toHaveAttribute("data-unread", "true");
   await page.goto("/mail/snoozed");
   await expect(page.getByRole("heading", { name: "Nothing in Snoozed" })).toBeVisible();
+});
+test("Undo stays available when a snooze saves but the response is lost", async ({ page }) => {
+  await allowMailFaults(page);
+  await page.reload();
+  await expect(row(page)).toHaveAttribute("data-unread", "true");
+  await mailFault(page, "snooze");
+  await row(page).focus();
+  await page.keyboard.press("b");
+  await choose(page, /^Tomorrow/);
+  await expect(page.locator("html")).toHaveAttribute("data-lost-snooze", "true");
+  await expect(row(page)).toHaveCount(0);
+  await action(page, "Undo").click();
+  await saved(page);
+  await page.reload();
+  await expect(row(page)).toHaveAttribute("data-unread", "true");
 });
 test("Snooze a selection and undo it", async ({ page }) => {
   for (const title of [subject, second]) await row(page, title).getByRole("checkbox").check();
