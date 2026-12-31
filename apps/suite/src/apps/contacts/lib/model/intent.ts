@@ -115,16 +115,24 @@ export function personLink(
   bookUrl: string,
   person: Snapshot<ContactData>,
   add: boolean,
+  listNewCard = false,
 ): Promise<void> {
   return retryConflicts(async () => {
     const book = await model.loadAddressBook(bookUrl);
     const index = await model.loadPeople(book);
     const id = `${person.url}#this`;
     const entry = index.data.find((item) => item.id === id);
-    if (add ? entry?.name === person.data.name : !entry) return;
-    const dataset = new Store([...index.dataset]);
-    updatePeopleIndex(dataset, `${book.url}#this`, id, add ? person.data.name : undefined);
-    await model.transport.commit([indexReplacement(index, dataset)]);
+    const changes = [];
+    if (add ? entry?.name !== person.data.name : entry) {
+      const dataset = new Store([...index.dataset]);
+      updatePeopleIndex(dataset, `${book.url}#this`, id, add ? person.data.name : undefined);
+      changes.push(indexReplacement(index, dataset));
+    }
+    if (listNewCard)
+      changes.push(
+        ...(await model.planListing(book, [{ url: person.url, name: person.data.name }])),
+      );
+    await model.transport.commit(changes);
   });
 }
 

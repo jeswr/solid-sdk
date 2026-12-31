@@ -32,6 +32,7 @@ import {
   VCARD,
   validateContact,
 } from "./data";
+import { absentOr } from "./intent";
 import {
   type Change,
   ContactsTransport,
@@ -201,9 +202,58 @@ export class ContactsModel {
     changes: Change[];
   }> {
     const document = this.personDocument(book, data, url);
-    const changes = [document, await this.planIndexEntry(book, document.url, data.name)];
+    const changes = [
+      document,
+      await this.planIndexEntry(book, document.url, data.name),
+      ...(await this.planListing(book, [{ url: document.url, name: data.name }])),
+    ];
     await this.transport.checkSize(changes);
     return { id: `${document.url}#this`, document, changes };
+  }
+
+  /**
+   * contacts-pane 4.1.0 builds even All Contacts from groups. List only new cards
+   * in a group made for that purpose. Never adopt another group, grant membership
+   * by WebID or put earlier contacts in it on a read. Replays can finish either write.
+   */
+  async planListing(
+    book: Snapshot<AddressBookData>,
+    people: readonly { url: string; name: string }[],
+  ): Promise<Change[]> {
+    if (!book.url.endsWith("/index.ttl") || !people.length) return [];
+    const url = new URL("Group/Suite-contacts.ttl", book.url).href;
+    const id = `${url}#this`;
+    const owner = `${book.url}#this`;
+    const creator = "https://github.com/jeswr/solid-sdk";
+    const existing = await absentOr(() => this.loadGroup(url));
+    const dataset = existing
+      ? new Store([...existing.dataset])
+      : buildGroup(url, { name: "Suite contacts", inAddressBook: owner });
+    const group = new ContactGroup(id, dataset, DataFactory);
+    const creators = SetFrom.subjectPredicate(
+      group,
+      "http://purl.org/dc/terms/creator",
+      NamedNodeAs.string,
+      NamedNodeFrom.string,
+    );
+    if (existing && (!creators.has(creator) || group.inAddressBook !== owner))
+      throw new Error("A different group already uses this address.");
+    creators.add(creator);
+    new ContactBook(owner, dataset, DataFactory).includesGroup.add(id);
+    const names = new Map(people.map(({ url, name }) => [`${url}#this`, name]));
+    group.setContactMembers([...group.contactMembers, ...names.keys()], names);
+    const changes: Change[] = [];
+    if (!existing) changes.push({ url, dataset, etag: null, limits: INDEX_LIMITS });
+    else if (existing.dataset.size !== dataset.size)
+      changes.push(indexReplacement(existing, dataset));
+    const groups = await this.loadGroups(book);
+    if (!groups.data.some((entry) => entry.id === id)) {
+      const index = new Store([...groups.dataset]);
+      new ContactBook(owner, index, DataFactory).includesGroup.add(id);
+      new ContactGroup(id, index, DataFactory).mark().name = group.name;
+      changes.push(indexReplacement(groups, index));
+    }
+    return changes;
   }
 
   /** The document of a new contact, not yet listed in the people index. */

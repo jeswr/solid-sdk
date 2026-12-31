@@ -296,7 +296,9 @@ export class IntentRunner {
             }
             await step("person", () => ensurePerson(this.model, saved));
             const current = await this.model.loadContact(saved.url);
-            await step("index", () => personLink(this.model, intent.bookUrl, current, true));
+            await step("index", () =>
+              personLink(this.model, intent.bookUrl, current, true, intent.kind !== "restore"),
+            );
             for (const label of intent.labels)
               await step(label, () => membership(this.model, intent.bookUrl, label, id, true));
             // A migration's flat original, or the trash document a restore came from, goes last.

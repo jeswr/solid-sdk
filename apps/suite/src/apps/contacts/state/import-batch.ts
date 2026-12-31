@@ -13,7 +13,12 @@ import {
   saveDocument,
 } from "../lib/model/intent";
 import { removePhoto, storePhoto } from "../lib/model/photo";
-import { ContactsWriteError, rootCause, type Snapshot } from "../lib/model/transport";
+import {
+  ContactsWriteError,
+  retryConflicts,
+  rootCause,
+  type Snapshot,
+} from "../lib/model/transport";
 import { IntentRefusedError, intentName, newIntent, refusalReason } from "./intents";
 import type { Intent, IntentJournal } from "./journal";
 
@@ -219,14 +224,24 @@ export async function addPeople(
   if (!landed.length) return result;
   try {
     const found = await Promise.all(landed.map(open));
-    await model.addIndexEntries(
-      book,
-      found.flatMap((person) => (person ? [{ url: person.url, name: person.data.name }] : [])),
+    const entries = found.flatMap((person) =>
+      person ? [{ url: person.url, name: person.data.name }] : [],
     );
+    await model.addIndexEntries(book, entries);
+    if (book.url.endsWith("/index.ttl")) {
+      // A later group failure must never roll back a card the people index already lists.
+      if (!listing.completed.includes("index")) {
+        listing.completed.push("index");
+        journal.put(listing);
+      }
+      await retryConflicts(async () =>
+        model.transport.commit(await model.planListing(book, entries)),
+      );
+    }
     journal.remove(listing);
   } catch (error) {
     for (const { url } of landed) result.failures.set(url, error);
-    if (refusalReason(error)) {
+    if (refusalReason(error) && !listing.completed.includes("index")) {
       listing.phase = "rollback";
       journal.put(listing);
       // Left for the next load when it can't be undone now either.

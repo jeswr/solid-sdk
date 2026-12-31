@@ -608,3 +608,84 @@ describe("choosing one of several registered books", () => {
     expect((await model.loadContact(id)).data.name).toBe("Hannah");
   });
 });
+
+describe("the people list in contacts-pane 4.1.0", () => {
+  const directory = `${folder}Group/Suite-contacts.ttl`;
+  const directoryId = `${directory}#this`;
+  test("lists a new contact in its own group without adding its WebID or touching existing groups", async () => {
+    const { pod, model, book } = await orchardPod();
+    const original = pod.files.get(garden);
+    const id = await model.createContact(book, { name: "River", webId: bob });
+    expect((await model.loadGroups(book)).data).toContainEqual({
+      id: directoryId,
+      name: "Suite contacts",
+    });
+    const first = await model.loadGroup(directory);
+    const group = new ContactGroup(directoryId, first.dataset, DataFactory);
+    expect([...group.members]).toEqual([id]);
+    expect(new Contact(id, first.dataset, DataFactory).name).toBe("River");
+    expect(
+      new ContactBook(`${orchard}#this`, first.dataset, DataFactory).includesGroup.has(directoryId),
+    ).toBe(true);
+    expect(pod.files.get(garden)).toEqual(original);
+    await model.updateGroup(book, first, { name: "Pod cards" });
+    const second = await model.createContact(book, { name: "Ginger" });
+    const updated = await model.loadGroup(directory);
+    expect(updated.data).toMatchObject({ name: "Pod cards", members: [id, second] });
+    await model.deleteContact(book, await model.loadContact(id));
+    expect((await model.loadGroup(directory)).data.members).toEqual([second]);
+  });
+
+  test("lists a saved contact and an imported batch, once each, even after a service failure", async () => {
+    const { pod, model, book } = await orchardPod();
+    const controller = await orchardController(pod);
+    const id = await controller.create({ name: "River" });
+    let interrupted = false;
+    pod.fail = (url, method) => {
+      if (!interrupted && url === directory && method === "PUT") {
+        interrupted = true;
+        return new Response(null, { status: 503 });
+      }
+    };
+    await controller.createMany([{ name: "Jo" }, { name: "Mario" }], { onProgress: vi.fn() });
+    expect(interrupted).toBe(true);
+    await controller.refresh();
+    const listed = await model.loadGroup(directory);
+    const members = [...new ContactGroup(directoryId, listed.dataset, DataFactory).members].sort();
+    const names = (await model.loadPeople(book)).data.filter(({ id }) => id !== elm && id !== mira);
+    // RDF statements have no order. Compare both sets of links and every copied name.
+    expect(members).toEqual(names.map(({ id }) => id).sort());
+    for (const { id, name } of names)
+      expect(new Contact(id, listed.dataset, DataFactory).name).toBe(name);
+    expect(members).toHaveLength(3);
+    expect(members).toContain(id);
+    const n = pod.writes.length;
+    await controller.refresh();
+    expect(pod.writes).toHaveLength(n);
+  });
+
+  test("does not take over a group which happens to use the same address", async () => {
+    const { model, book, pod } = await orchardPod();
+    await model.createGroup(book, { name: "Other", members: [mira] }, directory);
+    const original = new Map(pod.files);
+    await expect(model.createContact(book, { name: "River" })).rejects.toThrow("group");
+    expect(pod.files).toEqual(original);
+  });
+
+  test("can complete a missing group index entry after a write conflict", async () => {
+    const { pod, model, book } = await orchardPod();
+    const controller = await orchardController(pod);
+    let conflicts = 0;
+    pod.fail = (url, method) => {
+      if (url === groups && method === "PUT" && conflicts++ === 0)
+        return new Response(null, { status: 412 });
+    };
+    const id = await controller.create({ name: "Ash" });
+    expect(conflicts).toBe(2);
+    expect((await model.loadGroup(directory)).data.members).toEqual([id]);
+    expect((await model.loadGroups(book)).data.filter(({ id }) => id === directoryId)).toHaveLength(
+      1,
+    );
+    expect(pod.writes.filter(({ url }) => url === directory)).toHaveLength(1);
+  });
+});
