@@ -3,7 +3,11 @@
 import { expect, it, vi } from "vitest";
 import { Admission } from "../src/gates/inbound.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
-import { TransmissionLastCheckError, wireDigest } from "../src/runtime/transmission.js";
+import {
+  respondWithReplies,
+  TransmissionLastCheckError,
+  wireDigest,
+} from "../src/runtime/transmission.js";
 import type { RuntimeState } from "../src/store/state.js";
 import {
   controlsFixture,
@@ -456,6 +460,63 @@ it.each([
     if (kept === "nothing") expect(next.reason).not.toBe("capacity");
     else expect(next).toMatchObject({ disposition: "rejected", reason: "capacity" });
     expect(!!rt.conversation(out.conversation)).toBe(kept !== "nothing");
+  } finally {
+    rt.close();
+  }
+});
+
+it.each([
+  ["nothing", undefined],
+  ["its time is over", "expired"],
+  ["its exchange has ended", "protocol-violation"],
+] as const)("records why a repeated challenge stays out of a response: %s", async (ends, reason) => {
+  const f = await controlsFixture();
+  const rt = await f.make();
+  using _incomplete = vi.spyOn(Admission.prototype, "complete").mockResolvedValueOnce({
+    ok: false,
+    reason: "missing-context",
+    detail: "Evidence is incomplete.",
+    askMore: true,
+  });
+  try {
+    const out = required((await rt.receive(await f.signed(1))).outbound[0]);
+    const { message } = out;
+    if (message.kind !== "challenge") throw new Error("Expected challenge");
+    const request = {
+      messageId: out.id,
+      binding: "test",
+      externalId: "test",
+      wireDigest: wireDigest(out.wire),
+    };
+    const send = async () => ({ outcome: "accepted" as const, providerRef: "test" });
+    expect(await rt.transmit(request, { send })).toMatchObject({ status: "sent" });
+    const start = f.ledger.entries().length;
+    const write = vi.fn();
+    const results = await respondWithReplies(
+      {
+        replyWithheld: rt.replyWithheld.bind(rt),
+        transmit: async (...args) => {
+          const result = await rt.transmit(...args);
+          // The challenge ends between this answer and the response.
+          if (reason === "expired")
+            f.advance(Date.parse(message.body.needs.expiresAt) - f.now().getTime());
+          if (reason === "protocol-violation")
+            rt["closeLocally"](out.conversation, "refused", "closed for the test");
+          return result;
+        },
+      },
+      [{ request, reply: "bytes", providerRef: "response" }],
+      write,
+    );
+    expect(results).toMatchObject([{ status: "duplicate" }]);
+    expect(write).toHaveBeenCalledExactlyOnceWith(ends === "nothing" ? ["bytes"] : []);
+    expect(
+      f.ledger
+        .entries()
+        .slice(start)
+        .map(({ record }) => record)
+        .filter((row) => row.type === "gate-decision" && row.outcome === "stop"),
+    ).toMatchObject(reason ? [{ reason }] : []);
   } finally {
     rt.close();
   }

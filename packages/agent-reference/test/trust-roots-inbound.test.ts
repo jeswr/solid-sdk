@@ -3674,6 +3674,8 @@ describe("inbound trust roots", () => {
       "workHoldingRecord",
       "mayRepeatReply",
       "mayOfferProvisionalReply",
+      "replyWithheld",
+      "mayAcknowledge",
       "agreementMessages",
       "answeredMessage",
       "holdsForAgreementUnder",
@@ -3816,6 +3818,9 @@ describe("inbound trust roots", () => {
     expect(runtime.agreementsHoldingRecord()).toEqual([]);
     expect(runtime.workHoldingRecord()).toEqual([]);
     expect(runtime.mayRepeatReply(f.message().id)).toBe(false);
+    expect(runtime.mayOfferProvisionalReply(f.message().id)).toBe(false);
+    expect(runtime.mayAcknowledge(f.message().id)).toBe(false);
+    await expect(runtime.replyWithheld(f.message().id)).resolves.toBeUndefined();
     // The gate adapter asks these after each step.
     expect(runtime.holdsForAgreement).toBe(false);
     expect(runtime.holdsForAgreementUnder(CONFIG_WEBID)).toBe(false);

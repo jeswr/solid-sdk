@@ -1776,7 +1776,7 @@ it("repeats an acceptance and its answer after they were sent, and no other mess
     await respondWithReplies(
       {
         transmit: (request, { idempotentResend: _resend, ...io }) => f.b.transmit(request, io),
-        mayRepeatReply: f.b.mayRepeatReply.bind(f.b),
+        replyWithheld: f.b.replyWithheld.bind(f.b),
       },
       [{ request: transmitRequest(change), reply, providerRef: "test" }],
       write,
@@ -6496,7 +6496,7 @@ it.each([
       }
       return result;
     },
-    mayRepeatReply: (id) => runtime.mayRepeatReply(id),
+    replyWithheld: (id) => runtime.replyWithheld(id),
     endpointsFor: () => [],
     transmit: (request, io) => {
       transmitted = runtime.transmit(request, {
@@ -7545,6 +7545,106 @@ it.each(
   await retries.release();
   expect(stops()).toHaveLength(1);
   runtime.close();
+  f.b.close();
+});
+
+const stopRows = (ledger: MemoryLedger | FileLedger, start = 0) =>
+  ledger
+    .entries()
+    .slice(start)
+    .map(({ record }) => record)
+    .filter(({ type, outcome }) => type === "gate-decision" && outcome === "stop");
+
+it.each([
+  "live",
+  "restarted",
+] as const)("keeps a due challenge while its exchange waits for an approval (%s)", async (mode) => {
+  const f = await dueChallenge();
+  let runtime = f.a;
+  const step = (type: "approval-pending" | "approval-resolved") =>
+    runtime["apply"](required(runtime.conversation(f.conversation)), {
+      type,
+      at: f.now().toISOString(),
+    });
+  step("approval-pending");
+  expect(runtime.conversation(f.conversation)?.phase).toBe("awaiting-approval");
+  if (mode === "restarted") {
+    runtime["persist"]();
+    runtime.close();
+    runtime = await f.open(offeror);
+  }
+  const { ledger } = required(f.stores.get(offeror.name));
+  const start = ledger.entries().length;
+  const retries = new AgreementRetries(runtime, f.now);
+  await retries.release();
+  expect(runtime.agreementMessages()).toMatchObject([{ id: f.id, state: "waiting" }]);
+  expect(retries.nextDue()).toBeUndefined();
+  const { wire } = required(runtime["state"].outbox[f.id]);
+  const request = {
+    messageId: f.id,
+    binding: "test",
+    externalId: "test",
+    wireDigest: wireDigest(wire),
+  };
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "test" }));
+  expect(await runtime.transmit(request, { send })).toMatchObject({ status: "waiting" });
+  expect(send).not.toHaveBeenCalled();
+  expect(runtime.mayRepeatReply(f.id)).toBe(false);
+  expect(stopRows(ledger, start)).toEqual([]);
+  step("approval-resolved");
+  expect(runtime.agreementMessages()).toMatchObject([{ id: f.id, state: "due" }]);
+  expect(await runtime.transmit(request, { send })).toMatchObject({ status: "sent" });
+  expect(send).toHaveBeenCalledOnce();
+  runtime.close();
+  f.b.close();
+});
+
+it("records one stop when a due challenge ends during its send and in the next round", async () => {
+  const f = await dueChallenge();
+  const { ledger } = required(f.stores.get(offeror.name));
+  const { wire } = required(f.a["state"].outbox[f.id]);
+  const start = ledger.entries().length;
+  let endTurn = () => {};
+  const turn = new Promise<void>((resolve) => {
+    endTurn = resolve;
+  });
+  let round: Promise<unknown> | undefined;
+  const result = await f.a.transmit(
+    { messageId: f.id, binding: "test", externalId: "test", wireDigest: wireDigest(wire) },
+    {
+      send: async (_, lastCheck) => {
+        void f.a["exclusive"](() => turn);
+        round = f.a.recover();
+        f.advance(1000);
+        setTimeout(endTurn, 20);
+        lastCheck();
+        return { outcome: "accepted", providerRef: "test" };
+      },
+    },
+  );
+  expect(result).toMatchObject({ status: "refused", reason: "expired" });
+  await round;
+  await f.a.recover();
+  expect(stopRows(ledger, start)).toMatchObject([{ reason: "expired" }]);
+  expect(f.due()).toBeUndefined();
+  f.a.close();
+  f.b.close();
+});
+
+it("keeps a closed exchange until the stop of its due challenge is recorded", async () => {
+  const f = await dueChallenge();
+  const { ledger } = required(f.stores.get(offeror.name));
+  f.a["closeLocally"](f.conversation, "refused", "closed for the test");
+  f.advance(90 * 24 * 3_600_000);
+  expect(f.now().getTime()).toBeGreaterThan(Date.parse(f.message.expiresAt));
+  const start = ledger.entries().length;
+  await f.a.compact();
+  expect(f.due()).toBeDefined();
+  expect(f.a["state"].outbox[f.id]).toBeDefined();
+  await f.a.recover();
+  expect(stopRows(ledger, start)).toMatchObject([{ reason: "expired" }]);
+  expect(f.due()).toBeUndefined();
+  f.a.close();
   f.b.close();
 });
 

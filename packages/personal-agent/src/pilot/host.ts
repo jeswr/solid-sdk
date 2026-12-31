@@ -486,20 +486,15 @@ export class AgentHost {
       for (const i of items) byId.set(i.id, i);
       this.#remember(items);
     }
-    // A challenge or a repeated reply can end while the items were prepared.
-    const visible = new Set(
-      all
-        .filter(({ id, kind }) =>
-          kind === "challenge" || this.#repeats.has(id) ? this.#mayOfferReply(id) : true,
-        )
-        .map(({ id }) => id),
-    );
+    // A challenge or a repeated reply can end at any time, so each one is asked when it is shown.
+    const shows = ({ id, kind }: OutboundMessage) =>
+      kind === "challenge" || this.#repeats.has(id) ? this.#mayOfferReply(id) : true;
     // Stop before the result bound; always return at least one item (its email payload is
     // dropped if needed — the signed envelope is what peers verify).
     const page: Json[] = [];
     let used = 1024;
     for (const m of window) {
-      let prepared = visible.has(m.id) ? byId.get(m.id) : undefined;
+      let prepared = shows(m) ? byId.get(m.id) : undefined;
       if (!prepared) continue; // could not be prepared (never expected): not shown, stays pending
       // Cached renderings may predate a revocation: re-check a protected disclosure NOW.
       const hold = this.agent.rt.disclosureHold(m.id);
@@ -518,21 +513,26 @@ export class AgentHost {
     }
     const last = page.at(-1)?.id as string | undefined;
     const after = last ? all.findIndex(({ id }) => id === last) + 1 : start + window.length;
-    const more = all.slice(after).some(({ id }) => visible.has(id));
+    const more = all.slice(after).some(shows);
+    const shown = new Set(page.map(({ id }) => id));
     if (more && !last) throw new Error("outbound page changed; list again");
     return {
       outbound: page,
-      total: visible.size,
+      total: all.filter((m) => shown.has(m.id) || shows(m)).length,
       ...(more && last ? { nextCursor: last } : {}),
       notice: NOT_SENT_NOTICE,
     };
   }
 
-  /** Record that these outbound messages were handed to a carrier. */
+  /**
+   * Record that these outbound messages were handed to a carrier. That can also be said of one that
+   * can't be offered any more: it left while it could.
+   */
   async ack(ids: readonly string[]): Promise<{ acknowledged: string[]; unknown: string[] }> {
-    const pending = new Set(this.undelivered().map((m) => m.id));
+    const { rt } = this.agent;
+    const pending = new Set(ids.filter((id) => rt.mayAcknowledge(id) || this.#repeats.has(id)));
     const known = ids.filter((id) => pending.has(id));
-    if (known.length > 0) await this.agent.rt.markHandedOff(known);
+    if (known.length > 0) await rt.markHandedOff(known);
     for (const id of known) {
       this.#prepared.delete(id);
       this.#repeats.delete(id);

@@ -461,6 +461,35 @@ it("shows a challenge again while it is open, and not afterwards", async () => {
   expect((await f.again()).outbound).toEqual([]);
 });
 
+it("leaves out a challenge that ends while the page is shown", async () => {
+  const f = await repeatedChallenge();
+  const other = { ...f.challenge, id: "urn:test:first", kind: "deliver" as const };
+  let slow = false;
+  using _ends = vi.spyOn(f.rt, "disclosureHold").mockImplementation((id) => {
+    // The first item of the page takes until the challenge is over.
+    if (slow && id === other.id) f.end();
+    return { protected: false, holds: true };
+  });
+  using _more = vi.spyOn(f.rt, "undeliveredOutbound").mockReturnValue([other]);
+  // Now both are prepared.
+  expect(await f.list()).toMatchObject({ total: 2 });
+  slow = true;
+  const listed = await f.list();
+  expect(listed).toMatchObject({ outbound: [{ id: other.id }], total: 1 });
+  expect(listed).not.toHaveProperty("nextCursor");
+});
+
+it("records a hand-off that is reported after the challenge is over", async () => {
+  const f = await repeatedChallenge();
+  const { id } = f.challenge;
+  f.end();
+  expect(f.host.undelivered()).toEqual([]);
+  const ack = () => f.host.call(() => f.host.ack([id, "urn:test:unknown"]));
+  expect(await ack()).toEqual({ acknowledged: [id], unknown: ["urn:test:unknown"] });
+  // It is known only until somebody has acknowledged it.
+  expect(await ack()).toEqual({ acknowledged: [], unknown: [id, "urn:test:unknown"] });
+});
+
 it("leaves out a challenge that ends while the list is prepared", async () => {
   const f = await repeatedChallenge();
   const mayRepeat = f.rt.mayRepeatReply.bind(f.rt);
