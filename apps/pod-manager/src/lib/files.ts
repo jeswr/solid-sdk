@@ -29,6 +29,7 @@
  * that guard exists for. `files.ts` does not re-check scope (the UI owns the
  * active-storage list); it assumes the caller already constrained the URL.
  */
+import { requireStrongEtag } from "@jeswr/pod-access/requests-solid";
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { Parser } from "n3";
 import { listContainer, type PodItem } from "./pod-data.js";
@@ -430,9 +431,13 @@ export function extensionChain(name: string): string {
 export async function deleteEntry(
   url: string,
   fetchImpl?: typeof fetch,
+  etag?: string,
 ): Promise<void> {
   const f = fetchImpl ?? fetch;
-  const res = await f(url, { method: "DELETE" });
+  const res = await f(url, {
+    method: "DELETE",
+    ...(etag ? { headers: { "if-match": etag } } : {}),
+  });
   if (res.ok || res.status === 404 || res.status === 410) return;
   throw new ResourceDeleteError(url, res.status);
 }
@@ -452,7 +457,10 @@ export async function copyResource(
 ): Promise<{ url: string }> {
   // Byte-exact: read the source as a Blob (never a text decode) so binary
   // resources — images, PDFs, audio — copy without corruption.
-  const src = await readBytes(from, fetchImpl);
+  return writeCopy(await readBytes(from, fetchImpl), to, fetchImpl);
+}
+
+async function writeCopy(src: RawBytes, to: string, fetchImpl?: typeof fetch) {
   await writeRaw(to, src.blob, {
     contentType: src.contentType ?? src.blob.type ?? "application/octet-stream",
     createOnly: true,
@@ -481,8 +489,15 @@ export async function renameResource(
   if (isContainerUrl(from)) {
     throw new Error("Folders can't be renamed yet — create a new folder and move items into it.");
   }
-  await copyResource(from, to, fetchImpl);
-  await deleteEntry(from, fetchImpl);
+  const source = await readBytes(from, fetchImpl);
+  if (!source.etag) throw new ResourceWriteError(from, 428);
+  try {
+    requireStrongEtag(source.etag);
+  } catch {
+    throw new ResourceWriteError(from, 428);
+  }
+  await writeCopy(source, to, fetchImpl);
+  await deleteEntry(from, fetchImpl, source.etag);
   return { url: to };
 }
 

@@ -1,0 +1,35 @@
+# AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
+# Saved by mashlib 3.1.2 on CSS 7. Local server replaced with pod.example.
+@prefix dc: <http://purl.org/dc/terms/>.
+@prefix ldp: <http://www.w3.org/ns/ldp#>.
+@prefix posix: <http://www.w3.org/ns/posix/stat#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+
+<> a ldp:Container, ldp:BasicContainer, ldp:Resource;
+    dc:modified "2026-12-31T00:07:51.245Z"^^xsd:dateTime;
+    posix:mtime 1798675671;
+    ldp:contains <Field%20notes%20%E2%80%93%20%C3%A9t%C3%A9.md>.
+<Field%20notes%20%E2%80%93%20%C3%A9t%C3%A9.md> a ldp:Resource, <http://www.w3.org/ns/iana/media-types/text/markdown#Resource>;
+    dc:modified "2026-12-30T23:51:32.708Z"^^xsd:dateTime;
+    posix:mtime 1798674692;
+    posix:size 34.
+<> ldp:contains <Curlews%20%2B%20sea.jpg>.
+<Curlews%20%2B%20sea.jpg> a ldp:Resource, <http://www.w3.org/ns/iana/media-types/image/jpeg#Resource>;
+    dc:modified "2026-12-31T00:07:51.140Z"^^xsd:dateTime;
+    posix:mtime 1798675671;
+    posix:size 47374.
+<> ldp:contains <At%20the%20shore.mp3>.
+<At%20the%20shore.mp3> a ldp:Resource, <http://www.w3.org/ns/iana/media-types/audio/mpeg#Resource>;
+    dc:modified "2026-12-31T00:07:51.245Z"^^xsd:dateTime;
+    posix:mtime 1798675671;
+    posix:size 80535.
+<> ldp:contains <Sea%20and%20sky.webm>.
+<Sea%20and%20sky.webm> a ldp:Resource, <http://www.w3.org/ns/iana/media-types/video/webm#Resource>;
+    dc:modified "2026-12-31T00:07:51.245Z"^^xsd:dateTime;
+    posix:mtime 1798675671;
+    posix:size 41292.
+<> ldp:contains <Leaf%208%25.jpg>.
+<Leaf%208%25.jpg> a ldp:Resource, <http://www.w3.org/ns/iana/media-types/image/jpeg#Resource>;
+    dc:modified "2026-12-31T00:07:51.140Z"^^xsd:dateTime;
+    posix:mtime 1798675671;
+    posix:size 50738.

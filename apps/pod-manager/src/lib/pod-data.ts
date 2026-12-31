@@ -143,10 +143,17 @@ export async function listContainer(
       isContainer: r.isContainer,
       modified: r.modified?.toISOString(),
       size: listedSize(r),
-      mimeType: r.mimeType,
+      mimeType: listedMediaType(r.mimeType),
     });
   }
   return out.sort(byContainerThenName);
+}
+
+// CSS 7 gives each child an IANA class. Only unwrap that exact class form.
+function listedMediaType(value: string | undefined): string | undefined {
+  if (!value) return value;
+  const match = /^https?:\/\/www\.w3\.org\/ns\/iana\/media-types\/([a-z0-9.+-]+\/[a-z0-9.+-]+)#Resource$/i.exec(value);
+  return match?.[1] ?? value;
 }
 
 const POSIX_SIZE = "http://www.w3.org/ns/posix/stat#size";
