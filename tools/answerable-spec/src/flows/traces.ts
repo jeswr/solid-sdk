@@ -278,7 +278,7 @@ export const SETTING: Setting = {
   requireNeedsId: true,
 };
 /** One text for one JSON value, whatever the order of its keys. */
-function sorted(value: unknown): string {
+export function sorted(value: unknown): string {
   return JSON.stringify(value, (_key, inner: unknown) =>
     typeof inner === "object" && inner !== null && !Array.isArray(inner)
       ? Object.fromEntries(Object.entries(inner).sort(([a], [b]) => (a < b ? -1 : 1)))
