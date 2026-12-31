@@ -222,3 +222,70 @@ it("shows it to everyone else without a way to change it", async () => {
   expect(canDescribeRoom({ ...own, solidOs: true }, ME)).toBe(false);
   expect(canDescribeRoom({ ...own, isDirect: true }, ME)).toBe(false);
 });
+
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
+it("lets the creator save a SolidOS title and shared settings from details", async () => {
+  const room = await mine.createRoom({ name: "Plum trees", members: [], solidOs: true });
+  const { host } = await show(room);
+  const details = host.querySelector("details") as HTMLDetailsElement;
+  expect(details?.querySelector("summary")?.textContent).toBe("SolidOS settings");
+  await click(details.querySelector("summary") as Element);
+  const save = () => named(host, "Save shared settings") as HTMLButtonElement;
+  await vi.waitFor(() => expect(save()).toBeDefined());
+  expect(save().disabled).toBe(true);
+  const title = host.querySelector<HTMLInputElement>('input[name="title"]') as HTMLInputElement;
+  expect(title.value).toBe("Plum trees");
+  await type(title, "Plum blossom");
+  await type(host.querySelector('input[type="number"]') as HTMLInputElement, "8");
+  const options = host.querySelectorAll('[role="combobox"]');
+  expect(options).toHaveLength(6);
+  await key(options[0] as HTMLElement, "ArrowDown");
+  const yes = [...document.querySelectorAll('[role="option"]')].find(
+    (item) => item.textContent === "On",
+  );
+  await key(yes as HTMLElement, "Enter");
+  expect(options[0]?.textContent).toContain("On");
+  await click(save());
+  await vi.waitFor(async () =>
+    expect(await mine.room(room.url)).toMatchObject({
+      name: "Plum blossom",
+      sharedSettings: { colorizeByAuthor: true, inlineImageHeightEms: 8 },
+    }),
+  );
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  await type(title, "Unsaved change");
+  await click(named(host, "Cancel") as Element);
+  expect(save().disabled).toBe(true);
+});
+
+it("shows shared SolidOS settings to visitors without offering to change them", async () => {
+  const room = await mine.createRoom({ name: "Shared", members: [BOB], solidOs: true });
+  await mine.setSolidOsDetails(room.url, { colorizeByAuthor: true, newestFirst: false });
+  const current = await mine.room(room.url);
+  for (const [shown, actor] of [
+    [current, BOB],
+    [{ ...current, remote: true }, ME],
+  ] as const) {
+    const { host, unmount } = await show(shown, actor);
+    expect(host.textContent).toContain("Colours by author");
+    expect(host.textContent).toContain("Newest first");
+    expect(host.textContent).toContain("On");
+    expect(host.textContent).toContain("Off");
+    expect(host.querySelector("form")).toBeNull();
+    await unmount();
+  }
+});
+
+it("keeps the SolidOS options open on a failed save", async () => {
+  const room = await mine.createRoom({ name: "Plum trees", members: [], solidOs: true });
+  const { host } = await show(room);
+  vi.spyOn(ChatClient.prototype, "setSolidOsDetails").mockRejectedValue(new Error("conflict"));
+  await vi.waitFor(() => expect(named(host, "Save shared settings")).toBeDefined());
+  const field = host.querySelector('input[type="number"]') as HTMLInputElement;
+  await type(field, "3");
+  await click(named(host, "Save shared settings") as Element);
+  await vi.waitFor(() =>
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("save"),
+  );
+  expect(field.value).toBe("3");
+});

@@ -46,6 +46,7 @@ import {
   type RoomAboutInput,
   roomSettings,
 } from "../lib/model";
+import type { SolidOsChanges } from "../lib/model/solid-os-settings";
 import { type Blocked, useBlockedPeople } from "./blocked";
 import { isContact } from "./contact-people";
 import { liveQueueFactory } from "./discard-unsent";
@@ -918,6 +919,10 @@ export function useChatActions() {
           await client.preferences.unmarkRead(url, at, before, unread);
           invalidate();
         };
+      },
+      async setSolidOsDetails(url: string, changes: SolidOsChanges) {
+        await client.setSolidOsDetails(url, changes);
+        invalidate();
       },
       /** The creator's new name or description for a room. */
       async describeRoom(url: string, about: RoomAboutInput) {

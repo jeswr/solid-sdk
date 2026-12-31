@@ -11,6 +11,7 @@ import { MAX_ROOM_DESCRIPTION, MAX_ROOM_NAME } from "../lib/model";
 import { useChat, useChatActions } from "../state/chat-context";
 import { RoomAvatar } from "./avatar";
 import { PersonName, RoomName } from "./chat-app";
+import { SolidOsSettings } from "./solid-os-settings";
 import "./chat-list.css";
 
 /** Whether `actor` may change what the room says of itself: its creator, in their own pod. */
@@ -182,7 +183,7 @@ export function RoomAbout({ room: read }: { room: Room }) {
           </>
         )}
         {!room.creator && made && `Made on ${formatDay(made)}`}
-        {/* A SolidOS chat names only its author; who else is in it isn't known. */}
+        {/* SolidOS lists visits, not who has access. */}
         {!room.isDirect && !room.solidOs && (
           <>
             {(room.creator || made) && " · "}
@@ -190,6 +191,7 @@ export function RoomAbout({ room: read }: { room: Room }) {
           </>
         )}
       </p>
+      {room.solidOs && <SolidOsSettings key={room.url} room={room} />}
     </section>
   );
 }
