@@ -152,6 +152,9 @@ as things to establish, without an order.
 | Outbound 5. Accountability | Authenticity, reliance, accountability |
 <!-- /generated:checks-and-layers -->
 
+The table has the ten numbered checks. Version 0.2 of the list of checks adds `conversation`,
+which runs between inbound checks 1 and 2 and draws on commitments.
+
 ## Conventions
 
 Earlier drafts called profiles "suites".

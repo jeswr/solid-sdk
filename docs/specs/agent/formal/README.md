@@ -257,7 +257,7 @@ first example of each kind with a zero-based event index.
 
 ```text
 SHACL: 0 findings
-Model: 125 clauses, 16 decision rules, 98 reason codes
+Model: 125 clauses, 17 decision rules, 99 reason codes
 Traces: 364 files, 8577 gate runs, 8508 gate decisions, 83 files with findings
   check-order: 130  age-check--baseline.json[45] owner-agent outbound-gate mandate after evidence
   context-reason: 42  mortgage-fee-refusals--receipt-differs--baseline.json[147] sams-agent inbound-gate check receipt-mismatch -> evidence-invalid

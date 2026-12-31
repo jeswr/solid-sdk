@@ -105,6 +105,7 @@ The words of the guards and effects are in RDF. Their meaning is code, in
 one with the reason. They are questions for the specification, not requirements.
 
 The revision of 30 December 2026 answers some of them, in CORE-M-11, CORE-M-12, CORE-M-14 to
-CORE-M-16, CORE-S-4 and the rounds rule of `signed-offer-acceptance` 0.2. It applies only to
-configurations that identify it. The recorded configurations came before it, and the model still
-follows the text that they select.
+CORE-M-16, CORE-S-4 and the rounds rule of `signed-offer-acceptance` 0.2. The revised Core rules
+apply to configuration versions first published after the revision. The commitments round rule
+applies where `signed-offer-acceptance` 0.2 is selected. The recorded configurations came before
+it, and the model still follows the text that they select.

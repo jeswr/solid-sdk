@@ -312,7 +312,7 @@ gate:outbound a ans:Gate ;
 
 # The headings of the section 5 tables differ from the registry labels.
 check:integrity ans:checkName "Integrity" ;
-    ans:question "Is the message intact, in its time window, not a changed copy of one seen before, meant for me, and whose key signed it?" .
+    ans:question "Is the message intact, in its time window or admissible late under CORE-IN-2, not a changed copy of one seen before, meant for me, and whose key signed it?" .
 check:conversation ans:checkName "Conversation" ;
     ans:question "Does this message fit the conversation?" .
 check:source ans:checkName "Trust framework" ;
@@ -437,7 +437,7 @@ rule:public-request-integrity a ans:CheckRule ; ans:atCheck check:integrity ;
     rdfs:comment "The order of failure codes CORE-IN-1 gives for the integrity check of a public request." ;
     ans:reasonOrder ( r:malformed r:unsigned-not-allowed r:wrong-audience r:expired r:replay-conflict ) .
 rule:delivery-order a ans:CheckRule ; ans:atCheck check:integrity ;
-    rdfs:comment "The order of the integrity sub-checks for a delivery (CORE-IN-2a): the proof where there is one, then the audience, then the time window with the late-final-answer exception in CORE-IN-2, then the replay key. An identical retry gives no verdict and no outcome." ;
+    rdfs:comment "The order of the integrity sub-checks for a delivery (CORE-IN-2a): the proof where there is one, then the audience, then the time window with the late-final-answer exception in CORE-IN-2, then the replay key. An identical retry gives no verdict and no outcome. An accept outside its own time window cannot be newly admitted. If the commitments profile requires an answer, the offeror handles the verified delivery under the profile's final-answer rules without running the conversation check. A stored final answer is released only for the exact acceptance." ;
     ans:reasonOrder ( r:bad-signature r:wrong-audience r:expired r:replay-conflict ) .
 rule:unknown-term a ans:CheckRule ; ans:atCheck check:terms ; ans:givesVerdict v:indeterminate ;
     rdfs:comment "A term the receiver does not understand." .
@@ -507,6 +507,8 @@ group:disclosure ans:appliesToCheck check:disclosure .
 group:outbound-mandate ans:appliesToCheck check:limits-approval .
 group:accountability ans:appliesToCheck check:evidence .
 r:configuration-mismatch ans:appliesToCheck check:integrity .
+# No room for the replay identity of a competing acceptance (Commitments, section 4).
+r:capacity ans:appliesToCheck check:integrity .
 r:protocol-violation ans:appliesToCheck check:conversation .
 r:conversation-closed ans:appliesToCheck check:conversation .
 r:unsupported-operation ans:appliesToCheck check:conversation .

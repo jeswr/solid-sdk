@@ -153,7 +153,7 @@ table. A value that the table does not list for a gate is a defect.
 |---|---|---|---|---|---|
 | Inbound | Admit | `admit` | `pass` | Final | CORE-C-2 |
 | Inbound | Ask for more | `ask-more` | `ask-more` | Final for this message. The reply is a `challenge`. The answer is a new message and a new gate run | CORE-C-3, CORE-IN-8, CORE-IN-10, CORE-IN-20, CORE-IN-21 |
-| Inbound | Refuse | `refuse` | `fail` | Final for the message, subject to the competing-acceptance rule in Commitments §4 under `signed-offer-acceptance` 0.2. | CORE-C-3, and any `fail` |
+| Inbound | Refuse | `refuse` | `fail` | Final | CORE-C-3, and any `fail` |
 | Inbound | Hold for the principal | `ask-principal` | `ask-principal` | A hold (CORE-C-7) | CORE-IN-19 and CORE-IN-22 only |
 | Outbound | Go | `go` | `pass` | Final | CORE-C-2 |
 | Outbound | Step-up authorization | `ask-principal` | `ask-principal` | A hold (CORE-C-7). It is the outcome of this gate run and is not final for the action | CORE-C-3, CORE-OUT-7, CORE-OUT-8, CORE-OUT-15 |
@@ -296,16 +296,19 @@ because the gate records no `decision` and no verdict for it.
 <!-- generated:inbound-checks from docs/specs/agent/formal by tools/answerable-spec. Do not edit here. -->
 | # | Check | Question |
 |---|---|---|
-| 1 | Integrity | Is the message intact, in its time window, not a changed copy of one seen before, meant for me, and whose key signed it? |
+| 1 | Integrity | Is the message intact, in its time window or admissible late under CORE-IN-2, not a changed copy of one seen before, meant for me, and whose key signed it? |
 | 2 | Trust framework | Do I accept this source for this kind of claim, for the task in hand? |
 | 3 | Mandate | Is the sending agent acting for who it says, and may that party deal with me in this context? |
 | 4 | Conditions of use | Can I keep the terms attached to this data, and are they compatible with what I need it for? |
 | 5 | Reliance | Is this data good enough for the task: fresh enough, produced in an acceptable way, sure enough, and consistent with what I already hold? |
 <!-- /generated:inbound-checks -->
 
+The numbered table gives the five original inbound checks. Under checks 0.2, `conversation`
+runs between integrity and the trust framework.
+
 In the words of the W3C Verifiable Credentials Data Model, integrity is *verification*: is
-this authentic and current. The other four are *validation*: does it meet this receiver's
-rules. Deciding to accept an issuer is validation, not verification.
+this authentic and current. The later inbound checks are *validation*: does it meet this
+receiver's rules. Deciding to accept an issuer is validation, not verification.
 
 **Conversation.** Under checks 0.2, `conversation` runs in ordinary inbound evaluation after
 integrity passes and before the trust framework check. It decides whether the message may come
@@ -344,14 +347,19 @@ next in the exchange.
   outstanding challenge's deadline gives `expired` where CORE-M-15 applies. Apply the same
   deadline when evaluation resumes after a hold.
 
+  For a proposal whose link and round otherwise fit, apply the profile's round limit before the
+  per-conversation message limit.
+
   Apply the commitments rules for a settled offer before this list. An invalid withdrawal gives
   `protocol-violation` before the closed-exchange test. Once the peer, closure and digest checks
   pass, an acceptance naming the expired open offer gives `expired` before the remaining fit
   checks.
 
-- *Indeterminate.* A different acceptance from the verified offeree gives `indeterminate` with
-  `missing-context` while a live decision on an acceptance of the same offer is pending. This
-  ends the new acceptance's run with `refuse`. Commitments §4 governs the provisional reply.
+- *Indeterminate.* Under `signed-offer-acceptance` 0.2, after integrity passes and before the
+  fit-failure list is applied, a different acceptance from the verified offeree gives
+  `indeterminate` with `missing-context` while a live decision on an acceptance of the same
+  unsettled offer is pending, including after the offer's deadline. This ends the new
+  acceptance's run with `refuse`. Commitments §4 governs the provisional reply.
 
 - *Replies.* An otherwise reply-eligible signed opening under a free identifier may receive a
   reply even when it fails to fit. An opening under another peer's identifier receives no reply.
@@ -419,6 +427,10 @@ next in the exchange.
      fails with `replay-conflict` and the message is refused. The first message, its
      outcome and its reply stand.
   A redelivery is subject to the same time-window rule, including the exception in CORE-IN-2.
+  An `accept` outside its own time window cannot be newly admitted. If the commitments profile
+  requires an answer, the offeror handles the verified delivery under the profile's final-answer
+  rules without running the conversation check. A stored final answer is released only for the
+  exact acceptance.
   A value that a profile issues to be used once, such as a nonce in a challenge
   or the key of a payment order, is a different thing: any second use of it fails with
   `replay-conflict`.
@@ -971,9 +983,15 @@ versions keep their prior rules (CORE-L-15).
   either check list. Under either list, Direct HTTP can carry the provisional reply to a
   competing acceptance in the same exchange. When `signed-offer-acceptance` 0.2 runs under either
   check list, a retained acceptance holds back a competing acceptance only while a live decision
-  on it is pending.
+  on it is pending. Under `signed-offer-acceptance` 0.2 the reference engine retains the replay
+  identity of a competing acceptance under either check list, and under configurations without a
+  check-list pin. An identical repeat is evaluated afresh.
+- The reference engine does not yet follow the Core revision of 30 December 2026 for a later
+  `describe`, for notices about one, for an exchange that both sides open at once, and for an
+  exchange that has only been silent.
 - CORE-IN-2a says that the exception for a late final answer in CORE-IN-2 applies before the replay
   check. It also points to the replay rules for competing acceptances under
-  `signed-offer-acceptance` 0.2.
+  `signed-offer-acceptance` 0.2, and it says how an `accept` outside its own time window is
+  handled.
 - CORE-IN-16 says how unstructured content that is not admitted as evidence may reach the core.
   It said before that only admitted content does, which UNS-2 and CORE-E-5 contradict.

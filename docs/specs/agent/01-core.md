@@ -225,9 +225,9 @@ treats them.
   profile requires. Unless it is a correction, `inReplyTo` MUST name the request or the offer
   that made the delivery due. A structured correction MUST identify the same request or duty and
   match its recorded operation and basis. Its `inReplyTo` MUST name the peer's outstanding
-  challenge that declined the delivery or reopened the answered request. The correction uses
-  that challenge's nonce for CORE-IN-2a. Each message reference MUST name the intended message
-  in the same conversation.
+  challenge that declined the delivery or reopened the answered request. The receiver uses the
+  nonce of the outstanding challenge named by `inReplyTo` for its single-use check. Each message
+  reference MUST name the intended message in the same conversation.
 - **CORE-M-12.** A `refuse`, `unsupported` or `indeterminate` MUST name in `ref` a message the
   recipient sent in the same conversation. That message can be the recipient's own `describe`: a
   `refuse` that names it is valid. If it passes the inbound checks, the recipient MUST accept
@@ -260,11 +260,12 @@ treats them.
   invocation in the same conversation. Apart from these, its operation, purpose, basis and input
   MUST stay the same, except for what the challenge asks to change. A challenge that asks for a
   stronger approval asks for new approval evidence and for no other change. The answer is a new
-  message with its own identifier and time window. Once CORE-IN-2a has been applied, the
-  receiver MUST evaluate the answer before the time that the `needs` state, on its own clock,
-  and check that time again when it resumes after a hold. At or after that time it MUST refuse
-  the answer with `expired`. The same holds for a `deliver` that corrects another after a
-  challenge.
+  message with its own identifier and time window. After checking integrity and handling any
+  redelivery under the applicable rules, for a fresh answer that satisfies the applicable
+  conversation and challenge-binding rules, the receiver MUST check the challenge deadline
+  stated in `needs` on its own clock, both on evaluation and on resumption after a hold. At or
+  after that deadline it MUST refuse the answer with `expired`. The same holds for a `deliver`
+  that corrects another after a challenge.
 - **CORE-M-16. What a receipt reports.** A `receipt` MUST identify one subject as its profile
   defines. It acknowledges an `accept` only if it is admitted as the verified offeror's answer
   to that exact `accept` under the commitments profile. A receipt for performance alone never
@@ -514,11 +515,11 @@ outcome for the action: the action ends in go or in stop (CORE-E-14).
   narrower than it holds it. A chain of delegation MUST name each link, so that a receiver
   can see who acted for whom. An agent MUST NOT act as its principal; it acts for them.
 - **CORE-S-4.** Silence alone ends no conversation, offer, request or agreement. An agent MAY
-  discard the state of a conversation that it can recover from its record or no longer needs.
-  It MUST stay able to decide on a valid later message. So it keeps what it needs for open
+  discard the state of a conversation that it can recover from its record or no longer needs. It
+  MUST stay able to decide on a valid later message. So it keeps what it needs for open
   requests, challenges and offers, for holds and how they closed, for replies it owes, for an
-  `accept` with no final answer and a withdrawal that can cross it, and for duties that
-  remain. CORE-IN-2a and CORE-R-6 still apply.
+  `accept` with no final answer and a withdrawal that can cross it, and for duties that remain.
+  The applicable replay and CORE-R-6 retention rules still apply.
 
 ## 6. The principal's own list, lookups and separation
 

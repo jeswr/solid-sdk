@@ -12,7 +12,7 @@ deriving DecidableEq, Repr
 
 /-- The checks of the engine, settlement included (section 5). -/
 inductive Check where
-  /-- Is the message intact, in its time window, not a changed copy of one seen before, meant for me, and whose key signed it? -/
+  /-- Is the message intact, in its time window or admissible late under CORE-IN-2, not a changed copy of one seen before, meant for me, and whose key signed it? -/
   | integrity
   /-- Does this message fit the conversation? -/
   | conversation
