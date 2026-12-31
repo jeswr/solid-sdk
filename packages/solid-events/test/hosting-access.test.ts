@@ -1703,6 +1703,43 @@ describe.each(models)("%s hosted deletion", (model) => {
     expect(pod.writes).toEqual([]);
   }, 90000);
 
+  it("keeps the invitation and log if a broken pointer hides the private registration", async () => {
+    const pod = await readyToDelete(model);
+    const { access, paths, plan, guard } = pod;
+    const original = structuredClone(pod.files);
+    for (const url of [profile, indexes.prefs]) {
+      pod.restore(original);
+      pod.put(url, await profileCard());
+      await expect(access.deleteHostedEvent(plan, guard), url).rejects.toThrow();
+      expect(pod.writes).toEqual([]);
+      expect(pod.get(indexes.index).body).toContain(paths.eventUrl);
+      expect(pod.files.has(paths.log)).toBe(true);
+    }
+    pod.restore(original);
+    await access.deleteHostedEvent(plan, guard);
+    await assertDeleted(pod);
+  }, 30000);
+
+  it("keeps the log if the approved private index changes after deleting the invitation", async () => {
+    const pod = await readyToDelete(model);
+    const { access, paths, plan, guard } = pod;
+    const original = pod.get(profile).body;
+    const replacement = await profileCard([SOLID.privateTypeIndex, `${settings}other.ttl`]);
+    pod.hooks.after = ({ url, method }) => {
+      if (url === paths.eventUrl && method === "DELETE") pod.put(profile, replacement);
+    };
+    await expect(access.deleteHostedEvent(plan, guard)).rejects.toThrow();
+    expect(pod.get(indexes.index).body).toContain(paths.eventUrl);
+    expect(pod.get(paths.log).etag).toBe(plan.logEtag);
+    pod.hooks.after = undefined;
+    const reopened = createHostingAccess(pod.config, paths.eventUrl);
+    await expect(reopened.deleteHostedEvent(plan, guard)).rejects.toThrow();
+    expect(pod.get(paths.log).etag).toBe(plan.logEtag);
+    pod.put(profile, original);
+    await access.deleteHostedEvent(plan, guard);
+    await assertDeleted(pod);
+  }, 30000);
+
   it("keeps the log when unregister is refused and finishes without the invitation", async () => {
     const pod = await readyToDelete(model);
     const { access, paths, plan, guard } = pod;
