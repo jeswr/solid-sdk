@@ -668,6 +668,8 @@ it("preserves fields from a newer workbook when a reader later makes an unrelate
   const next = {
     ...base,
     future,
+    emptySetting: null,
+    calculationSettings: { iterativeCalculation: true, future },
     resources: [resource, rule],
     sheets: { data: { ...data, future } },
   };
@@ -683,6 +685,8 @@ it("preserves fields from a newer workbook when a reader later makes an unrelate
     engine.adopt?.(next, '"next"');
     const expected = {
       future,
+      emptySetting: null,
+      calculationSettings: { iterativeCalculation: true, future },
       resources: expect.arrayContaining([
         resource,
         expect.objectContaining({ name: rule.name, extra: 5, id: "rules" }),

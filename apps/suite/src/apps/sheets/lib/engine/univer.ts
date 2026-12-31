@@ -314,8 +314,18 @@ export const mountUniver: MountEngine = async (container, options) => {
   // Univer serialises the resources of installed plugins only. Carry other
   // resources through unchanged, starting from the sanitised input on every load.
   let originalResources: IWorkbookData["resources"];
+  let emptyFields: Record<string, unknown>;
+  let originalCalculation: Record<string, unknown>;
   const createGrid = (clean: Partial<IWorkbookData>) => {
     originalResources = clean.resources;
+    // The grid skips null fields and normalises calculation options to the
+    // ones it understands. Sheets doesn't edit the workbook's calculation
+    // settings, so an unrelated change should keep them as supplied.
+    const fields = Object.entries(clean);
+    emptyFields = Object.fromEntries(fields.filter(([, value]) => value === null));
+    originalCalculation = Object.fromEntries(
+      fields.filter(([key]) => key === "calculationSettings" || key === "dateSystem"),
+    );
     return univerAPI.createWorkbook(clean);
   };
   let workbook = createGrid(prepareGrid(options.snapshot));
@@ -1140,7 +1150,9 @@ export const mountUniver: MountEngine = async (container, options) => {
     );
     const data: Snapshot = JSON.parse(
       JSON.stringify({
+        ...emptyFields,
         ...live(),
+        ...originalCalculation,
         resources: kept?.length ? [...(resources ?? []), ...kept] : resources,
       }),
     );

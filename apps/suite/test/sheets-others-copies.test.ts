@@ -1221,6 +1221,29 @@ it("leaves a replaced cell record intact when the private copy finishes", async 
   }
 });
 
+it("keeps only the last cell value committed while the writer is closing", async () => {
+  const here = await shared();
+  const { service, opened } = await here.visit();
+  const writer = await service.collaborate?.(opened.container, opened.snapshot, false, true);
+  if (!writer) throw new Error("Expected a writer");
+  const { mirror } = writer as unknown as { mirror: Awaited<ReturnType<typeof openLocalMirror>> };
+  const save = vi.spyOn(mirror, "set");
+  try {
+    writer.readOnly = true;
+    write(writer, "");
+    expect(save).not.toHaveBeenCalled();
+    write(writer, "In progress");
+    write(writer, "Final words");
+    await writer.flush().catch(() => {});
+    const held = await cellCopies(mirror);
+    expect(held.records.size).toBe(1);
+    expect(held.cells.map(({ row }) => row)).toEqual([["Data", "A2", "Final words"]]);
+  } finally {
+    save.mockRestore();
+    await writer.destroy().catch(() => {});
+  }
+});
+
 it("keeps the private words in memory when a device cannot store a second copy", async () => {
   const here = await shared();
   const { service, opened } = await here.visit();

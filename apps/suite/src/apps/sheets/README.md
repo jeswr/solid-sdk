@@ -242,21 +242,26 @@ with its cell log and shows the saved layout. The reader sees new, moved, rename
 tabs, charts, sizes, frozen panes, merged cells, formatting, validation and saved filters.
 Comment text and replies still come from the comments store. Their anchors travel with the
 workbook. The grid keeps the selected sheet by ID while it exists. If it goes away, another
-sheet opens. A fresh grid has its own undo history. Charts and resources from newer versions
-stay in the file even when this editor cannot display them.
+sheet opens. A fresh grid has its own undo history. An unrelated edit keeps unfamiliar
+charts, resources, calculation options and explicit null settings from the latest file.
 
 An explicit lack of Write on either authoritative resource opens the editor view only. A
 permanent refusal of a later save (400, 403, 405, 413, 415 or 422) locks the grid and stops
 the writer, including when the device reconnects, the tab closes or focus returns. An expired
-session, rate limit, server error or full storage can still be retried. The writer keeps the unsaved snapshot and its original
-validator apart from the revisions arriving for display. A newer read supersedes a slow
-reply. The editor never folds a reader's private cells into the live grid.
+session, rate limit, server error or full storage can still be retried. The writer keeps the
+unsaved snapshot and its original validator apart from the revisions arriving for display.
+A newer read supersedes a slow reply. The editor never folds a reader's private cells into
+the live grid.
 
 - **Keep my changes as a copy** creates a separate workbook in the person's own storage.
   The copy and Excel download can start with **On this device**. This sheet lists the
   different unsent values by sheet and original address, with formulae as text. The reader
   compares the identities of cell entries with the log's confirmed clocks before comparing
   words. Someone replacing a previously saved cell does not turn its old value into a draft.
+  Each tab keeps its own refused values in the workbook's device database. Two unsent
+  values at one address can both appear. A copy only clears the records it includes.
+  A cell still being typed is finished locally after uploads stop. On reconnect, Sheets
+  checks an offline edit before accepting another device's value at the same address.
 - A tab that never reached the file can appear as **Recovered sheet 1**. A log alone has
   no tab names. Checkpoints use `layoutSheets` to distinguish unplaced imports from tabs
   the owner removed. Older checkpoints use the keys in `sheets`. Imports stay recoverable
@@ -266,9 +271,11 @@ reply. The editor never folds a reader's private cells into the live grid.
   under a separate key for each tab in the account's local workbook registry. A copy of
   that version keeps its sheets and charts as they were. **View unsaved versions** gives
   access to those files when there are also unsent cells or the shared file is editable
-  again. A failed upload leaves the version available. If local storage fails, keep a copy
-  or download it before closing the tab.
-- An open chart draft keeps its title and range available to copy. Replies stay attached to
+  again. Copying the cell values alone leaves the earlier layout available. A failed upload
+  leaves the version available too. If the only layout is in memory, the copy includes it
+  with the refused words. Save a copy or download it before closing that tab.
+- An open chart draft keeps its title and range available to copy. After a restore it
+  cannot change or delete a chart in the replacement file. Replies stay attached to
   their threads across grid changes. A new comment needs a fresh cell selection when the
   grid it started on has been replaced.
 
@@ -277,11 +284,13 @@ the view may be out of date. **Reload** opens the shared workbook again without 
 the held edit. After a restore, the grid follows the new instance and keeps the old one
 separate. An interrupted connection can recover through the normal checks.
 
-**Check access** asks again with the account already authorised for this workbook. Once Write
-returns, **Keep a copy and edit here** saves the private work before reopening the shared
-file for fresh edits. Opening a shared workbook never gives permission to publish a refused
-edit. Each shared editor feeds its device mirror in one direction, so compaction cannot send
-another tab's edits. Copy cleanup checks the instance, the edits and the saved contents.
+**Check access** asks again with the account already authorised for this workbook. If that
+read fails, the current grid stays open and **Open with your account** asks for permission
+again. Once Write returns, **Keep a copy and edit here** saves the private work before
+reopening the shared file for fresh edits. Opening a shared workbook never gives permission
+to publish a refused edit. Each shared editor feeds its device mirror in one direction, so
+compaction cannot send another tab's edits. Copy cleanup checks the instance, the edits and
+the saved contents.
 Web Locks coordinate it with open editors and sign-out. A newer edit in another tab stays
 on the device. The owner's own workbook keeps its existing queue and retry behaviour.
 
@@ -292,8 +301,9 @@ A workbook the account can no longer read shows an error on opening. The local c
 remain available to the same account when it regains access. A refused list drops cached
 titles for this account.
 
-The two-account browser journey in `e2e/live/documents-together.spec.ts` changes sharing on a
-real server. `e2e/sheets/shared-reading.spec.ts` covers two tabs on the same device, and
+The two-account browser journeys in `e2e/live/documents-together.spec.ts` change sharing on
+a real server, follow tabs and charts, renew consent and resume editing after a private
+copy. `e2e/sheets/shared-reading.spec.ts` covers two tabs on the same device, and
 `e2e/sheets/states.spec.ts` covers refused edits, imports and recovery across reloads.
 
 At phone widths there is the Menu button, a toolbar that scrolls sideways, a single-line
