@@ -18,7 +18,7 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { Check, ListChecks, Plus, X } from "lucide-react";
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { keepKeyboard, watchKeyboardFields } from "@/shell/phone/keyboard";
 import { RequiresOnline, useNeedsConnection } from "@/shell/sync/requires-online";
 import { classifyChatError, type Message } from "../lib/client";
@@ -34,7 +34,7 @@ import {
   type PollVote,
 } from "../lib/model";
 import { personLabel } from "../lib/text";
-import { useChat, useChatActions, useDraft } from "../state/chat-context";
+import { useChat, useChatActions } from "../state/chat-context";
 import { pollDraftKey } from "../state/local-state";
 import { ChatAvatar } from "./avatar";
 import { useProfile } from "./chat-app";
@@ -359,8 +359,12 @@ export function PollButton({
   const [open, setOpen] = useState(false);
   const key = pollDraftKey(room);
   const { local, session } = useChat();
-  const [stored, setStored] = useDraft(key);
-  const draft = pollDraft(stored);
+  const viewed = useSyncExternalStore(
+    local.subscribe,
+    () => local.draftEntry(key),
+    () => undefined,
+  );
+  const draft = pollDraft(viewed?.text ?? "");
   const { question, rows, multiple, attempt } = draft;
   const [problem, setProblem] = useState<{ text: string; field?: string }>();
   const [sending, setSending] = useState(false);
@@ -388,7 +392,7 @@ export function PollButton({
       !next.rows.some((row) => row.text) &&
       next.rows.length === 2 &&
       !next.multiple;
-    setStored(empty ? "" : JSON.stringify(next));
+    void local.savePollDraft(key, empty ? "" : JSON.stringify(next), false, viewed);
     setProblem(undefined);
   };
   const add = () => {
@@ -419,8 +423,13 @@ export function PollButton({
       const poll = pollInput(draft);
       const sending = attempt ?? { id: crypto.randomUUID(), at: new Date().toISOString() };
       const snapshot = JSON.stringify({ question, rows, multiple, attempt: sending });
-      const revision = await local.savePollDraft(key, snapshot, true);
-      if (session.active?.() === false) return;
+      const revision = await local.savePollDraft(key, snapshot, true, viewed);
+      if (
+        !revision ||
+        local.draftEntry(key).version !== viewed?.version ||
+        session.active?.() === false
+      )
+        return;
       await onCreate(poll, { id: sending.id, at: new Date(sending.at) });
       await local.clearSentPoll(key, revision);
       if (session.active?.() === false) return;
@@ -433,8 +442,9 @@ export function PollButton({
             ? "You don't have access"
             : "Couldn't create the poll. Your answers are still here. Try again.",
       });
+    } finally {
+      setSending(false);
     }
-    setSending(false);
   };
   return (
     <Dialog open={open} onOpenChange={(now) => !sending && setOpen(now)}>
@@ -523,7 +533,9 @@ export function PollButton({
             </div>
           </div>
           <p className="chat-poll-problem" role="alert" id={`${id}-problem`}>
-            {problem?.text}
+            {problem?.text ??
+              (viewed?.unsavedFrom &&
+                "Couldn't save this poll on this device. Keep this tab open and try again.")}
           </p>
           <DialogFooter data-form-actions="">
             <Button

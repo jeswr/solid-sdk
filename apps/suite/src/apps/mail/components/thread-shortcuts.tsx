@@ -36,13 +36,14 @@ export interface ThreadKeys {
   answer?: (mode: ReplyMode) => void;
   star?: () => void;
   unread?: () => void;
+  snooze?: () => void;
   archive?: () => void;
   spam?: () => void;
   remove?: () => void;
 }
 /** Each key once: as the list hands it on, as it is registered, what it is called, what it does. */
 function bindings(keys: ThreadKeys) {
-  const { answer, star, unread, archive, spam, remove } = keys;
+  const { answer, star, unread, snooze, archive, spam, remove } = keys;
   return [
     { key: "j", keys: "j", label: "Next conversation", run: keys.next },
     { key: "k", keys: "k", label: "Previous conversation", run: keys.previous },
@@ -57,6 +58,7 @@ function bindings(keys: ThreadKeys) {
       : []),
     ...(star ? [{ key: "s", keys: "s", label: "Star or unstar", run: star }] : []),
     ...(unread ? [{ key: "U", keys: "shift+u", label: "Mark unread", run: unread }] : []),
+    ...(snooze ? [{ key: "b", keys: "b", label: "Snooze", run: snooze }] : []),
     ...(archive ? [{ key: "e", keys: "e", label: "Archive", run: archive }] : []),
     ...(spam ? [{ key: "!", keys: "shift+!", label: "Report spam", run: spam }] : []),
     ...(remove

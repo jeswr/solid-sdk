@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 "use client";
+import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppFrame } from "@/shell/app-frame";
@@ -13,6 +14,7 @@ import { OFFLINE_DAYS } from "../state/offline-mail";
 import { useFreshContacts } from "../state/people";
 import { useSearchFocus } from "../state/search-focus";
 import { searchItems } from "../state/search-items";
+import { SignatureContext, useSignature } from "../state/signature";
 import { MailSidebar } from "./sidebar";
 import { ComposeKey } from "./thread-shortcuts";
 
@@ -66,8 +68,10 @@ function HeaderSearch() {
 }
 function MailChrome({ children }: { children: ReactNode }) {
   useFreshContacts();
-  const { patches, offlineCopy } = useMail();
-  const searching = usePathname() === "/mail/search";
+  const { patches, offlineCopy, client, session, account, accountReady } = useMail();
+  const signature = useSignature(client, session, account, accountReady);
+  const pathname = usePathname();
+  const searching = pathname === "/mail/search";
   const query = useSearchParams().get("q") ?? "";
   const saving = patches.some((patch) => patch.confirmedAt === undefined);
   return (
@@ -95,7 +99,14 @@ function MailChrome({ children }: { children: ReactNode }) {
           device. You can read it; changes can be made when you're back online.
         </p>
       )}
-      {children}
+      {pathname !== "/mail/settings" &&
+        (signature.conflict !== undefined || (signature.error && signature.editor.pendingSave)) && (
+          <p role="status" className="mail-offline-notice">
+            {signature.conflict !== undefined ? "Your signatures differ." : signature.error}{" "}
+            <Link href="/mail/settings">Check your signature</Link>
+          </p>
+        )}
+      <SignatureContext.Provider value={signature.editor}>{children}</SignatureContext.Provider>
     </AppFrame>
   );
 }

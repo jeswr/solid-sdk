@@ -18,6 +18,7 @@ import {
 } from "@jeswr/suite-ui";
 import {
   Archive,
+  Clock,
   File,
   Inbox,
   Mail,
@@ -36,12 +37,14 @@ import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 import { useRoutePathname } from "@/lib/route-params";
 import { sessionToast } from "@/lib/session/session-toast";
+import { leaveBy, mayLeave } from "@/shell/lib/leave-warning";
 import { type FolderView, mailErrorMessage } from "../lib/client";
 import { useAccounts, useFolders, useMail } from "../state/mail-context";
 import { MailAsync } from "./async";
 
 const ICONS = {
   inbox: Inbox,
+  snoozed: Clock,
   starred: Star,
   sent: Send,
   drafts: File,
@@ -90,8 +93,16 @@ export function MailSidebar() {
           <Select
             value={account}
             onValueChange={(value) => {
-              setAccount(value);
-              router.push("/mail/inbox");
+              // Changing account replaces the editor before navigation. If the
+              // browser couldn't keep an edit, save it or offer to stay here.
+              const choose = () => {
+                if (session.active?.() === false) return;
+                setAccount(value);
+                router.push("/mail/inbox");
+              };
+              leaveBy(choose, () => {
+                if (mayLeave()) choose();
+              });
             }}
           >
             <SelectTrigger aria-label="Mail account">

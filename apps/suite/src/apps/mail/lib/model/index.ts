@@ -16,6 +16,7 @@ export * from "./operations.js";
 export * from "./paths.js";
 export * from "./recent.js";
 export * from "./serialise.js";
+export * from "./snooze.js";
 export * from "./thread.js";
 export * from "./typeIndex.js";
 export * from "./vocab.js";

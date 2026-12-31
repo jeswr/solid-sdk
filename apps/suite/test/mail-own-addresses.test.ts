@@ -10,6 +10,7 @@ import {
   OwnerAddressLimitError,
   readOwnerAddresses,
   recordOwnerAddresses,
+  settingsDocument,
 } from "../src/apps/mail/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { act, click, h, mount } from "./drive-ui-dom";
@@ -20,7 +21,11 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   toast: mocks.toast,
 }));
-const session = { webId: "https://mail.example/me", storageUrl: "https://mail.example/" };
+const session = {
+  mode: "demo",
+  webId: "https://mail.example/me",
+  storageUrl: "https://mail.example/",
+};
 vi.mock("../src/apps/mail/state/mail-context", () => ({
   useMail: () => ({
     client,
@@ -257,4 +262,55 @@ describe("MailSettings", () => {
     await settle();
     await view.unmount();
   });
+});
+
+it("keeps the actual signature editor usable after a refusal and offers both conflicting texts", async () => {
+  localStorage.clear();
+  const view = await mount(h(MailSettings));
+  try {
+    await settle();
+    const field = view.host.querySelector("textarea")!;
+    const write = (text: string) =>
+      act(() => {
+        Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")!.set?.call(
+          field,
+          text,
+        );
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    const flush = async () => {
+      await act(() => window.dispatchEvent(new Event("focus")));
+      await settle();
+    };
+    const url = settingsDocument(client.root(account));
+    const signature = async () =>
+      (await client.store.load(url)).mailbox.findSettings(url)?.signature;
+    vi.spyOn(client.store, "saveVersion").mockRejectedValueOnce(new MailError("forbidden", 403));
+    await write("First line\nSecond line");
+    await flush();
+    expect(view.host.querySelector('[role="alert"]')?.textContent).toContain(
+      "You don't have access",
+    );
+    expect(field.value).toBe("First line\nSecond line");
+    await click(button(view.host, "Retry"));
+    await settle();
+    expect(await signature()).toBe(field.value);
+    expect(view.host.querySelector('[role="alert"]')).toBeNull();
+    const changed = await client.store.load(url);
+    const long = "B".repeat(2000);
+    changed.mailbox.createSettings(url).signature = long;
+    await client.store.save(changed);
+    await write("Here");
+    await flush();
+    expect(field.value).toBe("Here");
+    expect(view.host.querySelector("pre")?.textContent).toBe(long);
+    expect(button(view.host, "Keep my text")).toBeTruthy();
+    await click(button(view.host, "Use the pod version"));
+    expect(field.value).toBe(long);
+    expect(await signature()).toBe(long);
+    expect(view.host.querySelector("pre")).toBeNull();
+  } finally {
+    await view.unmount();
+    localStorage.clear();
+  }
 });

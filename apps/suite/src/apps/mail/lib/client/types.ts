@@ -3,6 +3,9 @@
 import type { ChangeResult, Place, SavedDraft } from "../model";
 import type { QuotedText } from "../quotes";
 export interface FolderView {
+  /** The Inbox also supplies the virtual Snoozed view. */
+  nextReturn?: Date;
+  sleeping?: { total: number; unread: number };
   iri: string;
   key: string;
   title: string;
@@ -12,9 +15,14 @@ export interface FolderView {
   total: number;
   unread: number;
 }
-export interface ThreadRow {
+export interface Conversation {
+  snoozedUntil?: Date | undefined;
+  /** Inbox members when the person chose this conversation. New replies stay awake. */
+  inboxMessages?: readonly string[];
   iri: string;
   subject: string;
+}
+export interface ThreadRow extends Conversation {
   /** Who wrote, the latest first; "me" for the reader. */
   participants: string[];
   /** Who it went to, when only the reader wrote in it. */
@@ -32,6 +40,7 @@ export interface ThreadRow {
 }
 /** A message of a conversation, as far as filing it goes. */
 export interface FiledMessage {
+  snoozedUntil?: Date | undefined;
   iri: string;
   labels: string[];
   read: boolean;
@@ -53,9 +62,14 @@ export interface AttachmentView {
 }
 export interface MessageView {
   iri: string;
+  /** The message version used to check an original file's reply header. */
+  etag?: string | null;
   from: string;
+  /** Null when the sender has no usable email address. */
+  senderEmail?: string | null;
   /** Sent from one of the reader's own addresses, whatever name the message gives its sender. */
   fromMe: boolean;
+  replyTo?: string[];
   to: string[];
   cc: string[];
   /** Only a copy of one's own message says so. */
@@ -82,9 +96,9 @@ export interface MessageView {
 }
 /** Where each message is kept: its new places for a move, its old ones for Undo. */
 export type Placement = { iri: string; places: Place[] }[];
-export interface ThreadView {
-  iri: string;
-  subject: string;
+export interface ThreadView extends Conversation {
+  /** Used to distinguish the header as sent from where Reply will go. */
+  ownAddresses?: ReadonlySet<string>;
   messages: MessageView[];
 }
 export type BatchResult = ChangeResult;

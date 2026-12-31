@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { createOutbox, type OutboxItem, outboxStoreLock } from "@jeswr/suite-sdk/offline";
 import { ChatLocalState } from "./local-state";
 import {
@@ -228,7 +229,10 @@ export async function countUnsentChat(
   idb?: IDBFactory,
   includeLocal = true,
 ): Promise<number> {
-  let count = includeLocal ? countLocalUnsentChat(account.webId) : 0;
+  // Sign-out asks for the queue alone before counting local drafts once per WebID.
+  const local = new ChatLocalState(account.webId);
+  await local.clearAbandonedPollMarkers();
+  let count = includeLocal ? local.unsentCount() : 0;
   await eachQueue(account, idb, false, (_, rows) => {
     count += rows.length;
   });
@@ -237,10 +241,35 @@ export async function countUnsentChat(
 
 /**
  * How many unsent messages a WebID keeps in localStorage (legacy queue copies and non-empty
- * drafts), whichever storage they were typed for. Never throws.
+ * drafts), whichever storage they were typed for. This synchronous snapshot counts uncertain
+ * markers while their check runs. Sign-out awaits the check in countUnsentChat first.
  */
 export function countLocalUnsentChat(webId: string): number {
-  return new ChatLocalState(webId).unsentCount();
+  const local = new ChatLocalState(webId);
+  void local.clearAbandonedPollMarkers();
+  return local.unsentCount();
+}
+
+/** Keep just the IDs, never the words, while another tab finishes importing its copies.
+ * Direct sends can add to the same room without taking the migration lock. */
+function captureLocalMessages(local: ChatLocalState) {
+  const copies = (room: string) => {
+    const value = local.read("outbox", room);
+    return Array.isArray(value) ? value : undefined;
+  };
+  const rooms = local.pendingRooms().map((room) => ({
+    room,
+    ids: new Set(copies(room)?.map((row) => row?.localId)),
+  }));
+  return () => {
+    for (const { room, ids } of rooms) {
+      const current = copies(room);
+      if (!current?.length || !ids.size) continue;
+      const keep = current.filter((row) => !ids.has(row?.localId));
+      if (!keep.length) local.removeOutbox(room);
+      else if (keep.length !== current.length) local.write("outbox", room, keep);
+    }
+  };
 }
 
 /**
@@ -259,8 +288,13 @@ export async function discardUnsentChat(
   idb?: IDBFactory,
   includeLocal = true,
 ): Promise<void> {
+  // Cancel waiting poll edits immediately. A later sign-in can already have new drafts
+  // by the time the queue migration lock is available.
+  const local = includeLocal ? new ChatLocalState(account.webId) : undefined;
+  local?.discardUnsent(["draft"]);
+  const discardCopies = local && captureLocalMessages(local);
   const run = async () => {
-    if (includeLocal) new ChatLocalState(account.webId).discardUnsent();
+    discardCopies?.();
     await eachQueue(account, idb, true, async (outbox, rows, whole) => {
       if (whole) await outbox.purge();
       else for (const row of rows) await outbox.discard(row.id);
@@ -270,8 +304,8 @@ export async function discardUnsentChat(
   // before this discard cannot write it back after it (review r8 L3). Replays and status
   // updates need no fence: the purge waits for the queue's replay lock, and solid-offline never
   // writes a status back to a record that is gone.
-  const locks = webLocks();
   try {
+    const locks = webLocks();
     if (locks) await locks.request(chatMigrateLock(account.webId), run);
     else await run();
   } catch {

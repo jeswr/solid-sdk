@@ -5,7 +5,13 @@ import { messageSlug } from "@jeswr/pod-connectors/mail";
 import { parseMailbox, serialiseToTurtle } from "@jeswr/solid-mail";
 import { expect, type Page, test } from "@playwright/test";
 import { editSavedPod, savedPod } from "../demo-storage";
-import { importSampleMailbox, openThread, resetMailDemo } from "./helpers";
+import {
+  allowMailFaults,
+  importSampleMailbox,
+  mailFault,
+  openThread,
+  resetMailDemo,
+} from "./helpers";
 
 // Reply and forward from an imported message (sst-usc2).
 test.use({ locale: "en" });
@@ -20,6 +26,58 @@ const answer = (page: Page, action: string) =>
     .getByRole("link", { name: action, exact: true });
 
 const invoice = "Bicycle service invoice 2026-031";
+
+test("Retry checks a legacy reply address and Reply keeps the address shown", async ({ page }) => {
+  const pod = await savedPod(page);
+  const url = new URL(messageSlug("imported", "<dinner@example.org>"), pod.root).href;
+  const response = await pod.fetch(url);
+  const mailbox = await parseMailbox(await response.text(), url);
+  const message = mailbox.message(`${url}#it`);
+  expect(message.replyTo.size).toBe(0);
+  const original = message.encoding;
+  if (!original) throw new Error("The sample has no original message");
+  // Keep the message version stable while it is opened.
+  message.setRead(true, new Date());
+  expect(
+    (
+      await pod.fetch(url, {
+        method: "PUT",
+        headers: {
+          "content-type": "text/turtle",
+          "if-match": response.headers.get("etag") as string,
+        },
+        body: serialiseToTurtle(mailbox),
+      })
+    ).ok,
+  ).toBe(true);
+  const raw = await pod.fetch(original);
+  expect(
+    (
+      await pod.fetch(original, {
+        method: "PUT",
+        headers: {
+          "content-type": "message/rfc822",
+          "if-match": raw.headers.get("etag") as string,
+        },
+        body: `Reply-To: desk@example.org\r\n${await raw.text()}`,
+      })
+    ).ok,
+  ).toBe(true);
+  await editSavedPod(page, () => pod.snapshot());
+  await allowMailFaults(page);
+  await page.reload();
+  await mailFault(page, "original");
+  await openThread(page, "Dinner on Friday?");
+  const notice = page.locator(".mail-reply-destination");
+  await expect(notice).toContainText("Couldn't check the reply address");
+  await mailFault(page, "");
+  await notice.getByRole("button", { name: "Retry" }).click();
+  await expect(notice).toHaveText("Reply to: desk@example.org");
+  await mailFault(page, "original");
+  await answer(page, "Reply").click();
+  await expect(page.getByLabel("To", { exact: true })).toHaveValue("desk@example.org");
+  await expect(notice).toContainText("desk@example.org");
+});
 
 test("Reply and Reply all use the saved reply address when the original file is missing", async ({
   page,
@@ -149,4 +207,33 @@ test("saving a forward attaches the original file to the draft, and it is still 
   await expect(page.getByLabel("Subject", { exact: true })).toHaveValue(`Fwd: ${invoice}`);
   await expect(files.getByRole("listitem")).toHaveText(/^invoice-2026-031\.pdf · \d/);
   await expect(files.getByRole("button", { name: "Remove invoice-2026-031.pdf" })).toBeVisible();
+});
+
+test("Reply-To is visible before and after choosing Reply", async ({ page }) => {
+  await page.goto("/mail/import");
+  await page.getByLabel("Mailbox file", { exact: true }).setInputFiles({
+    name: "query.eml",
+    mimeType: "message/rfc822",
+    buffer: Buffer.from(
+      [
+        "From: Pat <pat@example.org>",
+        "To: Robin <robin@example.org>",
+        "Reply-To: Pat <desk@example.org>",
+        "Subject: A different desk",
+        "Message-ID: <desk@example.org>",
+        "",
+        "Question",
+      ].join("\r\n"),
+    ),
+  });
+  await page.getByRole("button", { name: "Import mailbox", exact: true }).click();
+  await page.getByRole("link", { name: "Open Inbox", exact: true }).click();
+  await openThread(page, "A different desk");
+  await expect(page.locator(".mail-reply-destination")).toHaveText("Reply to: desk@example.org");
+  await page.getByRole("button", { name: "More about this message", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Show details" }).click();
+  await expect(page.getByRole("definition").filter({ hasText: "desk@example.org" })).toBeVisible();
+  await answer(page, "Reply").click();
+  await expect(page.getByLabel("To", { exact: true })).toHaveValue("desk@example.org");
+  await expect(page.locator(".mail-reply-destination")).toContainText("desk@example.org");
 });

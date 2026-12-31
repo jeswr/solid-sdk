@@ -1,6 +1,20 @@
 // AUTHORED-BY Claude Opus 5.5
 import { type ImportedMail, MAX_OWNER_ADDRESSES } from "../model";
 
+export function address(iri: string): string {
+  const value = iri.replace(/^mailto:/i, "");
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    // Keep a malformed address visible. Reply validation still rejects it.
+    return value;
+  }
+}
+/** The reader's own addresses, lower case: the WebID and the account's recorded addresses. */
+export type Own = ReadonlySet<string>;
+export const isOwn = (iri: string | undefined, owner: Own) =>
+  iri !== undefined && owner.has(address(iri).toLowerCase());
+
 /** A bare, lower-case address from a `mailto:` IRI. */
 export function bareAddress(iri: string): string {
   return decodeURIComponent(iri.replace(/^mailto:/i, "")).toLowerCase();

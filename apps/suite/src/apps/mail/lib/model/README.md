@@ -81,7 +81,7 @@ otherwise contains a readable HTML-to-text fallback. HTML must be sanitised befo
 HTML-derived bodies that exceed the shared scanner's visible-text or input-scan limit append
 `HTML_TEXT_TRUNCATION_NOTICE` on its own paragraph; `parseEmail` and `importMbox` expose
 `bodyTruncated: true` on those per-message results. Full HTML and raw source remain available.
-Decoded From/To/Cc display names are retained as typed address metadata, and attachment
+Decoded From/Reply-To/To/Cc display names are retained as typed address metadata, and attachment
 metadata includes the decoded byte size.
 Generated identifiers use reversible tilde escaping, avoiding encoded path delimiters while
 retaining original Message-IDs and folder titles as metadata. System folders use reserved
@@ -132,3 +132,38 @@ retain their output; the cap and malformed-input behavior prevent hostile rescan
 
 Search includes orphan rows, tolerating the same unavailable thread metadata as folder lists.
 Counts and paging index message/thread membership once per loaded snapshot.
+
+## Account settings and message headers
+
+`settingsDocument(mailRoot(storageUrl, account))` chooses
+`mail/<escaped account>/settings.ttl`. The document IRI itself is the subject.
+Use the typed `settings` reader and `createSettings` writer from Mailbox 1.1.0.
+Keep the other data in that document. Check the Unicode code point length before
+assigning a signature. The model clears a value over 2,000 points. An unreadable
+stored signature must be left alone.
+
+`parseEmail` uses the same MIME parser, group expansion and address conversion for
+Reply-To as for To and Cc. Keep Reply-To outside both `identity` and `contentName`.
+A second export may change that header. It must find the existing message, including
+one that lacked a Message-ID, and must never redirect future replies to it. An old
+import can still supply the header from its own original file. Check the record before
+creating an original. If an earlier attempt left only the file, recover the reply
+addresses and names from that file after checking the content identity.
+
+## Inbox membership
+
+Use `snooze.ts` for the physical Inbox check, the conversation's return time and
+the clock comparison. `snoozeGroups` identifies mixed times in snapshots for search,
+address suggestions and Ask. `sleepingMessages` checks those groups against available
+thread documents. Missing threads leave each message on its own, as in the Inbox.
+With a thread index use `returnTime` on the row.
+Only a common future time on every Inbox member hides the conversation. This lets a
+new reply wake it even when its Date header is old. It also keeps an incompletely
+snoozed conversation visible. Ignore Spam and Trash and leave drafts untouched.
+
+Snoozing writes only `Message.snoozedUntil`. Preserve both directions of folder
+membership and all read flags. A conditional retry must still find the message in
+the Inbox with the expected previous value. Returning needs no write. Keep an
+elapsed time for ordering and the quiet return label. An absent or malformed value
+has no effect. The virtual Snoozed key reads the Inbox document and must never be
+persisted as a folder.

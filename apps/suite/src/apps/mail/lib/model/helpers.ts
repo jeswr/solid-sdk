@@ -5,6 +5,7 @@ import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory } from "n3";
 import type { MailboxDataset } from "./mailbox.js";
 import type { Message } from "./message.js";
+import { inboxFolder, inboxMember, returnTime, snoozed } from "./snooze.js";
 import type { Thread } from "./thread.js";
 
 /**
@@ -48,6 +49,20 @@ function addMember<T>(index: Map<string, Set<T>>, key: string, value: T): void {
 /** Counts describe the loaded snapshot; dangling membership is counted but not assumed unread. */
 export function folderCounts(mailbox: MailboxDataset) {
   const index = threadIndex(mailbox);
+  const hidden = new Set<string>();
+  let sleepingUnread = 0;
+  let nextReturn: Date | undefined;
+  const now = Date.now();
+  for (const row of index.rows) {
+    const until = returnTime(row.messages);
+    if (!snoozed(until, now)) continue;
+    if (!nextReturn || until < nextReturn) nextReturn = until;
+    if (row.messages.some((message) => !message.isRead)) sleepingUnread++;
+    for (const message of row.messages) {
+      if (!inboxMember(message.folderIris)) continue;
+      hidden.add(message.value);
+    }
+  }
   const memberships = new Map<string, Set<string>>();
   for (const m of index.messages.values())
     for (const folder of m.folderIris) addMember(memberships, folder, m.value);
@@ -56,10 +71,11 @@ export function folderCounts(mailbox: MailboxDataset) {
   );
   return [...mailbox.folders].map((folder) => {
     const shown = shownIn(folder.value);
+    const inbox = inboxFolder(folder.value);
     const members = new Set(
       [...folder.messageIris, ...(memberships.get(folder.value) ?? [])].filter((iri) => {
         const message = index.messages.get(iri);
-        return !message || shown(message);
+        return !message || (shown(message) && !(inbox && hidden.has(iri)));
       }),
     );
     const unreadThreads = new Set<string>();
@@ -72,6 +88,9 @@ export function folderCounts(mailbox: MailboxDataset) {
     }
     return {
       folder,
+      ...(inbox && nextReturn
+        ? { nextReturn, sleeping: { total: hidden.size, unread: sleepingUnread } }
+        : {}),
       total: members.size,
       unread,
       unreadThreads: unreadThreads.size,
@@ -135,19 +154,35 @@ function threadIndex(mailbox: MailboxDataset) {
     }
   return { messages, rows, byMessage };
 }
-export function pageThreads(mailbox: MailboxDataset, folder: string, offset = 0, limit = 50) {
+export function pageThreads(
+  mailbox: MailboxDataset,
+  folder: string,
+  offset = 0,
+  limit = 50,
+  sleeping = false,
+) {
   if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1)
     throw new TypeError("Invalid page");
   const members = snapshot(mailbox.findFolder(folder)?.messageIris);
   const shown = shownIn(folder);
   const inFolder = (m: Message) => (members.has(m.value) || m.folderIris.has(folder)) && shown(m);
+  const inbox = inboxFolder(folder);
+  const now = Date.now();
   const threads = threadIndex(mailbox)
     .rows.filter((row) => row.messages.some(inFolder))
     .map((row) => {
       row.messages.sort(byDate);
-      return { row, date: sent(row.messages.at(-1)) };
-    });
-  threads.sort((a, b) => b.date - a.date || a.row.id.localeCompare(b.row.id));
+      const until = inbox ? returnTime(row.messages) : undefined;
+      return {
+        row,
+        date: until?.getTime() ?? sent(row.messages.at(-1)),
+        hidden: snoozed(until, now),
+      };
+    })
+    .filter((entry) => entry.hidden === sleeping);
+  threads.sort(
+    (a, b) => (sleeping ? a.date - b.date : b.date - a.date) || a.row.id.localeCompare(b.row.id),
+  );
   const next = offset + limit;
   return {
     items: threads.slice(offset, next).map(({ row }) => row),

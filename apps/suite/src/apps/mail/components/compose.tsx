@@ -16,6 +16,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -44,7 +45,7 @@ import {
 } from "../lib/model";
 import { useMail } from "../state/mail-context";
 import { usePeople } from "../state/people";
-import { readSignature, signed, writingEnd } from "../state/signature";
+import { signed, useSignature, writingEnd } from "../state/signature";
 import { ConfirmDelete } from "./filing";
 import { Handoff } from "./handoff";
 import { RecipientField } from "./recipient-field";
@@ -152,7 +153,7 @@ export function ComposePage() {
   return <ComposeForm key={id} start={shown.start} onCreated={onCreated} />;
 }
 function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: string) => void }) {
-  const { client, account: current, settledAccount, invalidate, session } = useMail();
+  const { client, account: current, accountReady, settledAccount, invalidate, session } = useMail();
   const live = () => session.active?.() !== false;
   const notify = sessionToast(session);
   const router = useRouter();
@@ -161,13 +162,24 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   const answering = isReplyMode(mode) ? draftRef(start.reply) : null;
   const [saved, setSaved] = useState<SavedDraft | null>(null);
   const [needsCopy, setNeedsCopy] = useState(false);
+  const [redirected, setRedirected] = useState<string[]>();
+  const [answeredDraft, setAnsweredDraft] = useState<string>();
+  const [headerError, setHeaderError] = useState<string>();
   /** A reply is saved in the answered message's account; it joins that conversation. */
   const [target, setTarget] = useState<{ account: string; inReplyTo?: string } | null>(null);
   /** A forward not saved yet: the message whose files the first save copies onto the draft. */
   const [carry, setCarry] = useState<{ from: string; count: number }>();
   /** People are read only once someone types an address; it can be a large read. */
   const [wantPeople, setWantPeople] = useState(false);
-  const [signature] = useState(() => readSignature(session));
+  const { editor: signatureEditor } = useSignature(
+    client,
+    session,
+    target?.account ?? current,
+    !editing && (answering ? !!target : accountReady !== false),
+  );
+  const signature = accountReady === false && !target ? "" : signatureEditor.forComposer;
+  const touched = useRef(false);
+  const originalBody = useRef("");
   const [fields, setFields] = useState<Fields>({
     to: start.to,
     cc: "",
@@ -293,11 +305,17 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   useEffect(() => {
     // A renewed connection replaces the client in an open form. Reply details
     // seed it only once, before the person can type or change recipients.
-    if (ready || !answering || !isReplyMode(mode)) return;
+    if (status !== "loading" || !answering || !isReplyMode(mode)) return;
     let live = true;
     void replyPrefill(client, answering, mode).then(
       (prefill) => {
         if (!live) return;
+        if (prefill.replyError) {
+          setLoadError(prefill.replyError);
+          setStatus("failed");
+          return;
+        }
+        setRedirected(prefill.replyTo);
         setTarget({
           account: prefill.account,
           ...(prefill.inReplyTo ? { inReplyTo: prefill.inReplyTo } : {}),
@@ -305,13 +323,14 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
         if (prefill.carries) setCarry({ from: answering, count: prefill.carries });
         // A text field drops carriage returns, so the quote has to match without them.
         const text = prefill.text.replace(/\r\n/g, "\n");
+        originalBody.current = text;
         setFolded(prefill.inReplyTo ? text : "");
         const next = {
           to: prefill.to.join(", "),
           cc: prefill.cc.join(", "),
           bcc: "",
           subject: prefill.subject,
-          text: signed(signature, text),
+          text,
         };
         setFields(next);
         setSavedFields(next);
@@ -334,7 +353,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
     return () => {
       live = false;
     };
-  }, [client, answering, mode, signature, ready]);
+  }, [client, answering, mode, status]);
   useEffect(() => {
     if (ready || !editing) return;
     let live = true;
@@ -345,6 +364,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
         setSaved({ iri: draft.iri, etag: draft.etag });
         setFiles(draft.attachments);
         answer.current = draft.inReplyTo !== undefined;
+        setAnsweredDraft(draft.inReplyTo);
         setFolded(answer.current ? replyQuote(draft.text) : "");
         const next = {
           to: draft.to.join(", "),
@@ -370,7 +390,38 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
       live = false;
     };
   }, [client, editing, ready]);
+  // The original may have gone since this reply was saved. Its header is a notice
+  // only. Opening the draft never waits for it or replaces the saved recipients.
+  useEffect(() => {
+    if (!answeredDraft || headerError) return;
+    let live = true;
+    void replyPrefill(client, answeredDraft, "reply").then(
+      (original) => {
+        if (!live) return;
+        setHeaderError(original.replyError);
+        setRedirected(original.replyTo);
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [answeredDraft, client, headerError]);
+  // A late signature is part of the initial form, never a new edit. A reply must first know
+  // which account it is in. Keep the exact quote even when the person has unfolded it.
+  useLayoutEffect(() => {
+    if (!ready || editing || touched.current || saved || busy || creation.current) return;
+    const text = signed(signature, originalBody.current);
+    const insert = (old: Fields) => (old.text === text ? old : { ...old, text });
+    setFields(insert);
+    setSavedFields(insert);
+  }, [ready, editing, saved, busy, signature]);
+  useLayoutEffect(() => {
+    if (ready && fields.text && !editing && !touched.current && !saved)
+      box.current?.setSelectionRange(0, 0);
+  }, [ready, editing, saved, fields.text]);
   const change = (key: keyof Fields) => (value: string) => {
+    touched.current = true;
     if (key === "to" || key === "cc" || key === "bcc") setWantPeople(true);
     setFields((current) => ({ ...current, [key]: value }));
   };
@@ -792,6 +843,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
         <p className="mail-error" role="alert">
           {loadError}
         </p>
+        {answering && <Button onClick={() => setStatus("loading")}>Retry</Button>}
         <a className="mail-action-link" href="/mail/compose">
           Start a new message
         </a>
@@ -855,6 +907,25 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
             }
           }}
         >
+          {headerError && (
+            <div className="mail-reply-destination" role="alert">
+              {headerError}{" "}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setHeaderError(undefined)}
+              >
+                Retry
+              </Button>
+            </div>
+          )}
+          {redirected && (
+            <p className="mail-reply-destination">
+              Reply to: <bdi dir="ltr">{redirected.join(", ")}</bdi>. The sender asked for replies
+              at a different address.
+            </p>
+          )}
           <Label htmlFor={ids.to}>To</Label>
           <RecipientField
             id={ids.to}

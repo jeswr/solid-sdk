@@ -4,12 +4,14 @@
 // AUTHORED-BY GPT-6.3 Astra
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { DataFactory, Store } from "n3";
+import { createConcurrentMapper } from "@/lib/parallel";
 import { changeMessage, systemFolder } from "./changes.js";
 import { folderCounts, pageThreads, threadMessages } from "./helpers.js";
-import { MailError, type MailStore } from "./io.js";
+import { type LoadedMail, MailError, type MailStore } from "./io.js";
 import { MailboxDataset } from "./mailbox.js";
 import type { Message } from "./message.js";
 import { documentOf } from "./paths.js";
+import { sleepingMessages, snoozeGroups } from "./snooze.js";
 
 export { documentOf } from "./paths.js";
 
@@ -53,7 +55,13 @@ export async function loadFolders(store: MailStore, root: string) {
   const combined = combine([folders, messages, threads, members]);
   return folderCounts(combined);
 }
-export async function loadThreads(store: MailStore, folderIri: string, offset = 0, limit = 50) {
+export async function loadThreads(
+  store: MailStore,
+  folderIri: string,
+  offset = 0,
+  limit = 50,
+  sleeping = false,
+) {
   const folder = await store.recall(documentOf(folderIri));
   const messages = await snapshotPresent(
     store,
@@ -78,14 +86,21 @@ export async function loadThreads(store: MailStore, folderIri: string, offset = 
     folderIri,
     offset,
     limit,
+    sleeping,
   );
 }
+// Several conversation plans can be reading their members at once. Bound the
+// workers across snapshots, without queuing one promise per message in a mailbox.
+const readTogether = createConcurrentMapper(12);
+
 export async function loadThread(
   store: MailStore,
   threadIri: string,
   versions?: Map<string, string | null>,
 ) {
-  const thread = await store.recall(documentOf(threadIri));
+  const thread = (
+    await readTogether([threadIri], (iri) => store.recall(documentOf(iri)))
+  )[0] as LoadedMail;
   const message = thread.mailbox.findMessage(threadIri);
   if (message) {
     versions?.set(documentOf(threadIri), thread.etag);
@@ -99,6 +114,15 @@ export async function loadThread(
   );
   return threadMessages(combine([thread.mailbox, messages]), threadIri);
 }
+/** Keep even missing thread lookups for grouping search hits in the same snapshot. */
+export async function loadSnoozes(store: MailStore, messages: Iterable<Message>) {
+  const groups = snoozeGroups(messages);
+  const checked = new Set([...groups.mixed.keys()].map(documentOf));
+  const threads = await snapshotPresent(store, [...checked], true);
+  const sleeping = sleepingMessages(groups, (iri) => !!threads.findThread(iri));
+  return { checked, threads, sleeping };
+}
+
 /**
  * Every message of the conversations these messages belong to, by conversation. One whose
  * document can't be read is left out. `loaded` are messages already read.
@@ -107,11 +131,13 @@ export async function loadConversations(
   store: MailStore,
   loaded: MailboxDataset,
   messages: readonly Message[],
+  snoozes: Awaited<ReturnType<typeof loadSnoozes>>,
 ): Promise<Map<string, Message[]>> {
   const wanted = new Set(messages.flatMap((m) => m.partOfThread ?? []));
-  const threads = await snapshotPresent(store, [...wanted].map(documentOf), true);
+  const remaining = [...wanted].map(documentOf).filter((url) => !snoozes.checked.has(url));
+  const threads = await snapshotPresent(store, remaining, true);
   const known = new Map([...loaded.messages].map((message) => [message.value, message]));
-  const members = [...threads.threads]
+  const members = [...threads.threads, ...snoozes.threads.threads]
     .filter((thread) => wanted.has(thread.value))
     .map((thread) => [thread.value, [...thread.messageIris]] as const);
   const missing = members.flatMap(([, iris]) => iris.filter((iri) => !known.has(iri)));
@@ -156,7 +182,7 @@ export async function snapshotPresent(
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(12, unique.length) }, worker));
+  await readTogether(Array.from({ length: Math.min(12, unique.length) }), worker);
   return new MailboxDataset(dataset, DataFactory);
 }
 function combine(datasets: MailboxDataset[]): MailboxDataset {

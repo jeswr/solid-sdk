@@ -999,3 +999,53 @@
     background: none;
   }
 }
+
+.mail-signature-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.mail-reply-destination {
+  overflow-wrap: anywhere;
+  padding: 0.55rem 0.8rem;
+  border-inline-start: 3px solid currentColor;
+  font-weight: 500;
+}
+.mail-return {
+  display: block;
+  font-size: var(--text-xs);
+  margin-top: var(--space-1);
+}
+.mail-snooze[role="dialog"] {
+  max-height: 90dvh;
+  overflow-y: auto;
+  gap: var(--space-2);
+}
+.mail-snooze .mail-preset {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 44px;
+}
+.mail-snooze-actions {
+  position: sticky;
+  z-index: 1;
+  bottom: 0;
+  display: flex;
+  justify-content: end;
+  gap: var(--space-2);
+  padding-block: var(--space-2);
+  background: var(--surface);
+}
+/* While typing, keep the interpreted time, any error and Save above the keyboard. */
+html[data-phone-keyboard] .mail-snooze .mail-preset {
+  display: none;
+}
+@media (max-width: 639px) {
+  html:not([data-phone-keyboard]) .mail-snooze[role="dialog"] {
+    top: auto;
+    bottom: env(safe-area-inset-bottom);
+    translate: -50% 0;
+    padding: var(--space-4);
+  }
+}

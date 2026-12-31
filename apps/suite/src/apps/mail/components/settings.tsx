@@ -9,38 +9,67 @@ import { useLeftUnsaved } from "@/shell/unsaved/use-left-unsaved";
 import { mailErrorMessage } from "../lib/client";
 import { MAX_OWNER_ADDRESSES } from "../lib/model";
 import { useMail } from "../state/mail-context";
-import { MAX_SIGNATURE, readSignature, saveSignature } from "../state/signature";
+import { useSignature } from "../state/signature";
 
 /** Saved as it is typed, so there is nothing to lose by leaving the page. */
 function Signature() {
-  const { session } = useMail();
-  const [text, setText] = useState(() => readSignature(session));
-  const [saved, setSaved] = useState<boolean>();
-  const ids = { text: useId(), help: useId() };
+  const { client, session, account, accountReady } = useMail();
+  const { editor, text, status, error, conflict } = useSignature(
+    client,
+    session,
+    account,
+    accountReady,
+  );
+  const ids = { text: useId(), help: useId(), length: useId() };
+  const length = Array.from(text).length;
   return (
     <section className="mail-form" aria-labelledby={ids.text}>
       <AppHeading level={2} id={ids.text}>
         Signature
       </AppHeading>
       <p id={ids.help}>
-        Goes at the end of each message you start, where you can still change it. It is kept on this
-        device until you sign out.
+        Added to new messages and replies. Changes are saved automatically for {account} on all your
+        devices.
       </p>
       <Textarea
         dir="auto"
         aria-labelledby={ids.text}
-        aria-describedby={ids.help}
+        aria-describedby={`${ids.help} ${ids.length}`}
+        aria-invalid={length > editor.limit}
         rows={4}
-        maxLength={MAX_SIGNATURE}
-        value={text}
-        onChange={(event) => {
-          setText(event.target.value);
-          setSaved(saveSignature(session, event.target.value));
-        }}
+        disabled={accountReady === false}
+        value={accountReady === false ? "" : text}
+        onChange={(event) => editor.edit(event.target.value)}
       />
-      <p className="mail-muted" role="status">
-        {saved ? "Saved" : saved === false ? "This browser doesn't let Mail keep a signature." : ""}
+      <p id={ids.length} className="mail-muted">
+        {length} of {editor.limit} characters
       </p>
+      <p className="mail-muted" role="status">
+        {accountReady === false ? "Checking mail account…" : status}
+      </p>
+      {error && (
+        <div role="alert">
+          {error}{" "}
+          <Button variant="outline" onClick={() => void editor.sync()}>
+            Retry
+          </Button>
+        </div>
+      )}
+      {conflict !== undefined && (
+        <div>
+          <p role="alert">Your signature is different on another device. Your text is above.</p>
+          <p>On your pod</p>
+          <pre dir="auto" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+            {conflict || "No signature"}
+          </pre>
+          <div data-form-actions className="mail-signature-actions">
+            <Button onClick={() => void editor.keepMine()}>Keep my text</Button>
+            <Button variant="outline" onClick={editor.usePod}>
+              Use the pod version
+            </Button>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
@@ -50,7 +79,7 @@ function Signature() {
  * all. Import learns them; here the owner adds the ones it missed and removes wrong ones.
  */
 export function MailSettings() {
-  const { client, session, account, invalidate } = useMail();
+  const { client, session, account, accountReady, settledAccount, invalidate } = useMail();
   const notify = sessionToast(session);
   const leftUnsaved = useLeftUnsaved(session);
   const [addresses, setAddresses] = useState<string[]>();
@@ -70,14 +99,18 @@ export function MailSettings() {
     let live = true;
     setAddresses(undefined);
     setLoadError("");
-    client.ownerAddresses(account).then(
+    const load = async () => {
+      if (accountReady === false) await settledAccount();
+      return live ? client.ownerAddresses(account) : [];
+    };
+    load().then(
       (found) => live && setAddresses(found),
       (failure: unknown) => live && setLoadError(mailErrorMessage(failure)),
     );
     return () => {
       live = false;
     };
-  }, [client, account, attempt]);
+  }, [client, account, accountReady, settledAccount, attempt]);
   const edit = async (change: { add?: string[]; remove?: string[] }, done: string) => {
     if (busy) return false;
     setBusy(true);

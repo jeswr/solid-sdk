@@ -70,8 +70,9 @@ function replyDraft(
         return true;
       })
       .map((value) => ({ ...value }));
+  const fromMe = seen.has(key(original.from.email));
   let to = unique(original.replyTo ?? [original.from]);
-  if (to.length === 0) to = unique(original.to ?? []);
+  if (to.length === 0) to = unique(fromMe ? (original.to ?? []) : [original.from]);
   if (all) to.push(...unique(original.to ?? []));
   const cc = all ? unique(original.cc ?? []) : [];
   requireInput(to.length + cc.length > 0, "recipients");

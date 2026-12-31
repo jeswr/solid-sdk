@@ -9,6 +9,7 @@ import {
   draftThreading,
   folderIriFromKey,
   isReplyMode,
+  legacyReplyTo,
   MailClient,
   OwnerTally,
   originalOf,
@@ -18,13 +19,18 @@ import {
 } from "../src/apps/mail/lib/client";
 import {
   accountDocument,
+  documentOf,
   type ImportedMail,
   MAX_OWNER_ADDRESSES,
   MailboxDataset,
   MailError,
+  OtherMessageError,
+  parseEmail,
+  persistImportedMail,
   readOwnerAddresses,
   recordOwnerAddresses,
 } from "../src/apps/mail/lib/model";
+import { mailAddressName } from "../src/apps/mail/lib/model/client-support";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
 const root = "https://reply.demo.pod/";
@@ -256,12 +262,26 @@ describe("reply prefill", () => {
       subject: `List\n${header}`,
       body: "Reply-To: body@example.org\n\nHello",
     });
-    async function answer(header: string, from = MAILS[0]!.from) {
+    async function answer(header: string, from = MAILS[0]!.from, legacy = false) {
       const pod = createDemoPod({ root });
       const client = new MailClient(pod.fetch, root);
-      await client.importMailbox(account, chunks(mbox([{ ...list(header), from }])));
+      expect(
+        await client.importMailbox(account, chunks(mbox([{ ...list(header), from }]))),
+      ).toMatchObject({
+        messages: 1,
+        already: 0,
+        failed: 0,
+      });
       const [row] = await client.search(account, "");
       const { iri } = (await client.thread(row!.iri)).messages[0]!;
+      // Reproduce a pre-1.1 import for the original-file fallback tests.
+      const stored = (await client.store.load(iri.replace("#it", ""))).mailbox.message(iri);
+      if (legacy) {
+        expect(stored.replyTo.size).toBeGreaterThan(0);
+        await client.store.mutate(iri.replace("#it", ""), (box) =>
+          box.message(iri).replyTo.clear(),
+        );
+      }
       const fetched = vi.spyOn(client, "binaryFetch");
       return {
         client,
@@ -276,7 +296,11 @@ describe("reply prefill", () => {
     it.each([
       403, 404,
     ])("uses stored reply addresses without needing the original (%i)", async (status) => {
-      const { client, iri, to, fetched } = await answer("Reply-To: old@example.org");
+      const { client, iri, to, fetched } = await answer(
+        "Reply-To: old@example.org",
+        undefined,
+        true,
+      );
       await client.store.mutate(iri.replace("#it", ""), (box) => {
         box
           .message(iri)
@@ -292,12 +316,311 @@ describe("reply prefill", () => {
       expect(await to("forward")).toEqual({ to: [], cc: [] });
       expect(fetched).not.toHaveBeenCalled();
     });
+    async function expectOnlyMessage(client: MailClient, iri: string) {
+      const { mailbox } = await client.store.load(documentOf(iri));
+      const conversation = mailbox.message(iri).partOfThread!;
+      const thread = (await client.store.load(documentOf(conversation))).mailbox.thread(
+        conversation,
+      );
+      expect([...thread.messageIris]).toEqual([iri]);
+      const inbox = folderIriFromKey(client.root(account), "inbox");
+      const folder = (await client.store.load(documentOf(inbox))).mailbox.folder(inbox);
+      expect([...folder.messageIris]).toEqual([iri]);
+      expect((await client.thread(conversation)).messages.map((message) => message.iri)).toEqual([
+        iri,
+      ]);
+    }
+    it("keeps names stable with or without Reply-To and never redirects a re-import", async () => {
+      const raw = (reply: string) =>
+        new TextEncoder().encode(
+          [
+            "From: a@example.org",
+            "Subject: Cakes",
+            "To: b@example.org",
+            ...(reply ? [reply] : []),
+            "",
+            "Meet at three",
+          ].join("\r\n"),
+        );
+      const original = await parseEmail(raw(""), root, account, undefined);
+      const redirected = await parseEmail(raw("Reply-To: c@example.org"), root, account, undefined);
+      expect(original.message).toBe(redirected.message);
+      expect(await original.contentName()).toBe(await redirected.contentName());
+      const { client, iri, to } = await answer("Reply-To: list@example.org");
+      expect(
+        await client.importMailbox(
+          account,
+          chunks(mbox([list("Reply-To: elsewhere@example.org")])),
+        ),
+      ).toMatchObject({
+        messages: 0,
+        already: 1,
+        failed: 0,
+      });
+      expect((await client.search(account, "")).map((row) => row.subject)).toEqual(["List"]);
+      expect((await client.thread(iri)).messages).toHaveLength(1);
+      await expectOnlyMessage(client, iri);
+      expect((await to("reply")).to).toEqual(["list@example.org"]);
+    });
+    it("counts exactly one stored message without a Message-ID after a changed Reply-To", async () => {
+      const client = new MailClient(createDemoPod({ root }).fetch, root);
+      const add = (name: string) =>
+        client.importMailbox(
+          account,
+          chunks(mbox([list(`Reply-To: ${name}@example.org`)]).replace(/^Message-ID: .*\n/m, "")),
+        );
+      expect(await add("first")).toMatchObject({ messages: 1, already: 0, failed: 0 });
+      expect(await add("retry")).toMatchObject({ messages: 0, already: 1, failed: 0 });
+      const [stored] = await client.folderSample(account, ["inbox"], 10);
+      await expectOnlyMessage(client, stored!.value);
+      expect((await replyPrefill(client, stored!.value, "reply")).to).toEqual([
+        "first@example.org",
+      ]);
+    });
+    it.each([
+      "Message-ID: <list@example.org>",
+      "",
+    ])("takes reply addresses from the original left by an interrupted import (%s)", async (id) => {
+      const client = new MailClient(createDemoPod({ root }).fetch, root);
+      const email = (header: string) =>
+        parseEmail(
+          new TextEncoder().encode(
+            [
+              id,
+              "From: Mira <mira@example.org>",
+              "To: Sam <sam@example.net>",
+              "Subject: List",
+              header,
+            ]
+              .filter(Boolean)
+              .concat("", "Hello")
+              .join("\r\n"),
+          ),
+          root,
+          account,
+          undefined,
+        );
+      const original = await email("Reply-To: Team: First <first@example.org>, desk@example.org;");
+      const retry = await email("Reply-To: Retry <retry@example.org>");
+      expect(original.message).toBe(retry.message);
+      const url = original.mailbox.message(original.message).encoding!;
+      await client.store.write(
+        url,
+        new Blob([new Uint8Array(original.raw)]),
+        "message/rfc822",
+        null,
+        false,
+      );
+      await persistImportedMail(client.store, retry);
+      expect(await (await client.binaryFetch(url)).text()).toBe(
+        new TextDecoder().decode(original.raw),
+      );
+      const stored = (await client.store.load(documentOf(original.message))).mailbox.message(
+        original.message,
+      );
+      expect([...stored.replyTo]).toEqual([...original.mailbox.message(original.message).replyTo]);
+      expect(mailAddressName(stored, "mailto:first%40example.org")).toBe("First");
+      expect(mailAddressName(stored, "mailto:retry%40example.org")).toBeUndefined();
+      expect((await replyPrefill(client, stored.value, "reply")).to).toEqual([
+        "first@example.org",
+        "desk@example.org",
+      ]);
+      await expectOnlyMessage(client, stored.value);
+    });
+    it("retains a missing header when an interrupted import left a file with no Reply-To", async () => {
+      const { client, iri, to, fetched } = await answer("Reply-To:");
+      const url = documentOf(iri);
+      const { etag } = await client.store.load(url);
+      expect(
+        (await client.store.fetch(url, { method: "DELETE", headers: { "if-match": etag! } })).ok,
+      ).toBe(true);
+      expect(
+        await client.importMailbox(
+          account,
+          chunks(mbox([list("Reply-To: Other <other@example.org>")])),
+        ),
+      ).toMatchObject({ messages: 1, already: 0, failed: 0 });
+      const restored = (await client.store.load(url)).mailbox.message(iri);
+      expect([...restored.replyTo]).toEqual([]);
+      expect(mailAddressName(restored, "mailto:other%40example.org")).toBeUndefined();
+      expect(await to("reply")).toEqual({ to: ["mira@example.org"], cc: [] });
+      expect(fetched).toHaveBeenCalledOnce();
+      await expectOnlyMessage(client, iri);
+    });
+    it("leaves an occupied document and its missing original alone even if it has a different subject IRI", async () => {
+      const client = new MailClient(createDemoPod({ root }).fetch, root);
+      const item = await parseEmail(
+        new TextEncoder().encode(
+          "From: mira@example.org\r\nReply-To: office@example.org\r\n\r\nHello",
+        ),
+        root,
+        account,
+        undefined,
+      );
+      const url = documentOf(item.message);
+      const loaded = await client.store.load(url, true);
+      const other = loaded.mailbox.createMessage(`${url}#different`);
+      other.subjectLine = "Stored";
+      await client.store.save(loaded);
+      const write = vi.spyOn(client.store, "write");
+      await expect(persistImportedMail(client.store, item)).rejects.toBeInstanceOf(
+        OtherMessageError,
+      );
+      expect(write).not.toHaveBeenCalled();
+      expect((await client.store.load(url)).mailbox.message(other.value).subjectLine).toBe(
+        "Stored",
+      );
+      expect((await client.binaryFetch(item.mailbox.message(item.message).encoding!)).status).toBe(
+        404,
+      );
+    });
+    it("never supplies a different original to an existing message, even when re-import fails", async () => {
+      const { client, iri, to } = await answer("Reply-To:");
+      const url = (await client.store.load(documentOf(iri))).mailbox.message(iri).encoding!;
+      expect((await client.store.fetch(url, { method: "DELETE" })).ok).toBe(true);
+      expect(await to("reply")).toEqual({ to: ["mira@example.org"], cc: [] });
+      const retry = () =>
+        client.importMailbox(account, chunks(mbox([list("Reply-To: changed@example.org")])));
+      const save = vi.spyOn(client.store, "write");
+      const load = client.store.load.bind(client.store);
+      const blocked = vi.spyOn(client.store, "load").mockImplementation(async (key, create) => {
+        if (key === documentOf(iri)) throw new MailError("http", 503);
+        return load(key, create);
+      });
+      expect(await retry()).toMatchObject({ messages: 0, already: 0, failed: 1 });
+      blocked.mockRestore();
+      expect((await client.binaryFetch(url)).status).toBe(404);
+      expect(await to("reply")).toEqual({ to: ["mira@example.org"], cc: [] });
+      expect(await retry()).toMatchObject({ messages: 0, already: 1, failed: 0 });
+      expect(save.mock.calls.filter(([key]) => key === url)).toEqual([]);
+      expect((await client.binaryFetch(url)).status).toBe(404);
+      expect(await to("reply")).toEqual({ to: ["mira@example.org"], cc: [] });
+      await expectOnlyMessage(client, iri);
+    });
+    it("shows only the requested reply address for Reply all, without other To or owner addresses", async () => {
+      const { client, iri } = await answer("Reply-To: List <desk@example.org>, Sam@example.net");
+      await client.store.mutate(iri.replace("#it", ""), (box) => {
+        const message = box.message(iri);
+        message.to.add("mailto:friend@example.org");
+        message.cc.add("mailto:DESK@example.org");
+      });
+      const draft = await replyPrefill(client, iri, "all");
+      expect(draft.replyTo).toEqual(["desk@example.org"]);
+      expect(draft.to).toEqual(["desk@example.org", "friend@example.org"]);
+      expect(draft.cc).toEqual(["alex@example.org", "noel@example.org"]);
+    });
+    it("handles a malformed sender in connector mail, and ignores unsafe and empty reply fields", async () => {
+      const { client, iri, to } = await answer("Reply-To:");
+      expect((await to("reply")).to).toEqual(["mira@example.org"]);
+      await client.store.mutate(iri.replace("#it", ""), (box) => {
+        const message = box.message(iri);
+        message.sender = "mailto:%FF@example.org";
+        message.replyTo
+          .add("mailto:%FF@example.org")
+          .add("mailto:bad@example.org%0AAnother-Header%3A%20x")
+          .add("mailto:valid@example.org");
+      });
+      expect((await client.thread(iri)).messages[0]?.replyTo).toEqual(["valid@example.org"]);
+      expect((await to("reply")).to).toEqual(["valid@example.org"]);
+    });
+    it("reads only complete legacy headers inside the byte limit, including across stream chunks", async () => {
+      const { to, fetched } = await answer("Reply-To: hidden@example.org", undefined, true);
+      fetched.mockResolvedValueOnce(
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              for (const block of [
+                "Reply-To: Team: FIRST@example.org, first@example.org, nobody;\r",
+                "\n",
+                "\r",
+                "\nReply-To: body@example.org",
+              ])
+                controller.enqueue(new TextEncoder().encode(block));
+              controller.close();
+            },
+          }),
+        ),
+      );
+      expect((await to("reply")).to).toEqual(["first@example.org"]);
+      fetched.mockResolvedValueOnce(
+        new Response(`X: ${"é".repeat(132000)}\r\nReply-To: late@example.org\r\n\r\n`),
+      );
+      expect((await to("reply")).to).toEqual(["mira@example.org"]);
+    });
     it("uses the original header when no stored reply address is usable", async () => {
-      const { client, iri, to } = await answer("Reply-To: rota@example.org");
+      const { client, iri, to } = await answer("Reply-To: rota@example.org", undefined, true);
       await client.store.mutate(iri.replace("#it", ""), (box) => {
         box.message(iri).replyTo.add("mailto:nobody").add("mailto:%FF@example.org");
       });
       expect((await to("reply")).to).toEqual(["rota@example.org"]);
+    });
+    it("answers the legacy destination shown in the reader and checks a new message version afresh", async () => {
+      const { client, iri, fetched } = await answer("Reply-To: help@example.org", undefined, true);
+      const message = (await client.thread(iri)).messages[0]!;
+      const shown = await legacyReplyTo(client, iri, message.originalUrl);
+      expect(shown.map(({ email }) => email)).toEqual(["help@example.org"]);
+      fetched.mockRejectedValueOnce(new TypeError("timeout"));
+      expect((await replyPrefill(client, iri, "reply")).to).toEqual(["help@example.org"]);
+      expect((await replyPrefill(client, iri, "all")).to).toEqual(["help@example.org"]);
+      expect(fetched).toHaveBeenCalledOnce();
+      await client.store.mutate(documentOf(iri), (box) => {
+        box.message(iri).subjectLine = "Updated";
+      });
+      expect(await replyPrefill(client, iri, "reply")).toMatchObject({
+        replyError: "Couldn't check the reply address. Try again.",
+      });
+      expect(fetched).toHaveBeenCalledTimes(2);
+      fetched.mockResolvedValueOnce(new Response("Reply-To: new@example.org\r\n\r\n"));
+      expect((await replyPrefill(client, iri, "reply")).to).toEqual(["new@example.org"]);
+    });
+    it("shares a pending legacy lookup with Reply without sharing it across clients", async () => {
+      const { client, iri, fetched } = await answer("Reply-To: first@example.org", undefined, true);
+      const { etag, mailbox } = await client.store.load(documentOf(iri));
+      const { promise, resolve } = Promise.withResolvers<Response>();
+      fetched.mockReturnValueOnce(promise);
+      const shown = legacyReplyTo(client, iri, mailbox.message(iri).encoding, etag);
+      const reply = replyPrefill(client, iri, "reply");
+      const separate = new MailClient(client.store.fetch, root);
+      const other = vi
+        .spyOn(separate, "binaryFetch")
+        .mockResolvedValueOnce(new Response("Reply-To: elsewhere@example.org\r\n\r\n"));
+      expect((await replyPrefill(separate, iri, "reply")).to).toEqual(["elsewhere@example.org"]);
+      expect(other).toHaveBeenCalledOnce();
+      resolve(new Response("Reply-To: displayed@example.org\r\n\r\n"));
+      expect((await shown).map(({ email }) => email)).toEqual(["displayed@example.org"]);
+      expect((await reply).to).toEqual(["displayed@example.org"]);
+      expect(fetched).toHaveBeenCalledOnce();
+    });
+    it("does not let a late failure evict the destination shown for a newer version", async () => {
+      const { client, iri, fetched } = await answer("Reply-To: first@example.org", undefined, true);
+      const shown = (await client.thread(iri)).messages[0]!;
+      const old = Promise.withResolvers<Response>();
+      fetched
+        .mockReturnValueOnce(old.promise)
+        .mockResolvedValueOnce(new Response("Reply-To: current@example.org\r\n\r\n"));
+      const earlier = legacyReplyTo(client, iri, shown.originalUrl, shown.etag);
+      await client.store.mutate(documentOf(iri), (box) => {
+        box.message(iri).subjectLine = "Revised";
+      });
+      const current = (await client.thread(iri)).messages[0]!;
+      expect(current.etag).not.toBe(shown.etag);
+      expect(await legacyReplyTo(client, iri, current.originalUrl, current.etag)).toEqual([
+        { email: "current@example.org" },
+      ]);
+      old.reject(new TypeError("timeout"));
+      await expect(earlier).rejects.toThrow("timeout");
+      expect((await replyPrefill(client, iri, "reply")).to).toEqual(["current@example.org"]);
+      expect(fetched).toHaveBeenCalledTimes(2);
+    });
+    it("keeps the imported header in the pod and shows the destination without a display name", async () => {
+      const { client, iri, to, fetched } = await answer(
+        "Reply-To: =?utf-8?q?Zo=C3=AB?= <desk@example.org>, DESK@example.org",
+      );
+      const message = (await client.thread(iri)).messages[0]!;
+      expect(message.replyTo).toEqual(["desk@example.org"]);
+      expect(await to("reply")).toEqual({ to: ["desk@example.org"], cc: [] });
+      expect(fetched).not.toHaveBeenCalled();
+      expect((await replyPrefill(client, iri, "reply")).replyTo).toEqual(["desk@example.org"]);
     });
     it("answers the addresses the writer asked for, and leaves the reader's own out", async () => {
       const { to } = await answer(
@@ -309,6 +632,23 @@ describe("reply prefill", () => {
         cc: ["alex@example.org", "noel@example.org"],
       });
     });
+    it("falls back to the sender when every requested address belongs to the reader", async () => {
+      const { client, iri } = await answer("Reply-To: SAM@example.net, alias@example.org");
+      await client.store.mutate(iri.replace("#it", ""), (box) =>
+        box.message(iri).to.add("mailto:colleague@example.org"),
+      );
+      const reader = new MailClient(client.store.fetch, root, "mailto:ALIAS%40example.org");
+      const view = await reader.thread(iri);
+      expect(view.ownAddresses?.has("alias@example.org")).toBe(true);
+      expect(view.ownAddresses?.has("sam@example.net")).toBe(true);
+      expect(view.messages[0]?.replyTo).toEqual(["sam@example.net", "alias@example.org"]);
+      const reply = await replyPrefill(reader, iri, "reply");
+      expect(reply.to).toEqual(["mira@example.org"]);
+      expect(reply.replyTo).toBeUndefined();
+      const all = await replyPrefill(reader, iri, "all");
+      expect(all.to).toEqual(["mira@example.org", "colleague@example.org"]);
+      expect(all.cc).toEqual(["alex@example.org", "noel@example.org"]);
+    });
     it("answers a named group, and the sender when no address can be used", async () => {
       const group = await answer("Reply-To: Rota: a@example.org, b@example.org;");
       expect((await group.to("reply")).to).toEqual(["a@example.org", "b@example.org"]);
@@ -319,17 +659,71 @@ describe("reply prefill", () => {
       const { to } = await answer("Reply-To: rota@example.org", "");
       expect((await to("reply")).to).toEqual(["rota@example.org"]);
     });
+    it.each([
+      undefined,
+      "mailto:%FF@example.org",
+      "https://other.example/#person",
+    ])("leaves Reply blank when From is unusable (%s) and Reply-To only names the reader", async (sender) => {
+      const { client, iri, to } = await answer("Reply-To: sam@example.net");
+      await client.store.mutate(documentOf(iri), (box) => {
+        const message = box.message(iri);
+        message.sender = sender;
+        message.to.add("mailto:colleague@example.org");
+      });
+      expect(await to("reply")).toEqual({ to: [], cc: [] });
+      expect((await replyPrefill(client, iri, "reply")).replyTo).toBeUndefined();
+      expect(await to("all")).toEqual({
+        to: ["colleague@example.org"],
+        cc: ["alex@example.org", "noel@example.org"],
+      });
+    });
     it("answers one's own message to the people it was for", async () => {
-      const { to, fetched } = await answer(
+      const { client, iri, to, fetched } = await answer(
         "Reply-To: other@example.net",
         "Sam Owner <sam@example.net>",
       );
       // Known as the reader's own from Delivered-To.
       expect((await to("reply")).to).not.toContain("sam@example.net");
+      expect(await to("reply")).toEqual({ to: [], cc: [] });
+      await client.store.mutate(documentOf(iri), (box) =>
+        box.message(iri).to.add("mailto:colleague@example.org"),
+      );
+      expect(await to("reply")).toEqual({ to: ["colleague@example.org"], cc: [] });
+      expect(await to("all")).toEqual({
+        to: ["colleague@example.org"],
+        cc: ["alex@example.org", "noel@example.org"],
+      });
+      expect(fetched).not.toHaveBeenCalled();
+    });
+    it.each([
+      false,
+      true,
+    ])("treats the reader's WebID as their own sender in both views (legacy %s)", async (legacy) => {
+      const { client, iri, to, fetched } = await answer(
+        "Reply-To: elsewhere@example.org",
+        undefined,
+        legacy,
+      );
+      await client.store.mutate(documentOf(iri), (box) => {
+        const message = box.message(iri);
+        message.sender = client.webId;
+        message.to.add("mailto:colleague@example.org");
+      });
+      expect((await client.thread(iri)).messages[0]?.fromMe).toBe(true);
+      expect(await to("reply")).toEqual({ to: ["colleague@example.org"], cc: [] });
+      expect((await replyPrefill(client, iri, "reply")).replyTo).toBeUndefined();
+      expect(await to("all")).toEqual({
+        to: ["colleague@example.org"],
+        cc: ["alex@example.org", "noel@example.org"],
+      });
       expect(fetched).not.toHaveBeenCalled();
     });
     it("asks nothing for a forward, or of an original that isn't the message's own", async () => {
-      const { client, iri, to, fetched } = await answer("Reply-To: rota@example.org");
+      const { client, iri, to, fetched } = await answer(
+        "Reply-To: rota@example.org",
+        undefined,
+        true,
+      );
       expect(await to("forward")).toEqual({ to: [], cc: [] });
       await client.store.mutate(iri.replace("#it", ""), (box) => {
         box.message(iri).encoding = "https://reply.demo.pod/mail/other.eml";
@@ -343,7 +737,7 @@ describe("reply prefill", () => {
       ["can't be reached", () => Promise.reject(new MailError("http", 0))],
       ["is not a message", () => new Response("x".repeat(300_000))],
     ])("answers the sender when the original %s", async (_name, respond) => {
-      const { to, fetched } = await answer("Reply-To: rota@example.org");
+      const { to, fetched } = await answer("Reply-To: rota@example.org", undefined, true);
       fetched.mockImplementation(async () => respond());
       expect((await to("reply")).to).toEqual(["mira@example.org"]);
     });

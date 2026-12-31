@@ -7,7 +7,7 @@
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { folderIriFromKey, MailClient } from "../src/apps/mail/lib/client";
-import { MailError } from "../src/apps/mail/lib/model";
+import { MailError, settingsDocument } from "../src/apps/mail/lib/model";
 import { saveSignature } from "../src/apps/mail/state/signature";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { decodeRef, encodeRef } from "../src/lib/refs";
@@ -962,4 +962,115 @@ it("returns to the conversation once the email app has sent an answer, also one 
   );
   await view.unmount();
   mocks.session.mode = "demo";
+});
+
+it.each([
+  "",
+  "I started writing",
+  "I cleared it",
+])("opens without waiting for the signature and only fills an untouched composer (%s)", async (typing) => {
+  const url = settingsDocument(client.root("other"));
+  const doc = await client.store.load(url, true);
+  doc.mailbox.createSettings(url).signature = "Pat\nThe allotments";
+  await client.store.save(doc);
+  const waiting = deferred<void>();
+  const load = client.store.load.bind(client.store);
+  vi.spyOn(client.store, "load").mockImplementation(async (path, create) => {
+    if (path === url) await waiting.promise;
+    return load(path, create);
+  });
+  localStorage.clear();
+  const view = await mount(h(ComposePage));
+  const message = field(view.host, "Message");
+  expect(message.value).toBe("");
+  if (typing) await type(message, typing);
+  if (typing === "I cleared it") await type(message, "");
+  waiting.resolve();
+  await settle();
+  expect(message.value).toBe(
+    typing === "I cleared it" ? "" : typing || "\n\n-- \nPat\nThe allotments",
+  );
+  if (!typing) expect(message.selectionStart).toBe(0);
+  await view.unmount();
+  localStorage.clear();
+});
+
+it.each([
+  "reply",
+  "all",
+])("offers Retry instead of silently addressing the sender on a failed %s lookup", async (mode) => {
+  mocks.params = new URLSearchParams({ reply: encodeRef(first), mode });
+  const fetch = vi
+    .spyOn(client, "binaryFetch")
+    .mockRejectedValueOnce(new TypeError("timeout"))
+    .mockResolvedValueOnce(new Response("Reply-To: support@example.org\r\n\r\n"));
+  const view = await mount(h(ComposePage));
+  await settle();
+  expect(view.host.querySelector('[role="alert"]')?.textContent).toContain(
+    "Couldn't check the reply address",
+  );
+  expect(view.host.querySelector("form")).toBeNull();
+  await click(button(view.host, "Retry"));
+  await settle();
+  expect(field(view.host, "To").value).toBe("support@example.org");
+  expect(view.host.querySelector(".mail-reply-destination")?.textContent).toContain(
+    "support@example.org",
+  );
+  expect(fetch).toHaveBeenCalledTimes(2);
+  await view.unmount();
+});
+
+it("retries a refused header on a saved answer without reseeding the edited fields", async () => {
+  const draft = await client.saveDraft("personal", {
+    to: ["chosen@example.org"],
+    cc: [],
+    subject: "Garden",
+    text: "I will.",
+    inReplyTo: first,
+  });
+  mocks.params = new URLSearchParams({ draft: encodeRef(draft.iri) });
+  vi.spyOn(client, "binaryFetch")
+    .mockResolvedValueOnce(new Response(null, { status: 403 }))
+    .mockResolvedValueOnce(new Response("Reply-To: desk@example.org\r\n\r\n"));
+  const view = await mount(h(ComposePage));
+  await settle();
+  expect(view.host.querySelector('[role="alert"]')?.textContent).toContain("You don't have access");
+  expect(field(view.host, "To").value).toBe("chosen@example.org");
+  await type(field(view.host, "To"), "mychoice@example.org");
+  await type(field(view.host, "Message"), "Since changed");
+  await click(button(view.host, "Retry"));
+  await settle();
+  expect(view.host.querySelector(".mail-reply-destination")?.textContent).toContain(
+    "desk@example.org",
+  );
+  expect(field(view.host, "To").value).toBe("mychoice@example.org");
+  expect(field(view.host, "Message").value).toBe("Since changed");
+  await view.unmount();
+});
+
+it("keeps the reply destination visible on reopening a saved answer without changing its To field", async () => {
+  await client.store.mutate(first.replace("#it", ""), (box) =>
+    box.message(first).replyTo.add("mailto:away@example.org"),
+  );
+  mocks.params.set("reply", encodeRef(first));
+  mocks.params.set("mode", "reply");
+  const view = await mount(h(ComposePage));
+  await settle();
+  expect(field(view.host, "To").value).toBe("away@example.org");
+  expect(view.host.querySelector(".mail-reply-destination")?.textContent).toContain(
+    "Reply to: away@example.org",
+  );
+  await type(field(view.host, "To"), "independent@example.org");
+  await click(button(view.host, "Save draft"));
+  await settle();
+  const url = mocks.router.replace.mock.calls[0]?.[0] as string;
+  await view.unmount();
+  mocks.params = new URL(url, root).searchParams;
+  const edit = await mount(h(ComposePage));
+  await settle();
+  expect(field(edit.host, "To").value).toBe("independent@example.org");
+  expect(edit.host.querySelector(".mail-reply-destination")?.textContent).toContain(
+    "Reply to: away@example.org",
+  );
+  await edit.unmount();
 });

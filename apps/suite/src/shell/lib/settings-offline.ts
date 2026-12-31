@@ -21,6 +21,7 @@ export interface KeptChanges {
   chat?: number;
   /** Notes, or edits to notes, typed and not saved. */
   noteDrafts?: number;
+  signatures?: number;
   /** Whiteboards, Slides presentations and Publish pages with edits only this device has. */
   boards?: number;
   presentations?: number;
@@ -90,6 +91,7 @@ export function keptChangesPhrase(kept: KeptChanges) {
       ? [noteChanges === 1 ? "changes to 1 note" : `changes to ${noteChanges} notes`]
       : []),
     ...counted(kept.noteDrafts, "unsaved note", "unsaved notes"),
+    ...counted(kept.signatures, "unsaved mail signature", "unsaved mail signatures"),
     ...counted(kept.boards, "whiteboard with unsaved changes", "whiteboards with unsaved changes"),
     ...counted(
       kept.presentations,

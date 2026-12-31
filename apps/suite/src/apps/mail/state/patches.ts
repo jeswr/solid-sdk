@@ -9,6 +9,7 @@ export type PatchFields = Partial<ThreadRow> & {
   deleted?: Place;
 };
 export interface Change {
+  subject?: string;
   thread: string;
   fields: PatchFields;
   /** By how much the folders' unread counts change. */
@@ -27,7 +28,9 @@ const away = (key: string) => key === "trash" || key === "spam";
 function foldersAfter(folders: readonly string[], { place, deleted, starred }: PatchFields) {
   if (deleted) return folders.filter((key) => key !== deleted);
   if (place && away(place)) return [place];
-  const kept = place ? folders.filter((key) => !PLACES.some((name) => name === key)) : folders;
+  const kept = place
+    ? folders.filter((key) => key !== "snoozed" && !PLACES.some((name) => name === key))
+    : folders;
   const rest = starred === undefined ? kept : kept.filter((key) => key !== "starred");
   return [...rest, ...(place ? [place] : []), ...(starred ? ["starred"] : [])];
 }
@@ -48,7 +51,11 @@ export function changeOf(thread: string, row: ThreadRow | undefined, fields: Pat
 export function undone({ thread, counts = {} }: Change, row: ThreadRow | undefined): Change {
   return {
     thread,
-    fields: { place: undefined, ...(row?.folders ? { folders: row.folders } : {}) },
+    fields: {
+      place: undefined,
+      snoozedUntil: row?.snoozedUntil,
+      ...(row?.folders ? { folders: row.folders } : {}),
+    },
     counts: Object.fromEntries(Object.entries(counts).map(([key, change]) => [key, -change])),
     ...(row ? { back: row } : {}),
   };
@@ -59,6 +66,7 @@ export const missingFrom = (patches: readonly Patch[], loadedVersion: number) =>
   patches.filter(({ confirmedAt }) => confirmedAt === undefined || confirmedAt > loadedVersion);
 /** Whether a changed row still belongs in the open folder (or, with no key, in search). */
 function stays(row: ThreadRow, { place, deleted, folders }: PatchedRow, key?: string): boolean {
+  if (key === "snoozed" && place) return false;
   if (key === undefined) return deleted ? !!folders?.length : !place || !leavesFolder(place);
   // An interrupted move can list a row in a folder that its messages don't name.
   if (row.folders?.includes(key)) return !!folders?.includes(key);
@@ -71,18 +79,38 @@ export function patchRows(
   key?: string,
 ): ThreadRow[] {
   const listed = new Set(rows.map((row) => row.iri));
-  const back = new Map(
-    patches.flatMap(({ back }) => (back && !listed.has(back.iri) ? [[back.iri, back]] : [])),
-  );
-  const all = back.size
-    ? [...rows, ...back.values()].sort((a, b) => b.latest.getTime() - a.latest.getTime())
-    : rows;
-  return all.flatMap((row) => {
-    const own = patches.filter((patch) => patch.thread === row.iri);
-    if (!own.length) return [row];
-    const value: PatchedRow = Object.assign({ ...row }, ...own.map((patch) => patch.fields));
+  const back = new Map<string, ThreadRow>();
+  const changes = new Map<string, PatchFields>();
+  for (const patch of patches) {
+    const original = patch.back;
+    // Undo can be pressed from a different folder. Never insert a saved row
+    // there just because it disappeared from the list where the change began.
+    if (
+      original &&
+      !listed.has(original.iri) &&
+      (!key || original.folders?.includes(key) !== false)
+    )
+      back.set(original.iri, original);
+    // Index once even when the person selected every conversation in a folder.
+    changes.set(patch.thread, Object.assign(changes.get(patch.thread) ?? {}, patch.fields));
+  }
+  const all = back.size ? [...rows, ...back.values()] : rows;
+  const shown = all.flatMap((row) => {
+    const fields = changes.get(row.iri);
+    if (!fields) return [row];
+    const value: PatchedRow = { ...row, ...fields };
     return stays(row, value, key) ? [value] : [];
   });
+  if (key === "snoozed" && patches.length) {
+    // A rescheduled row changes position as soon as the time is chosen.
+    const due = (row: ThreadRow) => row.snoozedUntil?.getTime() ?? 0;
+    shown.sort((a, b) => due(a) - due(b) || a.iri.localeCompare(b.iri));
+  } else if (back.size) {
+    const date = (row: ThreadRow) =>
+      (key === "inbox" ? (row.snoozedUntil ?? row.latest) : row.latest).getTime();
+    shown.sort((a, b) => date(b) - date(a) || a.iri.localeCompare(b.iri));
+  }
+  return shown;
 }
 /** An unread count as it is once these changes are saved. */
 export const patchedCount = (key: string, unread: number, patches: readonly Patch[]) =>

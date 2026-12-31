@@ -1,7 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /** Contacts, chats and email: who the people are, and what each of them wrote. */
 import type { PodItem } from "@jeswr/pod-ask";
-import { Folder, Message } from "@jeswr/solid-mail";
+import { Classes, Folder, Message, Thread } from "@jeswr/solid-mail";
 import { NS } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory } from "n3";
@@ -19,10 +20,11 @@ import { encodeContactRef } from "@/apps/contacts/state/data";
 import { folderKey } from "@/apps/mail/lib/client/keys";
 import { mailAddressName } from "@/apps/mail/lib/model/client-support";
 import { mailBodyText } from "@/apps/mail/lib/model/htmlText";
+import { sleepingMessages, snoozeGroups } from "@/apps/mail/lib/model/snooze";
 import { splitQuotedText } from "@/apps/mail/lib/quotes";
 import { encodeIdentifierRef, encodeRef } from "@/lib/refs";
 import type { ItemReader } from "./plans";
-import { documentOf, fact, isoOf, item, type PodSource } from "./source";
+import { documentOf, fact, isoOf, item, type PodDocument, type PodSource } from "./source";
 
 export const schemeless = (iri: string) => {
   const value = iri.replace(/^(?:mailto|tel):/i, "").split("?")[0] as string;
@@ -150,11 +152,37 @@ function mailFolder(iri: string): string {
     return "";
   }
 }
+export function mailSnoozes(documents: readonly PodDocument[], now: Date) {
+  const messages = documents.flatMap(({ url, dataset }) =>
+    dataset ? [new Message(`${url}#it`, dataset, DataFactory)] : [],
+  );
+  return snoozeGroups(
+    messages.filter((m) => m.types.has(Classes.EmailMessage)),
+    now.getTime(),
+  );
+}
 export const email: ItemReader = ({ url, dataset, modified }, source) => {
   const message = new Message(`${url}#it`, dataset, DataFactory);
-  if (!message.types.has("http://schema.org/EmailMessage")) return [];
+  if (!message.types.has(Classes.EmailMessage)) return [];
   const folders = new Map([...message.folderIris].map((iri) => [mailFolder(iri), iri]));
   if (folders.has("trash") || folders.has("spam")) return [];
+  let thread = message.partOfThread;
+  if (folders.has("inbox")) {
+    const { sleeping, missing } = source.once("snoozed mail", "", () => {
+      const groups = mailSnoozes(source.kept(["mail"], [Classes.EmailMessage]), source.now);
+      const missing = new Set<string>();
+      const sleeping = sleepingMessages(groups, (iri) => {
+        const stored = source.dataset(iri);
+        if (stored && new Thread(iri, stored, DataFactory).types.has(Classes.Conversation))
+          return true;
+        missing.add(iri);
+        return false;
+      });
+      return { sleeping, missing };
+    });
+    if (sleeping.has(message.value)) return [];
+    if (thread && missing.has(thread)) thread = message.value;
+  }
   const { owner } = source;
   // A draft was never sent, so nobody "wrote" it to anyone yet.
   const draft = folders.has("drafts");
@@ -163,7 +191,6 @@ export const email: ItemReader = ({ url, dataset, modified }, source) => {
     source.person(mailbox(iri)) ?? correspondent(schemeless(iri), mailAddressName(message, iri));
   const { body } = mailBodyText(message.body, message.bodyHtml);
   const date = isoOf(message.dateSent ?? message.dateReceived);
-  const thread = message.partOfThread;
   const names = [...folders].flatMap(([key, folder]) => {
     const dataset = source.dataset(folder);
     return dataset && key.startsWith("label:")

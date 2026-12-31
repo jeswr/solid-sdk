@@ -17,14 +17,22 @@ import {
 import { ArrowLeft, MailOpen, Star, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { changeQuery } from "@/lib/change-query";
 import { formatDateTime } from "@/lib/dates";
 import { encodeRef } from "@/lib/refs";
 import { sessionToast } from "@/lib/session/session-toast";
 import { AppHeading } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
-import { type AttachmentView, type MessageView, mailErrorMessage, placesOf } from "../lib/client";
+import {
+  type AttachmentView,
+  type Conversation,
+  legacyReplyTo,
+  type MessageView,
+  mailErrorMessage,
+  placesOf,
+  replyAddressProblem,
+} from "../lib/client";
 import { PLACES, type Place } from "../lib/model";
 import { downloadMessage } from "../state/files";
 import { useFolders, useMail, useMailActions, useThread } from "../state/mail-context";
@@ -45,6 +53,7 @@ import { MailText } from "./mail-text";
 import { MessageHtml } from "./message-html";
 import { printWhenReady } from "./print";
 import { ReplyActions, replyHref } from "./reply-actions";
+import { SnoozeButton, SnoozeDialog } from "./snooze";
 import { ThreadShortcuts } from "./thread-shortcuts";
 
 const Invitation = lazy(() =>
@@ -91,6 +100,7 @@ function addressees({ to, cc, bcc = [] }: MessageView): string {
 
 function MessageCard({
   message,
+  ownAddresses,
   thread,
   last,
   expandAll,
@@ -98,6 +108,7 @@ function MessageCard({
   onPrint,
 }: {
   message: MessageView;
+  ownAddresses: ReadonlySet<string> | undefined;
   thread: string;
   last: boolean;
   expandAll: boolean | undefined;
@@ -105,13 +116,41 @@ function MessageCard({
   printing: boolean;
   onPrint: () => void;
 }) {
-  const { session } = useMail();
+  const { client, session } = useMail();
   const [open, setOpen] = useState(last || !message.read);
   /** For this visit only: whether images from the web are shown is not kept anywhere. */
   const [showImages, setShowImages] = useState(false);
   useEffect(() => {
     if (expandAll !== undefined) setOpen(expandAll);
   }, [expandAll]);
+  const stored = message.replyTo;
+  const original = !message.fromMe && stored?.length === 0 ? message.originalUrl : undefined;
+  const lookup = useMemo(
+    () => ({ client, iri: message.iri, original, etag: message.etag ?? null }),
+    [client, message.iri, original, message.etag],
+  );
+  const [checked, setChecked] = useState<{
+    lookup: typeof lookup;
+    addresses: string[];
+    error?: string;
+  }>();
+  const legacy = checked?.lookup === lookup ? checked : undefined;
+  useEffect(() => {
+    if (!open || !lookup.original || legacy) return;
+    let live = true;
+    void legacyReplyTo(lookup.client, lookup.iri, lookup.original, lookup.etag).then(
+      (addresses) => {
+        if (live) setChecked({ lookup, addresses: addresses.map((a) => a.email) });
+      },
+      (error: unknown) => {
+        if (live) setChecked({ lookup, addresses: [], error: replyAddressProblem(error) });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [open, lookup, legacy]);
+  const destinations = stored?.length ? stored : (legacy?.addresses ?? []);
   if (printing && message.draft) return null;
   const visible = printing || open;
   const said = message.quoted.segments
@@ -120,6 +159,12 @@ function MessageCard({
     .join("");
   const sender = person(message.from);
   const mine = message.fromMe;
+  // Details retain the original header. The notice above the message should
+  // agree with Reply even when the header includes one of my addresses.
+  const others = destinations.filter((value) => !ownAddresses?.has(value));
+  const writer = message.senderEmail ?? sender.address ?? message.from;
+  const different =
+    !mine && destinations.some((value) => value.toLowerCase() !== writer.toLowerCase());
   const initials = sender.name
     .split(/[\s@.]+/)
     .slice(0, 2)
@@ -166,6 +211,26 @@ function MessageCard({
           </time>
         )}
       </button>
+      {visible && legacy?.error && (
+        <div role="alert" className="mail-reply-destination">
+          {legacy.error}{" "}
+          <Button variant="outline" size="sm" onClick={() => setChecked(undefined)}>
+            Retry
+          </Button>
+        </div>
+      )}
+      {visible && different && (
+        <p className="mail-reply-destination">
+          {!others.length && message.senderEmail === null ? (
+            "Choose an address when you reply."
+          ) : (
+            <>
+              Reply to: <bdi dir="ltr">{others.length ? others.join(", ") : writer}</bdi>
+            </>
+          )}
+          {others.length < destinations.length && " (your own addresses are left out)"}
+        </p>
+      )}
       {visible && (
         <div className="mail-message-content">
           {message.html !== undefined ? (
@@ -240,6 +305,12 @@ function MessageCard({
                 <dl className="mail-details">
                   <dt>From</dt>
                   <dd>{message.from}</dd>
+                  {destinations.length > 0 && (
+                    <>
+                      <dt>Reply to</dt>
+                      <dd dir="ltr">{destinations.join(", ")}</dd>
+                    </>
+                  )}
                   <dt>To</dt>
                   <dd>{message.to.join(", ") || "Undisclosed recipients"}</dd>
                   {message.cc.length > 0 && (
@@ -313,6 +384,7 @@ export function ThreadView({
   const online = useConnectionState() === "online" && !offlineCopy;
   const actions = useMailActions();
   const router = useRouter();
+  const [choosing, setChoosing] = useState<Conversation>();
   const [deleting, setDeleting] = useState(false);
   const pathname = usePathname();
   const params = useSearchParams();
@@ -411,6 +483,13 @@ export function ThreadView({
           const sentLabels = new Set(sent.flatMap((m) => m.labels));
           const from = placeOf(sent, folder);
           const conversation = [{ iri, subject: thread.subject }];
+          const offerSnooze = () =>
+            setChoosing({
+              iri,
+              subject: thread.subject,
+              ...(thread.inboxMessages ? { inboxMessages: thread.inboxMessages } : {}),
+              ...(thread.snoozedUntil ? { snoozedUntil: thread.snoozedUntil } : {}),
+            });
           const move = (place: Place) => {
             void actions.move(conversation, place, from);
             goOn();
@@ -429,6 +508,21 @@ export function ThreadView({
           };
           return (
             <>
+              {choosing?.iri === iri && (
+                <SnoozeDialog
+                  until={choosing.snoozedUntil}
+                  close={() => setChoosing(undefined)}
+                  choose={(date) => {
+                    setChoosing(undefined);
+                    void actions.snooze([choosing], date);
+                    // Opening the next message here would mark it read.
+                    if (folder !== "snoozed" || !date) close();
+                  }}
+                />
+              )}
+              {thread.snoozedUntil && (
+                <p className="mail-muted">Snoozed until {formatDateTime(thread.snoozedUntil)}</p>
+              )}
               <div className="mail-actions">
                 <Link
                   className="mail-back"
@@ -444,6 +538,9 @@ export function ThreadView({
                 </Link>
                 {sent.length > 0 && (
                   <>
+                    {from === "inbox" && (
+                      <SnoozeButton onClick={offerSnooze} until={thread.snoozedUntil} />
+                    )}
                     <FilingButtons
                       from={from}
                       onMove={move}
@@ -473,6 +570,7 @@ export function ThreadView({
                   previous={() => step(-1)}
                   close={close}
                   answer={(mode) => once(() => router.push(replyHref(latest.iri, mode)))()}
+                  {...(from === "inbox" ? { snooze: offerSnooze } : {})}
                   star={once(() => void actions.star(iris, !starred, iri))}
                   unread={once(() => void actions.markRead(iris, false, iri))}
                   {...(from === "trash" || from === "spam"
@@ -569,6 +667,7 @@ export function ThreadView({
                 <MessageCard
                   key={m.iri}
                   message={m}
+                  ownAddresses={thread.ownAddresses}
                   thread={thread.iri}
                   last={i === thread.messages.length - 1}
                   expandAll={expandAll}

@@ -18,6 +18,7 @@ export function placesOf(folders: readonly string[]): Place[] {
 }
 /** Whether mail moved to this place is no longer shown in a folder (or, with no key, in search). */
 export function leavesFolder(place: Place, key?: string): boolean {
+  if (key === "snoozed") return true;
   if (place === key) return false;
   return place === "trash" || place === "spam" || PLACES.some((name) => name === key);
 }
@@ -43,6 +44,8 @@ export function folderKey(iri: string): string {
   return `label:${encodeURIComponent(slug)}`;
 }
 export function folderIriFromKey(root: string, key: string): string {
+  // A view over the Inbox document. Never used as a stored folder.
+  if (key === "snoozed") return folderIriFromKey(root, "inbox").replace("#it", "#snoozed");
   // Encoded: Community Solid Server answers 401 to a proof for a path with a literal colon.
   if (SYSTEM_KEYS.some((id) => id === key))
     return new URL(`folders/system%3A${key}.ttl#it`, root).href;
