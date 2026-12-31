@@ -723,6 +723,7 @@ test("hand marks and private corrections follow the selected answer from review 
   await expect(input).toHaveAttribute("aria-invalid", "true");
   await expect(button(page, "Save marks")).toBeDisabled();
   await capture(page, "hand-range");
+  await accessible(page);
   await input.fill("3");
   await input.press("Control+z");
   await expect(input).toHaveValue("6");
@@ -753,6 +754,8 @@ test("hand marks and private corrections follow the selected answer from review 
   await button(page, "Save marks").press("Enter");
   await expect(dialog.getByText("Marks saved")).toBeVisible();
   await button(page, "Done").click();
+  await expect(dialog).toBeHidden();
+  await historySettled(page);
   await page.reload();
   await expect(page.getByRole("table")).toContainText("4 of 7");
   await expect(page.getByRole("table")).toContainText("2 of 7");
@@ -807,6 +810,7 @@ test("the remaining count moves between unfinished questions and skips automatic
   await expect(button(page, "Done")).toBeFocused();
   await button(page, "Done").press("Enter");
   await expect(button(page, "Mark answers")).toBeFocused();
+  await historySettled(page);
   await page.reload();
   await button(page, "Mark answers").press("Enter");
   await expect(input).toHaveValue("0");
@@ -844,6 +848,8 @@ test("two tabs can compare and choose a mark for the same response", async ({ pa
     await button(page, "Use saved (4)").press("Enter");
     await expect(mark(page)).toHaveValue("4");
     await page.keyboard.press("Escape");
+    await expect(page.getByRole("heading", { name: "1 answer", exact: true })).toBeFocused();
+    await historySettled(page);
     await page.reload();
     const summary = page.getByRole("region", { name: "Marks", exact: true });
     await expect(summary).toContainText("Average6");

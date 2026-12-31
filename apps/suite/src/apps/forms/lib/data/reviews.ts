@@ -191,7 +191,10 @@ export function reviewsFor({ storage, formsFolder, reviewsFolder }: Options) {
   async function prepareRemoval(form: FormModel, answers: Answer[]) {
     // A former quiz still has private marks. Only look for them when
     // explicitly asked to delete responses, not when browsing a plain form.
-    const previous = !form.quiz && answers.length ? await read(form.shape) : undefined;
+    // A general-purpose storage client without an owner check cannot
+    // manage private files. Deleting a plain response needs no such access.
+    const previous =
+      !form.quiz && answers.length && owners.has(storage) ? await read(form.shape) : undefined;
     const bound = new Map<Answer, Seen>();
     for (const answer of answers) {
       const record = seen.get(answer);

@@ -116,6 +116,10 @@ responses and saved marks. Concurrent changes to separate questions carry throug
 people using the same account give different marks for one question, the dialog shows both
 and asks which to keep. Missing or unreadable reviews never count as zero. The file has an
 8 MiB limit and is covered by the same version checks as other files in Trash.
+Deleting the last copy of a response also removes its private marks, including after
+marking has been turned off. If another tab has changed those marks or Forms cannot read
+them, Forms keeps the file and shows its address. Browsing a plain form needs no access
+to that file.
 
 ## Pictures
 

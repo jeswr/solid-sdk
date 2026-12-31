@@ -35,6 +35,11 @@ import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { BOB, createWacPod } from "./forms-pod";
 
+vi.mock("@jeswr/shacl-forms", async (importOriginal) => {
+  const original = await importOriginal<typeof shapes>();
+  return { ...original, serialize: vi.fn(original.serialize) };
+});
+
 beforeEach(() => {
   vi.spyOn(dns, "lookup").mockResolvedValue([{ address: "93.184.215.14", family: 4 }] as never);
   syncBuiltinESMExports();
@@ -442,11 +447,10 @@ it("keeps the previous decisions when the file is full or has no strong version"
   const { store, read, made, question, pod, reviews } = await setup();
   const before = await store.saveMarks(made, await read(), new Map([[question, 3]]));
   const mark = () => store.saveMarks(made, before, new Map([[question, 2]]));
-  const serialize = vi
-    .spyOn(shapes, "serialize")
-    .mockResolvedValueOnce(" ".repeat(8 * 1024 * 1024 + 1));
+  vi.mocked(shapes.serialize).mockResolvedValueOnce(" ".repeat(8 * 1024 * 1024 + 1));
   await expect(mark()).rejects.toThrow("too many marks");
-  serialize.mockRestore();
+  expect((await read()).values).toEqual(before.values);
+  expect(score(made.model, (await read()).values)?.got).toBe(5);
   const real = pod.fetch;
   vi.spyOn(pod, "fetch").mockImplementation(async (input, init) => {
     const response = await real(input, init);
@@ -456,6 +460,7 @@ it("keeps the previous decisions when the file is full or has no strong version"
     return new Response(response.body, { status: response.status, headers });
   });
   await expect(mark()).rejects.toThrow("a version");
+  expect(score(made.model, (await read()).values)?.got).toBe(5);
 });
 
 it("checks a review file's own access before adding any marks", async () => {
@@ -535,6 +540,26 @@ it("removes private marks with a deleted answer even after the quiz was turned o
   const remove = await store.prepareAnswerDeletion(answer.urls, later.model, selection);
   expect(await remove()).toEqual([]);
   expect(await (await pod.fetch(reviews)).text()).not.toContain("ratingValue");
+});
+
+it("reports kept private marks when a former quiz cannot open them before confirmation", async () => {
+  const { made, model, store, read, question, reviews, pod } = await setup();
+  await store.saveMarks(made, await read(), new Map([[question, 3]]));
+  const { quiz: _quiz, ...off } = model;
+  const later = await store.save(made, off);
+  const selection = await store.answers(later.model);
+  const answer = selection.answers[0] as Answer;
+  const real = pod.fetch;
+  const blocked = vi
+    .spyOn(pod, "fetch")
+    .mockImplementation(async (input, init) =>
+      String(input) === reviews ? new Response(null, { status: 403 }) : real(input, init),
+    );
+  const remove = await store.prepareAnswerDeletion(answer.urls, later.model, selection);
+  blocked.mockRestore();
+  expect(await remove()).toEqual([reviews]);
+  expect((await store.answers(later.model)).answers).toEqual([]);
+  expect(await (await pod.fetch(reviews)).text()).toContain("ratingValue");
 });
 
 it("only prepares a private marks file on demand, with a confirmed name and receipt", async () => {
