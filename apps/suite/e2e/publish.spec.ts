@@ -818,6 +818,11 @@ test("tables stay in their columns while editing, reopening and publishing", asy
   await expect(published.last().getByRole("cell")).toHaveText(["B to A", "17.30"]);
   await expect(published.last()).toContainText("Bring water.");
   await capture(page, "column-reader");
+  const frame = page.getByRole("dialog", { name: "Preview" });
+  const size = page.viewportSize();
+  if (size && size.width <= 640)
+    expect(await frame.boundingBox()).toMatchObject({ x: 0, y: 0, ...size });
+  else await expect(frame).toBeInViewport({ ratio: 1 });
   await audit(page);
 });
 

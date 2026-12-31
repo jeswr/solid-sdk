@@ -1009,6 +1009,8 @@
     width: 100vw;
     max-width: none;
     height: 100dvh;
+    max-height: 100dvh;
+    padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
     border-radius: 0;
     border: 0;
   }
