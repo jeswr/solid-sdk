@@ -141,7 +141,9 @@
     "@jeswr/solid-photos",
     "@jeswr/pod-media-store",
     "@jeswr/site-model",
-    "@jeswr/site-executor"
+    "@jeswr/site-executor",
+    "@jeswr/test-shop",
+    "@jeswr/site-profiler"
   ],
   "applications": [
     {

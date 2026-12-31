@@ -19,6 +19,8 @@ const REFERENCE = "@jeswr/agent-reference";
 const EXPLORER = "@jeswr/app-agent-explorer";
 /** Tested in whole parts of gate.yml instead. */
 const ELSEWHERE = new Set([SUITE, REFERENCE, EXPLORER]);
+/** Projects whose own tests drive Chromium, all with the same Playwright version. */
+const BROWSER = new Set(["@jeswr/app-agent-daemon", "@jeswr/site-profiler"]);
 /** Documents and pictures that no check but the root ones reads. Some apps' tests read others. */
 const UNCHECKED =
   /(^|\/)(README|CHANGELOG|SKILL|AGENTS|CLAUDE)\.md$|^(?!packages\/|apps\/(?!suite\/)).*\.mdx?$|\/__screenshots__\/|\/screenshots\//;
@@ -304,7 +306,7 @@ export function plan(files, root = process.cwd()) {
     (group, index) => ({
       name: `${index + 1}`,
       filter: group.map((name) => `--filter=${name}`).join(" "),
-      browser: group.includes("@jeswr/app-agent-daemon"),
+      browser: group.some((name) => BROWSER.has(name)),
     }),
   );
 
