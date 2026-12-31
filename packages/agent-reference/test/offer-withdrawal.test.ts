@@ -8861,3 +8861,88 @@ it.each([
   f.a.close();
   f.b.close();
 });
+
+it("knows the repeat of a receipt from a saved state without its sender, after a restart", async () => {
+  const f = await pair();
+  expect(f.receipt.wire.format).toBe("awp-jsonld/0.1");
+  f.b.close();
+  const saved = required(f.stores.get(offeree.name));
+  const state = saved.store.load();
+  const record = required(state.recordMessages[f.receipt.id]);
+  expect(record).toMatchObject({ acceptanceReceipt: true, answerActor: offeror.actor });
+  // The form in which an older version saved it.
+  delete record.answerActor;
+  delete record.answerDocument;
+  saved.store.save(state);
+  f.advance(Date.parse(f.receipt.message.expiresAt) - f.now().getTime() + 3_600_000);
+  const reopened = await f.open(offeree);
+  const repeat = { disposition: "duplicate", repeatsAdmittedAnswer: true, outbound: [] };
+  expect(await reopened.receive(f.receipt.wire)).toMatchObject(repeat);
+  reopened.close();
+  f.a.close();
+});
+
+it.each([
+  "at once",
+  "when the first try to release it fails",
+])("gives only a reason in the refusal of an acceptance with a refused identity, %s", async (when) => {
+  const f = await fixture(quote, undefined, false, true);
+  const accept = await f.approveAccept();
+  const membership: EvidenceItem = {
+    role: "membership",
+    format: "jws-compact",
+    value: await signStatement(f.cast.get(offeror.name).ownerKey, "awp-statement+jws", {
+      id: "urn:test:membership",
+      issuer: offeror.party,
+      subject: offeror.party,
+      validUntil: "2026-12-14T00:00:00Z",
+    }),
+  };
+  const shows = (runtime: AgentRuntime) =>
+    Object.assign(runtime["options"].gates!, { supplementaryEvidence: [membership] });
+  let a = f.a;
+  shows(a);
+  withOtherIdentity(a);
+  if (when !== "at once") {
+    a["releaseAnswer"] = async () => {
+      throw new Error("disk full");
+    };
+    await expect(a.receive(accept.wire)).rejects.toThrow("disk full");
+    a.close();
+    a = await f.open(offeror);
+    shows(a);
+  }
+  const { outbound } = await a.receive(accept.wire);
+  expect(outbound.map(({ message }) => message)).toMatchObject([
+    { kind: "refuse", body: { ref: accept.id, reason: "unsupported-configuration" } },
+  ]);
+  expect(outbound[0]?.message).not.toHaveProperty("evidence");
+  expect((await a.receive(accept.wire)).outbound.map((o) => o.wire)).toEqual([outbound[0]?.wire]);
+  a.close();
+  f.b.close();
+});
+
+it("gives the final refusal over direct HTTP after compaction and a restart", async () => {
+  const f = await fixture(quote, undefined, false, true);
+  const accept = await f.approveAccept();
+  expect(accept.message.inReplyTo).toBe(f.offer.id);
+  weaker(f);
+  const answerFrom = async (runtime: AgentRuntime) => {
+    const request = directHttpRequest(carriageBytes(accept.wire));
+    const { status, body } = await new DirectHttpBinding(runtime).handle(request);
+    expect(status).toBe(200);
+    return Buffer.from(body as Uint8Array).toString();
+  };
+  const first = await answerFrom(f.a);
+  expect(first).toContain("unsupported-configuration");
+  await f.a.markHandedOff(Object.keys(f.a["state"].outbox));
+  f.advance(30 * 24 * 3_600_000);
+  await f.a.compact();
+  expect(f.a["state"].outbox[f.offer.id]).toBeUndefined();
+  expect(f.a.conversation(f.conversation)).toBeUndefined();
+  f.a.close();
+  const a = await f.open(offeror);
+  expect(await answerFrom(a)).toBe(first);
+  a.close();
+  f.b.close();
+});
