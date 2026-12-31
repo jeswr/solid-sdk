@@ -19342,9 +19342,23 @@ export class AgentRuntime {
     });
   }
 
-  /** The message that this admitted message answers, if the engine still knows it. */
+  /**
+   * The message that this admitted message answers, if the engine still knows it. Under version 0.2
+   * only a final answer answers an acceptance.
+   */
   answeredMessage(inbound: Iri): Iri | undefined {
-    return this.retainedMessageViews.get(inbound)?.inReplyTo;
+    const view = this.retainedMessageViews.get(inbound);
+    const parent = view?.inReplyTo;
+    const entry = parent && this.state.outbox[parent];
+    if (
+      entry &&
+      entry.kind === "accept" &&
+      this.commitments02(entry.conversation) &&
+      view.kind !== "refuse" &&
+      !this.repeatedAnswer(view)
+    )
+      return undefined;
+    return parent;
   }
 
   /**

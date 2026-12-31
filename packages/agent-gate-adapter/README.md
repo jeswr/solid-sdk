@@ -106,7 +106,8 @@ independent peer submissions. In-process tests use the engine's direct byte carr
 
 A host can install its own `Carriage`. It returns the peer's replies. If it does not call `transmit`,
 its result says what became of the message. A list of replies, also an empty one, means that the
-peer took it, so the adapter does not send it again. `"not-sent"` means that it surely did not go,
+peer took it, so the adapter does not send it again. A reply that turns a final answer of ours down
+is the exception: that answer stays owed. `"not-sent"` means that it surely did not go,
 and the adapter tries again later. `"uncertain"` means that it may have arrived: it is not sent
 again, and the delivery stays `unresolved`. When the carriage throws, the adapter sends the same
 message again later, so throw only if the peer drops a second copy.
@@ -286,7 +287,8 @@ the new agreement. The engine keeps such a step, and the adapter follows it:
   them has not gone out yet, because a change overtook it or a try failed before anything
   was sent.
 - `completed` means that every message that the proposal made was sent and every reply to it
-  was read. Otherwise the delivery is `unresolved`. What a reply leads to, such as a further
+  was read. An acceptance needs its signed final answer. For any other message, a result without
+  a message also means that the peer has nothing to say. Otherwise the delivery is `unresolved`. What a reply leads to, such as a further
   message or question, is sent or asked in its own conversation and is not part of the
   proposal's outcome.
 - A send with an uncertain result is `unresolved`. The engine doesn't repeat an ordinary
@@ -318,7 +320,11 @@ that question again and the proposal becomes `ask-principal`.
 
 An acceptance without its final answer, and a final answer that was not delivered, are sent
 again when the adapter checks for answers, with the same growing pause as below, until the
-engine no longer lists them.
+engine no longer lists them. Work under an agreement waits while the receipt before it is owed. A
+receipt has gone when the peer gives a result, unless that result holds a signed `refuse`,
+`indeterminate`, `unsupported` or `challenge` that answers it. The three bindings have no other way
+to say that a receipt was not taken. A peer without it sends its acceptance again, and gets the
+receipt with the answer.
 
 The adapter's own answer to an acceptance can wait as well, because its recipient is blocked or
 because sealing it failed. The same check makes and sends it when that has passed, and refuses an
@@ -345,9 +351,8 @@ body, or when it comes just before a repeat. An HTTP error status whose body is 
 answer to the call ends a batch like a network failure. An answer that another caller of the
 runtime took in first can leave the delivery `unresolved`, and so can an answer that comes
 after a refused one under version 0.1. A proposal can also stay `unresolved` when its signed
-reply only comes in a later exchange. When an agreement ends by its own terms while its
-acceptance is being sent, `completed` means that the peer answered, and not that the final
-answer is there.
+reply only comes in a later exchange, or when the peer answers with another message in place of
+the reply.
 
 If a message cannot be sent yet, for example because a status lookup failed, the adapter
 tries again when it checks for answers. Each message has its own pause, which grows from 30

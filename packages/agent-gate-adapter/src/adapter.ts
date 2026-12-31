@@ -4,6 +4,7 @@
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
 
 import { CORE_REASON_CODES, digestOf, type JsonObject } from "@jeswr/agent-reference";
+import { DECLINING_KINDS } from "@jeswr/agent-reference/bindings/receipt";
 import type { AdmittedFact } from "@jeswr/agent-reference/gates/common";
 import { type SigningKey, signCompact } from "@jeswr/agent-reference/mechanisms/jws";
 import type {
@@ -11,7 +12,10 @@ import type {
   OutboundMessage,
   StepResult,
 } from "@jeswr/agent-reference/runtime/agent";
-import { AgreementRetries } from "@jeswr/agent-reference/runtime/agreement-retries";
+import {
+  AgreementRetries,
+  waitsForReceipt,
+} from "@jeswr/agent-reference/runtime/agreement-retries";
 import {
   type LedgerEntry,
   type LedgerHead,
@@ -286,6 +290,9 @@ class ApprovalNotices {
     return messages;
   }
 }
+
+/** The kinds of message that ask for no reply. */
+const ANSWERS: ReadonlySet<string> = new Set(["receipt", ...DECLINING_KINDS]);
 
 /** A refused reply answers nothing. One that waits for a person here has arrived. */
 const hasArrived = ({ admitted, disposition }: StepResult) =>
@@ -871,10 +878,13 @@ export class Adapter {
     for (let message = queue.shift(); message; message = queue.shift()) {
       if (messages.length === 32) return { messages, delivery: "unresolved" };
       messages.push(message.id);
+      // The engine keeps this work, and it goes once its receipt has arrived.
+      if (waitsForReceipt(this.options.runtime)(message)) continue;
       this.retries.attempted(message.id);
       const opened = this.openExchange(message.id);
       try {
         const { runtime, carry } = this.options;
+        const attempts = this.attempts(message.id);
         const replies = await carry(runtime, message);
         if (replies === "waiting") {
           // It goes as soon as its agreement is in effect, whatever pause came before.
@@ -905,19 +915,35 @@ export class Adapter {
         const answered = new Set<string>();
         let arrived = false;
         let refused = false;
+        let declined = false;
         for (const reply of replies) {
           const step = await this.accept(reply);
           queue.push(...step.outbound);
           if (hasArrived(step)) arrived = true;
-          // A peer that has nothing to say can answer with a result that holds no message.
           else if (step.reason !== "no-structured-content") refused = true;
+          if (step.kind && DECLINING_KINDS.has(step.kind)) declined = true;
           const parent = this.answers(step);
           if (parent) answered.add(parent);
         }
         if (refused && !arrived) delivery = "unresolved";
-        else if (!this.owed(message.id)) this.closeExchange(message.id, opened);
-        // An exchange that was open before ends with the answer to its own message, whichever
-        // message that answer came back for.
+        // The same for our final answer to an acceptance, unless the peer did not take it.
+        if (
+          message.kind !== "accept" &&
+          !refused &&
+          !declined &&
+          attempts === this.attempts(message.id) &&
+          this.owed(message.id)
+        )
+          await runtime.markHandedOff([message.id]).catch(() => {
+            delivery = "unresolved";
+          });
+        // A peer that has nothing to say can answer with a result that holds no message. That ends
+        // every exchange but that of an acceptance. An answer of ours asks for no reply, so it is
+        // done whatever else came back.
+        if (!refused && message.kind !== "accept" && (!arrived || ANSWERS.has(message.kind)))
+          this.closeExchange(message.id, opened);
+        // Every other exchange ends with the answer to its own message, whichever message that
+        // answer came back for.
         for (const parent of answered) this.closeAnswered(parent);
       } catch {
         // While the engine keeps the message, nothing of its exchange has been lost.
@@ -938,6 +964,13 @@ export class Adapter {
 
   private closeAnswered(message: string) {
     if (!this.owed(message)) this.closeExchange(message, this.owners.get(message));
+  }
+
+  /** How often the engine has handed this message to a binding. A host's own carriage may not ask it. */
+  private attempts(message: string) {
+    const { runtime } = this.options;
+    if (!runtime.holdsForAgreement) return 0;
+    return runtime.transmissions().find(({ messageId }) => messageId === message)?.attempts ?? 0;
   }
 
   /** An acceptance waits for its final answer, whatever other reply came first. */

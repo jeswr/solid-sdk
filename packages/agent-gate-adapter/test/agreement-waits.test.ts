@@ -11,6 +11,7 @@ import { envelopeBytes, type HttpExchange } from "@jeswr/agent-reference/binding
 import {
   FictionalAuthorizationServer,
   mcpDiscovery,
+  mcpResponse,
   mcpToolList,
   readMcpRequest,
 } from "@jeswr/agent-reference/bindings/mcp";
@@ -235,6 +236,7 @@ async function fixture({
       },
     },
     agreementDelivery: "offeror",
+    agreementEnd: (terms) => terms.toObject().end as string | undefined,
     intentForProposal: intent(operation.id),
     intentForInvoke: intent(step),
     onProposal: (ctx) => ({ type: "accept", intent: intent(operation.id)(ctx) }),
@@ -2369,7 +2371,7 @@ test("an answer that its recipient's block held back goes once when the block en
 });
 
 /** Our own offer is accepted, and no message reaches the peer until `reach` is called. */
-async function unreachable() {
+async function unreachable(carry?: Carriage) {
   const f = await fixture();
   const { runtime } = f;
   const offered = await runtime.startNegotiation({
@@ -2391,6 +2393,7 @@ async function unreachable() {
       if (!route) throw new Error("no route to the peer");
     },
   });
+  if (carry) (f.adapter as unknown as Internals).options.carry = carry;
   await f.deliver(required(accepted.outbound[0]));
   expect(runtime.owedCommitments().map(({ kind }) => kind)).toEqual(["receipt"]);
   return {
@@ -2529,4 +2532,214 @@ test("a stop by the principal holds a step back, and its expiry ends it", async 
   await f.adapter.pollApprovals();
   expect(await f.adapter.status(proposed.id)).toMatchObject({ outcome: "stop", reason: "expired" });
   expect(f.runtime.agreementMessages()).toEqual([]);
+});
+
+/** An A2A answer without a message, to any request. */
+const emptyResult = (frame: HttpExchange): HttpExchange => {
+  const { id } = JSON.parse(Buffer.from(frame.body).toString());
+  return { ...frame, body: envelopeBytes({ jsonrpc: "2.0", id, result: {} }) };
+};
+const a2a = { kind: "a2a", actor: supplier.actor, endpoint } as const;
+const exchangeOf = (f: Awaited<ReturnType<typeof fixture>>, id: string): string[] =>
+  JSON.parse(readFileSync(join(f.directory, "proposals", id), "utf8")).exchanging ?? [];
+
+test.each([
+  true,
+  false,
+])("a receipt and its work in one batch go in that order (receipt first in the list: %s)", async (receiptFirst) => {
+  const { f, runtime, conversation, receipt, reach } = await unreachable();
+  const before = f.arrived.length;
+  const work = required((await request(runtime, conversation)).outbound[0]);
+  const { options, dispatch } = f.adapter as unknown as Internals;
+  const { carry } = options;
+  // The peer's answer to the receipt is an error, so it may not have it.
+  options.carry = peerCarriage(a2a, async (_url, frame) => {
+    const { id } = JSON.parse(Buffer.from(frame.body).toString());
+    if (id === work.id) f.arrived.push("early work");
+    const error = { code: -32603, message: "Internal error" };
+    return { ...frame, body: envelopeBytes({ jsonrpc: "2.0", id, error }) };
+  });
+  await dispatch.call(f.adapter, receiptFirst ? [receipt, work] : [work, receipt]);
+  expect(f.arrived.slice(before)).toEqual([]);
+  expect(runtime.agreementMessages()).toMatchObject([{ state: "due", id: work.id }]);
+  options.carry = carry;
+  reach();
+  f.advance(3_600_000);
+  await f.adapter.pollApprovals();
+  expect(f.arrived.slice(before)).toEqual(["receipt", "invoke"]);
+  expect(runtime.agreementMessages()).toEqual([]);
+});
+
+test("a step that is made while its receipt is owed waits for it", async () => {
+  const { f, conversation, reach } = await unreachable();
+  const before = f.arrived.length;
+  const proposed = await f.adapter.propose("step", { conversation });
+  expect(proposed).toMatchObject({ outcome: "go", receipt: { delivery: "waiting" } });
+  reach();
+  f.advance(3_600_000);
+  expect(await f.adapter.status(proposed.id)).toMatchObject({
+    outcome: "go",
+    receipt: { delivery: "completed" },
+  });
+  expect(f.arrived.slice(before)).toEqual(["receipt", "invoke"]);
+});
+
+test.each([
+  ["a2a", "refuse"],
+  ["a2a", "indeterminate"],
+  ["a2a", "unsupported"],
+  ["a2a", "challenge"],
+  ["mcp", "refuse"],
+] as const)("over %s, a receipt that is answered with %s stays owed, and its work waits", async (kind, answer) => {
+  const { f, runtime, conversation, receipt } = await unreachable(async () => "not-sent");
+  const work = required((await request(runtime, conversation)).outbound[0]);
+  const { peerServer, token } = await f.channel();
+  const sent: string[] = [];
+  let declines = true;
+  const exchange = async (_url: URL, frame: HttpExchange) => {
+    if (kind === "mcp") {
+      const { id, method } = readMcpRequest(frame, peerServer);
+      if (method === "server/discover") return { ...frame, body: envelopeBytes(mcpDiscovery(id)) };
+      if (method === "tools/list") return { ...frame, body: envelopeBytes(mcpToolList(id)) };
+    }
+    const { id } = JSON.parse(Buffer.from(frame.body).toString()) as { id: string };
+    sent.push(id);
+    if (!declines || id !== receipt.id) return emptyResult(frame);
+    const message = carriageBytes(
+      await craftSigned(f.cast.get("supplier"), {
+        ...required(f.answers.at(-1)).message,
+        id: "urn:test:answer",
+        conversation,
+        createdAt: f.now().toISOString(),
+        expiresAt: new Date(f.now().getTime() + 600_000).toISOString(),
+        inReplyTo: receipt.id,
+        kind: answer,
+        body: { ref: receipt.id, reason: "not-authorised" },
+      } as never),
+    );
+    if (kind === "a2a") return a2aResponse(message, id, frame.path);
+    return mcpResponse(message, id);
+  };
+  (f.adapter as unknown as Internals).options.carry = peerCarriage(
+    kind === "mcp" ? { ...a2a, kind, token } : a2a,
+    exchange,
+  );
+  const receive = vi.spyOn(runtime, "receive");
+  f.advance(3_600_000);
+  await f.adapter.pollApprovals();
+  expect(sent).toEqual([receipt.id]);
+  // The engine reads the peer's answer, whatever it means for the receipt.
+  expect(receive).toHaveBeenCalledOnce();
+  expect(runtime.owedCommitments().map(({ id }) => id)).toEqual([receipt.id]);
+  expect(runtime.agreementMessages()).toMatchObject([{ state: "due", id: work.id }]);
+  // It goes again after its pause, and the work follows once the peer takes it.
+  declines = false;
+  f.advance(3_600_000);
+  await f.adapter.pollApprovals();
+  expect(sent.slice(0, 3)).toEqual([receipt.id, receipt.id, work.id]);
+});
+
+test("a host's own carriage that returns replies has delivered a receipt", async () => {
+  const { f, runtime, conversation, receipt } = await unreachable();
+  const work = required((await request(runtime, conversation)).outbound[0]);
+  const sent: string[] = [];
+  (f.adapter as unknown as Internals).options.carry = async (_runtime, out) => {
+    sent.push(out.id);
+    return [];
+  };
+  for (let poll = 0; poll < 3; poll++) {
+    f.advance(3_600_000);
+    await f.adapter.pollApprovals();
+  }
+  expect(sent).toEqual([receipt.id, work.id]);
+  expect(runtime.owedCommitments()).toEqual([]);
+});
+
+test("a host's own carriage that brings a refusal back has not delivered a receipt", async () => {
+  const { f, runtime, conversation, receipt } = await unreachable();
+  await request(runtime, conversation);
+  const refusal = await craftSigned(f.cast.get("supplier"), {
+    ...required(f.answers.at(-1)).message,
+    id: "urn:test:answer",
+    conversation,
+    inReplyTo: receipt.id,
+    kind: "refuse",
+    body: { ref: receipt.id, reason: "not-authorised" },
+  } as never);
+  (f.adapter as unknown as Internals).options.carry = async () => [
+    { input: carriageBytes(refusal), binding: DIRECT_BINDING },
+  ];
+  f.advance(3_600_000);
+  await f.adapter.pollApprovals();
+  expect(runtime.owedCommitments().map(({ id }) => id)).toEqual([receipt.id]);
+  expect(runtime.agreementMessages()).toMatchObject([{ state: "due" }]);
+});
+
+test("a reply to another message leaves the exchange of this one open", async () => {
+  const f = await fixture();
+  const { conversation } = f.first;
+  f.lose("invoke");
+  const one = await f.adapter.propose("step", { conversation });
+  if (one.outcome !== "go") throw new Error("not released");
+  const first = required(one.receipt.messages[0]);
+  const reply = required(f.answers.find(({ message }) => message.inReplyTo === first));
+  const { options } = f.adapter as unknown as Internals;
+  const { carry } = options;
+  // The reply to the first step comes back for the second one, whose own reply is lost.
+  options.carry = peerCarriage(a2a, async (_url, frame) => {
+    const { id } = JSON.parse(Buffer.from(frame.body).toString());
+    return a2aResponse(carriageBytes(reply.wire), id, frame.path);
+  });
+  const two = await f.adapter.propose("step", { conversation });
+  options.carry = carry;
+  if (two.outcome !== "go") throw new Error("not released");
+  expect(two.receipt.delivery).toBe("unresolved");
+  expect(exchangeOf(f, two.id)).toEqual(two.receipt.messages);
+  expect(exchangeOf(f, one.id)).toEqual([]);
+});
+
+test.each([
+  "nothing",
+  "indeterminate",
+  "receipt",
+] as const)("an acceptance whose agreement ended meanwhile is completed only by its final answer (%s)", async (answer) => {
+  const f = await fixture();
+  const end = new Date(f.now().getTime() + 60_000).toISOString();
+  const change = await f.offer({ ...quote, replaces: [f.digest], end });
+  const { options } = f.adapter as unknown as Internals;
+  const { carry } = options;
+  options.carry = peerCarriage(a2a, async (_url, frame) => {
+    const { id } = JSON.parse(Buffer.from(frame.body).toString()) as { id: string };
+    const taken = await f.peer.receive(
+      { carriage: "a2a-request", frame },
+      { binding: A2A_BINDING },
+    );
+    const receipt = required(taken.outbound[0]);
+    f.answers.push(receipt);
+    f.advance(60_000);
+    if (answer === "nothing") return emptyResult(frame);
+    if (answer === "receipt") return a2aResponse(carriageBytes(receipt.wire), id, frame.path);
+    const provisional = await craftSigned(f.cast.get("supplier"), {
+      ...receipt.message,
+      id: "urn:test:answer",
+      kind: "indeterminate",
+      body: { ref: id, reason: "missing-context" },
+    } as never);
+    return a2aResponse(carriageBytes(provisional), id, frame.path);
+  });
+  f.pin({
+    custom: (runtime) => runtime.receive(carriageBytes(change.wire), { binding: DIRECT_BINDING }),
+  });
+  const proposed = await f.adapter.propose("custom", {});
+  options.carry = carry;
+  expect(f.runtime.owedCommitments()).toEqual([]);
+  expect(proposed).toMatchObject({
+    outcome: "go",
+    receipt: { delivery: answer === "receipt" ? "completed" : "unresolved" },
+  });
+  if (answer === "receipt") return;
+  await f.deliver(required(f.answers.at(-1)));
+  expect(await f.adapter.status(proposed.id)).toMatchObject({
+    receipt: { delivery: "completed" },
+  });
 });

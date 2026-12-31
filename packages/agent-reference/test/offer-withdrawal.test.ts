@@ -1903,6 +1903,52 @@ it("lists an acceptance until its final answer comes, and that answer until it i
   f.b.close();
 });
 
+it.each([
+  ["refuse", true],
+  ["indeterminate", true],
+  ["unsupported", true],
+  ["challenge", true],
+  ["refuse", false],
+  ["receipt", true],
+] as const)("keeps a receipt that direct HTTP answers with %s (that names it: %s)", async (kind, named) => {
+  const f = await pair();
+  const change = await f.change();
+  const receipt = required((await f.a.receive(change.wire)).outbound[0]);
+  const about = named ? receipt.id : "urn:test:another-message";
+  const answer = await craftSigned(f.cast.get(offeree.name), {
+    ...change.message,
+    id: "urn:test:answer",
+    inReplyTo: about,
+    kind,
+    body: { ref: about, reason: "not-authorised" },
+  } as never);
+  const { bytes, mediaType } = carriageBytes(answer);
+  let reply = { status: 200, headers: { "content-type": mediaType }, body: new Uint8Array(bytes) };
+  const receive = vi.fn(f.a.receive.bind(f.a));
+  const binding = new DirectHttpBinding(
+    {
+      receive,
+      endpointsFor: () => ["https://peer.example/awp/exchange"],
+      mayRepeatReply: f.a.mayRepeatReply.bind(f.a),
+      transmit: f.a.transmit.bind(f.a),
+      commitment: f.a.commitment.bind(f.a),
+    },
+    { maxEnvelopeBytes: 1024 * 1024, exchange: async () => reply },
+  );
+  const owed = () => f.a.owedCommitments().some(({ id }) => id === receipt.id);
+  await binding.send(receipt);
+  const declined = named && kind !== "receipt";
+  expect(owed()).toBe(declined);
+  expect(f.a.transmissions().at(-1)).toMatchObject({ status: declined ? "not-sent" : "sent" });
+  // The peer's answer is read like any other.
+  expect(receive).toHaveBeenCalledOnce();
+  reply = { status: 202, headers: {}, body: new Uint8Array() } as typeof reply;
+  await binding.send(receipt);
+  expect(owed()).toBe(false);
+  f.a.close();
+  f.b.close();
+});
+
 it("does not repeat an acceptance after its agreement has ended, and still takes the answer", async () => {
   const f = await pair();
   const end = new Date(f.now().getTime() + 3_600_000).toISOString();

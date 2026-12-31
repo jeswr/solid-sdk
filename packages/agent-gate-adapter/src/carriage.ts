@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
-import { A2A_BINDING, a2aRequest } from "@jeswr/agent-reference/bindings/a2a";
+import { A2A_BINDING, a2aRequest, readA2a } from "@jeswr/agent-reference/bindings/a2a";
 import { envelopeJson, type HttpExchange } from "@jeswr/agent-reference/bindings/bytes";
 import { DirectBus } from "@jeswr/agent-reference/bindings/direct";
 import {
@@ -7,8 +7,10 @@ import {
   MCP_BINDING,
   mcpRequest,
   readMcpDiscovery,
+  readMcpResult,
   readMcpToolList,
 } from "@jeswr/agent-reference/bindings/mcp";
+import { declinesReceipt } from "@jeswr/agent-reference/bindings/receipt";
 import { digestBytes } from "@jeswr/agent-reference/core/canonical";
 import type { AgentRuntime } from "@jeswr/agent-reference/runtime/agent";
 import type { CarriageDelivery } from "@jeswr/agent-reference/runtime/carriage-gate";
@@ -178,6 +180,7 @@ export function peerCarriage(
     const holds = runtime.holdsForAgreementUnder(out.message.configuration);
     let notReady: string | undefined;
     let failed = false;
+    let declined = false;
     if (route.kind === "mcp" && !discovered) {
       // Learn the peer's tools first, so that nothing comes between the engine's last check and
       // the send. A message that waits for its agreement does not contact the peer.
@@ -230,10 +233,19 @@ export function peerCarriage(
               ...(route.kind === "mcp" ? { token: route.token } : {}),
             } satisfies CarriageDelivery,
           });
-          return { outcome: "accepted", providerRef: digestBytes(id) };
+          declined = await declinesReceipt(runtime, id, () =>
+            route.kind === "mcp"
+              ? readMcpResult(reply, route.token).message
+              : readA2a(reply).message,
+          );
+          return declined
+            ? { outcome: "rejected", detail: "The peer did not take the receipt" }
+            : { outcome: "accepted", providerRef: digestBytes(id) };
         },
       },
     );
-    return failed ? "uncertain" : carried(result, replies);
+    if (failed) return "uncertain";
+    // The peer's reason is read like any other reply, and the engine keeps the receipt.
+    return declined ? replies : carried(result, replies);
   };
 }
