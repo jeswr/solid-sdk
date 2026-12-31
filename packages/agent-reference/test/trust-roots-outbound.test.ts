@@ -53,6 +53,7 @@ import {
   pausePoint,
   principal,
   required,
+  stopAtHandover,
 } from "./helpers/runtime-controls.js";
 
 const root = acceptedRoot({ actions: [operation.id] });
@@ -164,8 +165,13 @@ async function fixture(
       },
     });
   const runtime = await make();
-  const start = (peer: { actor: string; party: string } = bank, input = {}, discover = false) =>
-    runtime.startInvocation({
+  const start = (
+    peer: { actor: string; party: string } = bank,
+    input = {},
+    discover = false,
+    agent = runtime,
+  ) =>
+    agent.startInvocation({
       peer,
       operation,
       input,
@@ -615,6 +621,8 @@ describe("outbound trust roots", () => {
     ["effect", "during the lookup"],
     ["message", "during the last fetch, which finds a change"],
     ["effect", "during the last fetch, which finds a change"],
+    ["message", "after the last fetch, which finds a change"],
+    ["effect", "after the last fetch, which finds a change"],
   ])("records a signed yes about a %s when a stop is verified %s", async (about, when) => {
     const f = await fixture(true);
     const execute = vi.fn();
@@ -626,7 +634,8 @@ describe("outbound trust roots", () => {
     const instruction = await stop(f);
     let pause: ReturnType<typeof pausePoint>;
     const last = about === "effect" ? WEB.register : WEB.bankAgent;
-    const lastFetch = when.startsWith("during the last fetch");
+    const lastFetch = when.endsWith("which finds a change");
+    if (when.startsWith("after")) stopAtHandover(agent);
     if (when === "during the lookup") pause = pauseLookup(f.world);
     else if (lastFetch) {
       // An effect is bound to its recipient without a key, so there the register is gone.
@@ -730,6 +739,166 @@ describe("outbound trust roots", () => {
     await stopped();
     expect(f.world.web.requests).toHaveLength(first + 1);
     expect(f.store.load().outbox).toEqual({});
+  });
+
+  it.each([
+    "message",
+    "effect",
+  ])("records a stop that arrives in the last wait of a release, whatever else ended (%s)", async (about) => {
+    let waits = 0;
+    const f = await fixture(false, 16, async () => {
+      if (!waits || --waits) return true;
+      f.world.pass(10);
+      pause = about === "effect" ? pausePoint() : pauseLookup(f.world);
+      reached.resolve();
+      if (about === "effect") await pause.here();
+      return true;
+    });
+    let pause: ReturnType<typeof pausePoint> | undefined;
+    const reached = deferred();
+    f.world.accept({ ...root, expiresAt: later(START, 10) });
+    const execute = vi.fn();
+    const adapter = { id: "urn:adapter:catalogue", execute, reconcile: vi.fn() };
+    const agent = await f.make({ effects: [adapter] });
+    const instruction = await stop(f);
+    // A message looks its recipient up again after the record. An effect waits for the record twice.
+    waits = about === "effect" ? 2 : 1;
+    const run =
+      about === "effect" ? agent.runTask(task(adapter.id)) : f.start(bank, {}, false, agent);
+    await reached.promise;
+    f.world.accept(root);
+    const stopped = await required(pause).during(async () => {
+      const result = agent.stop(instruction);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(agent["waitingStops"].size).toBe(1);
+      // What the release was bound to no longer holds either.
+      if (about === "effect")
+        for (const saved of Object.values(agent["state"].effects))
+          Object.assign(saved, { intentDigest: digestOf("another action") });
+      else
+        await f.world.web.publish(WEB.bankAgent, [
+          { key: f.world.key("new"), for: "authentication" },
+        ]);
+      return result;
+    });
+    const result = await run;
+    expect(await stopped()).toMatchObject({ disposition: "local" });
+    if (about === "effect")
+      expect(
+        f.ledger
+          .entries()
+          .map(({ record }) => record)
+          .filter(({ type }) => type === "outcome"),
+      ).toMatchObject([{ conclusion: "not-executed", reason: "stopped-by-principal" }]);
+    else expect(result).toMatchObject({ reason: "stopped-by-principal", outbound: [] });
+    expect(execute).not.toHaveBeenCalled();
+    expect(f.store.load().outbox).toEqual({});
+    const reasons = f.trace
+      .events()
+      .filter(({ part, outcome }) => part === "outbound-gate" && outcome === "stop")
+      .map(({ reason }) => reason);
+    expect(new Set(reasons)).toEqual(new Set(["stopped-by-principal"]));
+  });
+
+  it("keeps the first arrival when a later stop waits for the same save", async () => {
+    const f = await fixture(true);
+    const ledger = new MemoryLedger();
+    const store = new MemoryStateStore();
+    const make = () => f.make({ ledger, store, recordPolicy: { period: "P30D" } });
+    const runtime = await make();
+    expect((await f.start(bank, {}, false, runtime)).pendingApproval).toBeDefined();
+    const question = required(runtime.pendingApprovals()[0]);
+    f.world.pass(30 * 86_400 - 60);
+    const stoppedAt = f.world.at;
+    const yes = await signApproval(f.receiver.ownerKey, {
+      type: "OwnerApproval",
+      id: "urn:approval:late",
+      issuer: principal.party,
+      actor: principal.actor,
+      conversation: question.conversation,
+      actionDigest: question.actionDigest,
+      decision: "approve",
+      issuedAt: stoppedAt,
+      validUntil: later(stoppedAt, 300),
+    });
+    // The stop is saved, and then the record takes no more rows.
+    vi.spyOn(ledger, "append").mockImplementation(() => {
+      throw new Error("Fictional failure");
+    });
+    await expect(runtime.stop(await stop(f))).rejects.toThrow("Fictional failure");
+    f.world.pass(60);
+    await expect(runtime.stop(await stop(f, "stop", 2))).rejects.toThrow("Fictional failure");
+    expect(runtime["waitingStops"].size).toBe(1);
+    expect(await runtime.preflightApproval(yes)).toMatchObject({
+      ok: false,
+      reason: "stopped-by-principal",
+    });
+    vi.restoreAllMocks();
+    const secondAt = f.world.at;
+    f.world.pass(1);
+    expect(await runtime.stop(await stop(f, "stop", 3))).toMatchObject({ disposition: "local" });
+    (await make()).close();
+    const rows = ledger.entries().map(({ record }) => record);
+    expect(rows.filter(({ type }) => type === "question-dropped")).toMatchObject([
+      { reason: "stopped-by-principal" },
+    ]);
+    expect(
+      rows
+        .filter(({ type, outcome }) => type === "principal-instruction" && outcome === "applied")
+        .map(({ sequence, at }) => [sequence, at]),
+    ).toEqual([
+      [1, stoppedAt],
+      [3, secondAt],
+    ]);
+  });
+
+  it("closes a question once when a resume goes before a verified stop and isn't saved", async () => {
+    const f = await fixture(true);
+    const ledger = new MemoryLedger();
+    const store = new MemoryStateStore();
+    const runtime = await f.make({ ledger, store, recordPolicy: { period: "P30D" } });
+    expect((await f.start(bank, {}, false, runtime)).pendingApproval).toBeDefined();
+    f.world.pass(30 * 86_400 - 60);
+    const stoppedAt = f.world.at;
+    const stopping = await stop(f);
+    const resuming = await stop(f, "resume", 2);
+    // Another step keeps the queue busy, so the resume waits first and the stop behind it.
+    const pause = pauseLookup(f.world);
+    const busy = f.start(robin, {}, false, runtime);
+    let resumed: Promise<unknown> | undefined;
+    const save = store.save.bind(store);
+    vi.spyOn(store, "save").mockImplementation((state) => {
+      if (state.principalControl?.sequence === 2) throw new Error("Fictional failure");
+      return save(state);
+    });
+    const stopped = await pause.during(async () => {
+      resumed = expect(runtime.resume(resuming)).rejects.toThrow("Fictional failure");
+      const result = runtime.stop(stopping);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(runtime["waitingStops"].size).toBe(1);
+      f.world.pass(60);
+      return result;
+    });
+    expect(await busy).toMatchObject({ outbound: [] });
+    await resumed;
+    expect(await stopped()).toMatchObject({ disposition: "local" });
+    expect(runtime.principalControl()).toMatchObject({ stopped: true, sequence: 1 });
+    expect(store.load().principalControl).toMatchObject({ stopped: true, sequence: 1 });
+    vi.restoreAllMocks();
+    expect(await runtime.resume(resuming)).toMatchObject({ disposition: "local" });
+    expect(store.load().principalControl).toMatchObject({ stopped: false, sequence: 2 });
+    const rows = ledger.entries().map(({ record }) => record);
+    expect(rows.filter(({ type }) => type === "question-dropped")).toMatchObject([
+      { reason: "stopped-by-principal" },
+    ]);
+    expect(
+      rows
+        .filter(({ type, outcome }) => type === "principal-instruction" && outcome === "applied")
+        .map(({ action, at }) => [action, at]),
+    ).toEqual([
+      ["stop", stoppedAt],
+      ["resume", f.world.at],
+    ]);
   });
 
   it.each([
@@ -1899,6 +2068,77 @@ describe("outbound trust roots", () => {
       expect(f.rows("question-dropped")).toHaveLength(1);
       expect(f.known()).not.toContain(f.world.key("new").kid);
       expect(gateRunProblems(f.trace.events())).toEqual([]);
+    });
+
+    describe.each([
+      ["with", { recordPolicy: { period: "P30D" }, earlierClaims: [] }],
+      ["without", {}],
+    ] as const)("%s a record policy", (_, policy) => {
+      it.each([
+        ["approve", "verified", "before"],
+        ["approve", "verified", "after"],
+        ["deny", "verified", "before"],
+        ["deny", "verified", "after"],
+        ["approve", "used", "before"],
+        ["approve", "used", "after"],
+      ] as const)("ends the question of a %s that is being %s, with a stop %s its time ends", async (decision, step, order) => {
+        const f = await held();
+        const agent = await f.make(policy);
+        const answer = await f.answer(decision);
+        f.world.pass(3590);
+        const instruction = await instruct(f, "stop", 1);
+        let pause: ReturnType<typeof pausePoint>;
+        if (step === "used") pause = pausedLookup(f);
+        else {
+          pause = pausePoint();
+          const verify = mandates.verifyApproval;
+          const spy = vi.spyOn(mandates, "verifyApproval");
+          onTestFinished(() => spy.mockRestore());
+          spy.mockImplementationOnce(async (...args) => {
+            const result = await verify(...args);
+            await pause.here();
+            return result;
+          });
+        }
+        const answered = agent.submitTrustDecision(f.id, answer);
+        const stopped = await pause.during(async () => {
+          if (order === "after") f.world.pass(20);
+          const result = agent.stop(instruction);
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          expect(agent["waitingStops"].size).toBe(1);
+          if (order === "before") f.world.pass(20);
+          return result;
+        });
+        const reason = order === "before" ? "stopped-by-principal" : "expired";
+        // A stopped agent looks nobody up any more. Only the rows say when the question ended.
+        const known = order === "before" || step === "used";
+        expect(await answered).toMatchObject({
+          disposition: "rejected",
+          reason: known ? "stopped-by-principal" : reason,
+          outbound: [],
+        });
+        expect(await stopped()).toMatchObject({ disposition: "local" });
+        expect(await agent.submitTrustDecision(f.id, answer)).toMatchObject({
+          disposition: "rejected",
+          reason,
+        });
+        expect(f.rows("question-dropped")).toMatchObject([{ reason }]);
+        expect(f.rows("approval").map((row) => row.decision)).toEqual(
+          order === "before" ? [] : ["timeout"],
+        );
+        expect(f.rows("approval-refused")).toMatchObject([{ reason }]);
+        expect(f.store.load()).toMatchObject({ trustHolds: {}, usedApprovals: {} });
+        expect(Object.values(f.store.load().seen)).toMatchObject([
+          {
+            digest: digestOf(f.hold.message),
+            // After a stop, the same message may bring a new question.
+            disposition: order === "before" ? "approval-dropped" : "rejected",
+          },
+        ]);
+        expect(f.known()).not.toContain(f.world.key("new").kid);
+        expect(f.onInvoke).not.toHaveBeenCalled();
+        expect(gateRunProblems(f.trace.events())).toEqual([]);
+      });
     });
 
     it("closes the question when the message itself is refused after a yes", async () => {

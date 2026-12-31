@@ -45,6 +45,32 @@ export function pausePoint() {
   };
 }
 
+/**
+ * A stop that is verified during the agent's own lookup arrives as that lookup hands over its result:
+ * after the last fetch, and before the caller compares anything.
+ */
+export function stopAtHandover(runtime: AgentRuntime): void {
+  const stops = runtime["waitingStops"];
+  const set = stops.set.bind(stops);
+  let arrive: (() => void) | undefined;
+  stops.set = (instruction, stop) => {
+    arrive = () => set(instruction, stop);
+    return stops;
+  };
+  let looking = false;
+  Object.defineProperty(runtime, "ownLookup", {
+    configurable: true,
+    get: () => looking,
+    set(value: boolean) {
+      looking = value;
+      if (looking || !arrive) return;
+      arrive();
+      arrive = undefined;
+      stops.set = set;
+    },
+  });
+}
+
 export const operation = { id: "urn:op:fictional-catalogue", version: "0.1" };
 export const principal = {
   name: "receiver",

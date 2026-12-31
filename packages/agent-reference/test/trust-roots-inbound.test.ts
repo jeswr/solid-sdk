@@ -64,6 +64,7 @@ import {
   pausePoint,
   principal,
   required,
+  stopAtHandover,
 } from "./helpers/runtime-controls.js";
 
 const delegated = { actor: WEB.bankAgent, onBehalfOf: WEB.bank };
@@ -1667,6 +1668,7 @@ describe("trust roots for mandates", () => {
     "ordinary",
     "changed document",
     "stopped",
+    "stopped after the last fetch, which finds a change",
   ])("checks a named approver (%s)", async (mode) => {
     const world = await TrustWorld.create();
     const f = await chainFixture(world);
@@ -1720,7 +1722,8 @@ describe("trust roots for mandates", () => {
       });
       return;
     }
-    if (mode === "stopped") {
+    if (mode.startsWith("stopped")) {
+      const handover = mode !== "stopped";
       const stop = await signPrincipalInstruction(f.ownerKey, {
         type: "PrincipalInstruction",
         action: "stop",
@@ -1731,6 +1734,10 @@ describe("trust roots for mandates", () => {
         validUntil,
       });
       const yes = await answer(world.key("robin"));
+      if (handover) {
+        await world.web.publish(WEB.robin, [{ key: world.key("new"), for: "assertionMethod" }]);
+        stopAtHandover(runtime);
+      }
       // A message that is being checked keeps the queue busy.
       const begin = world.web.begin.bind(world.web);
       const lookup = pausePoint();
@@ -1744,14 +1751,16 @@ describe("trust roots for mandates", () => {
           },
         };
       });
-      const received = runtime.receive(f.wire);
+      const received = handover ? undefined : runtime.receive(f.wire);
       const submitted = runtime.submitOrganisationApproval(yes);
       const stopped = await lookup.during(() => runtime.stop(stop));
       await received;
       const { length } = world.web.requests;
       expect(await submitted).toMatchObject({ reason: "stopped-by-principal", outbound: [] });
-      expect(world.web.requests).toHaveLength(length);
+      if (!handover) expect(world.web.requests).toHaveLength(length);
       expect(await stopped()).toMatchObject({ disposition: "local" });
+      expect(runtime["state"].usedApprovals).toEqual({});
+      expect(runtime["state"].organisationApprovals).toEqual({});
       return;
     }
     expect(await submit(world.key("bank"))).toMatchObject({ reason: "unknown-key" });

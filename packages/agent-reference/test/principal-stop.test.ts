@@ -910,3 +910,32 @@ it.each([
     rows.filter(({ type, action }) => type === "principal-instruction" && action === "stop"),
   ).toMatchObject([{ at: f.now().toISOString() }]);
 });
+
+it("ends a question by the time of the sweep, and dates the stop from its instruction", async () => {
+  const f = await controlsFixture(true, false);
+  const runtime = await f.make({ recordPolicy: { period: "P30D" } });
+  expect((await f.start(runtime)).pendingApproval).toBeDefined();
+  f.advance(30 * 86_400_000 - 60_000);
+  const turn = f.now().toISOString();
+  const stop = await f.instruction("stop", 1);
+  const save = f.store.save.bind(f.store);
+  const markers: unknown[] = [];
+  vi.spyOn(f.store, "save").mockImplementation((state) => {
+    save(state);
+    const marker = state.domain._unfinishedStop;
+    if (!marker) return;
+    markers.push(structuredClone(marker));
+    f.advance(60_000);
+  });
+  expect(await runtime.stop(stop)).toMatchObject({ disposition: "local" });
+  vi.restoreAllMocks();
+  expect(markers).toHaveLength(1);
+  expect(markers[0]).not.toHaveProperty("at");
+  const rows = f.ledger.entries().map(({ record }) => record);
+  expect(rows.filter(({ type }) => type === "question-dropped")).toMatchObject([
+    { reason: "expired" },
+  ]);
+  expect(rows.filter(({ type }) => type === "principal-instruction")).toMatchObject([
+    { outcome: "applied", at: turn },
+  ]);
+});
