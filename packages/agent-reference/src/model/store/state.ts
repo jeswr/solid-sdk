@@ -174,7 +174,8 @@ storeModel("TrustHold", {
   binding: text("recordBinding"),
   kid: text("kid"),
   party: iri("party"),
-  purpose: iri("admittedPurpose"),
+  // A message that states no purpose is held with an empty one, which RDF leaves out.
+  purpose: iri("admittedPurpose", true),
   expiresAt: instant("effectiveUntil"),
   verifiedKey: trustActorKey,
   question: text("trustQuestion", true),
@@ -426,7 +427,9 @@ function writePayload(section: Section, raw: Json, id: string, local: Store, pol
       ? { value: raw }
       : name === "OrganisationApprovals"
         ? { items: raw }
-        : raw;
+        : name === "TrustHold" && (raw as { purpose: string }).purpose === ""
+          ? { ...(raw as object), purpose: undefined }
+          : raw;
     makeNode(name, data, body, local);
   }
 }
@@ -472,7 +475,9 @@ function readPayload(
     ? data.value
     : name === "OrganisationApprovals"
       ? data.items
-      : (data as Json);
+      : name === "TrustHold"
+        ? ({ purpose: "", ...data } as Json)
+        : (data as Json);
 }
 
 function named(term: Term): string {

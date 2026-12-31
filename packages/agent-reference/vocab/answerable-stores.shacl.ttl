@@ -385,7 +385,7 @@ awp:TrustHoldShape a sh:NodeShape;
     sh:property [ sh:path awp:recordBinding; sh:name "recordBinding"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:kid; sh:name "kid"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:party; sh:name "party"; sh:maxCount 1; sh:minCount 1; sh:nodeKind sh:IRI ];
-    sh:property [ sh:path awp:admittedPurpose; sh:name "admittedPurpose"; sh:maxCount 1; sh:minCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:admittedPurpose; sh:name "admittedPurpose"; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:effectiveUntil; sh:name "effectiveUntil"; sh:maxCount 1; sh:minCount 1; sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:string ] ) ];
     sh:property [ sh:path awp:questionOpenedAt; sh:name "createdAt"; sh:maxCount 1; sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:string ] ) ] .
 

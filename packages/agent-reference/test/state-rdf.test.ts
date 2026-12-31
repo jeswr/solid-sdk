@@ -76,6 +76,7 @@ it("round-trips a populated real state across every section, including native or
     ...state.trustHolds[question]!,
     createdAt: "2026-11-13T11:00:00+02:00",
   };
+  state.trustHolds["urn:question:no-purpose"] = { ...state.trustHolds[question]!, purpose: "" };
   state.configurationRefusals = { [digestOf("refusal")]: expiresAt };
   state.refusedApprovals = {
     "urn:approval:late": expiresAt,
