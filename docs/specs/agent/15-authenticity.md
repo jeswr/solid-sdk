@@ -66,6 +66,7 @@ disclosure, which chooses how little to show. Outbound accountability, which att
 
 ## Profiles
 
+<!-- generated:profiles-15 from docs/specs/agent/formal by tools/answerable-spec. Do not edit here. -->
 | Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
 |---|---|---|---|---|---|
 | `jws` | Signed statement (JWS) | Baseline | JWS (RFC 7515), EdDSA or ES256, JCS (RFC 8785) | Standard | `https://answerableagents.org/ns/profile/authenticity/jws` |
@@ -73,6 +74,7 @@ disclosure, which chooses how little to show. Outbound accountability, which att
 | `origin-hosted` | Served from the source's domain | Defined | HTTPS, a register that anchors sources to addresses | Standard | `https://answerableagents.org/ns/profile/authenticity/origin-hosted` |
 | `selective-disclosure` | Selective disclosure | Sketch | SD-JWT VC, `ecdsa-sd-2023`; BBS | Standard; BBS is a candidate | `https://answerableagents.org/ns/profile/authenticity/selective-disclosure` |
 | `zk-query-proof` | Zero-knowledge proof of a query | Sketch | Proofs of query results over signed credentials | Research | `https://answerableagents.org/ns/profile/authenticity/zk-query-proof` |
+<!-- /generated:profiles-15 -->
 
 ### `jws`
 

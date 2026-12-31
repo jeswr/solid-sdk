@@ -1,4 +1,6 @@
 // AUTHORED-BY Claude Opus 4.8
+import { setProfileBadge } from './badge';
+
 /**
  * The pinned top-right toolbar identity: the `chrome.action` icon becomes the signed-in
  * WebID's avatar (the profile photo, or coloured initials), plus a status badge. Rendered
@@ -133,7 +135,7 @@ export async function setSignedInIcon(
     if (!isCurrent()) return;
     await chrome.action.setBadgeBackgroundColor({ color: '#2e9e57' });
     if (!isCurrent()) return;
-    await chrome.action.setBadgeText({ text: ' ' });
+    await setProfileBadge(' ');
     if (!isCurrent()) return;
     await chrome.action.setTitle({ title: `Signed in as ${label}` });
   } catch {
@@ -154,7 +156,7 @@ export async function setSignedOutIcon(isCurrent: () => boolean): Promise<void> 
       },
     });
     if (!isCurrent()) return;
-    await chrome.action.setBadgeText({ text: '' });
+    await setProfileBadge('');
     if (!isCurrent()) return;
     await chrome.action.setTitle({ title: 'Sign in to Solid' });
   } catch {

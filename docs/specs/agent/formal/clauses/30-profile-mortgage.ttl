@@ -130,4 +130,4 @@ c:MG-10 a ans:Clause;
     dcterms:references c:CF-7, c:MG-7, c:MG-8, <https://w3id.org/jeswr/awp#kind/accept>, <https://w3id.org/jeswr/awp#kind/propose>, reason:limit-exceeded;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:comparison, rule:mortgage-rate-limit;
-    ans:proseOnlyBecause "The outline is compared by the rule of CF-7, whose fallback for a refined reason is not in the graph yet. The assertions on the content of a trace need the messages.".
+    ans:proseOnlyBecause "The outline is compared by the rule of CF-7. The assertions on the content of a trace need the messages.".

@@ -9,6 +9,13 @@ import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
 import { Cast, mandateOf } from "../src/scenarios/common.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
 import { TrustResolver } from "../src/trust/resolver.js";
+import {
+  controlsFixture,
+  operation,
+  principal,
+  required,
+  sender,
+} from "./helpers/runtime-controls.js";
 
 const at = "2026-11-13T09:00:00.000Z";
 const op = "urn:test:public-query";
@@ -279,4 +286,48 @@ it.each([
     outcome: row.reason ? "stop" : "go",
     ...(row.reason && { reason: row.reason }),
   });
+});
+
+it.each([
+  ["the same", true],
+  ["no", false],
+] as const)("compares an approved public read with the action of its handler: %s action", async (_, stated) => {
+  const f = await controlsFixture(true, false);
+  const gates = { vocabulary, identifiers: [operation.id] };
+  const first = await f.make({ gates });
+  const asked = await first.startInvocation({
+    peer: sender,
+    operation,
+    input: { query: "catalogue" },
+    basis: { kind: "public" },
+    models: [],
+    discover: false,
+    configuration: CONFIG_PUBLIC,
+  });
+  expect(asked.outbound).toEqual([]);
+  const { actionDigest } = required(asked.pendingApproval);
+  const approval = await f.cast.approval(
+    principal.name,
+    actionDigest,
+    required(asked.conversation),
+  );
+  await first.close();
+  const { intentForInvoke, ...silent } = f.handler;
+  const reopened = await f.make({
+    gates,
+    handlers: [stated ? { ...silent, intentForInvoke } : silent],
+  });
+  const result = await reopened.submitApproval(approval);
+  if (stated) {
+    expect(result.outbound, JSON.stringify(result)).toHaveLength(1);
+    expect(result.outbound[0]?.message.from).toEqual({});
+  } else {
+    expect(result, JSON.stringify(result)).toMatchObject({
+      reason: "approval-mismatch",
+      outbound: [],
+    });
+    expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+      expect.objectContaining({ reason: "approval-mismatch" }),
+    );
+  }
 });
