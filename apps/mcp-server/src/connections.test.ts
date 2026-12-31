@@ -12,7 +12,9 @@ import type {
   AuthorizationServerOptions,
   PodSessionProvider,
 } from "@jeswr/mcp-oauth";
+import { ownerOnlyWacAcl } from "@jeswr/pkg-memory";
 import { ownerPolicy, writeAcp } from "@jeswr/pod-access";
+import { serialize } from "@jeswr/rdf-serialize";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { connectionPod, ROOT, WEBID } from "../test/connection-pod.js";
 import { createConnectionGate, provenanceId } from "./connections.js";
@@ -41,6 +43,7 @@ async function fixture() {
   const pod = connectionPod();
   const url = await connectionRecordUrl(ROOT, RESOURCE, principal.grantId);
   const original = buildConnectionRecord(url, recordData());
+  await setRules(pod, new URL(".", url).href, WEBID);
   await pod.fetch(url, {
     method: "PUT",
     headers: { "content-type": "text/turtle" },
@@ -251,6 +254,106 @@ describe("private ACP connection records", () => {
         expect(operation === "last use" ? record.lastUsed : record.revokedAt).toBeInstanceOf(Date);
       }
     }
+  });
+});
+
+async function setRules(pod: ReturnType<typeof connectionPod>, target: string, owner: string) {
+  const acl = `${target}.acl`;
+  const rules = ownerOnlyWacAcl(target, owner, acl, target.endsWith("/"));
+  const result = await pod.fetch(acl, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: await serialize([...rules], { format: "text/turtle" }),
+  });
+  expect(result.ok).toBe(true);
+}
+
+describe("private WAC connection records", () => {
+  it.each([
+    "another reader",
+    "denied",
+    "failed",
+    "public HEAD",
+  ])("refuses to send a connection record when its own rules override inheritance (%s)", async (kind) => {
+    const f = await fixture();
+    const { event } = consent();
+    const target = await connectionRecordUrl(ROOT, RESOURCE, event.grant.id);
+    const acl = `${target}.acl`;
+    if (kind === "another reader") await setRules(f.pod, target, `${ROOT}other#me`);
+    const requests: Request[] = [];
+    f.fetcher.mockImplementation(async (input, init) => {
+      const request = new Request(input, init);
+      requests.push(request);
+      if (request.url === acl && request.method === "GET" && ["denied", "failed"].includes(kind))
+        return new Response(null, { status: kind === "denied" ? 403 : 503 });
+      const response = await f.pod.fetch(request);
+      if (request.url === target && kind === "public HEAD" && request.method === "HEAD")
+        response.headers.set("wac-allow", 'user="read",public="read"');
+      return response;
+    });
+    await expect(f.gate.record(event, "ReadOnly")).rejects.toThrow(/protection unavailable/);
+    expect(
+      requests.filter((r) => [target, acl].includes(r.url) && ["PUT", "DELETE"].includes(r.method)),
+    ).toEqual([]);
+    expect((await f.pod.fetch(target)).status).toBe(404);
+  });
+
+  it.each([
+    "public GET",
+    "new rule",
+    "changed parent",
+    "concurrent edit",
+    "no receipt",
+  ])("rechecks the record and its governing rules before issuing a code (%s)", async (kind) => {
+    const f = await fixture();
+    const { event } = consent();
+    const target = await connectionRecordUrl(ROOT, RESOURCE, event.grant.id);
+    const removed: (string | null)[] = [];
+    let receipt: string | null = null;
+    f.fetcher.mockImplementation(async (input, init) => {
+      const request = new Request(input, init);
+      if (request.url === target && request.method === "DELETE")
+        removed.push(request.headers.get("if-match"));
+      const response = await f.pod.fetch(request);
+      if (request.url === target && request.method === "PUT") {
+        receipt = response.headers.get("etag");
+        if (kind === "no receipt") response.headers.delete("etag");
+        if (kind !== "public GET")
+          await setRules(
+            f.pod,
+            kind === "changed parent" ? new URL(".", target).href : target,
+            `${ROOT}other#me`,
+          );
+      }
+      if (request.url === target && request.method === "GET") {
+        if (kind === "public GET") response.headers.set("wac-allow", 'user="read",public="read"');
+        if (kind === "concurrent edit")
+          await f.pod.fetch(target, {
+            method: "PUT",
+            headers: { "content-type": "text/turtle" },
+            body: "",
+          });
+      }
+      return response;
+    });
+    await expect(f.gate.record(event, "ReadOnly")).rejects.toThrow(/Others may have read/);
+    expect(removed).toEqual(kind === "no receipt" ? [] : [receipt]);
+    const saved = await f.pod.fetch(target);
+    expect(saved.status).toBe(["concurrent edit", "no receipt"].includes(kind) ? 200 : 404);
+    if (kind === "concurrent edit") expect(await saved.text()).toBe("");
+  });
+
+  it.each([
+    "last use",
+    "revoke",
+  ])("leaves a record with a non-owner ACL alone on %s", async (kind) => {
+    const f = await fixture();
+    await setRules(f.pod, f.url, `${ROOT}other#me`);
+    if (kind === "last use") expect(await f.gate.check(principal, ROOT)).toBe("live");
+    else await f.gate.revoke(principal, ROOT);
+    const requests = f.fetcher.mock.calls.map(([input, init]) => new Request(input, init));
+    expect(requests.filter((r) => ["PUT", "DELETE"].includes(r.method))).toEqual([]);
+    expect(await (await f.pod.fetch(f.url)).text()).toBe(f.original);
   });
 });
 

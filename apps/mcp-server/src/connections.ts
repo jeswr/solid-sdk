@@ -18,9 +18,9 @@ import type {
   PodSessionProvider,
 } from "@jeswr/mcp-oauth";
 import {
-  discoverPrivateAccess,
   ensureOwnerOnlyContainer,
   removePrivateCopy,
+  verifyOwnerOnlyFile,
   writeWithWac,
 } from "@jeswr/pkg-memory";
 import { createStoragePodPort } from "@jeswr/solid-mcp";
@@ -35,7 +35,7 @@ export function provenanceId(clientId: string, origin: string): string {
   }
 }
 const strong = (etag: string | null): etag is string =>
-  etag !== null && /^"[^"\r\n]+"(?![\s\S])/.test(etag);
+  etag !== null && /^"[\x21\x23-\x7e\x80-\xff]*"(?![\s\S])/u.test(etag);
 
 function discard(response: Response) {
   void response.body?.cancel().catch(() => {});
@@ -160,17 +160,15 @@ export function createConnectionGate(options: {
     body: string,
   ) {
     const { pod, protection } = recordPort(root, principal.webId, fetcher, signal);
-    const access = await discoverPrivateAccess(pod, url, protection, {
-      existing: true,
-      wacAllow: prior.wacAllow,
-    });
+    const access = await verifyOwnerOnlyFile(pod, url, protection, prior);
     const response = await fetcher(url, {
       method: "PUT",
       headers: { "content-type": "text/turtle", "if-match": prior.etag },
       body,
     });
     discard(response);
-    if (response.ok && access.model === "acp") await access.confirm();
+    if (response.ok)
+      await access.confirm({ wacAllow: response.headers.get("wac-allow") ?? undefined });
     return response.status;
   }
   return {
@@ -198,39 +196,34 @@ export function createConnectionGate(options: {
           created: new Date(event.issuedAt * 1000),
           expiresAt: new Date(event.grant.expiresAt * 1000),
         });
-        const privacy = await discoverPrivateAccess(pod, url, protection);
+        const privacy = await verifyOwnerOnlyFile(pod, url, protection);
         const create = () =>
           pod.write(url, new TextEncoder().encode(body), "text/turtle", {
             ifNoneMatch: "*",
           });
+        const expected = await parseConnectionRecord(body, "text/turtle", url);
+        let verified = false;
         const verify = async () => {
           const read = await fetcher(url, {
             cache: "no-store",
             headers: { accept: "text/turtle" },
           });
-          if (read.status !== 200) {
-            discard(read);
+          if (read.status === 200) {
+            const actual = await parseConnectionRecord(
+              await text(read, signal),
+              read.headers.get("content-type") ?? "",
+              url,
+            ).catch(() => undefined);
+            verified = JSON.stringify(actual) === JSON.stringify(expected);
+          } else discard(read);
+          await privacy.confirm({ wacAllow: read.headers.get("wac-allow") ?? undefined });
+          if (privacy.model === "acp" && !verified)
             throw new Error("Connection verification failed");
-          }
-          const actual = await parseConnectionRecord(
-            await text(read, signal),
-            read.headers.get("content-type") ?? "",
-            url,
-          );
-          const expected = await parseConnectionRecord(body, "text/turtle", url);
-          if (JSON.stringify(actual) !== JSON.stringify(expected))
-            throw new Error("Connection verification failed");
-          if (privacy.model === "acp")
-            await privacy.confirm({ wacAllow: read.headers.get("wac-allow") ?? undefined });
         };
-        // WAC inherits the protected container's default. ACP can add a grant
-        // on this file, so prove its actual audience before issuing the code.
-        if (privacy.model === "acp")
-          await writeWithWac(create, verify, (ifMatch) => removePrivateCopy(pod, url, ifMatch));
-        else {
-          await create();
-          await verify();
-        }
+        // Check the file's own rules even when its folder is private. Only
+        // the original create-only receipt can authorize a cleanup.
+        await writeWithWac(create, verify, (ifMatch) => removePrivateCopy(pod, url, ifMatch));
+        if (!verified) throw new Error("Connection verification failed");
         signal.throwIfAborted();
       });
     },

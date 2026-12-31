@@ -47,6 +47,7 @@ class MemoryPod implements ChatPodPort {
   writes: { url: string; body: Uint8Array; cond: { ifMatch?: string; ifNoneMatch?: "*" } }[] = [];
   reads: string[] = [];
   aclLinks = new Map<string, string>();
+  verifiesAclFreeWrites?: boolean;
   async discoverAcl(url: string): Promise<string | undefined> {
     return this.aclLinks.get(url) ?? `${url}.acl`;
   }
@@ -98,9 +99,19 @@ function conversation(overrides: Partial<ChatConversation> = {}): ChatConversati
 }
 
 describe("ChatWriter", () => {
+  it("does not take a missing discovery result as permission to skip WAC", async () => {
+    const pod = new MemoryPod();
+    pod.discoverAcl = async () => undefined;
+    await expect(new ChatWriter(pod).save(conversation())).rejects.toThrow(
+      "Chat protection unavailable",
+    );
+    expect(pod.writes).toEqual([]);
+  });
+
   it("accepts an owner-only port without an ACL, preserves messages and checks replays", async () => {
     const pod = new MemoryPod();
     const discover = vi.fn(async (_url: string) => undefined);
+    pod.verifiesAclFreeWrites = true;
     pod.discoverAcl = discover;
     const writer = new ChatWriter(pod);
     const saved = await writer.save(conversation());
@@ -132,6 +143,7 @@ describe("ChatWriter", () => {
     const record = `${ROOT}private/chats/claude/thread-1/_redaction.ttl`;
     const body = new TextEncoder().encode(await recoveryTurtle(record, IDLE));
     const discover = vi.fn(async (_url: string) => undefined);
+    pod.verifiesAclFreeWrites = true;
     pod.discoverAcl = discover;
     pod.read = async (url) => {
       expect(url).toBe(record);
@@ -150,6 +162,7 @@ describe("ChatWriter", () => {
     pod.discoverAcl = async () => "";
     await expect(writer.save(conversation())).rejects.toThrow("Chat protection unavailable");
     expect(pod.writes).toEqual([]);
+    pod.verifiesAclFreeWrites = true;
     pod.discoverAcl = async () => undefined;
     await writer.save(conversation());
     pod.writes.length = 0;

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { createHash } from "node:crypto";
 import type { ConsentContext } from "@jeswr/mcp-oauth";
@@ -46,6 +47,21 @@ it("lists changes as allowed only when the server permits them", () => {
   expect(never).not.toContain("Add, change");
   expect(never).toContain("Delete any other files");
   for (const html of [cannotWrite, never]) expect(html).toContain("Change who can see your files");
+});
+
+it.each([
+  true,
+  false,
+])("explains the limits on who can see saved records before approval (read-only %s)", (readOnly) => {
+  const html = consentContent(context(), readOnly);
+  expect(html).toContain("connection record");
+  expect(html).toMatch(/Community Solid Server.*ACP/);
+  expect(html).toMatch(/above your pod.*signed-in.*named people/);
+  expect(html).toMatch(/even (?:briefly|for a moment)/);
+  if (!readOnly) {
+    expect(html).toMatch(/chats.*facts.*audit/);
+    expect(html).toContain("remove existing access");
+  }
 });
 
 it("says that files from other apps can be read, Money included, and that the Health app's can't", () => {

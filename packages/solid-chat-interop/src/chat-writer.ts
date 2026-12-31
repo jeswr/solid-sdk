@@ -37,10 +37,13 @@ export interface ChatPodPort {
   read(url: string): Promise<{ body: Uint8Array; contentType: string; etag?: string }>;
   list(container: string): Promise<{ url: string; isContainer: boolean }[]>;
   /** Return the unique pod-scoped WAC ACL, even on 404. Only a port that
-   * proves owner-only access without an ACL may return undefined. Such a
+   * declares verifiesAclFreeWrites and checks access may return undefined. Such a
    * port must recheck after creation and handle any loss of privacy.
    * Reject unsafe targets, redirects and unverified access. */
   discoverAcl(url: string): Promise<string | undefined>;
+  /** Explicit opt-in. An omitted ACL from a WAC-only port is a discovery failure.
+   * The port must verify the exact target before and after sending private bytes. */
+  readonly verifiesAclFreeWrites?: boolean;
   /** Accept caller-supplied If-None-Match on new ACLs. By default the port
    * controls ACL preconditions (the MCP adapter rejects caller conditions). */
   readonly supportsConditionalAclCreate?: boolean;
@@ -293,7 +296,7 @@ export class ChatWriter {
   }
   private async creationAcl(url: string, discovered?: { acl: string | undefined }) {
     const acl = discovered ? discovered.acl : await this.pod.discoverAcl(url);
-    if (acl === undefined) return;
+    if (acl === undefined && this.pod.verifiesAclFreeWrites === true) return;
     if (!acl) throw new Error("Chat protection unavailable");
     // Existing documents must be recognizable WAC, never ACP or another model.
     try {

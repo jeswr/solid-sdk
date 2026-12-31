@@ -70,6 +70,33 @@ export function chatAclAccess(pod: PodPort, owner = pod.webId) {
     });
   }
 
+  async function confirmWac(
+    target: string,
+    acl: string,
+    observed?: PodHeadResult,
+    read?: { wacAllow?: string },
+  ) {
+    if (!owner || pod.webId !== owner) throw unavailable();
+    await confirmWacProtection(
+      {
+        root: pod.root,
+        async head(url) {
+          const metadata = observed ?? (await output.head(url));
+          if (!metadata.auxiliaryResources?.includes(acl)) throw unavailable();
+          return metadata;
+        },
+        read: (url) => output.read(url, { accept: "text/turtle", redirect: "error" }),
+      },
+      target,
+      acl,
+      ownerOnlyChatAcl(acl, target, owner),
+      { privateWacAllow },
+      read,
+    ).catch(() => {
+      throw unavailable();
+    });
+  }
+
   async function discover(url: string): Promise<string | undefined> {
     const target = scoped(url);
     requireDataMutationPath(target);
@@ -80,7 +107,14 @@ export function chatAclAccess(pod: PodPort, owner = pod.webId) {
       protectedTargets.set(target, { model: "acp" });
       return undefined;
     }
+    if (!owner || pod.webId !== owner) throw unavailable();
     const acl = scoped(access.acl);
+    // A create conflict bypasses the send guard. Check the rules again on
+    // replay, even if the server still advertises exactly the same link.
+    if (previous?.model === "wac") {
+      if (previous.acl !== acl) throw unavailable();
+      await confirmWac(target, acl);
+    }
     if (acl === target || /\.(acr|meta)\/*$/iu.test(acl)) throw unavailable();
     if (bindings.has(acl) && bindings.get(acl) !== target) throw unavailable();
     bindings.set(acl, target);
@@ -148,37 +182,38 @@ export function chatAclAccess(pod: PodPort, owner = pod.webId) {
     return (send: () => Promise<{ etag?: string }>, observed?: PodHeadResult) =>
       withPodReadLimits(async () => {
         const protection = protectedTargets.get(target);
-        let confirm: () => Promise<void>;
+        let confirm: (read?: { wacAllow?: string }) => Promise<void>;
         if (protection?.model === "wac") {
-          const { acl } = protection;
-          confirm = () =>
-            confirmWacProtection(
-              {
-                root: pod.root,
-                head: (url) => output.head(url),
-                read: (url) => output.read(url, { accept: "text/turtle", redirect: "error" }),
-              },
-              target,
-              acl,
-              ownerOnlyChatAcl(acl, target, pod.webId),
-              { privateWacAllow },
-            );
-          await confirm().catch(() => {
-            throw unavailable();
-          });
+          await confirmWac(target, protection.acl, observed);
+          confirm = (read) => confirmWac(target, protection.acl, undefined, read);
         } else {
-          // Bind the proof to the metadata from this mutation. Direct port
-          // callers must also prove ACP access, even without prior discovery.
           const access = await association(target, observed);
           if (access.model === "wac") {
             if (protection) throw unavailable();
-            return send();
-          }
-          confirm = access.confirm;
+            // The owner's redaction repair also rewrites existing WAC
+            // resources under If-Match, including ones it reports as shared.
+            if (cond.ifMatch !== undefined) return send();
+            const acl = scoped(access.acl);
+            await confirmWac(target, acl, observed);
+            confirm = (read) => confirmWac(target, acl, undefined, read);
+          } else confirm = access.confirm;
         }
+        let acknowledged = false;
         return writeWithWac(
-          send,
-          confirm,
+          async () => {
+            const receipt = await send();
+            acknowledged = true;
+            return receipt;
+          },
+          async () => {
+            // The file GET may contradict both HEAD and the rules. A
+            // container listing can be arbitrarily large and has no chat text.
+            const read =
+              acknowledged && !target.endsWith("/")
+                ? await output.read(target, { accept: "text/turtle", redirect: "error" })
+                : undefined;
+            await confirm(read);
+          },
           cond.ifNoneMatch === "*" && !target.endsWith("/")
             ? (ifMatch) => removePrivateCopy(new PodOutput(pod, false, false), target, ifMatch)
             : undefined,

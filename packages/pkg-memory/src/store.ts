@@ -161,7 +161,7 @@ export class NanopubStore {
 
   /** Always reads the resource; `checked` only saves parsing the very same bytes again. */
   private async load(id: string, checked?: Map<string, Checked>): Promise<Checked> {
-    const result = await this.pod.read(this.url(id));
+    const result = await this.readExact(this.url(id));
     const type = result.contentType.split(";")[0]?.trim().toLowerCase();
     if (type !== "application/trig" && type !== "application/octet-stream")
       throw new Error("Unsupported nanopublication media type");
@@ -286,14 +286,14 @@ export class NanopubStore {
     const policy = createDefaultPolicy(this.policyUrl, this.owner);
     const bytes = encode(await policyToTurtle(policy));
     await this.initialize();
-    const { model, confirm } = await this.protectResource(this.policyUrl, false);
+    const { confirm } = await this.protectResource(this.policyUrl, false);
     try {
-      await this.writePrivate(this.policyUrl, bytes, "text/turtle", confirm);
-      return policy;
+      const { stored } = await this.writePrivate(this.policyUrl, bytes, "text/turtle", confirm);
+      return this.readPolicy(stored.body);
     } catch (error) {
       if (podStatus(error) !== 412) throw error;
-      const winner = await this.pod.read(this.policyUrl);
-      if (model === "acp") await confirm({ wacAllow: winner.wacAllow });
+      const winner = await this.readExact(this.policyUrl);
+      await confirm({ wacAllow: winner.wacAllow });
       return this.readPolicy(winner.body);
     }
   }
@@ -301,9 +301,15 @@ export class NanopubStore {
   private async readPolicy(bytes: Uint8Array): Promise<OdrlPolicy> {
     return readMemoryPolicy(decode(bytes), this.policyUrl);
   }
+  private async readExact(url: string) {
+    const result = await this.pod.read(url, { redirect: "error" });
+    if (result.url !== undefined && result.url !== url)
+      throw new Error("Memory protection unavailable");
+    return result;
+  }
   private async readOptional(url: string) {
     try {
-      return await this.pod.read(url);
+      return await this.readExact(url);
     } catch (error) {
       if (podStatus(error) === 404) return undefined;
       throw error;
@@ -351,49 +357,73 @@ export class NanopubStore {
       throw error;
     }
   }
-  private writePrivate(
+  private async writePrivate(
     url: string,
     bytes: Uint8Array,
     type: string,
-    confirm: () => Promise<void>,
+    confirm: (read?: { allowMissing?: boolean; wacAllow?: string }) => Promise<void>,
     condition: PodConditions = { ifNoneMatch: "*" },
   ) {
-    return writeWithWac(
-      () => this.pod.write(url, bytes, type, condition),
-      confirm,
-      (ifMatch) => removePrivateCopy(this.pod, url, ifMatch),
+    // Check the GET while the creation receipt is still available. A lost
+    // response may mean no resource was stored, and never authorizes removal.
+    let acknowledged = false;
+    let stored!: Awaited<ReturnType<PodPort["read"]>>;
+    const receipt = await writeWithWac(
+      async () => {
+        const result = await this.pod.write(url, bytes, type, condition);
+        acknowledged = true;
+        return result;
+      },
+      async () => {
+        if (acknowledged) {
+          stored = await this.readExact(url);
+          await confirm({ wacAllow: stored.wacAllow });
+        } else {
+          const possible = await this.readOptional(url);
+          await confirm({ wacAllow: possible?.wacAllow, allowMissing: !possible });
+        }
+      },
+      condition.ifNoneMatch === "*"
+        ? (ifMatch) => removePrivateCopy(this.pod, url, ifMatch)
+        : undefined,
       this.options.beginPrivateWrite,
     );
+    return { receipt, stored };
   }
   private async writeNanopub(url: string, bytes: Uint8Array): Promise<void> {
     // A resource ACL overrides the container default, including orphan ACLs.
-    const { model, confirm } = await this.protectResource(url, false);
-    // Use the same GET for the byte comparison and any contradictory
-    // audience evidence. Its ETag never becomes the creation receipt.
-    let checked: Awaited<ReturnType<PodPort["read"]>> | undefined;
-    const verify = async () => {
-      if (model === "acp") checked = await this.pod.read(url);
-      await confirm({ wacAllow: checked?.wacAllow });
+    const { confirm } = await this.protectResource(url, false);
+    const fallback = async (condition?: PodConditions) => {
+      const { stored } = await this.writePrivate(
+        url,
+        bytes,
+        "application/octet-stream",
+        confirm,
+        condition,
+      );
+      if (
+        !equalBytes(stored.body, bytes) ||
+        stored.contentType.split(";")[0]?.trim().toLowerCase() !== "application/octet-stream"
+      )
+        throw new Error("Pod did not preserve nanopublication bytes in octet-stream fallback");
     };
-    let created: { etag?: string };
+    let created: Awaited<ReturnType<NanopubStore["writePrivate"]>>;
     try {
-      created = await this.writePrivate(url, bytes, "application/trig", verify);
+      created = await this.writePrivate(url, bytes, "application/trig", confirm);
     } catch (error) {
       if (podStatus(error) !== 415) throw error;
       // The pod rejected the first representation. The target may still be absent.
       await confirm({ allowMissing: true });
-      await this.writePrivate(url, bytes, "application/octet-stream", verify);
-      await this.verifyBytes(url, bytes, checked);
-      return;
+      return fallback();
     }
-    const stored = checked ?? (await this.pod.read(url));
+    const { receipt, stored } = created;
     if (
       !equalBytes(stored.body, bytes) ||
       stored.contentType.split(";")[0]?.trim().toLowerCase() !== "application/trig"
     ) {
       // The read may be a concurrent edit rather than a server conversion.
       // Only our own creation receipt authorizes a byte-preserving retry.
-      const condition = this.condition(created);
+      const condition = this.condition(receipt);
       if (this.condition(stored).ifMatch !== condition.ifMatch)
         throw new Error("Nanopublication changed after creation");
       try {
@@ -402,21 +432,8 @@ export class NanopubStore {
         // Unlike a rejected media type, the first representation was stored.
         throw new PrivateWriteError(false);
       }
-      await this.writePrivate(url, bytes, "application/octet-stream", verify, condition);
-      await this.verifyBytes(url, bytes, checked);
+      await fallback(condition);
     }
-  }
-  private async verifyBytes(
-    url: string,
-    bytes: Uint8Array,
-    checked?: Awaited<ReturnType<PodPort["read"]>>,
-  ): Promise<void> {
-    const stored = checked ?? (await this.pod.read(url));
-    if (
-      !equalBytes(stored.body, bytes) ||
-      stored.contentType.split(";")[0]?.trim().toLowerCase() !== "application/octet-stream"
-    )
-      throw new Error("Pod did not preserve nanopublication bytes in octet-stream fallback");
   }
 }
 

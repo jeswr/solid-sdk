@@ -13,6 +13,9 @@ import { podScopedUrlOrUndefined, requirePodScopedUrl } from "./auth.js";
 import { podStep } from "./pod-operation.js";
 import type { PodPort } from "./pod-port.js";
 
+/** Shown before a tool can save personal information or record a sensitive read. */
+export const PRIVATE_WRITE_NOTICE =
+  "WAC rules may be narrowed. On Community Solid Server with ACP, the public check cannot rule out access for signed-in users or named people granted above the pod.";
 export const PERSONAL_DATA_DENIED = "Personal data requires a purpose-limited tool";
 // AUTHORED-BY Claude Opus 5.6
 /** The owner's Type Indexes say what must be withheld, so nothing is read without them. */
@@ -36,6 +39,37 @@ export function auditContainer(pod: PodPort): string {
 
 function within(path: string, prefix: string): boolean {
   return path === prefix || path.startsWith(`${prefix}/`) || path.startsWith(`${prefix}.`);
+}
+
+/** Keep every read, write and cleanup on the same signed-in pod. Resolve
+ * methods at call time so an active port's current guards still apply. */
+export function bindPersonalPod(source: PodPort, failure: string): PodPort {
+  const { root, webId } = source;
+  const check = () => {
+    if (source.root !== root || source.webId !== webId) throw new Error(failure);
+  };
+  async function run<T>(operation: () => Promise<T>) {
+    check();
+    try {
+      return await operation();
+    } finally {
+      check();
+    }
+  }
+  return {
+    root,
+    webId,
+    read: (...args) => run(() => source.read(...args)),
+    list: (...args) => run(() => source.list(...args)),
+    write: (...args) => run(() => source.write(...args)),
+    delete: (...args) => run(() => source.delete(...args)),
+    head: (url) => run(async () => {
+      const metadata = await source.head?.(url);
+      if (!metadata) throw new Error(failure);
+      return metadata;
+    }),
+    audience: (url, owner) => run(async () => (await source.audience?.(url, owner)) ?? "unverifiable"),
+  };
 }
 
 /** ACLs must stay within the same memory area that generic tools cannot access. */

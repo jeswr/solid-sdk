@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 
 import { createHash } from "node:crypto";
@@ -832,7 +833,11 @@ it("asks again before a server that now allows changes serves a connection appro
   );
   expect(refresh.status).toBe(400);
 });
-it.each([undefined, 1])("asks again when changes were approved under list %s", async (version) => {
+it.each([
+  undefined,
+  1,
+  2,
+])("asks again when changes were approved under list %s", async (version) => {
   const f = await connectedFixture({ readOnly: false });
   expect((await f.mcp()).status).toBe(405);
   const get = f.options.vault.get;

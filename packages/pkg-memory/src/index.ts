@@ -95,5 +95,6 @@ export {
   removePrivateCopy,
   validateDedicatedWacAcl,
   validateOwnerOnlyWacAcl,
+  verifyOwnerOnlyFile,
   writeWithWac,
 } from "./wac.js";

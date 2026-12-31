@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+
 import {
   CHAT_PROVIDERS,
   CHAT_ROLES,
@@ -23,6 +24,7 @@ import { verifyPrivateAcl } from "./context-access.js";
 import { WRITE_CONFLICT, WRITE_ETAG_REQUIRED } from "./generic-mutation.js";
 import { offsetDateTime } from "./iso-datetime.js";
 import { PodOutput, podOutputError } from "./output.js";
+import { PRIVATE_WRITE_NOTICE } from "./personal-data.js";
 import { containerCandidates } from "./pod.js";
 import { withPodReadLimits } from "./pod-operation.js";
 import { createFetchPodPort, type PodPort } from "./pod-port.js";
@@ -89,6 +91,7 @@ export function createChatPodPort(config: ChatPodConfig, pod?: PodPort): ChatPod
   return {
     root: config.podRoot,
     webId: config.webId ?? "",
+    verifiesAclFreeWrites: true,
     async discoverAcl(url) {
       return portOperation(() => aclAccess.discover(url));
     },
@@ -224,7 +227,9 @@ export function registerChatTools(server: McpServer, config: ChatPodConfig, port
     "chat_save",
     {
       description:
-        "Save a redacted AS2 conversation under private/chats with create-only messages. Sets owner-only WAC rules or checks that ACP already limits access to the owner. Requires readOnly:false. Message IDs are immutable and the first title wins. When `account` is set, conversationId must be the source conversation id (the stored id is derived from account and source id). To append to a stored conversation, resend the same source id and account.",
+        "Save a redacted AS2 conversation under private/chats with create-only messages. Checks access before and after saving. " +
+        PRIVATE_WRITE_NOTICE +
+        " Requires readOnly:false. Message IDs are immutable and the first title wins. When `account` is set, conversationId must be the source conversation id (the stored id is derived from account and source id). To append to a stored conversation, resend the same source id and account.",
       inputSchema: {
         provider,
         conversationId: id,

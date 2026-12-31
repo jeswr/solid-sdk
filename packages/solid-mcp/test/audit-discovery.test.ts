@@ -181,6 +181,45 @@ it("stops when the current owner changes after selecting the memory port", async
   expect(writes()).toEqual([]);
 });
 
+it.each(["audit", "memory"])("stops a WAC %s write when the active account changes during ACL discovery", async (kind) => {
+  const { pod, audit, writes } = fixture();
+  const head = pod.head;
+  if (!head) throw new Error("Expected HEAD");
+  pod.head = async (url) => {
+    const metadata = await head(url);
+    Object.assign(pod, { webId: "https://other.example/profile#me" });
+    return metadata;
+  };
+  if (kind === "audit") await expect(audit()).rejects.toThrow(/protection unavailable/);
+  else expect((await remember(pod)).isError).toBe(true);
+  expect(writes()).toEqual([]);
+});
+
+it.each(["audit", "memory"])("does not send the %s to a different owner after an ACP check", async (kind) => {
+  const { pod, audit, writes, audience } = acpFixture();
+  audience.mockImplementation(async (url) => {
+    if (kind === "audit" ? url === LOG() : url.endsWith(".trig"))
+      Object.assign(pod, { webId: "https://other.example/profile#me" });
+    return "private";
+  });
+  if (kind === "audit") await expect(audit()).rejects.toThrow(/protection unavailable/);
+  else expect((await remember(pod)).isError).toBe(true);
+  expect(writes().some(at => at === LOG() || at.endsWith(".trig"))).toBe(false);
+});
+
+it("refuses a public WAC log GET before appending more data", async () => {
+  const { pod, audit, writes } = fixture();
+  await audit();
+  const before = writes();
+  const read = pod.read;
+  pod.read = async (url, options) => ({
+    ...(await read(url, options)),
+    ...(url === LOG() && { wacAllow: 'user="read",public="read"' }),
+  });
+  await expect(audit()).rejects.toThrow(/^Audit protection unavailable$/);
+  expect(writes()).toEqual(before);
+});
+
 it("preserves evidence of public access on memory folder GETs", async () => {
   const { pod, writes, memory } = acpFixture();
   const folder = `${ROOT}private/pkg/mcp/`;
@@ -232,6 +271,34 @@ it.each([
   } else {
     expect(remove).not.toHaveBeenCalled();
     expect((await memory.read(LOG())).etag).toBe('"5"');
+  }
+});
+
+it.each([
+  "create",
+  "append",
+])("withholds an audit %s when readback contradicts WAC", async (kind) => {
+  const { pod, memory, audit, writes } = fixture();
+  const remove = vi.fn(memory.delete);
+  pod.delete = remove;
+  if (kind === "append") await audit();
+  const start = writes().length;
+  const read = pod.read;
+  pod.read = async (url, options) => {
+    const raw = await read(url, options);
+    return url === LOG() && writes().slice(start).includes(url)
+      ? { ...raw, wacAllow: 'user="read",public="read"' }
+      : raw;
+  };
+  await expect(audit()).rejects.toThrow(
+    kind === "create" ? /Others may have read.*removed/ : /Others may have read.*Check your pod/,
+  );
+  if (kind === "create") {
+    expect(remove).toHaveBeenCalledExactlyOnceWith(LOG(), { ifMatch: expect.any(String) });
+    await expect(memory.read(LOG())).rejects.toMatchObject({ status: 404 });
+  } else {
+    expect(remove).not.toHaveBeenCalled();
+    expect((await memory.read(LOG())).body.length).toBeGreaterThan(0);
   }
 });
 

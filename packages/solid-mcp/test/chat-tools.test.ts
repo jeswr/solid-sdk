@@ -8,6 +8,7 @@ import {
   ChatWriter,
   ConversationProvenanceDoc,
   chatConversationId,
+  ownerOnlyChatAcl,
 } from "@jeswr/solid-chat-interop";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -104,6 +105,10 @@ function fakePod() {
   }) as unknown as typeof globalThis.fetch;
   return { fetch, resources, requests, failures, redirects, aclLinks };
 }
+async function privateRules(target: string) {
+  const acl = ownerOnlyChatAcl(`${target}.acl`, target, OWNER);
+  return { body: await serialize([...acl], { format: "text/turtle" }), contentType: "text/turtle" };
+}
 async function connect(config: SolidMcpConfig, outputPod?: PodPort) {
   const server = outputPod
     ? new McpServer({ name: "chat-output-authorization", version: "1" })
@@ -151,6 +156,33 @@ describe("owner-only ACP chat saves", () => {
     return { ...f, config, pod, audience, port, writer, writes, deletes };
   }
 
+  it.each(["WAC", "ACP"])("does not report a vanished %s message as a successful replay", async (model) => {
+    const { pod, writer, resources, aclLinks, deletes } = fixture();
+    if (model === "WAC") aclLinks.clear();
+    const write = pod.write;
+    pod.write = async (at, ...args) => {
+      if (at === first) throw Object.assign(new Error("conflict"), { status: 412 });
+      return write(at, ...args);
+    };
+    await expect(writer.save(capture)).rejects.toThrow(/Chat protection unavailable/);
+    expect(resources.has(first)).toBe(false);
+    expect(resources.has(last)).toBe(false);
+    expect(deletes()).toEqual([]);
+  });
+
+  it("does not send a chat after the active account changes during the last ACP check", async () => {
+    const { pod, audience, writer, writes, deletes } = fixture();
+    let checks = 0;
+    audience.mockImplementation(async (at) => {
+      if (at === first && ++checks === 2)
+        Object.assign(pod, { webId: "https://other.example/profile#me" });
+      return "private";
+    });
+    await expect(writer.save(capture)).rejects.toThrow(CHAT_ACP_UNVERIFIED);
+    expect(writes()).not.toContain(first);
+    expect(deletes()).toEqual([]);
+  });
+
   it("guards an ACP create through the chat port even without a prior discovery call", async () => {
     const { port, audience, writes, deletes, resources } = fixture();
     const save = () => port.write(first, new Uint8Array(), "text/turtle", { ifNoneMatch: "*" });
@@ -167,6 +199,25 @@ describe("owner-only ACP chat saves", () => {
     await save();
     expect(resources.has(first)).toBe(true);
     expect(audience.mock.calls).toEqual(Array(5).fill([first, OWNER]));
+  });
+
+  it.each([
+    "WAC",
+    "ACP",
+  ])("checks contradictory %s GET evidence before accepting a saved chat", async (model) => {
+    const { pod, writer, resources, aclLinks, deletes } = fixture();
+    if (model === "WAC") aclLinks.clear();
+    const read = pod.read;
+    pod.read = async (at, options) => {
+      const result = await read(at, options);
+      return at === first ? { ...result, wacAllow: 'user="read",public="read"' } : result;
+    };
+    await expect(writer.save(capture)).rejects.toThrow(/Others may have read.*removed/);
+    expect(deletes().map(({ url, headers }) => [url, headers.get("if-match")])).toEqual([
+      [first, '"chat"'],
+    ]);
+    expect(resources.has(first)).toBe(false);
+    expect(resources.has(last)).toBe(false);
   });
 
   it("refuses contradictory metadata from the final mutation check", async () => {
@@ -756,7 +807,12 @@ describe("MCP chat tools over the scoped fetch port", () => {
       const firstWrite = pod.requests.find((r) => r.method === "PUT");
       expect(firstWrite?.url).toBe(`${ROOT}private/chats/.acl`);
       const tools = (await client.listTools()).tools;
-      expect(tools.find((t) => t.name === "chat_save")?.annotations?.readOnlyHint).toBe(false);
+      const save = tools.find((t) => t.name === "chat_save");
+      expect(save?.annotations?.readOnlyHint).toBe(false);
+      expect(save?.description).toMatch(/signed-in users or named people.*above the pod/);
+      expect(client.getInstructions()).toMatch(
+        /Before saving chats.*audit log.*above the pod.*briefly expose/,
+      );
       expect(tools.find((t) => t.name === "chat_get")?.annotations?.readOnlyHint).toBe(true);
     } finally {
       await client.close();
@@ -1114,6 +1170,7 @@ describe("MCP chat tools over the scoped fetch port", () => {
     const remove = port.delete?.bind(port);
     if (!remove) throw new Error("chat port cannot delete");
     const target = `${ROOT}private/chats/claude/thread-1/m-legacy.ttl`;
+    pod.resources.set(`${target}.acl`, await privateRules(target));
     await port.write(target, new TextEncoder().encode(""), "text/turtle", {
       ifNoneMatch: "*",
     });
@@ -1312,15 +1369,18 @@ describe("MCP chat tools over the scoped fetch port", () => {
     expect(pod.requests.filter((r) => r.method === "DELETE")).toEqual([]);
     for (const provider of ["claude", "chatgpt", "codex"]) {
       const target = `${chats}${provider}/thread-1/m-${"f".repeat(64)}.ttl`;
+      pod.resources.set(`${target}.acl`, await privateRules(target));
       await port.write(target, new TextEncoder().encode(""), "text/turtle", { ifNoneMatch: "*" });
       await remove(target, { ifMatch: '"chat"' });
       expect(pod.resources.has(target)).toBe(false);
     }
+    pod.resources.set(`${message}.acl`, await privateRules(message));
     await port.write(message, new TextEncoder().encode(""), "text/turtle", { ifNoneMatch: "*" });
     await remove(message, { ifMatch: '"chat"' });
     expect(pod.resources.has(message)).toBe(false);
     // A resource the guard refuses is untouched even when it exists.
     const metadata = `${chats}claude/thread-1/_conversation.ttl`;
+    pod.resources.set(`${metadata}.acl`, await privateRules(metadata));
     await port.write(metadata, new TextEncoder().encode(""), "text/turtle", { ifNoneMatch: "*" });
     await expect(remove(metadata, { ifMatch: '"chat"' })).rejects.toThrow(/chat message/);
     expect(pod.resources.has(metadata)).toBe(true);
@@ -1474,8 +1534,16 @@ describe("MCP chat tools over the scoped fetch port", () => {
           ? new Response(null, { status: 404, headers: { link: `<${input}.acl>; rel="acl"` } })
           : new Response(null, { status, headers: { location } }),
       );
-      const port = createChatPodPort({ fetch, podRoot: ROOT, webId: OWNER, readOnly: false });
+      const config = { fetch, podRoot: ROOT, webId: OWNER, readOnly: false };
+      const pod = createFetchPodPort(config);
       const target = `${ROOT}private/chats/message.ttl`;
+      const rules = await privateRules(target);
+      const read = pod.read;
+      pod.read = (at, options) =>
+        at === `${target}.acl`
+          ? Promise.resolve({ ...rules, body: new TextEncoder().encode(rules.body) })
+          : read(at, options);
+      const port = createChatPodPort(config, pod);
       await expect(
         port.write(target, new Uint8Array(), "text/turtle", { ifNoneMatch: "*" }),
       ).rejects.toThrow(/redirect/);

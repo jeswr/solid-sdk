@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /** What the person reads before an assistant may use their pod. */
 import { type ConsentContext, consentDisplay } from "@jeswr/mcp-oauth";
@@ -14,7 +15,7 @@ const facts = (readOnly: boolean) =>
  * Raise this whenever CHANGES comes to allow something new. A connection approved under an older
  * list, or under a read-only page, is asked for again before it can change anything.
  */
-export const CHANGES_VERSION = 2;
+export const CHANGES_VERSION = 3;
 const CHANGES = [
   "Add, change and remove calendar events, tasks, contacts, notes and saved links. Notes and contacts it removes go to the Trash, but removed events, tasks and links can't be brought back",
   "Create files in your pod, and replace what is in an existing file",
@@ -44,8 +45,13 @@ ${list([
     : []),
   ...(readOnly ? [] : ["Delete any other files"]),
   "Open the files your Health app keeps, or health readings and workouts imported from services such as Fitbit, Garmin or Apple Health",
-  "Change who can see your files, or invite anyone",
+  "Change who can see your files to give someone access, or invite anyone",
 ])}
+<h2>Who else could see the records?</h2>
+<p>Even for read-only access, this server saves a connection record in your pod with the app’s name, its permissions and when it was last used. On a pod using WAC, it may restrict access to the folder that holds these records.</p>
+${readOnly ? "" : "<p>The server checks access to saved chats, remembered facts and the audit log of sensitive reads. On pods using WAC it can remove existing access to keep these records private.</p>"}
+<p>On Community Solid Server with ACP, rules above your pod can let other signed-in users or named people read these records. The server’s public check can’t detect those rules. Ask your provider before allowing access if you’re unsure.</p>
+<p>If the rules change during a save, even for a moment, someone else could read a record. The server may be unable to remove the copy. Removing it can’t undo a disclosure.</p>
 <p>What it reads is sent to the company that runs the assistant. You can disconnect it at any time in your suite, under Settings › Assistants.</p>`;
 }
 

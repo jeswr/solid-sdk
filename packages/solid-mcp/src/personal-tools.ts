@@ -1,4 +1,6 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+
 import { classifyNanopublications, purposeFilter } from "@jeswr/pkg-memory";
 import type { Term } from "@rdfjs/types";
 import { Agent } from "@solid/object";
@@ -14,6 +16,7 @@ import {
   MemoryNode,
   memoryContext,
 } from "./memory-context.js";
+import { PRIVATE_WRITE_NOTICE } from "./personal-data.js";
 import { PD, purposeDenied } from "./personal-policy.js";
 import { withPodReadLimits } from "./pod-operation.js";
 import type { PodPort } from "./pod-port.js";
@@ -234,7 +237,8 @@ export function createPersonalTools(
         readOnly: true,
         annotations: AUDITED_READ_HINTS,
         description:
-          "Read definitely-true Current owner health facts only with an explicit purpose permit. Requires a successful private audit write and readOnly:false.",
+          "Read definitely-true Current owner health facts only with an explicit purpose permit. Requires a successful audit write and readOnly:false. " +
+          PRIVATE_WRITE_NOTICE,
         inputSchema: z.object({
           kind: z.enum(["conditions", "allergies", "medications", "observations"]),
           purpose: purposeSchema,

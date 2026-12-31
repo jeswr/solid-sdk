@@ -6,7 +6,7 @@ export interface PodPort {
   readonly webId: string;
   read(
     url: string,
-    /** Cleanup needs absence at the original URL, even when a redirect also leads to a 404. */
+    /** Revalidate cached responses and refuse redirects, including on a 404. */
     options?: { redirect: "error" },
   ): Promise<{
     body: Uint8Array;

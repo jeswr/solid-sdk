@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+
 import {
   buildNanopublications,
   classifyNanopublications,
@@ -26,6 +27,7 @@ import {
   values,
 } from "./memory-context.js";
 import { MEMORY_REMOVAL_UNCONFIRMED } from "./output.js";
+import { PRIVATE_WRITE_NOTICE } from "./personal-data.js";
 import { withPodReadLimits, withPodWriteLimits } from "./pod-operation.js";
 import type { PodPort } from "./pod-port.js";
 import { AUDITED_READ_HINTS, defineTool, type PodTool, toolText } from "./tool.js";
@@ -171,7 +173,9 @@ export function createMemoryTools(
         aliases: [],
         title: "Remember a fact or note",
         description:
-          "Store one private nanopublication. Quoted facts are explicit unless hedged; unquoted facts are inferred; free-text notes are Mentioned. Requires readOnly:false and configured clientInfo.",
+          "Store one fact or note after checking access. " +
+          PRIVATE_WRITE_NOTICE +
+          " Quoted facts are explicit unless hedged; unquoted facts are inferred; free-text notes are Mentioned. Requires readOnly:false and configured clientInfo.",
         readOnly: false,
         annotations: {
           readOnlyHint: false,

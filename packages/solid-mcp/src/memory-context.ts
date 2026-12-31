@@ -15,7 +15,7 @@ import {
   POLICY_MISSING,
   PodOutput,
 } from "./output.js";
-import { personalAclOptions } from "./personal-data.js";
+import { bindPersonalPod, personalAclOptions } from "./personal-data.js";
 import { beginPrivateWrite, podStep, withLockCleanup } from "./pod-operation.js";
 import type { PodPort } from "./pod-port.js";
 
@@ -105,11 +105,12 @@ async function acquireLock(pod: PodPort, output: PodOutput, url: string) {
 }
 
 /** @internal A fresh projection per call, retaining the decorated port. */
-export function memoryContext(pod: PodPort, readOnly: boolean, client?: MemoryClientInfo) {
+export function memoryContext(source: PodPort, readOnly: boolean, client?: MemoryClientInfo) {
   if (!client || safeIri(client.clientId) !== client.clientId || !client.clientId)
     throw new Error(CLIENT_IRI_REQUIRED);
   // Only personal tool handlers receive this internal capability; policy and
   // audit still gate all disclosure. Generic output always uses the default.
+  const pod = bindPersonalPod(source, "Memory protection unavailable");
   const output = new PodOutput(pod, true);
   const reads = new Map<string, { etag?: string }>();
   function mutationTarget(url: string) {

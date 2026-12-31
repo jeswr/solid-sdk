@@ -48,6 +48,48 @@ function fixture() {
 }
 
 describe("narrow chat ACL capability", () => {
+  it.each([
+    { acl: ACL, auxiliaryResources: [ACL], wacAllow: 'user="read",public="read"' },
+    { acl: ACL, auxiliaryResources: [ACL], wacAllow: "invalid" },
+    { acl: ACL, auxiliaryResources: [ACL], aclError: true },
+    { acl: ACL, auxiliaryResources: [] },
+    { acl: `${ACL}-other`, auxiliaryResources: [`${ACL}-other`] },
+  ])("never discards contradictory WAC mutation metadata %j", async (metadata) => {
+    const f = fixture();
+    const body = await ownerAcl();
+    f.read.mockResolvedValue({ body, contentType: "text/turtle" });
+    await f.access.discover(TARGET);
+    await f.access.write(ACL, body, "text/turtle", {});
+    const send = vi.fn(async () => ({}));
+    const guard = f.access.guard(TARGET, { ifNoneMatch: "*" });
+    if (!guard) throw new Error("Missing guard");
+    await expect(guard(send, metadata)).rejects.toThrow("Chat protection unavailable");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("does not accept a replay just because the same WAC link is still there", async () => {
+    const f = fixture();
+    const body = await ownerAcl();
+    f.read.mockResolvedValue({ body, contentType: "text/turtle" });
+    await f.access.discover(TARGET);
+    await f.access.write(ACL, body, "text/turtle", {});
+    f.read.mockResolvedValue({
+      body: await ownerAcl(ACL, TARGET, "https://other.example/#me"),
+      contentType: "text/turtle",
+    });
+    await expect(f.access.discover(TARGET)).rejects.toThrow("Chat protection unavailable");
+    expect(f.write).not.toHaveBeenCalled();
+  });
+
+  it("does not send an unprotected WAC creation through the port directly", async () => {
+    const f = fixture();
+    const guard = f.access.guard(TARGET, { ifNoneMatch: "*" });
+    const send = vi.fn(async () => ({}));
+    if (!guard) throw new Error("Missing guard");
+    await expect(guard(send)).rejects.toThrow("Chat protection unavailable");
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("creates only the exact advertised ACL with an atomic create condition", async () => {
     const f = fixture();
     await f.access.discover(TARGET);

@@ -90,6 +90,49 @@ beforeEach(() => {
 });
 
 describe("who can see a new item", () => {
+  it.each([
+    ["GET", url(".acr"), "another resource"],
+    ["GET", `${NOTE}.acr`, "another resource"],
+    ["GET", `${NOTE}.acr`, "redirected"],
+    ["HEAD", ROOT, "another resource"],
+  ])("refuses %s evidence for %s from %s", async (method, target, problem) => {
+    server.documents.set(url("notes/"), "");
+    const original = server.requests.getMockImplementation() as typeof fetch;
+    let answered = false;
+    server.requests.mockImplementation(async (input, init) => {
+      const request = new Request(input, init);
+      const response = await original(input, init);
+      if (request.url !== target || request.method !== method) return response;
+      answered = true;
+      return Object.defineProperties(new Response(response.body, response), {
+        url: { value: problem === "redirected" ? target : url("other") },
+        redirected: { value: problem === "redirected" },
+      });
+    });
+    expect(await ownerAudience(port(), NOTE, OWNER)).toBe("unverifiable");
+    expect(answered).toBe(true);
+    expect(server.written).toEqual([]);
+  });
+
+  it("refuses an anonymous denial for another address", async () => {
+    const publicFetch = async () =>
+      Object.defineProperty(new Response(null, { status: 403 }), "url", { value: url("other") });
+    expect(await ownerAudience(port({ publicFetch }), NOTE, OWNER)).toBe("unverifiable");
+  });
+
+  it("never treats unknown existence as a missing member", async () => {
+    const pod = port();
+    const head = pod.head;
+    pod.head = async (at) => (at === NOTE ? {} : head(at));
+    expect(await pod.audience(NOTE, OWNER)).toBe("unverifiable");
+    expect(server.requests).not.toHaveBeenCalled();
+  });
+
+  it("bounds discovery even for an arbitrarily deep absent path", async () => {
+    expect(await port().audience(url(`${"a/".repeat(80)}note`), OWNER)).toBe("unverifiable");
+    expect(server.requests.mock.calls.length).toBeLessThanOrEqual(64);
+  });
+
   it("shares the folder HEAD within one check and revalidates the next one", async () => {
     const folder = url("notes/");
     server.documents.set(folder, "");
@@ -140,6 +183,37 @@ describe("who can see a new item", () => {
     expect(await port().audience(NOTE, OWNER)).toBe(expected);
     expect(server.written).toEqual([]);
   });
+
+  it.each(["folder", "missing parent", "denied", "other address", "different link"])(
+    "requires evidence for preset access on the whole missing path (%s)",
+    async (kind) => {
+      const folder = url("notes/");
+      const item = kind === "missing parent" ? NOTE : folder;
+      const preset = `${item}.acr`;
+      const original = server.requests.getMockImplementation() as typeof fetch;
+      const inspected: Request[] = [];
+      server.requests.mockImplementation(async (input, init) => {
+        const request = new Request(input, init);
+        if (request.url === preset) {
+          inspected.push(request);
+          if (kind === "denied") return new Response(null, { status: 403 });
+          if (kind === "other address")
+            return Object.defineProperty(new Response(null, { status: 404 }), "url", { value: url("other") });
+          return new Response(await writeAcp(ownerPolicy(FRIEND, item.endsWith("/")), item, preset), {
+            headers: { "content-type": "text/turtle", etag: '"1"' },
+          });
+        }
+        const response = await original(input, init);
+        if (request.url === item && kind === "different link")
+          response.headers.set("link", '<other.acr>; rel="acl"');
+        return response;
+      });
+      expect(await port().audience(item, OWNER)).toBe("unverifiable");
+      if (kind !== "different link")
+        expect(inspected).toMatchObject([{ method: "GET", cache: "no-cache", redirect: "manual" }]);
+      expect(server.written).toEqual([]);
+    },
+  );
 
   it("checks a missing file's preset rules before trusting its private folder", async () => {
     server.documents.set(url("notes/"), "");

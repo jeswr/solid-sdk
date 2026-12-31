@@ -14,6 +14,16 @@ function responding(status = 200, headers: HeadersInit = {}) {
 }
 
 describe("fetch PodPort", () => {
+  it("revalidates strict reads, including cleanup confirmation", async () => {
+    const fetch = responding();
+    const pod = createFetchPodPort({ fetch, podRoot: ROOT });
+    await pod.read(FILE, { redirect: "error" });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      FILE,
+      expect.objectContaining({ method: "GET", cache: "no-cache", redirect: "manual" }),
+    );
+  });
+
   it.each([
     "redirect",
     "alias",

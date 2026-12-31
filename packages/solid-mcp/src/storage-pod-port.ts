@@ -133,7 +133,12 @@ export function createStoragePodPort(
       const target = requirePodScopedUrl(config, url);
       const backend = await storage();
       const evidence: { target: string; wacAllow?: string } = { target };
-      const read = await readEvidence.run(evidence, () => backend.read(target, options));
+      const read = await readEvidence.run(evidence, () =>
+        backend.read(
+          target,
+          options?.redirect === "error" ? { ...options, revalidate: true } : options,
+        ),
+      );
       return {
         body: await read.bytes(),
         contentType:

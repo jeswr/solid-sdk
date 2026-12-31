@@ -16,7 +16,7 @@ import { parseBoundedRdf, serializeBoundedTurtle } from "./bounded-rdf.js";
 import { strongWriteEtag } from "./generic-mutation.js";
 import { MemoryNode, status } from "./memory-context.js";
 import { PodOutput } from "./output.js";
-import { auditContainer, personalAclOptions } from "./personal-data.js";
+import { auditContainer, bindPersonalPod, personalAclOptions } from "./personal-data.js";
 import { specialCategories } from "./personal-policy.js";
 import { beginPrivateWrite } from "./pod-operation.js";
 import type { PodConditions, PodPort, PodReadResult } from "./pod-port.js";
@@ -30,7 +30,7 @@ const decoder = new TextDecoder("utf-8", { fatal: true });
 
 /** @internal Commit the audit before disclosing special data, through the current port. */
 export async function auditSpecialRead(
-  pod: PodPort,
+  source: PodPort,
   readOnly: boolean,
   clientId: string,
   purpose: MemoryPurpose,
@@ -39,6 +39,7 @@ export async function auditSpecialRead(
   const sensitive = specialCategories(categories);
   if (!sensitive.length) return;
   if (readOnly) throw new Error("write disabled: audit requires a writable server");
+  const pod = bindPersonalPod(source, "Audit protection unavailable");
   const output = new PodOutput(pod, true);
   const options = personalAclOptions(pod);
   const now = new Date().toISOString();
@@ -106,7 +107,7 @@ export async function auditSpecialRead(
     // A replay can verify the existing owner-only rules without replacing them.
     if (current?.size !== dataset.size || ![...dataset].every((quad) => current.has(quad)))
       await write(acl, serializeBoundedTurtle(dataset), condition(existing));
-    const confirm = () =>
+    const confirm = (read?: { wacAllow?: string }) =>
       confirmWacProtection(
         {
           root: pod.root,
@@ -117,6 +118,7 @@ export async function auditSpecialRead(
         acl,
         dataset,
         options,
+        read,
       );
     try {
       await confirm();
@@ -161,20 +163,18 @@ export async function auditSpecialRead(
       const body = serializeBoundedTurtle(dataset);
       const access = await protect(url, false, previous);
       const cond = condition(previous);
-      const readBack = () => output.read(url, { accept: "text/turtle", redirect: "error" });
-      let checked: PodReadResult | undefined;
+      let persisted!: PodReadResult;
       await writeWithWac(
         () => write(url, body, cond),
         async () => {
           // A contradictory GET also invalidates the proof. Check it while
           // the create-only receipt can still authorize conditional cleanup.
-          if (access.model === "acp") checked = await readBack();
-          await access.confirm({ wacAllow: checked?.wacAllow });
+          persisted = await output.read(url, { accept: "text/turtle", redirect: "error" });
+          await access.confirm({ wacAllow: persisted.wacAllow });
         },
         previous ? undefined : (ifMatch) => removePrivateCopy(pod, url, ifMatch),
         beginPrivateWrite,
       );
-      const persisted = checked ?? (await readBack());
       const verified = await parseBoundedRdf(
         decoder.decode(persisted.body),
         persisted.contentType,

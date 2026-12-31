@@ -16,6 +16,7 @@ import {
   type PodPort,
   PrivateWriteError,
   removePrivateCopy,
+  verifyOwnerOnlyFile,
   writeWithWac,
 } from "../src/index.js";
 import { NS, putGraph, RdfNode } from "../src/rdf.js";
@@ -85,6 +86,78 @@ function acpFixture() {
   const store = new NanopubStore(pod, { ...boundary, acpAudience: audience });
   return { pod, memory, write, remove, store, exists, audience };
 }
+
+it("checks inherited or dedicated file protection without granting anyone access", async () => {
+  const { memory, pod, write, store } = fixture();
+  const file = store.policyUrl;
+  const parent = new URL(".", file).href;
+  const seed = async (url: string, inherit = false) => {
+    const owner = ownerOnlyWacAcl(url, options.owner, policy(url), inherit);
+    await memory.write(policy(url), encode(await serialize([...owner])), "text/turtle", {});
+  };
+  await seed(parent);
+  await expect(verifyOwnerOnlyFile(pod, file)).rejects.toThrow("WAC protection unavailable");
+  await seed(parent, true);
+  const access = await verifyOwnerOnlyFile(pod, file);
+  expect(access.model).toBe("wac");
+  await access.confirm();
+  await expect(access.confirm({ wacAllow: 'public="read"' })).rejects.toThrow(
+    "WAC protection unavailable",
+  );
+  await seed(file);
+  await access.confirm({ wacAllow: 'user="read write"' });
+  await memory.write(policy(file), encode("invalid"), "text/turtle", {});
+  await expect(access.confirm()).rejects.toThrow("WAC protection unavailable");
+  await seed(file);
+  await expect(
+    verifyOwnerOnlyFile(pod, file, boundary, { wacAllow: 'public="read"' }),
+  ).rejects.toThrow();
+  const owner = pod.webId;
+  Object.assign(pod, { webId: `${ROOT}other#me` });
+  await expect(access.confirm()).rejects.toThrow();
+  Object.assign(pod, { webId: owner, root: `${ROOT}other/` });
+  await expect(access.confirm()).rejects.toThrow();
+  expect(write).not.toHaveBeenCalled();
+});
+
+it("never treats refused or ambiguous file ACL reads as inheritance", async () => {
+  const { pod, memory, store } = fixture();
+  const file = store.policyUrl;
+  const folder = new URL(".", file).href;
+  const owner = ownerOnlyWacAcl(folder, options.owner, policy(folder), true);
+  await memory.write(policy(folder), encode(await serialize([...owner])), "text/turtle", {});
+  for (const error of [{ status: 403 }, new Error("Expected HTTP 404")]) {
+    pod.read = (url) => (url === policy(file) ? Promise.reject(error) : memory.read(url));
+    await expect(verifyOwnerOnlyFile(pod, file)).rejects.toThrow("WAC protection unavailable");
+  }
+  pod.read = (url) =>
+    url === policy(file)
+      ? Promise.reject(new Error(`failed to read ${url}: HTTP 404 Not Found`))
+      : memory.read(url);
+  const access = await verifyOwnerOnlyFile(pod, file);
+  await access.confirm();
+  pod.head = async (target) => ({ acl: policy(target), exists: false });
+  await expect(verifyOwnerOnlyFile(pod, file, boundary, {})).rejects.toThrow();
+  await expect(access.confirm()).rejects.toThrow();
+  delete pod.head;
+  await expect(verifyOwnerOnlyFile(pod, file)).rejects.toThrow();
+  await expect(access.confirm()).rejects.toThrow();
+});
+
+it("requires a pod-scoped file and a valid owner, and rechecks ACP after creation", async () => {
+  const { pod, store, write, audience, memory } = acpFixture();
+  const file = store.policyUrl;
+  const access = await verifyOwnerOnlyFile(pod, file, { acpAudience: audience });
+  expect(access.model).toBe("acp");
+  await memory.write(file, encode(""), "text/turtle", {});
+  await access.confirm();
+  audience.mockResolvedValue("shared");
+  await expect(access.confirm()).rejects.toThrow();
+  for (const invalid of [FIRST, "https://other.example/file", `${file}?alias`])
+    await expect(verifyOwnerOnlyFile(pod, invalid)).rejects.toThrow("WAC protection unavailable");
+  await expect(verifyOwnerOnlyFile({ ...pod, webId: "not a WebID" }, file)).rejects.toThrow();
+  expect(write).not.toHaveBeenCalled();
+});
 
 it("checks the exact owner and target both sides of every ACP creation without writing access rules", async () => {
   const { pod, store, write, audience, exists } = acpFixture();
@@ -171,6 +244,91 @@ it.each([
   expect(remove.mock.calls.every(([url, cond]) => !url.endsWith("/") && !!cond?.ifMatch)).toBe(
     true,
   );
+});
+
+it.each([
+  ["wac", "policy"],
+  ["acp", "policy"],
+  ["wac", "nanopub"],
+  ["wac", "alias"],
+  ["acp", "alias"],
+])("checks the exact %s %s readback before accepting the write", async (model, kind) => {
+  const { pod, memory, store } = model === "acp" ? acpFixture() : fixture();
+  const value = await medicalFact();
+  const file = kind === "policy" ? store.policyUrl : store.url(value.nanopubs[0]!.id);
+  const remove = vi.spyOn(pod, "delete");
+  pod.read = async (url) => {
+    const raw = await memory.read(url);
+    if (url !== file) return raw;
+    return kind === "alias"
+      ? { ...raw, url: `${file}-other` }
+      : { ...raw, wacAllow: 'user="read",public="read"' };
+  };
+  const attempt = kind === "policy" ? store.writeDefaultPolicy() : store.put(value);
+  await expect(attempt).rejects.toEqual(new PrivateWriteError(true));
+  expect(remove).toHaveBeenCalledWith(file, { ifMatch: expect.any(String) });
+  await expect(memory.read(file)).rejects.toMatchObject({ status: 404 });
+});
+
+it("does not accept a missing WAC target after a successful policy GET", async () => {
+  const { pod, store, memory } = fixture();
+  pod.head = async (url) => ({ acl: policy(url), exists: false });
+  await expect(store.writeDefaultPolicy()).rejects.toEqual(new PrivateWriteError(true));
+  await expect(memory.read(store.policyUrl)).rejects.toMatchObject({ status: 404 });
+});
+
+it("requests a fresh exact read for the ACL, policy and stored bytes", async () => {
+  const { store, pod } = fixture();
+  const read = vi.spyOn(pod, "read");
+  await store.writeDefaultPolicy();
+  const [file] = await store.put(await medicalFact());
+  for (const target of [store.policyUrl, policy(store.policyUrl), file!, policy(file!)])
+    expect(read).toHaveBeenCalledWith(target, { redirect: "error" });
+});
+
+it("rejects a contradictory concurrent WAC policy without deleting the winner", async () => {
+  const { pod, store, write, memory } = fixture();
+  const file = store.policyUrl;
+  write.mockImplementation(async (url, body, type, cond) => {
+    if (url === file) await memory.write(url, body, type, cond);
+    return memory.write(url, body, type, cond);
+  });
+  pod.read = async (url) => ({
+    ...(await memory.read(url)),
+    ...(url === file && { wacAllow: 'user="read",public="read"' }),
+  });
+  await expect(store.writeDefaultPolicy()).rejects.toThrow(/^Memory protection unavailable$/);
+  expect((await memory.read(file)).body.length).toBeGreaterThan(0);
+});
+
+it("stops before a byte-preserving replacement if the private proof changes", async () => {
+  const { store, write, memory, remove, audience } = acpFixture();
+  const value = await medicalFact();
+  const file = store.url(value.nanopubs[0]!.id);
+  let checks = 0;
+  audience.mockImplementation(async (url) =>
+    url === file && ++checks === 3 ? "shared" : "private",
+  );
+  write.mockImplementation(async (url, bytes, type, cond) =>
+    memory.write(url, type === "application/trig" ? encode("converted") : bytes, type, cond),
+  );
+  await expect(store.put(value)).rejects.toEqual(new PrivateWriteError(false));
+  expect(write.mock.calls.filter(([at]) => at === file)).toHaveLength(1);
+  expect(remove.mock.calls.map(([url]) => url)).toEqual([`${store.container}.write-lock`]);
+  expect(decode((await memory.read(file)).body)).toBe("converted");
+});
+
+it("does not treat a replacement response as a creation receipt", async () => {
+  const { pod, store, write, memory, remove, audience } = acpFixture();
+  const value = await medicalFact();
+  const file = store.url(value.nanopubs[0]!.id);
+  write.mockImplementation(async (url, bytes, type, cond) => {
+    if (url === file && cond.ifMatch) audience.mockResolvedValue("shared");
+    return memory.write(url, type === "application/trig" ? encode("converted") : bytes, type, cond);
+  });
+  await expect(store.put(value)).rejects.toEqual(new PrivateWriteError(false));
+  expect(remove.mock.calls.map(([url]) => url)).toEqual([`${store.container}.write-lock`]);
+  expect((await pod.read(file)).contentType).toBe("application/octet-stream");
 });
 
 it("checks an absent ACP resource again after a 415 and checks the stored bytes under its own rules", async () => {
@@ -297,6 +455,23 @@ it("accepts explicit ACP, CSS, ESS and silent absent members only with a live pr
     await expect(access.confirm()).rejects.toThrow(/^WAC protection unavailable$/);
   }
   expect(audience).toHaveBeenCalledTimes(8);
+});
+
+it.each(["head", "owner", "root"])("does not transfer an access decision across a changed %s", async (change) => {
+  const { pod, audience } = acpFixture();
+  const other = "https://other.example/card#me";
+  if (change === "head")
+    pod.head = async () => {
+      Object.assign(pod, { webId: other });
+      return { acl: policy(FIRST) };
+    };
+  audience.mockImplementation(async () => {
+    Object.assign(pod, change === "owner" ? { webId: other } : { root: `${ROOT}other/` });
+    return "private";
+  });
+  await expect(discoverPrivateAccess(pod, FIRST, { acpAudience: audience })).rejects.toThrow(
+    "WAC protection unavailable",
+  );
 });
 
 it("uses the caller's exact HEAD once and checks the owner again on a fresh HEAD", async () => {
@@ -541,13 +716,16 @@ it("does not request cleanup with a weak receipt", async () => {
 it.each([
   new Error("HTTP 404 Not Found"),
   new Error("HTTP 403 Forbidden"),
+  new Error("Network failed before an expected HTTP 404"),
+  Object.assign(new Error("HTTP 404 Not Found"), { status: 503 }),
   null,
 ])("requires an explicit missing response when verifying a fetch-backed cleanup (%s)", async (failure) => {
   const read = vi.fn(async () => {
     throw failure;
   });
   const task = removePrivateCopy({ read, delete: async () => {} }, FIRST, '"created"');
-  if (failure?.message === "HTTP 404 Not Found") await expect(task).resolves.toBeUndefined();
+  if (failure?.message === "HTTP 404 Not Found" && !("status" in failure))
+    await expect(task).resolves.toBeUndefined();
   else await expect(task).rejects.toThrow("Removal could not be confirmed");
   expect(read).toHaveBeenCalledExactlyOnceWith(FIRST, { redirect: "error" });
 });

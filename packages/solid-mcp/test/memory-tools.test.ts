@@ -1166,7 +1166,10 @@ describe("additional memory boundary regressions", () => {
       const headers = new Headers(init?.headers);
       if (method === "HEAD")
         return new Response(null, {
-          status: 404,
+          status: await backing.read(url).then(
+            () => 200,
+            (error: { status: number }) => error.status,
+          ),
           headers: { link: `<${memoryAclUrl(ROOT, url)}>; rel="acl"` },
         });
       const cond = {

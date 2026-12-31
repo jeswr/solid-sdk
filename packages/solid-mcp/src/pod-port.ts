@@ -36,6 +36,7 @@ export interface PodReadOptions {
   /**
    * `"error"` refuses any redirect without requesting its target. Ports that resolve
    * aliases themselves must still report the resolved `url`, so callers can refuse it.
+   * Revalidate cached responses for these exact reads, including errors.
    */
   redirect?: "follow" | "error";
 }
@@ -266,6 +267,7 @@ export function createFetchPodPortWithHead(
           options.redirect === "error" || (offPodProfile && !handlesProfileRedirects(config.fetch))
             ? "manual"
             : "follow",
+        ...(options.redirect === "error" && { cache: "no-cache" }),
         // Generic reads preserve the server's default representation.
         headers: options.accept === undefined ? undefined : { accept: options.accept },
       });
@@ -290,7 +292,10 @@ export function createFetchPodPortWithHead(
         );
       }
       if (response.status !== 200) {
-        throw new Error(`failed to read ${target}: HTTP ${response.status} ${response.statusText}`);
+        throw Object.assign(
+          new Error(`failed to read ${target}: HTTP ${response.status} ${response.statusText}`),
+          { status: response.status },
+        );
       }
       return {
         ...(response.headers.has("wac-allow")
@@ -382,8 +387,11 @@ export function createFetchPodPortWithHead(
     if (response.redirected || (response.url && response.url !== target))
       throw new Error("Refusing a mutation response from a different resource");
     if (response.status >= 300 && response.status < 400) {
-      throw new Error(
-        `refusing to follow a redirect (${response.status}) on a write to ${target} (SSRF guard).`,
+      throw Object.assign(
+        new Error(
+          `refusing to follow a redirect (${response.status}) on a write to ${target} (SSRF guard).`,
+        ),
+        { status: response.status },
       );
     }
     if (response.status === 401 || response.status === 403) {
@@ -395,7 +403,10 @@ export function createFetchPodPortWithHead(
       );
     }
     if (!response.ok) {
-      throw new Error(`failed to write ${target}: HTTP ${response.status} ${response.statusText}`);
+      throw Object.assign(
+        new Error(`failed to write ${target}: HTTP ${response.status} ${response.statusText}`),
+        { status: response.status },
+      );
     }
     // Queued, partial and multi-status responses leave the write uncertain.
     // Do not pass them to cleanup as an acknowledgement or a definite refusal.

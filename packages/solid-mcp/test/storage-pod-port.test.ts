@@ -122,6 +122,14 @@ describe("storage-client PodPort", () => {
     ).toEqual({ etag: undefined });
   });
 
+  it("revalidates strict reads through the storage backend", async () => {
+    const { pod, storage } = fixture();
+    const read = vi.spyOn(storage, "read");
+    await storage.write(FILE, "Text", { contentType: "text/plain", ifMatch: "*" });
+    await pod.read(FILE, { redirect: "error" });
+    expect(read).toHaveBeenCalledWith(FILE, expect.objectContaining({ revalidate: true }));
+  });
+
   it("retains contradictory WAC-Allow from GET only on the read that saw it", async () => {
     const { createSolidBackend } = await import("@jeswr/storage-client/solid");
     vi.mocked(createPodClient).mockImplementationOnce(
