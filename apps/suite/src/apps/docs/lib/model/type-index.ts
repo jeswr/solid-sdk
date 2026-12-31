@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6 — recover missing linked indexes
 // AUTHORED-BY Codex — preferences and extended-profile discovery
 // Ported from apps/pod-docs/src/type-index.ts.
@@ -21,6 +22,8 @@ import {
   podScopedUrl,
   refuseRedirects,
 } from "@jeswr/guarded-fetch";
+import { solidOsInstances } from "@jeswr/pod-type-index";
+import { isAuxiliaryResource } from "@jeswr/storage-client";
 import { canonicalize, termsEqual } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
 import {
@@ -33,7 +36,7 @@ import {
   TermWrapper,
 } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
-import { ResourceWriteError } from "./errors.js";
+import { PrivateIndexAccessError, ResourceWriteError } from "./errors.js";
 import { readRdf, writeRdf } from "./rdf-io.js";
 import { verifyPrivateIndexAccess } from "./type-index-access.js";
 import { NS, RDF_TYPE } from "./vocab.js";
@@ -290,10 +293,15 @@ export async function discoverProfileLinks(
   for (const url of preferences) {
     const dataset = await read(url);
     if (!dataset) continue;
-    addPrivate(
-      new ProfileTypeIndexAnchor(webId, dataset, DataFactory).privateIndexes,
-      privateIndexes,
-    );
+    const anchor = new ProfileTypeIndexAnchor(webId, dataset, DataFactory);
+    for (const index of anchor.publicIndexes) publicIndexes.add(publicDocument(index));
+    addPrivate(anchor.privateIndexes, privateIndexes);
+  }
+  if (requireReadable && !publicFetch) {
+    for (const url of [...preferences, ...privateIndexes]) {
+      if (profiles.has(url) || publicIndexes.has(url) || isAuxiliaryResource(url))
+        throw new PrivateIndexAccessError(url);
+    }
   }
   return {
     publicIndexes: [...publicIndexes],
@@ -360,13 +368,18 @@ export async function ensureTypeRegistrations(opts: {
   for (let attempt = 0; ; attempt++) {
     const { dataset: profileDs, etag: profileEtag } = await readRdf(webId, profileFetch);
     const links = await discoverProfileLinks(webId, profileDs, fetchImpl, podRoot, true);
+    if (links.privateIndexes.length > 1 || links.preferences.length > 1)
+      throw new Error("Your profile lists more than one private index or preferences file.");
     const linked = links.privateIndexes[0];
     if (linked) {
+      if (links.preferences.includes(linked)) throw new PrivateIndexAccessError(linked);
       indexUrl = assertWithinPodScope(podRoot, linked);
       break;
     }
     try {
       const preferencesUrl = links.preferences[0] ?? new URL("settings/prefs.ttl", podRoot).href;
+      if (links.publicIndexes.includes(preferencesUrl))
+        throw new PrivateIndexAccessError(preferencesUrl);
       let preferencesDs: DatasetCore;
       let preferencesEtag: string | null = null;
       let missing = false;
@@ -384,6 +397,18 @@ export async function ensureTypeRegistrations(opts: {
       indexUrl = existing
         ? documentUrl(assertWithinPodScope(podRoot, existing))
         : new URL("settings/privateTypeIndex.ttl", podRoot).href;
+      const listed = new Set([
+        ...links.publicIndexes,
+        ...[...anchor.publicIndexes].map(documentUrl),
+      ]);
+      if (
+        listed.has(preferencesUrl) ||
+        listed.has(indexUrl) ||
+        preferencesUrl === indexUrl ||
+        indexUrl === documentUrl(webId) ||
+        isAuxiliaryResource(indexUrl)
+      )
+        throw new PrivateIndexAccessError(indexUrl);
       if (!existing) {
         await createIndexDocument(indexUrl, fetchImpl);
         bootstrapped = true;
@@ -427,6 +452,8 @@ export async function ensureTypeRegistrations(opts: {
     }
     await verifyPrivateIndexAccess(indexUrl, webId, podRoot, fetchImpl);
     const { dataset: indexDs, etag: indexEtag } = fetched;
+    if (new TypeIndexDocument(indexUrl, indexDs, DataFactory).types.has(`${SOLID}ListedDocument`))
+      throw new PrivateIndexAccessError(indexUrl);
     const index = new TypeIndexDataset(indexDs, DataFactory);
 
     let added = 0;
@@ -436,11 +463,11 @@ export async function ensureTypeRegistrations(opts: {
         .all()
         .some((l) => l.forClass === classIri && l.container === desired.container);
       if (exists) continue;
-      const reg = new TypeRegistration(
-        `${indexUrl}#reg-${fragmentFor({ ...desired, forClass: classIri })}`,
-        indexDs,
-        DataFactory,
-      );
+      const base = `${indexUrl}#reg-${fragmentFor({ ...desired, forClass: classIri })}`;
+      let subject = base;
+      for (let n = 1; indexDs.match(DataFactory.namedNode(subject)).size; n++)
+        subject = `${base}-${n}`;
+      const reg = new TypeRegistration(subject, indexDs, DataFactory);
       reg.markRegistration();
       reg.forClass = classIri;
       reg.instanceContainer = desired.container;
@@ -494,7 +521,10 @@ export async function discoverRegistrations(
         url,
         publicFetch && links.publicIndexes.includes(url) ? publicFetch : scopedFetch,
       );
-      for (const location of new TypeIndexDataset(dataset, DataFactory).all()) {
+      const entries = new TypeIndexDataset(dataset, DataFactory).all();
+      for (const { forClass, instance } of solidOsInstances(dataset, url))
+        entries.push({ forClass, instance });
+      for (const location of entries) {
         if (location.instance && !podScopedUrl(podRoot, location.instance)) continue;
         if (location.container && !podScopedUrl(podRoot, location.container)) continue;
         out.push(location);

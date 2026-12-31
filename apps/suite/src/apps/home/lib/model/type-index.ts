@@ -2,6 +2,9 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // Read-only port of PM type-index.ts. Index bootstrap/registration belongs to the later SDK.
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
+import { solidOsInstances } from "@jeswr/pod-type-index";
+import { isAuxiliaryResource } from "@jeswr/storage-client";
 import { canonicalize, NS } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
 import { DiscoveryBudget, type DiscoveryBudgetOptions } from "./discovery-budget";
@@ -53,46 +56,50 @@ export async function readTypeIndexes(
   } = {},
 ): Promise<{ locations: RegisteredLocation[]; failures: DiscoveryFailure[]; truncated: boolean }> {
   const budget = options.budget ?? new DiscoveryBudget(options);
-  const node = subjectOf(profile, webId);
-  const links = new Set(
-    ["publicTypeIndex", "privateTypeIndex"].flatMap((name) => node.iris(NS.SOLID + name)),
-  );
-  const pending = [
-    ...[...links].map((url) => ({ url, preferences: false, via: [] as string[] })),
-    ...[...new Set(node.iris("http://www.w3.org/ns/pim/space#preferencesFile"))].map((url) => ({
-      url,
-      preferences: true,
-      via: [] as string[],
-    })),
-  ];
+  type Kind = "index" | "preferences" | "profile";
+  const pending: { url: string; kind: Kind; via: string[] }[] = [];
+  const seen = new Set([webId.replace(/#.*/, "")]);
+  const collect = (dataset: DatasetCore, via: string[], preferences: boolean) => {
+    const node = subjectOf(dataset, webId);
+    const queue = (predicate: string, kind: Kind) => {
+      for (const iri of node.iris(predicate)) {
+        const url = iri.replace(/#.*/, "");
+        if (seen.has(url)) continue;
+        seen.add(url);
+        pending.push({ url, kind, via });
+      }
+    };
+    queue(`${NS.SOLID}publicTypeIndex`, "index");
+    queue(`${NS.SOLID}privateTypeIndex`, "index");
+    if (!preferences) {
+      queue(`${NS.PIM}preferencesFile`, "preferences");
+      queue(`${NS.RDFS}seeAlso`, "profile");
+      queue(`${NS.FOAF}isPrimaryTopicOf`, "profile");
+    }
+  };
+  collect(profile, [], false);
+  const allowed = (url: string) => inStorage(url, storage) && !isAuxiliaryResource(url);
   const locations: RegisteredLocation[] = [];
   const failures: DiscoveryFailure[] = [];
   const read = budget.readAhead(fetch);
-  for (const [index, { url, preferences, via }] of pending.entries()) {
+  for (const [index, { url, kind, via }] of pending.entries()) {
     try {
-      if (!inStorage(url, storage))
-        throw new TypeError(
-          `${preferences ? "Preferences Document" : "Type Index"} is outside the selected storage`,
-        );
+      if (!allowed(url)) throw new TypeError("Home cannot open this link in the selected storage.");
       const resource = await read(url, () =>
         pending
           .slice(index + 1)
           .map((next) => next.url)
-          .filter((next) => inStorage(next, storage)),
+          .filter(allowed),
       );
       if (!resource) break;
       const { dataset } = resource;
-      if (preferences) {
-        const preferencesNode = subjectOf(dataset, webId);
-        for (const name of ["publicTypeIndex", "privateTypeIndex"]) {
-          for (const indexUrl of preferencesNode.iris(NS.SOLID + name)) {
-            if (links.has(indexUrl)) continue;
-            links.add(indexUrl);
-            pending.push({ url: indexUrl, preferences: false, via: [...via, url] });
-          }
-        }
+      if (kind !== "index") {
+        collect(dataset, [...via, url], kind === "preferences");
       } else {
         const registered = registrationsFrom(dataset);
+        for (const { forClass, instance } of solidOsInstances(dataset, url)) {
+          if (allowed(instance)) registered.push({ forClass, instance });
+        }
         options.onIndex?.(url, registered, via);
         locations.push(...registered);
       }

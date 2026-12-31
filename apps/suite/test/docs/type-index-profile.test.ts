@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 import { PodScopeError } from "@jeswr/guarded-fetch";
 import { DataFactory } from "n3";
 import { expect, it } from "vitest";
@@ -356,4 +357,73 @@ it("adds the fallback to an existing preferences-linked index while preserving u
   expect(
     new TypeIndexDataset(turtleToStore(writes[0]?.body ?? "", CUSTOM), DataFactory).all(),
   ).toHaveLength(2);
+});
+
+it.each([
+  [
+    "one document linked as both indexes",
+    pointer(`${SOLID}privateTypeIndex`, INDEX) +
+      pointer(`${SOLID}publicTypeIndex`, `${INDEX}#also`),
+    "",
+  ],
+  ["a default index named as public", pointer(`${SOLID}publicTypeIndex`, INDEX), ""],
+  ["default preferences named as public", pointer(`${SOLID}publicTypeIndex`, PREFERENCES), ""],
+  [
+    "an alias through preferences",
+    pointer(PREFS, PREFERENCES),
+    pointer(`${SOLID}privateTypeIndex`, INDEX) + pointer(`${SOLID}publicTypeIndex`, INDEX),
+  ],
+  [
+    "a public preference file",
+    pointer(PREFS, PREFERENCES) + pointer(`${SOLID}publicTypeIndex`, PREFERENCES),
+    "",
+  ],
+  ["a link to the card", pointer(PREFS, PROFILE), ""],
+  [
+    "a private index pointing to preferences",
+    pointer(PREFS, PREFERENCES),
+    pointer(`${SOLID}privateTypeIndex`, PREFERENCES),
+  ],
+  ["a private link to an ACL", pointer(`${SOLID}privateTypeIndex`, `${INDEX}.acl`), ""],
+  [
+    "two different private links",
+    pointer(`${SOLID}privateTypeIndex`, INDEX) + pointer(PREFS, PREFERENCES),
+    pointer(`${SOLID}privateTypeIndex`, CUSTOM),
+  ],
+  ["a public link on the unlinked preferences file", "", pointer(`${SOLID}publicTypeIndex`, INDEX)],
+])("refuses to write with %s", async (_, cardBody, prefsBody) => {
+  const script = bootstrapScript();
+  script[`GET ${WEBID}`] = { body: cardBody, etag: '"profile"' };
+  if (prefsBody) script[`GET ${PREFERENCES}`] = { body: prefsBody, etag: '"prefs"' };
+  const { fetch, calls } = mockFetch(script);
+  await expect(ensureTypeRegistrations({ ...options, fetchImpl: fetch })).rejects.toThrow();
+  expect(calls.filter((call) => call.method === "PUT")).toEqual([]);
+});
+
+it("refuses an index explicitly marked as listed even on an owner-only folder", async () => {
+  const script = bootstrapScript();
+  script[`GET ${WEBID}`] = { body: pointer(`${SOLID}privateTypeIndex`, INDEX) };
+  script[`GET ${INDEX}`] = {
+    body: `<> a <${SOLID}TypeIndex>, <${SOLID}ListedDocument>.`,
+    etag: '"index"',
+  };
+  const { fetch, calls } = mockFetch(script);
+  await expect(ensureTypeRegistrations({ ...options, fetchImpl: fetch })).rejects.toThrow();
+  expect(calls.filter((call) => call.method === "PUT")).toEqual([]);
+});
+
+it("does not reuse an existing registration fragment for a different folder", async () => {
+  const script = bootstrapScript();
+  script[`GET ${WEBID}`] = { body: pointer(`${SOLID}privateTypeIndex`, INDEX) };
+  const first = mockFetch(script);
+  await ensureTypeRegistrations({ ...options, fetchImpl: first.fetch });
+  const saved = first.calls.find((call) => call.method === "PUT")?.body;
+  if (!saved) throw new Error("No index written");
+  const old = saved.replace(CONTAINER, `${ROOT}Archive/`);
+  script[`GET ${INDEX}`] = { body: old, etag: '"index"' };
+  const { fetch, calls } = mockFetch(script);
+  await ensureTypeRegistrations({ ...options, fetchImpl: fetch });
+  const after = turtleToStore(calls.find((call) => call.method === "PUT")?.body ?? "", INDEX);
+  for (const quad of turtleToStore(old, INDEX)) expect(after.has(quad)).toBe(true);
+  expect(new TypeIndexDataset(after, DataFactory).all()).toHaveLength(2);
 });
