@@ -453,7 +453,7 @@ for (const model of ["wac", "acp"]) {
         },
       );
       await t.test("an unknown file blocks deletion before any destructive effect", async () => {
-        const url = paths.hosting + "unrelated.ttl";
+        const url = `${paths.hosting}unrelated.ttl`;
         await ok(
           await fetch(url, {
             method: "PUT",
