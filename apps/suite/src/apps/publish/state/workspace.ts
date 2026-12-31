@@ -16,6 +16,7 @@ import {
 } from "@jeswr/solid-publish";
 import { StorageError } from "@jeswr/storage-client";
 import { mapConcurrent } from "@/lib/parallel";
+import { revisionOf, savedDraft } from "../lib/editor";
 
 /** Each site's pages are themselves read a dozen at a time. */
 const SITE_CONCURRENCY = 4;
@@ -105,8 +106,10 @@ export function createPublishWorkspace(
     if (!found) throw new PublicationError("This site has not been saved. Reload and try again.");
     return found;
   };
+  const storedPage = (siteUrl: string, url: string) =>
+    baseline.pages[siteUrl]?.find((entry) => entry.url === url);
   const page = (siteUrl: string, url: string) => {
-    const found = baseline.pages[siteUrl]?.find((entry) => entry.url === url);
+    const found = storedPage(siteUrl, url);
     if (!found) throw new PublicationError("This page has not been saved. Reload and try again.");
     return found;
   };
@@ -445,6 +448,8 @@ export function createPublishWorkspace(
   return {
     /** Editors that have closed with a save on its way, by page. */
     closing: new Map<string, Promise<unknown>>(),
+    /** Confirmed data, including for a save that finished after the route closed. */
+    storedPage,
     getSnapshot: () => snapshot,
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -486,11 +491,18 @@ export function createPublishWorkspace(
         saved: mutate(
           (value) => replacePage(value, siteUrl, optimistic),
           async () => {
-            baseline = replacePage(
-              baseline,
-              siteUrl,
-              await repository.createPage(site(siteUrl), id, data),
-            );
+            const current = site(siteUrl);
+            try {
+              baseline = replacePage(
+                baseline,
+                siteUrl,
+                await repository.createPage(current, id, data),
+              );
+            } catch (error) {
+              await reread(siteUrl);
+              const found = storedPage(siteUrl, url);
+              if (!found || !savedDraft(found, data)) throw error;
+            }
           },
         ),
       };
@@ -518,6 +530,8 @@ export function createPublishWorkspace(
       data: PageData,
       mode: "draft" | "publish" | "unpublish" | "discard",
       confirmed: boolean | "reopen" = false,
+      /** Keep the editor's precondition even if an earlier queued write had to reread the site. */
+      expected?: StoredPage,
     ) {
       return mutate(
         (value) => {
@@ -544,6 +558,8 @@ export function createPublishWorkspace(
           try {
             const currentSite = site(siteUrl);
             const currentPage = page(siteUrl, url);
+            if (expected && revisionOf(expected) !== revisionOf(currentPage))
+              throw new PublicationError(CHANGED_ELSEWHERE);
             const store = (saved: StoredPage) => {
               baseline = replacePage(baseline, siteUrl, saved);
             };
@@ -586,6 +602,8 @@ export function createPublishWorkspace(
             }
             if (mode !== "draft") outdated.add(siteUrl);
             await reread(siteUrl);
+            const found = storedPage(siteUrl, url);
+            if (mode === "draft" && expected && found && savedDraft(found, data)) return;
             throw error;
           }
         },

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import {
@@ -8,6 +9,7 @@ import {
   validatePage,
 } from "@jeswr/solid-publish";
 import { deviceWritesEnded } from "@/lib/session/device-storage";
+import { pageIdOf, pageUrlFor } from "./address";
 
 export interface EditorDraft {
   title: string;
@@ -20,7 +22,15 @@ export interface EditorDraft {
   /** The date readers see, as YYYY-MM-DD; empty until the page is published or given one. */
   published: string;
 }
-const FIELDS = ["title", "slug", "body", "summary", "image", "keywords", "published"] as const;
+export const FIELDS = [
+  "title",
+  "slug",
+  "body",
+  "summary",
+  "image",
+  "keywords",
+  "published",
+] as const;
 export const UNTITLED: Record<PageData["kind"], string> = {
   post: "Untitled post",
   page: "Untitled page",
@@ -57,6 +67,22 @@ export function copyOf(page: PageData, others: readonly StoredPage[]): PageData 
 }
 /** What the author is working on: private edits to a published page, or else the page itself. */
 export const working = (page: StoredPage): PageData => page.changes?.data ?? page.data;
+/** The source and any private edits both matter, even if two clocks read the same time. */
+export const revisionOf = (page: StoredPage) => JSON.stringify([page.etag, page.changes?.etag]);
+
+/** A reply can be lost. Only the exact draft we sent counts as a successful save. */
+export function savedDraft(page: StoredPage, sent: PageData) {
+  const stored = working(page);
+  return (
+    stored.status === "draft" &&
+    stored.kind === sent.kind &&
+    stored.position === sent.position &&
+    +stored.modified === +sent.modified &&
+    stored.published?.getTime() === sent.published?.getTime() &&
+    stored.title === sent.title &&
+    sameDraft(editorDraft(stored), editorDraft(sent))
+  );
+}
 export function nameOf(page: StoredPage): string {
   const { title, kind } = working(page);
   return title || UNTITLED[kind];
@@ -155,6 +181,13 @@ export function undescribedPictures(body: string): number {
 
 const prefix = "publish:editor:1:";
 const tabId = crypto.randomUUID();
+export function deviceStorage(): Storage | undefined {
+  try {
+    return globalThis.localStorage;
+  } catch {
+    return undefined;
+  }
+}
 export function draftKey(webId: string, root: string, page: string, tab: string = tabId): string {
   return prefix + JSON.stringify([webId, root, page, tab]);
 }
@@ -162,6 +195,31 @@ export interface KeptDraft {
   draft: EditorDraft;
   /** When the stored page these words started from was last saved. */
   base: string;
+  source?: DraftSource;
+}
+export interface DraftSource {
+  kind: PageData["kind"];
+  /** Empty before the first save. */
+  revision: string;
+  /** Optional on a device with little room. Never guess if either version is missing. */
+  original?: EditorDraft;
+}
+function readSource(value: unknown): DraftSource | undefined {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    !("kind" in value) ||
+    (value.kind !== "page" && value.kind !== "post") ||
+    !("revision" in value) ||
+    typeof value.revision !== "string"
+  )
+    return;
+  const source: DraftSource = { kind: value.kind, revision: value.revision };
+  if ("original" in value && value.original && typeof value.original === "object") {
+    const original = value.original as EditorDraft;
+    if (FIELDS.every((field) => typeof original[field] === "string")) source.original = original;
+  }
+  return source;
 }
 /** Words this device still holds because they never reached storage. */
 export function recoverDraft(
@@ -185,11 +243,13 @@ export function recoverDraft(
       ...(envelope.draft as Omit<EditorDraft, "published"> & Partial<EditorDraft>),
     };
     if (!FIELDS.every((field) => typeof draft[field] === "string")) return undefined;
+    const source = "source" in envelope && readSource(envelope.source);
     return {
       draft: Object.fromEntries(
         FIELDS.map((field) => [field, draft[field]]),
       ) as unknown as EditorDraft,
       base: "base" in envelope && typeof envelope.base === "string" ? envelope.base : "",
+      ...(source && { source }),
     };
   } catch {
     return undefined;
@@ -201,10 +261,11 @@ export function keepDraft(
   draft: EditorDraft,
   base: Date,
   seen?: Map<string, string>,
+  source?: DraftSource,
 ): boolean {
   try {
     if (!storage) return false;
-    const raw = JSON.stringify({ key, draft, base: base.toISOString() });
+    const raw = JSON.stringify({ key, draft, base: base.toISOString(), source });
     storage.setItem(key, raw);
     seen?.set(key, raw);
     return true;
@@ -221,6 +282,45 @@ export function forgetDraft(storage: Pick<Storage, "removeItem"> | undefined, ke
 }
 export const sameDraft = (a: EditorDraft, b: EditorDraft): boolean =>
   FIELDS.every((field) => a[field] === b[field]);
+
+/** Find an editor even when it was closed before its first successful save. */
+export function devicePages(
+  storage: Storage | undefined,
+  webId: string,
+  root: string,
+  siteUrl: string,
+) {
+  const pages = new Map<
+    string,
+    { id: string; url: string; title: string; kind: PageData["kind"] }
+  >();
+  if (storage) {
+    try {
+      for (let index = 0; index < storage.length; index++) {
+        const key = storage.key(index);
+        if (!key?.startsWith(prefix)) continue;
+        let entry: unknown;
+        try {
+          entry = JSON.parse(key.slice(prefix.length));
+        } catch {
+          continue;
+        }
+        if (!Array.isArray(entry) || entry[0] !== webId || entry[1] !== root) continue;
+        const url: unknown = entry[2];
+        if (typeof url !== "string" || pages.has(url)) continue;
+        const id = pageIdOf(url);
+        if (!isSlug(id) || pageUrlFor(siteUrl, id) !== url) continue;
+        const kept = recoverDraft(storage, key);
+        if (!kept?.source) continue;
+        const { kind } = kept.source;
+        pages.set(url, { id, url, kind, title: kept.draft.title.trim() || UNTITLED[kind] });
+      }
+    } catch {
+      // Keep any rows already found when storage becomes unavailable.
+    }
+  }
+  return Array.from(pages.values());
+}
 
 /** Each tab writes separately. Recover one copy at a time, including older shared copies.
  * Only retire the exact words we opened or wrote, even when a save finishes much later. */
@@ -258,7 +358,7 @@ export function openPageDraft(
   }
   return {
     recovered: recover(),
-    keep(draft: EditorDraft, base: Date) {
+    keep(draft: EditorDraft, base: Date, source?: DraftSource) {
       if (!storage || deviceWritesEnded({ webId })) return false;
       try {
         const current = storage.getItem(own);
@@ -267,7 +367,10 @@ export function openPageDraft(
       } catch {
         return false;
       }
-      return keepDraft(storage, own, draft, base, seen);
+      if (keepDraft(storage, own, draft, base, seen, source)) return true;
+      if (!source?.original) return false;
+      const { kind, revision } = source;
+      return keepDraft(storage, own, draft, base, seen, { kind, revision });
     },
     forget() {
       if (!storage) return;

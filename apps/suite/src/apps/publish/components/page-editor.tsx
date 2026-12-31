@@ -28,10 +28,14 @@ import {
 import { ArrowLeft, Ellipsis, Eye } from "lucide-react";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { AppFrame } from "@/shell/app-frame";
+import { mayLeave, warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { pageIdOf, siteKeyOf } from "../lib/address";
 import { type OpenedBody, openBody } from "../lib/body/parse";
 import {
+  copyOf,
+  type DraftSource,
+  deviceStorage,
   type EditorDraft,
   editorDraft,
   editorPage,
@@ -39,6 +43,7 @@ import {
   freshPage,
   openPageDraft,
   publishProblem,
+  revisionOf,
   sameDraft,
   savable,
   UNTITLED,
@@ -51,6 +56,7 @@ import { previewPages } from "../lib/preview";
 import { type Autosave, createAutosave, type SaveState } from "../state/autosave";
 import { usePublish } from "../state/publish-context";
 import { BodyEditor, type BodyEditorHandle } from "./body-editor";
+import { CompareVersions } from "./compare-versions";
 import { Confirm, type Question, questions } from "./confirm";
 import { deletePage } from "./deleting";
 import { PageDetails } from "./page-details";
@@ -63,14 +69,26 @@ import { PublishWarnings } from "./publish-warnings";
 import { PreviewDialog } from "./site-preview";
 import { tellUnpublished } from "./site-view";
 
-function deviceStorage(): Storage | undefined {
-  try {
-    return globalThis.localStorage;
-  } catch {
-    return undefined;
-  }
+function sourceOf(page: StoredPage): DraftSource {
+  return { kind: page.data.kind, revision: revisionOf(page), original: editorDraft(working(page)) };
 }
-const stamp = (page: StoredPage) => working(page).modified.toISOString();
+/** A last resort on a full device. Plain text keeps even an incomplete address or picture. */
+function downloadWriting(draft: EditorDraft) {
+  const text = [
+    draft.title,
+    draft.summary,
+    draft.keywords,
+    draft.published,
+    draft.slug,
+    draft.image,
+    draft.body,
+  ].join("\n\n");
+  const anchor = document.createElement("a");
+  anchor.href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+  anchor.download = "writing.txt";
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(anchor.href), 1000);
+}
 
 /** Where the author's words start: this device's unsaved copy if it has one, else storage. */
 function useStart(
@@ -84,14 +102,19 @@ function useStart(
     const saved = editorDraft(stored ? working(stored) : blank);
     const device = openPageDraft(deviceStorage(), webId, root, url, saved);
     const kept = device.recovered;
-    const base = stored ? stamp(stored) : "";
+    const source = stored ? sourceOf(stored) : { kind: blank.kind, revision: "", original: saved };
+    const conflict = !!kept && kept.source?.revision !== source.revision;
     return {
       device,
       draft: kept?.draft ?? saved,
       dirty: kept !== undefined,
-      base,
-      // Written here from one version, while another was saved elsewhere.
-      conflict: kept !== undefined && stored !== undefined && kept.base !== base,
+      at:
+        conflict && Number.isFinite(Date.parse(kept.base))
+          ? new Date(kept.base)
+          : (stored ? working(stored) : blank).modified,
+      // An older copy with only a clock time can still be compared by hand.
+      base: conflict ? (kept.source ?? { kind: blank.kind, revision: "" }) : source,
+      conflict,
     };
   })[0];
 }
@@ -136,6 +159,9 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
   const [state, setState] = useState<SaveState>("saved");
   const [onDevice, setOnDevice] = useState(true);
   const [conflict, setConflict] = useState(start.conflict);
+  const [comparing, setComparing] = useState(false);
+  const [copying, setCopying] = useState(false);
+  const mounted = useRef(true);
   const [details, setDetails] = useState(false);
   const [preview, setPreview] = useState<PageData[]>();
   const [history, setHistory] = useState<StoredPage>();
@@ -160,16 +186,21 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
   const siteKey = siteKeyOf(site.url);
 
   // Saving runs on after this screen closes, so it reads everything it needs from here.
-  const now = useRef({ draft, taken, online, conflict, base: start.base, epoch: 0 });
+  const now = useRef({ draft, taken, online, conflict, base: start.base, at: start.at, epoch: 0 });
   now.current = { ...now.current, taken, online, conflict };
   const autosave = useRef<Autosave<EditorDraft>>(undefined);
   function current(): StoredPage | undefined {
-    return workspace.getSnapshot().pages[site.url]?.find((entry) => entry.url === url);
+    return workspace.storedPage(site.url, url);
+  }
+  function keepHere(value: EditorDraft) {
+    const { base, at } = now.current;
+    setOnDevice(start.device.keep(value, at, base));
   }
   /** The stored page when it is no longer the one these words started from: ask before saving. */
   function changedElsewhere(): boolean {
     const page = current();
-    if (!page || stamp(page) === now.current.base) return false;
+    if ((page ? revisionOf(page) : "") === now.current.base.revision) return false;
+    toast.dismiss("publish-failure");
     now.current.conflict = true;
     setConflict(true);
     return true;
@@ -177,14 +208,16 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
   /** Publish, unpublish and the like change the stored page themselves, so saving waits. */
   const acting = useRef<Promise<unknown>>(undefined);
   async function act(mode: "publish" | "unpublish" | "discard", data: PageData) {
-    const work = workspace.savePage(site.url, url, data, mode, closed ? "reopen" : true);
+    if (now.current.conflict || changedElsewhere()) return false;
+    const work = workspace.savePage(site.url, url, data, mode, closed ? "reopen" : true, current());
     acting.current = work;
     const done = await work;
     acting.current = undefined;
     const after = current();
-    // What was sent may have been stored even though the rest of it failed.
-    if (after && (done || stamp(after) === data.modified.toISOString()))
-      now.current.base = stamp(after);
+    if (after && done) {
+      now.current.base = sourceOf(after);
+      now.current.at = working(after).modified;
+    }
     if (!done) changedElsewhere();
     return done;
   }
@@ -204,14 +237,17 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
       return false;
     }
     const saved = await (before
-      ? workspace.savePage(site.url, url, data, "draft")
+      ? workspace.savePage(site.url, url, data, "draft", false, before)
       : workspace.createPage(site.url, pageIdOf(url), data).saved);
     const after = current();
-    if (saved || (after && stamp(after) === at.toISOString())) {
-      now.current.base = at.toISOString();
+    if (saved && after) {
+      now.current.base = sourceOf(after);
+      now.current.at = working(after).modified;
       // An address still being typed isn't stored, so this device goes on remembering it.
-      if (sameDraft(now.current.draft, value) && data.slug === value.slug) start.device.forget();
-      else setOnDevice(start.device.keep(now.current.draft, at));
+      if (sameDraft(now.current.draft, value) && data.slug === value.slug) {
+        start.device.forget();
+        setOnDevice(true);
+      } else keepHere(now.current.draft);
       return true;
     }
     changedElsewhere();
@@ -222,6 +258,7 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: one saver for as long as the page is open
   useEffect(() => {
     const made = createAutosave<EditorDraft>((value) => saver.current(value), setState);
+    mounted.current = true;
     autosave.current = made;
     if (start.dirty && !start.conflict) made.change(start.draft);
     const leaving = () => {
@@ -230,6 +267,7 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
     document.addEventListener("visibilitychange", leaving);
     return () => {
       document.removeEventListener("visibilitychange", leaving);
+      mounted.current = false;
       const closed = made.dispose();
       workspace.closing.set(url, closed);
       void closed.finally(() => {
@@ -240,6 +278,9 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
   useEffect(() => {
     if (online) void autosave.current?.flush();
   }, [online]);
+  useEffect(() => {
+    if (!onDevice) return warnBeforeLeaving();
+  }, [onDevice]);
   // Once something is stored, a reload no longer needs to know that the page began empty.
   const exists = stored !== undefined && stored.etag !== "";
   useEffect(() => {
@@ -257,27 +298,90 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
     if (next.title.trim()) setUntitled(false);
     now.current.draft = next;
     setDraft(next);
-    setOnDevice(start.device.keep(next, new Date(now.current.base || page.modified)));
+    keepHere(next);
     if (!now.current.conflict) autosave.current?.change(next);
   }
-  /** Show another version, forgetting what was typed over it. */
-  function show(value: PageData, base: string) {
-    const next = editorDraft(value);
+  /** Switch only to the saved revision the author saw. Keep the tab's words until a save succeeds. */
+  function show(other: StoredPage, next = editorDraft(working(other))) {
     autosave.current?.settle();
-    start.device.forget();
     const epoch = now.current.epoch + 1;
-    now.current = { ...now.current, draft: next, base, conflict: false, epoch };
+    now.current = {
+      ...now.current,
+      draft: next,
+      base: sourceOf(other),
+      at: working(other).modified,
+      conflict: false,
+      epoch,
+    };
+    setComparing(false);
     setConflict(false);
     setDraft(next);
     setOpened((last) => ({ body: openBody(next.body), version: last.version + 1 }));
+    if (sameDraft(next, editorDraft(working(other)))) {
+      start.device.forget();
+      setOnDevice(true);
+    } else {
+      keepHere(next);
+      autosave.current?.change(next);
+      void autosave.current?.flush();
+    }
   }
-  function keepMine() {
-    const other = current();
-    if (other) now.current.base = stamp(other);
-    now.current.conflict = false;
-    setConflict(false);
-    autosave.current?.change(now.current.draft);
-    void autosave.current?.flush();
+  function resolve(other: StoredPage, next: EditorDraft) {
+    const prior = now.current.draft;
+    show(other, next);
+    if (sameDraft(prior, next)) return;
+    const { epoch } = now.current;
+    toast.success("Your choice is in the editor.", {
+      action: {
+        label: "Undo",
+        onClick: async () => {
+          await autosave.current?.flush();
+          if (
+            !mounted.current ||
+            epoch !== now.current.epoch ||
+            !sameDraft(now.current.draft, next) ||
+            now.current.conflict ||
+            changedElsewhere()
+          )
+            return;
+          const latest = current();
+          if (latest) show(latest, prior);
+        },
+      },
+    });
+  }
+  async function keepBoth(other?: StoredPage) {
+    const mine = now.current.draft;
+    let data: PageData;
+    try {
+      data = copyOf(savable(other ? working(other) : blank, mine, taken, new Date()), pages);
+    } catch {
+      toast.error("Check the page details and try again.");
+      return false;
+    }
+    setCopying(true);
+    const made = workspace.createPage(site.url, crypto.randomUUID(), data);
+    const saved = await made.saved;
+    if (!mounted.current) return false;
+    setCopying(false);
+    if (!saved) return false;
+    if (mine === now.current.draft) {
+      if (other) show(other);
+      else {
+        start.device.forget();
+        goTo({ site: siteKey, page: pageIdOf(made.url) }, "replace");
+        return true;
+      }
+    } else setComparing(false);
+    toast.success(`Saved “${data.title}” as a separate draft.`, {
+      action: {
+        label: "Open",
+        onClick: () => {
+          if (mounted.current && mayLeave()) goTo({ site: siteKey, page: pageIdOf(made.url) });
+        },
+      },
+    });
+    return true;
   }
   async function addPicture(file: File): Promise<string> {
     if (!now.current.online) throw new TypeError("Reconnect to add a picture.");
@@ -383,13 +487,15 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
         modified: versionTime(from),
       },
       "draft",
+      false,
+      latest,
     );
     const after = current();
     if (!saved || !after) {
       changedElsewhere();
       return false;
     }
-    show(working(after), stamp(after));
+    show(after);
     setHistory(undefined);
     toast.success("Restored as a draft", {
       description: "Your previous version is in version history.",
@@ -411,15 +517,17 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
     setLeaving(false);
   }
   async function discard() {
+    if (state === "saving" && !(await autosave.current?.flush())) return;
     if (!(await act("discard", page))) return;
-    show(page, page.modified.toISOString());
+    const latest = current();
+    if (latest) show(latest);
     toast.success("Your changes were dropped.");
   }
   async function remove() {
     // The last words go to Trash with the page. Without them nothing is deleted, unless another
     // version was saved elsewhere: then this device keeps its own for when the page comes back.
     const saved = await autosave.current?.flush();
-    if (!saved && !now.current.conflict) return;
+    if (!saved || now.current.conflict || changedElsewhere()) return;
     const last = current();
     goTo({ site: siteKey }, "replace");
     if (last) await deletePage(workspace, site.url, last);
@@ -455,7 +563,17 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
           <IconButton
             variant="ghost"
             label={`Back to ${site.data.name}`}
-            onClick={() => goTo({ site: siteKey })}
+            onClick={() => {
+              const back = () => goTo({ site: siteKey });
+              if (onDevice) back();
+              else
+                setQuestion({
+                  title: "Leave without saving?",
+                  body: "This device couldn't keep your last changes. Stay here and try saving again to keep them.",
+                  action: "Leave without saving",
+                  run: back,
+                });
+            }}
           >
             <ArrowLeft className="suite-rtl-mirror" size={18} aria-hidden="true" />
           </IconButton>
@@ -517,7 +635,7 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
-                    disabled={!online || upToDate}
+                    disabled={!online || conflict || upToDate}
                     onSelect={() =>
                       setQuestion({
                         title: "Drop your changes?",
@@ -530,7 +648,7 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
                     Go back to the published version
                   </DropdownMenuItem>
                   <DropdownMenuItem
-                    disabled={!online}
+                    disabled={!online || conflict}
                     onSelect={() =>
                       setQuestion(questions.unpublish(page.title, () => void unpublish()))
                     }
@@ -541,7 +659,7 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
               )}
               <DropdownMenuItem
                 variant="destructive"
-                disabled={!online}
+                disabled={!online || conflict}
                 onSelect={() => void remove()}
               >
                 Delete
@@ -572,40 +690,70 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
     >
       <div className="pub-editor">
         <PublishWarnings />
-        {conflict && (
+        {conflict && !stored && (
+          <div className="pub-conflict" role="alert">
+            <p>The original page is no longer here. You can still keep your writing.</p>
+            <div className="pub-actions">
+              {snapshot.sites.some((entry) => entry.url === site.url) && (
+                <Button size="sm" disabled={!online || copying} onClick={() => void keepBoth()}>
+                  {copying ? "Saving a copy…" : "Save as a new draft"}
+                </Button>
+              )}
+              <Button size="sm" variant="outline" onClick={() => downloadWriting(draft)}>
+                Download writing
+              </Button>
+            </div>
+          </div>
+        )}
+        {conflict && stored && (
           <div className="pub-conflict" role="alert">
             <p>
-              This page was also changed in another tab or on another device, so what you have here
-              isn't saved.
+              This page changed in another tab or on another device. Compare the edits before
+              saving.
+              {!onDevice && " This device can't keep a copy, so leave this tab open."}
             </p>
             <div className="pub-actions">
-              <Button size="sm" disabled={!online} onClick={keepMine}>
+              <Button size="sm" id="pub-compare-open" onClick={() => setComparing(true)}>
+                Compare versions
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!online}
+                onClick={() => resolve(stored, draft)}
+              >
                 Keep this version
               </Button>
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() => {
-                  const other = current();
-                  if (other) show(working(other), stamp(other));
-                }}
+                onClick={() => resolve(stored, editorDraft(working(stored)))}
               >
                 Use the other version
               </Button>
             </div>
           </div>
         )}
-        {!conflict && (!online || state === "failed") && (
+        {!conflict && (!online || state === "failed" || !onDevice) && (
           <div className="pub-conflict" role="status">
             <p>
-              {online ? "Your last changes couldn't be saved. " : "You're offline. "}
+              {online
+                ? state === "failed"
+                  ? "Your last changes couldn't be saved. "
+                  : ""
+                : "You're offline. "}
               {onDevice
                 ? online
                   ? "They are kept on this device."
                   : "Your writing is kept on this device until you reconnect."
                 : "This device can't keep a copy, so leave this tab open."}
             </p>
-            {online && (
+            {!onDevice && (
+              <Button size="sm" variant="outline" onClick={() => downloadWriting(draft)}>
+                Download writing
+              </Button>
+            )}
+            {online && state === "failed" && (
               <Button size="sm" variant="outline" onClick={() => void autosave.current?.flush()}>
                 Try again
               </Button>
@@ -641,6 +789,18 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
         />
       </div>
       <Confirm question={question} close={() => setQuestion(undefined)} />
+      {comparing && stored && (
+        <CompareVersions
+          key={revisionOf(stored)}
+          original={now.current.base.original}
+          mine={draft}
+          other={editorDraft(working(stored))}
+          online={online}
+          close={() => setComparing(false)}
+          save={(next) => resolve(stored, next)}
+          copy={() => keepBoth(stored)}
+        />
+      )}
       {history && (
         <PageHistory
           site={site}

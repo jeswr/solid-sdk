@@ -13,7 +13,7 @@ import {
   Toaster,
 } from "@jeswr/suite-ui";
 import { Globe2, LayoutGrid, PenLine, Plus, Trash2 } from "lucide-react";
-import { Suspense, useMemo, useState } from "react";
+import { Suspense, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
@@ -146,18 +146,30 @@ function Workspace() {
   const siteUrl = place.site && siteUrlFor(session.storageUrl, place.site);
   const site = snapshot.sites.find((entry) => entry.url === siteUrl);
   const pages = (site && snapshot.pages[site.url]) || NO_PAGES;
-  const pageUrl = site && place.page && pageUrlFor(site.url, place.page);
+  const pageUrl = siteUrl && place.page && pageUrlFor(siteUrl, place.page);
   const page = pages.find((entry) => entry.url === pageUrl);
   const ready = snapshot.status === "ready";
-  if (ready && site && pageUrl && (page || place.fresh))
+  // A failed save can reveal that another tab moved the page or site to Trash.
+  // Keep this editor mounted, even if the browser could not keep a device copy.
+  const editing = useRef<{ url: string; site: StoredSite; kind: StoredPage["data"]["kind"] }>(
+    undefined,
+  );
+  useLayoutEffect(() => {
+    if (pageUrl && site && (page || place.fresh)) {
+      editing.current = { url: pageUrl, site, kind: page?.data.kind ?? place.fresh ?? "post" };
+    } else if (editing.current?.url !== pageUrl) editing.current = undefined;
+  }, [pageUrl, site, page, place.fresh]);
+  const open = editing.current?.url === pageUrl ? editing.current : undefined;
+  const editorSite = site ?? open?.site;
+  if (ready && editorSite && pageUrl && (page || place.fresh || open))
     return (
       <PageEditor
         key={pageUrl}
-        site={site}
+        site={editorSite}
         pages={pages}
         url={pageUrl}
         stored={page}
-        fresh={place.fresh ?? "post"}
+        fresh={page?.data.kind ?? open?.kind ?? place.fresh ?? "post"}
       />
     );
   // An address that names nothing here: deleted, another account's, or mistyped.
@@ -217,7 +229,7 @@ function Workspace() {
         <PublishWarnings />
         {connection !== "online" && (
           <p className="pub-notice" role="status">
-            You're offline. You can keep writing; reconnect to save or publish.
+            You're offline. You can keep writing. Reconnect to save or publish.
           </p>
         )}
         {snapshot.invalid.length > 0 && (

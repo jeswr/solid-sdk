@@ -22,8 +22,14 @@ Drive’s Trash is a private folder. Permanently deleting a Trash entry removes 
 - In the editor, use Link or Button to add a web address or choose one of your forms that
   anyone can already answer. More opens Version history. Restoring an earlier version
   saves a private draft. Update is a separate action. Each tab keeps its own unsaved
-  writing on the device. Reopen the page to recover a copy. If the page changed in the
-  meantime, choose which version to keep. The previous saved draft remains in Version history.
+  writing on the device. If you close a new page before its first save, reopen it from
+  **On this device** on the site. When the browser cannot keep a copy, stay in the tab or
+  choose **Download writing** to keep the text.
+- If two tabs or devices edit a page, **Compare versions** shows the fields that differ.
+  Separate edits, including edits to different blocks of text, are selected for review.
+  Choose what to keep where they overlap. **Save combination** keeps the result private.
+  **Save mine as a copy** makes a separate draft and leaves the other version alone.
+  The previous saved draft remains in Version history. Only the site owner can publish.
 - Deleted pages and sites stay in Trash for at least 30 days. Automatic deletion waits for
   storage to confirm that time has passed. Restore brings back pages as drafts and
   sites closed to readers. If permanent deletion is interrupted, use Finish deleting.

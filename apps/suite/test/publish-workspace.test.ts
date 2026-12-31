@@ -936,3 +936,77 @@ it("uses the look saved by this dialog when its author revises a partial save", 
   expect(await workspace.settings(site.url, data, { from, look: second })).toBe(true);
   expect(repo.saveLook).toHaveBeenLastCalledWith(partial, second);
 });
+
+it("keeps the revision an editor saw while its save waits in the queue", async () => {
+  const { first, site, workspace, repo, pages, failure } = fixture();
+  await workspace.load();
+  const slow = deferred<StoredPage>();
+  vi.mocked(repo.savePage).mockImplementationOnce(() => slow.promise);
+  const previous = workspace.savePage(site.url, first.url, pageData, "draft");
+  const later = workspace.savePage(site.url, first.url, pageData, "draft", false, first);
+  pages[0] = { ...first, etag: '"different"', data: { ...pageData, title: "Other words" } };
+  slow.reject(new Error("Interrupted"));
+  expect(await previous).toBe(false);
+  expect(await later).toBe(false);
+  expect(repo.savePage).toHaveBeenCalledTimes(1);
+  expect(failure).toHaveBeenLastCalledWith(CHANGED_ELSEWHERE);
+  expect(workspace.getSnapshot().pages[site.url]?.[0]?.data.title).toBe("Other words");
+
+  const edits = { ...first, etag: '"private"' };
+  expect(
+    await workspace.savePage(site.url, first.url, pageData, "draft", false, {
+      ...first,
+      etag: '"different"',
+      changes: edits,
+    }),
+  ).toBe(false);
+  expect(repo.savePage).toHaveBeenCalledTimes(1);
+  expect(await workspace.savePage(site.url, first.url, pageData, "draft", false, pages[0])).toBe(
+    true,
+  );
+});
+
+it("recovers the saved first page when a reply is interrupted", async () => {
+  const { site, workspace, repo, pages, failure } = fixture();
+  await workspace.load();
+  const page = { url: new URL("pages/third.ttl", site.url).href, etag: '"third"', data: pageData };
+  vi.mocked(repo.createPage).mockImplementationOnce(async () => {
+    vi.mocked(repo.listPages).mockResolvedValueOnce({
+      items: [...pages, page],
+      trash: [],
+      invalid: [],
+    });
+    throw new Error("Interrupted");
+  });
+  const created = workspace.createPage(site.url, "third", pageData);
+  expect(await created.saved).toBe(true);
+  expect(failure).not.toHaveBeenCalled();
+  expect(workspace.getSnapshot().pages[site.url]).toContainEqual(page);
+});
+
+it("keeps another draft with the same creation date after the first reply is interrupted", async () => {
+  const { site, workspace, repo, failure } = fixture();
+  await workspace.load();
+  vi.mocked(repo.createPage).mockRejectedValueOnce(new Error("Interrupted"));
+  const created = workspace.createPage(site.url, "first", { ...pageData, body: "Different words" });
+  expect(await created.saved).toBe(false);
+  expect(failure).toHaveBeenCalledOnce();
+  expect(workspace.getSnapshot().pages[site.url]?.[0]?.data.body).toBe("");
+});
+
+it("recognises a saved draft after a reply is lost and a later read confirms it", async () => {
+  const { site, first, workspace, repo, failure } = fixture();
+  await workspace.load();
+  const data = { ...pageData, body: "All the words" };
+  vi.mocked(repo.savePage).mockImplementationOnce(async () => {
+    vi.mocked(repo.listPages).mockResolvedValueOnce({
+      items: [{ ...first, data, etag: '"next"' }],
+      invalid: [],
+      trash: [],
+    });
+    throw new Error("Lost reply");
+  });
+  expect(await workspace.savePage(site.url, first.url, data, "draft", false, first)).toBe(true);
+  expect(workspace.storedPage(site.url, first.url)?.etag).toBe('"next"');
+  expect(failure).not.toHaveBeenCalled();
+});

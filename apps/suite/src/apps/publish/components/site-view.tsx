@@ -24,12 +24,12 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { ArrowDown, ArrowUp, Ellipsis, ExternalLink, Eye, Settings2 } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { formatAge, formatDateTime, formatDay } from "@/lib/dates";
 import { AppHeading } from "@/shell/app-frame";
 import { useNeedsConnection } from "@/shell/sync/requires-online";
 import { pageIdOf, siteKeyOf } from "../lib/address";
-import { copyOf, working } from "../lib/editor";
+import { copyOf, devicePages, deviceStorage, working } from "../lib/editor";
 import { previewPages } from "../lib/preview";
 import { usePublish } from "../state/publish-context";
 import { Confirm, type Question, questions } from "./confirm";
@@ -138,6 +138,23 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
   const status = leaving.size ? "public" : siteStatus(site, pages, snapshot.closed);
   const demo = session.mode === "demo";
   const content = useMemo(() => previewPages(pages), [pages]);
+  const [deviceVersion, setDeviceVersion] = useState(0);
+  useEffect(() => {
+    const refresh = () => setDeviceVersion((n) => n + 1);
+    window.addEventListener("storage", refresh);
+    return () => window.removeEventListener("storage", refresh);
+  }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a tab or the last pending save can change local storage
+  const localPages = useMemo(
+    () =>
+      devicePages(
+        deviceStorage(),
+        session.webId,
+        `${session.mode}:${session.storageUrl}`,
+        site.url,
+      ).filter((copy) => !pages.some((page) => page.url === copy.url)),
+    [deviceVersion, session, site.url, pages],
+  );
   const shown = pages.filter((page) =>
     working(page).title.toLocaleLowerCase().includes(find.trim().toLocaleLowerCase()),
   );
@@ -331,7 +348,21 @@ export function SiteView({ site, pages }: { site: StoredSite; pages: StoredPage[
         </div>
       </header>
       <Freshness site={site} pages={pages} />
-      {pages.length === 0 ? (
+      {localPages.length > 0 && (
+        <PageGroup name="On this device" note="Open a draft to finish saving it.">
+          {localPages.map(({ id, kind, title }) => (
+            <li key={id}>
+              <div className="pub-page-info">
+                <PlaceLink to={{ site: siteKeyOf(site.url), page: id, fresh: kind }}>
+                  {title}
+                </PlaceLink>
+                <p className="pub-muted">{kind === "page" ? "Page" : "Post"} · Private draft</p>
+              </div>
+            </li>
+          ))}
+        </PageGroup>
+      )}
+      {pages.length === 0 && localPages.length === 0 ? (
         <EmptyState
           title="Write your first post"
           body="It saves by itself and stays private until you choose Publish."

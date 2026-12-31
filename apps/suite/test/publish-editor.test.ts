@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import type { PageData, StoredPage } from "@jeswr/solid-publish";
@@ -5,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   addressProblem,
   copyOf,
+  devicePages,
   draftKey,
   editorDraft,
   editorPage,
@@ -17,6 +19,7 @@ import {
   recoverDraft,
   sameDraft,
   savable,
+  savedDraft,
   tagsOf,
   undescribedPictures,
   working,
@@ -255,6 +258,87 @@ describe("copies kept while several tabs are writing", () => {
       clear: () => data.clear(),
     };
   }
+  it("keeps the starting words for comparison and prioritises new words on a full device", () => {
+    const storage = device();
+    const editor = openPageDraft(storage, ...id, saved);
+    const source = { kind: page.kind, revision: "revision", original: saved };
+    expect(editor.keep(first, at, source)).toBe(true);
+    expect(openPageDraft(storage, ...id, saved).recovered?.source).toEqual(source);
+    const write = storage.setItem;
+    storage.setItem = (key, value) => {
+      if (JSON.parse(value).source.original) throw new Error("Full");
+      write(key, value);
+    };
+    expect(editor.keep(second, at, source)).toBe(true);
+    expect(openPageDraft(storage, ...id, saved).recovered).toEqual({
+      base: at.toISOString(),
+      draft: second,
+      source: { kind: page.kind, revision: "revision" },
+    });
+    const key = draftKey(...id);
+    for (const broken of [
+      null,
+      12,
+      {},
+      { kind: "post" },
+      { kind: "post", revision: 2 },
+      { kind: "news", revision: "x" },
+    ]) {
+      write(key, JSON.stringify({ key, draft: first, source: broken }));
+      expect(recoverDraft(storage, key)).toEqual({ draft: first, base: "" });
+    }
+    write(
+      key,
+      JSON.stringify({ key, draft: second, source: { ...source, original: { body: 1 } } }),
+    );
+    expect(recoverDraft(storage, key)?.source?.original).toBeUndefined();
+    for (const original of [null, 42]) {
+      write(key, JSON.stringify({ key, draft: second, source: { ...source, original } }));
+      expect(recoverDraft(storage, key)?.source?.original).toBeUndefined();
+    }
+    storage.setItem = () => {
+      throw new Error("Full");
+    };
+    expect(editor.keep(first, at, source)).toBe(false);
+    expect(editor.keep(first, at)).toBe(false);
+  });
+  it("lists local pages only for this account, storage and site", () => {
+    const storage = device();
+    const site = "https://pod.example/publish/site/site.ttl";
+    const url = new URL("pages/new.ttl", site).href;
+    const source = { kind: page.kind, revision: "" };
+    const prefix = "publish:editor:1:";
+    storage.setItem("different", "other");
+    storage.setItem(`${prefix}{`, "broken");
+    storage.setItem(`${prefix}null`, "null");
+    for (const [owner, root, key] of [
+      ["other", id[1], url],
+      [id[0], "other", url],
+      [id[0], id[1], `${url}?suffix`],
+      [id[0], id[1], url.replace("new.", "BAD.")],
+      [id[0], id[1], url.replace("site/", "other/")],
+    ] as const)
+      keepDraft(storage, draftKey(owner, root, key), first, at, undefined, source);
+    storage.setItem(prefix + JSON.stringify([id[0], id[1], 7]), "");
+    const list = () => devicePages(storage, id[0], id[1], site);
+    expect(devicePages(undefined, id[0], id[1], site)).toEqual([]);
+    expect(list()).toEqual([]);
+    const key = draftKey(id[0], id[1], url);
+    keepDraft(storage, key, first, at);
+    expect(list()).toEqual([]);
+    keepDraft(storage, key, first, at, undefined, source);
+    keepDraft(storage, draftKey(id[0], id[1], url, "later"), second, at, undefined, source);
+    expect(list()).toEqual([{ id: "new", url, title: "Title", kind: "page" }]);
+    keepDraft(storage, key, { ...first, title: "" }, at, undefined, {
+      kind: "post",
+      revision: "old",
+    });
+    expect(list()[0]?.title).toBe("Untitled post");
+    storage.key = () => {
+      throw new Error("Unavailable");
+    };
+    expect(list()).toEqual([]);
+  });
   it("recovers each saved copy separately within the right page and account", () => {
     const storage = device();
     const a = openPageDraft(storage, ...id, saved, "a");
@@ -323,4 +407,21 @@ describe("copies kept while several tabs are writing", () => {
       allowDeviceWrites({ webId: id[0] });
     }
   });
+});
+
+it("accepts a lost reply only for the exact private draft that was sent", () => {
+  const sent = { ...page, published: at };
+  expect(savedDraft(stored(sent), sent)).toBe(true);
+  for (const change of [
+    { published: new Date(0) },
+    { modified: new Date(0) },
+    { status: "published" as const },
+    { kind: "post" as const },
+    { position: 2 },
+    { title: "Changed" },
+    { body: "Changed" },
+  ])
+    expect(savedDraft(stored({ ...sent, ...change }), sent)).toBe(false);
+  expect(savedDraft(stored(page), page)).toBe(true);
+  expect(savedDraft(stored(page), sent)).toBe(false);
 });

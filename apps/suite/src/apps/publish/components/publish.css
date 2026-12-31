@@ -1301,3 +1301,128 @@
   display: block;
   color: var(--foreground-muted);
 }
+
+/* Review edits without sending the writing or pictures to a reader. */
+.pub-compare.pub-compare {
+  display: flex;
+  flex-direction: column;
+  width: min(54rem, calc(100vw - 2rem));
+  max-width: none;
+  max-height: calc(100dvh - 2rem);
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+.pub-compare-fields {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 1rem 1.25rem;
+}
+.pub-compare-fields fieldset {
+  border: none;
+  padding: 0;
+  min-width: 0;
+  margin: 0 0 1.25rem;
+}
+.pub-compare-fields fieldset:last-child {
+  margin-bottom: 0;
+}
+.pub-compare-fields legend {
+  font-weight: 600;
+  font-size: 0.9rem;
+  padding-bottom: 0.4rem;
+}
+.pub-compare-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.625rem;
+}
+.pub-compare-options label {
+  cursor: pointer;
+  border: 1px solid var(--border);
+  background: var(--background);
+  border-radius: 0.65rem;
+  padding: 0.75rem;
+  font-size: 0.9rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.pub-compare-options label[data-choice="both"] {
+  grid-column: 1 / -1;
+}
+.pub-compare-options label:has(:checked) {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 7%, var(--background));
+}
+.pub-compare-options label:has(:focus-visible) {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.pub-compare-options label > span:first-child {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  margin-bottom: 0.35rem;
+}
+.pub-compare-options input[type="radio"] {
+  accent-color: var(--primary);
+  inline-size: 1rem;
+  block-size: 1rem;
+  min-block-size: 1rem;
+}
+/* The whole choice carries the keyboard focus ring above. */
+.pub-compare-options label:has(:focus-visible) input:focus-visible {
+  outline: 0;
+}
+.pub-compare-options label svg {
+  margin-inline-start: auto;
+  color: var(--primary);
+}
+.pub-compare-options label > span:last-child {
+  display: block;
+  white-space: pre-wrap;
+}
+.pub-compare-foot {
+  display: flex;
+  gap: 0.625rem;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  border-top: 1px solid var(--border);
+  padding: 0.875rem 1.25rem;
+}
+.pub-compare-foot p {
+  flex: 1 1 14rem;
+  margin: 0;
+}
+@media (max-width: 640px) {
+  .pub-conflict .pub-actions {
+    width: 100%;
+  }
+  .pub-conflict .pub-actions button {
+    flex: 1 1 auto;
+    min-height: 2.25rem;
+  }
+  .pub-conflict #pub-compare-open {
+    flex-basis: 100%;
+  }
+  .pub-compare.pub-compare {
+    width: 100vw;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+  .pub-compare-options {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pub-compare-fields,
+  .pub-compare-foot {
+    padding: 0.875rem;
+  }
+  .pub-compare-foot .pub-actions,
+  .pub-compare-foot button {
+    flex: 1 1 100%;
+  }
+}

@@ -1185,3 +1185,154 @@ test("keeps a later edit in history and allows a restored draft to be deleted ag
   await expect(page.getByText("Trash is empty")).toBeVisible();
   expect((await savedSnapshot(page)).resources.some(([at]) => at === url)).toBe(false);
 });
+
+test("two tabs can compare a new title and new paragraphs and save both privately", async ({
+  page,
+}) => {
+  await open(page, "/publish?site=field-journal");
+  await page.getByRole("link", { name: "A winter window box", exact: true }).click();
+  await expect(title(page)).toHaveValue("A winter window box");
+  await historySettled(page);
+  const other = await page.context().newPage();
+  try {
+    await open(other, page.url());
+    await expect(title(other)).toHaveValue("A winter window box");
+    await expect(text(other)).toContainText("There is still time");
+    await other.evaluate(() => {
+      Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+      dispatchEvent(new Event("offline"));
+    });
+    await expect(other.locator(".pub-save-state")).toHaveText("Offline");
+    await text(other).locator("p").last().click();
+    await other.keyboard.press("End");
+    await other.keyboard.type(" Try one pot of thyme.");
+    await expect(text(other)).toContainText("Try one pot of thyme.");
+    await title(page).fill("Our winter plans");
+    await saved(page);
+    await other.evaluate(() => {
+      Reflect.deleteProperty(navigator, "onLine");
+      dispatchEvent(new Event("online"));
+    });
+    await button(other, "Compare versions").focus();
+    await other.keyboard.press("Enter");
+    const dialog = other.getByRole("dialog", { name: "Compare versions" });
+    await expect(dialog).toContainText("Our winter plans");
+    await expect(dialog).toContainText("Try one pot of thyme.");
+    await audit(other);
+    await capture(other, "compare");
+    await button(dialog, "Save combination").click();
+    await saved(other);
+    await expect(title(other)).toHaveValue("Our winter plans");
+    await expect(text(other)).toContainText("Try one pot of thyme.");
+    await open(other);
+    await expect(title(other)).toHaveValue("Our winter plans");
+    await expect(text(other)).toContainText("Try one pot of thyme.");
+    await expect(button(other, "Publish")).toBeEnabled();
+  } finally {
+    await other.close();
+  }
+});
+
+test("a new offline page stays within reach from the site until saved", async ({ page }) => {
+  await open(page, "/publish?site=field-journal");
+  await button(page, "New page").click();
+  await expect(title(page)).toBeFocused();
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+    dispatchEvent(new Event("offline"));
+  });
+  await title(page).fill("Written on the bus");
+  await title(page).press("Enter");
+  await page.keyboard.type("Before I get home.");
+  await button(page, "Back to The little field journal").click();
+  const local = page.getByRole("link", { name: "Written on the bus", exact: true });
+  await expect(local).toBeVisible();
+  await expect(page.getByRole("heading", { name: "On this device" })).toBeVisible();
+  await page.evaluate(() => {
+    Reflect.deleteProperty(navigator, "onLine");
+    dispatchEvent(new Event("online"));
+  });
+  await open(page);
+  await expect(local).toBeVisible();
+  await audit(page);
+  await capture(page, "local-draft");
+  await local.click();
+  await expect(text(page)).toContainText("Before I get home.");
+  await saved(page);
+  await expect(page).not.toHaveURL(/new=/);
+  await button(page, "Back to The little field journal").click();
+  await expect(page.getByRole("heading", { name: "On this device" })).toHaveCount(0);
+  await expect(local).toBeVisible();
+  await expect(local.locator("..")).toContainText("Page");
+});
+
+test("a tab can keep its writing as a new draft when another tab chooses Delete", async ({
+  page,
+}) => {
+  await open(page, "/publish?site=field-journal");
+  await page.getByRole("link", { name: "A winter window box", exact: true }).click();
+  await expect(title(page)).toHaveValue("A winter window box");
+  const other = await page.context().newPage();
+  try {
+    await open(other, page.url());
+    await button(other, "More").click();
+    await other.getByRole("menuitem", { name: "Delete", exact: true }).click();
+    await expect(other.getByText(/Deleted .*winter window box/i)).toBeVisible();
+    await title(page).fill("A place for thyme");
+    await button(page, "Save as a new draft").focus();
+    await expect(title(page)).toHaveValue("A place for thyme");
+    await audit(page);
+    await capture(page, "recover-page");
+    await page.keyboard.press("Enter");
+    await expect(title(page)).toHaveValue("Copy of A place for thyme");
+    await saved(page);
+    await open(page);
+    await expect(title(page)).toHaveValue("Copy of A place for thyme");
+    await open(page, "/publish?view=trash");
+    await expect(page.getByText("A winter window box", { exact: true })).toBeVisible();
+  } finally {
+    await other.close();
+  }
+});
+
+test("a full device offers a text download and asks before leaving offline writing", async ({
+  page,
+}) => {
+  await open(page, "/publish?site=field-journal");
+  await button(page, "New post").click();
+  await expect(title(page)).toBeFocused();
+  await page.evaluate(() => {
+    const keep = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith("publish:editor:")) throw new DOMException("Full", "QuotaExceededError");
+      keep.call(this, key, value);
+    };
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+    dispatchEvent(new Event("offline"));
+  });
+  await title(page).fill("Along the shore");
+  await title(page).press("Enter");
+  await page.keyboard.type("A notebook for tomorrow.");
+  await expect(page.getByText(/This device can't keep a copy/)).toBeVisible();
+  const download = page.waitForEvent("download");
+  await button(page, "Download writing").click();
+  const stream = await (await download).createReadStream();
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+  const writing = Buffer.concat(chunks).toString("utf8");
+  expect(writing).toContain("Along the shore");
+  expect(writing).toContain("A notebook for tomorrow.");
+  await button(page, "Back to The little field journal").click();
+  const warning = page.getByRole("alertdialog", { name: "Leave without saving?" });
+  await expect(warning).toBeVisible();
+  await capture(page, "keep-writing");
+  await button(warning, "Cancel").click();
+  await expect(text(page)).toContainText("A notebook for tomorrow.");
+  await page.evaluate(() => {
+    Reflect.deleteProperty(navigator, "onLine");
+    dispatchEvent(new Event("online"));
+  });
+  await saved(page);
+  await open(page);
+  await expect(text(page)).toContainText("A notebook for tomorrow.");
+});

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // The writing screen over a real repository and an in-memory storage: what is typed must be in
 // storage, or on this device, whatever happens to the tab.
@@ -223,6 +224,21 @@ it("saves the last words when the screen closes at once", async () => {
   await close();
   await vi.waitFor(async () => expect((await storedPage())?.data.title).toBe("Gone in a second"));
   await open();
+});
+it("keeps writing available when the browser blocks device storage", async () => {
+  const unavailable = vi.spyOn(globalThis, "localStorage", "get").mockImplementation(() => {
+    throw new DOMException("Blocked", "SecurityError");
+  });
+  try {
+    await open();
+    await write("A sheltered corner");
+    expect(button("Download writing")).toBeTruthy();
+    await flush();
+    await saved();
+    expect((await storedPage())?.data.title).toBe("A sheltered corner");
+  } finally {
+    unavailable.mockRestore();
+  }
 });
 it("keeps words on this device while offline, brings them back, and then saves them", async () => {
   await open();
@@ -518,4 +534,160 @@ it("finishes a save without clearing a later draft placed on the device", async 
   await saved();
   expect((await storedPage())?.data.title).toBe("Changed here");
   expect(recoverDraft(localStorage, key())?.draft).toEqual(offline);
+});
+
+it("compares saved versions even when the clocks show the same time", async () => {
+  await open();
+  await write("Opening words");
+  await flush();
+  await saved();
+  const [site] = (await repository.listSites()).items;
+  const page = await storedPage();
+  if (!site || !page) throw new Error("Expected a page");
+  const time = Date.now() + 10_000;
+  await repository.savePage(site, page, {
+    ...page.data,
+    title: "A title from another tab",
+    modified: new Date(time),
+  });
+  const clock = vi.spyOn(Date, "now").mockReturnValue(time);
+  try {
+    await press("type");
+    await flush();
+    await settle();
+  } finally {
+    clock.mockRestore();
+  }
+  await conflict();
+  expect(recoverDraft(localStorage, key())?.draft.body).toBe("Typed words");
+  expect((await storedPage())?.data.body).toBe("");
+  await press("Compare versions");
+  const dialog = document.querySelector("[role=dialog]");
+  expect(dialog?.textContent).toContain("A title from another tab");
+  expect(dialog?.textContent).toContain("Typed words");
+  await press("Save combination");
+  await saved();
+  expect((await storedPage())?.data).toMatchObject({
+    title: "A title from another tab",
+    body: "Typed words",
+    status: "draft",
+  });
+  expect(title().value).toBe("A title from another tab");
+  expect(host.querySelector("output")?.textContent).toBe("Typed words");
+  expect(localStorage.getItem(key())).toBeNull();
+});
+
+it("compares the stored revision on return even when its date stayed the same", async () => {
+  await open();
+  await write("Opening words");
+  await flush();
+  await saved();
+  const [site] = (await repository.listSites()).items;
+  const page = await storedPage();
+  if (!site || !page) throw new Error("Expected a page");
+  net.online = false;
+  await press("type");
+  await close();
+  await repository.savePage(site, page, { ...page.data, body: "Saved on a different device" });
+  net.online = true;
+  await open();
+  await conflict();
+  await press("Compare versions");
+  expect(button("Save combination")?.disabled).toBe(true);
+  await press("Save mine as a copy");
+  await saved();
+  const pages = (await repository.listPages(site)).items;
+  expect(pages.find((other) => other.url !== url)?.data).toMatchObject({
+    title: "Copy of Opening words",
+    body: "Typed words",
+    status: "draft",
+  });
+  expect((await storedPage())?.data.body).toBe("Saved on a different device");
+  expect(host.querySelector("output")?.textContent).toBe("Saved on a different device");
+  expect(localStorage.getItem(key())).toBeNull();
+});
+
+it("keeps writing in view when neither storage nor this device can keep it", async () => {
+  await open();
+  const blocked = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("Full");
+  });
+  try {
+    net.online = false;
+    await write("Waiting for a connection");
+    const closing = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(closing);
+    expect(closing.defaultPrevented).toBe(true);
+    expect(host.textContent).toContain("This device can't keep a copy");
+    await press("Back to Notes");
+    expect(document.querySelector("[role=alertdialog]")?.textContent).toContain(
+      "Leave without saving",
+    );
+    await press("Cancel");
+    expect(title().value).toBe("Waiting for a connection");
+    net.online = true;
+    await press("type");
+    await flush();
+    await saved();
+    const safe = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(safe);
+    expect(safe.defaultPrevented).toBe(false);
+  } finally {
+    blocked.mockRestore();
+  }
+});
+
+it("keeps both versions available when saving a separate draft is interrupted", async () => {
+  await open();
+  await write("First");
+  await flush();
+  await saved();
+  await changeElsewhere("Their name");
+  await write("My name");
+  await flush();
+  await conflict();
+  await press("Compare versions");
+  const stop = failWrites((address) => address.includes("/pages/"));
+  await press("Save mine as a copy");
+  await vi.waitFor(async () => {
+    await settle();
+    expect(document.querySelector("[role=dialog]")?.textContent).toContain(
+      "Both versions are still here",
+    );
+  });
+  stop();
+  expect(recoverDraft(localStorage, key())?.draft.title).toBe("My name");
+  expect((await storedPage())?.data.title).toBe("Their name");
+  expect(button("Save combination")?.disabled).toBe(true);
+  const choice = document.querySelector<HTMLInputElement>('input[name="title"]');
+  expect(choice?.checked).toBe(false);
+  await act(async () => choice?.click());
+  await press("Save combination");
+  await saved();
+  expect((await storedPage())?.data.title).toBe("My name");
+});
+
+it("offers a new draft after a page is moved to Trash elsewhere", async () => {
+  await open();
+  await write("First");
+  await flush();
+  await saved();
+  const [site] = (await repository.listSites()).items;
+  const page = await storedPage();
+  if (!site || !page) throw new Error("Expected a page");
+  await repository.trashPage(site, page);
+  await write("Writing to keep");
+  await flush();
+  await vi.waitFor(async () => {
+    await settle();
+    expect(button("Save as a new draft")).toBeTruthy();
+  });
+  expect(recoverDraft(localStorage, key())?.draft.title).toBe("Writing to keep");
+  await press("Save as a new draft");
+  await vi.waitFor(async () => {
+    await settle();
+    const listing = await repository.listPages(site);
+    expect(listing.trash[0]?.data.title).toBe("First");
+    expect(listing.items[0]?.data.title).toBe("Copy of Writing to keep");
+  });
 });
