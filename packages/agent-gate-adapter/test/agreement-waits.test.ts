@@ -15,9 +15,14 @@ import {
 } from "@jeswr/agent-reference/bindings/mcp";
 import { digestOf } from "@jeswr/agent-reference/core/canonical";
 import type { ActionIntent } from "@jeswr/agent-reference/core/types";
+import { ORGANISATION_APPROVAL_TYP } from "@jeswr/agent-reference/gates/approvals";
 import type { OutboundGate } from "@jeswr/agent-reference/gates/outbound";
+import { generateSigningKey } from "@jeswr/agent-reference/mechanisms/jws";
 import { actionDigest } from "@jeswr/agent-reference/mechanisms/mandate";
-import { signPrincipalInstruction } from "@jeswr/agent-reference/mechanisms/statements";
+import {
+  signPrincipalInstruction,
+  signStatement,
+} from "@jeswr/agent-reference/mechanisms/statements";
 import { TrustStore } from "@jeswr/agent-reference/mechanisms/trust";
 import { CONFIG_TRANSPORT_A2A } from "@jeswr/agent-reference/profile/configurations";
 import {
@@ -26,7 +31,7 @@ import {
   type StepResult,
 } from "@jeswr/agent-reference/runtime/agent";
 import type { HandlerContext, OperationHandler } from "@jeswr/agent-reference/runtime/operations";
-import { Cast, craftSigned, mandateOf } from "@jeswr/agent-reference/scenarios/common";
+import { Cast, craftSigned, mandateOf, signClaim } from "@jeswr/agent-reference/scenarios/common";
 import { MemoryLedger } from "@jeswr/agent-reference/store/ledger";
 import { MemoryStateStore } from "@jeswr/agent-reference/store/state";
 import { BASELINE } from "@jeswr/agent-reference/suites/baseline";
@@ -47,6 +52,7 @@ const supplier = { name: "supplier", actor: "urn:agent:supplier", party: "urn:pa
 const buyer = { name: "buyer", actor: "urn:agent:buyer", party: "urn:party:buyer" };
 const endpoint = "https://supplier.example/a2a";
 const quote = { price: 450, currency: "GBP" };
+const directory = "urn:directory:buyer";
 const cleanups: (() => void)[] = [];
 afterEach(() => {
   for (const clean of cleanups.splice(0)) clean();
@@ -57,15 +63,16 @@ function required<T>(value: T | undefined): T {
   return value;
 }
 
-const request = (runtime: AgentRuntime, conversation: string) =>
-  runtime.sendMessage(conversation, {
+const request = (runtime: AgentRuntime, conversation: string) => {
+  const held = runtime.conversation(conversation);
+  return runtime.sendMessage(conversation, {
     kind: "invoke",
     body: {
       operation,
       input: {},
       basis: {
         kind: "agreement",
-        agreement: required(runtime.conversation(conversation)?.agreementDigest),
+        agreement: required(held?.agreementDigest ?? held?.agreement),
       },
     },
     intent: {
@@ -77,6 +84,7 @@ const request = (runtime: AgentRuntime, conversation: string) =>
       parameters: {},
     },
   });
+};
 
 /** A message that waits for nothing: a step under 0.2, an offer under 0.1. */
 const ordinary = (runtime: AgentRuntime, version: string, conversation: string) =>
@@ -91,7 +99,19 @@ const ordinary = (runtime: AgentRuntime, version: string, conversation: string) 
         configuration: CONFIG_TRANSPORT_A2A,
       });
 
-async function fixture({ ask = false, version = "0.2" }: { ask?: boolean; version?: string } = {}) {
+async function fixture({
+  ask = false,
+  version = "0.2",
+  controllers = 0,
+  asksToTell = false,
+}: {
+  ask?: boolean;
+  version?: string;
+  /** How many controllers of the buyer's organisation have to approve a step. */
+  controllers?: number;
+  /** Whether the buyer's agent may ask its principal about free text for the supplier. */
+  asksToTell?: boolean;
+} = {}) {
   const directory = mkdtempSync(join(tmpdir(), "gate-adapter-waits-"));
   const approvals = join(directory, "approvals");
   mkdirSync(approvals, { mode: 0o700 });
@@ -109,11 +129,46 @@ async function fixture({ ask = false, version = "0.2" }: { ask?: boolean; versio
   await cast.add(
     buyer,
     ask
-      ? mandateOf("buyer", [rule(operation.id)], [rule(step)])
-      : mandateOf("buyer", [rule(operation.id), rule(step)]),
+      ? mandateOf(
+          "buyer",
+          [rule(operation.id)],
+          [
+            {
+              ...rule(step),
+              ...(controllers && {
+                approvals: {
+                  count: controllers,
+                  roles: ["controller"],
+                  distinctFromRequester: true,
+                },
+              }),
+            },
+          ],
+        )
+      : mandateOf(
+          "buyer",
+          [rule(operation.id), rule(step)],
+          asksToTell ? [{ ...rule(operation.id), id: "urn:rule:tell", action: "distribute" }] : [],
+        ),
     [operation.id],
   );
   cast.introduce("supplier", "buyer");
+  const directoryKey = (await generateSigningKey()).key;
+  cast.pinIssuer("buyer", directory, directoryKey);
+  cast.rule("buyer", {
+    id: "urn:rule:directory",
+    version: "1",
+    source: directory,
+    claimTypes: ["organization.role"],
+    subjects: "any",
+  });
+  const holders = await Promise.all(
+    Array.from({ length: controllers }, async (_, index) => {
+      const holder = { party: `urn:controller:${index}`, key: (await generateSigningKey()).key };
+      cast.pinIssuer("buyer", holder.party, holder.key);
+      return holder;
+    }),
+  );
   const trust = required(cast.trust.get("buyer"));
   cast.trust.set("buyer", {
     ...trust,
@@ -165,6 +220,20 @@ async function fixture({ ask = false, version = "0.2" }: { ask?: boolean; versio
   };
   const gates = {
     configuration: { ...BASELINE, versions: { commitments: version } },
+    ...(controllers && {
+      reliance: {
+        id: "urn:reliance:roles",
+        rules: [
+          {
+            id: "urn:reliance:roles:role",
+            claimType: "organization.role",
+            methods: ["recorded-by-authority"],
+            maxAgeDays: 1,
+            text: "Use current role statements.",
+          },
+        ],
+      },
+    }),
   };
   const peer = (await cast.runtime("supplier", [handler], [], [CONFIG_TRANSPORT_A2A], { gates }))
     .runtime;
@@ -193,6 +262,7 @@ async function fixture({ ask = false, version = "0.2" }: { ask?: boolean; versio
       mandateJws: agent.mandateJws,
       representationJws: agent.representationJws,
       accepted: [CONFIG_TRANSPORT_A2A],
+      core: { id: "urn:test:scripted-core", version: "1", kind: "scripted" },
       trust: loaded,
       handlers: [handler],
       store: tracked.store,
@@ -323,6 +393,44 @@ async function fixture({ ask = false, version = "0.2" }: { ask?: boolean; versio
       const request = required(await approvalRequest(approvals, id, agent.actorKey));
       await answerRequest(approvals, request, agent.ownerKey, decision, now());
     },
+    /** The next controller approves the action that waits. */
+    async controllerApproves() {
+      const { party, key } = required(holders.shift());
+      const { conversation, actionDigest } = required(current.runtime.pendingApprovals()[0]);
+      const issuedAt = now().toISOString();
+      const validUntil = new Date(time + 3_600_000).toISOString();
+      const role = await signClaim(directoryKey, {
+        id: `${party}:role`,
+        issuer: directory,
+        subject: party,
+        claimType: "organization.role",
+        method: "recorded-by-authority",
+        asOf: issuedAt,
+        organization: buyer.party,
+        role: "controller",
+        subjectKey: key.kid,
+        status: "active",
+        validFrom: issuedAt,
+        validUntil,
+      });
+      await current.runtime.admitStatements([{ jws: role }], {
+        task: conversation,
+        taskId: conversation,
+        operation: operation.id,
+      });
+      return current.runtime.submitOrganisationApproval(
+        await signStatement(key, ORGANISATION_APPROVAL_TYP, {
+          type: "OrganisationApproval",
+          id: `${party}:approval`,
+          signer: party,
+          actor: buyer.actor,
+          actionDigest,
+          conversation,
+          issuedAt,
+          validUntil,
+        }),
+      );
+    },
     /** From now on the answers to repeated messages arrive. */
     answerRepeats: () => {
       loseRepeats = false;
@@ -423,6 +531,61 @@ test.each([
   expect(f.arrived.filter((kind) => kind === "invoke")).toHaveLength(
     decision === "approve" ? 1 : 0,
   );
+});
+
+test.each(
+  ["0.1", "0.2"].flatMap((version) => [[version, false] as const, [version, true] as const]),
+)("under version %s, a step goes when enough controllers approve (restart: %s)", async (version, restart) => {
+  const f = await fixture({ ask: true, controllers: 2, version });
+  const asked = await f.adapter.propose("step", { conversation: f.first.conversation });
+  expect(asked).toMatchObject({ outcome: "ask-principal" });
+  expect(await f.controllerApproves()).toMatchObject({ disposition: "pending-approval" });
+  if (restart) await f.restart();
+  // The second controller still has to answer, and that takes longer than one poll.
+  for (let i = 0; i < 2; i++) expect(await f.adapter.status(asked.id)).toEqual(asked);
+  const { outbound } = await f.controllerApproves();
+  if (restart) await f.restart();
+  expect(outbound).toHaveLength(1);
+  expect(await f.adapter.status(asked.id)).toMatchObject({
+    outcome: "go",
+    receipt: { messages: [required(outbound[0]).id] },
+  });
+});
+
+test.each(
+  ["0.1", "0.2"].flatMap((version) => [[version, false] as const, [version, true] as const]),
+)("under version %s, an approved receipt is reported as sent (restart: %s)", async (version, restart) => {
+  const f = await fixture({ version, asksToTell: true });
+  f.pin({
+    custom: (runtime) =>
+      runtime.sendReceipt(f.first.conversation, {
+        activity: "urn:activity:quote",
+        outcome: "completed",
+        observed: { note: "The private balance is 31400." },
+        final: false,
+      }),
+  });
+  const asked = await f.adapter.propose("custom", {});
+  if (asked.outcome !== "ask-principal") throw new Error(JSON.stringify(asked));
+  await f.answer(asked.requestId);
+  if (restart) {
+    // The engine takes the answer, and the process stops before the adapter saves the outcome.
+    const step = vi
+      .spyOn(f.adapter as unknown as { evidence(): unknown }, "evidence")
+      .mockReturnValue({ kind: "unsettled" });
+    await f.adapter.status(asked.id);
+    step.mockRestore();
+    await f.restart();
+  }
+  expect(await f.adapter.status(asked.id)).toMatchObject({
+    outcome: "go",
+    // After the restart the adapter can't tell whether it arrived.
+    receipt: {
+      messages: [expect.any(String)],
+      delivery: restart ? "unresolved" : "completed",
+    },
+  });
+  expect(f.arrived).toEqual(["accept", "receipt"]);
 });
 
 test("a step released just before a crash is sent after the restart", async () => {
@@ -1099,12 +1262,38 @@ test.each([
 });
 
 const internalError = { code: -32603, message: "Internal error" };
-test.each([
-  ["an error in place of a result", { error: internalError }, "unresolved"],
-  ["an error beside a result", { error: internalError, result: {} }, "unresolved"],
-  ["a null error beside a result", { error: null, result: {} }, "completed"],
-])("under version 0.1, %s gives the right delivery", async (_name, answer, delivery) => {
-  const f = await fixture({ version: "0.1" });
+/** Under 0.2 these answers were already read this way. */
+const control = { "0.1": "", "0.2": " (control)" } as const;
+const unknownMethod = { code: -32601, message: "Method not found" };
+test.each(
+  (["0.1", "0.2"] as const).flatMap(
+    (version) =>
+      [
+        [
+          version,
+          `an error in place of a result${control[version]}`,
+          { error: internalError },
+          "uncertain",
+        ],
+        [
+          version,
+          `an error beside a result${control[version]}`,
+          { error: internalError, result: {} },
+          "uncertain",
+        ],
+        [version, "an unknown method", { error: unknownMethod }, "uncertain"],
+        [
+          version,
+          "an unknown method and a result",
+          { error: unknownMethod, result: {} },
+          "uncertain",
+        ],
+        [version, `no result and no error${control[version]}`, {}, "uncertain"],
+        [version, "a null error beside a result (control)", { error: null, result: {} }, "sent"],
+      ] as const,
+  ),
+)("under version %s, %s is recorded as it was", async (version, _name, answer, status) => {
+  const f = await fixture({ version });
   const { options } = f.adapter as unknown as Internals;
   options.carry = peerCarriage(
     { kind: "a2a", actor: supplier.actor, endpoint },
@@ -1113,13 +1302,12 @@ test.each([
       return { ...frame, body: envelopeBytes({ jsonrpc: "2.0", id, ...answer }) };
     },
   );
-  f.pin({ custom: (runtime) => ordinary(runtime, "0.1", f.first.conversation) });
+  f.pin({ custom: (runtime) => ordinary(runtime, version, f.first.conversation) });
   expect(await f.adapter.propose("custom", {})).toMatchObject({
     outcome: "go",
-    receipt: { delivery },
+    receipt: { delivery: status === "sent" ? "completed" : "unresolved" },
   });
-  // The engine's record is as before.
-  expect(f.runtime.transmissions().at(-1)).toMatchObject({ status: "sent" });
+  expect(f.runtime.transmissions().at(-1)).toMatchObject({ status });
 });
 
 test("another caller's question that names no message does not make an approval unknown", async () => {
