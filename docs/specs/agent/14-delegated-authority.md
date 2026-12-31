@@ -98,12 +98,14 @@ step-up authorization.
 
 ## Profiles
 
+<!-- generated:profiles-14 from docs/specs/agent/formal by tools/answerable-spec. Do not edit here. -->
 | Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
 |---|---|---|---|---|---|
 | `mandate-signed` | Signed mandate, stronger approval on request | Baseline | ODRL 2.2 in a JWS; RFC 9470; WebAuthn | Standard | `https://answerableagents.org/ns/profile/authority/mandate-signed` |
 | `mandate-credential` | Mandate as a verifiable credential | Defined | Verifiable Credentials 2.0; Bitstring Status List | Standard | `https://answerableagents.org/ns/profile/authority/mandate-credential` |
 | `authorization-server` | Grant from an authorization server | Sketch | RFC 9396, RFC 8693, or GNAP (RFC 9635) | Standard | `https://answerableagents.org/ns/profile/authority/authorization-server` |
 | `agent-registry` | Agent registry | Sketch | Agent registries | Draft | `https://answerableagents.org/ns/profile/authority/agent-registry` |
+<!-- /generated:profiles-14 -->
 
 ### `mandate-signed`
 
