@@ -185,3 +185,49 @@ it("can discover a pod under a path and confines all subsequent reads to it", as
   expect((await new ChatClient(fetch, root, me).solidOsChats()).map((r) => r.url)).toEqual([chat]);
   expect(outside).toEqual(["https://css.example/.well-known/solid"]);
 });
+
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
+it("offers links in other pods separately without loading any of them", async () => {
+  const other = "https://bob.example/Orchard/";
+  const shared = "https://carol.example/chat/rooms/team/";
+  const foreign = (url: string) => `${url}index.ttl#this`;
+  const pod = await seed(
+    typeIndex(
+      registration("mine", "instance", foreign(CHAT)),
+      registration("elsewhere", "instance", foreign(other)),
+      registration("root", "instance", "https://bob.example/index.ttl#this"),
+      '<#literal> solid:forClass mee:LongChat; solid:instance "a link".',
+      registration("file", "instance", "file:///chat/index.ttl#this"),
+      registration("folder", "instanceContainer", foreign(other)),
+      registration("other", "instance", "https://bob.example/else/index.ttl#it"),
+      registration("query", "instance", "https://bob.example/r/?u=/index.ttl#this"),
+      registration("tooLong", "instance", foreign(`https://bob.example/${"a".repeat(2000)}/`)),
+      registration("notChat", "instance", foreign("https://bob.example/doc/")).replace(
+        "TypeRegistration",
+        "Other",
+      ),
+    ),
+    typeIndex(
+      registration("duplicate", "instance", foreign(other)),
+      // solid-ui 5.1.0 registrationControl writes just these two statements.
+      `<#id1798677114755> solid:instance <${foreign(shared)}>; solid:forClass mee:LongChat.`,
+    ),
+  );
+  const fetch = vi.fn(pod.fetch);
+  const client = new ChatClient(fetch, ROOT, ALICE);
+  const links = await client.solidOsChats({ includeShared: true });
+  expect(links[0]).toMatchObject({ name: "Solid chat", url: CHAT });
+  expect(
+    links
+      .slice(1)
+      .map((room) => room.url)
+      .sort(),
+  ).toEqual([other, shared]);
+  for (const room of links.slice(1)) {
+    expect(room).toMatchObject({ remote: true, solidOs: true, members: [], isDirect: false });
+    expect(client.knownRoom(room.url)).toBeUndefined();
+    await expect(client.room(room.url)).rejects.toMatchObject({ code: "closed" });
+  }
+  expect(fetch.mock.calls.every(([target]) => String(target).startsWith(ROOT))).toBe(true);
+  expect((await client.solidOsChats()).map((room) => room.url)).toEqual([CHAT]);
+});

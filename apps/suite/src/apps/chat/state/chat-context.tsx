@@ -564,13 +564,16 @@ export function useRoomUpdates(url: string, shown: readonly Message[] | undefine
   }, [sending]);
 }
 /**
- * Chats SolidOS registered in the owner's type index (read-only rooms). Read once per client,
+ * Chats SolidOS registered in the owner's type index, including unopened links. Read once per client,
  * not on every change: discovery is optional, so a failure only leaves the list out.
  */
 export function useSolidOsChats() {
   const { client } = useChat();
   return useAsync(
-    useCallback((signal: AbortSignal) => client.solidOsChats({ signal }), [client]),
+    useCallback(
+      (signal: AbortSignal) => client.solidOsChats({ signal, includeShared: true }),
+      [client],
+    ),
     false,
   );
 }

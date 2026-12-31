@@ -1,12 +1,13 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
-import { assertWithinPodScope, refuseRedirects } from "@jeswr/guarded-fetch";
+import { assertWithinPodScope, isWithinPodScope, refuseRedirects } from "@jeswr/guarded-fetch";
 import { checkOwnerOnlyAuto } from "@jeswr/pod-access";
 import { verifyPrivateDemoAccess } from "@jeswr/pod-access/roles";
 import { createTypeIndex } from "@jeswr/pod-type-index";
 import { createPodClient, StorageError } from "@jeswr/storage-client";
 import { discoveryScopedFetch } from "@jeswr/storage-client/helpers";
 import { DataFactory, Store } from "n3";
+import { MAX_ROOM_URL_LENGTH } from "../../../../lib/chat-invitation-room";
 import {
   ChatModelError,
   ChatNode,
@@ -42,6 +43,24 @@ export function solidOsRoom(storage: string, location: string): string | undefin
   }
 }
 
+/** Links only. Never ask these addresses during discovery or approve a whole origin or parent. */
+function sharedRoom(storage: string, iri: string): string | undefined {
+  if (iri.length > MAX_ROOM_URL_LENGTH || !iri.endsWith("/index.ttl#this")) return undefined;
+  const room = iri.slice(0, -"index.ttl#this".length);
+  try {
+    if (
+      new URL(room).pathname === "/" ||
+      roomContainer(room) !== room ||
+      isWithinPodScope(storage, room) ||
+      isWithinPodScope(room, storage)
+    )
+      return undefined;
+    return room;
+  } catch {
+    return undefined;
+  }
+}
+
 // A pod under a path may advertise its storage description at the origin.
 // Confine every subsequent request to the pod.
 async function openPod(fetch: typeof globalThis.fetch, storage: string, signal?: AbortSignal) {
@@ -64,8 +83,10 @@ export async function findSolidOsChats(
   storage: string,
   webId: string,
   signal?: AbortSignal,
+  shared?: Set<string>,
 ): Promise<string[]> {
   const { client, scoped } = await openPod(fetch, storage, signal);
+  const indexes = new Set<string>();
   let locations: string[];
   try {
     const index = createTypeIndex({
@@ -77,14 +98,33 @@ export async function findSolidOsChats(
         async readRdf(url, options) {
           const doc = await client.storage.readRdf(url, options);
           const dataset = new Store([...doc.dataset]);
+          if (shared)
+            for (const kind of ["publicTypeIndex", "privateTypeIndex"])
+              for (const link of readRefs(dataset, webId, `${NS.SOLID}${kind}`))
+                indexes.add(new URL(link).href.split("#")[0] as string);
           for (const { subject } of doc.dataset.match(
             null,
             DataFactory.namedNode(`${NS.SOLID}forClass`),
             DataFactory.namedNode(LONG_CHAT),
             DataFactory.defaultGraph(),
           )) {
+            const registration = new ChatNode(subject, dataset, DataFactory);
+            const type = `${NS.SOLID}TypeRegistration`;
             if (!doc.dataset.match(subject, DataFactory.namedNode(RDF_TYPE)).size)
-              new ChatNode(subject, dataset, DataFactory).types.add(`${NS.SOLID}TypeRegistration`);
+              registration.types.add(type);
+            // pod-type-index deliberately returns only scoped locations. Keep explicit
+            // outside links from the owner's indexes separate for the consent screen.
+            if (shared && indexes.has(url) && registration.types.has(type))
+              for (const edge of dataset.match(
+                subject,
+                DataFactory.namedNode(`${NS.SOLID}instance`),
+                null,
+                DataFactory.defaultGraph(),
+              )) {
+                if (edge.object.termType !== "NamedNode") continue;
+                const room = sharedRoom(storage, edge.object.value);
+                if (room && shared.size < MAX_SOLIDOS_CHATS) shared.add(room);
+              }
           }
           return { ...doc, dataset };
         },

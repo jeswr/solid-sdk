@@ -132,6 +132,7 @@ import {
   type RemoteFetchOptions,
   RemoteRoomError,
   RoomGrants,
+  remoteRoom,
   remoteRoomFetch,
   withinDay,
 } from "./remote";
@@ -661,17 +662,46 @@ export class ChatClient {
   /**
    * Chats SolidOS registered in the owner's type index (see `findSolidOsChats`), loaded four at
    * a time. Only registrations that read as a SolidOS chat are kept, and one
-   * that cannot be read is left out rather than failing the list.
+   * that cannot be read is left out rather than failing the list. The sidebar also requests
+   * links outside the pod. These are unverified addresses, never fetched by discovery.
    */
-  async solidOsChats({ signal }: { signal?: AbortSignal | undefined } = {}): Promise<Room[]> {
-    const urls = await findSolidOsChats(this.sessionFetch, this.storageUrl, this.webId, signal);
+  async solidOsChats({
+    signal,
+    includeShared,
+  }: {
+    signal?: AbortSignal | undefined;
+    includeShared?: boolean;
+  } = {}): Promise<Room[]> {
+    const shared = includeShared ? new Set<string>() : undefined;
+    const urls = await findSolidOsChats(
+      this.sessionFetch,
+      this.storageUrl,
+      this.webId,
+      signal,
+      shared,
+    );
     const rooms = await mapConcurrent(
       urls,
       (url) => this.room(url, { signal }).catch(() => undefined),
       4,
     );
     signal?.throwIfAborted();
-    return rooms.filter((room): room is Room => room?.solidOs === true);
+    const found = rooms.filter((room): room is Room => room?.solidOs === true);
+    if (shared)
+      for (const url of shared) {
+        const { host, pathname } = new URL(url);
+        found.push({
+          url,
+          name: plainLine(host + pathname, MAX_REMOTE_NAME),
+          creator: undefined,
+          created: undefined,
+          remote: true,
+          solidOs: true,
+          isDirect: false,
+          members: [],
+        });
+      }
+    return found;
   }
   /** A missing or invalid room cannot keep authorising activity from a previous read. */
   private forgetRoom(url: string): void {
@@ -689,7 +719,7 @@ export class ChatClient {
         throw error;
       },
     );
-    if (!room) {
+    if (!room || (at.remote && !room.solidOs && !remoteRoom(at.url, this.storageUrl))) {
       this.forgetRoom(at.url);
       throw new ChatModelError("invalid-input");
     }

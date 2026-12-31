@@ -629,3 +629,36 @@ it("still shows what is new elsewhere when one's own rooms can't be summed up", 
     expect(host.querySelector("nav .chat-room-preview")?.textContent).toContain("under the pot"),
   );
 });
+
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
+it("asks before opening a registered SolidOS folder outside the usual chat path", async () => {
+  const orchard = `${ALICE}Orchard/`;
+  const put = (url: string, body: string) =>
+    fetch(url, { method: "PUT", headers: { "content-type": "text/turtle" }, body });
+  await put(
+    `${orchard}index.ttl`,
+    '<#this> a <http://www.w3.org/ns/pim/meeting#LongChat>; <http://purl.org/dc/elements/1.1/title> "Pears".',
+  );
+  await alice.join(orchard);
+  await alice.send(orchard, "A pear tree");
+  await put(
+    `${BOB}profile/card`,
+    "<#me> <http://www.w3.org/ns/solid/terms#privateTypeIndex> <../settings/privateTypeIndex.ttl>.",
+  );
+  await put(
+    `${BOB}settings/privateTypeIndex.ttl`,
+    `@prefix solid: <http://www.w3.org/ns/solid/terms#>.
+     <#reg> solid:instance <${orchard}index.ttl#this>; solid:forClass <http://www.w3.org/ns/pim/meeting#LongChat>.`,
+  );
+  log.length = 0;
+  const { host } = await view({}, orchard);
+  await vi.waitFor(() => expect(host.querySelector("nav")?.textContent).toContain("Orchard"));
+  expect(host.textContent).not.toContain("A pear tree");
+  expect(asked()).toEqual([]);
+  await click(button(host, "Open with your account"));
+  expect(grantResource.mock.calls).toEqual([[orchard]]);
+  await vi.waitFor(() => expect(host.textContent).toContain("A pear tree"));
+  await click(button(host, "Add to my chats"));
+  await vi.waitFor(() => expect(host.querySelector("textarea")).not.toBeNull());
+  expect(asked().every((url) => url.startsWith(orchard) || url.includes("/profile/"))).toBe(true);
+});

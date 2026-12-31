@@ -422,3 +422,16 @@ it("says why it stayed away in words of its own", () => {
   expect(isClosedRoom({ url: ROOM, error: undefined })).toBe(false);
   expect(isClosedRoom(room)).toBe(false);
 });
+
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
+it("requires a LongChat descriptor in a registered folder outside Chat", async () => {
+  const outside = `${ALICE}Orchard/`;
+  await net.fetch(`${outside}index.ttl`, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: "<#it> a <https://jeswr.org/ns/pod-chat#ChatRoom>.",
+  });
+  grants.open(outside, { revoke });
+  await expect(bob.room(outside)).rejects.toMatchObject({ code: "invalid-input" });
+  expect(bob.knownRoom(outside)).toBeUndefined();
+});

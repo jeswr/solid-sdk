@@ -23,7 +23,14 @@ import {
   remoteRoom,
 } from "../lib/client";
 import { personLabel } from "../lib/text";
-import { roomGrantOf, useAsync, useChat, useChatActions, useRooms } from "../state/chat-context";
+import {
+  roomGrantOf,
+  useAsync,
+  useChat,
+  useChatActions,
+  useRooms,
+  useSolidOsChats,
+} from "../state/chat-context";
 import { contactName } from "../state/contacts";
 import { RoomLink } from "./room-link";
 
@@ -175,6 +182,17 @@ export function RoomGate({ url, children }: { url: string; children: ReactNode }
   }, [open]);
   if (open) return children;
   if (!remoteRoom(url, client.storageUrl))
+    return <RegisteredRoom url={url} joined={rooms.data?.find((room) => room.url === url)} />;
+  if (!rooms.data && rooms.status === "loading")
+    return <LoadingSkeleton preset="list" label="Opening conversation" />;
+  return <ClosedRoom url={url} joined={rooms.data?.find((room) => room.url === url)} />;
+}
+
+/** For any other folder, offer consent only for an exact LongChat link in our index. */
+function RegisteredRoom({ url, joined }: { url: string; joined: JoinedRoom | undefined }) {
+  const links = useSolidOsChats();
+  if (links.status === "loading") return <LoadingSkeleton preset="list" label="Checking link" />;
+  if (!links.data?.some((room) => room.remote && room.url === url))
     return (
       <div className="chat-state" role="alert">
         <AppHeading>Chat can't open this address</AppHeading>
@@ -182,9 +200,7 @@ export function RoomGate({ url, children }: { url: string; children: ReactNode }
         <RoomLink href="/chat">Back to Chat</RoomLink>
       </div>
     );
-  if (!rooms.data && rooms.status === "loading")
-    return <LoadingSkeleton preset="list" label="Opening conversation" />;
-  return <ClosedRoom url={url} joined={rooms.data?.find((room) => room.url === url)} />;
+  return <ClosedRoom url={url} joined={joined} />;
 }
 
 /** What went wrong with a room in another pod, and what can be done about it. */
