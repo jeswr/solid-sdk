@@ -113,6 +113,30 @@ const constraint = z
     datatype: z.string().optional(),
   })
   .strict();
+/**
+ * An opt-in extension, not part of a published mandate profile: limits on the terms of an offer
+ * that this agent accepts (MG-7, MG-8). They cover every acceptance in `operation`. The offer
+ * must state each limited term as `{ value, unit }`. An engine without this field refuses the
+ * mandate, because the rule schema is strict.
+ */
+export const termLimitsSchema = z.strictObject({
+  operation: iri,
+  terms: z
+    .array(
+      z.strictObject({
+        id: iri,
+        /** The name of the term in the offer. */
+        term: z.string().min(1).max(64),
+        label: z.string().min(1).max(64),
+        max: z.number().nonnegative(),
+        unit: z.string().min(1).max(64),
+      }),
+    )
+    .min(1)
+    .max(16),
+});
+export type TermLimits = z.infer<typeof termLimitsSchema>;
+
 const rule = z
   .object({
     id: iri.optional(),
@@ -132,9 +156,14 @@ const rule = z
         currency: z.string().regex(/^[A-Z]{3}$/),
       })
       .optional(),
+    termLimits: termLimitsSchema.optional(),
   })
   .strict()
-  .refine((r) => !(r.approvals || r.limit) || !!r.id, "rules with approvals or limits need an id");
+  .refine(
+    (r) => !(r.approvals || r.limit || r.termLimits) || !!r.id,
+    "rules with approvals or limits need an id",
+  )
+  .refine((r) => !r.termLimits || r.type === "permission", "only a permission takes term limits");
 const policy = z
   .object({
     id: iri,
@@ -212,7 +241,10 @@ export const statusMandateSchema = mandateSchema.extend({
   statusKey: statusKeySchema.optional(),
 });
 
-export type MandateRule = OdrlRule & { readonly approvals?: ApprovalsRule };
+export type MandateRule = OdrlRule & {
+  readonly approvals?: ApprovalsRule;
+  readonly termLimits?: TermLimits;
+};
 type MandatePolicy = Omit<OdrlPolicy, "permissions" | "prohibitions"> & {
   readonly permissions?: readonly MandateRule[];
   readonly prohibitions?: readonly MandateRule[];
@@ -526,6 +558,48 @@ export function savedVersionFailure(
     return `different mandate at saved version ${floor}; use the saved mandate or a higher version`;
 }
 
+export interface TermLimitFailure {
+  readonly reason: "limit-exceeded" | "indeterminate-policy";
+  readonly rule: { readonly id: Iri; readonly text: string };
+  readonly detail: string;
+}
+
+/** A failure bound to the offer whose terms were read, by the digest of those terms. */
+export interface AcceptedTermFailure extends TermLimitFailure {
+  readonly termsDigest: string;
+}
+
+/**
+ * The first limit that the terms of an offer exceed, or else the first that cannot be checked. A
+ * limited term that is missing, that is not a number, or that is in another unit cannot be
+ * compared, so it never passes, but it does not hide another term that is over its limit.
+ */
+export function termLimitFailure(
+  limits: TermLimits,
+  terms: Readonly<Record<string, unknown>> | undefined,
+): TermLimitFailure | undefined {
+  let unread: TermLimitFailure | undefined;
+  for (const { id, term, label, max, unit } of limits.terms) {
+    const rule = { id, text: `The ${label} is at most ${max} ${unit}.` };
+    const offered = z
+      .strictObject({ value: z.number().nonnegative(), unit: z.literal(unit) })
+      .safeParse(terms && Object.hasOwn(terms, term) ? terms[term] : undefined);
+    if (!offered.success)
+      unread ??= {
+        reason: "indeterminate-policy",
+        rule,
+        detail: `The offer does not state the ${label} in ${unit}, so the limit cannot be checked.`,
+      };
+    else if (offered.data.value > max)
+      return {
+        reason: "limit-exceeded",
+        rule,
+        detail: `The offer's ${label} is ${offered.data.value} ${unit}. The mandate allows at most ${max}.`,
+      };
+  }
+  return unread;
+}
+
 export type MatchedMandatePermission = { rule: MandateRule; withApproval: boolean };
 
 export interface EvaluateInput {
@@ -632,6 +706,7 @@ export function evaluateIntent(input: EvaluateInput): AuthorisationDecision {
   const undecided = undecidedPolicy([auto, withApproval]);
   if (undecided) return { ...base, outcome: "indeterminate", reason: undecided.reason };
   // An evaluator must identify the permission before its local approval or limit can be enforced.
+  // Limits on an offer's terms need no match: the outbound gate finds them by operation.
   if (
     (
       [

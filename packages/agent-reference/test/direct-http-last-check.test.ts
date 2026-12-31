@@ -78,7 +78,7 @@ it.each([
     const binding = new DirectHttpBinding(
       {
         receive: rt.receive.bind(rt),
-        mayRepeatReply: rt.mayRepeatReply.bind(rt),
+        replyWithheld: rt.replyWithheld.bind(rt),
         transmit: rt.transmit.bind(rt),
         endpointsFor: () => ["https://peer.example/awp/exchange"],
       },
@@ -129,7 +129,7 @@ it("retains the mandate-signed 0.2 answer through DNS, including its expiry, and
     const binding = new DirectHttpBinding(
       {
         receive: rt.receive.bind(rt),
-        mayRepeatReply: rt.mayRepeatReply.bind(rt),
+        replyWithheld: rt.replyWithheld.bind(rt),
         transmit: rt.transmit.bind(rt),
         endpointsFor: () => ["https://peer.example/awp/exchange"],
       },
@@ -432,7 +432,7 @@ it("records a late DNS refusal after the runtime send timed out as not sent", as
     const out = required((await f.start(rt)).outbound[0]);
     const binding = new DirectHttpBinding({
       receive: rt.receive.bind(rt),
-      mayRepeatReply: rt.mayRepeatReply.bind(rt),
+      replyWithheld: rt.replyWithheld.bind(rt),
       transmit: rt.transmit.bind(rt),
       endpointsFor: () => ["https://peer.example/awp/exchange"],
     });
@@ -463,7 +463,7 @@ it("fences a caller-supplied exchange immediately before calling it", async () =
     const binding = new DirectHttpBinding(
       {
         receive: rt.receive.bind(rt),
-        mayRepeatReply: rt.mayRepeatReply.bind(rt),
+        replyWithheld: rt.replyWithheld.bind(rt),
         endpointsFor: () => ["https://peer.example/awp/exchange"],
         transmit: (req, io) =>
           rt.transmit(req, {
@@ -519,7 +519,7 @@ it.each([
     const binding = new DirectHttpBinding({
       receive: rt.receive.bind(rt),
       transmit: rt.transmit.bind(rt),
-      mayRepeatReply: rt.mayRepeatReply.bind(rt),
+      replyWithheld: rt.replyWithheld.bind(rt),
       endpointsFor: () => ["https://peer.example/awp/exchange"],
     });
     await expect(binding.send(out)).rejects.toMatchObject({

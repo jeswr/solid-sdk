@@ -680,7 +680,7 @@ it.each([
       {
         receive: runtime.receive.bind(runtime),
         endpointsFor: () => ["https://sender.example/awp/exchange"],
-        mayRepeatReply: runtime.mayRepeatReply.bind(runtime),
+        replyWithheld: runtime.replyWithheld.bind(runtime),
         transmit: runtime.transmit.bind(runtime),
       },
       { exchange, maxEnvelopeBytes: carriageBytes(out.wire).bytes.byteLength },
@@ -931,7 +931,7 @@ it.each([
     {
       receive: runtime.receive.bind(runtime),
       endpointsFor: () => ["https://sender.example/awp/exchange"],
-      mayRepeatReply: runtime.mayRepeatReply.bind(runtime),
+      replyWithheld: runtime.replyWithheld.bind(runtime),
       transmit: runtime.transmit.bind(runtime),
     },
     { exchange, maxEnvelopeBytes: carriageBytes(out.wire).bytes.byteLength },
@@ -1401,7 +1401,7 @@ it.each([
           return result;
         },
         endpointsFor: () => ["https://sender.example/awp/exchange"],
-        mayRepeatReply: f.runtime.mayRepeatReply.bind(f.runtime),
+        replyWithheld: f.runtime.replyWithheld.bind(f.runtime),
         transmit: f.runtime.transmit.bind(f.runtime),
       },
       { exchange },
@@ -2365,6 +2365,33 @@ it("rejects approval after the conversation idle limit while the held document i
   f.advance(101);
   refused(await runtime.submitApproval(await f.approve(held)), "conversation-closed");
   expect(runtime.undeliveredOutbound()).toEqual([]);
+});
+
+it("the wait for the record ends with the approval of the held document", async () => {
+  let back = true;
+  const flush = vi.fn(async () => back);
+  const recover = vi.fn(async () => {});
+  const f = await fixture();
+  const runtime = await f.make({ gates: { recordMirror: { flush, recover, maxWaitMs: 1000 } } });
+  const incoming = await runtime.receive(await f.signed(1));
+  const held = await runtime.sendMessage(required(incoming.conversation), plan(incoming));
+  heldPacket(f, held);
+  const digest = required(held.pendingApproval).actionDigest;
+  const outbound = runtime["outbound"];
+  const check = outbound.webIdRecipient.bind(outbound);
+  let ended: string | undefined;
+  using _check = vi.spyOn(outbound, "webIdRecipient").mockImplementation(async (...args) => {
+    ended = runtime["state"].approvals[digest]?.validUntil;
+    if (ended) f.advance(Date.parse(ended) - f.now().getTime());
+    back = false;
+    return check(...args);
+  });
+  using ready = vi.spyOn(outbound, "ensureRecord");
+  expect((await runtime.submitApproval(await f.approve(held))).outbound).toEqual([]);
+  expect(ready.mock.calls.flatMap(([, ends]) => ends)).toContain(required(ended));
+  expect(recover).not.toHaveBeenCalled();
+  expect(runtime.undeliveredOutbound()).toEqual([]);
+  runtime.close();
 });
 
 it("refuses a state transition over the conversation message limit before holding or signing", async () => {

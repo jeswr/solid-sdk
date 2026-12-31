@@ -349,10 +349,12 @@ class EnvelopeCarrier implements AgentExecutor {
         return r;
       });
       const step = report.step;
+      // The owner's own reason can say what a mandate allows, so it stays here.
+      const reason = step?.peerReason ?? step?.reason;
       return reply({
         disposition: step?.disposition ?? "rejected",
-        ...(step?.reason
-          ? { reason: step.reason }
+        ...(reason
+          ? { reason }
           : report.input?.bindingOutcome && report.input.bindingOutcome !== "ok"
             ? { reason: report.input.bindingOutcome }
             : {}),
