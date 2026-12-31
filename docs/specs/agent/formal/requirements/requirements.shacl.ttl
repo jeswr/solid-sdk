@@ -1,0 +1,36 @@
+# AUTHORED-BY Claude Opus 5.6
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ans:RiskClaimShape a sh:NodeShape ;
+    sh:targetClass ans:RiskClaim ; sh:targetSubjectsOf ans:answersRisk, ans:evidenceStatus, ans:evidenceEvent ;
+    sh:class ans:RiskClaim ; sh:nodeKind sh:IRI ;
+    sh:property [ sh:path ans:answersRisk ; sh:minCount 1 ; sh:nodeKind sh:IRI ] ;
+    sh:property [ sh:path ans:statement ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:minLength 1 ] ;
+    sh:property [ sh:path ans:reliesOnClause ; sh:minCount 1 ; sh:nodeKind sh:IRI ] ;
+    sh:property [ sh:path ans:evidenceStatus ; sh:maxCount 1 ; sh:in ( ans:Shown ans:PartlyShown ans:ByDesign ) ] ;
+    sh:property [ sh:path ans:evidenceEvent ; sh:node ans:RecordedEventShape ] ;
+    sh:or (
+        [ sh:not [ sh:property [ sh:path ans:evidenceStatus ; sh:hasValue ans:Shown ] ] ]
+        [ sh:property [ sh:path ans:evidenceEvent ; sh:minCount 1 ] ] ) ;
+    sh:or (
+        [ sh:not [ sh:property [ sh:path ans:evidenceStatus ; sh:hasValue ans:ByDesign ] ] ]
+        [ sh:property [ sh:path ans:evidenceEvent ; sh:maxCount 0 ], [ sh:path ans:traceFile ; sh:maxCount 0 ] ] ) .
+
+ans:AddedRequirementShape a sh:NodeShape ;
+    sh:targetClass ans:AddedRequirement ;
+    sh:property [ sh:path rdfs:label ; sh:minCount 1 ; sh:maxCount 1 ; sh:minLength 1 ] ;
+    sh:property [ sh:path ans:statement ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:minLength 1 ] ;
+    sh:property [ sh:path ans:reliesOnClause ; sh:minCount 1 ; sh:nodeKind sh:IRI ] .
+
+ans:RecordedEventShape a sh:NodeShape ;
+    sh:targetClass ans:RecordedEvent ; sh:nodeKind sh:IRI ; sh:class ans:RecordedEvent ;
+    sh:property [ sh:path ans:traceFile ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ] ;
+    sh:property [ sh:path ans:eventNumber ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:integer ] ;
+    sh:property [ sh:path ans:eventKind ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ] ;
+    sh:property [ sh:path ans:eventCheck ; sh:maxCount 1 ; sh:nodeKind sh:IRI ] ;
+    sh:property [ sh:path ans:eventVerdict ; sh:maxCount 1 ; sh:nodeKind sh:IRI ] ;
+    sh:property [ sh:path ans:eventReason ; sh:maxCount 1 ; sh:nodeKind sh:IRI ] ;
+    sh:property [ sh:path ans:eventOutcome ; sh:maxCount 1 ; sh:nodeKind sh:IRI ] .

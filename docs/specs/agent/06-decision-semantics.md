@@ -2,7 +2,7 @@
 <!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-45) -->
 # Answerable Decision Semantics
 
-Draft 0.1, 2 December 2026, revised 14, 17, 24 and 28 December 2026. Optional. Normative for an
+Draft 0.1, 2 December 2026, revised 14, 17, 24, 28, 29 and 30 December 2026. Optional. Normative for an
 implementation that claims it. The revisions are listed at the end.
 
 [Answerable Core](01-core.md) says what an agent must establish before it admits content or
@@ -445,8 +445,11 @@ check id `conversation`.
 
 **After the checks.**
 
-- **CORE-IN-16.** Only admitted content reaches the core, and it reaches the core labeled
-  with its source, terms and quality.
+- **CORE-IN-16.** Content reaches the core only through the inbound gate, in one of two ways.
+  Admitted content is labeled with its source, terms and quality. Unstructured content that is
+  not admitted as evidence, such as a page from an unknown site (CORE-E-5), MAY reach the core
+  only labeled as unstructured (UNS-2). It supports no action and is not kept as a fact
+  (CORE-E-2).
 - **CORE-IN-17.** Nothing enters the agent's memory except through the inbound checks.
 - **CORE-IN-18.** An agent MUST limit the size of messages it will read and the rate at which
   it will accept them from one sender, and MUST refuse beyond those limits before doing any
@@ -906,3 +909,11 @@ does not have the check `conversation`, and the published traces do not show the
 - Section 5.2 says that a needed kind whose only accepted source is not registered yet can
   still be cured, so the gate asks for more.
 - CORE-IN-9 gives the mandate verdict of a notice that only ends the exchange (CORE-E-1).
+
+## Revisions of 30 December 2026
+
+The draft number stays at 0.1, for the reason given under 14 December. This change binds a
+configuration published after it (CORE-L-15).
+
+- CORE-IN-16 says how unstructured content that is not admitted as evidence may reach the core.
+  It said before that only admitted content does, which UNS-2 and CORE-E-5 contradict.

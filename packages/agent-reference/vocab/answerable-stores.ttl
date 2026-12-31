@@ -1342,6 +1342,18 @@ awp:settlementAnswer a rdf:Property; rdfs:label "settlement answer";
     rdfs:comment "The identifier of the signed final answer once it is available.";
     rdfs:domain awp:RecordedMessage; rdfs:range rdfs:Resource .
 
+awp:acceptanceReceipt a rdf:Property; rdfs:label "acceptance receipt";
+    rdfs:comment "Whether this message is an admitted final answer to an acceptance.";
+    rdfs:domain awp:RecordedMessage; rdfs:range xsd:boolean .
+
+awp:answerActor a rdf:Property; rdfs:label "answer sender";
+    rdfs:comment "The verified sender of this final answer.";
+    rdfs:domain awp:RecordedMessage; rdfs:range xsd:string .
+
+awp:answerDocument a rdf:Property; rdfs:label "answer document digest";
+    rdfs:comment "The digest of the document of this final answer without its proof, as it was admitted.";
+    rdfs:domain awp:RecordedMessage; rdfs:range xsd:string .
+
 awp:credentialsAdmitted a rdf:Property; rdfs:label "credentials admitted";
     rdfs:comment "Records the credentials admitted in a durable store projection.";
     rdfs:domain awp:RecordedMessage; rdfs:range xsd:boolean .

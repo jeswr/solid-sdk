@@ -117,8 +117,15 @@ export interface OutboxEntry {
    * under the mandate). Provider transmission re-authorises exactly this intent.
    */
   readonly intent?: ActionIntent;
+  /** The evidence supplied for this action, for an answer that counts when the reply goes again. */
+  readonly approvalEvidence?: import("../gates/approval-release.js").ReleaseEvidence;
   /** The scope and action approvals used to decide what the message carries. */
   readonly conveyance?: {
+    /** The claim types found in the body, and the operation whose vocabulary types it. */
+    readonly bodyClaims?: readonly string[];
+    /** The task whose items the gate read for these claims. A restart can set another task. */
+    readonly task?: string;
+    readonly contentOperation?: { readonly id: Iri; readonly version: string };
     readonly purpose?: Iri;
     readonly retentionDays?: number;
     readonly operation?: Iri;
@@ -345,6 +352,9 @@ export interface RuntimeState {
       /** A verified answer to an acceptance, even after the conversation is compacted. */
       answer?: Iri;
       acceptanceReceipt?: boolean;
+      /** The verified sender of this answer, and the digest of its document without the proof. */
+      answerActor?: string;
+      answerDocument?: string;
     }
   >;
   precedenceHolds: Record<string, import("../gates/common.js").AdmittedFact>;

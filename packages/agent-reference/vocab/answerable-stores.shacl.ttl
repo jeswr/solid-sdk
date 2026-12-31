@@ -634,6 +634,9 @@ awp:RecordedMessageShape a sh:NodeShape;
     sh:property [ sh:path awp:settledUntil; sh:name "settledUntil"; sh:maxCount 1; sh:datatype xsd:dateTime ];
     sh:property [ sh:path awp:refusalReason; sh:name "refusalReason"; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:settlementAnswer; sh:name "settlementAnswer"; sh:maxCount 1; sh:nodeKind sh:IRI ];
+    sh:property [ sh:path awp:acceptanceReceipt; sh:name "acceptanceReceipt"; sh:maxCount 1; sh:datatype xsd:boolean ];
+    sh:property [ sh:path awp:answerActor; sh:name "answerActor"; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:answerDocument; sh:name "answerDocument"; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:credentialsAdmitted; sh:name "credentialsAdmitted"; sh:maxCount 1; sh:datatype xsd:boolean ] .
 
 awp:RememberedConfigurationShape a sh:NodeShape;
