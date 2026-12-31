@@ -3131,7 +3131,7 @@ it.each([
       {
         receive: f.runtime.receive.bind(f.runtime),
         endpointsFor: () => ["https://peer.example/awp/exchange"],
-        mayRepeatReply: f.runtime.mayRepeatReply.bind(f.runtime),
+        replyWithheld: f.runtime.replyWithheld.bind(f.runtime),
         transmit: f.runtime.transmit.bind(f.runtime),
       },
       { exchange },
