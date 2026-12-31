@@ -940,7 +940,7 @@ it("keeps each tab's file separately and clears only the version that was copied
   const registry = await openLocalMirror(workbookMirrorName(account, book.container), new Doc());
   try {
     await registry.set("privateVersion/1/bad", "{");
-    await registry.set("privateVersion/1/bytes", new Uint8Array([4, 5]));
+    await registry.set("privateVersion/1/bytes", new Uint8Array([4, 5]).buffer);
     await registry.set("privateVersion/1/partial", JSON.stringify({ snapshot: book.snapshot }));
     await registry.set(
       "privateVersion/1/unknown",
