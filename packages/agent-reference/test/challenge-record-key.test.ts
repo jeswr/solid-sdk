@@ -196,3 +196,53 @@ describe("record keys require identity-key delegation", () => {
     expect((await recordFixture(options)).verification.outcome).toBe("unknown-key");
   });
 });
+
+describe("the message limit", () => {
+  const limits = { ...DEFAULT_LIMITS, maxMessagesPerConversation: 1 };
+  const requested = (direction: "in" | "out") => {
+    const result = transition(
+      openConversation({
+        id: invoke.conversation,
+        role: direction === "out" ? "initiator" : "responder",
+        peer: { actor: "urn:test:bank" },
+        configuration: CONFIG_ED25519,
+        at: AT,
+      }),
+      { type: "message", direction, message: invoke, at: AT },
+      limits,
+    );
+    if (!result.ok) throw new Error(result.detail);
+    return result.state;
+  };
+  const answer = (kind: string, direction: "in" | "out", n = "1") =>
+    ({
+      type: "message",
+      direction,
+      message: {
+        ...message(kind, { ref: invoke.id, reason: "not-authorised" }, `urn:test:${kind}:${n}`),
+        inReplyTo: invoke.id,
+      },
+      at: AT,
+    }) as const;
+
+  it.each(["in", "out"] as const)("lets one refusal close the exchange (%s)", (direction) => {
+    const state = requested(direction === "in" ? "out" : "in");
+    const closed = transition(state, answer("refuse", direction), limits);
+    if (!closed.ok) throw new Error(closed.detail);
+    expect(closed.state).toMatchObject({ phase: "refused", messageCount: 2 });
+    expect(transition(closed.state, answer("refuse", direction, "2"), limits)).toMatchObject({
+      ok: false,
+      reason: "conversation-closed",
+    });
+  });
+
+  it("still stops every other message, and a refusal of nothing we sent", () => {
+    expect(transition(requested("out"), answer("indeterminate", "in"), limits)).toMatchObject({
+      ok: false,
+      reason: "protocol-violation",
+    });
+    expect(transition(requested("in"), answer("refuse", "in"), limits)).toMatchObject({
+      ok: false,
+    });
+  });
+});

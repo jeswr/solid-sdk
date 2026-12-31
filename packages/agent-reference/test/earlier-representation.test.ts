@@ -1351,7 +1351,11 @@ it.each([
   }
 });
 
-it("admits a final refusal of an acceptance using the representation on the offer", async () => {
+it.each([
+  "refuse",
+  "indeterminate",
+  "challenge",
+] as const)("admits an answer to an acceptance using the representation on the offer (%s)", async (kind) => {
   const f = await controlsFixture();
   const key = await newIssuer();
   const source = "urn:issuer:inspection";
@@ -1371,12 +1375,23 @@ it("admits a final refusal of an acceptance using the representation on the offe
     f,
   );
   try {
-    const refusal: Message<"refuse"> = {
+    const answer = {
       ...f.message(2),
       conversation: offer.conversation,
-      kind: "refuse",
+      kind,
       inReplyTo: accept.id,
-      body: { ref: accept.id, reason: "not-authorised" },
+      body: {
+        ref: accept.id,
+        reason: kind === "refuse" ? "not-authorised" : "missing-context",
+        ...(kind === "challenge" && {
+          needs: {
+            id: "urn:challenge:inspection",
+            nonce: "urn:nonce:inspection",
+            claim: "inspection",
+            expiresAt: new Date(f.now().getTime() + 60_000).toISOString(),
+          },
+        }),
+      },
       evidence: [
         {
           role: "credential",
@@ -1391,11 +1406,13 @@ it("admits a final refusal of an acceptance using the representation on the offe
           }),
         },
       ],
-    };
-    expect(await runtime.receive(await craftSigned(f.peer, refusal))).toMatchObject({
-      disposition: "accepted",
-      phase: "refused",
-    });
+    } as Message<typeof kind>;
+    const result = await runtime.receive(await craftSigned(f.peer, answer));
+    expect(result, result.reason).toMatchObject({ disposition: "accepted", admitted: true });
+    // Only a refusal is a final answer.
+    expect(runtime.conversation(offer.conversation)?.phase).toBe(
+      kind === "refuse" ? "refused" : "agreed",
+    );
   } finally {
     runtime.close();
   }

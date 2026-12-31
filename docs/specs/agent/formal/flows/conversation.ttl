@@ -141,7 +141,7 @@ g:names-message-of-recipient a ans:Guard ; rdfs:label "names-message-of-recipien
     rdfs:comment "The notice names a message that its recipient sent in this conversation." ;
     ans:statedBy c:CORE-M-12 .
 g:answers-refused-message a ans:Guard ; rdfs:label "answers-refused-message" ;
-    rdfs:comment "This locally constructed reply refers to the intact, evaluated message from this peer that was not admitted, and its reason is supported by that evaluation." ;
+    rdfs:comment "This locally constructed reply refers to the intact, evaluated message from this peer that was not admitted. Whether that evaluation supports its reason is for the gate to check." ;
     ans:statedBy c:CORE-E-9, c:CORE-M-12 .
 g:under-agreement a ans:Guard ; rdfs:label "under-agreement" ;
     rdfs:comment "The request is made under an agreement." ;
@@ -167,7 +167,7 @@ g:answers-open-request a ans:Guard ; rdfs:label "answers-open-request" ;
     rdfs:comment "The delivery names a request that the other side made and that has no delivery, or whose delivery a challenge asked to replace. For a structured delivery the applicable profile or the recording supplies this association." ;
     rdfs:seeAlso c:CORE-M-11 .
 g:prose-reply-binding a ans:Guard ; rdfs:label "prose-reply-binding" ;
-    rdfs:comment "For a prose delivery the operation permits prose. The body identifies the outstanding request and basis in this conversation. The header names the admitted peer request for a first answer and the exact peer challenge for a replacement. A structured delivery is not judged by this guard." ;
+    rdfs:comment "For a prose delivery, the body identifies the outstanding request and basis in this conversation. The header names the admitted peer request for a first answer and the exact peer challenge for a replacement. Whether the operation permits prose is for the gate to check. A structured delivery is not judged by this guard." ;
     ans:statedBy c:CORE-M-11, c:UNS-13a .
 g:receipt-reference a ans:Guard ; rdfs:label "receipt-reference" ;
     rdfs:comment "The receipt names one subject that is known in this conversation: an agreement or a message. Core section 4.2 says what a receipt is for, and leaves the lookup of its subject and of who may report on it to the rule that applies." ;

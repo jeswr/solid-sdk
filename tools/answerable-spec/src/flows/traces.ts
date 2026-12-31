@@ -8,6 +8,7 @@ import type { Context } from "../model.ts";
 import {
   type Conversation,
   type Fields,
+  knowsSubject,
   type Memory,
   type MessageEvent,
   openConversation,
@@ -112,7 +113,7 @@ export function acknowledgement(
 /**
  * What a sent challenge asks for: the inbound run of its sender that judged the message says so.
  * The check of the authority asks for more when the approval of the mandate is too weak. Where
- * that run can't be found, nothing is known.
+ * that run can't be found, or more than one check asked for more, nothing is known.
  */
 export function challengePurpose(
   trace: Trace,
@@ -131,7 +132,7 @@ export function challengePurpose(
       message.peer === sent.peer
     );
   });
-  const asks = trace.events.findLast(
+  const asks = trace.events.filter(
     (event) =>
       event.kind === "check" &&
       event.part === "inbound-gate" &&
@@ -141,8 +142,9 @@ export function challengePurpose(
       arrivals.some(({ gateRun }) => gateRun === event.gateRun) &&
       event.verdict === "ask-more",
   );
-  if (!asks) return undefined;
-  return asks.check === "authority" && asks.reason === "assurance-insufficient"
+  const [ask, ...others] = asks;
+  if (!ask || others.length > 0) return undefined;
+  return ask.check === "authority" && ask.reason === "assurance-insufficient"
     ? "mandate-approval"
     : "claim";
 }
@@ -164,6 +166,8 @@ interface Arrival {
   readonly agent: string;
   readonly message: MessageEvent;
   readonly content: string;
+  /** The recorded digest of the message. An admission with another one is about other bytes. */
+  readonly digest?: string | undefined;
   /** The gate runs that judged it. An identical repeat has a run of its own. */
   readonly runs: (number | undefined)[];
   decided: boolean;
@@ -206,6 +210,7 @@ export function observations(trace: Trace): Observations {
         agent,
         message,
         content,
+        digest: event.messageDigest,
         runs: [event.gateRun],
         decided: false,
         admitted: false,
@@ -240,7 +245,8 @@ export function observations(trace: Trace): Observations {
       const own = arrivals.filter(
         (one) =>
           one.agent === agent &&
-          (event.messageId === undefined || one.message.id === event.messageId),
+          (event.messageId === undefined || one.message.id === event.messageId) &&
+          (!event.messageDigest || !one.digest || one.digest === event.messageDigest),
       );
       const inRun = own.filter(
         ({ runs }) => event.gateRun !== undefined && runs.includes(event.gateRun),
@@ -287,6 +293,8 @@ export interface Misfit {
 export interface Replay {
   readonly transitions: readonly string[];
   readonly misfit?: Misfit;
+  /** How many receipts name something that this side does not know. They are not judged. */
+  readonly unchecked: number;
   readonly memory: Memory;
 }
 
@@ -299,19 +307,24 @@ function replay(
   const setting = { ...SETTING, ...(deliveryBy && { deliveryBy }) };
   let memory = openConversation(conversation);
   const transitions: string[] = [];
+  let unchecked = 0;
   for (const { seq, event } of entries) {
+    if (event.kind === "receipt" && !knowsSubject(memory, event)) {
+      unchecked++;
+      continue;
+    }
     const result = step(model, memory, event, setting);
     if (!result.ok) {
       const name = `${event.direction} ${event.kind} in ${memory.state}`;
       const what = result.matching.length
         ? `${name} matches ${result.matching.join(" and ")}`
         : `the model has no ${name}: ${result.broken.join(", ") || "no transition starts there"}`;
-      return { transitions, memory, misfit: { seq, what } };
+      return { transitions, unchecked, memory, misfit: { seq, what } };
     }
     memory = result.memory;
     transitions.push(result.transition);
   }
-  return { transitions, memory };
+  return { transitions, unchecked, memory };
 }
 
 /** The replay that gets furthest, over everything that the trace leaves out. */
