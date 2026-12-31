@@ -1175,6 +1175,9 @@ awp:jws a rdf:Property;
 <https://w3id.org/jeswr/awp#check/integrity> a awp:CheckName;
     rdfs:label "Integrity";
     rdfs:comment "Integrity: the check name identified by the stable code “integrity”.".
+<https://w3id.org/jeswr/awp#check/conversation> a awp:CheckName;
+    rdfs:label "Conversation";
+    rdfs:comment "Conversation: the check name identified by the stable code “conversation”.".
 <https://w3id.org/jeswr/awp#check/source> a awp:CheckName;
     rdfs:label "Source";
     rdfs:comment "Source: the check name identified by the stable code “source”.".
@@ -1232,6 +1235,9 @@ awp:jws a rdf:Property;
 <https://w3id.org/jeswr/awp#result/intact> a awp:CheckResultCode;
     rdfs:label "Intact";
     rdfs:comment "Intact: the check result code identified by the stable code “intact”.".
+<https://w3id.org/jeswr/awp#result/fits-conversation> a awp:CheckResultCode;
+    rdfs:label "Fits conversation";
+    rdfs:comment "Fits conversation: the check result code identified by the stable code “fits-conversation”.".
 <https://w3id.org/jeswr/awp#result/authority-valid> a awp:CheckResultCode;
     rdfs:label "Authority valid";
     rdfs:comment "Authority valid: the check result code identified by the stable code “authority-valid”.".

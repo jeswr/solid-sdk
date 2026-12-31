@@ -95,16 +95,19 @@ and [message ontology](../../../../packages/agent-reference/vocab/answerable.ttl
 Each gate concept carries `ans:checkOrder` (the order of first verdicts, as the tables of
 §5.2 and §5.3 give it, with the limits part of the mandate check in its place), `ans:phases`
 (the ordering assertion of CORE-C-1c: the outbound message stage is the second
-`disclosure`/`data-terms` phase, entered once a `limits-approval` verdict precedes it, and
-outbound `fitness` records the support part of the mandate check in phase 1), its allowed
+`disclosure`/`data-terms` phase, entered once a `limits-approval` verdict precedes it,
+outbound `fitness` records the support part of the mandate check in phase 1, and inbound
+`conversation` has a place between `integrity` and `source`), its allowed
 verdicts, verdict restrictions (inbound `ask-principal` only at `source` and `authority`,
-where it ends the run; outbound `ask-more` only at `fitness`), its allowed outcomes and one
+where it ends the run; outbound `ask-more` only at `fitness`), verdict limits (`conversation` gives only `pass`,
+`fail` and `indeterminate`, §5.2), its verdict cases (`conversation` gives `indeterminate` in one case,
+with its reason, its outcome, the end of the run and the message it waits behind), its allowed outcomes and one
 `ans:outcomeRow` per row of the outcome table of §5.1 (version 0.2), with its hold flag and
 the clauses that allow it. The verdict-to-result mapping follows `skos:broader` in the
 registry. The [SHACL shapes](answerable-formal.shacl.ttl) validate the union of both formal
 graphs, the registries, the ontology and the profiles.
 
-Each of the 16 `ans:DecisionRule` rows has a gate, a clause, an outcome and integer
+Each of the 17 `ans:DecisionRule` rows has a gate, a clause, an outcome and integer
 precedence. `ans:anyVerdict` needs one matching verdict. `ans:allVerdicts` requires every
 check and restricts each verdict of the gate run to the indicated set. `ans:atCheck`
 restricts a match to that check. The precedence is the order of CORE-C-3a.
@@ -145,6 +148,9 @@ group and a not-applicable the Not applicable group, that a PartlyFormalised cla
 something, and that a decision rule carries no property outside its closed list. A test
 applies twelve single mutations and expects each to fail validation.
 
+The trace checker cannot establish a waiting acceptance from omitted message or hold history,
+and the Lean decision model does not represent that history.
+
 The shapes do not check that the phases match CORE-C-1c, the precedence between rules, the
 conditions in `rdfs:comment`, or which clauses may allow a row: the checker and the tests
 cover the precedence (unreachable and overlapping rows) and the rows that only named clauses
@@ -176,9 +182,11 @@ the audience and the time window for a public request (CORE-IN-1), and mixed ver
   The registry distinguishes a fourth, `does-not-arise`, for `not-applicable`. The §5.1
   verdict table also omits "or" before the last example for `indeterminate` where the
   registry includes it. The latter difference is editorial.
-- **§5.2 and the check `conversation`.** §5.2 names this inbound check, and the next version of
-  the checks scheme adds it. The published scheme, the registry and this model do not have it
-  yet, so the checker reports a verdict under this id as a `wrong-check`.
+- **§5.2 and the check `conversation`.** Version 0.2 of the checks scheme adds this inbound
+  check. A trace does not say which version its configuration fixes, so the checker accepts a
+  run with a verdict of this check, in its place, and a run without one. It therefore does not
+  report a run that skipped the check under version 0.2, or one that has it under version 0.1. `ans:checkOrder` leaves the check out,
+  because the numbered table of §5.2 does.
 - **CORE-C-7 and a hold that ends without an answer.** CORE-C-7 closes a hold with
   `stopped-by-principal` or `status-withdrawn` in a run that holds one decision. The checker
   accepts such a run only with `approval-denied`, and no committed trace shows the other two.
@@ -249,7 +257,7 @@ first example of each kind with a zero-based event index.
 
 ```text
 SHACL: 0 findings
-Model: 121 clauses, 16 decision rules, 98 reason codes
+Model: 121 clauses, 17 decision rules, 99 reason codes
 Traces: 364 files, 8577 gate runs, 8508 gate decisions, 83 files with findings
   check-order: 130  age-check--baseline.json[45] owner-agent outbound-gate mandate after evidence
   context-reason: 42  mortgage-fee-refusals--receipt-differs--baseline.json[147] sams-agent inbound-gate check receipt-mismatch -> evidence-invalid

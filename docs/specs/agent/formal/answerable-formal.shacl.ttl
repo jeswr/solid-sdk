@@ -136,7 +136,23 @@ ans:GateShape a sh:NodeShape ;
                 # One row of the outcome table for each allowed outcome.
                 [ sh:path ( ans:outcomeRow ans:outcome ) ; sh:equals ans:allowedOutcome ],
                 [ sh:path ans:outcomeRow ; sh:node ans:OutcomeRowShape ],
-                [ sh:path ans:verdictRestriction ; sh:node ans:RestrictionShape ] .
+                [ sh:path ans:verdictRestriction ; sh:node ans:RestrictionShape ],
+                [ sh:path ans:verdictLimit ; sh:node ans:LimitShape ],
+                [ sh:path ans:verdictCase ; sh:node ans:CaseShape ],
+                # A case is for a verdict that the limits leave.
+                [ sh:path ( ans:verdictCase ans:outcome ) ; sh:in ( o:admit o:ask-more o:refuse o:ask-principal o:go o:stop ) ] .
+ans:CaseShape a sh:NodeShape ;
+    sh:property [ sh:path ans:atCheck ; sh:minCount 1 ; sh:maxCount 1 ],
+                [ sh:path ans:verdict ; sh:minCount 1 ; sh:maxCount 1 ],
+                [ sh:path ans:verdictReason ; sh:minCount 1 ; sh:maxCount 1 ],
+                [ sh:path ans:outcome ; sh:minCount 1 ; sh:maxCount 1 ],
+                [ sh:path ans:endsRun ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:boolean ],
+                [ sh:path ( ans:waitsBehind ans:messageKind ) ; sh:minCount 1 ; sh:maxCount 1 ],
+                [ sh:path ( ans:waitsBehind ans:sameMember ) ; sh:minCount 1 ; sh:maxCount 1 ] .
+ans:LimitShape a sh:NodeShape ;
+    sh:property [ sh:path ans:atCheck ; sh:minCount 1 ; sh:maxCount 1 ],
+                [ sh:path ans:verdict ; sh:minCount 1 ],
+                [ sh:path ans:endingVerdict ; sh:in ( v:pass v:fail v:ask-more v:ask-principal v:indeterminate v:not-applicable ) ] .
 ans:OutcomeRowShape a sh:NodeShape ;
     sh:property [ sh:path skos:prefLabel ; sh:minCount 1 ; sh:maxCount 1 ],
                 [ sh:path ans:outcome ; sh:minCount 1 ; sh:maxCount 1 ],
@@ -153,16 +169,16 @@ ans:InboundGateShape a sh:NodeShape ; sh:targetNode gate:inbound ;
     sh:property [ sh:path ( ans:checkOrder [ sh:zeroOrMorePath rdf:rest ] rdf:first ) ;
                   sh:in ( check:integrity check:source check:authority check:terms check:fitness ) ],
                 [ sh:path ( ans:phases [ sh:zeroOrMorePath rdf:rest ] rdf:first ans:phaseCheck ) ;
-                  sh:in ( check:integrity check:source check:authority check:terms check:fitness ) ],
-                [ sh:path ( ans:verdictRestriction ans:atCheck ) ;
-                  sh:in ( check:integrity check:source check:authority check:terms check:fitness ) ],
+                  sh:in ( check:integrity check:conversation check:source check:authority check:terms check:fitness ) ],
+                [ sh:path ( [ sh:alternativePath ( ans:verdictRestriction ans:verdictLimit ) ] ans:atCheck ) ;
+                  sh:in ( check:integrity check:conversation check:source check:authority check:terms check:fitness ) ],
                 [ sh:path ans:allowedOutcome ; sh:in ( o:admit o:ask-more o:refuse o:ask-principal ) ] .
 ans:OutboundGateShape a sh:NodeShape ; sh:targetNode gate:outbound ;
     sh:property [ sh:path ( ans:checkOrder [ sh:zeroOrMorePath rdf:rest ] rdf:first ) ;
                   sh:in ( check:mandate check:recipient check:disclosure check:data-terms check:limits-approval check:evidence ) ],
                 [ sh:path ( ans:phases [ sh:zeroOrMorePath rdf:rest ] rdf:first ans:phaseCheck ) ;
                   sh:in ( check:mandate check:fitness check:recipient check:disclosure check:data-terms check:limits-approval check:evidence ) ],
-                [ sh:path ( ans:verdictRestriction ans:atCheck ) ;
+                [ sh:path ( [ sh:alternativePath ( ans:verdictRestriction ans:verdictLimit ) ] ans:atCheck ) ;
                   sh:in ( check:mandate check:fitness check:recipient check:disclosure check:data-terms check:limits-approval check:evidence ) ],
                 [ sh:path ans:allowedOutcome ; sh:in ( o:go o:ask-principal o:stop o:ask-more ) ] .
 
@@ -186,7 +202,7 @@ ans:DecisionRuleShape a sh:NodeShape ;
               [ sh:property [ sh:path ans:anyVerdict ; sh:minCount 1 ] ] ) ;
     # A rule's check belongs to the rule's gate.
     sh:or ( [ sh:property [ sh:path ans:gate ; sh:hasValue gate:inbound ],
-                          [ sh:path ans:atCheck ; sh:in ( check:integrity check:source check:authority check:terms check:fitness ) ] ]
+                          [ sh:path ans:atCheck ; sh:in ( check:integrity check:conversation check:source check:authority check:terms check:fitness ) ] ]
             [ sh:property [ sh:path ans:gate ; sh:hasValue gate:outbound ],
                           [ sh:path ans:atCheck ; sh:in ( check:mandate check:fitness check:recipient check:disclosure check:data-terms check:limits-approval check:evidence ) ] ] ) .
 ans:CheckRuleShape a sh:NodeShape ; sh:targetClass ans:CheckRule ;

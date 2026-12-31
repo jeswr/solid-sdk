@@ -149,6 +149,10 @@ export function challengePurpose(
     : "claim";
 }
 
+/** The verdict of the check conversation, and the reply, while another acceptance waits. */
+const isWait = (kind: unknown, reason: unknown) =>
+  kind === "indeterminate" && reason === "missing-context";
+
 /** What one agent saw of its conversations. */
 export interface Observations {
   /** The messages that it released or admitted, by agent and conversation, in order. */
@@ -172,6 +176,10 @@ interface Arrival {
   readonly runs: (number | undefined)[];
   decided: boolean;
   admitted: boolean;
+  /** An acceptance that was refused because another one of the same offer awaited a decision. */
+  waits?: boolean;
+  /** The answer to such an acceptance. It changes nothing in the exchange. */
+  readonly provisional?: boolean;
 }
 
 /** One sender never gives two messages of a conversation one identifier. */
@@ -183,6 +191,9 @@ export function observations(trace: Trace): Observations {
   const arrivals: Arrival[] = [];
   const unjoined: { seq: number; agent: string }[] = [];
   const sent = new Set<string>();
+  /** Gate runs, by agent, in which the check conversation found a waiting acceptance. */
+  const waiting = new Set<string>();
+  const provisional = new Set<string>();
   const purposes = new Map<string, MessageEvent["challengeFor"]>();
   const add = (agent: string, seq: number, event: MessageEvent) => {
     const key = `${agent} ${event.conversation}`;
@@ -214,6 +225,7 @@ export function observations(trace: Trace): Observations {
         runs: [event.gateRun],
         decided: false,
         admitted: false,
+        provisional: provisional.has(identity(event, recorded)),
       });
     } else if (event.kind === "message-out" && recorded) {
       if (sent.has(`${agent} ${content}`)) continue;
@@ -228,6 +240,15 @@ export function observations(trace: Trace): Observations {
       );
       const [only] = about;
       const { id, kind, body } = only?.message ?? {};
+      if (
+        about.length === 1 &&
+        only?.waits &&
+        (recorded.inReplyTo ?? recorded.body.ref) === recorded.body.ref &&
+        isWait(recorded.kind, recorded.body.reason)
+      ) {
+        provisional.add(identity(event, recorded));
+        continue;
+      }
       const challengeFor =
         recorded.kind === "challenge" ? challengePurpose(trace, event) : undefined;
       if (challengeFor) purposes.set(identity(event, recorded), challengeFor);
@@ -241,6 +262,13 @@ export function observations(trace: Trace): Observations {
           kind &&
           body && { unadmitted: { id, kind, body } }),
       });
+    } else if (
+      event.kind === "check" &&
+      event.part === "inbound-gate" &&
+      event.check === "conversation" &&
+      isWait(event.verdict, event.reason)
+    ) {
+      waiting.add(`${agent} ${event.gateRun}`);
     } else if (event.kind === "decision" && event.part === "inbound-gate") {
       const own = arrivals.filter(
         (one) =>
@@ -253,7 +281,13 @@ export function observations(trace: Trace): Observations {
       );
       // A known run decides alone. Without one, only a single arrival is clear enough.
       const [about, ...others] = event.gateRun !== undefined || !event.messageId ? inRun : own;
-      if (about && others.length === 0) about.decided = true;
+      if (about && others.length === 0) {
+        about.decided = true;
+        about.waits =
+          event.outcome === "refuse" &&
+          about.message.kind === "accept" &&
+          waiting.has(`${agent} ${event.gateRun}`);
+      }
       // A document that no message brought is admitted without a message identifier.
       if (event.outcome !== "admit" || !event.messageId) continue;
       if (!about || others.length > 0) {
@@ -262,6 +296,7 @@ export function observations(trace: Trace): Observations {
       }
       if (about.admitted) continue;
       about.admitted = true;
+      if (about.provisional) continue;
       add(agent, seq, about.message);
     }
   }

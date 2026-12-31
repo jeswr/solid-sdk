@@ -7,16 +7,16 @@ implementation that claims it. The revisions are listed at the end.
 
 [Answerable Core](01-core.md) says what an agent must establish before it admits content or
 acts, and what its record must show. It does not say how. This document defines one standard
-way: a decision engine with ten checks, a fixed order, a fixed set of verdicts, and rules
-for turning verdicts into outcomes. It stands to Answerable Core as the ODRL Formal
+way: a decision engine with ten checks, and an eleventh from version 0.2 of the list of checks,
+a fixed order, a fixed set of verdicts, and rules for turning verdicts into outcomes. It stands to Answerable Core as the ODRL Formal
 Semantics stands to the ODRL Information Model. One says what a policy means. The other
 defines an evaluator.
 
 ## 1. Scope
 
 This document defines an engine that could run inside an agent. It covers the verdicts a
-check can give, how verdicts combine into an outcome, the five inbound checks, the five
-outbound checks, the order they run in, and what each check must do.
+check can give, how verdicts combine into an outcome, the five numbered inbound checks and
+`conversation`, the five outbound checks, the order they run in, and what each check must do.
 
 It does not say where the engine runs, what surrounds it, or how the rest of the agent is
 built. The [reference architecture](02-reference-architecture.md) describes one way to build
@@ -111,8 +111,7 @@ The verdicts map to the three results Answerable Core distinguishes (its section
 
 ## 5. The checks
 
-An engine runs **inbound checks** on every message that arrives and **outbound checks** on
-every action that is proposed.
+**Inbound checks** govern admission of messages. **Outbound checks** govern proposed actions.
 
 ### 5.1 Verdicts and outcomes
 
@@ -154,7 +153,7 @@ table. A value that the table does not list for a gate is a defect.
 |---|---|---|---|---|---|
 | Inbound | Admit | `admit` | `pass` | Final | CORE-C-2 |
 | Inbound | Ask for more | `ask-more` | `ask-more` | Final for this message. The reply is a `challenge`. The answer is a new message and a new gate run | CORE-C-3, CORE-IN-8, CORE-IN-10, CORE-IN-20, CORE-IN-21 |
-| Inbound | Refuse | `refuse` | `fail` | Final | CORE-C-3, and any `fail` |
+| Inbound | Refuse | `refuse` | `fail` | Final for this gate run. A competing acceptance can receive a provisional reply under Commitments §4 | CORE-C-3, and any `fail`. §5.2 also allows this outcome when `conversation` gives `indeterminate` |
 | Inbound | Hold for the principal | `ask-principal` | `ask-principal` | A hold (CORE-C-7) | CORE-IN-19 and CORE-IN-22 only |
 | Outbound | Go | `go` | `pass` | Final | CORE-C-2 |
 | Outbound | Step-up authorization | `ask-principal` | `ask-principal` | A hold (CORE-C-7). It is the outcome of this gate run and is not final for the action | CORE-C-3, CORE-OUT-7, CORE-OUT-8, CORE-OUT-15 |
@@ -269,24 +268,24 @@ because the gate records no `decision` and no verdict for it.
   anything but what the sender says. The record MUST show the hold, its reason code, the
   question, who was asked and the answer. After a yes the subject is evaluated again from the
   start, in a new gate run, and that run decides the outcome. Everything is judged as it stands
-  when that run starts, the time window of a held message included: a held message whose window
-  has closed by then is refused with `expired`, and an approval or mandate that has lapsed no
-  longer passes (CORE-S-2). After a no the gate records a `decision` with the outcome refuse
-  for a message and stop for an action, with `approval-denied`, in a new gate run that holds
-  that one decision. A hold MUST end: when no answer arrives in the time the rule or the
-  mandate allows, the outcome is the same as after a no. Two other things end a hold before an
-  answer. When the principal stops the agent, every hold that is waiting ends, with
-  `stopped-by-principal`. When the other party validly withdraws the offer that the question is
-  about, the hold ends with `status-withdrawn`. In both cases the gate records the same single
-  `decision`, refuse for a message or stop for an action, in a new gate run, and the entry
-  names the question it closes. A withdrawal that the gate has not admitted closes nothing.
-  After a stop, no reply to the held message is sent (CORE-E-11). An answer that arrives later
-  is not an approval and MUST NOT be used as one, even after the principal starts the agent
-  again. If the same subject is evaluated again, that is a new evaluation, and it needs a new
-  approval where one is required. So a held action has two decisions over its life: the step-up
-  authorization, then go or stop. A held message has the hold, then admit, ask for more or
-  refuse. (CORE-C-6 is a recommendation in the reference architecture. The number is not
-  reused.)
+  when that run starts, the time window of a held message included: a held message whose
+  window has closed by then is refused with `expired` unless CORE-IN-2 permits its late
+  admission, and an approval or mandate that has lapsed no longer passes (CORE-S-2). After a
+  no the gate records a `decision` with the outcome refuse for a message and stop for an
+  action, with `approval-denied`, in a new gate run that holds that one decision. A hold MUST
+  end: when no answer arrives in the time the rule or the mandate allows, the outcome is the
+  same as after a no. Two other things end a hold before an answer. When the principal stops
+  the agent, every hold that is waiting ends, with `stopped-by-principal`. When the other
+  party validly withdraws the offer that the question is about, the hold ends with
+  `status-withdrawn`. In both cases the gate records the same single `decision`, refuse for a
+  message or stop for an action, in a new gate run, and the entry names the question it
+  closes. A withdrawal that the gate has not admitted closes nothing. After a stop, no reply
+  to the held message is sent (CORE-E-11). An answer that arrives later is not an approval and
+  MUST NOT be used as one, even after the principal starts the agent again. If the same
+  subject is evaluated again, that is a new evaluation, and it needs a new approval where one
+  is required. So a held action has two decisions over its life: the step-up authorization,
+  then go or stop. A held message has the hold, then admit, ask for more or refuse. (CORE-C-6
+  is a recommendation in the reference architecture. The number is not reused.)
 - **CORE-C-5.** Every verdict MUST carry a reason code from the registry in section 9 of
   Answerable Core and MUST identify the rule that decided it, when a rule did. A code that
   a profile adds is carried as CORE-X-2a says: the verdict carries the code the message
@@ -297,97 +296,144 @@ because the gate records no `decision` and no verdict for it.
 <!-- generated:inbound-checks from docs/specs/agent/formal by tools/answerable-spec. Do not edit here. -->
 | # | Check | Question |
 |---|---|---|
-| 1 | Integrity | Is the message intact, in its time window, not a changed copy of one seen before, meant for me, and whose key signed it? |
+| 1 | Integrity | Is the message intact, in its time window or admissible late under CORE-IN-2, not a changed copy of one seen before, meant for me, and whose key signed it? |
 | 2 | Trust framework | Do I accept this source for this kind of claim, for the task in hand? |
 | 3 | Mandate | Is the sending agent acting for who it says, and may that party deal with me in this context? |
 | 4 | Conditions of use | Can I keep the terms attached to this data, and are they compatible with what I need it for? |
 | 5 | Reliance | Is this data good enough for the task: fresh enough, produced in an acceptable way, sure enough, and consistent with what I already hold? |
 <!-- /generated:inbound-checks -->
 
+The numbered table gives the five original inbound checks. Under checks 0.2, `conversation`
+runs between integrity and the trust framework.
+
 In the words of the W3C Verifiable Credentials Data Model, integrity is *verification*: is
-this authentic and current. The other four are *validation*: does it meet this receiver's
-rules. Deciding to accept an issuer is validation, not verification.
+this authentic and current. The later inbound checks are *validation*: does it meet this
+receiver's rules. Deciding to accept an issuer is validation, not verification.
 
-**Conversation.** One more named check runs after integrity and before the trust framework
-check. It asks: *does this message fit the conversation?* It looks at the exchange and not at
-the content, so it stands beside the five questions of the table and is recorded under the
-check id `conversation`.
+**Conversation.** Under checks 0.2, `conversation` runs in ordinary inbound evaluation after
+integrity passes and before the trust framework check. It decides whether the message may come
+next in the exchange.
 
-- *Pass.* The message opens a conversation, or it belongs to one that its sender is a party to
-  and that is still open. It is of a kind that can come next, and the message it refers to
-  exists. The operation it names is one the receiver offers, and a digest of terms it gives is
-  the digest of those terms. A public request opens a conversation.
-- *Fail.* Anything else gives `fail`, and the outcome is refuse. The code is the first of these
-  that applies: `protocol-violation` when the sender is not a party to the conversation or it
-  does not exist, `conversation-closed` when it has ended, `unsupported-operation` when the
-  receiver does not offer the operation, `terms-digest-mismatch` when the digest is not that of
-  the terms, and `protocol-violation` for any other misfit. The commitments profile in force
-  can name another code for a case of its own, such as `expired` for an acceptance that comes
-  after the offer's time, and it says when a withdrawal still fits. A stranger gets the
-  same code for a conversation of others as for one that does not exist. Only a message that
-  opens a conversation under an identifier already in use shows that it is in use, so an
-  identifier should be one that nobody can guess.
-- *Not part of it.* A kind or a configuration that the receiver does not support, a step down
-  (BL-9) and the limit on rounds keep the codes and the checks they had.
-- *Replies.* They do not change. The check gives the refusal a finding to rest on (CORE-E-9):
-  before, the record gave one of these reasons and no named check supported it.
-- *From when.* The next version of the list of checks (`https://answerableagents.org/ns/checks`)
-  adds `conversation`, and the next version of the reason codes adds its pass code,
-  `fits-conversation`. Under a configuration that fixes the versions published before them, a
-  gate run has no verdict of this check, and that is not a skipped check (CORE-C-4). Until then
-  these documents count ten checks.
+- *Pass.* A message that fits gives `pass` with `fits-conversation`. A `describe`, `propose` or
+  `invoke` can open an exchange under a new identifier, subject to the applicable rules. An
+  eligible public request can open an exchange. Otherwise the message must come from the peer
+  and be a permitted next step under the applicable message and profile rules. An `inReplyTo`
+  field, when present, must name an earlier message in that exchange. A `description` must name
+  its `describe` in `inReplyTo`. Check body references, requested operations and terms digests
+  under the applicable rules.
+
+  Use the retained acceptance record to check the peer and references of a matching final answer
+  to an `accept` still awaiting that answer. Closure alone does not make the answer fail or
+  require a new exchange. The commitments profile governs when a withdrawal may cross an
+  acceptance. A named approval request addressed to its approver needs no open exchange with the
+  requester.
+
+- *Fail.* A message that neither fits nor waits gives `fail` and ends the run with `refuse`. Use
+  the first applicable code in this list.
+
+  1. `capacity` applies when the message or an otherwise eligible reply needs a new exchange and
+     there is no room.
+  2. `protocol-violation` applies when a non-opening message names no exchange of its sender or
+     when an opening names an exchange of another peer.
+  3. `conversation-closed` applies when the exchange has ended for this message, including when
+     an acceptance names an offer whose signed record alone remains.
+  4. `unsupported-operation` applies when the receiver cannot handle the requested invocation or
+     proposal.
+  5. `terms-digest-mismatch` applies when a proposal's digest differs from its terms or an
+     acceptance's digest differs from the open offer.
+  6. `no-agreement` applies when an invocation names an agreement absent from or different from
+     the one in the exchange. For an otherwise fitting request for a step under either agreement
+     in a pending replacement or early end, neither absence nor a different agreement in the
+     exchange gives `no-agreement`. Apply the waiting and reevaluation rule in Commitments §4.
+  7. `protocol-violation` applies to any other misfit, including exceeding the per-conversation
+     message limit.
+
+  For a proposal whose link and round otherwise fit, apply the profile's round limit before the
+  per-conversation message limit.
+
+  Apply the commitments rules for a settled offer before this list. An invalid withdrawal gives
+  `protocol-violation` before the closed-exchange test. For an acceptance of an open offer,
+  apply the deadline rule of the commitments profile in force after the peer, closure and digest
+  checks and before the remaining fit checks.
+
+- *Indeterminate.* Under `signed-offer-acceptance` 0.2, after integrity passes and before the
+  fit-failure list, a different `accept` from the verified offeree for the same unsettled offer
+  gives `indeterminate` with `missing-context` while a live decision on the first `accept` is
+  pending. This rule also applies after the offer's deadline. The outcome of this run is
+  `refuse`. Commitments §4 governs the provisional reply.
+
+- *Replies.* An otherwise reply-eligible signed opening under a free identifier may receive a
+  reply even when it fails to fit. An opening under another peer's identifier receives no reply.
+  Use unpredictable conversation identifiers. In an existing exchange, an unsupported invocation
+  or proposal can receive `unsupported` only if it can otherwise take its place in that
+  exchange. A proposal with a wrong terms digest can receive `refuse` on the same condition.
+  CORE-E-9 and the outbound gate govern release of these replies.
+
+- *Other checks.* Integrity, replay, unsupported kinds or configurations, step-down and the
+  round limit have separate rules.
+
+- *Versions.* Checks 0.2 requires core reason codes 0.2, which defines `fits-conversation`. It
+  also requires profile reason codes 0.1, which contains `capacity`. Checks 0.1 and
+  configurations without a check-list pin have ten checks. They give no `conversation` verdict
+  and omit no required check under CORE-C-4.
 
 **Integrity.**
 
 - **CORE-IN-1.** The receiver MUST verify the proof with key material obtained through the
   identity profile in force, and MUST NOT accept key material supplied only by the message
   itself. A public request has no proof (CORE-M-13). Its integrity check establishes what
-  CORE-E-1a lists and nothing else. It gives `pass` with `unsigned-public-request` when
-  all of that holds. Otherwise it gives `fail` with the code CORE-E-1a's order of
-  precedence gives: a reading error first, then `unsigned-not-allowed`, then
-  `wrong-audience`, then `expired`, then `replay-conflict`. It never gives
-  `intact`. The rule the verdict cites is the configuration's rule for public requests,
-  not its rule for signed messages.
+  CORE-E-1a lists and nothing else. A public request that passes integrity gives `pass`. Record
+  `unsigned-public-request` when the pinned registry lists it. If the pinned registry omits it,
+  apply Core §9's fallback for the configuration in force and disclose the recording gap under
+  CF-10. A failed public request gives `fail` with the first applicable reason in
+  CORE-E-1a's order: a reading error, `unsigned-not-allowed`, `wrong-audience`, `expired`, or
+  `replay-conflict`. A public request never gives `intact`. The verdict cites the
+  configuration's public-request rule.
 - **CORE-IN-2.** The receiver MUST refuse a message outside its time window, a message whose
   identifier it has already seen with different content, and a message addressed to someone
-  else.
-- **CORE-IN-2a. A message identifier seen before.** A receiver keeps, for each message
-  it has evaluated, its replay key, the digest of the message and the reply it gave, at
-  least until the time window of that message has closed. The **replay key** is the pair
-  of the sender the proof establishes and the message identifier (CORE-M-2). A public
-  request has no sender, and its replay key is the identifier alone, in a space kept apart
-  from every named sender's. The digest is the digest of the message as a structured
-  document (MW-18): over the signed bytes without the proof under `jws`, and over the
-  canonical graph without the proof graph under `data-integrity`. For a public request it
-  is the digest of the whole document in the canonical form of the configuration's
-  authenticity profile. Two deliveries are identical when the replay key and that digest
-  are equal. The proof value is not compared, and a copy written out again in a form
-  MW-16 allows is identical. The proof is checked first where there is one, then the
-  audience, then the time window, then the replay key: a delivery whose proof does not
-  verify fails as any message does and is not a retry, a delivery meant for another agent
-  fails with `wrong-audience`, and a delivery outside its window fails with `expired`
-  whether or not it is identical. There are three cases.
+  else. Where the commitments profile permits, the closing of the answer's time window does not
+  bar an otherwise admissible final answer from the verified offeror to an exact recorded
+  `accept` still awaiting its final answer.
+- **CORE-IN-2a. A message identifier seen before.** A receiver keeps, for each message it has
+  evaluated, its replay key, the digest of the message and the reply it gave, at least until the
+  time window of that message has closed. The **replay key** is the pair of the sender the proof
+  establishes and the message identifier (CORE-M-2). A public request has no sender, and its
+  replay key is the identifier alone, in a space kept apart from every named sender's. The
+  digest is the digest of the message as a structured document (MW-18): over the signed bytes
+  without the proof under `jws`, and over the canonical graph without the proof graph under
+  `data-integrity`. For a public request it is the digest of the whole document in the canonical
+  form of the configuration's authenticity profile. Two deliveries are identical when the replay
+  key and that digest are equal. The proof value is not compared, and a copy written out again
+  in a form MW-16 allows is identical. Check proof where there is one, then audience, then the
+  time window, then replay. A proof failure keeps its applicable reason. A delivery meant for
+  another agent fails with `wrong-audience`. A delivery outside its window fails with `expired`
+  under this clause, whether or not it is identical, subject to the following rules for final
+  answers under `signed-offer-acceptance` 0.2. Apply MW-13a before the window of a final answer
+  opens. After it closes, apply CORE-IN-2 and then the ordinary replay check. After reading,
+  proof and audience checks pass, an exact repeat of an `accept` for which a final answer is
+  held uses the final-answer dispatch rule in Commitments §4, even after the `accept` window
+  closes. This dispatch requires the window to have opened, matches both the replay key and
+  digest, and gives no new inbound verdict or outcome.
+  After the decision that a competing `accept` waited behind ends, reevaluate an eligible
+  identical retry that still has no final answer under Commitments §4. After resolution,
+  reevaluate a still-unused step with the same replay key and digest under Commitments §4. A
+  value a profile issues to be used once, such as a challenge nonce or the key of a payment
+  order, is a different thing. A second use fails with `replay-conflict`.
   1. *First delivery.* The identifier has not been seen. The message is evaluated.
-  2. *Identical retry.* The replay key has been seen and the digest is the same. The
-     message is not evaluated again. The inbound gate gives no verdict and no outcome for
-     it, and nothing it asked for is done a second time. The reply the receiver gave the
-     first time MAY be sent again, unchanged and under the same identifier. Sending it
-     again is a dispatch, and CORE-OUT-12 governs it like any other: the outbound gate
-     establishes, as things stand now, that the agent has not been stopped, that the
-     mandate the reply was sent under has not expired or been withdrawn, and that the
-     recipient and disclosure checks still pass for it. Where they do, the reply is
-     sent and the gate run is recorded. Where they do not, nothing is sent and the record
-     shows the stop and its reason. Where the first evaluation has not finished or is
-     held, there is no reply to send yet. A trace shows the `message-in` event, no event
-     at the inbound gate, core or memory after it, and then either nothing or the
-     outbound gate run for the stored reply with its `message-out` when it ends in go.
-  3. *Conflicting reuse.* The replay key has been seen and the digest differs. Integrity
-     fails with `replay-conflict` and the message is refused. The first message, its
-     outcome and its reply stand.
-  A redelivery after the window has closed is late like any other message and fails with
-  `expired`. A value that a profile issues to be used once, such as a nonce in a challenge
-  or the key of a payment order, is a different thing: any second use of it fails with
-  `replay-conflict`.
+  2. *Identical retry.* The replay key has been seen and the digest is the same. Subject to
+     Commitments §4, the message is not evaluated again. The inbound gate gives no verdict and
+     no outcome, and nothing the message asked for is done a second time. The receiver MAY send
+     the original reply again, unchanged and under the same identifier. Sending it again is a
+     dispatch under CORE-OUT-12. The outbound gate checks that the agent is running, the
+     original mandate remains in force, and the recipient and disclosure checks still pass.
+     Where they do, the reply is sent and the gate run is recorded. Where they do not, nothing
+     is sent and the record shows the stop and its reason. Where the first evaluation has not
+     finished or is held, there is no reply from that evaluation to send yet. The trace shows
+     the delivery, no new inbound verdict or outcome, and the outbound gate run if dispatch is
+     attempted.
+  3. *Conflicting reuse.* The replay key has been seen and the digest differs. Integrity fails
+     with `replay-conflict` and the message is refused. The first message, its outcome and its
+     reply stand.
 - **CORE-IN-3.** A message that fails integrity MUST NOT be shown to the core, stored in
   memory, or answered in a way that reveals anything beyond a reason code.
 
@@ -411,15 +457,14 @@ check id `conversation`.
 - **CORE-IN-8.** A receiver MAY require a stronger approval of the mandate for some actions
   than for others. When the approval presented is weaker than the receiver requires, the
   verdict is `ask-more`, and the receiver sends a `challenge` that states the level it needs.
-- **CORE-IN-9.** A request made on no one's behalf, such as a public read, has a mandate
-  verdict of `not-applicable`, with that reason. A public request (CORE-E-1a) always has
-  this verdict with `no-principal`, and its trust framework, conditions of use and
-  reliance verdicts are `not-applicable` with `no-claims`, `no-data` and `no-claims`.
-  A notice that only ends the exchange (CORE-E-1) has a mandate verdict of `not-applicable` with
-  `no-action`, also when its mandate is missing, has expired, has been withdrawn or names
-  another key. Refusing it would only keep open a conversation that the other side has ended.
-  The integrity check and the check `conversation` still apply to it. A `refuse` that withdraws
-  an offer is not such a notice, and CORE-IN-7 applies to it.
+- **CORE-IN-9.** A request made on no one's behalf, such as a public read, has a mandate verdict
+  of `not-applicable`, with that reason. A public request (CORE-E-1a) always has this verdict
+  with `no-principal`, and its trust framework, conditions of use and reliance verdicts are
+  `not-applicable` with `no-claims`, `no-data` and `no-claims`. A notice exempt under CORE-E-1
+  has the mandate verdict `not-applicable` with `no-action`, also when its mandate is missing,
+  expired, withdrawn or names another key. Integrity still applies. Under checks 0.2,
+  `conversation` also applies when inbound evaluation reaches it. A `refuse` that withdraws an
+  offer is not such a notice, and CORE-IN-7 applies to it.
 
 **Conditions of use.**
 
@@ -918,8 +963,22 @@ does not have the check `conversation`, and the published traces do not show the
 
 ## Revisions of 30 December 2026
 
-The draft number stays at 0.1, for the reason given under 14 December. This change binds a
-configuration published after it (CORE-L-15).
+The draft number stays at 0.1, for the reason given under 14 December. These changes bind
+configuration versions first published after this revision. Previously published configuration
+versions keep their prior rules (CORE-L-15).
 
+- Checks 0.2 adds `conversation` between integrity and source and requires core reason codes 0.2
+  and profile reason codes 0.1. Published configurations with earlier check lists give no
+  `conversation` verdict.
+- Section 5.2 states the fit order, including the provisional verdict for a competing `accept`
+  and the agreement-fit exception for a step under a pending change. The deciding fit finding
+  can change the reply or leave the delivery unanswered.
+- CORE-IN-1 uses Core §9's recording fallback for a public request. CORE-IN-2 and CORE-IN-2a
+  apply the late-final-answer exception and distinguish a fresh evaluation from dispatch of a
+  stored answer.
+- Checks 0.2 and core reason codes 0.2 are published vocabulary versions. No published
+  configuration fixes checks 0.2. The reference engine does not implement checks 0.2 and refuses
+  configurations that fix it. It also refuses configurations that select
+  `signed-offer-acceptance` 0.2 together with core reason codes 0.2.
 - CORE-IN-16 says how unstructured content that is not admitted as evidence may reach the core.
   It said before that only admitted content does, which UNS-2 and CORE-E-5 contradict.

@@ -11,8 +11,8 @@
 <!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
 # Answerable Core
 
-Draft 0.7, 2 December 2026, revised 14, 17 and 28 December 2026. Normative unless a section says
-otherwise. The revisions are listed at the end.
+Draft 0.7, 2 December 2026, revised 14, 17, 28, 29 and 30 December 2026. Normative unless
+a section says otherwise. The revisions are listed at the end.
 
 Answerable Core is the companion specification that ties the drafted specifications to
 existing standards, with "Core" used as in DID Core.
@@ -147,9 +147,9 @@ gives the mapping.
 - **CORE-M-1.** The proof MUST cover the header and every other signed part that is present,
   so that no part can be swapped for another or removed without detection.
 - **CORE-M-2.** The header MUST carry a message identifier that is unique for the sender, the
-  time the message was made, the time after which it MUST NOT be accepted, and the intended
-  recipient. A message meant for anyone, such as a public product record, states that it has
-  no intended recipient.
+  time the message was made, its expiry time, after which it MUST NOT be accepted except as
+  CORE-E-1 permits, and the intended recipient. A message meant for anyone, such as a public
+  product record, states that it has no intended recipient.
 - **CORE-M-3.** The header MUST name the configuration the message was made under. A receiver
   MUST check that the mechanisms actually used are the ones that configuration names.
 - **CORE-M-4.** A part that is not needed MAY be absent. A receiver MUST treat an absent part
@@ -221,12 +221,12 @@ treats them.
   a replacement only after a peer challenge reopens it, in which case `inReplyTo` MUST name that
   challenge. Binding structured deliveries is tracked in sst-ans.119.
 - **CORE-M-12.** A `refuse`, `unsupported` or `indeterminate` MUST name in `ref` a message the
-  recipient sent in the same conversation. That message can be the recipient's own `describe`:
-  a `refuse` that names it is valid. If it passes the inbound checks, the recipient MUST accept
-  it, and it closes the conversation. An offeror's signed `refuse` carrying the matching terms
-  digest may instead name its own offer as permitted by CM-7. If the reference fails this
-  check, the recipient MUST reject the notice as `protocol-violation` and leave the
-  conversation unchanged.
+  recipient sent in the same conversation. That message can be the recipient's own `describe`.
+  If the notice passes the inbound checks, the recipient MUST accept it. An offeror's signed
+  `refuse` carrying the matching terms digest may instead name its own offer as permitted by
+  CM-7. If the reference fails this check, the recipient MUST reject the notice as
+  `protocol-violation` and leave the conversation unchanged. An admitted notice closes the
+  conversation unless the commitments profile gives it another effect.
 - **CORE-M-13. A public request.** A configuration MAY name kinds of request that may be
   sent without a proof. A message of such a kind, sent without a proof under such a
   configuration, is a **public request**. It MUST carry the header fields of CORE-M-2 and
@@ -242,8 +242,8 @@ states results. It does not say how an agent reaches them, in what order it asks
 questions, or which part of the agent asks them. The clauses below are not steps.
 
 An agent can meet this section with any engine. [Answerable Decision
-Semantics](06-decision-semantics.md) defines a standard one: ten checks in a fixed order,
-with fixed verdicts. It is optional, and it is the way the reference implementation meets
+Semantics](06-decision-semantics.md) defines a standard one: ten checks, and an eleventh
+from version 0.2 of the list of checks, in a fixed order, with fixed verdicts. It is optional, and it is the way the reference implementation meets
 this section. The [reference architecture](02-reference-architecture.md) is a guide to
 building an agent around such an engine. It is not normative.
 
@@ -252,45 +252,43 @@ building an agent around such an engine. It is not normative.
 To **admit** content is to let it be used: to inform a decision, to be kept, or to be passed
 on.
 
-- **CORE-E-1.** An agent MUST NOT admit content from a message unless all of the following
-  are established. *Integrity:* the message is intact, is inside its time window, is meant
-  for this agent or for anyone, and is not a changed copy of a message already seen, and the
-  key that signed it was found through the identity profile in force and not taken from the
-  message alone. *Source:* for each claim the agent will rely on, the source is accepted as
-  an authority for that kind of claim, about that subject, for the current purpose.
-  *Representation and authority:* where the sender acts for a principal, its authority
-  traces back to that principal, covers the requested action, purpose and recipient, and has
-  not expired or been withdrawn. One kind of message needs no authority: a notice that only
-  ends the exchange, which is a `refuse`, `unsupported` or `indeterminate` that carries no
-  claim and no data and withdraws no offer. It ends the conversation it belongs to and has no
-  other effect. A mandate that comes with it gives no authority, and the agent MUST NOT keep it
-  as one. *Terms:* the agent can keep every prohibition and every duty in the terms attached to
-  the content, and those terms allow the use it intends. *Fitness:* each item is good enough
-  for the task, which means fresh enough, produced in an acceptable way, sure enough and
-  complete enough.
-- **CORE-E-1a. Public requests.** A public request (CORE-M-13) is the one case in which an
-  agent admits content from a message that has no proof. Before it does, it MUST establish
-  that the configuration the header names allows a request of this kind without a proof,
-  that the message meets CORE-M-13, that it is inside its time window, that it is meant for
-  this agent or for anyone, and that it is not a changed copy of a message already seen.
-  That is all the integrity of a public request means. Nothing is established about who
-  sent it or whether it was altered on the way, and no key is involved. The result is
-  recorded with the code `unsigned-public-request` and never with `intact`. What is
-  admitted is a question and nothing else. The agent MUST NOT keep any of it as a fact,
-  rely on it as a claim, or treat it as made on anyone's behalf, and MUST NOT give in
-  answer anything it does not offer to everyone. The questions of source, terms and
-  fitness do not arise, and neither does representation (CORE-E-8). The answer is a
-  verifiable message with a proof, meant for anyone. A message without a proof that does
-  not meet this clause is refused. The reason follows one order of precedence, and the
-  first that applies is given. A message that cannot be read, or whose header lacks a
-  field of CORE-M-2 or CORE-M-3, fails as any message does, with the code for that
-  failure. A message that is not eligible, because the configuration does not list its
-  kind or because it names or carries what CORE-M-13 forbids, is refused with
-  `unsigned-not-allowed`. An eligible request meant for another agent is refused with
-  `wrong-audience`. One outside its time window is refused with `expired`. One that
-  reuses an identifier with different content is refused with `replay-conflict`. A
-  conformance test asserts `expired` for a public request that is late and otherwise
-  eligible, and `unsigned-not-allowed` for a late request of a kind that is not listed.
+- **CORE-E-1.** An agent MUST NOT admit content from a message unless all of the following are
+  established. *Integrity:* the message is intact, is inside its time window, is meant for this
+  agent or for anyone, and is not a changed copy of a message already seen, and the key that
+  signed it was found through the identity profile in force and not taken from the message
+  alone. Where the commitments profile permits, the closing of the answer's time window does not
+  bar an otherwise admissible final answer from the verified offeror to an exact recorded
+  `accept` still awaiting its final answer. *Source:* for each claim the agent will rely on, the
+  source is accepted as an authority for that kind of claim, about that subject, for the current
+  purpose. *Representation and authority:* where the sender acts for a principal, its authority
+  traces back to that principal, covers the requested action, purpose and recipient, and has not
+  expired or been withdrawn. A `refuse`, `unsupported` or `indeterminate` that carries no claim
+  or data and withdraws no offer needs no authority and has only the effect CORE-M-12 allows. A
+  mandate that comes with it gives no authority, and the agent MUST NOT keep it as one. *Terms:*
+  the agent can keep every prohibition and every duty in the terms attached to the content, and
+  those terms allow the use it intends. *Fitness:* each item is good enough for the task, which
+  means fresh enough, produced in an acceptable way, sure enough and complete enough.
+- **CORE-E-1a. Public requests.** A public request (CORE-M-13) is the one case in which an agent
+  admits content from a message that has no proof. Before it does, it MUST establish that the
+  configuration the header names allows a request of this kind without a proof, that the message
+  meets CORE-M-13, that it is inside its time window, that it is meant for this agent or for
+  anyone, and that it is not a changed copy of a message already seen. That is all the integrity
+  of a public request means. Nothing is established about who sent it or whether it was altered
+  on the way, and no key is involved. The result is recorded as §9 requires and never with
+  `intact`. What is admitted is a question and nothing else. The agent MUST NOT keep any of it
+  as a fact, rely on it as a claim, or treat it as made on anyone's behalf, and MUST NOT give in
+  answer anything it does not offer to everyone. The questions of source, terms and fitness do
+  not arise, and neither does representation (CORE-E-8). The answer is a verifiable message with
+  a proof, meant for anyone. A message without a proof that does not meet this clause is
+  refused. The reason follows one order of precedence, and the first that applies is given. A
+  message that cannot be read, or whose header lacks a field of CORE-M-2 or CORE-M-3, fails as
+  any message does, with the code for that failure. A message that is not eligible, because the
+  configuration does not list its kind or because it names or carries what CORE-M-13 forbids, is
+  refused with `unsigned-not-allowed`. An eligible request meant for another agent is refused
+  with `wrong-audience`. One outside its time window is refused with `expired`. One that reuses
+  an identifier with different content is refused with `replay-conflict`. A conformance test
+  asserts `expired` for a public request that is late and otherwise eligible, and
+  `unsigned-not-allowed` for a late request of a kind that is not listed.
 - **CORE-E-2.** Content that is not admitted has no effect. An agent MUST NOT keep it as a
   fact, rely on it, pass it on, or act on it as a request. An action that depends on a claim
   that was not admitted MUST NOT be taken. One statement in a message can fail while others
@@ -756,7 +754,7 @@ renamed. A code listed in two groups is one concept with two broader groups.
 | Outbound mandate limits and step-up authorization | `approval-required`, `approval-denied`, `limit-exceeded`, `budget-exceeded`, `stopped-by-principal` |
 | Accountability | `evidence-invalid`, `evidence-missing`, `record-unavailable`, `derivation-not-verified` |
 | Execution | `execution-failed`, `result-uncertain` |
-| Pass | `intact`, `source-accepted`, `authority-valid`, `terms-acceptable`, `fit-for-use`, `within-mandate`, `recipient-established`, `minimal-disclosure`, `terms-allow`, `within-limits`, `approval-given`, `evidence-complete`, `established-earlier` |
+| Pass | `intact`, `fits-conversation`, `source-accepted`, `authority-valid`, `terms-acceptable`, `fit-for-use`, `within-mandate`, `recipient-established`, `minimal-disclosure`, `terms-allow`, `within-limits`, `approval-given`, `evidence-complete`, `established-earlier` |
 | Not applicable | `no-action`, `no-claims`, `no-principal`, `no-data`, `no-personal-data` |
 
 A check that fails because something it depends on was refused, or could not be established,
@@ -768,27 +766,20 @@ be sent (CORE-X-1).
 
 Two checks can give `assurance-insufficient`: the inbound mandate, when an approval is weaker
 than the receiver needs, and reliance, when a derived statement is assured in a weaker way than
-the receiver accepts (DER-13a). The code's published definition covers both. The next version
-of the registry lists it under Reliance as well.
+the receiver accepts (DER-13a). The code's published definition covers both. Through reason
+codes 0.2 the registry lists it under Inbound mandate.
 
-One code is defined by this revision and is not yet in the table or in the published
-registry: `unsigned-public-request`, in the Pass group, with the IRI
-`https://answerableagents.org/ns/reason-codes/unsigned-public-request` (MW-1a). It means that a message with
-no proof was accepted as a public request under CORE-E-1a: its form, time window, audience
-and identifier were checked, and nothing was established about its sender or about
-alteration on the way. The published registry (`reason-codes/0.1`) and `public-read/0.1`
-are fixed and are not edited. The code joins the table in the next version of the
-registry, and a public read configuration, `public-read/0.2`, pins that version. Codes of
-the Pass group are recorded and never sent (CORE-X-2a, CORE-X-4), so no version of the
-message context needs to define it: the message context defines no Pass code today, and
-`intact` is recorded without it. The requirement of CORE-E-1a to record this code binds
-under a configuration that pins a registry version that lists it. Under `public-read/0.1`
-the pinned registry has no code that says what CORE-E-1a requires, so no implementation
-can meet that part of CORE-E-1a under that version. An implementation there records the
-nearest code its pinned registry gives, and its claim says that the recording rule of
-CORE-E-1a is not met (CF-10). The rest of CORE-E-1a applies under every version. The
-code's IRI sits beside the IRIs of the group concepts, such as
-`https://answerableagents.org/ns/reason-codes/pass`; a code is never given a group's name.
+`unsigned-public-request` is a Pass code with the IRI
+`https://answerableagents.org/ns/reason-codes/unsigned-public-request` (MW-1a). It means that a
+message with no proof was accepted as a public request under CORE-E-1a. Its form, time window,
+audience and identifier were checked, and nothing was established about its sender or about
+alteration on the way. `unsigned-public-request` is outside the published registry through
+reason codes 0.2. The recording requirement applies when a public-read configuration fixes a
+registry version that lists it. If the pinned registry omits it, use the nearest pinned Pass
+code and disclose the recording gap under CF-10, as for `public-read/0.1`. Under checks 0.2,
+when the pinned registry omits `unsigned-public-request`, use `evidence-complete` for the
+finding that the request carried what the receiver needed to check it. The rest of CORE-E-1a
+still applies. Pass codes are recorded and never sent (CORE-X-2a, CORE-X-4).
 
 A question that is established carries a code from the Pass group, so that every entry for a
 question has a reason code (CORE-R-2). The codes in the last group are the only ones a
@@ -944,3 +935,16 @@ and the published traces do not show them.
   is about is withdrawn.
 - CORE-E-1 says that a notice which only ends the exchange needs no authority. The text asked
   for a valid mandate even on a refusal.
+
+## Revisions of 30 December 2026
+
+These changes bind configuration versions first published after this revision. Previously published
+configuration versions keep their prior Core rules (CORE-L-15).
+
+- Section 9 adds `fits-conversation` in version 0.2 of the reason codes and states the fallback
+  for a public request whose pinned registry omits `unsigned-public-request`.
+- CORE-M-2 and CORE-E-1 allow an otherwise admissible final answer to an exact recorded `accept`
+  to arrive after the answer's time window. As an exception to CORE-X-2, reason codes 0.2
+  extends `intact` to such answers. A configuration that selects `signed-offer-acceptance` 0.2
+  MUST fix core reason codes 0.2.
+- CORE-M-12 and CORE-E-1 recognize the effects the commitments profile gives a notice.

@@ -58,7 +58,7 @@ rule:hold-approved a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder 
 rule:held-message-expired a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-C-7;
     ans:outcome o:refuse;
     ans:recordReason r:expired;
-    rdfs:comment "After a yes to an open hold, test the message’s window when the new gate run starts. If it has closed, refuse with expired in that run. Under signed-offer-acceptance 0.2, disregard envelope expiry for the offeror’s verified final answer to the matching accept.".
+    rdfs:comment "After a yes to an open hold, test the message's window when the new gate run starts. If it has closed, refuse with expired unless CORE-IN-2 permits late admission. When CORE-IN-2 permits late admission, continue with replay and the other inbound checks.".
 rule:held-message-denied a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-C-7;
     ans:outcome o:refuse;
     ans:recordReason r:approval-denied;
@@ -87,7 +87,7 @@ rule:held-action-offer-withdrawn a ans:CheckRule; vs:term_status "unstable"; ans
 # ---- Section 5.2. Deliveries of an identifier that was seen before (CORE-IN-2a) ----
 # All three come after the proof, the audience and the time window: see rule:delivery-order.
 rule:identical-retry a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-IN-2a;
-    rdfs:comment "The delivery has passed the applicable stages of “Reading a document,” including the root shape check. Its proof verifies, or it is a public request that satisfies CORE-M-13 and the conditions of CORE-E-1a that precede replay. The audience check passes, the time window holds or the governing commitments profile disregards envelope expiry for this delivery, the replay key has been seen, and the digest is the same. This rule excludes the fresh evaluation governed by rule:pending-step-at-resolution. Otherwise the inbound gate gives no verdict or outcome, evaluates nothing again and repeats no effect. rule:retry-reply governs an ordinary stored reply. rule:accept-final-answer governs the stored final answer due under signed-offer-acceptance 0.2.".
+    rdfs:comment "The delivery passed reading, proof where required, audience and the applicable time-window check. The replay key and structured message digest match the earlier delivery. Use rule:pending-step-at-resolution for a still-unused step after resolution, and rule:conversation-waits for the conditions of a competing acceptance's provisional reply. If the decision that acceptance waited behind has ended and the acceptance still has no final answer, evaluate the eligible retry afresh. In other cases give no new inbound verdict or outcome and repeat no effect. Use rule:accept-final-answer or rule:settled-offer-other-accept for a final answer due, and rule:retry-reply for an ordinary stored reply.".
 rule:retry-reply a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-IN-2a, c:CORE-OUT-12;
     rdfs:comment "The receiver may resend the reply it gave on the original evaluation of an ordinary identical retry, unchanged and under the same identifier. If that evaluation is unfinished or held, there is no reply from it to resend yet. A resend is a new outbound gate run under CORE-OUT-12 and rule:outgoing. Send only when the agent is running, the mandate under which the reply was sent is still in force, and the applicable outbound checks allow dispatch. Record the gate run. If it stops, send nothing and record the reason. Where rule:accept-final-answer applies, it decides which answer is due.".
 rule:conflicting-reuse a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-IN-2a;
@@ -95,7 +95,7 @@ rule:conflicting-reuse a ans:CheckRule; vs:term_status "unstable"; ans:appliesUn
     ans:givesVerdict v:fail;
     ans:verdictReason r:replay-conflict;
     ans:outcome o:refuse;
-    rdfs:comment "The message has passed the applicable reading stages in “Reading a document,” including the root shape check. The proof verifies, or the message is a public request that meets CORE-M-13 and the conditions of CORE-E-1a that come before replay. The audience and the time window hold, the replay key has been seen, and the digest differs. The first message, its outcome and its reply stand.".
+    rdfs:comment "The delivery passed reading, proof where required, audience and the applicable time-window check, including the late-final-answer exception where it applies. The replay key has been seen and the structured message digest differs. Refuse with replay-conflict. The first message, its outcome and its reply stand.".
 rule:single-use-value a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-IN-2a;
     ans:givesVerdict v:fail;
     ans:verdictReason r:replay-conflict;
@@ -106,7 +106,7 @@ rule:notice-without-authority a ans:CheckRule; vs:term_status "unstable"; ans:ap
     ans:atCheck check:authority;
     ans:givesVerdict v:not-applicable;
     ans:verdictReason ok:no-action;
-    rdfs:comment "A refuse, an unsupported or an indeterminate that carries no claim and no data and withdraws no offer, so that it only ends the exchange. The verdict is the same when its mandate is missing, has expired, has been withdrawn or names another key. A mandate that comes with it gives no authority and is not kept as one. The integrity check still applies to it, and so does the check conversation where the configuration has it. A refuse that withdraws an offer is not such a notice, and CORE-IN-7 applies to it.".
+    rdfs:comment "A refuse, an unsupported or an indeterminate that carries no claim and no data and withdraws no offer, which CORE-E-1 exempts from authority. The verdict is the same when its mandate is missing, has expired, has been withdrawn or names another key. A mandate that comes with it gives no authority and is not kept as one. The integrity check still applies to it, and so does the check conversation where the configuration has it. A refuse that withdraws an offer is not such a notice, and CORE-IN-7 applies to it.".
 rule:unknown-sender-asked a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-IN-19;
     ans:atCheck check:source;
     ans:givesVerdict v:ask-principal;
@@ -185,23 +185,50 @@ rule:mandate ans:givesWayTo rule:end-own-access.
 under:conversation-check a ans:Applicability; rdfs:label "The check conversation";
     dcterms:conformsTo <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
     ans:excludesVersion <https://answerableagents.org/ns/config/baseline/0.1>, <https://answerableagents.org/ns/config/public-read/0.1>, <https://answerableagents.org/ns/config/entry-email/0.1>;
-    rdfs:comment "A configuration that fixes a version of the list of checks with the check conversation, and of the reason codes with fits-conversation. Under one that fixes the versions published before them, a gate run has no verdict of this check.".
-rule:conversation-fits a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:conversation-check; ans:quotes "One more named check runs after integrity and before the trust framework check.", "A public request opens a conversation.",
-        "The message opens a conversation, or it belongs to one that its sender is a party to and that is still open. It is of a kind that can come next, and the message it refers to exists. The operation it names is one the receiver offers, and a digest of terms it gives is the digest of those terms.",
-        "The next version of the list of checks (`https://answerableagents.org/ns/checks`) adds `conversation`, and the next version of the reason codes adds its pass code, `fits-conversation`.";
+    rdfs:comment "A configuration that fixes version 0.2 of the list of checks, which has the check conversation. It then also fixes version 0.2 of the reason codes, which has fits-conversation, and the list of codes that profiles add. Under one that fixes version 0.1 of the list of checks, or none, a gate run has no verdict of this check.".
+rule:conversation-fits a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:conversation-check;
+    ans:quotes "Under checks 0.2, `conversation` runs in ordinary inbound evaluation after integrity passes and before the trust framework check.",
+        "A message that fits gives `pass` with `fits-conversation`.",
+        "A `describe`, `propose` or `invoke` can open an exchange under a new identifier, subject to the applicable rules. An eligible public request can open an exchange. Otherwise the message must come from the peer and be a permitted next step under the applicable message and profile rules. An `inReplyTo` field, when present, must name an earlier message in that exchange. A `description` must name its `describe` in `inReplyTo`. Check body references, requested operations and terms digests under the applicable rules.",
+        "Use the retained acceptance record to check the peer and references of a matching final answer to an `accept` still awaiting that answer. Closure alone does not make the answer fail or require a new exchange. The commitments profile governs when a withdrawal may cross an acceptance. A named approval request addressed to its approver needs no open exchange with the requester.";
+    ans:atCheck check:conversation;
     ans:givesVerdict v:pass;
-    rdfs:comment "The inbound check conversation. The message opens a conversation, or it belongs to one that its sender is a party to and that is still open. It is of a kind that can come next, the message it refers to exists, the receiver offers the operation it names, and a digest of terms it gives is the digest of those terms. A public request opens a conversation. The reason is fits-conversation, which the next version of the registry adds. The check has no address in a published list yet, so this rule names it only here.".
-rule:conversation-misfit a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:conversation-check; ans:quotes "Anything else gives `fail`, and the outcome is refuse. The code is the first of these that applies: `protocol-violation` when the sender is not a party to the conversation or it does not exist, `conversation-closed` when it has ended, `unsupported-operation` when the receiver does not offer the operation, `terms-digest-mismatch` when the digest is not that of the terms, and `protocol-violation` for any other misfit.";
+    rdfs:comment "A permitted opening fits. Otherwise the peer, the next step, the references, the requested operation and the terms digest must fit under the applicable rules. Check a description against its describe. Use the retained record for a matching final answer to an acceptance still awaiting it, including after closure. Apply the commitments rule for a crossing withdrawal. A named approval request addressed to its approver needs no open exchange with the requester. The pass reason is fits-conversation.".
+rule:conversation-waits a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:conversation-check;
+    ans:quotes "Under `signed-offer-acceptance` 0.2, after integrity passes and before the fit-failure list, a different `accept` from the verified offeree for the same unsettled offer gives `indeterminate` with `missing-context` while a live decision on the first `accept` is pending. This rule also applies after the offer's deadline. The outcome of this run is `refuse`. Commitments §4 governs the provisional reply.";
+    ans:atCheck check:conversation;
+    ans:givesVerdict v:indeterminate;
+    ans:verdictReason r:missing-context;
+    ans:outcome o:refuse;
+    rdfs:comment "This is the only indeterminate case at conversation. After integrity passes, a different acceptance from the verified offeree waits behind a live decision on the same unsettled offer, including after the offer's deadline. End the run with refuse and give the provisional reply under Commitments §4. The reply changes no offer, agreement or conversation. Evaluate an eligible identical retry afresh once the decision it waited behind has ended if the acceptance still has no final answer.".
+rule:conversation-misfit a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:conversation-check;
+    ans:quotes "A message that neither fits nor waits gives `fail` and ends the run with `refuse`. Use the first applicable code in this list.",
+        "`capacity` applies when the message or an otherwise eligible reply needs a new exchange and there is no room.",
+        "`protocol-violation` applies when a non-opening message names no exchange of its sender or when an opening names an exchange of another peer.",
+        "`conversation-closed` applies when the exchange has ended for this message, including when an acceptance names an offer whose signed record alone remains.",
+        "`unsupported-operation` applies when the receiver cannot handle the requested invocation or proposal.",
+        "`terms-digest-mismatch` applies when a proposal's digest differs from its terms or an acceptance's digest differs from the open offer.",
+        "`no-agreement` applies when an invocation names an agreement absent from or different from the one in the exchange. For an otherwise fitting request for a step under either agreement in a pending replacement or early end, neither absence nor a different agreement in the exchange gives `no-agreement`. Apply the waiting and reevaluation rule in Commitments §4.",
+        "`protocol-violation` applies to any other misfit, including exceeding the per-conversation message limit.",
+        "For a proposal whose link and round otherwise fit, apply the profile's round limit before the per-conversation message limit.",
+        "Apply the commitments rules for a settled offer before this list. An invalid withdrawal gives `protocol-violation` before the closed-exchange test. For an acceptance of an open offer, apply the deadline rule of the commitments profile in force after the peer, closure and digest checks and before the remaining fit checks.",
+        "An `accept` after the offer's time is refused with `expired`.",
+        "Refuse a wrong link or round with `protocol-violation` and a valid round above the applicable limit with `round-limit`.";
+    ans:atCheck check:conversation;
     ans:givesVerdict v:fail;
     ans:outcome o:refuse;
     ans:orderedCases (
-        [ ans:verdictReason r:protocol-violation; rdfs:comment "The sender is not a party to the conversation, or it does not exist." ]
-        [ ans:verdictReason r:conversation-closed; rdfs:comment "The conversation has ended." ]
-        [ ans:verdictReason r:unsupported-operation; rdfs:comment "The receiver does not offer the operation." ]
-        [ ans:verdictReason r:terms-digest-mismatch; rdfs:comment "The digest is not that of the terms." ]
-        [ ans:verdictReason r:protocol-violation; rdfs:comment "Any other misfit." ]
+        [ ans:verdictReason r:capacity; rdfs:comment "The message, or a reply to it that is otherwise allowed, needs a new exchange and there is no room." ]
+        [ ans:verdictReason r:protocol-violation; rdfs:comment "A message that opens nothing names no exchange of its sender, an opening names an exchange of another peer, or a withdrawal is invalid." ]
+        [ ans:verdictReason r:conversation-closed; rdfs:comment "The exchange has ended for this message." ]
+        [ ans:verdictReason r:unsupported-operation; rdfs:comment "The receiver cannot handle the requested invocation or proposal." ]
+        [ ans:verdictReason r:terms-digest-mismatch; rdfs:comment "The digest of a proposal differs from its terms, or that of an acceptance differs from the open offer." ]
+        [ ans:verdictReason r:expired; rdfs:comment "After the peer, closure and digest checks, the acceptance misses the deadline of the open offer under the applicable commitments profile. Neither the settled-offer rule nor rule:conversation-waits applies." ]
+        [ ans:verdictReason r:no-agreement; rdfs:comment "The invocation names an agreement absent from or different from the one in the exchange. Neither absence nor difference fails an otherwise fitting request for a step under either agreement in a pending replacement or early end. Apply rule:pending-step-at-resolution." ]
+        [ ans:verdictReason r:round-limit; rdfs:comment "The proposal’s link and round otherwise fit, but the round exceeds the applicable profile limit." ]
+        [ ans:verdictReason r:protocol-violation; rdfs:comment "Any other misfit, also a message over the limit of the conversation. For a proposal whose link and round otherwise fit, the round limit of the profile comes before that limit." ]
     );
-    rdfs:comment "The inbound check conversation, where rule:conversation-fits does not hold. The first case that applies gives the reason. The commitments profile in force can name another code for a case of its own, such as expired for an acceptance after the offer's time, and it says when a withdrawal still fits. Test the ordinary conversation conditions independently of the precedence links. An offer deadline alone is decided by rule:offer-deadline. A stranger gets the same code for a conversation of others as for one that does not exist. Only a message that opens a conversation under an identifier already in use shows that it is in use. A kind or a configuration that the receiver does not support, a step down and the limit on rounds are not part of this check.".
+    rdfs:comment "The inbound check conversation, where neither rule:conversation-fits nor rule:conversation-waits holds. The first case that applies gives the reason. The rules of the commitments profile for a settled offer come before the list. Integrity, a repeat of a message, a kind or a configuration that the receiver does not support, a step down and the limit on rounds have rules of their own.".
 rule:source-not-yet-registered a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-29-december; ans:quotes "A list that names a source which no one the agent trusts has registered yet is not empty: the failure, with `source-unknown`, is replaceable, because the other side may be able to get that source registered.";
     ans:outcome o:ask-more;
     ans:replyReason r:source-unknown;

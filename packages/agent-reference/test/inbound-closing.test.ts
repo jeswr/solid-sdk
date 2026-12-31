@@ -4,10 +4,14 @@ import { expect, it, vi } from "vitest";
 import { openConversation, transition } from "../src/core/conversation.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { Message } from "../src/core/types.js";
-import { CONFIG_ED25519 } from "../src/profile/configurations.js";
+import { CONFIG_ED25519, CONFIG_PUBLIC } from "../src/profile/configurations.js";
 import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
+import { AgentRuntime } from "../src/runtime/agent.js";
 import type { HandlerContext, OperationHandler } from "../src/runtime/operations.js";
 import { Cast, craftSigned, mandateOf, signClaim } from "../src/scenarios/common.js";
+import { BASELINE } from "../src/suites/baseline.js";
+import type { Configuration } from "../src/suites/registry.js";
+import { fixingChecks } from "./helpers/checks-version.js";
 import {
   controlsFixture,
   operation,
@@ -382,6 +386,59 @@ it.each([
       reason: "fits-conversation",
     });
   else expect(checks.some((e) => e.check === "conversation")).toBe(false);
+  runtime.close();
+});
+
+it.each([
+  "default",
+  "configuration of a wire identifier",
+])("starts no agent with versions that it does not implement (%s)", async (place) => {
+  const f = await controlsFixture();
+  const make = (configuration: Configuration) =>
+    f.make({
+      gates:
+        place === "default"
+          ? { configuration }
+          : { configuration: BASELINE, configurations: { [CONFIG_ED25519]: configuration } },
+    });
+  const save = vi.spyOn(f.store, "save");
+  const append = vi.spyOn(f.ledger, "append");
+  await expect(make(fixingChecks("0.2"))).rejects.toThrow(/does not implement .*checks\/0\.2/);
+  const commitments = { ...BASELINE.versions, commitments: "0.2" };
+  const reasons = "https://answerableagents.org/ns/vocab/reason-codes/0.2";
+  await expect(
+    make({ ...BASELINE, versions: commitments, vocabularies: [reasons] }),
+  ).rejects.toThrow(/signed-offer-acceptance 0\.2 with .*reason-codes\/0\.2/);
+  expect(save).not.toHaveBeenCalled();
+  expect(append).not.toHaveBeenCalled();
+  const { vocabularies: _, ...unpinned } = BASELINE;
+  for (const configuration of [
+    fixingChecks("0.1"),
+    unpinned,
+    { ...BASELINE, versions: commitments },
+  ])
+    (await make(configuration)).close();
+});
+
+it("checks and uses one copy of the configurations that the host passes", async () => {
+  const f = await controlsFixture();
+  const mine = fixingChecks("0.1");
+  const other = fixingChecks("0.1");
+  const { create } = AgentRuntime;
+  const spy = vi.spyOn(AgentRuntime, "create").mockImplementation((options, recorded) => {
+    const making = create.call(AgentRuntime, options, recorded);
+    // The host changes its own objects while the agent is still being made.
+    for (const changed of [mine, other])
+      Object.assign(changed, { vocabularies: fixingChecks("0.2").vocabularies });
+    return making;
+  });
+  const runtime = await f.make({
+    gates: { configuration: mine, configurations: { [CONFIG_PUBLIC]: other } },
+  });
+  spy.mockRestore();
+  const { configuration, configurations } = required(runtime["options"].gates);
+  for (const used of [configuration, configurations?.[CONFIG_PUBLIC]])
+    expect(used?.vocabularies).toEqual(fixingChecks("0.1").vocabularies);
   runtime.close();
 });
 

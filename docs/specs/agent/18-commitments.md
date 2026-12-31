@@ -27,9 +27,17 @@ does not apply to a settlement profile whose text does not name it. Version 0.2 
 names a term for the agreement that a proposal replaces.
 
 Revised 29 December 2026: `signed-offer-acceptance` 0.2 says what a refused `accept` leaves in
-effect, what happens when both parties propose a change at once, and what a step that arrives
-too early gets. It also gives every `accept` one signed answer, which counts whenever it
-arrives, and says what tells two agreements on like terms apart.
+effect, what happens when both parties propose a change at once, what a step that arrives too
+early gets, and what tells two agreements on like terms apart. It also gives a verified `accept`
+one final answer. That answer can still be admitted after its own time window closes, subject to
+the applicable inbound checks.
+
+Revised 30 December 2026: `signed-offer-acceptance` 0.2 says how rounds are counted, when a
+competing `accept` gets a provisional reply, and that a `refuse` voids only the agreement of the
+`accept` it names. The final-answer rule also governs retries of a pending replacement or early
+end. For configurations that fix checks 0.2 or select `signed-offer-acceptance` 0.2 together
+with core reason codes 0.2, CM-4 requires a new `propose` for different terms. Other
+configurations follow the earlier CM-4 rule.
 
 **Question: what was agreed, and is it binding?**
 
@@ -55,8 +63,10 @@ when.
 - **CM-3. The terms digest.** How the exact terms are identified, so that both sides can be
   shown to have agreed to the same thing (CORE-M-7).
 - **CM-4. The acceptance.** How acceptance refers to the offer, who can accept, and what
-  authority the acceptance carries with it. Acceptance of terms that differ from the offer
-  in any way is a new offer.
+  authority the acceptance carries with it. Under checks 0.2 or under `signed-offer-acceptance`
+  0.2 with core reason codes 0.2, a party that wants different terms MUST send a new `propose`.
+  Under other configurations, acceptance of terms that differ from the offer in any way is a new
+  offer.
 - **CM-5. Approval.** Which commitments need approval and which need the principal's own
   approval. How approval is bound to the terms digest (CORE-OUT-7). The mandate identifies
   the authorized approver.
@@ -75,7 +85,9 @@ when.
 
 Outbound mandate, including limits and any need for step-up authorization, for making or
 accepting an offer. Inbound mandate, for checking that an acceptance was made with
-authority to commit. Outbound accountability, for the record of what was agreed.
+authority to commit. Outbound accountability, for the record of what was agreed. Under checks
+0.2, the inbound conversation check draws on this layer for offer, acceptance and withdrawal
+rules.
 
 ## Profiles
 
@@ -86,15 +98,14 @@ authority to commit. Outbound accountability, for the record of what was agreed.
 
 ### `signed-offer-acceptance`
 
-*Versions.* The four ways an agreement ends, the rule to read the state of an agreement before
-each step, and the pending rule, all added on 15 December 2026, and the rule on the purpose of
-later messages and the `replaces` term, added on 28 December 2026, and the rules for a refused
-`accept`, for its one answer, for like terms and for a step that arrives too early, added on
-29 December 2026, are version 0.2 of
-`signed-offer-acceptance`. Version 0.1 is the text its registry entry pins (`ans:definedAt`),
-and it is unchanged (CORE-L-15): a configuration that selects version 0.1 is not bound by them.
-Version 0.2 has no description in the registry on 29 December 2026, so it cannot yet be
-selected.
+*Versions.* Version 0.2 includes the agreement-state, end and pending rules added on 15 December
+2026, the purpose and `replaces` rules added on 28 December 2026, the acceptance and
+pending-step rules added on 29 December 2026, and the rounds, competing-acceptance,
+exact-refusal and pending-retry rules revised on 30 December 2026. Version 0.1 is the text its
+registry entry pins (`ans:definedAt`) and is unchanged (CORE-L-15). As an exception to CORE-X-2,
+reason codes 0.2 extends `intact` to otherwise intact final answers admitted late. A
+configuration that selects `signed-offer-acceptance` 0.2 MUST fix core reason codes 0.2. As of
+30 December 2026, version 0.2 has no registry description and cannot yet be selected.
 
 Two messages make an agreement.
 
@@ -108,26 +119,44 @@ From the moment the offeror admits the `accept`, both are bound. Each side holds
 messages, and each can show the agreement to a third party without the other's help. The
 offeror answers the `accept` with a `receipt` so that the acceptor knows it arrived.
 
+- The first offer of terms in a negotiation MUST have round 1 and no `counters`. A proposal to
+  change or end an agreement starts a new negotiation unless it counters an offer in that
+  negotiation. A counter-offer MUST name the other party's current offer in the same negotiation
+  in `counters` and use its round plus one. An admitted counter-offer supersedes the offer it
+  names. Refuse a wrong link or round with `protocol-violation` and a valid round above the
+  applicable limit with `round-limit`. A counter-offer need not be about the same operation,
+  unless the domain profile says so.
+- The next two refusal rules apply only when neither the competing-acceptance rule nor the
+  settled-offer rule below applies.
 - An `accept` whose digest does not match the offer is refused with `terms-digest-mismatch`.
 - An `accept` after the offer's time is refused with `expired`.
-- An `accept` has one final answer. The offeror answers every verified `accept` of its own offer,
-  from the party it made the offer to, with a signed `receipt` when it admits it and with a
-  signed `refuse` that names it when it does not, whatever the reason: also when the `accept`
+- An `accept` has one final answer. The offeror answers every verified `accept` of its own
+  offer, from the party it made the offer to, with a signed `receipt` when it admits it and with
+  a signed `refuse` that names it when it does not, whatever the reason: also when the `accept`
   arrives after its own validity or the offer's, after a withdrawal, or after the exchange is
-  closed. The acceptor admits this answer whenever it arrives, also after the validity of the
-  message that carries it. An `indeterminate` or a `challenge` is not a final answer: the state
-  of the agreement stays as it was.
+  closed. The acceptor admits an otherwise admissible final answer from the verified offeror to
+  its exact recorded `accept` still awaiting that answer, including after the answer's time
+  window closes (CORE-E-1 and CORE-IN-2). An `indeterminate` or a `challenge` is not a final
+  answer: the state of the agreement stays as it was.
 - The first final answer settles the offer. The offeror records its decision before it sends the
   answer. It keeps that one answer with the offer for as long as its record holds the offer,
   gives it to every repeat of that `accept`, and never changes it. Where the answer is a
-  `refuse`, the exchange closes, unless it holds an agreement that is in effect or pending, and a
-  new agreement needs a new `propose`. Any other `accept` of
-  a settled offer is refused, with `protocol-violation` where an `accept` was admitted and with
-  `conversation-closed` where none was. That refusal touches neither the agreement nor its
-  exchange, and the offeror need not keep it, because the settled offer always gives the same
-  one. While one `accept` waits for a decision, another gets `indeterminate` with
-  `missing-context`. A question to the principal about an `accept` that is declined, or that ends
-  with no answer, ends in a `refuse`.
+  `refuse`, the exchange closes, unless it holds an agreement that is in effect or pending, and
+  a new agreement needs a new `propose`. A question to the principal about an `accept` that is
+  declined, or that ends with no answer, ends in a `refuse`.
+- While a live decision on an `accept` is pending, a different `accept` of the same unsettled
+  offer from its verified offeree that passes integrity gets a provisional `indeterminate` with
+  `missing-context` naming the new `accept`. This applies after the offer's deadline as well.
+  The provisional reply leaves the offer, agreement and conversation unchanged at both ends.
+  After the decision it waited behind ends, evaluate an identical retry afresh if it passes the
+  applicable delivery checks and still has no final answer.
+- A different `accept` of a settled offer that passes the applicable delivery checks is refused
+  with `protocol-violation` where an `accept` was admitted and with `conversation-closed` where
+  none was. A first delivery after its own time window closes is refused with `expired` and gets
+  a signed final answer. An exact retry with a stored final answer follows CORE-IN-2a. That
+  refusal touches neither the
+  agreement nor its exchange, and the offeror need not keep it, because the settled offer always
+  gives the same one.
 - An answer that cannot go out yet waits and does not change. A stop by the principal, a blocked
   recipient and a limit on messages hold a final answer back as they hold back any other message.
   The offeror sends it when they no longer apply.
@@ -135,9 +164,9 @@ offeror answers the `accept` with a `receipt` so that the acceptor knows it arri
   same identifier, until it has one, the agreement ends by its own terms or by a recorded end, or the principal
   stops the agent. The offeror may never
   have received the first one, and it answers one that arrives late.
-- A verified `refuse` of an `accept` means that the agreement was never made. The acceptor
-  records it as void and stops performance, and the record accounts for effects it already
-  attempted or completed.
+- A verified `refuse` of an `accept` voids only an agreement recorded for the exact `accept`
+  it names. If there is such an agreement, the acceptor records it as void, stops performance,
+  and accounts for effects it already attempted or completed.
 - An agreement is named by the digest of its terms, so the same two parties cannot hold two
   with the same digest. A `propose` whose terms have the digest of an agreement between them
   that is in effect or pending is refused with `protocol-violation`, and so is an `accept` that
@@ -188,28 +217,24 @@ offeror answers the `accept` with a `receipt` so that the acceptor knows it arri
   void, at the time of that step (CORE-S-2). The answer is never cached across steps. A
   step under an agreement that is not in effect stops with `no-agreement`, or with
   `expired` when its time has passed.
-- A replacement or an early end is **pending** for the acceptor from the time its gate
-  lets the `accept` go until it holds the offeror's verified `receipt` for that `accept`.
-  The acceptor's record states pending, with the digest of the `accept`. The offeror is
-  never pending: its record changes when it admits the `accept`, and it sends the
-  `receipt`. While pending, the acceptor MUST NOT perform a step under the old agreement
-  or under the new one, and MUST NOT take an action with lasting effect that rests on
-  either: such a step waits. On a verified `receipt` that names the digest of the
-  `accept`, the acceptor records the old agreement as replaced or ended and the new one
-  as in effect, from the time the receipt states. With no receipt, the acceptor sends
-  the same `accept` again, unchanged and under the same identifier, and the offeror MUST
-  answer a repeated `accept` with the same `receipt`. A verified `receipt` resolves the
-  state whenever it arrives, also after the offer's validity has ended, because it shows
-  the offeror admitted the `accept` in time. A verified `refuse` from the offeror that
-  names that `accept` resolves it the other way: the old agreement is still in effect and
-  the new one was never made. The offeror MUST NOT refuse an `accept` it has admitted, and
-  MUST NOT admit one it has refused. This version defines no other message that resolves
-  it. Until one of the two arrives the state stays pending, nothing is performed under
-  either agreement, and the acceptor's gate tells its principal. The two parties MAY leave
-  the state by a new `propose` and `accept` that names both agreements. An offeror that holds
-  the old agreement as replaced by the new one admits both digests, because it cannot know
-  that its `receipt` was lost. The terms of the new agreement name the old one, so this holds
-  also when the entries about the old one have been removed from its record.
+- A replacement or an early end is **pending** for the acceptor from the time its gate lets the
+  `accept` go until it admits the offeror's final `receipt` or `refuse` for that `accept`. The
+  acceptor's record states pending, with the digest of the `accept`. The offeror is never
+  pending: its record changes when it admits the `accept`, and it sends the `receipt`. While
+  pending, the acceptor MUST NOT perform a step under the old or the new agreement or take an
+  action with lasting effect that rests on either. On an admitted `receipt` that names the
+  digest of the `accept`, the acceptor records the old agreement as replaced or ended and the
+  new one as in effect, from the time the receipt states. A receipt can resolve the state after
+  the offer's validity has ended. An admitted `refuse` from the offeror that names that `accept`
+  leaves the old agreement in effect and the new one unmade. The acceptor and offeror follow the
+  retry and final-answer rules above. The offeror MUST NOT refuse an `accept` it has admitted,
+  and MUST NOT admit one it has refused. Until one of those answers arrives the state stays
+  pending, nothing is performed under either agreement, and the acceptor's gate tells its
+  principal. The two parties MAY leave the state by a new `propose` and `accept` that names both
+  agreements. An offeror that holds the old agreement as replaced by the new one admits both
+  digests, because it cannot know that its `receipt` was lost. The terms of the new agreement
+  name the old one, so this holds also when the entries about the old one have been removed from
+  its record.
 - The offeror refuses an `accept` with `no-agreement` when the agreement it would replace
   or end is not in effect in its own record. So where each party has accepted the other's
   replacement of the same agreement, both are refused, and the old agreement stands.
@@ -253,7 +278,8 @@ What the next version fixes:
   under `signed-offer-acceptance`. The terms digest (CM-3) is the digest of the terms
   that are the credential's subject, computed as under `signed-offer-acceptance`, and
   the `propose` and the `accept` both carry it. A credential whose subject, parties,
-  issuer or status entry differ from the offer in any way is a new offer (CM-4).
+  issuer or status entry differ from the offer in any way does not accept it. A party that
+  wants it so MUST send a new offer (CM-4).
 - **When both are bound.** From the moment the offeror admits the `accept` that carries
   the credential with both proofs verified (CM-6). That is the same event as under
   `signed-offer-acceptance`. Each side then holds the one credential with both proofs.

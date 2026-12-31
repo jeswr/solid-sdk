@@ -76,7 +76,7 @@ service answers it only from what its description offers to everyone (DA-18).
 - **BL-14. Public requests under `public-read/0.1`.** The public read configuration lists
   two kinds of request that may travel without a proof: `describe` and `invoke`. A request
   of either kind with no proof is a public request (CORE-M-13) and is checked under
-  CORE-E-1a. Its integrity result is `unsigned-public-request`. The `jws` profile that the
+  CORE-E-1a. Record the integrity result under Answerable Core §9. The `jws` profile that the
   configuration selects applies to every message that carries a proof, which includes
   every answer the service gives. The asker verifies an answer with a key for the service
   that it has pinned or found through the register chain, as under the baseline. The
@@ -85,8 +85,8 @@ service answers it only from what its description offers to everyone (DA-18).
   Two things about `public-read/0.1` are known gaps, and a claim under it says so
   (CF-10). The registry version it pins does not list `unsigned-public-request`, so the
   recording rule of CORE-E-1a cannot be met under this version. The code is recorded and
-  never sent, so it needs no new message context; it is to be pinned through the next
-  registry version by `public-read/0.2`, and `public-read/0.1` is not
+  never sent, so it needs no new message context. Its use begins with a public-read
+  configuration that fixes a registry version that lists it. `public-read/0.1` is not
   edited (Answerable Core, section 9). And the `direct-http` binding of the reference
   implementation rejects every message without a proof, so it does not yet carry a
   public request.

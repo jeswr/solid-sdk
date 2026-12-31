@@ -17,8 +17,8 @@
 # ---- Reason codes (Answerable Core, section 9) ----
 
 <https://answerableagents.org/ns/reason-codes> a skos:ConceptScheme ;
-    owl:versionInfo "0.1" ;
-    dcterms:hasVersion <https://answerableagents.org/ns/vocab/reason-codes/0.1> ;
+    owl:versionInfo "0.2" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/vocab/reason-codes/0.2> ;
     skos:prefLabel "Answerable Core reason codes"@en ;
     skos:definition "The registry of reason codes in section 9 of Answerable Core. A reason code explains a result. It never grants anything."@en ;
     dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/01-core.md#9-reason-codes> .
@@ -556,7 +556,14 @@
     skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
     skos:notation "intact" ;
     skos:prefLabel "Intact"@en ;
-    skos:definition "The message is intact, inside its time window, meant for this agent or for anyone, and its key was found through the identity profile in force."@en ;
+    skos:definition "The message is intact, inside its time window or admissible late under CORE-IN-2, meant for this agent or for anyone, and its key was found through the identity profile in force."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/pass> .
+
+<https://w3id.org/jeswr/awp#result/fits-conversation> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "fits-conversation" ;
+    skos:prefLabel "Fits conversation"@en ;
+    skos:definition "The message satisfies the conversation fit rules in Decision Semantics §5.2."@en ;
     skos:broader <https://answerableagents.org/ns/reason-codes/pass> .
 
 <https://w3id.org/jeswr/awp#result/authority-valid> a skos:Concept ;
@@ -1069,8 +1076,8 @@
 # ---- Checks (Answerable Decision Semantics and the reference architecture) ----
 
 <https://answerableagents.org/ns/checks> a skos:ConceptScheme ;
-    owl:versionInfo "0.1" ;
-    dcterms:hasVersion <https://answerableagents.org/ns/vocab/checks/0.1> ;
+    owl:versionInfo "0.2" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/vocab/checks/0.2> ;
     skos:prefLabel "Checks of the standard engine"@en ;
     skos:definition "The checks of Answerable Decision Semantics and the settlement checks of the commitments layer, by the trace check identifiers of the reference architecture. A closed list: an engine that claims Answerable Decision Semantics runs these and no others."@en ;
     dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/02-reference-architecture.md#trace-check-ids> .
@@ -1080,7 +1087,7 @@
     skos:topConceptOf <https://answerableagents.org/ns/checks> ;
     skos:notation "inbound" ;
     skos:prefLabel "Inbound checks"@en ;
-    skos:definition "The checks run on every message that arrives."@en .
+    skos:definition "Inbound evaluation runs the applicable checks in order, beginning with integrity."@en .
 
 <https://answerableagents.org/ns/checks/outbound> a skos:Concept ;
     skos:inScheme <https://answerableagents.org/ns/checks> ;
@@ -1100,7 +1107,14 @@
     skos:inScheme <https://answerableagents.org/ns/checks> ;
     skos:notation "integrity" ;
     skos:prefLabel "Integrity"@en ;
-    skos:definition "Inbound. Is the message intact, in its time window, meant for this agent, and signed by a key found the right way?"@en ;
+    skos:definition "Inbound. Is the message intact, in its time window or admissible late under CORE-IN-2, meant for this agent, and signed by a key found the right way?"@en ;
+    skos:broader <https://answerableagents.org/ns/checks/inbound> .
+
+<https://w3id.org/jeswr/awp#check/conversation> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/checks> ;
+    skos:notation "conversation" ;
+    skos:prefLabel "Conversation"@en ;
+    skos:definition "This inbound check decides whether the message may come next in the exchange. Under checks 0.2 it follows a successful integrity check and precedes the source check."@en ;
     skos:broader <https://answerableagents.org/ns/checks/inbound> .
 
 <https://w3id.org/jeswr/awp#check/source> a skos:Concept ;

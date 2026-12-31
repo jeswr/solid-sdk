@@ -3,14 +3,35 @@
 import { closesWaitingQuestion } from "../gates/ruled-out.ts";
 import { recordWait } from "../trace/record-wait.ts";
 import type { OutlineEntry } from "../trace/types.js";
-import type { Conditions, DecisionRule, Direction, Gate, ProseClause, Semantics } from "./load.js";
+import type {
+  Conditions,
+  DecisionRule,
+  Direction,
+  Gate,
+  ProseClause,
+  Semantics,
+  VerdictCase,
+} from "./load.js";
 
 /** One verdict. Curability and approval belong to the verdict, not to the evaluation. */
 interface Observation extends Conditions {
   check?: string;
   verdict?: string;
 }
-type Entry = OutlineEntry & { readonly outcome?: string; readonly gateRun?: number };
+type Entry = OutlineEntry & {
+  readonly outcome?: string;
+  readonly gateRun?: number;
+  /** A full trace also has these. */
+  readonly messageId?: string;
+  readonly packet?: {
+    readonly id: string;
+    readonly kind: string;
+    readonly layers: {
+      readonly header?: { readonly raw?: unknown };
+      readonly content: { readonly raw?: unknown };
+    };
+  };
+};
 export type Outline = readonly Entry[] | { readonly entries: readonly Entry[] };
 type Flag = keyof Conditions;
 const flags: Flag[] = ["curable", "canApprove"];
@@ -129,6 +150,63 @@ export function phaseOf(gate: Gate, check: string, earlier: readonly string[]) {
   return found;
 }
 
+/** Whether the limit on this check, if there is one, has the verdict. */
+function canGive(gate: Gate, check: string, verdict: string) {
+  return gate.limits.every((limit) => limit.check !== check || limit.verdicts.includes(verdict));
+}
+
+/** How many checks of the numbered order have their turn up to and including this one. A check
+ * without a number, such as `conversation`, follows the checks of the earlier phases. */
+function placeOf(gate: Gate, check: string) {
+  const index = gate.order.indexOf(check);
+  if (index >= 0) return index + 1;
+  const phase = gate.phases.findIndex((item) => item.checks.includes(check));
+  const earlier = gate.phases.slice(0, Math.max(phase, 0)).flatMap((item) => item.checks);
+  return Math.max(0, ...earlier.map((item) => gate.order.indexOf(item) + 1));
+}
+
+/** Whether no check follows this verdict of a check that has a limit. */
+const endsRun = (gate: Gate, check?: string, verdict?: string) =>
+  gate.limits.some((limit) => limit.check === check && limit.ending.includes(String(verdict)));
+
+const caseOf = (gate: Gate, check?: string, verdict?: string) =>
+  gate.cases.find((item) => item.check === check && item.verdict === verdict);
+
+/** What the messages of the trace show against the case: the kind of the message, or that no other
+ * one has the same member. Whether that other one still waits is not judged here, and where the
+ * trace leaves out the message or what came before, there is nothing to report. */
+function contradicts(
+  { waitsBehind: { kind, member } }: VerdictCase,
+  earlier: readonly Entry[],
+  { agent, messageId }: Entry,
+): string | undefined {
+  const own = earlier.filter((event) => event.agent === agent);
+  const received = own.filter((event) => event.kind === "message-in" && event.packet);
+  const packet = received.findLast((event) => event.packet?.id === messageId)?.packet;
+  if (!packet) return undefined;
+  if (packet.kind !== kind) return `the message is ${packet.kind}`;
+  const memberOf = ({ layers }: NonNullable<Entry["packet"]>) => {
+    const raw = layers.content.raw as Record<string, unknown> | undefined;
+    // A message with free text is recorded as its body beside that text.
+    const body = raw && "content" in raw ? (raw.body as typeof raw) : raw;
+    return body?.[member];
+  };
+  const value = memberOf(packet);
+  const others = received.flatMap(({ packet: other }) =>
+    other && other.kind === kind && other.id !== messageId ? [other] : [],
+  );
+  // Without the member, any of them can be the one that waits.
+  if (
+    value === undefined ||
+    !others.length ||
+    others.some((other) => memberOf(other) === undefined)
+  )
+    return undefined;
+  return others.some((other) => memberOf(other) === value)
+    ? undefined
+    : `no earlier ${kind} has the same ${member}`;
+}
+
 export interface Violation {
   kind: string;
   index: number;
@@ -142,7 +220,7 @@ interface Run {
   ordered: string[];
   phase: number;
   start: number;
-  barrier?: "after-integrity" | "after-hold";
+  barrier?: "after-integrity" | "after-hold" | "after-end" | "after-case";
 }
 
 /**
@@ -193,13 +271,21 @@ export function checkOutline(outline: Outline, model: Semantics): Violation[] {
       const restriction = gate.restrictions.find((r) => r.verdict === verdict);
       if (!verdict || !gate.verdicts.includes(verdict))
         report("verdict-direction", `${check} ${verdict}`);
-      else if (restriction && !restriction.checks.includes(String(check)))
+      else if (
+        (restriction && !restriction.checks.includes(String(check))) ||
+        !canGive(gate, String(check), verdict)
+      )
         report("verdict-check", `${check} ${verdict}`);
       if (run.barrier) report(run.barrier, String(check));
       if (gate.requiresPass && check === gate.requiresPass && verdict !== "pass")
         run.barrier = "after-integrity";
       if (restriction?.endsRun && restriction.checks.includes(String(check)))
         run.barrier = "after-hold";
+      if (endsRun(gate, check, verdict)) run.barrier = "after-end";
+      const known = caseOf(gate, check, verdict);
+      if (known && reason && known.reason !== reason)
+        report("case-reason", `${check} ${verdict} / ${reason}`);
+      if (known?.endsRun) run.barrier = "after-case";
       // Settlement has its own check family. Its reasons and verdicts still count.
       if (model.checks.some((item) => item.id === check && item.settlement)) continue;
       const phase = check ? phaseOf(gate, check, run.ordered) : undefined;
@@ -231,7 +317,7 @@ export function checkOutline(outline: Outline, model: Semantics): Violation[] {
     const success = model.outcomes.some((o) => o.id === outcome && o.verdict === "pass");
     const last = success
       ? gate.order.length
-      : Math.max(-1, ...run.ordered.map((item) => gate.order.indexOf(item))) + 1;
+      : Math.max(0, ...run.ordered.map((item) => placeOf(gate, item)));
     const missing = gate.order.slice(0, last).filter((item) => !run.ordered.includes(item));
     if (missing.length && run.checks.length) report("missing-check", missing.join(", "));
     // CORE-C-7: a hold ends in a decision of its own when denied or closed.
@@ -256,6 +342,13 @@ export function checkOutline(outline: Outline, model: Semantics): Violation[] {
     )
       report("decision-verdict", `${verdict} / ${outcome}${row ? ` (${row.name})` : ""}`);
     if (!run.checks.length) continue;
+    for (const item of run.checks) {
+      const known = caseOf(gate, item.check, item.verdict);
+      if (known && known.outcome !== outcome)
+        report("case-outcome", `${item.check} ${item.verdict} / ${outcome}`);
+      const problem = known && contradicts(known, entries.slice(0, entries.indexOf(item)), event);
+      if (problem) report("case-facts", `${item.check} ${item.verdict}: ${problem}`);
+    }
     const matches = possibleRules(model, direction, run.checks);
     if (matches.some((rule) => rule.outcome === outcome)) continue;
     if (matches.some((rule) => !rule.necessaryOnly)) {
@@ -297,7 +390,9 @@ function enumerate(model: Semantics, direction: Direction, visit: (checks: Obser
     gate.verdicts
       .filter((verdict) => {
         const restriction = gate.restrictions.find((r) => r.verdict === verdict);
-        return !restriction || restriction.checks.includes(check);
+        return (
+          (!restriction || restriction.checks.includes(check)) && canGive(gate, check, verdict)
+        );
       })
       .flatMap((verdict) => {
         const open = conditionsFor(model, direction, verdict);
@@ -316,6 +411,8 @@ function enumerate(model: Semantics, direction: Direction, visit: (checks: Obser
     const stops =
       last &&
       ((gate.requiresPass === last.check && last.verdict !== "pass") ||
+        endsRun(gate, last.check, last.verdict) ||
+        caseOf(gate, last.check, last.verdict)?.endsRun ||
         gate.restrictions.some(
           (r) => r.endsRun && r.verdict === last.verdict && r.checks.includes(String(last.check)),
         ));

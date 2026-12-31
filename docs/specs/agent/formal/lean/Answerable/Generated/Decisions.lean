@@ -12,8 +12,10 @@ deriving DecidableEq, Repr
 
 /-- The checks of the engine, settlement included (section 5). -/
 inductive Check where
-  /-- Is the message intact, in its time window, not a changed copy of one seen before, meant for me, and whose key signed it? -/
+  /-- Is the message intact, in its time window or admissible late under CORE-IN-2, not a changed copy of one seen before, meant for me, and whose key signed it? -/
   | integrity
+  /-- Does this message fit the conversation? -/
+  | conversation
   /-- Do I accept this source for this kind of claim, for the task in hand? -/
   | source
   /-- Is the sending agent acting for who it says, and may that party deal with me in this context? -/
@@ -55,7 +57,7 @@ inductive Check where
 deriving DecidableEq, Repr
 
 /-- Every member of `Check`. -/
-def Check.all : List Check := [.integrity, .source, .authority, .terms, .fitness, .mandate, .recipient, .disclosure, .dataTerms, .limitsApproval, .evidence, .p1, .p2, .p3, .p4, .p5, .p6, .p7, .p8, .receipt]
+def Check.all : List Check := [.integrity, .conversation, .source, .authority, .terms, .fitness, .mandate, .recipient, .disclosure, .dataTerms, .limitsApproval, .evidence, .p1, .p2, .p3, .p4, .p5, .p6, .p7, .p8, .receipt]
 
 /-- What a check says (section 5.1). -/
 inductive Verdict where
@@ -102,7 +104,7 @@ def checkOrder : Gate → List Check
 
 /-- The phases of CORE-C-1c. Within a run the phase of each verdict does not decrease. -/
 def phases : Gate → List (List Check)
-  | .inbound => [[.integrity], [.source], [.authority], [.terms], [.fitness]]
+  | .inbound => [[.integrity], [.conversation], [.source], [.authority], [.terms], [.fitness]]
   | .outbound => [[.fitness, .mandate], [.recipient], [.disclosure, .dataTerms], [.limitsApproval], [.disclosure, .dataTerms], [.evidence]]
 
 /-- The check that has to pass before a later check runs (CORE-C-1). -/
@@ -119,6 +121,23 @@ def allowedVerdicts : Gate → List Verdict
 def allowedOutcomes : Gate → List Outcome
   | .inbound => [.admit, .askMore, .refuse, .askPrincipal]
   | .outbound => [.askMore, .go, .askPrincipal, .stop]
+
+/-- A check gives this verdict for one reason, and the run then ends in this outcome. -/
+structure VerdictCase where
+  gate : Gate
+  check : Check
+  verdict : Verdict
+  reason : String
+  outcome : Outcome
+  /-- No later check runs. -/
+  endsRun : Bool
+deriving DecidableEq, Repr
+
+/-- The verdicts that a check gives in one case only (section 5.2). -/
+def verdictCases : List VerdictCase := [
+  { gate := .inbound, check := .conversation, verdict := .indeterminate,
+    reason := "missing-context", outcome := .refuse, endsRun := true }
+]
 
 /-- A rule that turns the verdicts of one gate run into an outcome. Exactly one of `anyVerdict`
 and `allVerdicts` has members. Among the rules that match, the largest precedence decides. -/
@@ -149,6 +168,11 @@ def decisionRules : List DecisionRule := [
     gate := .inbound, outcome := .refuse, precedence := 5,
     anyVerdict := [.fail], allVerdicts := [],
     atCheck := some .integrity,
+    curable := none, canApprove := none, necessaryOnly := false },
+  { id := "conversation", clause := "CORE-E-9",
+    gate := .inbound, outcome := .refuse, precedence := 4,
+    anyVerdict := [.fail, .indeterminate], allVerdicts := [],
+    atCheck := some .conversation,
     curable := none, canApprove := none, necessaryOnly := false },
   { id := "refuse", clause := "CORE-IN-20",
     gate := .inbound, outcome := .refuse, precedence := 4,

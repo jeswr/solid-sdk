@@ -15,11 +15,16 @@ ans:outcomeDetails a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Outc
 ans:outcomeNote a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Outcome note" ;
     rdfs:comment "What the outcome table says after \"Final\" or \"A hold (CORE-C-7)\", as Markdown." .
 
+ans:allowanceNote a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Allowance note" ;
+    rdfs:comment "What the outcome table says after the clauses that allow an outcome, as Markdown." .
+
 gate:inbound ans:outcomeDetails (
     [ ans:outcome o:admit ]
     [ ans:outcome o:ask-more ;
       ans:outcomeNote "for this message. The reply is a `challenge`. The answer is a new message and a new gate run" ]
-    [ ans:outcome o:refuse ]
+    [ ans:outcome o:refuse ;
+      ans:outcomeNote "for this gate run. A competing acceptance can receive a provisional reply under Commitments §4" ;
+      ans:allowanceNote "§5.2 also allows this outcome when `conversation` gives `indeterminate`" ]
     [ ans:outcome o:ask-principal ] ) .
 gate:outbound ans:outcomeDetails (
     [ ans:outcome o:go ]

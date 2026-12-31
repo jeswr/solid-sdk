@@ -91,7 +91,7 @@ describe("Answerable formal graphs", () => {
     const context = JSON.parse(packageText("vocab/context/v1.jsonld"))["@context"][1].reason[
       "@context"
     ];
-    expect(model.reasons.size).toBe(98);
+    expect(model.reasons.size).toBe(99);
     const mapped = [];
     for (const [id, reason] of model.reasons) {
       if (reason.iri.includes("#result/")) continue;

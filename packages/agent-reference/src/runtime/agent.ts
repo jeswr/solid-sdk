@@ -422,7 +422,7 @@ import type {
   WireMessage,
 } from "../store/state.js";
 import { domainOwner, domainValue, emptyState, SnapshotNotSyncedError } from "../store/state.js";
-import { type Configuration, profileVersion } from "../suites/registry.js";
+import { type Configuration, profileVersion, unsupportedVersions } from "../suites/registry.js";
 import {
   actionSubject,
   attemptSubject,
@@ -1144,7 +1144,12 @@ const basisOf = ({ policy, matchedRule }: AuthorisationDecision): string =>
 /** What this version cannot run together. Each of these would otherwise fail in the middle of work. */
 function checkCombination({ accepted, gates }: AgentRuntimeOptions): void {
   if (!gates) return;
-  const { trustRoots } = gates;
+  const { trustRoots, configuration, configurations = {} } = gates;
+  // A host can pass a configuration that no registry has checked, also under an identifier in use.
+  for (const fixed of [configuration, ...Object.values(configurations)]) {
+    const problem = fixed && unsupportedVersions(fixed);
+    if (problem) throw new Error(`Configuration ${fixed.id}: ${problem}`);
+  }
   if (
     gates.mandateStatusAnswers &&
     (trustRoots ||
@@ -2587,6 +2592,18 @@ export class AgentRuntime {
     options: AgentRuntimeOptions,
     recordedMessages?: RecordedMessageRestore,
   ): Promise<AgentRuntime> {
+    // The host can still change its own objects, so what is checked is a copy, and only that is used.
+    options = {
+      ...options,
+      accepted: copyData(options.accepted),
+      ...(options.gates && {
+        gates: {
+          ...options.gates,
+          configuration: copyData(options.gates.configuration),
+          configurations: copyData(options.gates.configurations),
+        },
+      }),
+    };
     // Before anything is opened or taken back.
     checkCombination(options);
     const conformance = [

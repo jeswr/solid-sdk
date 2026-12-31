@@ -490,6 +490,62 @@ describe("the recorded messages of one side", () => {
     expect(about(arrival, reply(conversation, sender))).toBeUndefined();
   });
 
+  it("leaves out the provisional answer to an acceptance while another one waits", () => {
+    const recorded = traceOf("mortgage-core--baseline");
+    const accept = recorded.events.find(
+      ({ kind, packet }) => kind === "message-in" && packet?.kind === "accept",
+    ) as TraceEvent & { packet: Packet };
+    const { conversation, from, to } = accept.packet.layers.header.raw;
+    const { agent, part } = accept;
+    const run = 9_001;
+    const second = structuredClone(accept);
+    second.packet.layers.header.raw.id = "urn:second";
+    const answer = structuredClone(accept);
+    answer.packet.kind = "indeterminate";
+    Object.assign(answer.packet.layers.header.raw, {
+      id: "urn:answer",
+      conversation,
+      from: to,
+      to: from,
+    });
+    const events = (
+      reason: string,
+      inReplyTo: string | undefined = undefined,
+      ref = "urn:second",
+    ): TraceEvent[] => {
+      Object.assign(answer.packet.layers.header.raw, { inReplyTo });
+      answer.packet.layers.content.raw = { ref, reason };
+      const gate = { seq: 2, agent, part: "inbound-gate", gateRun: run };
+      return [
+        { ...second, seq: 1, messageId: "urn:second", gateRun: run },
+        { ...gate, kind: "check", check: "conversation", verdict: "indeterminate", reason },
+        { ...gate, kind: "decision", messageId: "urn:second", outcome: "refuse", reason },
+        { ...answer, seq: 3, part, kind: "message-out", messageId: "urn:answer" },
+        { ...answer, seq: 4, agent: "other", messageId: "urn:answer", gateRun: 1 },
+        {
+          ...gate,
+          seq: 5,
+          agent: "other",
+          gateRun: 1,
+          kind: "decision",
+          messageId: "urn:answer",
+          outcome: "admit",
+        },
+      ];
+    };
+    // The header may name the acceptance too. The body says which one the answer is about.
+    for (const link of [undefined, "urn:second"])
+      expect(seen(...events("missing-context", link))).toEqual({ found: [], unjoined: [] });
+    // An answer that is bound to another message stays in.
+    expect(seen(...events("missing-context", "urn:other")).found).not.toEqual([]);
+    expect(seen(...events("missing-context", undefined, "urn:other")).found).not.toEqual([]);
+    // Any other answer of this kind stays in, at both sides.
+    expect(seen(...events("lookup-failed")).found.map(({ kind }) => kind)).toEqual([
+      "indeterminate",
+      "indeterminate",
+    ]);
+  });
+
   it.each([
     ["names the acceptance", { ref: "a", activity: "g", outcome: "completed" }, undefined, true],
     ["also answers it", { ref: "a", activity: "g", outcome: "completed" }, "a", true],

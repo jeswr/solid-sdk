@@ -19,6 +19,7 @@
 @prefix r: <https://w3id.org/jeswr/awp#reason/> .
 @prefix ok: <https://w3id.org/jeswr/awp#result/> .
 @prefix kind: <https://w3id.org/jeswr/awp#kind/> .
+@prefix awp: <https://w3id.org/jeswr/awp#> .
 @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
@@ -88,8 +89,24 @@ ans:allowedVerdict a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Allo
 ans:verdictRestriction a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Verdict restriction" ;
     rdfs:comment "A verdict that this gate allows only at the named checks, under the named clauses." ;
     rdfs:domain ans:Gate .
+ans:verdictLimit a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Verdict limit" ;
+    rdfs:comment "A check of this gate, with the only verdicts that it gives." ;
+    rdfs:domain ans:Gate .
+ans:endingVerdict a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Ending verdict" ;
+    rdfs:comment "A verdict of this check after which no other check of the run gives one." .
+ans:verdictCase a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Verdict case" ;
+    rdfs:comment "The one case in which a check of this gate gives a verdict: its reason, the outcome of the run, and what the message waits behind." ;
+    rdfs:domain ans:Gate .
+ans:waitsBehind a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Waits behind" ;
+    rdfs:comment "An earlier message for which a decision is pending. It has the kind of the message at hand, another identifier, and the same value of one body member." .
+ans:messageKind a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Message kind" ;
+    rdfs:comment "The kind of both messages." ;
+    rdfs:range skos:Concept .
+ans:sameMember a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Same member" ;
+    rdfs:comment "The body member that has one value in both messages." ;
+    rdfs:range rdf:Property .
 ans:verdict a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Verdict" ;
-    rdfs:comment "The verdict a restriction is about." ;
+    rdfs:comment "The verdict a restriction or a case is about, or a verdict that a limit leaves." ;
     rdfs:range skos:Concept .
 ans:endsRun a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Ends run" ;
     rdfs:comment "True when the restricted verdict ends the gate run: no later check runs." ;
@@ -249,20 +266,29 @@ c:CORE-E-9 ans:carriedBy c:CORE-C-5, c:CORE-IN-3, c:CORE-IN-8, c:CORE-IN-20, c:C
 # records branches 4 to 6 of the support part of the mandate check (CORE-OUT-15).
 gate:inbound a ans:Gate ;
     ans:checkOrder ( check:integrity check:source check:authority check:terms check:fitness ) ;
-    ans:phases ( [ ans:phaseCheck check:integrity ] [ ans:phaseCheck check:source ]
+    # CORE-C-1c gives conversation no number: its place is between integrity and source. It is
+    # not in checkOrder, because a run under version 0.1 of the list of checks has no verdict of it.
+    ans:phases ( [ ans:phaseCheck check:integrity ] [ ans:phaseCheck check:conversation ]
+                 [ ans:phaseCheck check:source ]
                  [ ans:phaseCheck check:authority ] [ ans:phaseCheck check:terms ]
                  [ ans:phaseCheck check:fitness ] ) ;
     ans:requiresPass check:integrity ;
     ans:allowedVerdict v:pass, v:fail, v:ask-more, v:ask-principal, v:indeterminate, v:not-applicable ;
     ans:verdictRestriction [ ans:verdict v:ask-principal ; ans:atCheck check:source, check:authority ;
         ans:allowedBy c:CORE-IN-19, c:CORE-IN-22 ; ans:endsRun true ] ;
+    # Section 5.2 gives the check conversation pass, fail and, in one case, indeterminate.
+    ans:verdictLimit [ ans:atCheck check:conversation ; ans:verdict v:pass, v:fail, v:indeterminate ;
+        ans:endingVerdict v:fail ] ;
+    ans:verdictCase [ ans:atCheck check:conversation ; ans:verdict v:indeterminate ;
+        ans:verdictReason r:missing-context ; ans:outcome o:refuse ; ans:endsRun true ;
+        ans:waitsBehind [ ans:messageKind kind:accept ; ans:sameMember awp:proposal ] ] ;
     ans:allowedOutcome o:admit, o:ask-more, o:refuse, o:ask-principal ;
     ans:outcomeRow
         [ skos:prefLabel "Admit" ; ans:outcome o:admit ; ans:hold false ; ans:allowedBy c:CORE-C-2 ],
         [ skos:prefLabel "Ask for more" ; ans:outcome o:ask-more ; ans:hold false ;
           ans:allowedBy c:CORE-C-3, c:CORE-IN-8, c:CORE-IN-10, c:CORE-IN-20, c:CORE-IN-21 ],
         [ skos:prefLabel "Refuse" ; ans:outcome o:refuse ; ans:hold false ;
-          rdfs:comment "Allowed by CORE-C-3, and by any fail." ; ans:allowedBy c:CORE-C-3 ],
+          rdfs:comment "Allowed by CORE-C-3, and by any fail. §5.2 also allows this outcome when conversation gives indeterminate." ; ans:allowedBy c:CORE-C-3 ],
         [ skos:prefLabel "Hold for the principal" ; ans:outcome o:ask-principal ; ans:hold true ;
           ans:allowedBy c:CORE-IN-19, c:CORE-IN-22 ; ans:only true ] .
 gate:outbound a ans:Gate ;
@@ -286,7 +312,9 @@ gate:outbound a ans:Gate ;
 
 # The headings of the section 5 tables differ from the registry labels.
 check:integrity ans:checkName "Integrity" ;
-    ans:question "Is the message intact, in its time window, not a changed copy of one seen before, meant for me, and whose key signed it?" .
+    ans:question "Is the message intact, in its time window or admissible late under CORE-IN-2, not a changed copy of one seen before, meant for me, and whose key signed it?" .
+check:conversation ans:checkName "Conversation" ;
+    ans:question "Does this message fit the conversation?" .
 check:source ans:checkName "Trust framework" ;
     ans:question "Do I accept this source for this kind of claim, for the task in hand?" .
 check:authority ans:checkName "Mandate" ;
@@ -333,6 +361,8 @@ rule:admit a ans:DecisionRule ; ans:gate gate:inbound ; ans:allVerdicts v:pass, 
     rdfs:comment "The verdict on the message counts, after rule:items. A failure of an item that does not hold the message up does not stop this outcome. The failed item is still not admitted." .
 rule:integrity a ans:DecisionRule ; ans:gate gate:inbound ; ans:atCheck check:integrity ;
     ans:anyVerdict v:fail ; ans:outcome o:refuse ; ans:precedence 5 ; ans:clause c:CORE-E-9 .
+rule:conversation a ans:DecisionRule ; ans:gate gate:inbound ; ans:atCheck check:conversation ;
+    ans:anyVerdict v:fail, v:indeterminate ; ans:outcome o:refuse ; ans:precedence 4 ; ans:clause c:CORE-E-9 .
 rule:refuse a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:fail ;
     ans:curable false ; ans:outcome o:refuse ; ans:precedence 4 ; ans:clause c:CORE-IN-20 ;
     rdfs:comment "After rule:items, use this row for a failed finding that counts against the message, has no outcome already fixed by an applicable rule, and cannot be cured by the sender." .
@@ -406,7 +436,7 @@ rule:weak-approval a ans:CheckRule ; vs:term_status "testing" ; ans:verdictReaso
 rule:no-principal a ans:CheckRule ; ans:atCheck check:authority ; ans:givesVerdict v:not-applicable ; ans:verdictReason ok:no-principal ;
     rdfs:comment "A request made on no one's behalf." .
 rule:public-request a ans:CheckRule ; vs:term_status "testing" ;
-    rdfs:comment "For a delivery without a proof, apply CORE-E-1a in rule:public-request-integrity order. Where delivery replay rules apply, an identical retry has no new inbound evaluation. A fresh request that passes reading, header, listed-kind, CORE-M-13, audience, window and replay checks gives integrity pass. Cite the configuration’s public-request rule. Record unsigned-public-request when the pinned registry lists it. Under public-read/0.1 record the nearest pinned code and disclose the recording gap in the claim under CF-10. Apply the four listed not-applicable verdicts after integrity and any applicable conversation check pass. Admit only the question. Keep none of it as fact or authority and rely on none of it as a claim. Any answer is public, carries a proof and is meant for anyone." ;
+    rdfs:comment "For a delivery without a proof, apply CORE-E-1a in rule:public-request-integrity order. An ordinary identical retry has no new inbound evaluation. A fresh request that passes the integrity checks gives pass and cites the public-request rule. Record unsigned-public-request if the pinned registry lists it. Otherwise apply Core §9's fallback and disclose the gap under CF-10. Under checks 0.2, when the pinned registry omits unsigned-public-request, use evidence-complete for the finding that the request carried what the receiver needed to check it. Apply the four listed not-applicable verdicts after integrity and any applicable conversation check pass. Admit only the question. The answer is public, carries a proof and is meant for anyone." ;
     ans:reasonOrder ( r:unsigned-not-allowed r:wrong-audience r:expired r:replay-conflict ) ;
     ans:checkVerdict [ ans:atCheck check:authority ; ans:givesVerdict v:not-applicable ; ans:verdictReason ok:no-principal ],
         [ ans:atCheck check:source ; ans:givesVerdict v:not-applicable ; ans:verdictReason ok:no-claims ],
@@ -416,7 +446,7 @@ rule:public-request-integrity a ans:CheckRule ; vs:term_status "unstable" ; ans:
     rdfs:comment "Report a reading error or a missing required header field first, with its own code. Then test eligibility with unsigned-not-allowed. Under CORE-E-1a from 17 December, test wrong-audience, then expired, then replay-conflict. The earlier public-request text puts expired before wrong-audience. CORE-IN-1 adopts the audience-first order from 24 December. Where the governing editions disagree and neither decides the order, leave the reason open when both findings hold." ;
     ans:reasonOrder ( r:unsigned-not-allowed r:wrong-audience r:expired r:replay-conflict ) .
 rule:delivery-order a ans:CheckRule ; vs:term_status "testing" ; ans:atCheck check:integrity ;
-    rdfs:comment "Apply the reading stages and the delivery checks in the order of CORE-IN-2a. Report a proof failure with its applicable code. For a proofless delivery use rule:public-request-integrity. An ordinary identical retry gives no inbound verdict or outcome. Under signed-offer-acceptance 0.2, apply rule:pending-step-at-resolution when its conditions hold. Apply the profile’s envelope-expiry exceptions in rule:matching-accept-final-answer-fits and rule:accept-final-answer. The profile supplies those exceptions independently of the edition of this delivery order. The reason order is for failures of this delivery. A stored reply keeps its original reason." ;
+    rdfs:comment "Follow CORE-IN-2a. Report a proof failure with its applicable reason. For a proofless delivery use rule:public-request-integrity. Check the time window before replay, subject to CORE-IN-2 and CORE-IN-2a. Where the commitments profile permits late admission of the verified offeror's matching final answer, continue to the replay check after disregarding the answer's expiry. After reading, proof and audience checks, dispatch a stored final answer on an exact repeat of the accept whose window has opened, including after it closes. That dispatch gives no new inbound verdict or outcome. An accept whose delivery otherwise fails its time window does not reach conversation. Apply rule:pending-step-at-resolution or fresh evaluation after a provisional acceptance wait under CORE-IN-2a where applicable. An ordinary identical retry gives no new inbound verdict or outcome. The reason order concerns failures of the delivery. A stored answer keeps its original reason." ;
     ans:reasonOrder ( r:bad-signature r:wrong-audience r:expired r:replay-conflict ) .
 rule:unknown-term a ans:CheckRule ; vs:term_status "testing" ; ans:verdictReason r:unsupported-term ; ans:atCheck check:terms ; ans:givesVerdict v:indeterminate ;
     rdfs:comment "Apply the governing profile’s evaluation first. Under pinned ODRL usage control 0.1, an unreadable duty is a duty the receiver cannot keep, and an inbound not-decided evaluation leads to refusal with terms-not-acceptable. Keep the evaluation finding. Where revised UC-4a applies, use its final verdict and reason. Give this rule’s indeterminate verdict with unsupported-term only for a material term that remains unknown and whose verdict the applicable profile leaves to CORE-IN-10." .
@@ -485,10 +515,19 @@ group:disclosure ans:appliesToCheck check:disclosure .
 group:outbound-mandate ans:appliesToCheck check:limits-approval .
 group:accountability ans:appliesToCheck check:evidence .
 r:configuration-mismatch ans:appliesToCheck check:integrity .
+r:protocol-violation ans:appliesToCheck check:conversation .
+r:conversation-closed ans:appliesToCheck check:conversation .
+r:unsupported-operation ans:appliesToCheck check:conversation .
+r:terms-digest-mismatch ans:appliesToCheck check:conversation .
+r:no-agreement ans:appliesToCheck check:conversation .
+# No room for the conversation that the message, or the refusal of it, would open.
+r:capacity ans:appliesToCheck check:conversation .
+# The commitments profile gives this code to an acceptance after the offer's time (section 5.2).
+r:expired ans:appliesToCheck check:conversation .
 r:unsupported-term ans:appliesToCheck check:terms, check:fitness .
-r:round-limit ans:appliesToCheck check:limits-approval .
+r:round-limit ans:appliesToCheck check:limits-approval, check:conversation .
 r:mandate-invalid ans:appliesToCheck check:mandate .
-r:missing-context ans:appliesToCheck check:fitness .
+r:missing-context ans:appliesToCheck check:fitness, check:conversation .
 r:assurance-insufficient ans:appliesToCheck check:fitness .
 r:representation-out-of-scope ans:appliesToCheck check:source, check:fitness .
 r:source-unknown ans:appliesToCheck check:fitness .
@@ -500,6 +539,7 @@ r:amount-differs ans:appliesToCheck check:P2 .
 r:payee-differs ans:appliesToCheck check:P3 .
 r:receipt-mismatch ans:appliesToCheck check:receipt .
 ok:intact ans:appliesToCheck check:integrity .
+ok:fits-conversation ans:appliesToCheck check:conversation .
 ok:source-accepted ans:appliesToCheck check:source .
 ok:authority-valid ans:appliesToCheck check:authority .
 ok:terms-acceptable ans:appliesToCheck check:terms .
@@ -510,7 +550,7 @@ ok:minimal-disclosure ans:appliesToCheck check:disclosure .
 ok:terms-allow ans:appliesToCheck check:data-terms .
 ok:within-limits ans:appliesToCheck check:limits-approval .
 ok:approval-given ans:appliesToCheck check:limits-approval .
-ok:evidence-complete ans:appliesToCheck check:evidence .
+ok:evidence-complete ans:appliesToCheck check:evidence, check:integrity .
 ok:established-earlier ans:appliesToGate gate:inbound, gate:outbound .
 ok:no-action ans:appliesToCheck check:authority, check:mandate, check:limits-approval .
 ok:no-claims ans:appliesToCheck check:source, check:fitness .

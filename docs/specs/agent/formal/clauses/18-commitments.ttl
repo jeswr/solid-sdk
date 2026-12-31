@@ -49,11 +49,12 @@ c:CM-4 a ans:Clause;
     ans:clauseId "CM-4";
     dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/commitments/0.6>;
     ans:section "What a commitments profile must define";
-    ans:level level:informative;
-    ans:text "The acceptance. How acceptance refers to the offer, who can accept, and what\n  authority the acceptance carries with it. Acceptance of terms that differ from the offer\n  in any way is a new offer.";
+    ans:level level:MUST;
+    ans:text "The acceptance. How acceptance refers to the offer, who can accept, and what\n  authority the acceptance carries with it. Under checks 0.2 or under `signed-offer-acceptance`\n  0.2 with core reason codes 0.2, a party that wants different terms MUST send a new `propose`.\n  Under other configurations, acceptance of terms that differ from the offer in any way is a new\n  offer.";
+    dcterms:references <https://w3id.org/jeswr/awp#kind/propose>;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy awp:AcceptBodyShape;
-    ans:proseOnlyBecause "The shape requires the offer and the digest of its terms. Who may accept, and with what authority, depends on the mandate.".
+    ans:proseOnlyBecause "The shape requires the offer and the digest of its terms. Who may accept, and with what authority, depends on the mandate. For configurations that fix checks 0.2 or select signed-offer-acceptance 0.2 together with core reason codes 0.2, CM-4 requires a new propose for different terms. Other configurations follow the earlier CM-4 rule.".
 
 c:CM-5 a ans:Clause;
     ans:clauseId "CM-5";

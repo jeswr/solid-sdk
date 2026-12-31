@@ -91,6 +91,18 @@ const mutations: [string, string, string, string][] = [
     "ans:outcome o:ask-more ; ans:precedence 0 ; ans:clause c:CORE-OUT-15",
   ],
   [
+    "a verdict limit at a check of the other gate",
+    ds,
+    "ans:verdictLimit [ ans:atCheck check:conversation",
+    "ans:verdictLimit [ ans:atCheck check:evidence",
+  ],
+  [
+    "a verdict case that gives no reason",
+    ds,
+    "ans:verdictReason r:missing-context ; ans:outcome o:refuse ; ans:endsRun true",
+    "ans:outcome o:refuse ; ans:endsRun true",
+  ],
+  [
     "a partly formalised clause with no link",
     "answerable-clauses.ttl",
     'ans:formalisation ans:PartlyFormalised;\n    ans:formalisedBy gate:outbound;\n    ans:proseOnlyBecause "Which items',

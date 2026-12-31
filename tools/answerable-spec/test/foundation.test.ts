@@ -99,7 +99,7 @@ describe("the tables of documents 00, 01 and 06", () => {
       "kind:propose ans:position 4",
     ],
     ["a printed meaning differs from the definition", KINDS, "The answer to `d", "An answer to `d"],
-    ["an outcome has no place in the table", OUTCOMES, "[ ans:outcome o:refuse ]", ""],
+    ["an outcome has no place in the table", OUTCOMES, "[ ans:outcome o:admit ]", ""],
   ])("no table is given when %s", async (_, path, before, after) => {
     const text = openContext().read(path);
     expect(text).toContain(before);

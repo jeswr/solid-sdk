@@ -18,7 +18,14 @@ describe("the Lean data", () => {
     const rule = "rule:refuse a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:fail ;";
     expect(source).toContain(rule);
     const before = (await files())[DECISIONS] ?? "";
-    expect(before.match(/\{ id := /g)).toHaveLength(16);
+    expect(before.match(/\{ id := /g)).toHaveLength(17);
+    // The third verdict of the check conversation refuses, whether or not the sender can cure it.
+    expect(before).toMatch(
+      /verdict := \.indeterminate,\s+reason := "missing-context", outcome := \.refuse, endsRun := true/,
+    );
+    expect(before).toMatch(
+      /id := "conversation"[^}]*outcome := \.refuse[^}]*anyVerdict := \[\.fail, \.indeterminate\]/,
+    );
     const after = (await files({ [path]: source.replace(rule, rule.replace("v:fail", "v:pass")) }))[
       DECISIONS
     ];

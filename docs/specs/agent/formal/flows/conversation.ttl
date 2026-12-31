@@ -89,16 +89,16 @@ g:is-terms-offer a ans:Guard ; rdfs:label "is-terms-offer" ;
 g:opening-round a ans:Guard ; rdfs:label "opening-round" ;
     rdfs:comment "An offer that answers no other has round 1 and counters nothing." ;
     rdfs:seeAlso awp:round, awp:counters ;
-    ans:engineOnly "The wire vocabulary says that rounds are one-based. No text says what starts a new sequence of rounds." .
+    ans:engineOnly "The wire vocabulary says that rounds are one-based. The published text does not say what starts a new sequence of rounds. Later configurations have the rule of the 30 December 2026 revision, in signed-offer-acceptance 0.2." .
 g:counters-open-offer a ans:Guard ; rdfs:label "counters-open-offer" ;
     rdfs:comment "The counter names the current open proposal of the opposite side." ;
     ans:statedBy c:CORE-M-7, c:CM-4 ;
     ans:statedIn "06-decision-semantics.md: 5.2 Inbound checks" ;
-    ans:engineOnly "The engine permits a counter only against the currently open proposal of the opposite side. The text states that changed terms are a new offer and that references must resolve." .
+    ans:engineOnly "The engine permits a counter only against the currently open proposal of the opposite side. The published text states that references must resolve. Later configurations have the rule of the 30 December 2026 revision, in signed-offer-acceptance 0.2." .
 g:next-round a ans:Guard ; rdfs:label "next-round" ;
     rdfs:comment "The round of a counter-offer is one more than that of the offer it counters." ;
     rdfs:seeAlso awp:round ;
-    ans:engineOnly "The wire vocabulary says rounds are one-based. It does not specify the increment along a counter chain or which event starts a new chain." .
+    ans:engineOnly "The wire vocabulary says rounds are one-based. It does not specify the increment along a counter chain or which event starts a new chain. Later configurations have the rule of the 30 December 2026 revision, in signed-offer-acceptance 0.2." .
 g:names-open-offer a ans:Guard ; rdfs:label "names-open-offer" ;
     rdfs:comment "The acceptance names the open offer." ;
     ans:statedBy c:CM-4 .
@@ -181,7 +181,8 @@ g:other-receipt a ans:Guard ; rdfs:label "other-receipt" ;
 g:every-message a ans:Guard ; rdfs:label "every message" ;
     rdfs:comment "What holds for every message event, whatever its kind. The rules that ans:decidedBefore names are evaluated earlier, at the gate. The link gives no order among them and does not evaluate them. Each rule says itself in which versions it applies. The limit on rounds and the use of a value only once are decided before too." ;
     ans:guard g:same-conversation, g:from-the-peer ;
-    ans:decidedBefore rule:unsupported-kind, rule:conversation-fits, rule:conversation-misfit,
+    ans:decidedBefore rule:unsupported-kind, rule:conversation-fits, rule:conversation-waits,
+        rule:conversation-misfit,
         rule:window-not-open, rule:window-closed, rule:identical-retry, rule:conflicting-reuse,
         rule:reply-to-broken-message, rule:notice-reference, rule:notice-without-authority,
         rule:hold-approved, rule:held-message-expired, rule:held-message-denied,

@@ -53,7 +53,7 @@ There are four active parts and four stores.
 | Part | What it does | What it must never do |
 |---|---|---|
 | Principal | The person or organization the agent acts for. Signs the mandate, sets limits and can stop the agent | |
-| Inbound gate | Ordinary code. Runs the five inbound checks on everything that arrives. Admits, asks for more, or refuses | Pass anything to the core or to memory that it did not admit |
+| Inbound gate | Runs the applicable inbound checks in order, beginning with integrity. Admits, asks for more, refuses, or holds the message for a decision. | Pass anything to the core or to memory that it did not admit |
 | Core | Whatever does the thinking: a language model, a planner, a fixed program. Sees admitted, labeled data. Proposes actions | Hold a key, send a message, write to memory, or change a rule |
 | Outbound gate | Ordinary code. Runs the five outbound checks on every proposed action. Lets it go, holds it for step-up authorization, or stops it. Sends approval requests to the approver the mandate authorizes. Signs what goes | Let anything out that it did not check |
 
@@ -106,6 +106,7 @@ of Answerable Decision Semantics). CORE-C-1c gives the order a gate run keeps.
 | Check name | Trace check ID |
 |---|---|
 | Integrity | `integrity` |
+| Conversation, from version 0.2 of the list of checks | `conversation` |
 | Trust framework | `source` |
 | Mandate (inbound) | `authority` |
 | Conditions of use (inbound) | `terms` |
@@ -118,7 +119,7 @@ of Answerable Decision Semantics). CORE-C-1c gives the order a gate run keeps.
 
 The support part of the outbound mandate check (CORE-OUT-15) records its verdicts under
 `fitness` at the outbound gate, except where they turn on a person's approval under RL-8:
-those are recorded under `limits-approval`. The next version of the list of checks adds
+those are recorded under `limits-approval`. Version 0.2 of the list of checks adds
 `conversation`, the inbound check of whether a message fits its conversation (section 5.2 of
 Answerable Decision Semantics). Checks that a profile adds keep their own identifiers:
 `P1` to `P8` and `receipt` for settlement.
@@ -290,7 +291,7 @@ protected, which another party cannot observe, so they are now recommendations. 
 Answerable Core requires is the result: every action meets its obligations whatever proposed
 it (CORE-E-5), and content that was not admitted has no effect (CORE-E-2).
 
-In this design an agent runs the inbound checks on every message before its core sees the
+In this design an agent runs the inbound checks on a message before its core sees the
 content, and the outbound checks on every action its core proposes before anything leaves.
 The checks are run by ordinary code outside the core.
 

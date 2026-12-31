@@ -41,6 +41,7 @@ function outcomeTable(data: Store): Block {
       const verdict = one(outcome, `${ANS}decisionVerdict`);
       const kind = one(row, `${ANS}hold`) === "true" ? "A hold (CORE-C-7)" : "Final";
       const note = optional(detail, `${ANS}outcomeNote`) ?? "";
+      const allowance = optional(detail, `${ANS}allowanceNote`);
       const clauses = printIds(
         values(row, `${ANS}allowedBy`).map((clause) => one(clause, `${ANS}clauseId`)),
         ["CORE-C", "CORE-IN", "CORE-OUT"],
@@ -54,7 +55,8 @@ function outcomeTable(data: Store): Block {
         kind + (/^\w/.test(note) ? " " : "") + note,
         // Any failed check gives the outcome whose decision has the verdict fail.
         (only ? `${clauses.replace(/, (?=[^,]*$)/, " and ")} only` : clauses) +
-          (verdict === FAIL ? ", and any `fail`" : ""),
+          (verdict === FAIL ? ", and any `fail`" : "") +
+          (allowance ? `. ${allowance}` : ""),
       ];
     });
   });

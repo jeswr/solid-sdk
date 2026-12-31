@@ -43,6 +43,16 @@ export interface VerdictRestriction {
   endsRun: boolean;
   allowedBy: string[];
 }
+/** The one case in which a check gives a verdict. */
+export interface VerdictCase {
+  check: string;
+  verdict: string;
+  reason: string;
+  outcome: string;
+  endsRun: boolean;
+  /** Another message of this kind, with the same value of this body member, awaits a decision. */
+  waitsBehind: { kind: string; member: string };
+}
 export interface OutcomeRow {
   name: string;
   outcome: string;
@@ -58,6 +68,9 @@ export interface Gate {
   requiresPass?: string;
   verdicts: string[];
   restrictions: VerdictRestriction[];
+  /** The only verdicts that a check gives, where it does not give all those of its gate. */
+  limits: { check: string; verdicts: string[]; ending: string[] }[];
+  cases: VerdictCase[];
   outcomes: string[];
   rows: OutcomeRow[];
 }
@@ -173,6 +186,25 @@ export function loadSemantics(read: ReadText) {
         endsRun: optionalBoolean(node, "endsRun") ?? false,
         allowedBy: clauseIds(node),
       })),
+      limits: nodes(iri, `${ans}verdictLimit`).map((node) => ({
+        check: code(one(node, `${ans}atCheck`), "checks"),
+        verdicts: codes(node, "verdict", "verdicts"),
+        ending: codes(node, "endingVerdict", "verdicts"),
+      })),
+      cases: nodes(iri, `${ans}verdictCase`).map((node) => {
+        const behind = nodes(node, `${ans}waitsBehind`)[0] as Subject;
+        return {
+          check: code(one(node, `${ans}atCheck`), "checks"),
+          verdict: code(one(node, `${ans}verdict`), "verdicts"),
+          reason: code(one(node, `${ans}verdictReason`), "reason-codes"),
+          outcome: code(one(node, `${ans}outcome`), "outcomes"),
+          endsRun: optionalBoolean(node, "endsRun") ?? false,
+          waitsBehind: {
+            kind: notation(one(behind, `${ans}messageKind`)),
+            member: one(behind, `${ans}sameMember`).replace(/^.*[#/]/, ""),
+          },
+        };
+      }),
       outcomes: codes(iri, "allowedOutcome", "outcomes"),
       rows: nodes(iri, `${ans}outcomeRow`).map((node) => ({
         name: one(node, `${skos}prefLabel`),

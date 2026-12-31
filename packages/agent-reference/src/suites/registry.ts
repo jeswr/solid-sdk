@@ -124,6 +124,29 @@ export interface Configuration {
   readonly vocabularies?: readonly string[];
 }
 
+/** The version of the list of checks that adds `conversation`. */
+export const CHECKS_WITH_CONVERSATION = "https://answerableagents.org/ns/vocab/checks/0.2";
+/** The version of the reason codes that adds its pass code, `fits-conversation`. */
+export const REASONS_WITH_CONVERSATION = "https://answerableagents.org/ns/vocab/reason-codes/0.2";
+
+/** Decision Semantics 5.2: published versions that this engine does not implement yet. */
+export function unsupportedVersions(
+  configuration: Pick<Configuration, "versions" | "vocabularies"> & {
+    readonly layers: Readonly<Record<string, SuiteId>>;
+  },
+): string | undefined {
+  const { layers, vocabularies = [] } = configuration;
+  if (vocabularies.includes(CHECKS_WITH_CONVERSATION))
+    return `this engine does not implement ${CHECKS_WITH_CONVERSATION}`;
+  if (
+    layers.commitments === "signed-offer-acceptance" &&
+    profileVersion(configuration, "commitments") === "0.2" &&
+    vocabularies.includes(REASONS_WITH_CONVERSATION)
+  )
+    return `this engine does not implement signed-offer-acceptance 0.2 with ${REASONS_WITH_CONVERSATION}`;
+  return undefined;
+}
+
 export function profileVersion(
   configuration: Pick<Configuration, "versions"> | undefined,
   layer: LayerId,
@@ -136,7 +159,11 @@ export type ConfigurationProblem =
   | { readonly layer: LayerId; readonly problem: "unknown-suite"; readonly suite: SuiteId }
   | { readonly layer: LayerId; readonly problem: "wrong-layer"; readonly suite: SuiteId }
   | { readonly layer: string; readonly problem: "unknown-layer" }
-  | { readonly layer: LayerId; readonly problem: "constraint"; readonly detail: string };
+  | {
+      readonly layer: LayerId | "vocabularies";
+      readonly problem: "constraint";
+      readonly detail: string;
+    };
 
 /** A rule that rules out a combination of suites (e.g. a proof suite needing a credential form). */
 export interface SuiteConstraint {
@@ -211,6 +238,9 @@ export class SuiteRegistry {
       const elsewhere = [...this.suites.values()].some((s) => s.id === id);
       problems.push({ layer, problem: elsewhere ? "wrong-layer" : "unknown-suite", suite: id });
     }
+    const unsupported = unsupportedVersions(config);
+    if (unsupported)
+      problems.push({ layer: "vocabularies", problem: "constraint", detail: unsupported });
     if (problems.length === 0) {
       const layers = config.layers as Readonly<Record<LayerId, SuiteId>>;
       for (const c of this.constraints) {
@@ -223,18 +253,18 @@ export class SuiteRegistry {
 
   /** Register a configuration; refuses an invalid one and a second one with the same id. */
   configure(config: Configuration): Configuration {
-    const problems = this.check(config);
-    if (problems.length > 0)
-      throw new Error(`configuration ${config.id} is invalid: ${JSON.stringify(problems)}`);
-    if (this.configurations.has(config.id))
-      throw new Error(`configuration ${config.id} is already registered`);
     const frozen = Object.freeze({
       ...config,
       layers: Object.freeze({ ...config.layers }),
       ...(config.versions && { versions: Object.freeze({ ...config.versions }) }),
       ...(config.vocabularies && { vocabularies: Object.freeze([...config.vocabularies]) }),
     });
-    this.configurations.set(config.id, frozen);
+    const problems = this.check(frozen);
+    if (problems.length > 0)
+      throw new Error(`configuration ${frozen.id} is invalid: ${JSON.stringify(problems)}`);
+    if (this.configurations.has(frozen.id))
+      throw new Error(`configuration ${frozen.id} is already registered`);
+    this.configurations.set(frozen.id, frozen);
     return frozen;
   }
 

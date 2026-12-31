@@ -27,6 +27,7 @@ export type Part =
   | "record";
 
 export const INBOUND_CHECKS = ["integrity", "source", "authority", "terms", "fitness"] as const;
+/** Only in the list of checks from version 0.2, and not one of the five numbered questions. */
 export const CONVERSATION_CHECK = "conversation";
 export const OUTBOUND_CHECKS = [
   "mandate",

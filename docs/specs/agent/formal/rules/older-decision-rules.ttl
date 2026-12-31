@@ -9,6 +9,7 @@
 
 rule:admit ans:appliesUnder under:decisions.
 rule:integrity ans:appliesUnder under:decisions.
+rule:conversation ans:appliesUnder under:conversation-check.
 rule:refuse ans:appliesUnder under:decisions.
 rule:unresolved ans:appliesUnder under:decisions.
 rule:challenge ans:appliesUnder under:decisions.

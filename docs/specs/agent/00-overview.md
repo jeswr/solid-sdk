@@ -45,15 +45,14 @@ Answerable Core says what an agent must establish before it admits a message or 
 action, and what its **record** must show. It does not say how the agent decides. An
 undecided question never permits anything.
 
-Answerable Decision Semantics defines a standard engine that establishes those things. It
-is a separate and optional specification. In it, every message that arrives passes five
-**inbound checks**, in order: integrity, trust framework, mandate, conditions of use,
-reliance. Every action the agent proposes passes five **outbound checks**, in order:
-mandate, recipient, disclosure, conditions of use, accountability. The outbound mandate check
-covers spending, rate and other limits. When an action is held for **step-up
-authorization**, the principal, or a **designated approver** the mandate names, is asked to
-approve that exact action. Each check writes its verdict and the rule that decided it to the
-record.
+Answerable Decision Semantics defines a standard engine that establishes those things. It is a
+separate and optional specification. **Inbound checks** begin with integrity. Evaluation follows
+the applicable check order until it reaches an outcome or a hold. Every action the agent
+proposes passes five **outbound checks**, in order: mandate, recipient, disclosure, conditions
+of use, accountability. The outbound mandate check covers spending, rate and other limits. When
+an action is held for **step-up authorization**, the principal, or a **designated approver** the
+mandate names, is asked to approve that exact action. Each check writes its verdict and the rule
+that decided it to the record.
 
 The reference architecture is a guide to building an agent around that engine. In it the
 checks are ordinary code at two gates, and they run before the agent's reasoning sees a
@@ -91,7 +90,7 @@ they are what the explorer site replays.
 |---|---|---|
 | [00 Overview and map](00-overview.md) | This page | |
 | [01 Answerable Core](01-core.md) | Terms, the verifiable message, what an agent must establish before it acts, the record, configurations, reason codes. Normative. | A. Conceptual framework |
-| [06 Answerable Decision Semantics](06-decision-semantics.md) | A standard decision engine: the ten checks, their order, their verdicts and how verdicts become outcomes. Optional. Normative for an implementation that claims it. | A. Conceptual framework |
+| [06 Answerable Decision Semantics](06-decision-semantics.md) | A standard decision engine: ten checks, and an eleventh from version 0.2 of the list of checks, their order, their verdicts and how verdicts become outcomes. Optional. Normative for an implementation that claims it. | A. Conceptual framework |
 | [02 Reference architecture](02-reference-architecture.md) | A guide to building the engine: two gates around a black-box core, what an agent keeps, and the variants. Not normative. | A (informative) |
 | [07 Threat model of the architecture](07-threat-model.md) | The adversaries, what has to be trusted, what is guaranteed when it holds, which threats remain, and which of them vary with the choices made. Not normative. | A (informative) |
 | [04 Content that does not fit](04-unstructured-content.md) | Words, pictures and judgement: what an agent may do with content no vocabulary carries, in both directions. Normative. | A. Conceptual framework |
@@ -152,6 +151,9 @@ as things to establish, without an order.
 | Outbound 4. Conditions of use | Usage control |
 | Outbound 5. Accountability | Authenticity, reliance, accountability |
 <!-- /generated:checks-and-layers -->
+
+The table has the ten numbered checks. Version 0.2 of the list of checks adds `conversation`,
+which runs between inbound checks 1 and 2 and draws on commitments.
 
 ## Conventions
 

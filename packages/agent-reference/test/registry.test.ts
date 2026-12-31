@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { BASELINE, BASELINE_SUITES, baselineRegistry } from "../src/suites/baseline.js";
 import { LAYER_IDS, SuiteRegistry } from "../src/suites/registry.js";
 import { scenarioRegistry } from "../src/suites/scenario.js";
+import { fixingChecks } from "./helpers/checks-version.js";
 
 const model = JSON.parse(
   readFileSync(join(import.meta.dirname, "fixtures/model.json"), "utf8"),
@@ -67,6 +68,28 @@ describe("suite registry", () => {
     expect(() => r.configure(BASELINE)).toThrow(/already registered/);
     expect(() => r.register(BASELINE_SUITES.transport)).toThrow(/already registered/);
     expect(() => new SuiteRegistry().configure(BASELINE)).toThrow(/invalid/);
+    // Published versions that this engine does not implement yet (Decision Semantics 5.2).
+    const next = { ...fixingChecks("0.2"), id: "next" };
+    expect(() => r.configure(next)).toThrow(/does not implement .*checks\/0\.2/);
+    expect(r.check(next)).toMatchObject([{ layer: "vocabularies", problem: "constraint" }]);
+    expect(r.check(fixingChecks("0.1"))).toEqual([]);
+    // What is checked is what is registered, also when the given object changes its answer.
+    let read = 0;
+    const changing = {
+      ...BASELINE,
+      id: "changing",
+      get vocabularies() {
+        read += 1;
+        return read === 1 ? [] : next.vocabularies;
+      },
+    };
+    expect(() => r.configure(changing)).toThrow(/does not implement/);
+    expect(r.configuration("changing")).toBeUndefined();
+    const reasons = "https://answerableagents.org/ns/vocab/reason-codes/0.2";
+    const versions = { ...BASELINE.versions, commitments: "0.2" };
+    expect(r.check({ ...BASELINE, versions, vocabularies: [reasons] })).toHaveLength(1);
+    expect(r.check({ ...BASELINE, versions })).toEqual([]);
+    expect(r.check({ ...BASELINE, vocabularies: [reasons] })).toEqual([]);
     expect(r.settle(["baseline"], ["other", "baseline"])?.id).toBe("baseline");
     expect(r.settle(["baseline"], ["other"])).toBeUndefined();
     expect(r.configurationOfMessage({ configuration: BASELINE.pilotConfiguration })?.id).toBe(

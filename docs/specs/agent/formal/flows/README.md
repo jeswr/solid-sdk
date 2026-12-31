@@ -103,3 +103,7 @@ The words of the guards and effects are in RDF. Their meaning is code, in
 
 `ans:engineOnly` marks what the reference engine does and no document states. The tool prints each
 one with the reason. They are questions for the specification, not requirements.
+
+The 30 December 2026 revision gives a rounds rule for `signed-offer-acceptance` 0.2 and a named
+conversation check under checks 0.2. The recorded flows still follow the text their recorded
+configurations select.
