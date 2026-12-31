@@ -80,6 +80,7 @@ named). Inbound mandate, to tie the key of a message to the agent that the manda
 
 ## Profiles
 
+<!-- generated:profiles-12 from docs/specs/agent/formal by tools/answerable-spec. Do not edit here. -->
 | Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
 |---|---|---|---|---|---|
 | `pinned-key` | Web address with a pinned key | Baseline | JWK thumbprints (RFC 7638) | Standard | `https://answerableagents.org/ns/profile/identity/pinned-key` |
@@ -87,6 +88,7 @@ named). Inbound mandate, to tie the key of a message to the agent that the manda
 | `did` | Decentralized identifier | Defined | Decentralized Identifiers 1.0 | Standard | `https://answerableagents.org/ns/profile/identity/did` |
 | `email-endpoint` | Email address as an endpoint | Defined | `mailto` identifiers | This work | `https://answerableagents.org/ns/profile/identity/email-endpoint` |
 | `anonymous` | No identifier | Defined | | This work | `https://answerableagents.org/ns/profile/identity/anonymous` |
+<!-- /generated:profiles-12 -->
 
 ### `pinned-key`
 

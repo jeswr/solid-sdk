@@ -1,0 +1,30 @@
+# AUTHORED-BY Claude Opus 5.6
+# What the outcome table of ../../06-decision-semantics.md (section 5.1) says beside the rows in
+# ../answerable-decision-semantics.ttl: the order of the rows, and more words about what an outcome
+# is. The terms are a DRAFT, NOT PUBLISHED (see ../terms.ttl).
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix gate: <https://answerableagents.org/ns/checks/> .
+@prefix o: <https://w3id.org/jeswr/awp#gate-outcome/> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#> .
+
+ans:outcomeDetails a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Outcome details" ;
+    rdfs:comment "One entry for each outcome row of this gate, in the order in which the outcome table prints them. The order has no other meaning." ;
+    rdfs:domain ans:Gate ; rdfs:range rdf:List .
+ans:outcomeNote a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Outcome note" ;
+    rdfs:comment "What the outcome table says after \"Final\" or \"A hold (CORE-C-7)\", as Markdown." .
+
+gate:inbound ans:outcomeDetails (
+    [ ans:outcome o:admit ]
+    [ ans:outcome o:ask-more ;
+      ans:outcomeNote "for this message. The reply is a `challenge`. The answer is a new message and a new gate run" ]
+    [ ans:outcome o:refuse ]
+    [ ans:outcome o:ask-principal ] ) .
+gate:outbound ans:outcomeDetails (
+    [ ans:outcome o:go ]
+    [ ans:outcome o:ask-principal ;
+      ans:outcomeNote ". It is the outcome of this gate run and is not final for the action" ]
+    [ ans:outcome o:stop ]
+    [ ans:outcome o:ask-more ;
+      ans:outcomeNote "for this action. It is a stop for Answerable Core, with a request to a named party" ] ) .
