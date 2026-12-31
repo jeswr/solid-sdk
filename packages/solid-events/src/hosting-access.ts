@@ -1247,7 +1247,7 @@ export function createHostingAccess(
 
   // Register only in the owner's own private settings. Prove both the existing
   // documents and the policy a missing document would receive before creation.
-  async function indexLayout() {
+  async function indexLayout(removing = false) {
     const profile = owner.split("#")[0] as string;
     requireAccess(isGrantableTarget(profile, storageRoot, ["events", "hosted"]));
     const settings = `${storageRoot}settings/`;
@@ -1264,6 +1264,7 @@ export function createHostingAccess(
     const privateLinks = pointers(body, owner, SOLID.privateTypeIndex);
     const linked = pointers(body, owner, "http://www.w3.org/ns/pim/space#preferencesFile");
     requireAccess(linked.length <= 1);
+    const linkedByProfile = linked.length > 0 || privateLinks.length > 0;
     const versions = new Map<string, string | null>([[profile, card.etag]]);
     async function optional(url: string) {
       requireAccess(
@@ -1290,17 +1291,39 @@ export function createHostingAccess(
       }
     }
     requireAccess(new Set(privateLinks).size <= 1);
-    const index = privateLinks[0] ?? `${settings}privateTypeIndex.ttl`;
+    const conventional = `${settings}privateTypeIndex.ttl`;
+    const index = privateLinks[0] ?? conventional;
     requireAccess(!versions.has(index));
-    await optional(index);
+    const version = await optional(index);
+    if (removing) {
+      // Discovery alone cannot distinguish a completed unregister from a
+      // disconnected preferences file. Check the original conventional name
+      // even after a restart. Never write to an unlinked index to repair it.
+      const detached = new Set<string>();
+      if (index !== conventional) detached.add(conventional);
+      if (!linkedByProfile || !privateLinks.length) detached.add(index);
+      for (const url of detached) {
+        const etag = url === index ? version : await optional(url);
+        if (!etag) continue;
+        const graph = await checkedGraph(view.fetch, url, etag);
+        for (const q of graph)
+          requireAccess(
+            q.predicate.value !== SOLID.instance || q.object.value !== eventUrl,
+            "Reconnect the private Type Index before deleting this event",
+          );
+      }
+    }
     return { index, settings, profile, versions, model: view.model };
   }
 
   async function updateRegistration(
     operation: "add" | "remove" | "check-absent",
     guard: HostingGuard,
+    reviewedIndex?: string,
   ) {
-    const initial = await indexLayout();
+    const removing = operation !== "add";
+    const initial = await indexLayout(removing);
+    if (removing) requireAccess(initial.index === reviewedIndex, "The private Type Index changed");
     // Even on an SDK conflict retry a different profile, preferences file or
     // Type Index cannot inherit the permission to update the reviewed one.
     const { profile, index, settings, versions, model } = initial;
@@ -1340,7 +1363,7 @@ export function createHostingAccess(
     const location = { instance: eventUrl };
     if (operation === "remove") await registry.unregister(type, location, { index: "private" });
     if (operation === "add") await registry.register(type, location, { index: "private" });
-    const final = await indexLayout();
+    const final = await indexLayout(removing);
     requireAccess(final.index === index);
     const found = await registry.findRegistrations(type, { sources: ["private"] });
     requireAccess(
@@ -1408,7 +1431,7 @@ export function createHostingAccess(
         children.every((url) => !frozen.has(url)),
         "Unfinished deletion without its invitation",
       );
-    await indexLayout();
+    const registration = await indexLayout(true);
 
     async function discard(url: string) {
       const previous = frozen.get(url);
@@ -1449,7 +1472,7 @@ export function createHostingAccess(
     await discard(eventUrl);
     // Until unregister is confirmed the log is the route back to this event,
     // including after a lost invitation DELETE response.
-    await updateRegistration(logged ? "remove" : "check-absent", guard);
+    await updateRegistration(logged ? "remove" : "check-absent", guard, registration.index);
     await remaining();
     await discard(paths.log);
     await discard(paths.hosting);
