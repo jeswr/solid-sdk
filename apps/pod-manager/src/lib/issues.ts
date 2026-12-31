@@ -1,7 +1,8 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate; see docs/MODEL-PROVENANCE.md
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 /**
- * Issues (lightweight tracker) — one `wf:Task` per resource under `issues/`.
+ * Issues — local `wf:Task` files under `issues/` and issues in registered SolidOS boards.
  *
  * **Class choice.** We use the SolidOS workflow ontology term
  * `http://www.w3.org/2005/01/wf/flow#Task` (`wf:Task`) — the same family
@@ -65,8 +66,11 @@ import {
 } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
 import { sendNotification } from "./notify-send.js";
-import { readResource } from "./pod-data.js";
+import { MissingEtagError, ResourceWriteError } from "./errors.js";
+import { issueDocument, registeredTrackers, registerPrivateIssues, trackerFetch } from "./issue-trackers.js";
+import { readResource, writeResource } from "./pod-data.js";
 import {
+  OutOfScopeError,
   ProductivityStore,
   type StoredItem,
   type StoreConfig,
@@ -139,6 +143,10 @@ export interface Issue {
   description?: string;
   /** Lifecycle state — expressed via `rdf:type wf:Open`/`wf:Closed`. */
   state: IssueState;
+  /** A registered SolidOS board, selected explicitly when creating an issue. */
+  tracker?: string;
+  /** Moves this editor can make without guessing a custom column. */
+  allowedStates?: IssueState[];
   /** Created timestamp — `dct:created`. */
   created?: Date;
   /**
@@ -174,13 +182,33 @@ export class IssueDoc extends Task {
   }
 
   get issueState(): IssueState | undefined {
+    if (this.issueTracker) return this.status === "in-progress" && this.state === "open" ? "in-progress" : this.state;
     // Like Issues, consult the PM fallback only when no local column is present.
     const [status] = this.trackerStatuses;
     if (status === undefined) return typesToState(this.types);
     return status === "in-progress" && this.state !== "closed" ? "in-progress" : this.state;
   }
 
+  get moves(): Map<IssueState, string> {
+    const moves = new Map<IssueState, string>();
+    const current = this.status;
+    if (!this.issueTracker || !current) return moves;
+    const workflow = this.issueTracker.workflow;
+    for (const { slug, terminal } of workflow.statuses) {
+      if (slug !== current && !canTransition(workflow, current, slug)) continue;
+      const state = terminal ? "closed" : slug === "in-progress" ? slug : "open";
+      if (!moves.has(state) || slug === current) moves.set(state, slug);
+    }
+    return moves;
+  }
+
   setIssueState(state: IssueState): void {
+    if (this.issueTracker) {
+      const next = this.moves.get(state);
+      if (!next) throw new CustomWorkflowError();
+      this.status = next;
+      return;
+    }
     const tracker = this.trackerDoc;
     const statuses = this.trackerStatuses;
     // Even a default tracker can have a task left in a retired custom column.
@@ -218,6 +246,7 @@ export class IssueDoc extends Task {
   override set priority(value: IssuePriority | undefined) {
     super.priority = value;
     OptionalAs.object(this, HTTPS_PRIORITY, undefined, LiteralFrom.string);
+    if (this.issueTracker) return;
     const tracker = this.trackerDoc;
     if (!tracker) return;
     for (const level of PRIORITIES) this.types.delete(`${tracker}#priority-${level}`);
@@ -281,9 +310,14 @@ export function typesToState(types: ReadonlySet<string>): IssueState | undefined
 export function parseIssue(
   itemUrl: string,
   dataset: import("@rdfjs/types").DatasetCore,
+  tracker?: Tracker,
 ): Issue | undefined {
-  const doc = new IssueDoc(`${itemUrl}#it`, dataset, DataFactory);
-  if (!doc.types.has(ISSUE_CLASS)) return undefined;
+  const doc = new IssueDoc(itemUrl.includes("#") ? itemUrl : `${itemUrl}#it`, dataset, DataFactory);
+  if (!doc.isTask) return undefined;
+  if (tracker) {
+    if (doc.project !== tracker.id || !doc.title?.trim()) return undefined;
+    doc.withTracker(tracker);
+  }
 
   // Primary: canonical typed state.
   let state = doc.issueState;
@@ -311,6 +345,10 @@ export function parseIssue(
     creator: doc.creator,
     priority: doc.priority,
   };
+  if (tracker) {
+    issue.tracker = tracker.id;
+    issue.allowedStates = [...new Set([...doc.moves.keys(), state])];
+  }
   if (legacyStateLiteral !== undefined) {
     issue._legacyStateLiteral = legacyStateLiteral;
   }
@@ -329,7 +367,7 @@ function applyIssue(doc: IssueDoc, issue: Issue, current?: Issue): void {
   if ("priority" in issue && issue.priority !== current?.priority) doc.priority = issue.priority;
   if (issue.state !== current?.state) {
     doc.setIssueState(issue.state);
-  } else if (doc.legacyStateLiteral !== undefined) {
+  } else if (!doc.issueTracker && doc.legacyStateLiteral !== undefined) {
     // Migrate a literal-only state without inventing a column on a tracked task.
     if (current._legacyStateLiteral !== undefined) {
       doc.state = issue.state === "closed" ? "closed" : "open";
@@ -448,7 +486,85 @@ class IssuesStore extends ProductivityStore<Issue> {
     super(ISSUES_CONFIG, opts.podRoot, opts.webId, opts.fetchImpl, opts.profileDocumentUrl);
   }
 
+  override async ensureRegistered(): Promise<void> {
+    await registerPrivateIssues(this.opts, { forClass: ISSUE_CLASS, container: this.container });
+  }
+
+  override async list(): Promise<StoredItem<Issue>[]> {
+    const items = await super.list();
+    for (const tracker of await registeredTrackers(this.opts)) {
+      const state = tracker.stateDocument as string;
+      try {
+        const { dataset, etag } = await readResource(state, trackerFetch(this.opts));
+        for (const url of Task.issueSubjects(dataset, tracker.id)) {
+          if (issueDocument(url, this.opts.podRoot) !== state) continue;
+          const data = parseIssue(url, dataset, tracker);
+          if (data) items.push({ url, data, etag });
+        }
+      } catch {
+        // The board and its state file can have different access rules.
+      }
+    }
+    return items;
+  }
+
+  private async sharedIssue(url: string, state: string) {
+    const trackers = await registeredTrackers(this.opts, state);
+    if (!trackers.length) throw new OutOfScopeError(url, this.container);
+    const { dataset, etag } = await readResource(state, trackerFetch(this.opts));
+    for (const tracker of trackers) {
+      const data = parseIssue(url, dataset, tracker);
+      if (data) return { dataset, etag, data, tracker };
+    }
+    throw new OutOfScopeError(url, this.container);
+  }
+
+  override async read(url: string): Promise<StoredItem<Issue> | undefined> {
+    const state = issueDocument(url, this.opts.podRoot);
+    if (!state) return super.read(url);
+    const { data, etag } = await this.sharedIssue(url, state);
+    return { url, data, etag };
+  }
+
+  override async update(url: string, data: Issue, etag?: string | null): Promise<{ etag: string | null }> {
+    const state = issueDocument(url, this.opts.podRoot);
+    if (!state) return super.update(url, data, etag);
+    const current = await this.sharedIssue(url, state);
+    if (etag === undefined) etag = current.etag;
+    if (!etag || !/^"[^"]*"$/.test(etag)) throw new MissingEtagError();
+    const doc = new IssueDoc(url, current.dataset, DataFactory).withTracker(current.tracker);
+    applyIssue(doc, data, current.data);
+    doc.modified = new Date();
+    return writeResource(state, current.dataset, { etag, fetchImpl: trackerFetch(this.opts), prefixes: PREFIXES });
+  }
+
+  private async createInTracker(data: Issue, id: string) {
+    const tracker = (await registeredTrackers(this.opts)).find(board => board.id === id);
+    const state = tracker?.stateDocument;
+    if (!tracker || !state) throw new OutOfScopeError(id, this.container);
+    const fetchImpl = trackerFetch(this.opts);
+    const { dataset, etag } = await readResource(state, fetchImpl);
+    if (!etag || !/^"[^"]*"$/.test(etag)) throw new MissingEtagError();
+    const url = `${state}#Iss${crypto.randomUUID()}`;
+    const subject = DataFactory.namedNode(url);
+    if (dataset.match(subject).size || dataset.match(null, null, subject).size)
+      throw new ResourceWriteError(state, 412);
+    const added = Task.buildIssue(url, tracker, {
+      title: data.title,
+      description: data.description,
+      state: "open",
+      creator: this.opts.webId,
+      assignee: isWebId(data.assignee) ? data.assignee : undefined,
+      priority: data.priority,
+    });
+    const doc = new IssueDoc(url, added, DataFactory).withTracker(tracker);
+    if (data.state !== doc.issueState) doc.setIssueState(data.state);
+    const saved = await writeResource(state, new Store([...dataset, ...added]), { etag, fetchImpl, prefixes: PREFIXES });
+    return { url, etag: saved.etag };
+  }
+
   override create(data: Issue, slugHint?: string): Promise<{ url: string; etag: string | null }> {
+    if (data.tracker) return this.createInTracker(data, data.tracker);
     return super.create(
       { ...data, creator: isWebId(this.opts.webId) ? this.opts.webId : data.creator },
       slugHint,
@@ -532,7 +648,7 @@ export class IssueAssignmentAnnouncer {
         recipientWebId: target,
         actorWebId: this.opts.actorWebId,
         ownStorageRoots: this.opts.ownStorageRoots,
-        ...issueAnnounce(`${url}#it`, target, summary),
+        ...issueAnnounce(url.includes("#") ? url : `${url}#it`, target, summary),
       },
       this.opts.fetchImpl,
     ).catch((error: unknown) => {

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 
 import { fetchRdf, parseRdf } from "@jeswr/fetch-rdf";
 import { NamedNodeFrom, OptionalAs, TermWrapper } from "@rdfjs/wrapper";
@@ -96,6 +97,19 @@ async function harness(
 }
 
 describe("user issue assignment announcements", () => {
+  it("keeps the original issue fragment in an assignment link", async () => {
+    const h = await harness();
+    const address = `${POD}Planning/state.ttl#Iss1`;
+    vi.spyOn(h.store, "update").mockResolvedValue({ etag: '"v2"' });
+    const original = previous(ACTOR, address);
+    await h.announcer.updateFromUser(h.store, original, { ...original.data, assignee: RECIPIENT });
+    await vi.waitFor(() => expect(h.posts()).toHaveLength(1));
+    const body = String(h.posts()[0][1]?.body);
+    const ds = await parseRdf(body, "text/turtle", { baseIRI: `${INBOX}n` });
+    expect([...ds].find(q => q.predicate.value === "https://www.w3.org/ns/activitystreams#object")?.object.value)
+      .toBe(address);
+  });
+
   it("saves first and announces only the issue IRI, actor, assignee and title", async () => {
     const h = await harness();
     const issue: Issue = {
