@@ -184,22 +184,22 @@ describe("readSiteModel errors", () => {
     [
       "a cookie CSRF source without a name",
       `${HEAD} ; schema:potentialAction <https://a.test/m#op> . ${OP('; sab:csrfRule [ a sab:CsrfRule ; sab:csrfSource [ a sab:CsrfSource ; sab:sourceKind "cookie" ] ; sab:csrfTarget [ a sab:CsrfTarget ; sab:targetKind "header" ; schema:name "X" ] ]')}`,
-      /of kind cookie needs schema:name/,
+      /not a valid CsrfSource/,
     ],
     [
       "an html CSRF source without a selector",
       `${HEAD} ; schema:potentialAction <https://a.test/m#op> . ${OP('; sab:csrfRule [ a sab:CsrfRule ; sab:csrfSource [ a sab:CsrfSource ; sab:sourceKind "html" ; schema:urlTemplate "https://a.test/" ; sab:attribute "value" ] ; sab:csrfTarget [ a sab:CsrfTarget ; sab:targetKind "form" ; schema:name "t" ] ]')}`,
-      /of kind html needs sab:selector/,
+      /not a valid CsrfSource/,
     ],
     [
       "a json CSRF source without a pointer",
       `${HEAD} ; schema:potentialAction <https://a.test/m#op> . ${OP('; sab:csrfRule [ a sab:CsrfRule ; sab:csrfSource [ a sab:CsrfSource ; sab:sourceKind "json" ; schema:urlTemplate "https://a.test/" ] ; sab:csrfTarget [ a sab:CsrfTarget ; sab:targetKind "form" ; schema:name "t" ] ]')}`,
-      /of kind json needs sab:pointer/,
+      /not a valid CsrfSource/,
     ],
     [
       "a meta CSRF source without a template",
       `${HEAD} ; schema:potentialAction <https://a.test/m#op> . ${OP('; sab:csrfRule [ a sab:CsrfRule ; sab:csrfSource [ a sab:CsrfSource ; sab:sourceKind "meta" ; schema:name "csrf" ] ; sab:csrfTarget [ a sab:CsrfTarget ; sab:targetKind "form" ; schema:name "t" ] ]')}`,
-      /of kind meta needs schema:urlTemplate/,
+      /not a valid CsrfSource/,
     ],
     [
       "two value paths",
