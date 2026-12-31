@@ -54,7 +54,28 @@ export const nativeRequestSchema = z.discriminatedUnion("type", [
     token: z.string().uuid(),
     message: captureSchema,
   }),
+  z.strictObject({ id, type: z.literal("notices") }),
+  z.strictObject({
+    id,
+    type: z.literal("decide"),
+    site: z.string().max(2048),
+    persona: identifier,
+    entry: z.string().uuid(),
+    approve: z.boolean(),
+  }),
 ]);
+/** The newest notices that one answer carries. More appear once these are decided. */
+export const MAX_NOTICES = 100;
+const noticeSchema = z.strictObject({
+  entry: z.string().uuid(),
+  site: z.string().max(2048),
+  persona: identifier,
+  label: z.string().min(1).max(100),
+  capturedAt: z.number().finite(),
+  /** The agent uses this sign-in now, so refusing it ends the session. */
+  current: z.boolean(),
+});
+export type SignInNotice = z.infer<typeof noticeSchema>;
 export const nativeResultSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("list"),
@@ -70,6 +91,11 @@ export const nativeResultSchema = z.discriminatedUnion("type", [
   }),
   z.strictObject({ type: z.literal("beginLogin"), token: z.string().uuid() }),
   z.strictObject({ type: z.literal("capture") }),
+  z.strictObject({
+    type: z.literal("notices"),
+    notices: z.array(noticeSchema).max(MAX_NOTICES),
+  }),
+  z.strictObject({ type: z.literal("decide"), ended: z.boolean() }),
 ]);
 export const nativeResponseSchema = z.discriminatedUnion("ok", [
   z.strictObject({ id, ok: z.literal(true), result: nativeResultSchema }),

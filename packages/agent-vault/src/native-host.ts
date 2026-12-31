@@ -5,6 +5,7 @@ import type { Readable, Writable } from "stream";
 import { TextDecoder } from "util";
 import {
   cookieDomainAllowed,
+  MAX_NOTICES,
   NATIVE_MESSAGE_LIMIT,
   type NativeResponse,
   nativeRequestSchema,
@@ -29,6 +30,8 @@ export class NativeVault {
     cookieDomains?: readonly string[];
     beginning?: (site: string, account: string) => void;
     captured?: (site: string, account: string) => void | Promise<void>;
+    /** The person refused a sign-in and its session is gone. */
+    ended?: (site: string, account: string) => void;
   }) {
     this.#options = options;
   }
@@ -79,6 +82,34 @@ export class NativeVault {
           expires: now() + 300000,
         });
         return { id, ok: true, result: { type: "beginLogin", token: transaction.generation } };
+      }
+      if (request.type === "notices") {
+        const found = [];
+        for (const account of profiles.accounts())
+          for (const entry of await sessions.listPendingBrowserSignIns(account.site, account.id))
+            found.push({
+              entry: entry.id,
+              site: account.site,
+              persona: account.id,
+              label: account.label,
+              capturedAt: entry.capturedAt,
+              current: entry.current,
+            });
+        const notices = found.sort((a, b) => b.capturedAt - a.capturedAt).slice(0, MAX_NOTICES);
+        return parse(nativeResponseSchema, { id, ok: true, result: { type: "notices", notices } });
+      }
+      if (request.type === "decide") {
+        const site = origin(request.site);
+        if (!profiles.accounts(site).some((a) => a.id === request.persona))
+          throw new VaultError("denied");
+        const ended = await sessions.decideBrowserSignIn(
+          site,
+          request.persona,
+          request.entry,
+          request.approve,
+        );
+        if (ended) this.#options.ended?.(site, request.persona);
+        return { id, ok: true, result: { type: "decide", ended } };
       }
       const pending = this.#pending.get(request.token);
       // Consume even on failure; a rejected capture needs a fresh explicit review.

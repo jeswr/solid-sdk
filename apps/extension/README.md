@@ -824,7 +824,15 @@ store/key or forge the public extension-ID caller argument. No code-signature ch
 independent browser-process authentication are performed, matching other local credential
 tools without such checks. The native host refuses TTY stdin/stdout as launch hardening.
 Every accepted capture marks its vault session `origin: "browser-capture"` and appends a
-pending "New sign-in from browser" entry that the host can list for a later approval UI.
+pending "New sign-in from browser" entry.
+
+### New sign-ins for the agent
+
+The popup of the same build lists these entries for all sites, newest first, under **New sign-ins
+for my agent**. **This was me** removes the entry. **Refuse** removes it too, and if the agent can
+still use that sign-in, the vault deletes it. The site itself isn't told, so a person who doesn't
+know the sign-in should sign out there as well. The agent can use a shared sign-in before the
+person decides: the list is there to notice one, not to hold it back.
 
 Exact-host cookies are supported by default; parent-domain cookies require a vetted vault
 configuration and must pass public/private suffix checks. Sibling host-only cookies and

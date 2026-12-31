@@ -343,6 +343,8 @@ cookies/tokens. Request ids are positive integers:
 | `list` | `id`, `site` | display-only `profiles`, site `personas`, vetted `cookieDomains` |
 | `beginLogin` | `id`, `site`, `profile`, `persona` | opaque generation `token` |
 | `capture` | `id`, `token`, `message` (exact `captureSchema`) | acknowledgement only |
+| `notices` | `id` | the newest 100 pending browser sign-ins of all accounts: entry, site, persona, label, time and whether it is in use |
+| `decide` | `id`, `site`, `persona`, `entry`, `approve` | `ended`: whether a session was ended |
 
 Success is `{ id, ok: true, result: { type, ... } }`; refusal is
 `{ id, ok: false, error: 'invalid' | 'denied' | 'unavailable' }`. Invalid framing closes the
@@ -356,11 +358,14 @@ a newer/revoked generation. No protocol payloads, raw errors or secrets are logg
 Every accepted native capture atomically stores `origin: "browser-capture"` on its vault
 session and appends a pending **New sign-in from browser** entry. The host can call
 `sessions.listPendingBrowserSignIns(site, account)` for each `profiles.accounts()` entry.
-It returns only entry ID, site, account, label, origin, status and capture time; no cookies
-or tokens. Up to 20 of the latest are kept, fewer if the record would grow
-too large, because each new sign-in replaces the one before it. Entries survive restart, later captures, login resets and revocation. A future
-agent approval UI can show this list. Pending is a notification status: it does not add an
-approval gate to current session use.
+It returns only entry ID, site, account, label, origin, status, capture time and whether the
+session comes from this sign-in; no cookies or tokens. Up to 20 of the latest are kept, fewer if the record would grow
+too large, because each new sign-in replaces the one before it. Entries survive restart, later captures, login resets and revocation. The extension's popup
+shows them. `sessions.decideBrowserSignIn(site, account, id, approve)` removes one. Refusing the
+sign-in that the session comes from also deletes that session, so that a run that still holds it
+can't write it back; refusing one that was replaced before only removes the entry. Compose
+`NativeVault` with `ended(site, account)` to stop keep-alive then. Pending is a notification
+status: it does not add an approval gate to current session use.
 
 ## Threat model and limits
 

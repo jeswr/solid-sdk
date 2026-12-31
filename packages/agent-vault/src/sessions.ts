@@ -60,6 +60,8 @@ const MAX_PENDING_SIGN_INS = 20;
 export type PendingBrowserSignIn = z.infer<typeof browserSignInSchema> & {
   site: string;
   account: string;
+  /** The stored session comes from this sign-in, so refusing it ends the session. */
+  current: boolean;
 };
 export const stateSchema = z.strictObject({
   site: z.string(),
@@ -74,6 +76,11 @@ export const stateSchema = z.strictObject({
   pendingBrowserSignIns: z.array(browserSignInSchema).optional(),
 });
 export type SessionState = z.infer<typeof stateSchema>;
+/** Each sign-in replaces the one before it, and the newest may have been decided already. */
+const isCurrent = (r: SessionState, id: string): boolean => {
+  const newest = r.pendingBrowserSignIns?.at(-1);
+  return r.origin === "browser-capture" && newest?.id === id && newest.capturedAt === r.capturedAt;
+};
 export class SessionStore implements SessionProvider {
   readonly #records: EncryptedRecords;
   readonly #now: () => number;
@@ -125,7 +132,7 @@ export class SessionStore implements SessionProvider {
       return new Secret(r);
     });
   }
-  /** Host-only display metadata for a future approval UI; never returns session material. */
+  /** Host-only display metadata for the approval screen; never returns session material. */
   async listPendingBrowserSignIns(site: string, account: string): Promise<PendingBrowserSignIn[]> {
     const state = await this.state(site, account);
     return (
@@ -134,9 +141,44 @@ export class SessionStore implements SessionProvider {
           ...entry,
           site: r.site,
           account: r.account,
+          current: isCurrent(r, entry.id) && !r.stale,
         })),
       )) ?? []
     );
+  }
+  /**
+   * The person's answer to a notice. Approving only removes it. Refusing the sign-in that the
+   * session comes from also deletes that session, and nothing begun before can write it back.
+   * Resolves to whether a session ended.
+   */
+  decideBrowserSignIn(
+    site: string,
+    account: string,
+    id: string,
+    approve: boolean,
+  ): Promise<boolean> {
+    return boundary(async () => {
+      let ended = false;
+      await this.#records.update("sessions", this.#key(site, account), stateSchema, (r) => {
+        if (!r?.pendingBrowserSignIns?.some((entry) => entry.id === id))
+          throw new VaultError("denied");
+        const pendingBrowserSignIns = r.pendingBrowserSignIns.filter((entry) => entry.id !== id);
+        // The session itself doesn't change, so a run that is using it may go on writing to it.
+        if (approve || !isCurrent(r, id))
+          return { ...this.#prepare({ ...r, pendingBrowserSignIns }), revision: r.revision };
+        ended = !r.stale;
+        return this.#prepare({
+          site: r.site,
+          account: r.account,
+          bundle: { cookies: [] },
+          capturedAt: r.capturedAt,
+          stale: true,
+          generation: randomUUID(),
+          pendingBrowserSignIns,
+        });
+      });
+      return ended;
+    });
   }
   #prepare(state: SessionState): SessionState {
     const r = parse(stateSchema, state);

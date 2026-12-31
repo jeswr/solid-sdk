@@ -82,6 +82,7 @@ export async function nativeMain(args: string[]): Promise<void> {
               cookieDomains: config.cookieDomains,
               captured,
               beginning: (site, account) => scheduler.stop(site, account),
+              ended: (site, account) => scheduler.stop(site, account),
             }),
           );
         } finally {

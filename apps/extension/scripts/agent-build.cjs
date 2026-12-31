@@ -26,7 +26,7 @@ const popup = (source) => {
   const page = source.toString();
   const parts = page.split('</main>');
   if (parts.length !== 2) throw new Error('popup.html must have exactly one </main>');
-  return parts.join(`${read('agent-sign-in.html')}</main>`);
+  return parts.join(`${read('agent-notices.html')}${read('agent-sign-in.html')}</main>`);
 };
 
 const styles = (source) => `${source.toString()}\n${read('agent-sign-in.css')}`;

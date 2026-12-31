@@ -76,6 +76,8 @@ export function captureHarness(
       };
     if (request.type === 'beginLogin')
       return { type: 'beginLogin', token: '00000000-0000-4000-8000-000000000001' };
+    if (request.type === 'notices') return { type: 'notices', notices: [] };
+    if (request.type === 'decide') return { type: 'decide', ended: false };
     return { type: 'capture' };
   });
   const nativePort = {

@@ -8,6 +8,7 @@ import {
 } from '@jeswr/agent-vault/browser';
 import { VaultRefusal } from '../shared/agent-capture';
 import { installAgentCapture } from './agent-capture';
+import { installAgentNotices } from './agent-notices';
 
 /** The worker owns one native port, keeping the vault's scheduler alive after the popup closes. */
 export function installNativeVaultBridge(browser = chrome): void {
@@ -87,7 +88,12 @@ export function installNativeVaultBridge(browser = chrome): void {
       }
     });
   // No generic popup-to-native proxy: all capture capabilities belong to the lease machine.
-  installAgentCapture(browser, request);
+  const notices = installAgentNotices(browser, request);
+  installAgentCapture(browser, async (input) => {
+    const result = await request(input);
+    if (result.type === 'capture') notices.refresh();
+    return result;
+  });
   browser.runtime.onMessage.addListener((message: unknown, _sender, respond) => {
     if (
       message &&

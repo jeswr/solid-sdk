@@ -1,0 +1,201 @@
+// @vitest-environment jsdom
+// AUTHORED-BY Claude Opus 5.6
+import { readFileSync } from 'node:fs';
+import type { NativeResult, SignInNotice } from '@jeswr/agent-vault/browser';
+import { afterEach, expect, it, vi } from 'vitest';
+import { mountAgentNotices } from '../src/popup/agent-notices-view';
+import { AGENT_NOTICES_PORT } from '../src/shared/agent-notices';
+import { captureHarness, confirming, deferred, phase, site } from './agent-capture-fixture';
+
+afterEach(() => {
+  document.body.innerHTML = '';
+});
+const notice = (n: number, changes: Partial<SignInNotice> = {}): SignInNotice => ({
+  entry: `00000000-0000-4000-8000-00000000000${n}`,
+  site,
+  persona: 'alex',
+  label: 'Alex Example',
+  capturedAt: 1700000000000 + n,
+  current: false,
+  ...changes,
+});
+type Listener = (input: unknown) => void;
+const channel = () => {
+  const listeners: Listener[] = [];
+  return {
+    addListener: (listener: Listener) => listeners.push(listener),
+    emit: (input?: unknown) => {
+      for (const listener of listeners) listener(input);
+    },
+  };
+};
+/** The vault's list lives in `held`; `answers` can replace what it says to a decision. */
+function fixture(held: SignInNotice[] = [], sender?: object) {
+  const h = captureHarness();
+  const usual = h.native.getMockImplementation()!;
+  const answers = {
+    decide: async (ended: boolean): Promise<NativeResult> => ({ type: 'decide', ended }),
+  };
+  h.native.mockImplementation(async (request) => {
+    if (request.type === 'notices') return { type: 'notices', notices: [...held] };
+    if (request.type !== 'decide') return usual(request);
+    const index = held.findIndex((n) => n.entry === request.entry);
+    const [found] = held.splice(index, 1);
+    return answers.decide(!request.approve && found.current);
+  });
+  const page = readFileSync(`${import.meta.dirname}/../src/popup/agent-notices.html`, 'utf8');
+  document.body.innerHTML = page;
+  const root = document.getElementById('agent-notices')!;
+  const [toWorker, toPopup, gone, left] = [channel(), channel(), channel(), channel()];
+  const { runtime } = h.browser;
+  const disconnect = vi.fn();
+  const worker = {
+    name: AGENT_NOTICES_PORT,
+    sender: sender ?? { id: runtime.id, url: runtime.getURL('popup/popup.html') },
+    onMessage: toWorker,
+    onDisconnect: gone,
+    postMessage: (view: unknown) => toPopup.emit(structuredClone(view)),
+    disconnect,
+  };
+  const connect = () => {
+    runtime.onConnect.emit(worker as unknown as chrome.runtime.Port);
+    return { onMessage: toPopup, onDisconnect: left, postMessage: toWorker.emit };
+  };
+  mountAgentNotices(root, { ...h.browser, runtime: { ...runtime, connect } } as never);
+  const buttons = () => [...root.querySelectorAll('button')];
+  const press = (text: string, n = 0) =>
+    buttons()
+      .filter((b) => b.textContent === text)
+      [n].click();
+  const status = () => root.querySelector('#agent-notices-status')!.textContent;
+  const items = () => [...root.querySelectorAll('li p')].map((p) => p.textContent);
+  const decisions = () =>
+    h.native.mock.calls.flatMap(([r]) => (r.type === 'decide' ? [[r.entry, r.approve]] : []));
+  return {
+    h,
+    root,
+    answers,
+    toWorker,
+    gone,
+    left,
+    disconnect,
+    buttons,
+    press,
+    status,
+    items,
+    decisions,
+  };
+}
+
+it('stays hidden while there is nothing new', async () => {
+  const f = fixture();
+  await vi.waitFor(() => expect(f.h.native).toHaveBeenCalled());
+  await Promise.resolve();
+  expect(f.root.hidden).toBe(true);
+});
+
+it('shows each sign-in with its site, persona and whether the agent can use it', async () => {
+  const f = fixture([notice(2, { current: true }), notice(1, { site: 'https://other.test' })]);
+  await vi.waitFor(() => expect(f.items()).toHaveLength(2));
+  expect(f.root.hidden).toBe(false);
+  expect(f.items()[0]).toMatch(/^https:\/\/shop\.test with Alex Example, .*can use it now\.$/);
+  expect(f.items()[1]).toMatch(/^https:\/\/other\.test .*no longer in use\.$/);
+  expect(f.buttons()[1].getAttribute('aria-label')).toContain('Refuse: the sign-in to');
+});
+
+it('approves one and keeps the others', async () => {
+  const f = fixture([notice(2), notice(1)]);
+  await vi.waitFor(() => expect(f.items()).toHaveLength(2));
+  f.buttons()[0].focus();
+  f.press('This was me');
+  await vi.waitFor(() => expect(f.status()).toBe('Approved.'));
+  expect(f.items()).toHaveLength(1);
+  expect(f.decisions()).toEqual([[notice(2).entry, true]]);
+  expect(document.activeElement?.id).toBe('agent-notices-status');
+});
+
+it('says whether refusing signed the agent out', async () => {
+  const f = fixture([notice(2, { current: true }), notice(1)]);
+  await vi.waitFor(() => expect(f.items()).toHaveLength(2));
+  f.press('Refuse');
+  await vi.waitFor(() => expect(f.status()).toContain(`signed out of ${site}`));
+  f.press('Refuse');
+  await vi.waitFor(() => expect(f.status()).toContain('wasn’t using this sign-in'));
+  expect(f.decisions().map(([, approve]) => approve)).toEqual([false, false]);
+});
+
+it('takes one decision at a time', async () => {
+  const f = fixture([notice(2), notice(1)]);
+  const answer = deferred<NativeResult>();
+  f.answers.decide = () => answer.promise;
+  await vi.waitFor(() => expect(f.items()).toHaveLength(2));
+  f.press('Refuse');
+  expect(f.buttons().every((b) => b.disabled)).toBe(true);
+  f.toWorker.emit({ type: 'decide', entry: notice(1).entry, approve: true });
+  answer.resolve({ type: 'decide', ended: false });
+  await vi.waitFor(() => expect(f.status()).toContain('Refused.'));
+  expect(f.decisions()).toHaveLength(1);
+});
+
+it('does not call a refusal done when the vault says no, or nothing', async () => {
+  const f = fixture([notice(2), notice(1)]);
+  await vi.waitFor(() => expect(f.items()).toHaveLength(2));
+  f.answers.decide = () => Promise.reject(new Error('fixture-secret'));
+  f.press('Refuse');
+  await vi.waitFor(() => expect(f.status()).toContain('did not accept'));
+  f.answers.decide = async () => ({ type: 'capture' });
+  f.press('Refuse');
+  await vi.waitFor(() => expect(f.status()).toContain('did not confirm'));
+});
+
+it('says so when the vault can not be asked, and offers no old list', async () => {
+  const f = fixture([notice(1)]);
+  await vi.waitFor(() => expect(f.items()).toHaveLength(1));
+  f.h.native.mockRejectedValue(new Error('fixture-secret'));
+  f.toWorker.emit({ type: 'load' });
+  await vi.waitFor(() => expect(f.status()).toContain('could not be asked'));
+  expect(f.items()).toEqual([]);
+});
+
+it('shows a sign-in as soon as it was shared', async () => {
+  const held: SignInNotice[] = [];
+  const f = fixture(held);
+  const sharing = await confirming(f.h);
+  held.push(notice(1, { current: true }));
+  sharing.confirm();
+  await phase(sharing, 'shared');
+  await vi.waitFor(() => expect(f.items()).toHaveLength(1));
+});
+
+it('passes on only entries of the list, in the exact form', async () => {
+  const f = fixture([notice(1)]);
+  await vi.waitFor(() => expect(f.items()).toHaveLength(1));
+  for (const input of [
+    { type: 'decide', entry: notice(2).entry, approve: true },
+    { type: 'decide', entry: notice(1).entry, approve: true, site: 'https://other.test' },
+    { type: 'decide', entry: notice(1).entry, approve: 'yes' },
+    { type: 'decide', entry: notice(1).entry },
+    { type: 'capture' },
+  ])
+    f.toWorker.emit(input);
+  f.gone.emit();
+  f.toWorker.emit({ type: 'decide', entry: notice(1).entry, approve: true });
+  expect(f.decisions()).toEqual([]);
+});
+
+it('refuses every place but the popup', () => {
+  const popup = (h = captureHarness()) => ({
+    id: h.browser.runtime.id,
+    url: h.browser.runtime.getURL('popup/popup.html'),
+  });
+  for (const sender of [
+    {},
+    { ...popup(), tab: { id: 1 } },
+    { ...popup(), id: 'foreign' },
+    { ...popup(), url: `${site}/` },
+  ]) {
+    const f = fixture([notice(1)], sender);
+    expect(f.disconnect).toHaveBeenCalled();
+    expect(f.h.native).not.toHaveBeenCalled();
+  }
+});

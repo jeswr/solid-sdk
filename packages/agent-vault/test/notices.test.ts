@@ -1,0 +1,152 @@
+// AUTHORED-BY Claude Opus 5.6
+import { describe, expect, it, vi } from "vitest";
+import type { SignInNotice } from "../src/browser.js";
+import { NativeVault } from "../src/native-host.js";
+import { account, COOKIE, cookie, NOW, SITE, setup } from "./helpers.js";
+
+async function vault() {
+  const state = setup();
+  await account(state.profiles);
+  const ended = vi.fn();
+  let now = NOW;
+  let id = 0;
+  const host = new NativeVault({ ...state, now: () => now, ended });
+  const ask = (request: object) => host.handle({ id: ++id, ...request });
+  const begin = async () => {
+    const begun = await ask({
+      type: "beginLogin",
+      site: SITE,
+      persona: "alex",
+      profile: "personal",
+    });
+    if (!begun.ok || begun.result.type !== "beginLogin") throw new Error("Expected a token");
+    return begun.result.token;
+  };
+  const capture = (token: string) =>
+    ask({
+      type: "capture",
+      token,
+      message: { site: SITE, capturedAt: now, cookies: [cookie()] },
+    });
+  const share = async () => {
+    now += 1000;
+    expect(await capture(await begin())).toMatchObject({ ok: true });
+  };
+  const notices = async (): Promise<SignInNotice[]> => {
+    const answer = await ask({ type: "notices" });
+    if (!answer.ok || answer.result.type !== "notices") throw new Error("Expected notices");
+    return answer.result.notices;
+  };
+  const decide = (notice: SignInNotice | undefined, approve: boolean, changes: object = {}) =>
+    ask({
+      type: "decide",
+      site: notice?.site,
+      persona: notice?.persona,
+      entry: notice?.entry,
+      approve,
+      ...changes,
+    });
+  return { ...state, ask, begin, capture, share, notices, decide, ended };
+}
+
+describe("notices of new sign-ins", () => {
+  it("lists them newest first, without session material", async () => {
+    const v = await vault();
+    expect(await v.notices()).toEqual([]);
+    await v.share();
+    await v.share();
+    const notices = await v.notices();
+    expect(notices.map((n) => [n.site, n.persona, n.capturedAt, n.current])).toEqual([
+      [SITE, "alex", NOW + 2000, true],
+      [SITE, "alex", NOW + 1000, false],
+    ]);
+    expect(JSON.stringify(notices)).not.toContain(COOKIE);
+  });
+
+  it("approving removes the notice and leaves a run that uses the session alone", async () => {
+    const v = await vault();
+    await v.share();
+    const held = await v.sessions.get(SITE, "alex");
+    expect(await v.decide((await v.notices())[0], true)).toMatchObject({
+      ok: true,
+      result: { type: "decide", ended: false },
+    });
+    expect(await v.notices()).toEqual([]);
+    if (!held) throw new Error("Expected a session");
+    expect(await v.sessions.update(SITE, "alex", held)).toMatchObject({ accepted: true });
+    expect(v.ended).not.toHaveBeenCalled();
+  });
+
+  it("refusing the sign-in in use deletes the session, and no run can write it back", async () => {
+    const v = await vault();
+    await v.share();
+    const held = await v.sessions.get(SITE, "alex");
+    const before = await v.sessions.state(SITE, "alex");
+    expect(await v.decide((await v.notices())[0], false)).toMatchObject({
+      ok: true,
+      result: { type: "decide", ended: true },
+    });
+    expect(v.ended).toHaveBeenCalledExactlyOnceWith(SITE, "alex");
+    expect(await v.notices()).toEqual([]);
+    expect(await v.sessions.get(SITE, "alex")).toBeUndefined();
+    if (!held || !before) throw new Error("Expected a session");
+    expect(await v.sessions.update(SITE, "alex", held)).toEqual({ accepted: false });
+    await before.use((state) => v.sessions.commit(state, () => false));
+    const after = await v.sessions.state(SITE, "alex");
+    expect(await after?.use((r) => [r.stale, r.bundle.cookies])).toEqual([true, []]);
+  });
+
+  it("refusing a sign-in that was replaced keeps the newer session", async () => {
+    const v = await vault();
+    await v.share();
+    await v.share();
+    const [newer, older] = await v.notices();
+    expect(await v.decide(older, false)).toMatchObject({ result: { ended: false } });
+    expect(await v.sessions.get(SITE, "alex")).toBeDefined();
+    expect(await v.notices()).toEqual([newer]);
+  });
+
+  it("refusing an older sign-in after the newer one was approved keeps the session", async () => {
+    const v = await vault();
+    await v.share();
+    await v.share();
+    await v.decide((await v.notices())[0], true);
+    const [older] = await v.notices();
+    expect(older?.current).toBe(false);
+    expect(await v.decide(older, false)).toMatchObject({ result: { ended: false } });
+    expect(await v.sessions.get(SITE, "alex")).toBeDefined();
+  });
+
+  it("refusing doesn't end a sign-in of another kind that came later", async () => {
+    const v = await vault();
+    await v.share();
+    await v.sessions.store({
+      site: SITE,
+      account: "alex",
+      bundle: { cookies: [cookie()] },
+      capturedAt: NOW + 5000,
+      stale: false,
+    });
+    const [notice] = await v.notices();
+    expect(notice?.current).toBe(false);
+    expect(await v.decide(notice, false)).toMatchObject({ result: { ended: false } });
+    expect(await v.sessions.get(SITE, "alex")).toBeDefined();
+  });
+
+  it("refuses a decision about an unknown notice, persona or site", async () => {
+    const v = await vault();
+    await v.share();
+    const [notice] = await v.notices();
+    for (const changes of [
+      { entry: "00000000-0000-4000-8000-000000000001" },
+      { persona: "other" },
+      { site: "https://other.test" },
+    ])
+      expect(await v.decide(notice, false, changes)).toMatchObject({ ok: false, error: "denied" });
+    expect(await v.decide(notice, true, { approve: "yes" })).toMatchObject({ error: "invalid" });
+    expect(await v.notices()).toEqual([notice]);
+    await v.decide(notice, true);
+    expect(await v.decide(notice, false)).toMatchObject({ ok: false, error: "denied" });
+    expect(await v.sessions.get(SITE, "alex")).toBeDefined();
+  });
+});

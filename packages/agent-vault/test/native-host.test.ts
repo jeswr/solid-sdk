@@ -173,12 +173,16 @@ describe("native vault", () => {
       origin: "browser-capture",
       status: "pending",
       capturedAt: NOW,
+      current: false,
     });
+    expect(entries[1]?.current).toBe(true);
     expect(JSON.stringify(entries)).not.toContain(cookie().value);
     expect(await restored.listPendingBrowserSignIns(SITE, "other")).toEqual([]);
     await restored.beginLogin(SITE, "alex");
     await restored.stale(SITE, "alex");
-    expect(await restored.listPendingBrowserSignIns(SITE, "alex")).toEqual(entries);
+    expect(await restored.listPendingBrowserSignIns(SITE, "alex")).toEqual(
+      entries.map((entry) => ({ ...entry, current: false })),
+    );
   });
   it("refuses a stale generation and cross-account capture", async () => {
     const { host: h, sessions } = await host();

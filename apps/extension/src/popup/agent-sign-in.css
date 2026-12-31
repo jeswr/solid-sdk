@@ -1,5 +1,5 @@
 /* AUTHORED-BY Codex GPT-6 */
-#agent-sign-in {
+#agent-sign-in, #agent-notices {
   display: grid;
   gap: var(--space-2);
   padding: var(--space-3);
@@ -8,9 +8,9 @@
   border-radius: var(--radius-lg);
   overflow-wrap: anywhere;
 }
-#agent-sign-in h2 { font-size: var(--text-base); margin: 0; }
-#agent-sign-in p { margin: 0; font-size: var(--text-sm); }
-#agent-sign-in select, #agent-sign-in button {
+#agent-sign-in h2, #agent-notices h2 { font-size: var(--text-base); margin: 0; }
+#agent-sign-in p, #agent-notices p { margin: 0; font-size: var(--text-sm); }
+#agent-sign-in select, #agent-sign-in button, #agent-notices button {
   width: 100%;
   min-width: 0;
   padding: var(--space-2);
@@ -20,5 +20,9 @@
   border-radius: var(--radius-md);
   font: inherit;
 }
-#agent-sign-in button { cursor: pointer; }
-#agent-sign-in button:disabled { cursor: default; opacity: 0.6; }
+#agent-sign-in button, #agent-notices button { cursor: pointer; }
+#agent-sign-in button:disabled, #agent-notices button:disabled { cursor: default; opacity: 0.6; }
+#agent-notices[hidden] { display: none; }
+#agent-notices ul { display: grid; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
+#agent-notices li { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
+#agent-notices li p { grid-column: 1 / -1; }
