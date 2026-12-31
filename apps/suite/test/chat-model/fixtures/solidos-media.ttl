@@ -1,0 +1,11 @@
+# AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
+# Captured from mashlib 3.1.2, chat-pane 4.1.0 and solid-ui 5.1.0 on CSS 7.
+<../../../index.ttl#this> <http://www.w3.org/2005/01/wf/flow#message> <#Msg1798675598032>, <#Msg1798675598687>.
+<#Msg1798675598032> <http://rdfs.org/sioc/ns#content> "http://localhost:3142/alice/Orchard/2026/12/31/Pictures/Pear%20leaf.png";
+    <http://purl.org/dc/terms/created> "2026-12-31T00:06:38Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>;
+    <http://xmlns.com/foaf/0.1/maker> <../../../../profile/card#me>;
+    <https://w3id.org/security#proofValue> "d6c79c4f5838911ee0980cb746b95c65ff391bd17c01ede6533c860dcb3adcdc6d7d0cbeca5201f8835bb439042070fed85745279e8be630960ebc2ae83d5cab".
+<#Msg1798675598687> <http://rdfs.org/sioc/ns#content> "http://localhost:3142/alice/Orchard/2026/12/31/Files/Pear%20label.txt";
+    <http://purl.org/dc/terms/created> "2026-12-31T00:06:38Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>;
+    <http://xmlns.com/foaf/0.1/maker> <../../../../profile/card#me>;
+    <https://w3id.org/security#proofValue> "9f8b5a774ebd5184791dcf0c1a21eb2af336262df7aa9640a9515182979fb169147ecd0e262e45c86929f8cb28fb90c1cc454fd6312a76cb7e7fc3493944c026".

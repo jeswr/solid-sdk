@@ -1,7 +1,7 @@
 // AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 import { readFileSync } from "node:fs";
 import { DataFactory } from "n3";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { ChatClient } from "../src/apps/chat/lib/client";
 import {
   ChatNode,
@@ -15,6 +15,7 @@ import {
   serializeChat,
   singleRef,
 } from "../src/apps/chat/lib/model";
+import { attachmentKind, attachmentLinks, joinAttachments } from "../src/apps/chat/lib/text";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
 const ROOT = "https://alice.example/";
@@ -421,4 +422,64 @@ it("takes back only our own action's target, keeping annotations and other peopl
   ]);
   await demo.react(ROOM, FIRST, "👎");
   expect(await reactions()).toEqual([{ emoji: "👎", reactedByMe: false, count: 1, people: [BOB] }]);
+});
+
+it("lists pictures, files and camera images from SolidOS day folders, without walking unrelated folders", async () => {
+  const { client, put } = await setup();
+  const today = `${ROOM}2026/12/31/`;
+  const picture = `${today}Pictures/Pear%20leaf.png`;
+  const file = `${today}Files/Pear%20label.txt`;
+  const camera = `${today}Image_1798675598032.png`;
+  await put(`${today}chat.ttl`, fixture("media").replaceAll("http://localhost:3142/alice/", ROOT));
+  for (const path of [
+    picture,
+    file,
+    camera,
+    `${today}Other/private.png`,
+    `${today}Files/More/note.txt`,
+  ])
+    await put(path, "");
+  const { messages } = await client.messages(ROOM, {
+    before: new Date("2026-12-31T00:07:00Z"),
+    days: 1,
+  });
+  const links = messages.flatMap(({ content }) => attachmentLinks(content, ROOM));
+  expect(links).toEqual([picture, file]);
+  expect(links.map(attachmentKind)).toEqual(["picture", "file"]);
+  expect(await client.files(ROOM)).toEqual([file, camera, picture]);
+});
+
+it("uploads one new file per address under the SolidOS day, with an ordinary clickable message", async () => {
+  const { client, writes, pod } = await setup();
+  const image = new File(["png"], "Pear leaf.png", { type: "image/png" });
+  await expect(client.attach(ROOM, image)).rejects.toMatchObject({ code: "read-only" });
+  expect(writes).toEqual([]);
+  await client.join(ROOM);
+  writes.length = 0;
+  vi.setSystemTime(AT);
+  try {
+    const picture = await client.attach(ROOM, image);
+    const file = await client.attach(ROOM, new File(["Pear"], "Pear.txt", { type: "text/plain" }));
+    const dir = `${ROOM}2026/12/30/`;
+    expect(picture.slice(dir.length)).toMatch(/^Pictures\/[a-f0-9]{8}-Pear%20leaf\.png$/);
+    expect(file.slice(dir.length)).toMatch(/^Files\/[a-f0-9]{8}-Pear\.txt$/);
+    expect((await pod.fetch(picture)).headers.get("content-type")).toContain("image/png");
+    expect(await (await pod.fetch(file)).text()).toBe("Pear");
+    expect(writes.every((w) => w.method === "PUT" && w.headers.get("if-none-match") === "*")).toBe(
+      true,
+    );
+    for (const url of [picture, file]) {
+      const message = await client.send(ROOM, joinAttachments("", [url]), { at: AT });
+      expect(message.content).toBe(url);
+      expect(message.id.startsWith(DAY)).toBe(true);
+    }
+    expect(await client.files(ROOM)).toEqual([file, picture]);
+    await expect(client.deleteAttachment(ROOM, picture)).rejects.toMatchObject({
+      code: "invalid-input",
+    });
+    await client.leave(ROOM);
+    await expect(client.attach(ROOM, image)).rejects.toMatchObject({ code: "read-only" });
+  } finally {
+    vi.useRealTimers();
+  }
 });

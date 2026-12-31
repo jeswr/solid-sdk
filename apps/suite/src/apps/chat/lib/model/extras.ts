@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, isWithinPodScope } from "@jeswr/guarded-fetch";
@@ -102,11 +103,11 @@ export async function loadRoomFiles(
           continue;
         }
         const path = resource.id.slice(root.length);
-        if (
-          layout?.memberContainers !== undefined &&
-          /^(?:\d{4}\/|\d{4}\/\d{2}\/)$/.test(path) &&
-          !seen.has(resource.id)
-        ) {
+        // SolidOS saves camera images directly in the day and drops in two subfolders.
+        const folder = layout?.solidOs
+          ? /^\d{4}\/(?:\d{2}\/(?:\d{2}\/(?:(?:Files|Pictures)\/)?)?)?$/.test(path)
+          : layout?.memberContainers !== undefined && /^(?:\d{4}\/|\d{4}\/\d{2}\/)$/.test(path);
+        if (folder && !seen.has(resource.id)) {
           seen.add(resource.id);
           next.push({ url: resource.id, root, owner });
         } else if (

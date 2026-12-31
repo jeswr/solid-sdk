@@ -1901,7 +1901,7 @@ export class ChatClient {
   /** Upload a file into the room for a message to link to; returns its address. */
   async attach(room: string, file: Blob & { name: string }): Promise<string> {
     const at = this.at(room, { timeoutMs: REMOTE_FILE_TIMEOUT_MS });
-    return uploadAttachment(at.fetch, room, this.webId, file);
+    return uploadAttachment(at.fetch, room, this.webId, file, () => this.confirmJoined(room));
   }
   /**
    * Delete a file this account attached to the room (see `ownAttachment`), or, with `moderate`,

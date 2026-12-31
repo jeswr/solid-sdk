@@ -339,11 +339,22 @@ export async function uploadAttachment(
   room: string,
   actor: string,
   file: Blob & { name: string },
+  confirmJoined?: () => Promise<void>,
 ): Promise<string> {
   if (file.size > MAX_ATTACHMENT_BYTES) throw new ChatModelError("too-large");
   const base = roomContainer(room);
   const layout = await roomLayout(fetch, room);
-  const container = ownContainer(room, layout, actor);
+  let container: string;
+  if (layout?.solidOs && confirmJoined) {
+    await confirmJoined();
+    // solid-ui 5.1.0 chat/message.js:407–417. The message is just the file address.
+    const day = dayUrl(base, new Date());
+    const folder = new URL("./", solidOsDay(day)).href;
+    container = folder + (file.type.startsWith("image/") ? "Pictures/" : "Files/");
+    await ensureDayParents(fetch, base, day);
+    await ensureContainer(fetch, base, folder);
+    await ensureContainer(fetch, base, container);
+  } else container = ownContainer(room, layout, actor);
   const url = assertWithinPodScope(
     container,
     `${crypto.randomUUID().slice(0, 8)}-${attachmentName(file.name)}`,
