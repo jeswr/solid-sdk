@@ -57,6 +57,25 @@ const initialState = (): SessionState => ({
 });
 
 describe("encrypted sessions and validated capture", () => {
+  it("checks a run after key acquisition against the latest decision for its own persona", async () => {
+    const { sessions, writer, entered, release, block } = delayedSessions();
+    for (const account of ["alex", "work"]) {
+      const login = await writer.beginLogin(SITE, account);
+      await writer.storeCapture({ ...initialState(), account, origin: "browser-capture" }, login);
+    }
+    const alex = await sessions.get(SITE, "alex");
+    const work = await sessions.get(SITE, "work");
+    const [notice] = await writer.listPendingBrowserSignIns(SITE, "alex");
+    if (!alex?.isCurrent || !notice) throw new Error("Expected a shared sign-in");
+    block();
+    const checking = alex.isCurrent();
+    await entered.promise;
+    expect(await writer.decideBrowserSignIn(SITE, "alex", notice.id, false)).toBe(true);
+    release.resolve();
+    expect(await checking).toBe(false);
+    expect(await work?.isCurrent?.()).toBe(true);
+  });
+
   it("keeps what the executor knows about the cookies", async () => {
     const { sessions } = setup();
     await sessions.store(initialState());

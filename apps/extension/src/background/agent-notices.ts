@@ -81,7 +81,7 @@ export function installAgentNotices(
         decisionMessage = approve
           ? 'Approved.'
           : result.ended
-            ? `Refused. The saved sign-in to ${site} for ${notice.label} (${persona}) was removed. Another persona may still have this sign-in. A task that is already running may use it until it ends. Sign out on the site too if you don’t know this sign-in.`
+            ? `Refused. The saved sign-in to ${site} for ${notice.label} (${persona}) was removed. Another persona may still have this sign-in. The current agent stops tasks using this sign-in at the next check. Requests already sent may finish. Sign out on the site too if you don’t know this sign-in.`
             : 'Refused. The notice was removed.';
       } catch (error) {
         decisionMessage =

@@ -31,7 +31,7 @@ while (result.status === "needs-approval") {
 ```
 
 - `createExecutor({ model, sessions, gate?, fetch?, now?, persona?, maxRequests?, maxRedirects?, maxResponseBytes?, maxExecutionMs? })`
-- `execute(request, { approvalId?, excludeFingerprints? })` returns `{ status, target?, outcome?, observations, approval?, error?,
+- `execute(request, { approvalId?, excludeFingerprints?, taskSessionIsCurrent? })` returns `{ status, target?, outcome?, observations, approval?, error?,
   errorKind?, candidates?, missing?, committed, requests }`. `status` is one of `done`, `needs-approval`, `denied`,
   `refused` (unsafe or unverifiable money; see `error`), `no-path` (`missing` lists unresolved required input names for the closest candidate), `ambiguous` (see `candidates`) or `error`.
 - `planToRequests(request)` (a method, and a standalone `planToRequests(model, request)`) is a dry
@@ -43,7 +43,10 @@ while (result.status === "needs-approval") {
   Unused inputs, session credentials and CSRF decoration are excluded. `excludeFingerprints`
   refuses a matching concrete write before approval or transmission (`errorKind: "repeat"`).
 - `SessionProvider` is `{ get(site, persona?), update(site, persona, bundle) }`.
-  `SessionBundle = { cookies: Cookie[]; headers?; revision?: string }`. `Cookie` uses the shape of Playwright's
+  `SessionBundle = { cookies: Cookie[]; headers?; revision?: string; isCurrent? }`.
+  Before each request, the executor awaits the host's optional `isCurrent()` check and the
+  original sign-in check across approval rounds. A task can also supply its own binding as
+  `taskSessionIsCurrent`. Each check must resolve to true. `Cookie` uses the shape of Playwright's
   `context.cookies()`, with `expires` in Unix seconds. `InMemorySessions` is the in-memory
   implementation. Revisions are opaque. `update` may return `{ accepted: boolean; revision?: string }`.
   An accepted revision replaces the previous token for every later update in that execution.

@@ -221,7 +221,8 @@ it('scopes refusal feedback to the named persona and distinguishes notice remova
   f.press('Refuse');
   await vi.waitFor(() => expect(f.status()).toContain('Alex Example (alex) was removed.'));
   expect(f.status()).toContain('Another persona may still have this sign-in.');
-  expect(f.status()).toContain('may use it until it ends');
+  expect(f.status()).toContain('stops tasks using this sign-in at the next check');
+  expect(f.status()).toContain('Requests already sent may finish.');
   expect(f.status()).toContain('Sign out on the site too');
   f.press('Refuse');
   await vi.waitFor(() => expect(f.status()).toBe('Refused. The notice was removed.'));

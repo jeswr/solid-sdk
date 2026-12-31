@@ -835,9 +835,10 @@ Use **Older sign-ins** and **Newer sign-ins** to move between pages. The list is
 regardless of the active site's Chrome access. If the vault cannot read every
 account, the popup marks the list as incomplete and shows the notices it could read.
 **This was me** removes the notice. **Refuse** also removes the saved session if it came from
-that notice, for that site and persona. Another persona may still have the same sign-in, and a
-running task may keep using a copy it already holds. Sign out on the site too if you don't know
-the sign-in. Sharing saves the site's cookies before you decide on the notice.
+that notice, for that site and persona. The agent checks the sign-in before each request and
+stops the task when the sign-in ends. A request already sent may finish. Another persona
+may still have the same sign-in. Sign out on the site too if you don't know the sign-in.
+Sharing saves the site's cookies before you decide on the notice.
 
 Exact-host cookies are supported by default; parent-domain cookies require a vetted vault
 configuration and must pass public/private suffix checks. Sibling host-only cookies and

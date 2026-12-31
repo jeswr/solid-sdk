@@ -23,6 +23,8 @@ export interface Cookie {
 }
 
 export interface SessionBundle {
+  /** Host-only check of the sign-in that supplied this bundle, independent of cookie updates. */
+  isCurrent?: () => Promise<boolean>;
   /** Opaque revision for compare-and-swap cookie updates. */
   revision?: string;
   cookies: Cookie[];
@@ -53,6 +55,7 @@ export interface SessionProvider {
 
 function cloneBundle(bundle: SessionBundle): SessionBundle {
   return {
+    ...(bundle.isCurrent ? { isCurrent: bundle.isCurrent } : {}),
     ...(bundle.revision !== undefined ? { revision: bundle.revision } : {}),
     cookies: bundle.cookies.map((c) => ({ ...c })),
     ...(bundle.credentialCookies ? { credentialCookies: [...bundle.credentialCookies] } : {}),
@@ -83,7 +86,11 @@ export class InMemorySessions implements SessionProvider {
     const current = this.#store.get(key);
     if (bundle.revision !== current?.revision) return { accepted: false };
     const revision = randomUUID();
-    this.#store.set(key, { ...cloneBundle(bundle), revision });
+    this.#store.set(key, {
+      ...cloneBundle(bundle),
+      ...(current?.isCurrent ? { isCurrent: current.isCurrent } : {}),
+      revision,
+    });
     return { accepted: true, revision };
   }
 

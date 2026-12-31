@@ -374,8 +374,11 @@ the next page. The entry ID orders notices with the same capture time. Each requ
 current list. `sessions.decideBrowserSignIn(site, account, id, approve)` removes one notice.
 Refusing the source notice also deletes that site/account's saved session and prevents a running
 task from writing it back. Refusing a superseded notice only removes that notice. Another persona
-may still have the same sign-in, and a running task may keep using a copy it already holds. Compose
-`NativeVault` with `ended(site, account)` to stop keep-alive then. Pending is a notification
+may still have the same sign-in. Each shared bundle provides a host-only `isCurrent()` check
+bound to that sign-in and login generation. The executor and fallback browser check it before
+each request. Approval and cookie updates preserve that binding. Refusal or replacement stops
+the run at its next check. Requests already sent may finish. Compose `NativeVault` with
+`ended(site, account)` to stop keep-alive on refusal. Pending is a notification
 status: it does not add an approval gate to current session use.
 
 ## Threat model and limits

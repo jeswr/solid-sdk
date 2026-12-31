@@ -58,6 +58,7 @@ export interface FallbackOptions
     | "approver"
     | "maxApprovals"
     | "excludeFingerprints"
+    | "taskSessionIsCurrent"
     | "allowRepeats"
     | "operations"
     | "requested"
@@ -105,6 +106,7 @@ export function createFallback(options: FallbackOptions): Fallback {
         approver: input.approver,
         maxApprovals: input.maxApprovals,
         excludeFingerprints: input.exclusions.excludeFingerprints,
+        taskSessionIsCurrent: input.exclusions.taskSessionIsCurrent,
         allowRepeats: input.allowRepeats,
         operations: input.model.operations,
         requested: input.request.types,
@@ -129,6 +131,8 @@ export function createFallback(options: FallbackOptions): Fallback {
         await driver.goto("/");
         let done = false;
         for (let count = 0; count <= maxSteps; count++) {
+          if (!(await driver.sessionIsCurrent()))
+            throw new BrowserDriverError("guard", "The shared sign-in is no longer available.");
           const next = await planner.next({
             goal: driver.redact(input.goal),
             request: input.request,

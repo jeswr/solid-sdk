@@ -51,6 +51,30 @@ async function vault() {
 }
 
 describe("notices of new sign-ins", () => {
+  it("keeps a run bound to its shared sign-in across vault instances and updates", async () => {
+    const v = await vault();
+    const agent = new SessionStore(v.records, { now: () => NOW });
+    await v.share();
+    const first = await agent.get(SITE, "alex");
+    expect(await first?.isCurrent?.()).toBe(true);
+    await v.share();
+    const [current, older] = await v.notices();
+    expect(await first?.isCurrent?.()).toBe(false);
+    const second = await agent.get(SITE, "alex");
+    if (!second) throw new Error("Expected the current session");
+    expect(Object.keys(second)).not.toContain("isCurrent");
+    expect(await agent.update(SITE, "alex", second)).toMatchObject({ accepted: true });
+    await v.decide(older, false);
+    expect(await second.isCurrent?.()).toBe(true);
+    await v.decide(current, false);
+    expect(await second.isCurrent?.()).toBe(false);
+    await v.share();
+    expect(await second.isCurrent?.()).toBe(false);
+    const last = await agent.get(SITE, "alex");
+    await v.decide((await v.notices())[0], true);
+    expect(await last?.isCurrent?.()).toBe(true);
+  });
+
   it("lists them newest first, without session material", async () => {
     const v = await vault();
     expect(await v.notices()).toEqual([]);

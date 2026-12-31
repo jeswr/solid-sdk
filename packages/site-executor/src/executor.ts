@@ -168,6 +168,8 @@ export interface CommittedWrite {
   fingerprint: string;
 }
 export interface ExecuteOptions {
+  /** A task that spans executions also checks its original sign-in on every hop. */
+  taskSessionIsCurrent?: SessionBundle["isCurrent"];
   approvalId?: string;
   /** Host repeat guard, checked again when response-bound inputs become concrete. */
   excludeFingerprints?: readonly string[];
@@ -290,6 +292,8 @@ const STEP_REF = /^\$step(\d+)\.(.+)$/;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 interface RunContext {
+  taskSessionIsCurrent?: SessionBundle["isCurrent"];
+  isCurrent?: SessionBundle["isCurrent"];
   jar: Cookie[];
   /** The cookies that the model or the vault declares as a sign-in. */
   credentialCookies?: string[];
@@ -468,6 +472,8 @@ interface ObservationRecord {
   selectionComplete?: boolean;
 }
 interface Progress {
+  /** Preserve the first sign-in check across approval continuations. */
+  taskSessionIsCurrent?: SessionBundle["isCurrent"];
   index: number;
   observations: ObservationRecord[];
   stepItems: ExtractedItem[][];
@@ -790,6 +796,17 @@ export function createExecutor(options: ExecutorOptions): Executor {
         throw new HttpError("verification read was not authorized");
       if (ctx.requests >= maxRequests)
         throw new LimitError(`request limit of ${maxRequests} reached`);
+      // Complete every asynchronous check before sampling the final cookies and dispatching.
+      for (const check of [ctx.isCurrent, ctx.taskSessionIsCurrent]) {
+        if (!check) continue;
+        try {
+          if (!(await budget(ctx, check()))) throw new SessionError();
+        } catch (error) {
+          if (error instanceof LimitError) throw error;
+          throw new SessionError("The shared sign-in is no longer available.");
+        }
+        checkDeadline(ctx);
+      }
       ctx.requests++;
       const anonymous = verification?.anonymous === true;
       const h = new Headers();
@@ -2145,6 +2162,9 @@ export function createExecutor(options: ExecutorOptions): Executor {
         if (error instanceof LimitError) throw error;
         throw new SessionError("session store unavailable");
       }
+      progress.taskSessionIsCurrent ??= opts.taskSessionIsCurrent ?? bundle?.isCurrent;
+      ctx.taskSessionIsCurrent = progress.taskSessionIsCurrent;
+      if (bundle?.isCurrent !== ctx.taskSessionIsCurrent) ctx.isCurrent = bundle?.isCurrent;
       ctx.revision = bundle?.revision;
       ctx.jar = bundle?.cookies.map((c) => ({ ...c })) ?? [];
       ctx.credentialCookies = [

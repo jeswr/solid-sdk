@@ -179,6 +179,36 @@ describe("fallback review r1 browser regressions", () => {
     return result as string;
   };
 
+  it.each(["read", "approval"])("checks the shared sign-in before a fallback %s", async (when) => {
+    let current = true;
+    const approved = vi.fn(() => {
+      current = false;
+      return "approve" as const;
+    });
+    const d = await driver({
+      sessions: {
+        get: async () => ({ cookies: [], isCurrent: async () => current }),
+        update: async () => {},
+      },
+      approver: approved,
+    });
+    try {
+      await d.goto("/");
+      const before = requests.length;
+      if (when === "read") {
+        current = false;
+        await expect(d.goto("/summary")).rejects.toMatchObject({ kind: "guard" });
+      } else {
+        await expect(d.click(await ref(d, "Save"))).rejects.toMatchObject({ kind: "guard" });
+        expect(approved).toHaveBeenCalledOnce();
+      }
+      expect(d.committed).toEqual([]);
+      expect(requests).toHaveLength(before);
+    } finally {
+      await d.close();
+    }
+  });
+
   it.each([
     "GET",
     "POST",
