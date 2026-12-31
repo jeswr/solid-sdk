@@ -94,7 +94,12 @@ export async function makeInSolidOS(
 
 /** The panes offer this control in Sharing or Settings. Never select the public row. */
 export async function registerPrivately(page: Page) {
-  const row = (name: RegExp) => page.getByRole("row", { name }).getByRole("button");
+  // In a Long Chat this table is itself inside another row with the same leading text.
+  const row = (name: RegExp) =>
+    page
+      .getByRole("row", { name })
+      .filter({ hasNot: page.getByRole("row") })
+      .getByRole("button");
   const link = row(/^private link to this/);
   await expect(link).toHaveText("");
   await link.click();

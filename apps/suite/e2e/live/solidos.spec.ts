@@ -8,12 +8,14 @@ import type { Quad } from "@rdfjs/types";
 import { Agent } from "@solid/object";
 import { DataFactory } from "n3";
 import { isomorphic } from "rdf-isomorphic";
+import { readMessages } from "../../src/apps/chat/lib/model/messages";
+import { readRoom } from "../../src/apps/chat/lib/model/rooms";
 import {
   documentUrl,
   readGroupsIndex,
   readPeopleIndex,
 } from "../../src/apps/contacts/lib/model/data";
-import { decodeRef } from "../../src/lib/refs";
+import { decodeRef, encodeRef } from "../../src/lib/refs";
 import {
   createPerson,
   expect,
@@ -21,6 +23,7 @@ import {
   type Person,
   pageErrors,
   quickAdd,
+  sendMessage,
   settled,
   signIn,
 } from "./people";
@@ -65,11 +68,11 @@ const fieldFor = (pane: Locator, predicate: string) =>
 
 async function editField(os: Page, field: Locator, address: string, value: string) {
   await field.fill(value);
-  const saved = os.waitForResponse(
-    (r) => r.url() === documentUrl(address) && r.request().method() === "PATCH",
-  );
-  await field.press("Tab");
-  expect((await saved).ok()).toBe(true);
+  const [saved] = await Promise.all([
+    os.waitForResponse((r) => r.url() === documentUrl(address) && r.request().method() === "PATCH"),
+    field.press("Tab"),
+  ]);
+  expect(saved.ok()).toBe(true);
 }
 
 /** A plain fetch from the other origin has no session. Check inherited access too. */
@@ -113,6 +116,10 @@ async function preserve(os: Page, urls: string[], editing?: { subject: string; f
   return async () => {
     for (const { url, before } of saved) {
       const after = await readTriples(os, url);
+      if (url.endsWith(".acl")) {
+        expect(isomorphic([...before], [...after]), `Access rules changed in ${url}`).toBe(true);
+        continue;
+      }
       const blank = (q: Quad) =>
         q.subject.termType === "BlankNode" || q.object.termType === "BlankNode";
       const missing = [...before].filter(
@@ -416,4 +423,168 @@ test("A tracker and task made in SolidOS can be found and edited in Tasks", asyn
     "href",
     issue.id,
   );
+});
+
+const roomClass = `${NS.MEETING}LongChat`;
+const log = (suite: Page) => suite.getByRole("log", { name: "Messages" });
+
+/** Wait for the write, including the first post when SolidOS sets up message signing. */
+async function post(page: Page, send: () => Promise<void>) {
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (r) =>
+        ["PUT", "PATCH"].includes(r.request().method()) &&
+        /\/\d{4}\/\d{2}\/\d{2}(?:\/chat)?\.ttl$/.test(r.url()),
+      { timeout: 60_000 },
+    ),
+    send(),
+  ]);
+  expect(response.ok(), `Saving the message in ${response.url()}`).toBe(true);
+  return response.url();
+}
+
+async function sayInChat(suite: Page, message: string) {
+  const composer = suite.getByRole("textbox", { name: /^Message/ });
+  await expect(composer, "The owner can reply in Chat").toBeEditable();
+  await composer.fill(message);
+  const day = await post(suite, () => sendMessage(suite, composer));
+  await expect(log(suite)).toContainText(message);
+  await expect(suite.getByText(/^Sending/)).toHaveCount(0);
+  await settled(suite);
+  return day;
+}
+
+async function sayInSolidOS(pane: Locator, message: string) {
+  await pane.getByRole("textbox").fill(message);
+  await post(pane.page(), () => button(pane, "Send").click());
+  await expect(pane.getByText(message, { exact: true })).toBeVisible();
+}
+
+async function editInSolidOS(pane: Locator, before: string, after: string) {
+  await expect(pane.getByText(before, { exact: true })).toBeVisible();
+  await button(pane, "...").click();
+  await button(pane, "edit").click();
+  const field = pane.getByRole("textbox").first();
+  await expect(field).toHaveValue(before);
+  await field.fill(after);
+  const actions = pane.getByRole("cell", { name: "Send Cancel", exact: true });
+  await post(pane.page(), () => button(actions, "Send").click());
+  await expect(pane.getByText(after, { exact: true })).toBeVisible();
+}
+
+test("A Suite room and message can be found and answered in SolidOS", async ({
+  os,
+  suite,
+  person,
+}) => {
+  await signIn(suite, person);
+  await suite.goto("/chat/new");
+  await suite.getByRole("button", { name: /^Make it a room/ }).click();
+  await box(suite, "Room name").fill("Allotment");
+  await button(suite, "Create room").click();
+  await suite.waitForURL(/\/chat\/r\//, { timeout: 60_000 });
+  const day = await sayInChat(suite, "Shall we plant tulips?");
+  await stillPrivate(os, [day]);
+  expect(readMessages(await readTriples(os, day))).toMatchObject([
+    { content: "Shall we plant tulips?", author: person.webId },
+  ]);
+  const { address, index } = await privateLink(os, roomClass);
+  const urls = [index, address, day];
+  await stillPrivate(os, urls);
+  const check = await preserve(os, urls);
+  const pane = await openInSolidOS(os, address);
+  await editInSolidOS(pane, "Shall we plant tulips?", "Shall we plant mint?");
+  await sayInSolidOS(pane, "Yes, by the gate");
+  await check();
+  await stillPrivate(os, urls);
+  await suite.reload();
+  await expect(log(suite)).toContainText("Shall we plant mint?");
+  await expect(log(suite)).not.toContainText("Shall we plant tulips?");
+  await expect(log(suite)).toContainText("Yes, by the gate");
+});
+
+async function makeChat(os: Page, person: Person) {
+  const { address, pane } = await makeInSolidOS(os, person.storage, "Long Chat", "Tea");
+  await sayInSolidOS(pane, "Tea at six");
+  const message = await href(pane.locator('a[href*="chat.ttl#"]'));
+  await button(pane, "Setting ...").click();
+  await registerPrivately(os);
+  const registered = await privateLink(os, roomClass);
+  expect(registered.address).toBe(address);
+  const room = new URL("./", address).href;
+  expect(readRoom(room, await readTriples(os, address))).toMatchObject({
+    id: address,
+    name: "Chat channel",
+  });
+  expect(readMessages(await readTriples(os, message), { solidOs: true })).toMatchObject([
+    { id: message, author: person.webId, content: "Tea at six" },
+  ]);
+  const check = await preserve(os, [
+    registered.index,
+    address,
+    message,
+    `${room}.acl`,
+    `${documentUrl(address)}.acl`,
+  ]);
+
+  return {
+    address,
+    message,
+    route: `/chat/r/${encodeRef(room)}`,
+    check: async () => {
+      await check();
+      await stillPrivate(os, [registered.index]);
+    },
+  };
+}
+
+test("Chat opens a SolidOS room link and shows an edit without losing the original", async ({
+  os,
+  suite,
+  person,
+}) => {
+  const chat = await makeChat(os, person);
+  const pane = await openInSolidOS(os, chat.address);
+  await editInSolidOS(pane, "Tea at six", "Tea at five");
+  await chat.check();
+  await signIn(suite, person);
+  await suite.goto(chat.route);
+  await expect(log(suite)).toContainText("Tea at five");
+  await expect(log(suite)).not.toContainText("Tea at six");
+  await expect(log(suite)).toContainText("edited");
+  await settled(suite);
+  await chat.check();
+});
+
+test("A Long Chat made in SolidOS appears in Chat and accepts edits and replies", async ({
+  os,
+  suite,
+  person,
+}) => {
+  const chat = await makeChat(os, person);
+  await signIn(suite, person);
+  await suite.goto("/chat");
+  const listed = suite.getByRole("link", { name: /Chat channel/ });
+  await expect(listed, "Chat lists the privately registered room").toHaveAttribute(
+    "href",
+    chat.route,
+  );
+  await listed.click();
+  await expect(log(suite)).toContainText("Tea at six");
+  const add = button(suite, "Add to my chats");
+  if (await add.isVisible()) await add.click();
+  const article = log(suite).getByRole("article").filter({ hasText: "Tea at six" });
+  await article.hover();
+  await button(article, "Message actions").click();
+  await suite.getByRole("menuitem", { name: "Edit", exact: true }).click();
+  const editor = box(suite, "Edit message");
+  await editor.fill("Tea at four");
+  await editor.press("Enter");
+  await expect(log(suite)).toContainText("Tea at four");
+  await sayInChat(suite, "I'll bring biscuits");
+  await chat.check();
+  const reopened = await openInSolidOS(os, chat.address);
+  await expect(reopened.getByText("Tea at four", { exact: true })).toBeVisible();
+  await expect(reopened.getByText("Tea at six", { exact: true })).not.toBeVisible();
+  await expect(reopened.getByText("I'll bring biscuits", { exact: true })).toBeVisible();
 });
