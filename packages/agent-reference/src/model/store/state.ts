@@ -294,6 +294,7 @@ storeModel("RecordedMessage", {
   settledUsage: text("settledUsage", true),
   settledUntil: instant("settledUntil", true),
   refusalReason: text("refusalReason", true),
+  refusedIntegrity: field("boolean", "refusedIntegrity", true),
   answer: iri("settlementAnswer", true),
   acceptanceReceipt: field("boolean", "acceptanceReceipt", true),
   answerActor: text("answerActor", true),

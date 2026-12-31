@@ -349,6 +349,7 @@ export interface RuntimeState {
       settledUsage?: string;
       settledUntil?: string;
       refusalReason?: import("../core/types.js").ReasonCode;
+      refusedIntegrity?: true;
       /** A verified answer to an acceptance, even after the conversation is compacted. */
       answer?: Iri;
       acceptanceReceipt?: boolean;
