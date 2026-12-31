@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 import { mapConcurrent } from "@/lib/parallel";
 import { type AllergyDraft, currentAllergies, loadAllergies } from "./allergies";
 import { allergyExportId, allergyFile } from "./allergy-file";
@@ -21,7 +22,7 @@ import {
 } from "../fhir";
 import type { Measurement, WorkoutSummary } from "../model";
 import { type DoseRecord, loadDoses } from "./doses";
-import { forDownload, medicationFile } from "./medicine-file";
+import { forDownload, medicationFile, medicineExportId } from "./medicine-file";
 import type { HealthStore } from "./metrics";
 import { isUntimed, loadMeasurements, startsAsleep } from "./metrics";
 import { type ClinicalRecord, isRecordDate, loadRecords, schedule } from "./records";
@@ -350,6 +351,13 @@ export async function exportHealth(
       ? allergies.map((item) => ({ ...item, note: "" }))
       : allergies,
   );
+  const courses = await mapConcurrent(
+    medications.filter((item) => isRecordDate(item.date)),
+    medicineExportId,
+  );
+  records.medications.forEach((resource, index) => {
+    resource.id = courses[index] as string;
+  });
   const current = currentAllergies(allergies);
   const ids = await mapConcurrent(current, ({ id }) => allergyExportId(store.base, id));
   records.allergies?.forEach((resource, index) => {

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
@@ -94,6 +95,32 @@ function eligible(
     case "as-needed":
       return false;
   }
+}
+
+/**
+ * Start the current rule on a day of its original cycle. A different day
+ * could change the weekday, the interval phase or the date of a monthly dose.
+ * For a partial first day, use the first valid time with its actual offset.
+ */
+export function effectiveStart(schedule: MedicationSchedule, zone: string, from: number) {
+  const bounds = validateSchedule(schedule);
+  const day = wallAt(Math.floor(from / 1000) * 1000, zone).slice(0, 10);
+  if (day < schedule.startDate) return schedule.startDate;
+  if (schedule.kind === "as-needed") return day;
+  const conversions = new DoseConversions(zone);
+  for (let d = dateDay(day); d <= bounds.end; d++) {
+    if (!eligible(schedule, bounds, d)) continue;
+    const date = new Date(d * DAY).toISOString().slice(0, 10);
+    const slots = schedule.times.map((time) => conversions.dueAt(date, time)).sort((a, b) => a - b);
+    const first = slots.find((at) => at >= from);
+    if (first === undefined) continue;
+    if (first === slots[0]) return date;
+    const { wallTime, offsetMinutes } = instantToWallClock(first, zone);
+    const hours = String(Math.floor(Math.abs(offsetMinutes) / 60)).padStart(2, "0");
+    const minutes = String(Math.abs(offsetMinutes) % 60).padStart(2, "0");
+    return `${wallTime}${offsetMinutes < 0 ? "-" : "+"}${hours}:${minutes}`;
+  }
+  return undefined;
 }
 
 /** Validates a scheduled-dose reference, including clock changes and seconds. */

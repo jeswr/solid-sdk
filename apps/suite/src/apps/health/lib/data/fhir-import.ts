@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { mapConcurrent } from "@/lib/parallel";
 import { fingerprint } from "../browser/chunks";
@@ -20,7 +21,7 @@ import { type AllergyDraft, currentAllergies, loadAllergies, saveAllergy } from 
 import { allergyDraft, allergyExportId, allergySource } from "./allergy-file";
 import { SIMPLE, toFhirRecords } from "./export";
 import { byKnownMonth, MOST_IN_A_MONTH } from "./import";
-import { medicineDraft } from "./medicine-file";
+import { medicineDraft, medicineExportId, medicineSource } from "./medicine-file";
 import { changeShard, type HealthStore } from "./metrics";
 import {
   type ClinicalKind,
@@ -183,6 +184,7 @@ function separatePrescriptions(plan: HealthFile) {
     if (kind !== "medications") continue;
     const key = recordKey(draft);
     const signature = JSON.stringify([
+      draft.firstDoseAt,
       draft.dose,
       draft.frequency,
       draft.weekdays,
@@ -425,11 +427,14 @@ export async function saveHealthFile(
     const existing = await loadRecords(store, kind);
     const ids = new Set(existing.map((item) => item.id));
     const names = new Set(existing.map(recordKey));
-    for (const { draft } of plan.records.filter((item) => item.kind === kind)) {
+    if (kind === "medications")
+      for (const id of await mapConcurrent(existing, medicineExportId)) ids.add(id);
+    for (const { draft, id: source } of plan.records.filter((item) => item.kind === kind)) {
       const key = recordKey(draft);
-      const id = `fhir-${await fingerprint(key)}`;
+      const legacy = `fhir-${await fingerprint(key)}`;
+      const id = (kind === "medications" && medicineSource(source)) || legacy;
       signal.throwIfAborted();
-      if (ids.has(id) || names.has(key)) total.kept++;
+      if (ids.has(id) || ids.has(legacy) || names.has(key)) total.kept++;
       else {
         await saveRecord(store, owner, kind, id, draft, { create: true }, new Date());
         names.add(key);

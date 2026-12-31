@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
@@ -150,8 +151,10 @@ export function schedule(
   return "As needed";
 }
 
-export type RecordDraft = CalendarRule &
-  Pick<
+export type RecordDraft = CalendarRule & {
+  /** A restored plan with just part of the first day in effect. */
+  firstDoseAt?: Date;
+} & Pick<
     ClinicalRecord,
     "name" | "note" | "dose" | "date" | "endDate" | "frequency" | "times" | "timeZone"
   >;
@@ -639,10 +642,21 @@ export async function saveRecord(
   // A repeat Health can't follow, and the reminders that go with it, stay as they were stored.
   const kept = input.frequency === "other";
   const changed = "create" in condition ? undefined : scheduleChange(previous, input, now);
-  const history =
+  const history: PastSchedule[] =
     kind === "medications" && !kept && !("create" in condition)
       ? scheduleHistory(clinicalRecord(iri, document, kind), input, now)
       : [];
+  // Retain the initial gap using the same representation as a stopped
+  // and restarted course. The date still anchors the recurrence.
+  if ("create" in condition && input.firstDoseAt) {
+    history.push({
+      frequency: "none",
+      date: input.date,
+      timeZone: input.timeZone,
+      times: [],
+      until: input.firstDoseAt,
+    });
+  }
   const prescription = {
     ...input,
     id,
@@ -853,7 +867,8 @@ export function nextDose(
         (slot) => +slot.scheduledAt === at && slot.dose,
       ));
   if (!record.date) return record.reminders.find((at) => available(+at)) ?? null;
-  return upcoming(record, now, 1, available)[0] ?? null;
+  const begins = record.past?.at(-1)?.until;
+  return upcoming(record, begins && begins > now ? begins : now, 1, available)[0] ?? null;
 }
 
 /** First dose on each upcoming date in the prescription zone. Work in bounded windows. */

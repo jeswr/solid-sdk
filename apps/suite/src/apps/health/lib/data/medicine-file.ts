@@ -1,8 +1,10 @@
 // AUTHORED-BY GPT-6.3 Astra
+import { fingerprint } from "../browser/chunks";
 import type { MedicationInput, MedicationStatementResource } from "../fhir";
 import { FHIR_DAYS, type Timing } from "../fhir/timing";
 import { validateSchedule } from "../medication";
-import { type CalendarRule, DAYS } from "../medication/calendar-rule";
+import { type CalendarRule, DAYS, ruleText } from "../medication/calendar-rule";
+import { effectiveStart } from "../medication/schedule";
 import {
   type ClinicalRecord,
   followsSchedule,
@@ -11,6 +13,16 @@ import {
   schedule,
   scheduleFor,
 } from "./records";
+
+/** Keep a course identifiable across corrections to its name, date and repeat
+ * without sharing a pod URL, document name or the person's WebID. */
+export const medicineSource = (id: string) => (/^health-m-[a-f0-9]{48}$/.test(id) ? id : undefined);
+export async function medicineExportId(record: ClinicalRecord) {
+  return (
+    (record.iri.endsWith(`/${record.id}.ttl#it`) && medicineSource(record.id)) ||
+    `health-m-${(await fingerprint(record.iri)).slice(0, 48)}`
+  );
+}
 
 const wordsOnly = "Schedule in words only";
 const weekday = (date: string) => new Date(date).getUTCDay() || 7;
@@ -35,25 +47,55 @@ function timingFor(record: ClinicalRecord, start: string, end?: string): Timing 
   };
 }
 
+/** The treatment may predate its current directions. Only an unchanged
+ * rule with a corrected end may extend back across a version boundary. */
+function currentStart(record: ClinicalRecord) {
+  const from = record.past?.findLast(
+    (version) =>
+      version.date !== record.date ||
+      version.frequency !== record.frequency ||
+      version.timeZone !== record.timeZone ||
+      ruleText(version) !== ruleText(record) ||
+      version.times.join() !== record.times.join() ||
+      (version.endDate && version.endDate !== record.endDate),
+  )?.until;
+  if (!from && !record.scheduleChanged) return record.date;
+  try {
+    return effectiveStart(
+      scheduleFor(record.iri, record),
+      record.timeZone,
+      Math.max(from?.getTime() ?? -Infinity, record.scheduleChanged?.getTime() ?? -Infinity),
+    );
+  } catch {
+    return undefined;
+  }
+}
 export function medicationFile(record: ClinicalRecord, id: string): MedicationInput {
-  const start = record.date;
+  const first = currentStart(record);
+  const applicable =
+    first && (!record.endDate || first.slice(0, 10) <= record.endDate) ? first : undefined;
+  const start = applicable ?? record.date;
   const end =
-    record.endDate && isRecordDate(record.endDate) && record.endDate >= start
+    record.endDate && isRecordDate(record.endDate) && record.endDate >= start.slice(0, 10)
       ? record.endDate
       : undefined;
-  const timing = timingFor(record, start, end);
+  const timing = applicable ? timingFor(record, start, end) : undefined;
   const label = schedule(record);
   const needsReview =
     !timing &&
-    record.frequency !== "none" &&
+    (!applicable || record.frequency !== "none") &&
     label !== wordsOnly &&
-    (record.frequency === "other" || record.timeZone.trim() !== "");
+    (!applicable || (record.frequency !== "other" && record.timeZone.trim() !== ""));
   return {
     id,
     name: record.name,
     start,
     ...(end ? { end } : {}),
-    dosageText: [record.dose.trim(), label, needsReview ? wordsOnly : ""]
+    dosageText: [
+      record.dose.trim(),
+      applicable ? label : `Last recorded directions (${label})`,
+      needsReview ? wordsOnly : "",
+    ]
       .filter(Boolean)
       .join(", "),
     ...(timing ? { timing } : {}),
@@ -127,9 +169,12 @@ export function medicineDraft(
   unsupported: boolean,
 ): RecordDraft | undefined {
   const { text, timing } = resource.dosage[0];
-  const { start, end } = resource.effectivePeriod;
+  const { start: effective, end } = resource.effectivePeriod;
+  const partialDay = effective.length > 10 && medicineSource(resource.id);
+  const start = partialDay ? effective.slice(0, 10) : effective;
   if (!inCalendar(start) || (end && !inCalendar(end)) || text.length > 4096) return;
   const draft: RecordDraft = {
+    ...(partialDay ? { firstDoseAt: new Date(effective) } : {}),
     name: resource.medicationCodeableConcept.text.trim(),
     date: start,
     endDate: end,
@@ -146,10 +191,11 @@ export function medicineDraft(
     if (text === "As needed" || text.endsWith(", As needed"))
       return { ...draft, frequency: "none", dose: text.slice(0, -", As needed".length) };
     const plan = described(text, draft);
-    return plan && valid(plan) ? plan : undefined;
+    if (plan && valid(plan)) return plan;
+    return medicineSource(resource.id) ? draft : undefined;
   }
   const { boundsPeriod, timeOfDay } = timing.repeat;
-  const date = boundsPeriod?.start ?? start;
+  const date = boundsPeriod?.start === effective ? start : (boundsPeriod?.start ?? start);
   const last = boundsPeriod?.end ?? end;
   if (
     !inCalendar(date) ||
