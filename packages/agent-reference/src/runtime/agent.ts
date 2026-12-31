@@ -3362,6 +3362,15 @@ export class AgentRuntime {
     else delete this.state.organisationApprovals[digest];
   }
 
+  /** Whether a reply in this exchange still waits for an approval. */
+  private holdsReply(conversation: Iri): boolean {
+    return Object.values(this.state.pending).some(
+      (pending) =>
+        pending.conversation === conversation &&
+        (pending.continuation as unknown as Continuation).type === "reply",
+    );
+  }
+
   private cancelQuestion(pending: PendingAction, at: string): void {
     const conversation = this.state.conversations[pending.conversation];
     if (conversation && isTerminal(conversation.phase) && this.savedPlanQuestion(pending))
@@ -3374,12 +3383,7 @@ export class AgentRuntime {
     const cont = pending.continuation as unknown as Continuation;
     // Only a held reply makes the exchange wait, until the last one in it has ended. Ending its
     // question is no activity in it.
-    const waits = Object.values(this.state.pending).some(
-      (other) =>
-        other.conversation === pending.conversation &&
-        (other.continuation as unknown as Continuation).type === "reply",
-    );
-    if (conversation && cont.type === "reply" && !waits)
+    if (conversation && cont.type === "reply" && !this.holdsReply(conversation.id))
       this.apply(conversation, { type: "approval-resolved", at: conversation.updatedAt });
     if (this.keepsRecordByPolicy()) this.clearUnusedApprovals(pending.actionDigest);
     if (cont.type !== "effect") return;
@@ -18862,7 +18866,8 @@ export class AgentRuntime {
 
   /**
    * Why a saved challenge can't go: its time is over, or it isn't the open one any more. While the
-   * exchange waits for an approval it is still open, and it only waits (`pending-agreement`).
+   * exchange or one of its replies waits for an approval, it is still open, and it only waits
+   * (`pending-agreement`).
    */
   private challengeRefusal(
     message: AnyMessage,
@@ -18891,7 +18896,7 @@ export class AgentRuntime {
           request.replacementUntil &&
           instantBefore(at, request.replacementUntil)
         )
-          return conv.phase === "awaiting-approval"
+          return conv.phase === "awaiting-approval" || this.holdsReply(conv.id)
             ? { reason: "pending-agreement", detail: "The exchange waits for an approval." }
             : undefined;
       }

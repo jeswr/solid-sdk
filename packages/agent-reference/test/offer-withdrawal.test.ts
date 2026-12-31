@@ -34,7 +34,7 @@ import { ORGANISATION_APPROVAL_TYP, type OrganisationApproval } from "../src/gat
 import type { GateContext } from "../src/gates/common.js";
 import { agreementState } from "../src/mechanisms/agreement-state.js";
 import { generateSigningKey } from "../src/mechanisms/jws.js";
-import { actionDigest } from "../src/mechanisms/mandate.js";
+import { actionDigest, signApproval } from "../src/mechanisms/mandate.js";
 import { buildRecordPolicy, recordPeriods } from "../src/mechanisms/record-policy.js";
 import { signPrincipalInstruction, signStatement } from "../src/mechanisms/statements.js";
 import { type PinnedKey, TrustStore } from "../src/mechanisms/trust.js";
@@ -7667,6 +7667,7 @@ it.each([
 it.each([
   "one by one",
   "by a stop",
+  "after a signed yes to the other",
 ] as const)("keeps a due challenge until the last held reply of its exchange ends (%s)", async (mode) => {
   const f = await dueChallenge();
   const runtime = f.a;
@@ -7685,7 +7686,8 @@ it.each([
       {
         type: "reply",
         inReplyTo: `urn:test:${name}-delivery`,
-        reply: { type: "refuse", reason: "not-authorised" },
+        reply: { type: "none" },
+        operation,
       },
       [],
       true,
@@ -7702,9 +7704,27 @@ it.each([
       required(runtime["state"].pending[question.actionDigest]),
       f.now().toISOString(),
     );
-  if (mode === "one by one") {
-    end(first);
-    expect(conversation().phase).toBe("awaiting-approval");
+  if (mode !== "by a stop") {
+    if (mode === "one by one") {
+      end(first);
+      expect(conversation().phase).toBe("awaiting-approval");
+    } else {
+      const approval = await signApproval(f.cast.get(offeror.name).ownerKey, {
+        type: "OwnerApproval",
+        id: "urn:test:approval",
+        issuer: offeror.party,
+        actor: offeror.actor,
+        conversation: f.conversation,
+        actionDigest: first.actionDigest,
+        decision: "approve",
+        issuedAt: f.now().toISOString(),
+        validUntil: new Date(f.now().getTime() + 3600000).toISOString(),
+      });
+      expect(await runtime.submitApproval(approval)).toMatchObject({ disposition: "accepted" });
+      expect(conversation().phase).toBe("agreed");
+      expect(Object.keys(runtime["state"].pending)).toEqual([second.actionDigest]);
+    }
+    expect(runtime.mayRepeatReply(f.id)).toBe(false);
     expect(runtime.agreementMessages()).toMatchObject([{ id: f.id, state: "waiting" }]);
     end(second);
   } else
@@ -7720,7 +7740,7 @@ it.each([
       }),
     );
   expect(conversation().phase).not.toBe("awaiting-approval");
-  if (mode === "one by one")
+  if (mode !== "by a stop")
     expect(runtime.agreementMessages()).toMatchObject([{ id: f.id, state: "due" }]);
   runtime.close();
   f.b.close();
