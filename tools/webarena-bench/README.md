@@ -353,8 +353,8 @@ SAB_LIVE_OUTPUT_DIR stores a compact forum-acceptance.json with operations and a
 
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 Live fixtures use the response policies that the profiler stored in the model. They declare no
-created-location patterns. A model profiled before the policies were stored in it has none: profile
-again, or redirected writes stay Uncertain under the executor's existing rules.
+created-location patterns. For a profile loaded from disk, the benchmark can also use a legacy
+`<site>.profile.json` policy for a write with no policy in the Turtle.
 
 The opt-in admin live files run serially because they share the sandbox account and its
 authentication state; ordinary unit tests retain file parallelism.

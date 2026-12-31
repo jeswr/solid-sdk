@@ -14,7 +14,7 @@ import {
   runTask,
   type TaskTrace,
 } from "@jeswr/agent-browser";
-import { InMemorySessions, siteOrigin } from "@jeswr/site-executor";
+import { type ExecutorOptions, InMemorySessions, siteOrigin } from "@jeswr/site-executor";
 import { readSiteModel, type SiteModel } from "@jeswr/site-model";
 import { DataFactory, Writer } from "n3";
 import { type BenchConfig, evaluatorConfig } from "./config.js";
@@ -53,17 +53,39 @@ export interface RunOptions {
   plannerFactory?: (task: BenchTask) => Planner;
   transport?: Transport;
   models?: Partial<Record<Site, SiteModel>>;
+  writeResponses?: Partial<Record<Site, ExecutorOptions["writeResponses"]>>;
 }
 
 export async function runBenchmark(options: RunOptions): Promise<TaskMetrics[]> {
   const { config } = options;
   const models: Partial<Record<Site, SiteModel>> = { ...options.models };
+  const writeResponses = { ...options.writeResponses };
   for (const site of new Set(options.tasks.flatMap((t) => t.sites))) {
     models[site] ??= await readSiteModel(
       await readFile(join(config.modelsDir, `${site}.ttl`), "utf8"),
     );
-    if (siteOrigin(models[site].site) !== siteOrigin(config.sites[site].baseUrl))
+    const model = models[site];
+    if (siteOrigin(model.site) !== siteOrigin(config.sites[site].baseUrl))
       throw new Error(`Model origin for ${site} differs from config; profile again.`);
+    if (options.models?.[site] || writeResponses[site]) continue;
+    const missing = new Set(
+      model.operations
+        .filter((op) => op.effect !== "read" && op.writeResponse === undefined)
+        .map((op) => op.id),
+    );
+    if (!missing.size) continue;
+    try {
+      const { writeResponses: legacy } = JSON.parse(
+        await readFile(join(config.modelsDir, `${site}.profile.json`), "utf8"),
+      ) as { writeResponses?: ExecutorOptions["writeResponses"] };
+      if (legacy !== undefined && (!legacy || typeof legacy !== "object" || Array.isArray(legacy)))
+        throw new Error("Invalid legacy benchmark response policies.");
+      writeResponses[site] = Object.fromEntries(
+        Object.entries(legacy ?? {}).filter(([id]) => missing.has(id)),
+      );
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
   }
   await mkdir(options.out, { recursive: true, mode: 0o700 });
   const metrics: TaskMetrics[] = [];
@@ -104,9 +126,10 @@ export async function runBenchmark(options: RunOptions): Promise<TaskMetrics[]> 
         return { site, model };
       });
       const combined = combineExecutors(
-        taskModels.map(({ model }) =>
+        taskModels.map(({ site, model }) =>
           createTaskExecutor({
             model,
+            writeResponses: writeResponses[site],
             sessions,
             fetch: har.transport,
             maxExecutionMs: Math.min(30_000, config.taskTimeoutMs),

@@ -130,6 +130,7 @@ import { csrfFieldName, effectiveWireFields, transmittedCsrfSecrets } from "./wi
 import {
   type EffectVerification,
   matchesCreatedIdentity,
+  matchesWriteResponse,
   requiresEffectVerification,
   validateWriteResponsePolicy,
   verifiedCreatedLocation,
@@ -496,6 +497,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
   const model = validatedModel(options.model);
   const { sessions } = options;
   const origin = siteOrigin(model.site);
+  const operations = new Map(model.operations.map((op) => [op.id, op]));
   const writeResponses: Record<string, WriteResponsePolicy> = structuredClone({
     ...Object.fromEntries(
       model.operations.flatMap((op) => (op.writeResponse ? [[op.id, op.writeResponse]] : [])),
@@ -503,10 +505,11 @@ export function createExecutor(options: ExecutorOptions): Executor {
     ...options.writeResponses,
   });
   for (const [id, policy] of Object.entries(writeResponses)) {
-    if (!model.operations.some((op) => op.id === id && op.effect !== "read"))
+    const operation = operations.get(id);
+    if (!operation || operation.effect === "read")
       throw new BindingError("write response policy needs a known write operation");
     completeVerifiedRoutes(policy);
-    validateWriteResponsePolicy(policy, origin);
+    validateWriteResponsePolicy(policy, origin, operation);
   }
   /** Policies from before `requested` was stored: the refused read is the liveness read. */
   function completeVerifiedRoutes(policy: WriteResponsePolicy): void {
@@ -545,7 +548,6 @@ export function createExecutor(options: ExecutorOptions): Executor {
   /** The digest that each id was issued for. An id never stands for another request. */
   const digests = new Map<string, string>();
   const consumed = new Set<string>();
-  const operations = new Map(model.operations.map((op) => [op.id, op]));
 
   // Keep host login/CSRF declarations even when execution uses a reduced model.
   const credentialContext: CookieSecretContext = {
@@ -1577,6 +1579,12 @@ export function createExecutor(options: ExecutorOptions): Executor {
         throw new HttpError("the site says that the write failed; outcome is uncertain");
     }
     const redirectedWrite = operation.effect !== "read" && res.redirectLocations.length > 0;
+    const policy = writeResponses[operation.id];
+    if (
+      policy &&
+      !matchesWriteResponse(policy, res.redirectLocations, res.status, res.body, origin)
+    )
+      throw new HttpError("write response does not confirm success; outcome is uncertain");
     if (verifiesEffect && (!verifyEffect || !(await verifyEffect())))
       throw new HttpError("write effect is not verified; outcome is uncertain");
     // Without a witnessed effect or landing page, only a final 2xx answer that reports no
@@ -1591,16 +1599,14 @@ export function createExecutor(options: ExecutorOptions): Executor {
     const createdLocation =
       redirectedWrite && !verifiesEffect
         ? await verifiedCreatedLocation(
-            writeResponses[operation.id],
+            policy,
             res.redirectLocations,
             res.url,
             res.body,
             origin,
-            res.status,
             operation,
             values,
             async (identity) => {
-              const policy = writeResponses[operation.id];
               const declaration = policy?.readBack;
               const read = declaration && operations.get(declaration.operation);
               const evidence = policy?.inputEvidence;

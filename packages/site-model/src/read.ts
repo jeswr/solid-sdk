@@ -78,10 +78,22 @@ class Reader {
     const fields = entity && "fields" in entity ? (entity.fields ?? []) : [];
     for (const { name: field, predicate } of fields) {
       // The same value in two graphs is one value.
-      const stated = this.dataset
-        .getObjects(subject, DataFactory.namedNode(predicate), null)
-        // A description in another form is only a text for people, so it is left out.
-        .filter((o) => !(field === "description" && o.termType === "Literal" && o.language)).length;
+      const objects = this.dataset.getObjects(subject, DataFactory.namedNode(predicate), null);
+      const stated = objects.filter(
+        (o) => !(field === "description" && o.termType === "Literal" && o.language),
+      ).length;
+      // The optional description can be omitted when its only alternatives are translations.
+      if (
+        field === "description" &&
+        stated <= 1 &&
+        stated < objects.length &&
+        objects.every(
+          (o) =>
+            o.termType === "Literal" &&
+            (o.language || o.datatype.value === "http://www.w3.org/2001/XMLSchema#string"),
+        )
+      )
+        continue;
       const value = (data as Record<string, unknown>)[field];
       const used = Array.isArray(value) ? value.length : value === undefined ? 0 : 1;
       if (used < stated)

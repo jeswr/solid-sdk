@@ -456,8 +456,14 @@ writeResponses: {
 }
 ```
 
-Patterns are on-origin paths/URLs with whole-segment variables. HTML success checks use
-`{ format: "html", selector, attribute?, value? }`; without `value`, the element must exist.
+Patterns are on-origin paths/URLs with whole-segment variables. Final status and success
+markers apply to direct and redirected responses. HTML success checks use
+`{ format: "html", selector, attribute?, value? }`. The element and any named attribute
+must exist. A supplied value must match.
+Use `"/"` as the required location placeholder for effect verification. Other location
+patterns and error patterns apply to redirect destinations. A declaration can name effect
+verification only for an action that uses it.
+Created-item evidence requires a redirect and uses a landing extraction or a read-back.
 No declaration means a redirect cannot supply an identity and the write is Uncertain.
 The profiler learns these declarations from witnessed demonstrations and puts them into its model.
 Use those instead of writing host-specific patterns.

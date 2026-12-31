@@ -496,6 +496,8 @@ async function replay(
     );
     policy.verification.bind.namespace = { value: "main" };
   }
+  if (mode === "runtime absent scope pin" && policy?.verification)
+    policy.verification.scopeConstants = [{ location: "query", name: "store_id", value: "main" }];
   if (mode === "runtime missing state coverage" && policy?.verification)
     policy.verification.changes = policy.verification.changes.filter(
       (c) => c.input !== "inventory",
@@ -870,6 +872,10 @@ it.each([
   const { result, calls, policy } = await replay("DeleteAction", mode);
   expect(result.outcome?.status).toBe("completed");
   expect(policy?.verification?.liveness?.operation).toBe("urn:liveness");
+  // A deletion is shown by absence, so no changed value is kept that nothing would check.
+  expect(policy?.verification?.notFound).toBeDefined();
+  expect(policy?.verification?.changes ?? []).toEqual([]);
+  expect(policy?.verification).not.toHaveProperty("constantChanges");
   expect(calls.map((c) => c.method)).toEqual(["GET", "POST", "GET", "GET", "GET", "GET"]);
   expect(calls[0]?.url).toBe(calls[3]?.url);
   expect([...required(calls[0]).headers]).toEqual([...required(calls[3]).headers]);
@@ -1567,6 +1573,7 @@ it.each([
   expect((await replay("UpdateAction", mode)).result.outcome?.status).toBe("uncertain");
 });
 it.each([
+  "runtime absent scope pin",
   "runtime query constant replaced",
   "runtime header constant replaced",
   "runtime input constant",

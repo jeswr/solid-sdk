@@ -136,6 +136,16 @@ describe("readSiteModel inputs", () => {
     expect(operation).not.toHaveProperty("description");
   });
 
+  it("leaves out a plain description beside translations, and refuses two plain ones", () => {
+    const text = (descriptions: string) =>
+      `${HEAD} ; schema:potentialAction <https://a.test/m#op> . ${OP(`; schema:description ${descriptions}`)}`;
+    const [operation] = readSiteModel(text('"Text", "Beschreibung"@de')).operations;
+    expect(operation).toBeDefined();
+    expect(operation).not.toHaveProperty("description");
+    expect(() => readSiteModel(text('"One", "Two"'))).toThrow(SiteModelError);
+    expect(() => readSiteModel(text('"One", "Two", "Drei"@de'))).toThrow(SiteModelError);
+  });
+
   it("normalises http schema.org IRIs", () => {
     const ttl = `${HEAD} ; schema:potentialAction <https://a.test/m#op> .
       ${OP()}`.replace(

@@ -360,7 +360,7 @@ it("learns a detail read-back whose trusted permalink supplies the created ident
   );
 });
 
-it("takes the read whose answer came first, in any order of the operations", () => {
+it("takes the first qualifying read that was asked, in any order of the operations", () => {
   const other: Operation = {
     ...read,
     id: "urn:a-read",
@@ -369,7 +369,8 @@ it("takes the read whose answer came first, in any order of the operations", () 
   const records = trace();
   const [, , follow] = records;
   if (!follow) throw new Error("Missing follow-up");
-  records.push({ ...follow, seq: 4, url: `${origin}/a/rows?id=42` });
+  follow.completedAt = 6;
+  records.push({ ...follow, seq: 4, completedAt: 5, url: `${origin}/a/rows?id=42` });
   for (const operations of [
     [create, read, other],
     [create, other, read],
