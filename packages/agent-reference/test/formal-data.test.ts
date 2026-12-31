@@ -23,7 +23,7 @@ const ns = "https://answerableagents.org/ns/";
 const ans = "https://answerableagents.org/ns#";
 const rule = `${ns}rule/`;
 const statusCounts = [
-  [0, 32, 42],
+  [0, 32, 38],
   [7, 29, 15],
 ];
 const changed = (before: string, after: string) => (path: string) =>
@@ -40,7 +40,7 @@ describe("Answerable formal graphs", () => {
   });
 
   it("matches both numbered inventories, evidence maps, sections and verbatim bullet bodies", () => {
-    expect(clauses).toHaveLength(125);
+    expect(clauses).toHaveLength(121);
     expect(
       model.clauses.map(({ id, text, document, section }) => ({ id, text, document, section })),
     ).toEqual(clauses);
@@ -62,7 +62,7 @@ describe("Answerable formal graphs", () => {
       }
     }
     expect(model.clauses.filter((c) => c.carriedBy.length)).toHaveLength(15);
-    expect(new Set(model.clauses.map((c) => c.id)).size).toBe(125);
+    expect(new Set(model.clauses.map((c) => c.id)).size).toBe(121);
   });
   it("keeps the clause graph exactly as the generator writes it from the Markdown", async () => {
     const path = "../../docs/specs/agent/formal/answerable-clauses.ttl";

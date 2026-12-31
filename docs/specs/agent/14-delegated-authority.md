@@ -30,9 +30,6 @@ Revised 30 December 2026: AU-3 ties a mandate that a principal signs to the agen
 not to its key. Under version 0.2 of `mandate-signed` and of `mandate-credential`, a mandate
 outlives an ordinary change of the agent's key. Version 0.1 of each is not affected (CORE-L-15).
 
-Revised 30 December 2026: `mandate-signed` 0.2 says that an `invoke` sent again with a stronger
-approval also carries the challenge binding of CORE-M-15.
-
 **Question: may this agent do this for this person?**
 
 ## What this layer decides
@@ -109,15 +106,14 @@ step-up authorization.
 
 ### `mandate-signed`
 
-*Versions.* The form of a status answer, and the rule for a mandate that names no place to check
-status, added on 15 December 2026, the status key, added on 28 December 2026, the rule that
-every date and time states its time zone, added on 29 December 2026, and the binding to the
-agent's identifier and the CORE-M-15 challenge binding for an `invoke` retried with stronger
-approval, both added on 30 December 2026, are version 0.2 of `mandate-signed`. Version 0.1 is
-the text its registry entry pins (`ans:definedAt`) and it is unchanged (CORE-L-15). CORE-M-15
-applies to configurations governed by the Core revision of 30 December 2026, including those
-that select `mandate-signed` 0.1. Version 0.2 has no description in the registry on 30 December
-2026, so it cannot yet be selected.
+*Versions.* The form of a status answer, and the rule for a mandate that names no place to
+check status, added on 15 December 2026, the status key, added on 28 December 2026, the
+rule that every date and time states its time zone, added on 29 December 2026, and the
+binding to the agent's identifier, added on 30 December 2026, are version 0.2
+of `mandate-signed`. Version 0.1 is the text its registry entry pins (`ans:definedAt`), and it
+is unchanged (CORE-L-15): a configuration that selects version 0.1 is not bound by them.
+Version 0.2 has no description in the registry on 30 December 2026, so it cannot yet be
+selected.
 
 The mandate is an ODRL policy, signed as a JWS with a key the principal controls. It names the
 agent by its identifier (AU-3), lists permissions and prohibitions, and marks the actions
@@ -210,15 +206,15 @@ The three levels stay a list in this profile. They are not published as a concep
 their order is one of strength, not of broader and narrower meaning, and `attested` is not
 a kind of `user-verified`.
 
-**Asking for more.** A receiver sets the level it needs for each kind of action. When the level
-presented is too low, the mandate verdict is `ask-more` with reason `assurance-insufficient`,
-and the receiver sends a `challenge` naming the level and the methods it accepts. When the
-receiver asks for stronger approval of the mandate itself (CORE-IN-8), the outbound gate asks
-the principal to approve the same mandate at that level. The gate builds the request. The agent
-attaches the new approval statement and sends the request with a new identifier and the same
-content, adding the challenge binding where CORE-M-15 requires it. When the receiver asks for
-stronger approval of the action, the gate asks the approver the mandate authorizes for that
-action (CORE-OUT-7, CORE-OUT-8).
+**Asking for more.** A receiver sets the level it needs for each kind of action. When the
+level presented is too low, the mandate verdict is `ask-more` with reason
+`assurance-insufficient`, and the receiver sends a `challenge` naming the level and the
+methods it accepts. When the receiver asks for stronger approval of the mandate itself
+(CORE-IN-8), the outbound gate asks the principal to approve the same mandate at that
+level. The gate builds the request. The new approval statement is attached and the request
+is sent again with the same content and a new message identifier. When the receiver asks
+for stronger approval of the action, the gate asks the approver the mandate authorizes for
+that action (CORE-OUT-7, CORE-OUT-8).
 
 The receiver checks the identity provider through its trust framework profile, like any other
 source: is this provider accepted for attesting approvals at this level.
@@ -256,11 +252,11 @@ gives `indeterminate` (`lookup-failed`).
   it, unless the message shows another. Another mandate takes its place only when it is from the
   same principal, for the same agent, and passes the whole mandate check for this message: its
   operation, and any agreement it is sent under. Otherwise the earlier mandate still decides, so
-  a mandate for something else never stands in for one that was withdrawn. An operation that
-  asks for a mandate with each message still does: when the one shown does not cover it, the
-  message fails, whatever the earlier mandate says. Either way, where CORE-IN-7 asks for a
-  mandate, it MUST name the established sender of the message (AU-3). A notice exempt under
-  CORE-E-1 needs no mandate.
+  a mandate for something else never stands in for one that was withdrawn. An operation that asks
+  for a mandate with each message still does: when the one shown does not cover it, the message
+  fails, whatever the earlier mandate says. Either way, where CORE-IN-7 asks for a mandate, it
+  MUST name the established sender of the message (AU-3). A notice that only ends the exchange needs
+  none (CORE-IN-9).
 - *Receipts.* A receipt, or another message with no lasting effect, is not judged by a status
   answer: its receiver need not ask for one, and an answer that has expired since does not
   matter. Only a verified withdrawal that the receiver has kept makes it fail, and that

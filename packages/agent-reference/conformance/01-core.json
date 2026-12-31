@@ -267,33 +267,6 @@
       "note": "The public read configuration lists describe and invoke as kinds that may arrive without a proof, and the inbound gate refuses an unsigned message that names a sender, a principal or an operator or carries evidence, but no test shows an unsigned request that carries an authority part or data of a principal being refused."
     },
     {
-      "id": "CORE-M-14",
-      "status": "partly",
-      "code": ["src/core/conversation.ts", "src/gates/inbound.ts"],
-      "tests": ["test/inbound-closing.test.ts"],
-      "traces": [],
-      "reasons": [],
-      "note": "Applies to configuration versions first published after the 30 December 2026 revision. Conformance to this clause has not been assessed."
-    },
-    {
-      "id": "CORE-M-15",
-      "status": "partly",
-      "code": ["src/core/conversation.ts", "src/gates/inbound.ts", "src/runtime/agent.ts"],
-      "tests": ["test/challenge-record-key.test.ts", "test/inbound-closing.test.ts"],
-      "traces": [],
-      "reasons": [],
-      "note": "Applies to configuration versions first published after the 30 December 2026 revision. Conformance to this clause has not been assessed."
-    },
-    {
-      "id": "CORE-M-16",
-      "status": "partly",
-      "code": ["src/runtime/agent.ts"],
-      "tests": ["test/offer-withdrawal.test.ts"],
-      "traces": [],
-      "reasons": [],
-      "note": "Applies to configuration versions first published after the 30 December 2026 revision. Conformance to this clause has not been assessed."
-    },
-    {
       "id": "CORE-E-1",
       "status": "partly",
       "code": [
@@ -708,15 +681,6 @@
       ],
       "reasons": [],
       "note": "Delegation verifies every link, enforces narrowing and carries the represented party separately from the agent."
-    },
-    {
-      "id": "CORE-S-4",
-      "status": "partly",
-      "code": ["src/runtime/agent.ts"],
-      "tests": ["test/offer-withdrawal.test.ts"],
-      "traces": [],
-      "reasons": [],
-      "note": "Applies to configuration versions first published after the 30 December 2026 revision. Conformance to this clause has not been assessed."
     },
     {
       "id": "CORE-K-1",

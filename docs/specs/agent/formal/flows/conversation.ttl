@@ -121,7 +121,7 @@ g:request-without-agreement a ans:Guard ; rdfs:label "request-without-agreement"
 g:challenge-open a ans:Guard ; rdfs:label "challenge-open" ;
     rdfs:comment "The needs deadline of the identified challenge has not passed." ;
     rdfs:seeAlso awp:ChallengeNeedsShape ;
-    ans:engineOnly "The shape states the needs expiry. The published text does not say which reason a stale answer inside a fresh envelope gets. Later configurations have the rule of the 30 December 2026 revision, in CORE-M-15." .
+    ans:engineOnly "The shape states the needs expiry. No text says which reason a stale answer inside a fresh envelope gets." .
 g:asks-to-replace-delivery a ans:Guard ; rdfs:label "asks-to-replace-delivery" ;
     rdfs:comment "The resolved target is the other side's delivery, identified by sender and message identifier. The challenge reopens its answered request under the applicable rule, or asks for a corrected delivery after an intact candidate failed admission and the request stayed open." ;
     ans:statedBy c:CORE-M-11, c:CORE-E-9 .
@@ -159,7 +159,7 @@ g:answers-challenge a ans:Guard ; rdfs:label "answers-challenge" ;
     rdfs:comment "The response echoes the nonce of the peer's applicable challenge. Single use and fresh inbound evaluation are separate checks." ;
     rdfs:seeAlso awp:nonce, awp:InvokeBodyChallengeShape ;
     ans:statedBy c:CORE-IN-2a ;
-    ans:engineOnly "The published shape asks for the nonce. That the identifier of the needs is repeated too is a convention of the recordings, which the tool checks only there. Later configurations have the rule of the 30 December 2026 revision, in CORE-M-15." .
+    ans:engineOnly "The published shape asks for the nonce. That the identifier of the needs is repeated too is a convention of the recordings, which the tool checks only there." .
 g:same-request a ans:Guard ; rdfs:label "same-request" ;
     rdfs:comment "Where the gate that sent the challenge asked for a stronger approval of the mandate, the request has the same content as the challenged one and a new message identifier. Added approval material is allowed. The needs in the challenge do not say whether the mandate or the action needs the approval. Without that classification, and for every other challenge, nothing is compared here." ;
     ans:statedIn "14-delegated-authority.md: mandate-signed" .
@@ -215,7 +215,7 @@ e:voids-crossing-agreement a ans:Effect ; rdfs:label "voids-crossing-agreement" 
 e:opens-challenge a ans:Effect ; rdfs:label "opens-challenge" ;
     rdfs:comment "Retain the challenge with its sender, the identifier and nonce of its needs, its deadline, and the sender, identifier, content and basis of the request it targets." .
 e:reopens-delivery a ans:Effect ; rdfs:label "reopens-delivery" ;
-    rdfs:comment "Keep the original request and basis, the challenged delivery, and the identifier of the reopening or correction challenge. This recorded flow does not check the correction deadline. CORE-M-15 governs it where the revised Core applies. A corrected candidate can answer only that request." ;
+    rdfs:comment "Keep the original request and basis, the challenged delivery, and the identifier of the reopening or correction challenge. A time limit for the replacement is for the profile and is not followed here. A corrected candidate can answer only that request." ;
     ans:statedBy c:CORE-M-11 .
 e:records-request a ans:Effect ; rdfs:label "records-request" ;
     rdfs:comment "The request is open until it is answered. A request that answers a challenge closes that challenge." .
@@ -235,27 +235,27 @@ t:describe-sent a ans:Transition ; rdfs:label "describe-sent" ;
     ans:from s:open ;
     ans:to s:discovering ;
     ans:statedIn "01-core.md: 4.2 Kinds of message" ;
-    ans:engineOnly "The engine restricts describe to its open phase. Core defines its purpose and requires the ability to describe. Later configurations have the rule of the 30 December 2026 revision, in CORE-M-14." .
+    ans:engineOnly "The engine restricts describe to its open phase. Core defines its purpose and requires the ability to describe." .
 t:describe-received a ans:Transition ; rdfs:label "describe-received" ;
     ans:onKind kind:describe ; ans:direction ans:Received ;
     ans:from s:open ;
     ans:to s:described ;
     ans:statedIn "01-core.md: 4.2 Kinds of message" ;
-    ans:engineOnly "The engine restricts describe to its open phase. Core defines its purpose and requires the ability to describe. Later configurations have the rule of the 30 December 2026 revision, in CORE-M-14." .
+    ans:engineOnly "The engine restricts describe to its open phase. Core defines its purpose and requires the ability to describe." .
 t:description-sent a ans:Transition ; rdfs:label "description-sent" ;
     ans:onKind kind:description ; ans:direction ans:Sent ;
     ans:from s:described ;
     ans:to s:described ;
     ans:guard g:answers-describe ;
     ans:statedIn "01-core.md: 4.2 Kinds of message" ;
-    ans:engineOnly "The engine imposes these exact discovery phases. Core specifies the request and answer relationship. Later configurations have the rule of the 30 December 2026 revision, in CORE-M-14." .
+    ans:engineOnly "The engine imposes these exact discovery phases. Core specifies the request and answer relationship." .
 t:description-received a ans:Transition ; rdfs:label "description-received" ;
     ans:onKind kind:description ; ans:direction ans:Received ;
     ans:from s:discovering ;
     ans:to s:described ;
     ans:guard g:answers-describe ;
     ans:statedIn "01-core.md: 4.2 Kinds of message" ;
-    ans:engineOnly "The engine imposes these exact discovery phases. Core specifies the request and answer relationship. Later configurations have the rule of the 30 December 2026 revision, in CORE-M-14." .
+    ans:engineOnly "The engine imposes these exact discovery phases. Core specifies the request and answer relationship." .
 t:propose-first a ans:Transition ; rdfs:label "propose-first" ;
     ans:onKind kind:propose ; ans:direction ans:Sent, ans:Received ;
     ans:from s:open, s:discovering, s:described, s:challenged ;

@@ -436,7 +436,7 @@ rule:weak-approval a ans:CheckRule ; vs:term_status "testing" ; ans:verdictReaso
 rule:no-principal a ans:CheckRule ; ans:atCheck check:authority ; ans:givesVerdict v:not-applicable ; ans:verdictReason ok:no-principal ;
     rdfs:comment "A request made on no one's behalf." .
 rule:public-request a ans:CheckRule ; vs:term_status "testing" ;
-    rdfs:comment "For a delivery without a proof, apply CORE-E-1a in rule:public-request-integrity order. Where delivery replay rules apply, an identical retry has no new inbound evaluation. A fresh request that passes reading, header, listed-kind, CORE-M-13, audience, window and replay checks gives integrity pass. Cite the configuration’s public-request rule. Record unsigned-public-request when the pinned registry lists it. Under public-read/0.1 record the nearest pinned code and disclose the recording gap in the claim under CF-10. Apply the four listed not-applicable verdicts after integrity and any applicable conversation check pass. Admit only the question. Keep none of it as fact or authority and rely on none of it as a claim. Any answer is public, carries a proof and is meant for anyone." ;
+    rdfs:comment "For a delivery without a proof, apply CORE-E-1a in rule:public-request-integrity order. An ordinary identical retry has no new inbound evaluation. A fresh request that passes the integrity checks gives pass and cites the public-request rule. Record unsigned-public-request if the pinned registry lists it. Otherwise apply Core §9's fallback and disclose the gap under CF-10. With reason codes 0.2 use evidence-complete for the finding that the request carried what was needed to check it. Apply the four listed not-applicable verdicts after integrity and any applicable conversation check pass. Admit only the question. The answer is public, carries a proof and is meant for anyone." ;
     ans:reasonOrder ( r:unsigned-not-allowed r:wrong-audience r:expired r:replay-conflict ) ;
     ans:checkVerdict [ ans:atCheck check:authority ; ans:givesVerdict v:not-applicable ; ans:verdictReason ok:no-principal ],
         [ ans:atCheck check:source ; ans:givesVerdict v:not-applicable ; ans:verdictReason ok:no-claims ],
@@ -446,7 +446,7 @@ rule:public-request-integrity a ans:CheckRule ; vs:term_status "unstable" ; ans:
     rdfs:comment "The order of failure codes CORE-IN-1 gives for the integrity check of a public request. A reading failure comes before all of them and keeps its own code, such as malformed or bounds-exceeded." ;
     ans:reasonOrder ( r:unsigned-not-allowed r:wrong-audience r:expired r:replay-conflict ) .
 rule:delivery-order a ans:CheckRule ; vs:term_status "testing" ; ans:atCheck check:integrity ;
-    rdfs:comment "Apply the reading stages and the delivery checks in the order of CORE-IN-2a. Report a proof failure with its applicable code. For a proofless delivery use rule:public-request-integrity. An ordinary identical retry gives no inbound verdict or outcome. Only under signed-offer-acceptance 0.2, apply rule:pending-step-at-resolution when its conditions hold. Under that same version, after reading, proof and audience pass, disregard envelope expiry for the offeror’s verified final answer to the matching accept or for an exact repeat of an accept with a stored final answer. For that repeat apply rule:accept-final-answer without a new inbound decision. If a competing accept has no final answer, evaluate an identical redelivery afresh and give the answer then due. If it has a final answer, resend it or reproduce the same refusal under the settled-offer rule, without a new inbound verdict or outcome. The reason order is for failures of this delivery. A stored reply keeps its original reason. For a signed delivery, apply the opening and closing rules of MW-13a, with the late-final-answer exception in CORE-IN-2. An accept outside its own time window cannot be newly admitted. If the commitments profile requires an answer, the offeror handles the verified delivery under the profile's final-answer rules without running the conversation check. A stored final answer is released only for the exact acceptance." ;
+    rdfs:comment "Follow CORE-IN-2a. Report a proof failure with its applicable reason. For a proofless delivery use rule:public-request-integrity. Check the time window before replay, subject to CORE-IN-2 and CORE-IN-2a. Where the commitments profile permits late admission of the verified offeror's matching final answer, continue to the replay check after disregarding the answer's expiry. After reading, proof and audience checks, dispatch a stored final answer on an exact repeat of the accept whose window has opened, including after it closes. That dispatch gives no new inbound verdict or outcome. An accept whose delivery otherwise fails its time window does not reach conversation. Apply rule:pending-step-at-resolution or fresh evaluation after a provisional acceptance wait under CORE-IN-2a where applicable. An ordinary identical retry gives no new inbound verdict or outcome. The reason order concerns failures of the delivery. A stored answer keeps its original reason." ;
     ans:reasonOrder ( r:bad-signature r:wrong-audience r:expired r:replay-conflict ) .
 rule:unknown-term a ans:CheckRule ; vs:term_status "testing" ; ans:verdictReason r:unsupported-term ; ans:atCheck check:terms ; ans:givesVerdict v:indeterminate ;
     rdfs:comment "At the inbound terms check, a material term remains unknown after the applicable profile’s evaluation. Apply that profile’s prohibition and duty rules first. Under pinned ODRL usage control 0.1, an unreadable duty makes the terms not acceptable. Where revised UC-4a applies, use its final evaluation verdict and reason." .
@@ -515,8 +515,6 @@ group:disclosure ans:appliesToCheck check:disclosure .
 group:outbound-mandate ans:appliesToCheck check:limits-approval .
 group:accountability ans:appliesToCheck check:evidence .
 r:configuration-mismatch ans:appliesToCheck check:integrity .
-# No room for the replay identity of a competing acceptance (Commitments, section 4).
-r:capacity ans:appliesToCheck check:integrity .
 r:protocol-violation ans:appliesToCheck check:conversation .
 r:conversation-closed ans:appliesToCheck check:conversation .
 r:unsupported-operation ans:appliesToCheck check:conversation .
@@ -552,7 +550,7 @@ ok:minimal-disclosure ans:appliesToCheck check:disclosure .
 ok:terms-allow ans:appliesToCheck check:data-terms .
 ok:within-limits ans:appliesToCheck check:limits-approval .
 ok:approval-given ans:appliesToCheck check:limits-approval .
-ok:evidence-complete ans:appliesToCheck check:evidence .
+ok:evidence-complete ans:appliesToCheck check:evidence, check:integrity .
 ok:established-earlier ans:appliesToGate gate:inbound, gate:outbound .
 ok:no-action ans:appliesToCheck check:authority, check:mandate, check:limits-approval .
 ok:no-claims ans:appliesToCheck check:source, check:fitness .
