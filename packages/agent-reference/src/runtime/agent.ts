@@ -3696,6 +3696,7 @@ export class AgentRuntime {
     delivery: Pick<SeenEntry, "wireDigest" | "documentDigest"> | undefined = this.state.seen[
       msg.id
     ],
+    refusedIntegrity?: true,
   ) {
     const offer = this.state.recordMessages[msg.body.proposal]!;
     // The answer names the acceptance, and the gate may not have seen its identifier yet.
@@ -3715,6 +3716,7 @@ export class AgentRuntime {
     }
     if (refusalReason) {
       offer.refusalReason = refusalReason;
+      if (refusedIntegrity) offer.refusedIntegrity = true;
       const conv = this.mustConversation(msg.conversation);
       if (
         !isTerminal(conv.phase) &&
@@ -3977,7 +3979,7 @@ export class AgentRuntime {
             offer.conversation,
             "refuse",
             { ref: accept, reason: contextReasonOf(offer.refusalReason) },
-            { inReplyTo: accept, force: true, reasonOnly: true },
+            { inReplyTo: accept, force: true, reasonOnly: offer.refusedIntegrity },
           ),
         ];
       const agreement = Object.values(this.state.agreements).find((a) => a.acceptance === accept);
@@ -11109,7 +11111,8 @@ export class AgentRuntime {
                   entry.message?.inReplyTo === msg.id,
               )
             : [];
-        const { outbound, pending } = await this.releaseAnswer(offer);
+        const { outbound, pending }: PlanRun =
+          checked.ok || offer.refusedIntegrity ? await this.releaseAnswer(offer) : { outbound: [] };
         // The settlement answers the acceptance. An approved prose response
         // to its request is a separate delivery, subject to the same replay gate.
         if (outbound.length && replies.length) {
@@ -11152,7 +11155,7 @@ export class AgentRuntime {
       ownOffer &&
       (seen?.disposition === "pending-approval" || seen?.disposition === "approval-dropped");
     if (seen && !reconsidering) {
-      const entries = seen.responses
+      const entries = (checked.ok || msg.kind !== "accept" ? seen.responses : [])
         .map((id) => this.state.outbox[id])
         .filter((e): e is OutboxEntry => Boolean(e));
       for (const { intent } of entries) if (intent) await this.refreshApprovalActors(intent);
@@ -11245,8 +11248,14 @@ export class AgentRuntime {
       admission.failIntegrity(checked.reason, checked.detail);
       const other = await this.answerOtherAcceptance(msg, admission);
       if (other) return other;
-      const settled = await this.refuseAcceptanceConfiguration(msg, admission, replayIdentity);
+      const settled = await this.refuseAcceptanceConfiguration(
+        msg,
+        admission,
+        replayIdentity,
+        true,
+      );
       if (settled) return settled;
+      if (msg.kind === "accept") this.reject(checked.reason, checked.detail);
       return this.refuseConfiguration(
         msg,
         signedBy?.party ?? signedBy?.subject,
@@ -11255,9 +11264,9 @@ export class AgentRuntime {
         replayIdentity,
       );
     }
+    refuseChangedContent();
     const other = await this.answerOtherAcceptance(msg, admission, checked);
     if (other) return other;
-    refuseChangedContent();
     const heldAs = [
       ...Object.entries(this.state.trustHolds)
         .filter(([, { message }]) => message.id === msg.id && digestOf(message) === msgDigest)
@@ -12675,7 +12684,7 @@ export class AgentRuntime {
         msg.conversation,
         reason === "missing-context" ? "indeterminate" : "refuse",
         { ref: msg.id, reason },
-        { inReplyTo: msg.id, force: true, provisional: true },
+        { inReplyTo: msg.id, force: true, provisional: true, reasonOnly: !checked || undefined },
       );
       return this.result("accepted", { messageId: msg.id, reason, outbound: [answer] });
     } finally {
@@ -12705,6 +12714,7 @@ export class AgentRuntime {
     msg: AnyMessage,
     admission: ConfigurationIngress["admission"],
     replay: ConfigurationIngress["replay"],
+    refusedIntegrity?: true,
   ): Promise<StepResult | undefined> {
     if (
       msg.kind !== "accept" ||
@@ -12724,7 +12734,9 @@ export class AgentRuntime {
         : "The offered configuration is outside the receiver’s acceptance policy.",
     );
     if (!this.state.conversations[msg.conversation]) this.restoreClosedOffer(msg);
-    const { outbound } = await this.releaseAnswer(this.decideOffer(msg, reason, undefined, replay));
+    const { outbound } = await this.releaseAnswer(
+      this.decideOffer(msg, reason, undefined, replay, refusedIntegrity),
+    );
     this.persist();
     return this.result("rejected", { messageId: msg.id, reason, outbound });
   }
