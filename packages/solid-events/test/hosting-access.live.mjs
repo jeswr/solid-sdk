@@ -151,6 +151,33 @@ for (const model of ["wac", "acp"]) {
         assert.equal(verified?.eventUrl, paths.eventUrl);
         assert.ok(effects.every((step) => !step.grant && step.ifMatch === null));
       });
+      await t.test(
+        "refuse a missing or weak validator on a CSS file or policy before granting access",
+        async () => {
+          const expected = await access.guestRights();
+          const seen = effects.length;
+          for (const url of [
+            paths.eventUrl,
+            paths.eventUrl + suffix,
+            paths.replies,
+            paths.replies + suffix,
+          ]) {
+            const filtered = async (input, init) => {
+              const response = await fetch(input, init);
+              if (String(input) === url && response.ok) {
+                if (url.endsWith(suffix)) response.headers.delete("etag");
+                else response.headers.set("etag", `W/${response.headers.get("etag")}`);
+              }
+              return response;
+            };
+            const uncertain = createHostingAccess({ ...options, fetch: filtered }, paths.eventUrl);
+            await assert.rejects(uncertain.setGuestRights(guest, "commenter", expected, guard));
+          }
+          assert.equal(effects.length, seen);
+          await denied(as, guest, paths.eventUrl);
+          assert.deepEqual(await access.guestRights(), expected);
+        },
+      );
       await t.test("register exactly this invitation in the private Type Index", async () => {
         const body = await entities.Event.serialize(paths.eventUrl, {
           name: "Dinner",
@@ -179,16 +206,32 @@ for (const model of ["wac", "acp"]) {
             await assert.rejects(access.prepareAssignment(crypto.randomUUID(), guard));
             assert.equal(effects.length, seen);
           };
+          // Give the evidence reader only the event subtree. A WAC policy
+          // stands on its own. CSS ACP also applies rules above that scope.
+          const subtree = () =>
+            readPolicyEvidence(paths.log, { ...options, model, storageRoot: paths.folder });
+          const proof = await subtree();
+          assert.equal(
+            proof.sources.some((s) => s.resource === root),
+            model === "acp",
+          );
           for (const who of [undefined, first, second, guest, stranger]) {
             await withExtraAccess(model, fetch, root, who, "read", "both", async () => {
               await ok(await as(who)(`${root}private/reserved.ttl`));
+              if (model === "acp") await assert.rejects(subtree());
+              else assert.deepEqual((await subtree()).resource, proof.resource);
               await proveRefusal();
             });
             await denied(as, who, `${root}private/reserved.ttl`);
           }
           await withExtraAccess(model, fetch, paths.base, second, "read", "members", async () => {
-            if (model === "acp") await ok(await as(second)(paths.log));
-            else await denied(as, second, paths.log);
+            if (model === "acp") {
+              await ok(await as(second)(paths.log));
+              await assert.rejects(subtree());
+            } else {
+              await denied(as, second, paths.log);
+              assert.deepEqual((await subtree()).resource, proof.resource);
+            }
             await proveRefusal();
           });
           await withExtraAccess(
@@ -452,6 +495,70 @@ for (const model of ["wac", "acp"]) {
           }
         },
       );
+      await t.test(
+        "retire a partially granted offer after losing each committed helper grant",
+        async () => {
+          const draft = hostingPaths(root, crypto.randomUUID());
+          const clean = createHostingAccess(options, draft.eventUrl);
+          await clean.prepareEvent(guard);
+          for (const file of ["request", "brief"]) {
+            const key = crypto.randomUUID();
+            const files = draft.assignment(key);
+            const pending = [];
+            let lost = false;
+            const cut = async (input, init) => {
+              const response = await fetch(input, init);
+              if (
+                init?.method === "PUT" &&
+                String(input) === files[file] + suffix &&
+                pending.at(-1)?.grant
+              ) {
+                await ok(response);
+                lost = true;
+                throw new Error("Lost grant response");
+              }
+              return response;
+            };
+            const uncertain = createHostingAccess({ ...options, fetch: cut }, draft.eventUrl);
+            const record = (step) => pending.push(step);
+            const pair = await uncertain.prepareAssignment(key, record);
+            await assert.rejects(uncertain.grantAssignment(key, first, pair, record));
+            assert.equal(lost, true);
+            await ok(await as(first)(files[file]));
+            await assert.rejects(uncertain.grantAssignment(key, first, pair, record));
+            await clean.retireAssignment(key, guard, pending);
+            await clean.checkRetired(key, pending);
+            await checkRights({ as, fetch, suffix }, files.request);
+            await checkRights({ as, fetch, suffix }, files.brief);
+          }
+        },
+      );
+      await t.test("a disconnected private index keeps the invitation and log intact", async () => {
+        const prefs = `${root}settings/prefs.ttl`;
+        const prior = await ok(await fetch(prefs));
+        const content = await prior.text();
+        const plan = {
+          assignmentIds: assignments,
+          inviteeUrls: [record],
+          historyUrls: [history],
+          replyUrls: replies,
+          invitationEtag: await tag(fetch, paths.eventUrl),
+          logEtag: await tag(fetch, paths.log),
+        };
+        const seen = effects.length;
+        await ok(await fetch(prefs, put(prior.headers.get("etag"))));
+        try {
+          await assert.rejects(
+            access.deleteHostedEvent(plan, guard),
+            /Reconnect the private Type Index/,
+          );
+          assert.equal(effects.length, seen);
+          assert.equal(await tag(fetch, paths.eventUrl), plan.invitationEtag);
+          assert.equal(await tag(fetch, paths.log), plan.logEtag);
+        } finally {
+          await ok(await fetch(prefs, put(await tag(fetch, prefs), content)));
+        }
+      });
       await t.test("an unknown file blocks deletion before any destructive effect", async () => {
         const url = `${paths.hosting}unrelated.ttl`;
         await ok(
