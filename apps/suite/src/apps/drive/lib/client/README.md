@@ -10,6 +10,44 @@ HTTP identity checks. No ledger read, Web Lock, serialization, or other asynchro
 work intervenes between those checks and the request. A committed destructive
 step disarms its compensation before further bookkeeping.
 
+### Moving a folder
+
+Move, Trash and Restore check the entire copy before the first removal and
+check the survivors again after the last. Between those checks a DELETE
+depends on the original, its own copy, their descriptions, both access
+paths, parent receipts and the transfer record. A completed sibling is
+checked with the other survivors. Independent reads run in bounded groups
+and finish before a write or rollback can begin.
+
+Each removal starts a new check after recording the pending deletion.
+This includes the nearest missing ACLs and the links to all governing
+rules. On ACP, the view reads the ancestor grants again for that check.
+It may use the same ACR response for a folder and for the member rules
+inherited from it. A new check, a write or a change notification ends
+that reuse. The source and destination paths retain the approved rules
+and links throughout. A later response can confirm them or stop the
+operation, never replace them.
+
+Strong receipts can pin an archive or index across files only because
+each deletion checks its version again. Weak ones require comparing the
+content too. After checking the copy and the rules, Drive checks the
+transfer record, then the original. An expired lease can restart the
+check after renewal. A refused or unconfirmed deletion follows the
+normal recovery path.
+
+Cancel before removal rolls back verified copies. After a removal Drive
+keeps the recovery copies and leaves the remaining originals in place.
+Restore can reassemble an interrupted Trash or Restore in the original
+folder. For a regular Move the copies are in the destination folder.
+
+`test/drive-folder-transfers.test.ts` counts requests to the underlying
+transport on WAC and ACP for 5, 20 and 50 files. It checks the growth
+of each complete operation and the largest interval between file
+deletions. `test/drive-transfer-interruptions.test.ts` changes the next
+file, access rules and transfer records while a move is in progress.
+
+### Transfer receipts
+
 Trash index writes also retain their initial validator through refusal. Conflicts
 surface as persistence warnings rather than silently rebasing the same write.
 

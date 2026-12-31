@@ -1,9 +1,13 @@
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
+import { accessCheck } from "../../../../lib/wac-view";
 import { type CheckedInit, isCheckedTag, verifyCheckedWrite } from "./server-gaps";
 
 export const unconfirmedIdentityMessage =
   "This item's version or access discovery could not be confirmed. Refresh and confirm again.";
+
+/** The device slept during this proof. No mutation has been sent. */
+export class TransferLeaseExpired extends Error {}
 
 export interface ResourceIdentity {
   readonly url: string;
@@ -82,6 +86,18 @@ export interface CommitChecks {
   readonly verifyHeaders?: HttpIdentity["verifyHeaders"];
   /** Hydrated policy receipts; checked after all persistence and callbacks. */
   readonly policyGuards?: readonly PolicyIdentity[];
+  /** Resource discoveries that are part of the proof but are not the write target. */
+  readonly accessLinks?: readonly AccessLink[];
+  /** Also compare the document on the conditional read of a governing policy. */
+  readonly policyBodies?: ReadonlyMap<string, (response: Response) => Promise<void>>;
+  /** The current transfer intent is hydrated by rechecks. Verify its
+   * receipt after the copy and its policies, just before the source. */
+  readonly deletionIntent?: () =>
+    | (ResourceAssertion & {
+        readonly verifyBody?: (response: Response) => Promise<void>;
+        readonly renewed?: (cause: unknown) => boolean;
+      })
+    | undefined;
   readonly rechecks?: readonly (() => Promise<void>)[];
   /** Content proofs and hydration, before the helper's raw final HEAD checks. */
   readonly identityChecks?: readonly (() => Promise<void>)[];
@@ -143,7 +159,10 @@ interface HttpChecks extends CommitChecks {
   readonly afterTarget?: readonly HttpIdentity[];
 }
 
-async function verifyCommit(options: HttpChecks): Promise<void> {
+async function verifyCommit(
+  options: HttpChecks,
+  retry: HttpChecks | null = options,
+): Promise<void> {
   // The same address can occur in different groups, for example as both
   // a missing parent and a link on another item's inherited path. A sequence
   // of individually valid answers cannot certify incompatible snapshots.
@@ -167,6 +186,7 @@ async function verifyCommit(options: HttpChecks): Promise<void> {
   // Absence is checked last among the guards. A nearer ACL installed while the governing
   // policy or a survivor was being checked must be found. The target's conditional HEAD
   // (and for an ACL write, the protected resource) still immediately precedes the mutation.
+  const group = {};
   const confirm = (identity: HttpIdentity) =>
     checkIdentity(
       identity.http,
@@ -175,14 +195,38 @@ async function verifyCommit(options: HttpChecks): Promise<void> {
       identity.error,
       identity.allowMissing,
       identity.verifyHeaders,
+      group,
+      options.policyBodies?.get(identity.url),
     );
+  const links = new Map(options.links?.map((link) => [link.url, link]));
+  const linked = new Map<
+    string,
+    { identity: HttpIdentity; checks: AccessLink["verifyHeaders"][] }
+  >();
+  for (const identity of others) {
+    const link = links.get(identity.url);
+    if (!link) continue;
+    if (!identity.verifyHeaders) throw identity.error(428, identity.url);
+    const value = linked.get(identity.url) ?? { identity, checks: [] };
+    value.checks.push(identity.verifyHeaders);
+    linked.set(identity.url, value);
+  }
   await settleTogether(
-    others.filter(({ etag }) => etag !== null),
+    others.filter(({ url, etag }) => etag !== null && !linked.has(url)),
     confirm,
   );
   // An absent ACL is meaningful only at the address the parent still advertises.
   // Our own child writes may have advanced the parent's membership in the meantime.
   await settleTogether(options.links ?? [], async (link) => {
+    const item = linked.get(link.url);
+    if (item)
+      return confirm({
+        ...item.identity,
+        verifyHeaders: (headers) => {
+          for (const check of item.checks) check(headers);
+          return link.verifyHeaders(headers);
+        },
+      });
     const response = await link.http(link.url, {
       method: "HEAD",
       cache: "no-store",
@@ -194,7 +238,36 @@ async function verifyCommit(options: HttpChecks): Promise<void> {
     others.filter(({ etag }) => etag === null),
     confirm,
   );
-  if (options.target) await confirm(options.target);
+  if (options.target) {
+    const intent = options.deletionIntent?.();
+    if (intent) {
+      try {
+        await checkIdentity(
+          options.target.http,
+          intent.url,
+          intent.etag,
+          options.target.error,
+          false,
+          intent.verifyHeaders,
+          group,
+          intent.verifyBody,
+        );
+      } catch (error) {
+        // A heartbeat may have replaced this index version while the
+        // device was asleep. It cannot authorize a deletion on its own.
+        if (!retry || !intent.renewed?.(error)) throw error;
+        return verifyCommit(retry, null);
+      }
+    }
+    try {
+      await confirm(options.target);
+    } catch (error) {
+      // A slow check may have outlived the lease. Ask for a renewed intent
+      // once, repeating *all* checks. Never retry a mutation or a takeover.
+      if (!(error instanceof TransferLeaseExpired) || !retry) throw error;
+      return verifyCommit(retry, null);
+    }
+  }
   await settleTogether(options.afterTarget ?? [], confirm);
 }
 
@@ -260,8 +333,9 @@ export async function commitHttp<T>(
     // and the lease, too. After a 412 even the bytes and policies can be stale.
     const target = { ...checks.target, allowMissing: false };
     const afterTarget = checks.afterTarget;
+    const full = { ...checks, target };
     init[verifyCheckedWrite] = (retry) =>
-      verifyCommit(retry ? { ...checks, target } : { target, afterTarget });
+      verifyCommit(retry ? full : { target, afterTarget }, full);
   }
   return commitIrreversible({
     ...checks,
@@ -273,7 +347,7 @@ export async function commitHttp<T>(
  * including the links along each inherited path and any missing nearer policies. */
 export function finalPolicyChecks(
   options: Pick<HttpIdentity, "http" | "error"> &
-    Pick<CommitChecks, "policyGuards"> & {
+    Pick<CommitChecks, "policyGuards" | "accessLinks"> & {
       readonly finalIdentities?: readonly (HttpIdentity & ResourceAssertion)[];
     },
 ): {
@@ -283,17 +357,19 @@ export function finalPolicyChecks(
   type Assertions = Set<AccessLink["verifyHeaders"]>;
   const policies = new Map<string, { etag: string | null; checks: Assertions }>();
   const links = new Map<string, Assertions>();
+  const addLink = (link: AccessLink) => {
+    const checks = links.get(link.url) ?? new Set();
+    checks.add(link.verifyHeaders);
+    links.set(link.url, checks);
+  };
+  for (const link of options.accessLinks ?? []) addLink(link);
   const verify =
     (checks: Assertions) =>
     (headers: Headers): undefined => {
       for (const check of checks) check(headers);
     };
   for (const identity of options.policyGuards ?? []) {
-    for (const link of identity.inheritedFrom ?? []) {
-      const checks = links.get(link.url) ?? new Set();
-      checks.add(link.verifyHeaders);
-      links.set(link.url, checks);
-    }
+    for (const link of identity.inheritedFrom ?? []) addLink(link);
     const previous = policies.get(identity.url);
     // A single policy cannot have two validators, or be both present and absent.
     // Checking both in turn could accept a replacement between the responses.
@@ -355,10 +431,22 @@ export async function checkIdentity(
   error: (status: number, url: string) => Error,
   allowMissing = false,
   verifyHeaders?: HttpIdentity["verifyHeaders"],
+  group?: object,
+  verifyBody?: (response: Response) => Promise<void>,
 ): Promise<void> {
   const response = await askVersion(
-    (headers) => http(url, { method: "HEAD", cache: "no-store", headers }),
-    etag === null ? { "if-none-match": "*" } : { "if-match": etag },
+    (headers) => {
+      const request = {
+        method: verifyBody ? "GET" : "HEAD",
+        cache: "no-store",
+        headers,
+        [accessCheck]: group,
+      } as const;
+      return http(url, request);
+    },
+    etag === null
+      ? { "if-none-match": "*" }
+      : { "if-match": etag, ...(verifyBody ? { accept: "text/turtle" } : {}) },
   );
   if (etag === null) {
     if (response.status === 404 || response.status === 410) {
@@ -372,4 +460,5 @@ export async function checkIdentity(
   assertVersion({ url, etag }, response.headers.get("etag"), error);
   if (!verifyHeaders) throw error(428, url);
   verifyHeaders(response.headers);
+  if (verifyBody) await verifyBody(response);
 }

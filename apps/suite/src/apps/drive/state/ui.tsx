@@ -479,7 +479,21 @@ export function errorMessage(error: unknown, fallback = "Something went wrong"):
 
 function failureMessage(error: unknown, fallback: string): string {
   if (deletionPending(error)) return "Still deleting on the server";
-  if (error instanceof DrivePartialFailureError) return failureMessage(error.cause, fallback);
+  if (error instanceof DrivePartialFailureError) {
+    const cancelled = wasCancelled(error.cause);
+    const cause = cancelled ? "" : failureMessage(error.cause, fallback);
+    if (
+      !cancelled &&
+      !(error.url.endsWith("/") && error.deletedSources.length && error.retainedDestinations.length)
+    )
+      return cause;
+    const recovery = error.url.includes("/.trash/")
+      ? "Restore stopped. Choose Restore again in Trash to finish."
+      : error.retainedDestinations.some((url) => url.includes("/.trash/"))
+        ? "Deletion stopped. Choose Restore in Trash to put the folder back together."
+        : "Move stopped. Check both folders. Some originals may still be in the old folder.";
+    return cause ? `${recovery} ${cause}` : recovery;
+  }
   if (
     error instanceof DriveOperationInProgressError ||
     error instanceof DriveDescriptionError ||
@@ -626,6 +640,7 @@ function showTransfer(
   { stoppable = true }: { stoppable?: boolean } = {},
 ): TransferProgress {
   const stop = new AbortController();
+  const canCancel = stoppable;
   let id: string | number | undefined;
   let text = `${label}…`;
   const show = () => {
@@ -635,13 +650,13 @@ function showTransfer(
     });
   };
   const say = (next: string, canStop: boolean) => {
-    if (text === next) return;
+    if (text === next && stoppable === canStop) return;
     text = next;
     stoppable = canStop;
     if (id !== undefined) show();
   };
   const cancel = (event: { preventDefault: () => void }) => {
-    // The message stays until what was copied has been taken away again.
+    // Keep the message through rollback or securing a partial transfer.
     event.preventDefault();
     stop.abort();
     say(`${label}: stopping…`, false);
@@ -651,10 +666,35 @@ function showTransfer(
   return {
     watch: {
       signal: stop.signal,
-      onProgress: ({ done, total, removing }) => {
+      onStage: ({ stage, done, total }) => {
+        const cleanup = stage === "securing" || stage === "undoing";
+        if (stop.signal.aborted && !cleanup) return;
+        const step = {
+          storage: "Checking items in storage",
+          listing: "Counting files",
+          reading: "Reading items",
+          preparing: "Preparing sharing rules",
+          checking: "Checking copies",
+          sharing: "Checking sharing rules",
+          confirming: "Checking the result",
+          "confirming-sharing": "Confirming sharing rules",
+          recovering: "Restoring items",
+          undoing: "Checking unfinished copies",
+          securing: "Securing copies",
+        }[stage];
+        const amount = total === undefined ? done : `${done} of ${total}`;
+        say(
+          `${stop.signal.aborted ? "Stopping" : label}… ${step} ${amount}`,
+          canCancel && stage !== "confirming" && stage !== "confirming-sharing" && !cleanup,
+        );
+      },
+      onProgress: ({ done, total, removing, removed, item }) => {
         if (stop.signal.aborted) return;
-        if (removing) say(`${label}: finishing…`, false);
-        else if (total > 1) say(`${label}… ${done} of ${total}`, true);
+        if (removing && removed !== undefined && total > 1)
+          say(`${label}… ${removed} of ${total} originals removed`, canCancel && removed < total);
+        else if (removing) say(`${label}: finishing…`, false);
+        else if (item && total > 1) say(`${label}… ${done + 1} of ${total} · ${item}`, canCancel);
+        else if (total > 1) say(`${label}… ${done} of ${total}`, canCancel);
       },
     },
     cancelled: () => stop.signal.aborted,
@@ -1524,12 +1564,15 @@ export function useDriveActions() {
         ...(leavingOf(client).standIns.get(original) ?? []),
       ]);
       leavingOf(client).back([...entries.map((entry) => entry.original), ...shown]);
+      const folder = entries.some(
+        ({ url, original }) => url.startsWith(trashFolderOf(driveRoot)) && original.endsWith("/"),
+      );
       const transfer = showTransfer(
         wholesIn(entries).length === 1
           ? `Restoring ${wholesIn(entries)[0]?.name}`
           : `Restoring ${wholesIn(entries).length} items`,
-        QUIET_MS,
-        { stoppable: false },
+        folder ? 0 : QUIET_MS,
+        { stoppable: folder },
       );
       const isDeck = ({ original }: TrashEntry) =>
         managedBy({ url: original }, session.storageUrl) === "slides";
@@ -1549,7 +1592,11 @@ export function useDriveActions() {
                 )
               : empty;
             const fromApp =
-              app.length || !server.length ? await restoreItems(tracked, driveRoot, app) : empty;
+              app.length || !server.length
+                ? folder
+                  ? await restoreItems(tracked, driveRoot, app, transfer.watch)
+                  : await restoreItems(tracked, driveRoot, app)
+                : empty;
             return mergeBatches<{ entry: TrashEntry; url: string; renamed: boolean }>(
               fromApp,
               fromServer,
@@ -1568,7 +1615,9 @@ export function useDriveActions() {
         const back = result.done.filter(({ entry }) => wholes.has(entry));
         const first = back[0];
         for (const { error } of result.failed)
-          reportFailure(error, "Couldn't restore. Try again in a moment.", client, invalidate);
+          if (wasCancelled(error))
+            toast("Restore stopped. Choose Restore again in Trash to finish.");
+          else reportFailure(error, "Couldn't restore. Try again in a moment.", client, invalidate);
         // Quiet: who asked says so itself, except that something has another name now.
         const said = quiet && !result.done.some(({ renamed }) => renamed);
         const decks = back.filter(({ entry }) => isDeck(entry)).length;
@@ -1677,6 +1726,7 @@ export function useDriveActions() {
               : trashItems(tracked, driveRoot, items, {
                   webId: session.webId,
                   signal: transfer.watch.signal,
+                  ...(items.some(({ kind }) => kind === "folder") ? { watch: transfer.watch } : {}),
                 });
           },
           undefined,

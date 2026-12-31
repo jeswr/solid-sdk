@@ -6,12 +6,14 @@ import { serialize } from "@jeswr/rdf-serialize";
 import { Store } from "n3";
 import { trashEntries, trashIndexFrom } from "../operations/trash-index";
 import {
+  type AccessBinding,
   type AccessWriteGuard,
   type accessControl,
   accessGains,
   bindAccess,
   DriveAccessChangedError,
   DriveAccessError,
+  type InstallGuard,
   type OwnAccess,
   ownAccessGuards,
   privateAcl,
@@ -27,6 +29,7 @@ import {
   Compensation,
   checkIdentity,
   commitIrreversible,
+  type ResourceAssertion,
   settleTogether,
 } from "./commit";
 import { rethrowPendingDeletion } from "./deletion";
@@ -62,6 +65,10 @@ export interface ArchivedAcl {
   acl: string;
   turtle: string;
 }
+
+/** Historical grants at the start of filling one new folder. They may
+ * restrict today's inheritance, never authorize it. */
+export type FolderHistory = Map<string, Promise<{ dataset: Store } | undefined>>;
 
 /** Every container creation must make an explicit access decision. */
 export type ContainerPolicy =
@@ -211,7 +218,7 @@ export function ancestorGuard(options: {
       access.captureEndpoint(url, headers),
     );
   };
-  const install = async (url: string, policy: OwnAccess, from: string, guard: AccessWriteGuard) => {
+  const install = async (url: string, policy: OwnAccess, from: string, guard: InstallGuard) => {
     let { etag } = guard.identity;
     const saved = await access.install(policy, from, url, guard, async (written, changed) => {
       // Some servers count a folder's access document as part of the folder.
@@ -276,7 +283,18 @@ export function ancestorGuard(options: {
     put = () => options.putFolder(url),
     verifyAccess?: VerifyAccess,
     effects: CommitEffects = {},
+    child?: {
+      current: Response;
+      bound: (binding: AccessBinding) => void;
+      parents: readonly ResourceAssertion[];
+    },
   ): Promise<{ response: Response; policy?: OwnAccess }> => {
+    // For the *empty* placeholder we can share the checks of the newly
+    // created folder since the preceding PUT. The child itself is checked
+    // under its own lock. Neither this look nor the creation receipt is
+    // enough to authorize putting bytes or installing an ACL.
+    const initial = child && access.looks.recent();
+    if (child && initial) access.observe(initial, url, child.current.headers, child.current.status);
     const binding = await bindAccess(access, url, url, true);
     access.assertContentDestination(url);
     // An orphan ACL is not inherited creation access, even when a 404 exposes
@@ -299,7 +317,10 @@ export function ancestorGuard(options: {
         arm: [compensation, ...(effects.arm ?? [])],
         rechecks: [
           async () => {
-            const look = access.looks.fresh();
+            // The empty, unprotected placeholder has no intervening ledger
+            // write. Its locked HEAD starts this check. An installation must
+            // recheck after its requirement has been persisted.
+            const look = decision.kind === "archived" || !initial ? access.looks.fresh() : initial;
             await readingAhead([binding], look, async () => {
               await verifyAccess?.(look);
               await binding.recheck(look);
@@ -320,10 +341,25 @@ export function ancestorGuard(options: {
           });
         }
         const look = access.looks.recent();
-        await readingAhead([binding], look, async () => {
-          await verifyAccess?.(look);
-          await binding.recheck(look);
-        });
+        // The next conditional payload PUT checks this same binding, including
+        // the creation receipt, after all work on its protection has ended.
+        // When installing a child's ACL, check its full inheritance at
+        // commit instead. Hydrate its conditional creation receipt first.
+        const guards = binding.identities;
+        const placeholder = child &&
+          binding.destinationOwn && {
+            knownAcl: binding.destinationOwn.url,
+            placeholder: {
+              created: response,
+              parents: child.parents,
+              documents: binding.documents,
+            },
+          };
+        if (!child || (decision.kind === "archived" && !placeholder))
+          await readingAhead([binding], look, async () => {
+            if (!child) await verifyAccess?.(look);
+            await binding.recheck(look);
+          });
         // Without the new item's version nothing says that the access goes to what was made here.
         if (decision.kind === "archived" && !response.headers.get("etag"))
           throw new DriveAccessError("Creation receipt unavailable");
@@ -338,16 +374,17 @@ export function ancestorGuard(options: {
                     return undefined;
                   },
                 },
-                knownAcl: binding.destinationOwn?.url,
                 expectedAcl: null,
-                policyGuards: binding.identities,
+                policyGuards: guards,
+                ...(placeholder ?? { knownAcl: binding.destinationOwn?.url }),
               })
             : undefined;
         if (policy) {
           installed = policy;
           binding.installed(policy);
-          await binding.recheck(access.looks.recent());
+          if (!child) await binding.recheck(access.looks.recent());
         }
+        child?.bound(binding);
         compensation.disarm();
         return { response, ...(policy ? { policy } : {}) };
       } catch (error) {
@@ -359,7 +396,7 @@ export function ancestorGuard(options: {
       options.onProtectionChange?.(url);
     }
   };
-  const archived = async (url: string): Promise<OwnAccess | undefined> => {
+  const archived = async (url: string, history?: FolderHistory): Promise<OwnAccess | undefined> => {
     // Unreadable/malformed historical metadata is unknown access, never permission to inherit.
     try {
       const roots: string[] = [];
@@ -367,7 +404,11 @@ export function ancestorGuard(options: {
         roots.push(root);
         if (root === storageUrl) break;
       }
-      const indexes = roots.map((root) => options.readRdf(`${root}.trash/index.ttl`));
+      const indexes = roots.map((root) => {
+        const saved = history?.get(root) ?? options.readRdf(`${root}.trash/index.ttl`);
+        history?.set(root, saved);
+        return saved;
+      });
       await Promise.allSettled(indexes);
       // The nearest folder's record counts, whichever was read first.
       for (const [at, root] of roots.entries()) {
@@ -409,15 +450,19 @@ export function ancestorGuard(options: {
     destination: string,
     creating = false,
     allowAbsent = false,
+    parents: readonly ResourceAssertion[] = [],
   ): Promise<boolean> => {
     assertWithinPodScope(storageUrl, destination);
     access.assertContentDestination(destination);
     let url = parent(destination);
     const missing: string[] = [];
     const containers: string[] = [];
+    // Only a file in a folder made by this transfer has this receipt.
+    // Its final conditional HEAD will refuse implicit parent creation.
+    const pinned = parents.some((container) => container.url === url);
     // A successful real-pod look saves only the preliminary existence probe.
     // The locked checks below still run. Never infer the demo exception this way.
-    let existing = url !== storageUrl && (await access.sawFolder(url));
+    let existing = pinned || (url !== storageUrl && (await access.sawFolder(url)));
     let demo = false;
     while (url.startsWith(storageUrl)) {
       // HEAD 200 may describe an empty container whose ACL is still being installed.
@@ -470,7 +515,10 @@ export function ancestorGuard(options: {
           // The demo explicitly has no inherited ACLs. Avoid serial HEAD rounds
           // for its ancestors, while still waiting on flights and verifying any
           // durable requirement left by an earlier protected operation.
-          if (!required && (container === storageUrl || demo)) return;
+          // With a pinned immediate parent there is no implicit ancestor
+          // to create. Check *all* locks and protection requirements above
+          // it, but leave proof of existence to that parent's final HEAD.
+          if (!required && (container === storageUrl || demo || (pinned && readOnly))) return;
           // A different tab may have created (or removed) this ancestor while we waited.
           const current = await http(container, { method: "HEAD" });
           if (current.ok) {
@@ -547,16 +595,19 @@ export function ancestorGuard(options: {
     put?: () => Promise<Response>,
     verifyAccess?: VerifyAccess,
     effects?: CommitEffects,
+    bound?: (binding: AccessBinding) => void,
+    parents?: readonly ResourceAssertion[],
+    history?: FolderHistory,
   ): Promise<{ response: Response; policy?: OwnAccess }> => {
     requirePolicy(decision, ["inherit-verified", "archived", "owner-only"]);
     const from = decision.kind === "archived" ? decision.from : url;
-    const demo = await guard(url, true);
+    const demo = await guard(url, true, false, parents);
     // Historical reads also check protection and acquire flights. Resolve them
     // before holding this resource's lock; work inside a flight must never
     // call back into provisioning, even through a metadata read or PUT seam.
     let original: OwnAccess | undefined;
     if (decision.kind === "inherit-verified" && !demo)
-      original = decision.original ?? (await archived(url));
+      original = decision.original ?? (await archived(url, history));
     else if (decision.kind === "archived" && url.endsWith("/")) original = await archived(url);
     let result: { response: Response; policy?: OwnAccess } | undefined;
     await singleFlight(url, async () => {
@@ -583,8 +634,20 @@ export function ancestorGuard(options: {
           await access.effective(url, true, false, access.looks.recent()),
           url,
         );
-        if (original && accessGains(access.forResource(original, url), inherited).length)
-          policy = original;
+        if (original) {
+          const historical = access.forResource(original, url);
+          if (accessGains(historical, inherited).length) {
+            // A previous folder at this path may have been shared with
+            // entirely different people. History can narrow the approved
+            // folder's audience, never add a reader of this new file.
+            if (bound && accessGains(inherited, historical).length)
+              throw new DriveAccessError(
+                undefined,
+                "The earlier sharing rules here would give someone else access. Choose a different folder name.",
+              );
+            policy = original;
+          }
+        }
       }
       if (decision.kind === "archived" && url.endsWith("/")) {
         // Clearing a completed flight does not discard the historical folder
@@ -605,6 +668,7 @@ export function ancestorGuard(options: {
         put,
         verifyAccess,
         effects,
+        bound && { current, bound, parents: parents ?? [] },
       );
     });
     if (!result) throw options.error(412, url);
@@ -626,6 +690,9 @@ export function ancestorGuard(options: {
       onCreated: (response: Response) => void,
       verifyAccess?: VerifyAccess,
       effects?: CommitEffects,
+      bound?: (binding: AccessBinding) => void,
+      parents?: readonly ResourceAssertion[],
+      history?: FolderHistory,
     ) =>
       resource(
         url,
@@ -634,6 +701,9 @@ export function ancestorGuard(options: {
         put,
         verifyAccess,
         effects,
+        bound,
+        parents,
+        history,
       ),
     async protect(
       url: string,

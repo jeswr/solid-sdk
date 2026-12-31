@@ -7,6 +7,33 @@ import { changesSoFar } from "./session/pod-changes";
 type Fetch = typeof globalThis.fetch;
 const views = new WeakMap<Fetch, Map<string, Fetch>>();
 const transports = new WeakMap<Fetch, Fetch>();
+/** An explicit group of policy reads for one check. A new group starts a
+ * new ACP ancestry walk, even when the previous one ended moments ago. */
+export const accessCheck = Symbol();
+export interface AccessRequest extends RequestInit {
+  readonly [accessCheck]?: object | undefined;
+}
+
+// A folder's ACR may be requested both as its own document and for the
+// member rules inherited by a child. These are two views of the very
+// same response. Keep the second copy only for this one set of reads.
+class FolderReads {
+  readonly rules = new Map<string, Promise<Response>>();
+  readonly links = new Map<string, Promise<Response>>();
+  private readonly version = changesSoFar();
+  private readonly since = Date.now();
+  private readonly started = performance.now();
+
+  // Never extend the ACP translator's own two-second window. A new
+  // check always gets a new object, even in the same millisecond.
+  current() {
+    const elapsed = Date.now() - this.since;
+    const age = performance.now() - this.started;
+    return (
+      this.version === changesSoFar() && elapsed >= 0 && elapsed < 2000 && age >= 0 && age < 2000
+    );
+  }
+}
 
 /** The transport a view was made from, or `fetch` itself: what per-session state is kept under. */
 export const viewedTransport = (fetch: Fetch): Fetch => transports.get(fetch) ?? fetch;
@@ -28,35 +55,99 @@ function folderAccess(folder: string, response: Response) {
 /** The translator remembers where each folder's rules live. A fresh GET at
  * yesterday's address, even a 404, says nothing about the rules in force now.
  * Check the advertised address alongside reads of inherited policies. */
-function checkFolderLinks(fetch: Fetch, root: string): Fetch {
+function checkFolderLinks(
+  fetch: Fetch,
+  root: string,
+  group: (check?: object) => FolderReads | undefined,
+): Fetch {
   const folders = new Map<string, string>();
-  return async (input, init) => {
-    const request = input instanceof Request ? input : undefined;
-    const url = request?.url ?? String(input);
-    const method = init?.method ?? request?.method ?? "GET";
-    const folder = folders.get(url);
-    if (folder && method === "GET" && init?.cache === "no-store") {
-      const [rules, parent] = await Promise.allSettled([
-        fetch(input, init),
+  async function checked(
+    input: RequestInfo | URL,
+    url: string,
+    folder: string,
+    init: RequestInit,
+    reads?: FolderReads,
+  ) {
+    const [rules, parent] = await Promise.allSettled([
+      fetch(input, init),
+      reads?.links.get(folder) ??
         fetch(folder, {
           method: "HEAD",
           cache: "no-store",
           redirect: "manual",
           ...(init.signal && { signal: init.signal }),
         }),
-      ]);
-      if (rules.status === "rejected") throw rules.reason;
-      try {
-        if (parent.status === "rejected") throw parent.reason;
-        if (folderAccess(folder, parent.value) !== url)
-          throw new Error("The folder's sharing rules may have moved. Reload and try again.");
-        return rules.value;
-      } catch (error) {
-        void rules.value.body?.cancel().catch(() => {});
-        throw error;
-      }
+    ]);
+    if (rules.status === "rejected") throw rules.reason;
+    try {
+      if (parent.status === "rejected") throw parent.reason;
+      if (folderAccess(folder, parent.value) !== url)
+        throw new Error("The folder's sharing rules may have moved. Reload and try again.");
+      return rules.value;
+    } catch (error) {
+      void rules.value.body?.cancel().catch(() => {});
+      throw error;
     }
-    const response = await fetch(input, init);
+  }
+
+  return async (input, init) => {
+    const request = input instanceof Request ? input : undefined;
+    const url = request?.url ?? String(input);
+    const method = init?.method ?? request?.method ?? "GET";
+    const folder = folders.get(url);
+    const tagged = (init as AccessRequest | undefined)?.[accessCheck];
+    if (folder && method === "GET" && init?.cache === "no-store") {
+      // Only pair the translator's ordinary reads. Keep the same request
+      // options for every conditional, signalled or otherwise special read.
+      const headers = new Headers(init.headers);
+      const simple =
+        !request &&
+        !init.signal &&
+        init.redirect === "manual" &&
+        Object.keys(init).every((key) =>
+          ["headers", "method", "cache", "redirect"].includes(key),
+        ) &&
+        [...headers].length === 1;
+      const reads = simple ? group(tagged) : undefined;
+      if (reads) {
+        const accept = headers.get("accept");
+        // First the folder itself, then the member rules for a descendant.
+        // Only share a response that satisfies the latter's media type.
+        if (tagged && accept?.startsWith("text/turtle")) {
+          const own = checked(input, url, folder, init, reads);
+          reads.rules.set(url, own);
+          return (await own).clone();
+        }
+        if (!init.method && accept === "text/turtle") {
+          const pending = reads.rules.get(url);
+          if (pending) {
+            reads.rules.delete(url);
+            const answer = await pending;
+            if (
+              answer.status === 404 ||
+              answer.headers.get("content-type")?.split(";")[0] === "text/turtle"
+            )
+              return answer;
+            void answer.body?.cancel().catch(() => {});
+          }
+        }
+      }
+      return checked(input, url, folder, init, reads);
+    }
+    const pending = fetch(input, init);
+    if (
+      tagged &&
+      method === "HEAD" &&
+      url.endsWith("/") &&
+      !init?.headers &&
+      !init?.signal &&
+      init?.redirect === "manual" &&
+      init.cache === "no-store"
+    )
+      group(tagged)?.links.set(url, pending);
+    return remember(url, await pending);
+  };
+  function remember(url: string, response: Response) {
     if (
       url.startsWith(root) &&
       url.endsWith("/") &&
@@ -66,7 +157,7 @@ function checkFolderLinks(fetch: Fetch, root: string): Fetch {
       if (access?.endsWith(".acr") && access.startsWith(root)) folders.set(access, url);
     }
     return response;
-  };
+  }
 }
 
 /**
@@ -85,8 +176,17 @@ export function wacView(fetch: Fetch, storageUrl: string): Fetch {
   let view = byPod.get(storageUrl);
   if (!view) {
     let rechecks = 0;
+    let lastCheck: WeakRef<object> | undefined;
+    const batches = new WeakMap<object, FolderReads>();
+    let writing = 0;
+    const group = (check?: object) => {
+      const active = lastCheck?.deref();
+      if (writing || !active || (check && check !== active)) return;
+      const reads = batches.get(active);
+      if (reads?.current()) return reads;
+    };
     const translated = createWacView({
-      fetch: checkFolderLinks(fetch, storageUrl),
+      fetch: checkFolderLinks(fetch, storageUrl, group),
       root: storageUrl,
       publicFetch: (input, init) => globalThis.fetch(input, init),
       changes: () => changesSoFar() + rechecks,
@@ -95,11 +195,24 @@ export function wacView(fetch: Fetch, storageUrl: string): Fetch {
       // ACP's apparent ACL includes grants from every ancestor. A no-store
       // check before writing must refresh those grants as well as the ACR.
       const request = input instanceof Request ? input : undefined;
-      if (
-        (init?.cache ?? request?.cache) === "no-store" &&
-        /\.acl(?:#|$)/.test(request?.url ?? String(input))
-      )
+      const writingNow = !/^(GET|HEAD)$/i.test(init?.method ?? request?.method ?? "GET");
+      const check = (init as AccessRequest | undefined)?.[accessCheck];
+      const control = /\.a(?:cl|cr)(?:#|$)/.test(request?.url ?? String(input));
+      if (writingNow || (!check && control)) {
+        lastCheck = undefined;
+        if ((init?.cache ?? request?.cache) === "no-store") rechecks++;
+      } else if (check && check !== lastCheck?.deref()) {
         rechecks++;
+        lastCheck = new WeakRef(check);
+        batches.set(check, new FolderReads());
+      }
+      if (writingNow) {
+        writing++;
+        return translated(input, init).finally(() => {
+          writing--;
+          lastCheck = undefined;
+        });
+      }
       return translated(input, init);
     };
     byPod.set(storageUrl, view);

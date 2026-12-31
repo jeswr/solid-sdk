@@ -10,6 +10,7 @@ import { NamedNodeAs, NamedNodeFrom, SetFrom } from "@rdfjs/wrapper";
 import { AclResource, Authorization } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { isStrongEtag } from "../../../../lib/strong-etag";
+import { accessCheck } from "../../../../lib/wac-view";
 import { readSharing } from "../sharing/sharing";
 import {
   type AccessLink,
@@ -20,8 +21,8 @@ import {
   type ResourceAssertion,
   type ResourceIdentity,
 } from "./commit";
-import { relocate, sameGraph } from "./rdf";
-import { folderReceipt } from "./server-gaps";
+import { isomorphicGraph, relocate, sameGraph } from "./rdf";
+import { folderReceipt, isCheckedTag } from "./server-gaps";
 
 const ACL = "http://www.w3.org/ns/auth/acl#";
 const ACP_NS = "http://www.w3.org/ns/solid/acp#";
@@ -104,6 +105,25 @@ export interface AccessWriteGuard {
   readonly expectedAcl?: OwnAccess | null;
 }
 
+/** Only a child's first ACL may use its conditional creation receipt for
+ * hydration. Repairs, replacements and restrictions still discover it. */
+export type InstallGuard = AccessWriteGuard &
+  (
+    | { readonly placeholder?: never }
+    | {
+        readonly placeholder: {
+          readonly created: Response;
+          readonly documents: readonly OwnAccess[];
+          readonly parents: readonly ResourceAssertion[];
+        };
+        readonly knownAcl: string;
+        readonly expectedAcl: null;
+        readonly restrict?: never;
+        readonly identity: ResourceAssertion;
+        readonly policyGuards: readonly PolicyIdentity[];
+      }
+  );
+
 /** Captured own-ACL ownership, including absence, for the final HTTP commit boundary. */
 export function ownAccessGuards(own: AccessState["own"]): readonly PolicyIdentity[] {
   return own
@@ -126,6 +146,8 @@ export type AccessState = (
   | { readonly status: "none"; readonly demo: boolean }
   | { readonly status: "unknown"; readonly cause: unknown }
 ) & {
+  /** The complete document used for the projection, including inherited grants. */
+  readonly governing?: OwnAccess;
   /** The chain of folders ending at the one with the governing defaults. */
   readonly inheritedThrough?: readonly InheritedStep[];
   readonly own?: {
@@ -279,7 +301,10 @@ export function accessControl(
   storageUrl: string,
   /** The folders whose version writing an access document may change. */
   folders?: {
-    readonly prepare: (url: string) => Promise<readonly ResourceAssertion[]>;
+    readonly prepare: (
+      url: string,
+      parents?: readonly ResourceAssertion[],
+    ) => Promise<readonly ResourceAssertion[]>;
     readonly committed: (parents: readonly ResourceAssertion[], response: Response) => void;
   },
 ) {
@@ -292,13 +317,20 @@ export function accessControl(
   function assertContentDestination(resource: string): void {
     const url = new URL(resource);
     const decoded = decodeURIComponent(url.href).replace(/\/$/, "");
+    // The namespace walk can discover one endpoint per file. Look up
+    // the few prefixes of this path instead of rescanning that entire set.
+    let reserved = auxiliaryResources.has(decoded);
+    for (
+      let slash = decoded.indexOf("/");
+      !reserved && slash >= 0;
+      slash = decoded.indexOf("/", slash + 1)
+    )
+      reserved = auxiliaryResources.has(decoded.slice(0, slash));
     if (
       decodeURIComponent(url.pathname)
         .split("/")
         .some((part) => /\.(acl|acr)$/i.test(part)) ||
-      [...auxiliaryResources].some(
-        (endpoint) => decoded === endpoint || decoded.startsWith(`${endpoint}/`),
-      )
+      reserved
     )
       throw new DriveAccessDestinationError(
         "Access-control destination",
@@ -383,13 +415,19 @@ export function accessControl(
     )
       throw new DriveAccessChangedError(["The item's own ACL endpoint changed"]);
   }
-  const read = async (url: string, expected?: OwnAccess): Promise<AccessState> => {
+  const read = async (
+    url: string,
+    expected?: OwnAccess,
+    look?: AccessLook,
+    received?: Response,
+  ): Promise<AccessState> => {
     try {
       const result = await fetchRdf(url, {
         fetch: async (input, init) => {
           const headers = new Headers(init?.headers);
           if (expected) headers.set("if-match", expected.etag);
-          const response = await http(input, { ...init, headers, cache: "no-store" });
+          const request = { ...init, headers, cache: "no-store", [accessCheck]: look } as const;
+          const response = received ?? (await http(input, request));
           rejectAcp(response.headers);
           return response;
         },
@@ -444,18 +482,45 @@ export function accessControl(
       return { status: "unknown", cause: error };
     }
   };
+  /** Check every captured projection's complete governing document with
+   * one conditional GET. A weak ETag may survive a change of grants. */
+  function policyBodies(policies: readonly OwnAccess[]) {
+    const byUrl = new Map<string, Set<OwnAccess>>();
+    for (const policy of policies) {
+      const checks = byUrl.get(policy.url) ?? new Set();
+      checks.add(policy);
+      byUrl.set(policy.url, checks);
+    }
+    return new Map(
+      [...byUrl].map(([url, checks]) => [
+        url,
+        async (response: Response) => {
+          const state = await read(url, undefined, undefined, response);
+          if (state.status !== "known") throw new DriveAccessError(state);
+          // Both documents came from this server. Unlike installing a new
+          // policy, there is no regrouping of clauses to account for.
+          for (const policy of checks)
+            if (!isomorphicGraph(policy.dataset, state.policy.dataset))
+              throw new DriveAccessChangedError([]);
+        },
+      ]),
+    );
+  }
   const store = async (
     url: string,
     dataset: Store,
     resource?: string,
-    guard?: AccessWriteGuard,
+    guard?: InstallGuard,
     onWritten?: (policy: OwnAccess, resourceEtag?: string) => Promise<void>,
     /** This document, when the caller has just asked for it. */
     asked?: ReturnType<typeof read>,
   ): Promise<OwnAccess> => {
-    const state = await (asked ?? read(url));
-    if (state.status === "unknown") throw new DriveAccessError(state.cause);
-    const current = state.status === "known" ? state.policy : undefined;
+    // On a new child the conditional create is guarded by both the
+    // placeholder's receipt and the *complete* access path, including the
+    // absence at this very URL. Verify it once, after all bookkeeping.
+    const state = guard?.placeholder ? undefined : await (asked ?? read(url));
+    if (state?.status === "unknown") throw new DriveAccessError(state.cause);
+    const current = state?.status === "known" ? state.policy : undefined;
     const expected = guard?.expectedAcl;
     if ((guard?.knownAcl && guard.knownAcl !== url) || (expected && expected.url !== url))
       throw new DriveAccessChangedError(["The item's own ACL endpoint changed"]);
@@ -463,7 +528,7 @@ export function accessControl(
       throw new DriveAccessChangedError(["The item's own ACL changed"]);
     if (!current && expected) throw new DriveAccessChangedError(["The item's own ACL was removed"]);
     let effectivePolicy = current;
-    if (!current) {
+    if (!current && !guard?.placeholder) {
       if (!resource) throw new DriveAccessError("WAC model could not be identified");
       effectivePolicy = requireAccess(await effective(resource, !!guard?.knownAcl), resource);
     }
@@ -472,9 +537,10 @@ export function accessControl(
     const body = await serialize([...dataset]);
     const verifyHeaders =
       expected?.verifyHeaders ?? current?.verifyHeaders ?? captureEndpoint(url, new Headers());
-    const parents = ((await folders?.prepare(url)) ?? []).filter(
+    const parents = ((await folders?.prepare(url, guard?.placeholder?.parents)) ?? []).filter(
       (parent) => parent.url !== guard?.identity.url,
     );
+    const error = (status: number) => new DriveAccessError(status);
     const response = await commitHttp({
       http,
       url,
@@ -490,11 +556,19 @@ export function accessControl(
                 verifyEndpoint(guard.identity.url, headers, { url });
               },
             },
-            ...parents,
+            ...(guard.placeholder ? [] : parents),
           ]
         : parents,
       policyGuards: guard?.policyGuards ?? [],
-      error: (status) => new DriveAccessError(status),
+      // A new child's parents are also the links on its inheritance
+      // path. Check the link and the pinned version with the same HEAD.
+      ...(guard?.placeholder
+        ? {
+            policyBodies: policyBodies(guard.placeholder.documents),
+            finalIdentities: parents.map((parent) => ({ ...parent, http, error })),
+          }
+        : {}),
+      error,
       init: {
         method: "PUT",
         headers: {
@@ -540,7 +614,7 @@ export function accessControl(
       const url = discover(resource, headers);
       if (!url) return { status: "unknown", cause: "ACL Link unavailable" };
       const state = await ((ahead?.get(`policy ${url}`) as ReturnType<typeof read> | undefined) ??
-        once(look, `policy ${url}`, () => read(url)));
+        once(look, `policy ${url}`, () => read(url, undefined, look)));
       return {
         ...state,
         own: {
@@ -554,7 +628,15 @@ export function accessControl(
     }
   };
   const checkAddress = async (look: AccessLook | undefined, address: string) =>
-    once(look, `item ${address}`, () => http(address, { method: "HEAD", cache: "no-store" }));
+    once(look, `item ${address}`, () => {
+      const init = {
+        method: "HEAD",
+        cache: "no-store",
+        redirect: "manual",
+        [accessCheck]: look,
+      } as const;
+      return http(address, init);
+    });
   /**
    * What the last walk over each address found: where its access document is, and whether it had
    * one. It only says which reads to begin together, never what they answer: a walk that finds
@@ -577,7 +659,7 @@ export function accessControl(
       if (acl && !ahead.has(`policy ${acl}`))
         ahead.set(
           `policy ${acl}`,
-          once(look, `policy ${acl}`, () => read(acl)),
+          once(look, `policy ${acl}`, () => read(acl, undefined, look)),
         );
       if (step?.own) break;
       address = parent(address);
@@ -637,6 +719,7 @@ export function accessControl(
           return {
             status: "known",
             policy,
+            governing: own.policy,
             inheritedThrough,
             ...(endpoint ? { own: endpoint } : {}),
           };
@@ -655,6 +738,11 @@ export function accessControl(
   };
   return {
     looks,
+    /** A file read for its bytes or validator also supplies its discovery
+     * for this walk. Keep only the headers, never a body or a later check. */
+    observe(look: AccessLook, resource: string, headers: Headers, status = 200) {
+      look.set(`item ${resource}`, Promise.resolve(new Response(null, { headers, status })));
+    },
     /** A planning hint only. The provisioning lock still requires its own HEAD. */
     async sawFolder(url: string): Promise<boolean> {
       const seen = await (looks.recent().get(`item ${url}`) as Promise<Response> | undefined);
@@ -688,6 +776,7 @@ export function accessControl(
       )
         throw new DriveAccessChangedError(["The item's own ACL changed"]);
     },
+    policyBodies,
     effective,
     forResource: (own: OwnAccess, resource: string): OwnAccess =>
       projectAccess(own, resource, resource, false),
@@ -702,15 +791,25 @@ export function accessControl(
       source: OwnAccess,
       from: string,
       to: string,
-      guard?: AccessWriteGuard,
+      guard?: InstallGuard,
       onWritten?: (policy: OwnAccess, resourceEtag?: string) => Promise<void>,
     ): Promise<
       OwnAccess & { readonly verifyResourceTransition: NonNullable<CommitChecks["verifyHeaders"]> }
     > {
       // The document is where it was found before. If it no longer is, this answer isn't used.
-      const known = guard?.knownAcl;
-      const asked = known === undefined ? undefined : read(assertWithinPodScope(storageUrl, known));
-      const [answer] = await Promise.allSettled([checkAddress(undefined, to), asked]);
+      const known =
+        guard?.knownAcl === undefined
+          ? undefined
+          : assertWithinPodScope(storageUrl, guard.knownAcl);
+      const asked = known === undefined || guard?.placeholder ? undefined : read(known);
+      // Some servers return the new version without a Link on PUT. In
+      // that case check the endpoint on the resource itself, still bound
+      // to the version we created and the discovery captured beforehand.
+      const created = guard?.placeholder?.created;
+      const [answer] = await Promise.allSettled([
+        created && discover(to, created.headers) ? created : checkAddress(undefined, to),
+        asked,
+      ]);
       if (answer.status === "rejected") throw answer.reason;
       const response = answer.value;
       if (!response.ok) throw new DriveAccessError(response.status);
@@ -730,16 +829,19 @@ export function accessControl(
         url,
         retargetAccess(source, from, to, url).dataset,
         to,
-        {
-          expectedAcl: source.url === url && source.etag ? source : null,
-          ...guard,
-          knownAcl: guard?.knownAcl ?? url,
-          identity: {
-            url: to,
-            etag,
-            verifyHeaders: guard?.identity.verifyHeaders ?? captureEndpoint(to, response.headers),
-          },
-        },
+        guard?.placeholder
+          ? guard
+          : {
+              expectedAcl: source.url === url && source.etag ? source : null,
+              ...guard,
+              knownAcl: guard?.knownAcl ?? url,
+              identity: {
+                url: to,
+                etag,
+                verifyHeaders:
+                  guard?.identity.verifyHeaders ?? captureEndpoint(to, response.headers),
+              },
+            },
         onWritten,
         url === known ? asked : undefined,
       );
@@ -846,6 +948,7 @@ export async function bindAccess(
     ]);
     const resolved = {
       resource: requireAccess(state, url),
+      governing: state.governing,
       own: state.own,
       inheritedThrough: state.inheritedThrough ?? [],
       creation,
@@ -955,6 +1058,14 @@ export async function bindAccess(
     get destinationOwn() {
       return destinationOwn;
     },
+    /** A leaf's full access proof consists of these documents, every
+     * nearer absence in identities, and the links on the two endpoints
+     * and their ancestors. No sibling is part of that proof. */
+    get documents() {
+      return [source.governing, destination.governing].filter(
+        (policy): policy is OwnAccess => !!policy,
+      );
+    },
     source: source.resource,
     destination: destination.resource,
     /** Resource projections are only for access comparisons. Compensation must
@@ -986,6 +1097,7 @@ export async function bindAccess(
       destination = {
         creation: access.creationReceipt(to),
         own: destinationOwn,
+        governing: inherited ? destination.governing : policy,
         inheritedThrough: inherited ? destination.inheritedThrough : [],
         resource: access.forResource(policy, to),
         defaults: to.endsWith("/") ? defaults : undefined,
@@ -1014,6 +1126,12 @@ export async function bindAccess(
         if (
           before.own?.url !== current.own?.url ||
           before.own?.policy?.etag !== current.own?.policy?.etag ||
+          // A rewritten rule can keep its weak validator and grant the
+          // same modes. Compare the complete document, including defaults.
+          (before.governing &&
+            current.governing &&
+            isCheckedTag(before.governing.etag) &&
+            !isomorphicGraph(before.governing.dataset, current.governing.dataset)) ||
           before.inheritedThrough.length !== current.inheritedThrough.length ||
           before.inheritedThrough.some(
             ({ acl, absent }, i) =>

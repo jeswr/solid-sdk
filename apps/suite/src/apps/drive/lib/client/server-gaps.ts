@@ -132,7 +132,8 @@ export function bridgeServerGaps(fetch: Fetch): Fetch {
   if (known) return known;
   /** Versions this transport made, by address: only these may be read back. */
   const made = new Map<string, string>();
-  const accessDocuments = new Set<string>();
+  /** True if this document governs a folder, whose listing it may change. */
+  const accessDocuments = new Map<string, boolean>();
   /** Folder versions a caller has just checked, whose change by our write it needs explained. */
   const checkedFolders = new Map<string, string>();
   const listings = new Map<string, Listing>();
@@ -160,7 +161,10 @@ export function bridgeServerGaps(fetch: Fetch): Fetch {
 
   const learn = (url: string, headers: Headers) => {
     for (const [, target] of (headers.get("link") ?? "").matchAll(new RegExp(ACCESS_LINK, "gi")))
-      if (target && URL.canParse(target, url)) accessDocuments.add(new URL(target, url).href);
+      if (target && URL.canParse(target, url)) {
+        const document = new URL(target, url).href;
+        accessDocuments.set(document, url.endsWith("/") || accessDocuments.get(document) === true);
+      }
   };
 
   const readListing = async (folder: string): Promise<Listing | undefined> => {
@@ -336,8 +340,13 @@ export function bridgeServerGaps(fetch: Fetch): Fetch {
       if (etag) changes.etag = etag;
       if (etag && ours) made.set(url, etag);
     }
-    if (response.headers.has(PARENTS)) explaining.add(new URL(url).origin);
-    else explaining.delete(new URL(url).origin);
+    // A file's ACL can be a sidecar outside the member listing. Its
+    // receipts say nothing about content PUTs. A folder's ACL can change
+    // the folder itself, so keep checking its listing on such servers.
+    if (accessDocuments.get(url) !== false) {
+      if (response.headers.has(PARENTS)) explaining.add(new URL(url).origin);
+      else explaining.delete(new URL(url).origin);
+    }
     if (before && !response.headers.has(PARENTS)) {
       const etag = await folderAfter(url, before);
       if (etag) changes[PARENTS] = JSON.stringify({ [parentOf(url) as string]: etag });

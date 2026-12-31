@@ -85,10 +85,14 @@ export function deletionControl(http: typeof fetch, error: (status: number, url:
     }
     return "unknown";
   };
-  const guard = async (url: string) => {
+  // Read the durable records once for the endpoints of *one* write.
+  // Never carry that result across a write, a lock or a sibling.
+  const guard = async (target: string | ReadonlySet<string>) => {
+    const includes = (url: string) =>
+      typeof target === "string" ? target === url : target.has(url);
     let unresolved: string | undefined;
     for (const record of await pending.records()) {
-      if (record.source !== url && record.recovery !== url) continue;
+      if (!includes(record.source) && !(record.recovery && includes(record.recovery))) continue;
       if ((await reread(record)) === "unknown") unresolved = record.source;
       else await retire(record);
     }
@@ -129,7 +133,9 @@ export function deletionControl(http: typeof fetch, error: (status: number, url:
         url,
         init: { method: "DELETE", headers: { "if-match": etag } },
         error,
-        allowMissing: true,
+        // Idempotent cleanup can find an already absent target. A move
+        // still needs this original's version, discovery and lease check.
+        allowMissing: recovery === undefined,
         finalIdentities: [
           ...(commit.survivors ?? []).map((identity) => ({ ...identity, http, error })),
         ],
