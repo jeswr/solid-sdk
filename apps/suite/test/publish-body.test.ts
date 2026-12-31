@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // What a page stores is Markdown. These tests hold the editor to it: nothing an author wrote
 // changes unless they changed it, and everything the editor can make reads back the same.
 import type { JSONContent } from "@tiptap/react";
@@ -245,6 +246,46 @@ describe("text side by side", () => {
       "source",
     ]);
     expect(closeBody([columns as JSONContent], openBody(""))).toBe(markdown);
+  });
+  it("opens tables in neighbouring columns with their own headings, marks, links and line breaks", () => {
+    const left = table(
+      [cell("tableHeader", ["Day"]), cell("tableHeader", ["Route"], "center")],
+      [
+        cell("tableCell", [text("Sun", "bold")]),
+        cell(
+          "tableCell",
+          ["A|B", { type: "hardBreak" }, text("Map", link("https://example.org"))],
+          "center",
+        ),
+      ],
+    );
+    const right = table([cell("tableHeader", ["Notes"])], [cell("tableCell")]);
+    const written = roundTrip(p("Times"), {
+      type: "columns",
+      content: [
+        { type: "column", content: [left, p("Weekend")] },
+        { type: "column", content: [right] },
+      ],
+    });
+    expect(written).toBe(
+      "Times\n\n" +
+        side(
+          "| Day | Route |\n| --- | :---: |\n| **Sun** | A\\|B<br>[Map](https://example.org) |\n\nWeekend",
+          "| Notes |\n| --- |\n|  |",
+        ),
+    );
+    const opened = openBody(written);
+    expect(closeBody(opened.content, opened)).toBe(written);
+    expect(looksLikeMarkdown("| Notes |\n| --- |\n|  |")).toBe(true);
+    expect(looksLikeMarkdown("Speed | Direction\nMore text")).toBe(false);
+  });
+  it("keeps the entire source when a row has more cells than the headings", () => {
+    const wide = "| Day | Tide |\n| --- | --- |\n| Sun | 6.30 | Late |";
+    for (const markdown of [wide, side(wide, "Wind")]) {
+      const opened = openBody(markdown);
+      expect(JSON.stringify(opened.content)).toContain("Late");
+      expect(closeBody(opened.content, empty)).toBe(markdown);
+    }
   });
   it("leaves alone columns that somebody wrote another way", () => {
     for (const markdown of [

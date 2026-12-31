@@ -64,6 +64,115 @@ describe("the editor", () => {
     editor.commands.deleteTable();
     expect(markdown()).toBe("Tides");
   });
+  it("keeps a table in its column when its heading changes and the columns come apart", () => {
+    edit("<p>Tracks</p>");
+    editor.commands.focus("end");
+    insertColumns(editor);
+    editor.commands.insertContent("Key");
+    changeColumns(editor, "add");
+    expect(editor.commands.insertTable({ rows: 2, cols: 2, withHeaderRow: true })).toBe(true);
+    editor.commands.insertContent("Day");
+    editor.commands.goToNextCell();
+    editor.commands.insertContent("Time");
+    expect(columnsHere(editor.state)).toBe(3);
+    expect(editor.view.dom.querySelectorAll("[data-column] table")).toHaveLength(1);
+    editor.commands.addRowBefore();
+    expect(editor.view.dom.querySelectorAll("th")).toHaveLength(2);
+    expect(editor.view.dom.querySelector("td")?.textContent).toBe("Day");
+    // Inserting a row leaves the caret in Time, now the second row.
+    editor.commands.goToPreviousCell();
+    editor.commands.goToPreviousCell();
+    expect(editor.isActive("tableHeader")).toBe(true);
+    editor.commands.deleteRow();
+    expect(editor.view.dom.querySelector("th")?.textContent).toBe("Day");
+    expect(markdown()).toContain("Key\n\n</div>\n<div>\n\n| Day | Time |");
+    const copy = editor.getHTML();
+    const stored = markdown();
+    changeColumns(editor, "apart");
+    expect(markdown()).toBe("Tracks\n\nKey\n\n| Day | Time |\n| --- | --- |\n|  |  |");
+    editor.destroy();
+    edit(copy);
+    expect(markdown()).toBe(stored);
+  });
+  it("pastes rows with merged cells in the chosen column and preserves every word", () => {
+    edit(
+      '<div data-columns><div data-column><p>Key</p></div><div data-column><table><tr><td colspan="2">Year</td></tr><tr><td>One</td><td>Two</td></tr></table></div></div>',
+    );
+    expect(markdown()).toBe(
+      '<div class="columns">\n<div>\n\nKey\n\n</div>\n<div>\n\n| Year |  |\n| --- | --- |\n| One | Two |\n\n</div>\n</div>',
+    );
+  });
+  it("returns a column to a place to type when its only table is removed", () => {
+    edit("<p></p>");
+    insertColumns(editor);
+    editor.commands.insertContent("First");
+    changeColumns(editor, "add");
+    editor.commands.insertTable();
+    expect(editor.can().deleteTable()).toBe(true);
+    editor.commands.deleteTable();
+    expect(editor.can().deleteTable()).toBe(false);
+    expect(columnsHere(editor.state)).toBe(3);
+    editor.commands.insertContent("Second");
+    expect(markdown()).toContain("First\n\n</div>\n<div>\n\nSecond");
+    expect(editor.view.dom.querySelectorAll("table")).toHaveLength(0);
+  });
+  it("keeps typing in the same column on removing its first or last table", () => {
+    const left = "| Time |\n| --- |\n| Noon |\n\nMeet\n\n| Day |\n| --- |\n| Today |";
+    const page = `<div class="columns">\n<div>\n\n${left}\n\n</div>\n<div>\n\nOther\n\n</div>\n</div>`;
+    edit({ type: "doc", content: openBody(page).content });
+    expect(editor.commands.deleteTable()).toBe(true);
+    editor.commands.insertContent("Please ");
+    expect(markdown()).toContain("Please Meet");
+    let day = 0;
+    editor.state.doc.descendants((node, at) => {
+      if (node.text === "Day") day = at;
+    });
+    expect(day).toBeGreaterThan(0);
+    editor.commands.setTextSelection(day);
+    expect(editor.commands.deleteTable()).toBe(true);
+    editor.commands.insertContent(" here");
+    expect(markdown()).toBe(page.replace(left, "Please Meet here"));
+  });
+  it("starts a new paragraph on either side of a table in the same column by keyboard", () => {
+    edit("<p></p>");
+    insertColumns(editor);
+    const key = (shiftKey: boolean) =>
+      editor.view.someProp("handleKeyDown", (handle) =>
+        handle(
+          editor.view,
+          new KeyboardEvent("keydown", {
+            key: "Enter",
+            shiftKey,
+            ctrlKey: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        ),
+      );
+    expect(editor.commands.insertTable({ rows: 1, cols: 1, withHeaderRow: true })).toBe(true);
+    editor.commands.insertContent("First");
+    const inside = editor.state.selection.from;
+    key(false);
+    expect(editor.isActive("table")).toBe(false);
+    expect(columnsHere(editor.state)).toBe(2);
+    editor.commands.insertContent("Below");
+    editor.commands.setTextSelection(inside);
+    key(true);
+    editor.commands.insertContent("Above");
+    expect(markdown()).toContain("Above\n\n| First |\n| --- |\n\nBelow\n\n</div>");
+    key(false);
+    expect(editor.getHTML()).toContain("Above<br>");
+  });
+  it("uses the same shortcut to write below a full width table", () => {
+    edit({ type: "doc", content: openBody("| Event |\n| --- |\n| Walk |").content });
+    const key = () =>
+      editor.view.someProp("handleKeyDown", (handle) =>
+        handle(editor.view, new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true })),
+      );
+    expect(key()).toBe(true);
+    editor.commands.insertContent("Meeting point");
+    expect(markdown()).toBe("| Event |\n| --- |\n| Walk |\n\nMeeting point");
+  });
   it("puts text side by side after the words before it, and takes it apart again", () => {
     edit("<p>Boats</p>");
     editor.commands.focus("end");
@@ -329,6 +438,18 @@ describe("several pictures at once", () => {
     string,
     string,
   ];
+  it("adds pictures after a table in the same column without replacing the selected cells", () => {
+    edit("<p></p>");
+    insertColumns(editor);
+    editor.commands.insertTable({ rows: 1, cols: 1, withHeaderRow: true });
+    editor.commands.insertContent("The map");
+    const to = editor.state.selection.to;
+    editor.commands.setTextSelection({ from: to - 7, to });
+    insertPictures(editor, [a, b]);
+    expect(markdown()).toContain(`| The map |\n| --- |\n\n![](${a})\n![](${b})\n\n</div>`);
+    expect(editor.view.dom.querySelectorAll("[data-column] img")).toHaveLength(2);
+  });
+
   // Each used to replace the one before it, which was still selected.
   it.each([
     ["an empty text", "<p></p>", `![](${a})\n![](${b})`],

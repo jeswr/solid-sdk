@@ -109,6 +109,92 @@ it("keeps the controls for a third-party cover without requesting it", async () 
 });
 
 const tool = (name: string | RegExp) => screen.getByRole("button", { name });
+const side = (words: string) =>
+  `<div class="columns">\n<div>\n\n${words}\n\n</div>\n<div>\n\nKey\n\n</div>\n</div>`;
+it("leaves the caret ready for the first key after putting a table in a column", async () => {
+  const { text, changed } = await editing(side(""), false);
+  fireEvent.click(tool("Table"));
+  expect(document.activeElement).toBe(text);
+  expect(text.querySelectorAll("[data-column] th")).toHaveLength(3);
+  expect(changed.mock.lastCall?.[0]).toContain("| --- | --- | --- |");
+  const menu = () => fireEvent.keyDown(tool("Change table"), { key: "ArrowDown" });
+  menu();
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Add row below" }));
+  expect(document.activeElement).toBe(text);
+  expect(text.querySelectorAll("[data-column] tr")).toHaveLength(4);
+  menu();
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Write below table" }));
+  expect(document.activeElement).toBe(text);
+  expect(
+    text
+      .querySelector("[data-column] .tableWrapper + p")
+      ?.contains(document.getSelection()?.anchorNode ?? null),
+  ).toBe(true);
+});
+it("keeps older Markdown until the author chooses to edit its cells", async () => {
+  const { text, changed } = await editing(side("| Day |\n|---|\n| Sunday |"), false);
+  expect(text.querySelector("pre")?.textContent).toContain("|---|");
+  expect(changed).not.toHaveBeenCalled();
+  fireEvent.click(tool("Edit as table"));
+  expect(document.activeElement).toBe(text);
+  expect(text.querySelector("[data-column] th")?.textContent).toBe("Day");
+  expect(text.querySelector("[data-column] td")?.textContent).toBe("Sunday");
+  expect(changed.mock.lastCall?.[0]).toBe(side("| Day |\n| --- |\n| Sunday |"));
+  fireEvent.click(tool("Undo"));
+  expect(text.querySelector("pre")?.textContent).toContain("|---|");
+});
+it("offers only formatting a table cell can keep and provides the shortcuts to leave it", async () => {
+  const { text } = await editing(side("| Hour |\n| --- |\n| Noon |"), false);
+  expect(text.querySelector("th")?.textContent).toBe("Hour");
+  expect((tool(/Text style/) as HTMLButtonElement).disabled).toBe(true);
+  for (const name of ["Bulleted list", "Numbered list", "Quote", "Code block", "Divider"]) {
+    expect(tool(name).getAttribute("aria-disabled")).toBe("true");
+  }
+  expect(tool("Bold").getAttribute("aria-disabled")).not.toBe("true");
+  fireEvent.keyDown(tool("Change table"), { key: "ArrowDown" });
+  const above = await screen.findByRole("menuitem", { name: "Write above table" });
+  expect(above.getAttribute("aria-keyshortcuts")).toContain("Control+Shift+Enter");
+  fireEvent.click(above);
+  expect(document.activeElement).toBe(text);
+  expect(
+    text.querySelector("[data-column] > p")?.contains(document.getSelection()?.anchorNode ?? null),
+  ).toBe(true);
+  expect((tool(/Text style/) as HTMLButtonElement).disabled).toBe(false);
+});
+
+it("retains pasted Markdown as lines when the caret is inside a table cell", async () => {
+  const { text, changed } = await editing(side("| Hour |\n| --- |\n| Noon |"), false);
+  const words = "First | Last\n---|---\nEarly | Late";
+  fireEvent.paste(text, {
+    clipboardData: { files: [], getData: (kind: string) => (kind === "text/plain" ? words : "") },
+  });
+  expect(text.querySelectorAll("[data-column] table")).toHaveLength(1);
+  expect(text.querySelectorAll("th br")).toHaveLength(2);
+  expect(text.textContent).toContain("Early | LateHour");
+  expect(changed.mock.lastCall?.[0]).toContain("Noon");
+});
+
+it("offers no conversion that would drop cells from a longer row", async () => {
+  const source = "| Tide |\n| --- |\n| High | Low |";
+  const { text, changed } = await editing(side(source), false);
+  expect(text.querySelector("pre")?.textContent).toBe(source);
+  expect(screen.queryByRole("button", { name: "Edit as table" })).toBeNull();
+  expect(changed).not.toHaveBeenCalled();
+});
+
+it("allows removing the final table as a whole and keeps both columns", async () => {
+  const { text } = await editing(side("| Hour |\n| --- |"), false);
+  fireEvent.keyDown(tool("Change table"), { key: "ArrowDown" });
+  for (const name of ["Delete row", "Delete column"]) {
+    const action = await screen.findByRole("menuitem", { name });
+    expect(action.getAttribute("aria-disabled")).toBe("true");
+  }
+  fireEvent.click(screen.getByRole("menuitem", { name: "Delete table" }));
+  expect(text.querySelectorAll("[data-column]")).toHaveLength(2);
+  expect(text.textContent).toBe("Key");
+  expect(document.activeElement).toBe(text);
+});
+
 it("keeps toolbar navigation on available actions in both directions", async () => {
   await editing("A page", false);
   const first = tool(/Text style/);

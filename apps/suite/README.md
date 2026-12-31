@@ -15,10 +15,21 @@ Drive’s Trash is a private folder. Permanently deleting a Trash entry removes 
   Sending the same answer again counts once. Opening a notice takes you to Answers.
   Open in Sheets copies the current page of answers.
   Choose Data, then Refresh form answers in Sheets to bring later answers into a new tab.
+  Quizzes can mark paragraphs, links, date and time answers and each row of a grid.
+  Choose **Mark by hand** for questions you want to review. In **Answers**, choose
+  **Mark answers** to give partial credit and correct marks. Hand marks stay private.
 - In Publish, select a site and open Settings to change its theme, accent colour, header
   picture and footer links. Save settings updates an open site. Removing or replacing the
   header takes its old public copy down and keeps the original private. A site made private in
   Permissions stays closed until you choose to make it public again.
+- Choose **Columns** to write side by side. Use **Table** inside either column, paste a
+  table or use **Change columns** to add a third column. Columns stack on a phone.
+  Tab moves to the next cell and Enter starts a line in the same cell. To write below
+  a table, use **Change table** or press Ctrl or Command with Enter. Add Shift to write
+  above it. Undo restores deleted rows, tables and columns.
+  Older tables kept as Markdown can stay that way. Choose **Edit as table** to work
+  with their cells. If a row is wider than the headings, the editor keeps all its
+  Markdown so you can add the missing headings.
 - In the editor, use Link or Button to add a web address or choose one of your forms that
   anyone can already answer. More opens Version history. Restoring an earlier version
   saves a private draft. Update is a separate action. Each tab keeps its own unsaved

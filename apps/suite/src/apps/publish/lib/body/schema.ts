@@ -8,6 +8,7 @@
 import { linkPresentation, linkTitle } from "@jeswr/solid-publish";
 import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
 import { Plugin, Selection, TextSelection } from "@tiptap/pm/state";
+import { deleteTable } from "@tiptap/pm/tables";
 import {
   type AnyExtension,
   Node as Block,
@@ -126,6 +127,22 @@ const alone = {
     };
   },
 };
+/** An author needs a way out of a table even when it fills a column.
+ * A paragraph on either side belongs to the very same column. */
+export function writeByTable(editor: Editor, above: boolean) {
+  const {
+    selection: { $from },
+    schema,
+    tr,
+  } = editor.state;
+  const depth = $from.node(1)?.type.name === "columns" ? 3 : 1;
+  if ($from.node(depth)?.type.name !== "table") return false;
+  const at = above ? $from.before(depth) : $from.after(depth);
+  tr.insert(at, schema.node("paragraph"));
+  editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, at + 1)).scrollIntoView());
+  return true;
+}
+
 /** The first row of a table in Markdown is its headings, and no other row has any. */
 const HeadingRow = Extension.create({
   name: "headingRow",
@@ -134,14 +151,16 @@ const HeadingRow = Extension.create({
       appendTransaction(transactions, _before, { doc, tr, schema }) {
         if (!transactions.some((transaction) => transaction.docChanged)) return null;
         const { tableHeader, tableCell } = schema.nodes;
-        doc.forEach((table, at) => {
-          if (table.type.name !== "table") return;
+        doc.descendants((table, at) => {
+          const name = table.type.name;
+          if (name !== "table") return name === "columns" || name === "column";
           table.forEach((row, rowAt, index) => {
             row.forEach((cell, cellAt) => {
               const type = index === 0 ? tableHeader : tableCell;
               if (cell.type !== type) tr.setNodeMarkup(at + rowAt + cellAt + 2, type, cell.attrs);
             });
           });
+          return false;
         });
         return tr.docChanged ? tr : null;
       },
@@ -151,6 +170,8 @@ const HeadingRow = Extension.create({
   addKeyboardShortcuts() {
     return {
       Enter: ({ editor }) => editor.isActive("table") && editor.commands.setHardBreak(),
+      "Mod-Enter": ({ editor }) => writeByTable(editor, false),
+      "Mod-Shift-Enter": ({ editor }) => writeByTable(editor, true),
     };
   },
 });
@@ -159,7 +180,30 @@ const tables = [
   Table.extend({
     group: "",
     parseHTML: () => [{ tag: "table", contentElement: oneByOne }],
-  }).configure({ resizable: false }),
+    addCommands() {
+      return {
+        ...this.parent?.(),
+        deleteTable:
+          () =>
+          ({ state, dispatch }) => {
+            const { $anchor } = state.selection;
+            if ($anchor.node(1)?.type.name !== "columns" || $anchor.node(3)?.type.name !== "table")
+              return deleteTable(state, dispatch);
+            // A mapped selection can fall into the next column. Stay with
+            // this one's next block, its previous block or its new empty line.
+            if (dispatch) {
+              const at = $anchor.before(3);
+              const tr = state.tr.delete(at, $anchor.after(3));
+              const last = $anchor.index(2) === $anchor.node(2).childCount - 1;
+              const direction = last && $anchor.index(2) > 0 ? -1 : 1;
+              tr.setSelection(Selection.near(tr.doc.resolve(at), direction));
+              dispatch(tr.scrollIntoView());
+            }
+            return true;
+          },
+      };
+    },
+  }).configure({ resizable: false, renderWrapper: true }),
   TableRow,
   TableHeader.extend({ ...alone, parseHTML: cellRule("th") }),
   TableCell.extend({ ...alone, parseHTML: cellRule("td") }),
@@ -208,8 +252,7 @@ const caretFirst = new Plugin({
 /** The most columns that still leave room for words in each. */
 export const MAX_SIDE_BY_SIDE = 3;
 /**
- * Text and pictures side by side, which a narrow screen shows one under the other. Tables stay
- * outside, as they need the width.
+ * Text, pictures and tables side by side. On a narrow screen the columns stack.
  */
 const Columns = Block.create({
   name: "columns",
@@ -253,7 +296,7 @@ const Columns = Block.create({
 });
 const Column = Block.create({
   name: "column",
-  content: "block+",
+  content: "(block | table)+",
   selectable: false,
   isolating: true,
   parseHTML: () => [{ tag: "div[data-column]" }],

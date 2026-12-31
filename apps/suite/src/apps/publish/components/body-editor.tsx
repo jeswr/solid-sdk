@@ -8,6 +8,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
   IconButton,
   Input,
@@ -19,8 +20,8 @@ import {
 } from "@jeswr/suite-ui";
 import { Placeholder } from "@tiptap/extensions";
 import { NodeSelection } from "@tiptap/pm/state";
+import { isInTable, selectedRect } from "@tiptap/pm/tables";
 import {
-  type ChainedCommands,
   type Editor,
   EditorContent,
   type NodeViewProps,
@@ -59,13 +60,15 @@ import {
   useContext,
   useId,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
 } from "react";
+import { shortcutKeys } from "../../slides/components/shortcut-keys";
 import { afterBlock, changeColumns, columnsHere, insertColumns } from "../lib/body/columns";
 import { insertPictures as insertInto, writeBelowPicture } from "../lib/body/insert";
 import { looksLikeMarkdown, type OpenedBody, openBody } from "../lib/body/parse";
-import { bodyExtensions, MAX_SIDE_BY_SIDE, Picture } from "../lib/body/schema";
+import { bodyExtensions, MAX_SIDE_BY_SIDE, Picture, writeByTable } from "../lib/body/schema";
 import { closeBody } from "../lib/body/serialize";
 import { isOwnPicture, ownPastedHtml, PICTURE_ACCEPT } from "../lib/pictures";
 import { usePublish } from "../state/publish-context";
@@ -295,8 +298,27 @@ export function BodyEditor({
         }
         writeBelowPicture(view);
         const text = event.clipboardData?.getData("text/plain") ?? "";
-        if (html || !looksLikeMarkdown(text) || live.current?.isActive("codeBlock")) return false;
-        live.current?.commands.insertContent(openBody(text).content);
+        const editor = live.current;
+        if (
+          !editor ||
+          html ||
+          !looksLikeMarkdown(text) ||
+          editor.isActive("codeBlock") ||
+          editor.isActive("source")
+        )
+          return false;
+        const content = openBody(text).content;
+        if (editor.isActive("table")) {
+          // A cell holds only one paragraph. Keep the text and line breaks
+          // of a pasted block together instead of splitting the table.
+          const lines = text.replace(/\r\n?/g, "\n").split("\n");
+          editor.commands.insertContent(
+            lines.flatMap((line, index) => [
+              ...(index ? [{ type: "hardBreak" }] : []),
+              ...(line ? [{ type: "text", text: line }] : []),
+            ]),
+          );
+        } else editor.commands.insertContent(content);
         return true;
       },
       handleDrop: (view, event, _slice, moved) => {
@@ -382,12 +404,22 @@ function EditorTools({
       code: e.isActive("code"),
       codeBlock: e.isActive("codeBlock"),
       table: e.isActive("table"),
+      source:
+        e.state.selection.$from.parent.type.name === "source" &&
+        e.state.selection.$from.sameParent(e.state.selection.$to)
+          ? e.state.selection.$from.parent.textContent
+          : "",
       columns: columnsHere(e.state),
       undo: e.can().undo(),
       redo: e.can().redo(),
     }),
   });
   const run = () => editor.chain().focus();
+  const legacy = useMemo(() => {
+    if (!state.source.includes("|") || !state.columns) return;
+    const { content } = openBody(state.source);
+    if (content.length === 1 && content[0]?.type === "table") return content[0];
+  }, [state.source, state.columns]);
   const tool = (
     label: string,
     icon: ReactNode,
@@ -436,7 +468,7 @@ function EditorTools({
         >
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="pub-style">
+              <Button variant="ghost" size="sm" className="pub-style" disabled={state.table}>
                 <span className="sr-only">Text style: </span>
                 {STYLES.find(([, level]) => level === state.style)?.[0]}
                 <ChevronDown size={14} aria-hidden="true" />
@@ -444,9 +476,7 @@ function EditorTools({
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="start"
-              onCloseAutoFocus={(event) => {
-                if (!editor.isDestroyed && editor.view.hasFocus()) event.preventDefault();
-              }}
+              onCloseAutoFocus={(event) => keepEditorFocus(editor, event)}
             >
               {STYLES.map(([name, level]) => (
                 <DropdownMenuItem
@@ -494,45 +524,72 @@ function EditorTools({
             <List {...size} />,
             () => run().toggleBulletList().run(),
             state.bullets,
+            state.table,
           )}
           {tool(
             "Numbered list",
             <ListOrdered {...size} />,
             () => run().toggleOrderedList().run(),
             state.numbers,
+            state.table,
           )}
-          {tool("Quote", <Quote {...size} />, () => run().toggleBlockquote().run(), state.quote)}
+          {tool(
+            "Quote",
+            <Quote {...size} />,
+            () => run().toggleBlockquote().run(),
+            state.quote,
+            state.table,
+          )}
           {tool("Code", <Code {...size} />, () => run().toggleCode().run(), state.code)}
           {tool(
             "Code block",
             <CodeXml {...size} />,
             () => run().toggleCodeBlock().run(),
             state.codeBlock,
+            state.table,
           )}
           <span className="pub-tools-gap" />
           {tool("Add picture", <ImagePlus {...size} />, () => file.current?.click())}
           {state.table ? (
-            <TableMenu run={run} />
+            <TableMenu editor={editor} />
+          ) : legacy ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                const { $from } = editor.state.selection;
+                editor.commands.insertContentAt(
+                  { from: $from.before(), to: $from.after() },
+                  legacy,
+                );
+                editor.view.focus();
+              }}
+            >
+              <TableIcon {...size} /> Edit as table
+            </Button>
           ) : (
-            tool(
-              state.columns ? "Tables need the full width, outside columns" : "Table",
-              <TableIcon {...size} />,
-              () =>
-                // After the selected words rather than in their place.
-                run()
-                  .setTextSelection(editor.state.selection.to)
-                  .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
-                  .run(),
-              undefined,
-              Boolean(state.columns),
-            )
+            tool("Table", <TableIcon {...size} />, () => {
+              // After the selected words rather than in their place.
+              editor
+                .chain()
+                .setTextSelection(editor.state.selection.to)
+                .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
+                .run();
+              editor.view.focus();
+            })
           )}
           {state.columns ? (
             <ColumnsMenu editor={editor} full={state.columns === MAX_SIDE_BY_SIDE} />
           ) : (
             tool("Columns", <Columns2 {...size} />, () => insertColumns(editor))
           )}
-          {tool("Divider", <Minus {...size} />, () => run().setHorizontalRule().run())}
+          {tool(
+            "Divider",
+            <Minus {...size} />,
+            () => run().setHorizontalRule().run(),
+            undefined,
+            state.table,
+          )}
           <span className="pub-tools-gap" />
           {tool("Undo", <Undo2 {...size} />, () => run().undo().run(), undefined, !state.undo)}
           {tool("Redo", <Redo2 {...size} />, () => run().redo().run(), undefined, !state.redo)}
@@ -560,40 +617,69 @@ function EditorTools({
           setLinking(false);
           if (!editor.isDestroyed) editor.view.focus();
         }}
-        onCloseAutoFocus={(event) => {
-          if (!editor.isDestroyed && editor.view.hasFocus()) event.preventDefault();
-        }}
+        onCloseAutoFocus={(event) => keepEditorFocus(editor, event)}
       >
         <LinkForm asButton={linking === "button"} editor={editor} close={() => setLinking(false)} />
       </PopoverContent>
     </Popover>
   );
 }
+/** A menu command put the caret back. Escape can still focus the button. */
+function keepEditorFocus(editor: Editor, event: Event) {
+  if (!editor.isDestroyed && editor.view.hasFocus()) event.preventDefault();
+}
 /** What can be done with the table the caret is in. */
-function TableMenu({ run }: { run: () => ChainedCommands }) {
-  const item = (label: string, action: (chain: ChainedCommands) => ChainedCommands) => (
-    // After the menu has given focus back.
-    <DropdownMenuItem onSelect={() => setTimeout(() => action(run()).run())}>
+function TableMenu({ editor }: { editor: Editor }) {
+  // The table commands only check for a final row or column when
+  // dispatched. Inspect the selected cells before offering deletion.
+  const can = useEditorState({
+    editor,
+    selector: ({ editor: { state } }) => {
+      if (!isInTable(state)) return { row: false, column: false };
+      const { top, bottom, left, right, map } = selectedRect(state);
+      return { row: bottom - top < map.height, column: right - left < map.width };
+    },
+  });
+  const item = (label: string, action: () => boolean, keys?: string, disabled = false) => (
+    <DropdownMenuItem
+      disabled={disabled}
+      aria-keyshortcuts={keys && `Control+${keys} Meta+${keys}`}
+      onSelect={() => {
+        action();
+        editor.view.focus();
+      }}
+    >
       {label}
+      {keys && (
+        <DropdownMenuShortcut aria-hidden="true">
+          {shortcutKeys(`Ctrl ${keys.replaceAll("+", " ")}`)}
+        </DropdownMenuShortcut>
+      )}
     </DropdownMenuItem>
   );
   return (
-    <DropdownMenu>
+    <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="sm" aria-label="Change table">
           <TableIcon size={17} aria-hidden="true" />
           <ChevronDown size={14} aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" onCloseAutoFocus={(event) => event.preventDefault()}>
-        {item("Add row above", (chain) => chain.addRowBefore())}
-        {item("Add row below", (chain) => chain.addRowAfter())}
-        {item("Add column before", (chain) => chain.addColumnBefore())}
-        {item("Add column after", (chain) => chain.addColumnAfter())}
+      <DropdownMenuContent
+        align="start"
+        onCloseAutoFocus={(event) => keepEditorFocus(editor, event)}
+      >
+        {item("Add row above", () => editor.commands.addRowBefore())}
+        {item("Add row below", () => editor.commands.addRowAfter())}
+        {item("Add column before", () => editor.commands.addColumnBefore())}
+        {item("Add column after", () => editor.commands.addColumnAfter())}
         <DropdownMenuSeparator />
-        {item("Delete row", (chain) => chain.deleteRow())}
-        {item("Delete column", (chain) => chain.deleteColumn())}
-        {item("Delete table", (chain) => chain.deleteTable())}
+        {item("Write above table", () => writeByTable(editor, true), "Shift+Enter")}
+        {item("Write below table", () => writeByTable(editor, false), "Enter")}
+        <DropdownMenuSeparator />
+        {item("Delete row", () => editor.commands.deleteRow(), undefined, !can.row)}
+        {item("Delete column", () => editor.commands.deleteColumn(), undefined, !can.column)}
+        {item("Delete table", () => editor.commands.deleteTable())}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -601,23 +687,22 @@ function TableMenu({ run }: { run: () => ChainedCommands }) {
 /** What can be done with the columns the caret is in. */
 function ColumnsMenu({ editor, full }: { editor: Editor; full: boolean }) {
   const item = (label: string, change: Parameters<typeof changeColumns>[1], disabled = false) => (
-    // After the menu has given focus back.
-    <DropdownMenuItem
-      disabled={disabled}
-      onSelect={() => setTimeout(() => changeColumns(editor, change))}
-    >
+    <DropdownMenuItem disabled={disabled} onSelect={() => changeColumns(editor, change)}>
       {label}
     </DropdownMenuItem>
   );
   return (
-    <DropdownMenu>
+    <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="sm" aria-label="Change columns">
           <Columns2 size={17} aria-hidden="true" />
           <ChevronDown size={14} aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" onCloseAutoFocus={(event) => event.preventDefault()}>
+      <DropdownMenuContent
+        align="start"
+        onCloseAutoFocus={(event) => keepEditorFocus(editor, event)}
+      >
         {item("Add a column after this one", "add", full)}
         {item("Put everything in one column", "apart")}
         <DropdownMenuSeparator />

@@ -50,6 +50,18 @@ const button = (page: Page | Locator, name: string | RegExp) =>
   page.getByRole("button", { name, exact: typeof name === "string" });
 const title = (page: Page) => page.getByRole("textbox", { name: "Title", exact: true });
 const text = (page: Page) => page.getByRole("textbox", { name: "Text", exact: true });
+function paste(page: Page, type: string, value: string) {
+  return text(page).evaluate(
+    (element, { kind, content }) => {
+      const data = new DataTransfer();
+      data.setData(kind, content);
+      element.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    },
+    { kind: type, content: value },
+  );
+}
 const saved = (page: Page) => expect(page.locator(".pub-save-state")).toHaveText("Saved");
 const preview = (page: Page) =>
   page.frameLocator('iframe[title="Your site as readers will see it"]');
@@ -424,22 +436,11 @@ test("writes with the toolbar, links, pasted Markdown and pasted pages", async (
     "href",
     "https://example.org/",
   );
-  const paste = (type: string, value: string) =>
-    text(page).evaluate(
-      (element, [kind, content]) => {
-        const data = new DataTransfer();
-        data.setData(kind as string, content as string);
-        element.dispatchEvent(
-          new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
-        );
-      },
-      [type, value],
-    );
   await page.keyboard.press("Enter");
-  await paste("text/plain", "## From another blog\n\nIt was **fine**.");
+  await paste(page, "text/plain", "## From another blog\n\nIt was **fine**.");
   await expect(text(page).getByRole("heading", { name: "From another blog" })).toBeVisible();
   await expect(text(page).locator("strong")).toHaveText("fine");
-  await paste("text/html", '<p>Seen <img src="https://tracker.example/p.png"> here</p>');
+  await paste(page, "text/html", '<p>Seen <img src="https://tracker.example/p.png"> here</p>');
   await expect(page.getByText("Pictures from another website", { exact: false })).toBeVisible();
   await expect(text(page).locator("img")).toHaveCount(0);
   await saved(page);
@@ -746,6 +747,119 @@ test("puts words side by side, one under the other on a phone, and takes them ap
   await page.getByRole("menuitem", { name: "Put everything in one column", exact: true }).click();
   await expect(columns).toHaveCount(0);
   await expect(text(page)).toContainText("Mending");
+});
+
+test("tables stay in their columns while editing, reopening and publishing", async ({ page }) => {
+  await createSite(page, "Road trips");
+  await button(page, "New page").click();
+  await title(page).fill("Timetable");
+  await title(page).press("Enter");
+  await button(page, "Columns").click();
+  await button(page, "Table").press("Enter");
+  const columns = text(page).locator("[data-column]");
+  const left = columns.first().getByRole("table");
+  const right = columns.last().getByRole("table");
+  await expect(text(page)).toBeFocused();
+  for (const value of ["Day", "Route", "Time", "Sat", "A | B", "14.30"]) {
+    await page.keyboard.type(value);
+    await page.keyboard.press("Tab");
+  }
+  const table = button(page, "Change table");
+  await table.click();
+  await page.keyboard.press("Escape");
+  await expect(table).toBeFocused();
+  await table.press("ArrowDown");
+  await page.getByRole("menuitem", { name: "Delete row", exact: true }).press("Enter");
+  await expect(left.getByRole("row")).toHaveCount(2);
+  await expect(text(page)).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await page.keyboard.type("Meet at the gate.");
+  await expect(columns.first().locator(":scope > p")).toHaveText("Meet at the gate.");
+  await columns.last().click();
+  await paste(page, "text/plain", "| Return | End |\n|---|---|\n| B to A | 17.30 |");
+  await expect(right.getByRole("columnheader")).toHaveText(["Return", "End"]);
+  await right.getByRole("cell").first().click();
+  await table.click();
+  await page.getByRole("menuitem", { name: "Write below table" }).click();
+  await page.keyboard.type("Bring water.");
+  await expect(columns.last().locator(":scope > p")).toHaveText("Bring water.");
+  await expect(left.getByRole("cell")).toHaveText(["Sat", "A | B", "14.30"]);
+  await saved(page);
+  await open(page);
+  await expect(left.getByRole("columnheader")).toHaveText(["Day", "Route", "Time"]);
+  await expect(right.getByRole("cell")).toHaveText(["B to A", "17.30"]);
+  await left.getByRole("cell").first().click();
+  await table.click();
+  await page.getByRole("menuitem", { name: "Delete table" }).click();
+  await expect(left).toHaveCount(0);
+  await expect(right).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(left.getByRole("cell")).toHaveText(["Sat", "A | B", "14.30"]);
+  await expect(left).toBeInViewport();
+  await capture(page, "column-editor");
+  await audit(page);
+  await left.getByRole("cell").first().click();
+  await table.click();
+  await capture(page, "column-menu");
+  await page.getByRole("menuitem", { name: "Add column after" }).click();
+  await expect(left.getByRole("columnheader")).toHaveCount(4);
+  await expect(columns.first().locator(".tableWrapper")).toBeVisible();
+  await audit(page);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(left.getByRole("columnheader")).toHaveCount(3);
+  await saved(page);
+  await button(page, "Publish").click();
+  await button(page, "Publish now").click();
+  await button(page, "Go to the site").click();
+  await button(page, "Preview Road trips").click();
+  const published = preview(page).locator(".columns > div");
+  await expect(published.first().getByRole("columnheader")).toHaveText(["Day", "Route", "Time"]);
+  await expect(published.first().getByRole("cell")).toHaveText(["Sat", "A | B", "14.30"]);
+  await expect(published.last().getByRole("cell")).toHaveText(["B to A", "17.30"]);
+  await expect(published.last()).toContainText("Bring water.");
+  await capture(page, "column-reader");
+  await audit(page);
+});
+
+test("a column keeps older table text until its author chooses the cells and can undo that choice", async ({
+  page,
+}) => {
+  await createSite(page, "Village walks");
+  await button(page, "New post").click();
+  await title(page).fill("Routes");
+  await title(page).press("Enter");
+  const markdown = "| Start | Finish |\n|---|---|\n| Park | River |";
+  await paste(
+    page,
+    "text/plain",
+    `<div class="columns">\n<div>\n\n${markdown}\n\n</div>\n<div>\n\nNotes\n\n</div>\n</div>`,
+  );
+  const first = text(page).locator("[data-column]").first();
+  const source = first.locator("pre");
+  await expect(source).toHaveText(markdown);
+  await text(page).getByText("Notes", { exact: true }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" for Saturday");
+  await saved(page);
+  await open(page);
+  await expect(source).toHaveText(markdown);
+  await source.click();
+  const edit = button(page, "Edit as table");
+  await edit.focus();
+  await capture(page, "column-source");
+  await audit(page);
+  await edit.press("Enter");
+  await expect(text(page)).toBeFocused();
+  await expect(first.getByRole("cell")).toHaveText(["Park", "River"]);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(source).toHaveText(markdown);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(first.getByRole("cell")).toHaveText(["Park", "River"]);
+  await saved(page);
+  await open(page);
+  await expect(first.getByRole("columnheader")).toHaveText(["Start", "Finish"]);
+  await expect(first.getByRole("cell")).toHaveText(["Park", "River"]);
+  await expect(text(page)).toContainText("Notes for Saturday");
 });
 
 test("a picture can leave the ones beside it, by keyboard, and keeps its place", async ({

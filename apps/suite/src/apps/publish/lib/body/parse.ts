@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /** Markdown to the editor's blocks, keeping each block's own source beside it. */
 import type { JSONContent } from "@tiptap/react";
 import { Marked, type MarkedToken, type Token, type Tokens } from "marked";
@@ -184,7 +185,21 @@ export function normalised(node: JSONContent): JSONContent {
   return bodySchema.nodeFromJSON(node).toJSON() as JSONContent;
 }
 /** Only a table that stands on its own: inside a list or a quotation it stays as its source. */
-function table({ header, rows }: Tokens.Table): JSONContent {
+function table(token: Tokens.Table, inColumn: boolean): JSONContent {
+  const { header, rows } = token;
+  const lines = source(token).split("\n");
+  // A change to either column rewrites both. Keep other spellings as
+  // source until their author explicitly chooses to edit the cells.
+  if (inColumn && !/^\|(?: :?---:? \|)+$/.test(lines[1] as string)) throw new NoControls();
+  // Marked drops the ends of over-wide rows. Count separators before that
+  // can happen, ignoring escaped characters and the optional edge pipes.
+  for (const line of lines.slice(2)) {
+    const words = line
+      .trim()
+      .replace(/\\./g, "_")
+      .replace(/^\||\|$/g, "");
+    if (words.split("|").length > header.length) throw new NoControls();
+  }
   const row = (cells: readonly Tokens.TableCell[], type: string) => ({
     type: "tableRow",
     content: cells.map(({ tokens, align }) => ({
@@ -198,11 +213,10 @@ function table({ header, rows }: Tokens.Table): JSONContent {
     content: [row(header, "tableHeader"), ...rows.map((cells) => row(cells, "tableCell"))],
   };
 }
-/** `whole`: the block may take the full width of the page, as tables do. */
-function blocksOf(token: Token, whole = true): JSONContent[] {
+function blocksOf(token: Token, inColumn = false): JSONContent[] {
   try {
     const blocks = tidy(
-      whole && token.type === "table" ? [table(token as Tokens.Table)] : block(token),
+      token.type === "table" ? [table(token as Tokens.Table, inColumn)] : block(token),
     );
     if (!blocks.length) throw new NoControls();
     for (const node of blocks) bodySchema.nodeFromJSON(node).check();
@@ -228,7 +242,7 @@ function columns(tokens: readonly Token[]): { node: JSONContent; length: number 
     // Columns inside columns have no controls, and links elsewhere may lean on a definition.
     if (mark === SIDES.open || token.type === "def") return undefined;
     if (mark === SIDES.next) sides.push([]);
-    else if (mark !== SIDES.close) sides.at(-1)?.push(...blocksOf(token, false));
+    else if (mark !== SIDES.close) sides.at(-1)?.push(...blocksOf(token, true));
     else {
       const [node] = tidy([
         { type: "columns", content: sides.map((content) => ({ type: "column", content })) },
@@ -269,6 +283,12 @@ export function openBody(markdown: string): OpenedBody {
 }
 /** Pasted plain text that was written as Markdown, such as a post from another blog. */
 export function looksLikeMarkdown(text: string): boolean {
+  if (
+    text.includes("|") &&
+    text.includes("\n") &&
+    marked.lexer(text).some(({ type }) => type === "table")
+  )
+    return true;
   return /^(?:#{1,6} \S|[-*+] \S|\d{1,3}[.)] \S|> |```|!\[)|\*\*\S|\[[^\]\n]+\]\([^)\s]+\)/m.test(
     text,
   );
