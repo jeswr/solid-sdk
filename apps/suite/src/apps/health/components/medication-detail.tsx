@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { Button } from "@jeswr/suite-ui";
 import { type MouseEvent, useState } from "react";
@@ -164,7 +165,7 @@ export function MedicationDetail({
         <Button
           className="hlt-start"
           onClick={(event) => press(event, () => doses.log(record, null, "taken"))}
-          disabled={doses.doses === null}
+          disabled={!record.etag || doses.doses === null}
         >
           Log a dose now
         </Button>
@@ -181,6 +182,7 @@ export function MedicationDetail({
             </p>
             <Button
               variant="outline"
+              disabled={!record.etag}
               onClick={(event) => {
                 if (!confirmExtra) {
                   setConfirmExtra(true);
@@ -260,6 +262,7 @@ export function MedicationDetail({
                           type="button"
                           className="hlt-text-button"
                           aria-label={`Mark as taken, ${day}`}
+                          disabled={!record.etag}
                           onClick={mark("taken")}
                         >
                           Mark as taken
@@ -271,6 +274,7 @@ export function MedicationDetail({
                             type="button"
                             className="hlt-text-button"
                             aria-label={`Taken at ${time}, ${day}`}
+                            disabled={!record.etag}
                             onClick={mark("taken", true)}
                           >
                             Taken at {time}
@@ -279,6 +283,7 @@ export function MedicationDetail({
                             type="button"
                             className="hlt-text-button"
                             aria-label={`Skip, ${day}`}
+                            disabled={!record.etag}
                             onClick={mark("skipped")}
                           >
                             Skip

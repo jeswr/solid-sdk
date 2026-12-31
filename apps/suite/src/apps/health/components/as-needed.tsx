@@ -1,4 +1,5 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 
 import { Button } from "@jeswr/suite-ui";
@@ -81,6 +82,7 @@ export function AsNeededRow({
       <div className="hlt-dose-actions">
         <Button
           ref={logButton}
+          disabled={!record.etag}
           variant="outline"
           size="sm"
           aria-label={`Log a dose of ${record.name}`}

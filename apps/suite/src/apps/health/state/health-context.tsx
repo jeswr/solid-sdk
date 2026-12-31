@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import {
@@ -36,6 +37,7 @@ import {
   type RecordDraft,
   saveRecord,
   scheduleChange,
+  scheduleHistory,
   timesOf,
 } from "../lib/data/records";
 import { createHealthDataStore } from "../lib/data/store";
@@ -335,10 +337,12 @@ function HealthSession({
       const optimistic = {
         ...draft,
         scheduleChanged: existing && scheduleChange(existing, draft, at),
+        past: existing && kind === "medications" ? scheduleHistory(existing, draft, at) : undefined,
         id,
         iri,
         kind,
-        etag: existing?.etag ?? null,
+        // A pending calendar has no version a dose can safely refer to yet.
+        etag: null,
         reminders: [],
         generation,
       };

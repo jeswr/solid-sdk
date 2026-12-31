@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 import { expect, it, vi } from "vitest";
 import { writeSamples } from "../src/apps/health/lib/data/import";
@@ -356,4 +357,58 @@ it.each([
       change === "edit" ? ["External edit"] : [],
     );
   });
+});
+
+it("shows the same dose history while saving a changed schedule as after refresh", async () => {
+  const pod = createDemoPod({ root: ROOT });
+  await withoutHealthSample(pod.fetch, ROOT, OWNER);
+  const store = createHealthDataStore(pod.fetch, ROOT, OWNER);
+  const at = new Date("2026-12-08T12:00Z");
+  const initial = {
+    name: "Weekday tablet",
+    dose: "One",
+    note: "",
+    date: "2026-12-01",
+    frequency: "weekdays" as const,
+    weekdays: [1],
+    times: ["08:00"],
+    timeZone: "UTC",
+  };
+  await saveRecord(store, OWNER, "medications", "pill", initial, { create: true }, at);
+  const gate = deferred<void>();
+  const started = deferred<void>();
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    if (init?.method === "PUT" && String(input).endsWith("medications/pill.ttl")) {
+      started.resolve();
+      await gate.promise;
+    }
+    return pod.fetch(input, init);
+  };
+  await mount(h(HealthProvider, { session: sessionFor(pod, fetch), children: h(Probe) }));
+  await eventually(() => expect(records.status).toBe("ready"));
+  if (records.status !== "ready" || !records.data[0]) throw new Error("No medicine");
+  const before = records.data[0];
+  let saved!: Promise<void>;
+  try {
+    await act(async () => {
+      saved = context.save(
+        "medications",
+        { ...initial, weekdays: [2, 3], times: ["08:00", "17:00"] },
+        before,
+        { id: "pill", at },
+      );
+      await started.promise;
+    });
+    const pending = context.recordEdits[0];
+    expect.soft(pending?.past).toMatchObject([{ weekdays: [1], until: new Date("2026-12-08") }]);
+    expect.soft(pending?.etag).toBeNull();
+    await act(async () => {
+      gate.resolve();
+      await saved;
+    });
+    const [current] = await loadRecords(store, "medications");
+    expect(pending?.past).toEqual(current?.past);
+  } finally {
+    gate.resolve();
+  }
 });

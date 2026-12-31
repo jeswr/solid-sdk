@@ -1772,3 +1772,42 @@ it("can retry a refused dose restoration from the open medicine without losing i
   await eventually(() => expect(currentSheet().textContent).toContain("Logged doses restored"));
   expect(document.querySelector<HTMLInputElement>("#hlt-dose")?.value).toBe("Keep this draft");
 });
+
+it.each([
+  "daily",
+  "none",
+] as const)("waits for a version before offering to log the new %s medicine", async (frequency) => {
+  const held = deferred<void>();
+  const { session, store } = await setup(async (input, init, next) => {
+    if (init?.method === "PUT" && String(input).includes("/medications/pending.ttl"))
+      await held.promise;
+    return next(input, init);
+  });
+  let state!: ReturnType<typeof useHealth>;
+  function Test() {
+    state = useHealth();
+    return h(MedicationToday);
+  }
+  const view = await mount(h(HealthProvider, { session, children: h(Test) }));
+  await eventually(() => expect(state.boot.status).toBe("ready"));
+  const label = frequency === "daily" ? "Taken Example pill" : "Log a dose of Example pill";
+  let saving!: Promise<void>;
+  try {
+    await act(async () => {
+      saving = state.save("medications", draft({ frequency }), undefined, {
+        id: "pending",
+        at: new Date(),
+      });
+    });
+    await eventually(() => button(label, view.host));
+    expect.soft(button(label, view.host).disabled).toBe(true);
+    expect(await loadDoses(store, doseRange(NOW))).toEqual([]);
+    await act(async () => {
+      held.resolve();
+      await saving;
+    });
+    await eventually(() => expect(button(label, view.host).disabled).toBe(false));
+  } finally {
+    held.resolve();
+  }
+});

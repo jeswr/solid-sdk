@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { Button } from "@jeswr/suite-ui";
 import { Check, Clock, Pill, SkipForward, Undo2 } from "lucide-react";
@@ -152,6 +153,7 @@ export function DoseRow({
               <Button
                 size="sm"
                 variant="ghost"
+                disabled={!record.etag}
                 aria-label={`Skip ${which}`}
                 onClick={(event) => run(event, () => doses.log(record, scheduledAt, "skipped"))}
               >
@@ -162,6 +164,7 @@ export function DoseRow({
               ref={takenButton}
               size="sm"
               variant={state === "due" ? "default" : "outline"}
+              disabled={!record.etag}
               aria-label={`Taken ${which}`}
               onClick={(event) => run(event, () => doses.log(record, scheduledAt, "taken"))}
             >
