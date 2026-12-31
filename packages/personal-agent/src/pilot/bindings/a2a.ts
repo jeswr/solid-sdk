@@ -45,6 +45,10 @@ import {
   type RequestContext,
 } from "@a2a-js/sdk/server";
 import { agentCardHandler, jsonRpcHandler } from "@a2a-js/sdk/server/express";
+import {
+  receiptsBeforeWork,
+  waitsForReceipt,
+} from "@jeswr/agent-reference/runtime/agreement-retries";
 import express, { type NextFunction, type Request, type Response as Res } from "express";
 import { z } from "zod";
 import { type AgentHost, HostRefusal, type Json, MAX_INBOUND_BYTES } from "../host.js";
@@ -349,8 +353,11 @@ class EnvelopeCarrier implements AgentExecutor {
         return r;
       });
       const step = report.step;
+      // The peer sends its work once it knows that this side has admitted the receipt, so the
+      // repeat of an admitted one says that it was accepted. A plain `duplicate` leaves it open.
+      const admitted = step?.disposition === "duplicate" && step.repeatsAdmittedAnswer;
       return reply({
-        disposition: step?.disposition ?? "rejected",
+        disposition: admitted ? "accepted" : (step?.disposition ?? "rejected"),
         ...(step?.reason
           ? { reason: step.reason }
           : report.input?.bindingOutcome && report.input.bindingOutcome !== "ok"
@@ -878,11 +885,16 @@ export class A2aDispatcher {
         }));
     });
     const rt = this.host.agent.rt;
+    // A receipt that work may wait for goes first, also when it was made later. One that has
+    // arrived already, and that the peer asked for again, keeps its place behind the work.
+    const open = new Set(receiptsBeforeWork(rt).map(({ id }) => id));
+    const settling = (m: { id: string }) => open.has(m.id);
+    queue.sort((a, b) => Number(settling(b)) - Number(settling(a)));
     const delivered: Json[] = [];
     const failed: Json[] = [];
     const held = new Set<string>();
     for (const m of queue) {
-      if (held.has(m.conversation)) {
+      if (held.has(m.conversation) || waitsForReceipt(rt)(m)) {
         failed.push({ id: m.id, kind: m.kind, toActor: m.toActor, status: "held" });
         continue;
       }
@@ -891,10 +903,7 @@ export class A2aDispatcher {
       let outcome: SendOutcome | undefined;
       let result: TransmitResult;
       // A receipt that the peer did not admit has not settled the agreement there.
-      const settles =
-        m.kind === "receipt" &&
-        rt.holdsForAgreement &&
-        rt.owedCommitments().some(({ id }) => id === m.id);
+      const settles = rt.commitment(m.id)?.kind === "receipt";
       try {
         result = await rt.transmit(
           {
@@ -912,12 +921,7 @@ export class A2aDispatcher {
                 fetch: this.baseFetch,
                 lastCheck,
               });
-              if (
-                settles &&
-                outcome.kind === "processed" &&
-                outcome.ack.disposition !== "accepted" &&
-                outcome.ack.disposition !== "duplicate"
-              )
+              if (settles && outcome.kind === "processed" && outcome.ack.disposition !== "accepted")
                 return {
                   outcome: "rejected",
                   detail: `the peer did not admit the receipt: ${outcome.ack.reason ?? outcome.ack.disposition}`,
@@ -940,7 +944,7 @@ export class A2aDispatcher {
         // providerRef = "<ack message id>:<peer disposition>" (recorded with the transmission).
         const [ackMessageId, peerDisposition] = (result.providerRef ?? "").split(":");
         await this.host.call(async () => {
-          await this.host.ack([m.id]);
+          await this.host.ack([m.id], true);
           rt.recordBindingEvent({
             type: "binding-delivery",
             binding: A2A_BINDING,
@@ -963,7 +967,8 @@ export class A2aDispatcher {
           ...(peerDisposition ? { peerDisposition } : {}),
         });
       } else {
-        held.add(m.conversation);
+        // The repeat of a receipt that has arrived holds nothing back.
+        if (!settles || settling(m)) held.add(m.conversation);
         const detail = "detail" in result ? result.detail : "";
         failed.push({
           id: m.id,
