@@ -164,6 +164,13 @@ describe("the order of a flow", () => {
       "which the request did not carry",
     ],
     [
+      "a receipt that names two messages",
+      "offer-and-acceptance",
+      "ans:kind kind:receipt ;",
+      "ans:kind kind:receipt ; ans:names :accept, :propose ;",
+      "the body has one reference",
+    ],
+    [
       "a receipt with two references",
       "offer-and-acceptance",
       "ans:kind kind:receipt ;",
@@ -305,6 +312,13 @@ describe("the trace of a flow", () => {
       "no such action that went ahead",
     ],
     [
+      "a release after the dispatch",
+      "offer-and-acceptance",
+      "mortgage-core--baseline",
+      ({ kind, seq }) => (kind === "message-out" ? { seq: seq - 1000 } : {}),
+      "no such action that went ahead",
+    ],
+    [
       "a question that another gate closed",
       "withdrawal",
       "mortgage-offer-withdrawn--baseline",
@@ -421,6 +435,10 @@ describe("the recorded messages of one side", () => {
     expect(seen(arrival, other(77, from("urn:other")), withoutRun).unjoined).toHaveLength(1);
     expect(seen(arrival, withoutRun).unjoined).toEqual([]);
     expect(seen(admission).unjoined).toHaveLength(1);
+    // Nor does one with another digest.
+    const digested = { ...arrival, messageDigest: "sha256:another" };
+    expect(seen(digested, admission).unjoined).toHaveLength(1);
+    expect(seen(digested, withoutRun).unjoined).toHaveLength(1);
     // An arrival in another run than that of the admission does not count.
     expect(seen(other(77, {}), admission).unjoined).toHaveLength(1);
   });
@@ -438,6 +456,18 @@ describe("the recorded messages of one side", () => {
       return copy;
     });
     expect(challengePurpose({ ...main, events: elsewhere }, challenge)).toBeUndefined();
+    const twice = main.events.flatMap((event) =>
+      event.kind === "check" && event.verdict === "ask-more"
+        ? [event, { ...event, check: "source" }]
+        : [event],
+    );
+    expect(challengePurpose({ ...main, events: twice }, challenge)).toBeUndefined();
+    const unsettled = compareWithTrace(unchanged.data, flow("asking-for-more"), {
+      ...main,
+      events: twice,
+    });
+    expect(unsettled.findings).toEqual([]);
+    expect(whats(unsettled.unchecked)).toContain("what the challenge asks for");
     const later = main.events.map((event) =>
       event.messageId === ref ? { ...event, seq: event.seq + 1000 } : event,
     );
@@ -551,6 +581,19 @@ describe("the messages", () => {
     expect(whats(checkRecorded(unchanged.data, altered(change)).findings)).toContain(expected);
   });
 
+  it("leave a receipt about something unknown unchecked", () => {
+    const ref = (value: string) => (event: TraceEvent) => {
+      if (event.packet?.kind !== "receipt") return event;
+      const copy = structuredClone(event) as TraceEvent & { packet: Packet };
+      copy.packet.layers.content.raw.ref = value;
+      return copy;
+    };
+    const about = { ...trace, events: trace.events.map(ref("urn:something-else")) };
+    const sides = replayTrace(model, about);
+    expect(sides.filter(({ misfit }) => misfit)).toEqual([]);
+    expect(sides.some(({ unchecked }) => unchecked > 0)).toBe(true);
+    expect(replayTrace(model, trace).every(({ unchecked }) => unchecked === 0)).toBe(true);
+  });
   it("do not fit the conversation in another order", () => {
     const events = trace.events.filter((event) => event.packet?.kind !== "accept");
     const misfits = replayTrace(model, { ...trace, events }).filter(({ misfit }) => misfit);

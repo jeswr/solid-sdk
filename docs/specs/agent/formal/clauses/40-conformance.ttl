@@ -136,7 +136,7 @@ c:CF-7 a ans:Clause;
     dcterms:references c:CORE-C-1c;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy gate:inbound, gate:outbound, rule:comparison, rule:gate-run;
-    ans:proseOnlyBecause "The kinds of event, the fields, the phases and the outcome table are in the graph, and the checker applies them to the traces. Which claim is tested is stated in prose, and so is that an outline takes contextReason in place of reason where an event has one.".
+    ans:proseOnlyBecause "The kinds of event, the fields, the phases and the outcome table are in the graph, and the checker applies them to the traces. Which claim is tested is stated in prose.".
 
 c:CF-8 a ans:Clause;
     ans:clauseId "CF-8";

@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { parseRdfSync } from "@jeswr/fetch-rdf";
 import { describe, expect, it } from "vitest";
+import { closing, opening } from "../src/blocks.ts";
 import { clauseDocuments } from "../src/clauses/documents.ts";
 import { buildClauses } from "../src/clauses/index.ts";
 import { citedClauses, clauseLevel, proseClauses } from "../src/clauses/prose.ts";
@@ -40,6 +41,14 @@ describe("reading a document", () => {
       },
       { id: "AB-1a", section: "Two", text: "Next." },
     ]);
+  });
+
+  it("leaves out the markers of a generated block", () => {
+    const text = (open: string, close: string) =>
+      `- **X-1. A.** B.\n\n${open}  | c |\n${close}\n  D.\n`;
+    const marked = text(`  ${opening("t")}\n`, `  ${closing("t")}\n`);
+    expect(proseClauses(marked)).toEqual(proseClauses(text("", "")));
+    expect(proseClauses(marked)[0]?.text).toContain("D.");
   });
 
   it("gives the first keyword of the strongest family", () => {
