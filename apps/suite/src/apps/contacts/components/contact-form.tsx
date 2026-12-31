@@ -44,6 +44,7 @@ import {
 } from "../lib/form-schema";
 import { duplicateContacts } from "../lib/import-export";
 import type { ContactData, Snapshot } from "../lib/model";
+import { newPersonUrl } from "../lib/model/book";
 import { isStoredPhoto } from "../lib/model/photo";
 import { rootCause } from "../lib/model/transport";
 import type { PhoneRegion } from "../lib/phone";
@@ -285,9 +286,7 @@ function ContactDraft({
     };
   }, []);
   // The same document on every try, so saving again finishes an add that stopped part-way.
-  const [url, setUrl] = useState(
-    () => person?.url ?? new URL(`people/${crypto.randomUUID()}.ttl`, bookUrl).href,
-  );
+  const [url, setUrl] = useState(() => person?.url ?? newPersonUrl(bookUrl));
   // Labels named here are made when the contact is saved.
   const [newLabels, setNewLabels] = useState<readonly string[]>(initialLabels.fresh);
   const [creatingLabel, setCreatingLabel] = useState<string>();

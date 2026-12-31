@@ -21,6 +21,7 @@ import { membership, personLink } from "../src/apps/contacts/lib/model/intent";
 import { parseTrash, trashDocument } from "../src/apps/contacts/lib/model/trash";
 import { ContactsController } from "../src/apps/contacts/state/controller";
 import { projectContact } from "../src/apps/contacts/state/data";
+import { ContactsOutbox } from "../src/apps/contacts/state/outbox";
 import { listBook } from "../src/apps/contacts/state/recovery";
 import {
   fixture,
@@ -449,4 +450,89 @@ test("a group repair on CSS 7 without a PUT ETag reloads the revision before the
   expect(new Contact(mira, (await model.loadGroup(garden)).dataset, DataFactory).name).toBe(
     "Mira Oak",
   );
+});
+
+async function solidOSDevice(pod: MemoryPod) {
+  listContainers(pod);
+  const storage = new MemoryIntentStorage();
+  const controller = new ContactsController(
+    pod.fetch,
+    ROOT,
+    webId,
+    vi.fn(),
+    () => storage,
+    undefined,
+    null,
+    new ContactsOutbox(storage, "test queue"),
+    undefined,
+    "index.ttl",
+  );
+  await controller.refresh();
+  return controller;
+}
+
+describe("making and extending a SolidOS address book", () => {
+  test("makes the book, its two lists, separate person folders and named group files", async () => {
+    const pod = new MemoryPod();
+    pod.seed(`${ROOT}profile/card`, "");
+    const controller = await solidOSDevice(pod);
+    const url = `${ROOT}contacts/index.ttl`;
+    expect(controller.addressBookUrl).toBe(url);
+    expect(pod.writes).toHaveLength(0);
+    const id = await controller.create({ name: "Willow" });
+    const group = await controller.createLabel("The / Oak team");
+    expect(group).toBe(`${ROOT}contacts/Group/The_Oak_team.ttl#this`);
+    expect(id.slice(ROOT.length)).toMatch(/^contacts\/Person\/[\da-f-]{36}\/index\.ttl#this$/);
+    const model = new ContactsModel(pod.fetch, ROOT, { bookName: "index.ttl" });
+    const book = await model.loadAddressBook();
+    expect(book.data).toMatchObject({
+      nameEmailIndex: `${ROOT}contacts/people.ttl`,
+      groupIndex: `${ROOT}contacts/groups.ttl`,
+      owner: webId,
+    });
+    expect((await model.loadPeople(book)).data).toEqual([{ id, name: "Willow" }]);
+    expect((await model.loadGroups(book)).data).toContainEqual({
+      id: group,
+      name: "The / Oak team",
+    });
+    await vi.waitFor(() => expect(pod.files.get(INDEX)?.body).toContain(`${url}#this`));
+    expect((await model.loadContact(id)).data.inAddressBook).toBe(`${url}#this`);
+  });
+
+  test("keeps using a book made before private registration was available", async () => {
+    const { pod, book } = await setup();
+    pod.seed(
+      `${ROOT}contacts/people.ttl`,
+      await serializePeopleIndex(`${book.url}#this`, [
+        { person: `${ROOT}contacts/people/alice.ttl#this`, name: "Alice" },
+      ]),
+    );
+    pod.seed(`${ROOT}profile/card`, "");
+    const controller = await solidOSDevice(pod);
+    expect(controller.addressBookUrl).toBe(book.url);
+    expect(controller.getSnapshot().data.people).toHaveLength(1);
+    expect(pod.files.has(`${ROOT}contacts/index.ttl`)).toBe(false);
+  });
+
+  test("uses the path style of a registered book, even with the earlier default", async () => {
+    const { model, book } = await orchardPod();
+    const created = await model.createContact(book, { name: "Willow" });
+    expect(created).toMatch(/\/Orchard\/Person\/[\da-f-]{36}\/index\.ttl#this$/);
+    const group = await model.createGroup(book, { name: "Garden team 2" });
+    expect(group).toBe(`${folder}Group/Garden_team_2.ttl#this`);
+  });
+
+  test("only queues cards in their own UUID folder or at the old flat path", async () => {
+    const { pod } = await orchardPod();
+    const controller = await solidOSDevice(pod);
+    controller.setOnline(false);
+    const invalid = `${folder}Person/${crypto.randomUUID()}/notes.ttl`;
+    await expect(controller.create({ name: "Wrong" }, invalid)).rejects.toThrow("Invalid");
+    const id = await controller.create({ name: "Willow" });
+    expect(id).toMatch(/\/Orchard\/Person\/[\da-f-]{36}\/index\.ttl#this$/);
+    expect(controller.getSnapshot().queued).toBe(1);
+    controller.setOnline(true);
+    await vi.waitFor(() => expect(pod.files.has(id.slice(0, -5))).toBe(true));
+    await vi.waitFor(() => expect(controller.getSnapshot().queued).toBeUndefined());
+  });
 });

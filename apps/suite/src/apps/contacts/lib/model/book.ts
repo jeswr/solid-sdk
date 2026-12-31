@@ -63,6 +63,20 @@ export class AddressBookIndexError extends Error {
 /** How many times an entry is added to an index that others keep changing. */
 const INDEX_ATTEMPTS = 4;
 
+/** SolidOS removes the whole folder when it deletes a card. Keep each person separate. */
+export function newPersonUrl(book: string) {
+  const id = crypto.randomUUID();
+  return new URL(book.endsWith("/index.ttl") ? `Person/${id}/index.ttl` : `people/${id}.ttl`, book)
+    .href;
+}
+
+export function newGroupUrl(book: string, name: string) {
+  const path = book.endsWith("/index.ttl")
+    ? `Group/${name.replace(/\W+/gu, "_")}.ttl`
+    : `groups/${crypto.randomUUID()}.ttl`;
+  return new URL(path, book).href;
+}
+
 /**
  * Hook-free SolidOS operations. The caller provisions owner-private contacts/, people/ and
  * groups/ containers. Mutations never change access controls or retry stale snapshots.
@@ -73,10 +87,13 @@ export class ContactsModel {
   constructor(
     fetchImpl: typeof fetch,
     podRoot: string,
-    private readonly options: { people?: () => readonly Snapshot<ContactData>[] } = {},
+    private readonly options: {
+      people?: () => readonly Snapshot<ContactData>[];
+      bookName?: "book.ttl" | "index.ttl";
+    } = {},
   ) {
     this.transport = new ContactsTransport(podRoot, fetchImpl);
-    this.bookUrl = this.transport.url("contacts/book.ttl");
+    this.bookUrl = this.transport.url(`contacts/${options.bookName ?? "book.ttl"}`);
   }
 
   loadAddressBook(url = this.bookUrl): Promise<Snapshot<AddressBookData>> {
@@ -174,10 +191,6 @@ export class ContactsModel {
     ]);
   }
 
-  private newDocument(book: Snapshot<AddressBookData>, kind: "people" | "groups"): string {
-    return new URL(`${kind}/${crypto.randomUUID()}.ttl`, book.url).href;
-  }
-
   async planContact(
     book: Snapshot<AddressBookData>,
     data: ContactData,
@@ -259,7 +272,7 @@ export class ContactsModel {
   async createContact(
     book: Snapshot<AddressBookData>,
     data: ContactData,
-    url = this.newDocument(book, "people"),
+    url = newPersonUrl(book.url),
   ): Promise<string> {
     const plan = await this.planContact(book, data, url);
     await this.transport.commit(plan.changes);
@@ -366,7 +379,7 @@ export class ContactsModel {
   async createGroup(
     book: Snapshot<AddressBookData>,
     data: ContactGroupData,
-    url = this.newDocument(book, "groups"),
+    url = newGroupUrl(book.url, data.name),
   ): Promise<string> {
     requireName(data.name);
     const doc = this.transport.url(url);
@@ -515,7 +528,7 @@ export class ContactsModel {
   async migrateToBook(
     book: Snapshot<AddressBookData>,
     sourceUrl: string,
-    destination = this.newDocument(book, "people"),
+    destination = newPersonUrl(book.url),
   ): Promise<string> {
     const { plan, source } = await this.planMigration(book, sourceUrl, destination);
     await this.transport.commit([...plan.changes, replacement(source)]);

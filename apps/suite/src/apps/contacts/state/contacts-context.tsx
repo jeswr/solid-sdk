@@ -132,6 +132,7 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
         contactsOutboxKey(session.session.webId, session.session.storageUrl),
       ),
       (folder) => appFolder(pod, "contacts", folder).prepare(),
+      pod.mode === "demo" ? "book.ttl" : "index.ttl",
     );
     return controller;
   }, [session, cache]);

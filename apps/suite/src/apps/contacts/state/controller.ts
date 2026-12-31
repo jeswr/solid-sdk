@@ -14,7 +14,7 @@ import { PrivateContainerError } from "@/lib/private-container-error";
 import type { AddressBookData, ContactData, ContactGroupData } from "../lib/model";
 // The model barrel also exports the server-side DAV importer. Keep the browser graph
 // on its client-safe modules so bundlers never pull in Node's HTTP implementation.
-import { ContactsModel } from "../lib/model/book";
+import { ContactsModel, newGroupUrl, newPersonUrl } from "../lib/model/book";
 import { validateContact } from "../lib/model/data";
 import { discoverContacts } from "../lib/model/discovery";
 import {
@@ -499,11 +499,13 @@ export class ContactsController {
      */
     private prepareFolder: (folder: string) => Promise<Response | undefined> = async () =>
       undefined,
+    bookName: "index.ttl" | "book.ttl" = "book.ttl",
   ) {
     this.model = new ContactsModel(this.watch(cache ? cache.wrap(fetch) : fetch), storage, {
       people: () => this.baseline.people,
+      bookName,
     });
-    this.live = cache ? new ContactsModel(this.watch(fetch), storage) : this.model;
+    this.live = cache ? new ContactsModel(this.watch(fetch), storage, { bookName }) : this.model;
     this.photoFetch = new ContactsTransport(storage, fetch).fetch;
     this.photos = new ContactPhotos(
       (url, signal) => readPicture(this.photoFetch, url, signal),
@@ -584,6 +586,14 @@ export class ContactsController {
     ]);
     return { book, people, groups };
   }
+  private async unregisteredBook() {
+    const preferred = this.model.bookUrl;
+    if (preferred.endsWith("/index.ttl")) {
+      const previous = new URL("book.ttl", preferred).href;
+      if (await optionalDocument(() => this.model.loadAddressBook(previous))) return previous;
+    }
+    return preferred;
+  }
   private async discover() {
     const read = (url: string) => this.model.transport.read(url, (dataset) => dataset);
     const profile = await read(this.webId);
@@ -616,12 +626,13 @@ export class ContactsController {
           );
         },
       );
-      this.bookUrl = this.model.transport.url(found.books[0] ?? this.model.bookUrl);
+      this.bookUrl = this.model.transport.url(found.books[0] ?? (await this.unregisteredBook()));
       this.registrationPending = !found.books.length;
       return { ...found, opening };
     } catch (error) {
       if (error instanceof RdfFetchError && error.status === 404) {
         this.registrationPending = true;
+        this.bookUrl = await this.unregisteredBook();
         return { flat: [] as ContactsData["flat"], incomplete: false, opening: undefined };
       }
       throw error;
@@ -854,16 +865,18 @@ export class ContactsController {
     }
   }
   /**
-   * Whether `url` is where an add made offline may be saved: `people/<uuid>.ttl` directly in this
-   * address book, as `create` names it. A damaged or altered queue can write nowhere else.
+   * Only the two paths made by Contacts, directly under the current address book.
+   * A damaged or altered queue can write nowhere else.
    */
   private queuedDocument(url: string) {
-    const people = new URL("people/", this.bookUrl).href;
+    const folder = new URL(".", this.bookUrl).href;
+    if (!this.ownDocument(url) || !url.startsWith(folder)) return false;
+    const path = url.slice(folder.length);
+    const match = /^(?:people\/([^/]+)\.ttl|Person\/([^/]+)\/index\.ttl)$/.exec(path);
     return (
-      this.ownDocument(url) &&
-      url.startsWith(people) &&
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.ttl$/.test(
-        url.slice(people.length),
+      !!match &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
+        (match[1] ?? match[2]) as string,
       )
     );
   }
@@ -1532,9 +1545,10 @@ export class ContactsController {
    * somewhere else.
    */
   private inBook(url: string) {
-    const people = new URL("people/", this.model.bookUrl).href;
-    return url.startsWith(people) && !this.queuedDocument(url)
-      ? new URL(`people/${url.slice(people.length)}`, this.bookUrl).href
+    const folder = new URL(".", this.model.bookUrl).href;
+    return (url.startsWith(`${folder}people/`) || url.startsWith(`${folder}Person/`)) &&
+      !this.queuedDocument(url)
+      ? new URL(url.slice(folder.length), this.bookUrl).href
       : url;
   }
   private listing: Promise<void> | undefined;
@@ -1572,10 +1586,7 @@ export class ContactsController {
     await this.listing;
   }
   /** Resolves with the new contact's identifier, which `named` gives unless the address book moved. */
-  create(
-    given: ContactData,
-    named = new URL(`people/${crypto.randomUUID()}.ttl`, this.bookUrl).href,
-  ): Promise<string> {
+  create(given: ContactData, named = newPersonUrl(this.bookUrl)): Promise<string> {
     if (this.needsBook() && !this.queues()) return this.withBook(() => this.create(given, named));
     const data = { ...given, ...newTypes(given) };
     const url = this.inBook(named);
@@ -1642,7 +1653,7 @@ export class ContactsController {
         failed.push({ index, reason: (error as Error).message });
         return [];
       }
-      const url = new URL(`people/${crypto.randomUUID()}.ttl`, this.bookUrl).href;
+      const url = newPersonUrl(this.bookUrl);
       const photo = photos?.get(index);
       return [{ index, data, url, id: `${url}#this`, ...(photo ? { photo } : {}) }];
     });
@@ -2479,7 +2490,7 @@ export class ContactsController {
     }
     if (!this.online || this.current.offline) return [];
     const made = {
-      url: new URL(`groups/${crypto.randomUUID()}.ttl`, this.bookUrl).href,
+      url: newGroupUrl(this.bookUrl, STARRED_LABEL),
       etag: null,
       dataset: new Store(),
       data: { name: STARRED_LABEL, members: [...known] },
@@ -2564,7 +2575,7 @@ export class ContactsController {
   createLabel(name: string): Promise<string> {
     if (this.needsBook()) return this.withBook(() => this.createLabel(name));
     const group = {
-      url: new URL(`groups/${crypto.randomUUID()}.ttl`, this.bookUrl).href,
+      url: newGroupUrl(this.bookUrl, name),
       etag: null,
       dataset: new Store(),
       data: { name, members: [] },
@@ -2617,7 +2628,7 @@ export class ContactsController {
                 intent.kind === "migrate" &&
                 intent.source?.url === this.model.transport.url(source.id),
               async () => {
-                const destination = new URL(`people/${crypto.randomUUID()}.ttl`, book.url).href;
+                const destination = newPersonUrl(book.url);
                 const { plan, source: original } = await this.model.planMigration(
                   book,
                   source.id,
