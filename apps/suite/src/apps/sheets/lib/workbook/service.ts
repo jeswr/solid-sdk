@@ -789,7 +789,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       container = isOwn(container) ? checked(container) : sharedLink(container);
       const active = collaborations.get(container);
       if (!active?.readOnly) return;
-      const { id, state, included, holdsMirror } = active.copiedEdits();
+      const { id, state, included, holdsMirror, records } = active.copiedEdits();
       const copy = await copied;
       if (
         !id ||
@@ -802,7 +802,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       // workbook if a newer edit or a second tab prevents cleanup.
       if (holdsMirror) await active.destroy();
       const { clearCopiedEdits } = await import("../collaboration/device-copies");
-      const cleared = await clearCopiedEdits(options.webId, container, id, state);
+      const cleared = await clearCopiedEdits(options.webId, container, id, state, records);
       if (cleared && !holdsMirror) await active.destroy();
       return cleared;
     },

@@ -11,8 +11,49 @@ import { assertSnapshot } from "../model/snapshot";
 import { forgetWorkbook, openedWorkbooks } from "../opened-shared";
 import { holdCopy, whenCopyClosed } from "./copy-guard";
 import { knownWorkbookStores, workbookInstances, workbookMirrorName } from "./mirror-name";
+import type { RefusedCells } from "./recovery";
 
 const NAME = /^suite\.sheets\.workbook:(\[.*\])(?::retired)?$/;
+export const CELL_COPY = "refusedCells/1/";
+
+/** Only fetch the small records requested here. The same store holds
+ * a binary acknowledgement that may be as large as the entire workbook. */
+function readRecords(db: IDBDatabase, prefix: string, read: (key: string, text: string) => void) {
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction("custom", "readonly");
+    const store = tx.objectStore("custom");
+    const keys = store.getAllKeys();
+    keys.onsuccess = () => {
+      for (const key of keys.result) {
+        if (typeof key !== "string" || !key.startsWith(prefix)) continue;
+        const item = store.get(key);
+        item.onsuccess = () => {
+          try {
+            if (typeof item.result === "string") read(key, item.result);
+          } catch {
+            // A damaged or unfamiliar record must not hide or clear the others.
+          }
+        };
+      }
+    };
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+/** One key per tab in this account's existing instance mirror. The original
+ * bytes are also the condition for removing a record after saving a copy. */
+export async function cellCopies(mirror: import("@jeswr/y-solid/local").IndexeddbPersistence) {
+  const { refusedCells } = await import("./recovery");
+  const records = new Map<string, string>();
+  const cells: RefusedCells = [];
+  await readRecords(await mirror._db, CELL_COPY, (key, text) => {
+    const parsed = refusedCells.parse(JSON.parse(text));
+    for (const cell of parsed) cells.push(cell);
+    records.set(key, text);
+  });
+  return { records, cells };
+}
 
 /** The names of this device's databases; undefined in a browser that can't list them. */
 async function databases(): Promise<string[] | undefined> {
@@ -63,14 +104,19 @@ export async function showUnsentEdits(
       // A log update can reach the pod before the layout that exposes its tab.
       // Don't let a read of that log confirm the only copy of an unplaced sheet.
       const missing = missingTabs?.(copy);
-      if (!missing?.size && !(await local.hasUnconfirmedLocalState(mirror, async () => confirmed)))
+      const refused = await cellCopies(mirror);
+      if (
+        !missing?.size &&
+        !refused.cells.length &&
+        !(await local.hasUnconfirmedLocalState(mirror, async () => confirmed))
+      )
         return false;
       const state = encodeStateAsUpdate(copy);
-      if (doc) applyUpdate(doc, state, origin);
+      if (doc && !refused.cells.length) applyUpdate(doc, state, origin);
       // Missing members can include words confirmed on an earlier visit. Only
       // the local log acknowledgement is evidence, never the incoming file.
       const previous: unknown = confirmed ? undefined : await mirror.get("confirmed");
-      return { state, missing, previous };
+      return { state, missing, previous, refused };
     } finally {
       await mirror.destroy();
     }
@@ -142,34 +188,16 @@ export function keepVersion(webId: string, workbook: string, title: string, snap
 
 export async function privateVersions(webId: string, workbook: string): Promise<PrivateVersion[]> {
   if ((await databases())?.includes(workbookMirrorName(webId, workbook)) === false) return [];
-  return registry(
-    webId,
-    workbook,
-    async (db) =>
-      new Promise<PrivateVersion[]>((resolve, reject) => {
-        const versions: PrivateVersion[] = [];
-        const tx = db.transaction("custom", "readonly");
-        const entries = tx.objectStore("custom").openCursor();
-        entries.onsuccess = () => {
-          const cursor = entries.result;
-          if (!cursor) return;
-          const { key } = cursor;
-          if (typeof key === "string" && key.startsWith(VERSION)) {
-            try {
-              const { title, savedAt, snapshot } = JSON.parse(cursor.value);
-              assertSnapshot(snapshot);
-              if (typeof title === "string" && Number.isSafeInteger(savedAt))
-                versions.push({ key, title, savedAt, snapshot, saved: Promise.resolve(true) });
-            } catch {
-              // One damaged version must not hide the rest or be cleared.
-            }
-          }
-          cursor.continue();
-        };
-        tx.oncomplete = () => resolve(versions.sort((a, b) => b.savedAt - a.savedAt));
-        tx.onabort = () => reject(tx.error);
-      }),
-  ).catch(() => []);
+  return registry(webId, workbook, async (db) => {
+    const versions: PrivateVersion[] = [];
+    await readRecords(db, VERSION, (key, text) => {
+      const { title, savedAt, snapshot } = JSON.parse(text);
+      assertSnapshot(snapshot);
+      if (typeof title === "string" && Number.isSafeInteger(savedAt))
+        versions.push({ key, title, savedAt, snapshot, saved: Promise.resolve(true) });
+    });
+    return versions.sort((a, b) => b.savedAt - a.savedAt);
+  }).catch(() => []);
 }
 
 /** A later edit in this or another tab has its own key. Compare before removing even this one. */
@@ -267,6 +295,7 @@ export async function clearCopiedEdits(
   workbook: string,
   id: string,
   state: Uint8Array,
+  records = new Map<string, string>(),
 ) {
   const namespace = workbookMirrorName(webId, workbook);
   const name = workbookMirrorName(webId, workbook, id);
@@ -279,17 +308,25 @@ export async function clearCopiedEdits(
         const updates = tx.objectStore("updates");
         const notes = tx.objectStore("custom");
         const metadata = notes.getAllKeys();
+        const included = Array.from(records, ([key, text]) => ({ read: notes.get(key), text }));
         const all = updates.getAll();
         const keys = updates.getAllKeys();
         let cleared = false;
         keys.onsuccess = () => {
           // A replacement or a newer editor may now own a recovery state here.
-          if (metadata.result.some((key) => key !== "confirmed" && key !== "pending")) return;
+          if (
+            metadata.result.some(
+              (key) => key !== "confirmed" && key !== "pending" && !records.has(key as string),
+            )
+          )
+            return;
+          if (included.some(({ read, text }) => read.result !== text)) return;
           if (keys.result.some((key) => !Number.isSafeInteger(key) || Number(key) <= 0)) return;
           if (!coversUpdates(state, all.result)) return;
           updates.clear();
           notes.delete("confirmed");
           notes.delete("pending");
+          for (const key of records.keys()) notes.delete(key);
           cleared = true;
         };
         tx.oncomplete = () => resolve(cleared);

@@ -24,7 +24,7 @@ import { THERE_FOR_MS, watchAttention } from "../attention";
 import { permanentWriteRefusal, type Snapshot } from "../contract";
 import { SheetStorageError } from "../model/storage";
 import { holdCopy, whenCopyClosed } from "./copy-guard";
-import { earlierCopy, showUnsentEdits } from "./device-copies";
+import { CELL_COPY, cellCopies, earlierCopy, showUnsentEdits } from "./device-copies";
 import { decodeCell } from "./formulas";
 import { type MergedSnapshot, mergeSnapshots } from "./merge";
 import { workbookInstances, workbookMirrorName } from "./mirror-name";
@@ -40,7 +40,7 @@ import {
   sheetStates,
   snapshotAxes,
 } from "./model";
-import { differingRows, recoverySheet } from "./recovery";
+import { differingRows, localCells, recoverySheet } from "./recovery";
 
 export { workbookMirrorName };
 
@@ -171,6 +171,7 @@ export class WorkbookCollaboration {
   recoveredSnapshot?: Snapshot;
   earlierCopy?: Awaited<ReturnType<typeof earlierCopy>>;
   private device: { id: string; state: Uint8Array; layout: Snapshot } | undefined;
+  private refused: Awaited<ReturnType<typeof cellCopies>> | undefined;
   private layout!: Snapshot;
 
   // Unlike a saved checkpoint this also counts individual log members that arrived
@@ -184,7 +185,14 @@ export class WorkbookCollaboration {
 
   private differences() {
     return (
-      this.device && differingRows(this.device.state, this.doc, this.device.layout, this.received)
+      this.device &&
+      differingRows(
+        this.device.state,
+        this.doc,
+        this.device.layout,
+        this.received,
+        this.refused?.cells,
+      )
     );
   }
 
@@ -203,6 +211,7 @@ export class WorkbookCollaboration {
     return {
       id: this.instanceId,
       holdsMirror: !!this.mirror,
+      records: this.refused?.records,
       state: this.device?.state ?? Y.encodeStateAsUpdate(this.doc),
       included: (snapshot?: Snapshot) => {
         if (
@@ -448,6 +457,9 @@ export class WorkbookCollaboration {
         this.mirror?._storeUpdate(update, origin);
         this.keepUntidied();
       }
+      // A cell can still be in the editor when the file first reports
+      // read-only access. Its final local transaction also needs protection.
+      if (this.readOnly && origin !== this.provider) this.keepCells();
       if (this.unwatch && origin === this.provider) this.busyUntil = Date.now() + THERE_FOR_MS;
     });
     this.provider.on("error", (error) => {
@@ -496,6 +508,22 @@ export class WorkbookCollaboration {
     this.presence.abort();
     this.keepOwn();
     for (const listener of this.refusedListeners) listener();
+    this.keepCells();
+  }
+
+  private cellKey: string | undefined;
+
+  /** A later write to the same cell in another tab can replace its value
+   * in the shared device mirror. These rows never enter a live document. */
+  private keepCells() {
+    if (!this.localChanges || !this.mirror) return;
+    const entries = localCells(this.doc, this.layout, this.received);
+    if (!entries.length) return;
+    this.cellKey ??= CELL_COPY + crypto.randomUUID();
+    void this.mirror.set(this.cellKey, JSON.stringify(entries)).catch(() => {
+      // The held workbook still contains the cells if the device is full.
+      this.localMirrorUnavailable = true;
+    });
   }
 
   /**
@@ -894,13 +922,18 @@ export class WorkbookCollaboration {
 
   private recover(
     snapshot: Snapshot,
-    local: { state: Uint8Array; missing?: Set<string> | undefined },
+    local: {
+      state: Uint8Array;
+      missing?: Set<string> | undefined;
+      refused: Awaited<ReturnType<typeof cellCopies>>;
+    },
   ) {
     this.unsent = true;
+    this.refused = local.refused;
     this.device = { id: crypto.randomUUID(), state: local.state, layout: snapshot };
     if (!local.missing?.size) return;
     // A sheet with no place in the file still needs its own cells for recovery.
-    if (this.instance?.separate && this.instance.foreign) {
+    if (this.instance?.foreign && (this.instance.separate || local.refused.cells.length)) {
       const localDoc = new Y.Doc();
       Y.applyUpdate(localDoc, local.state);
       for (const id of local.missing) {
@@ -983,10 +1016,15 @@ export class WorkbookCollaboration {
         this.requireOpen();
         const state = Y.encodeStateAsUpdate(this.doc);
         const missing = this.missingTabs(mirror.doc);
-        if (missing.size || (await hasUnconfirmedLocalState(mirror, async () => state, state))) {
+        const refused = await cellCopies(mirror);
+        if (
+          missing.size ||
+          refused.cells.length ||
+          (await hasUnconfirmedLocalState(mirror, async () => state, state))
+        ) {
           this.readOnly = true;
           this.canEditAfterCopy = true;
-          this.recover(snapshot, { state: Y.encodeStateAsUpdate(mirror.doc), missing });
+          this.recover(snapshot, { state: Y.encodeStateAsUpdate(mirror.doc), missing, refused });
           this.mirror = undefined;
           await mirror.destroy();
           release();
@@ -1008,6 +1046,13 @@ export class WorkbookCollaboration {
           this.doc,
           this.provider,
         );
+        if (pending !== false && pending.refused.cells.length) {
+          this.readOnly = true;
+          this.canEditAfterCopy = true;
+          this.recover(snapshot, pending);
+          release();
+          return;
+        }
         if (pending && this.changes !== changes) {
           changes = this.changes;
           await this.persistFullState();

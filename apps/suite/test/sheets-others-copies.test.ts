@@ -7,6 +7,8 @@ import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { applyUpdate, Doc, encodeStateAsUpdate } from "yjs";
 import {
+  CELL_COPY,
+  cellCopies,
   clearCopiedEdits,
   clearSentCopy,
   copiedVersion,
@@ -938,6 +940,7 @@ it("keeps each tab's file separately and clears only the version that was copied
   const registry = await openLocalMirror(workbookMirrorName(account, book.container), new Doc());
   try {
     await registry.set("privateVersion/1/bad", "{");
+    await registry.set("privateVersion/1/bytes", new Uint8Array([4, 5]));
     await registry.set("privateVersion/1/partial", JSON.stringify({ snapshot: book.snapshot }));
     await registry.set(
       "privateVersion/1/unknown",
@@ -1093,6 +1096,157 @@ it("keeps listening while a second tab holds a copy and never replays changes fr
   await owner.destroy();
   await second.destroy();
   await watching.destroy();
+});
+
+it.each([
+  "reading",
+  "editing",
+  "both refused",
+])("keeps each tab's unsent value at the same address on reopening (%s)", async (when) => {
+  const here = await shared();
+  const open = async (view = false) => {
+    const { service, opened } = await here.visit();
+    const log = await service.collaborate?.(opened.container, opened.snapshot, view, true);
+    if (!log) throw new Error("Expected an edit log");
+    return { service, opened, log };
+  };
+  const first = await open();
+  const other = await open();
+  // Put the other tab's entry last in the device's merged cell map.
+  first.log.doc.clientID = 10;
+  other.log.doc.clientID = 20;
+  here.access.writes = false;
+  write(first.log, "Private words");
+  await expect(first.log.flush()).rejects.toMatchObject({ status: 403 });
+  await first.log.destroy().catch(() => {});
+  const both = when === "both refused";
+  here.access.writes = !both;
+  write(other.log, both ? "Other draft" : "Published words");
+  if (both) await expect(other.log.flush()).rejects.toMatchObject({ status: 403 });
+  else await other.log.flush();
+  await other.log.destroy().catch(() => {});
+  await forgetOthersWorkbooks(BOB);
+  here.access.writes = true;
+  here.writes.length = 0;
+  const { log, opened, service } = await open(when === "reading");
+  try {
+    expect(shown(log)).toContain(both ? "Text, quoted" : "Published words");
+    expect(shown(log)).not.toContain("Other draft");
+    expect(shown(log)).not.toContain("Private words");
+    expect(log.unsent).toBe(true);
+    const current = structuredClone(opened.snapshot);
+    if (!both) {
+      const book = current as unknown as IWorkbookData;
+      const cell = book.sheets.data?.cellData?.[1]?.[0];
+      if (!cell) throw new Error("Expected the shared cell");
+      cell.v = "Published words";
+    }
+    const copy = log.snapshotForCopy(current);
+    const [recovered] = copy.sheetOrder as string[];
+    const sheet = (copy as unknown as IWorkbookData).sheets[recovered as string];
+    expect(sheet?.name).toBe("On this device");
+    const rows = Object.values(sheet?.cellData ?? {}).slice(1);
+    expect(rows.map((row) => [row?.[0]?.v, row?.[1]?.v, row?.[2]?.v]).sort()).toEqual(
+      both
+        ? [
+            ["Data", "A2", "Other draft"],
+            ["Data", "A2", "Private words"],
+          ]
+        : [["Data", "A2", "Private words"]],
+    );
+    expect(log.copiedEdits().included(current)).toBe(false);
+    const saving = service.create({ title: "Kept", snapshot: copy, copy: true });
+    expect(await service.dropUnsent?.(opened.container, saving)).toBe(true);
+  } finally {
+    await log.destroy();
+  }
+  const again = await open();
+  expect(again.log.unsent).toBe(false);
+  expect(again.log.readOnly).toBe(false);
+  await again.log.destroy();
+  expect(here.writes).toEqual([]);
+});
+
+it("keeps a marked refusal separate on every later opening of the same workbook", async () => {
+  const here = await shared();
+  const { service, opened } = await here.visit();
+  const writer = await service.collaborate?.(opened.container, opened.snapshot, false, true);
+  if (!writer) throw new Error("Expected a writer");
+  here.access.writes = false;
+  write(writer, "Held value");
+  await expect(writer.flush()).rejects.toMatchObject({ status: 403 });
+  await writer.destroy().catch(() => {});
+  here.access.writes = true;
+  here.writes.length = 0;
+  for (const view of [true, false]) {
+    const next = await here.visit();
+    const reader = await here.collaborate(next.service, next.opened.snapshot, view);
+    try {
+      expect(shown(reader)).not.toContain("Held value");
+      expect(reader.readOnly).toBe(true);
+      expect(reader.unsent).toBe(true);
+      expect(JSON.stringify(reader.snapshotForCopy(opened.snapshot))).toContain("Held value");
+    } finally {
+      await reader.destroy();
+    }
+    expect(here.writes).toEqual([]);
+  }
+});
+
+it("leaves a replaced cell record intact when the private copy finishes", async () => {
+  const { book } = await shared();
+  const id = book.snapshot.id as string;
+  const name = workbookMirrorName(BOB.webId, book.container, id);
+  const key = `${CELL_COPY}first`;
+  const doc = new Doc();
+  const mirror = await openLocalMirror(name, doc);
+  const entry = { client: 9, clock: 0, sheet: "data", key: "r|c", row: ["Data", "A1", "First"] };
+  await mirror.set(key, JSON.stringify([entry]));
+  const { records } = await cellCopies(mirror);
+  const later = JSON.stringify([{ ...entry, row: ["Data", "A1", "Later"] }]);
+  await mirror.set(key, later);
+  await mirror.destroy();
+  expect(
+    await clearCopiedEdits(BOB.webId, book.container, id, encodeStateAsUpdate(doc), records),
+  ).toBe(false);
+  const next = await openLocalMirror(name, new Doc());
+  try {
+    expect(await next.get(key)).toBe(later);
+    await next.set(`${CELL_COPY}unreadable`, "[{}]");
+    const copy = await cellCopies(next);
+    expect(copy.cells.map(({ row }) => row)).toEqual([["Data", "A1", "Later"]]);
+    expect(copy.records.size).toBe(1);
+  } finally {
+    await next.destroy();
+  }
+});
+
+it("keeps the private words in memory when a device cannot store a second copy", async () => {
+  const here = await shared();
+  const { service, opened } = await here.visit();
+  const writer = await service.collaborate?.(opened.container, opened.snapshot, false, true);
+  if (!writer) throw new Error("Expected a writer");
+  const { mirror } = writer as unknown as { mirror: Awaited<ReturnType<typeof openLocalMirror>> };
+  const store = vi.spyOn(mirror, "set").mockRejectedValue(new Error("Storage is full"));
+  try {
+    here.access.writes = false;
+    write(writer, "Private words");
+    await expect(writer.flush()).rejects.toMatchObject({ status: 403 });
+    expect(store).toHaveBeenCalledWith(
+      expect.stringContaining(CELL_COPY),
+      expect.stringContaining("Private words"),
+    );
+    expect(writer.localMirrorUnavailable).toBe(true);
+    const owner = await here.collaborate(here.alice.service, here.book.snapshot);
+    owner.doc.clientID = 0xffffffff;
+    write(owner, "Shared words");
+    await owner.destroy();
+    await writer.sync(true);
+    expect(JSON.stringify(writer.snapshotForCopy(opened.snapshot))).toContain("Private words");
+  } finally {
+    store.mockRestore();
+    await writer.destroy().catch(() => {});
+  }
 });
 
 it.each([
