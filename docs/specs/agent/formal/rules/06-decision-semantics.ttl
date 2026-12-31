@@ -58,7 +58,7 @@ rule:hold-approved a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder 
 rule:held-message-expired a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-C-7;
     ans:outcome o:refuse;
     ans:recordReason r:expired;
-    rdfs:comment "The answer to the hold of a message is yes, and the time window of the message has closed when the new gate run starts. This rule does not apply where the revised CORE-IN-2 permits the late admission of the message.".
+    rdfs:comment "After a yes to an open hold, test the message’s window when the new gate run starts. If it has closed, refuse with expired in that run. Under signed-offer-acceptance 0.2, disregard envelope expiry for the offeror’s verified final answer to the matching accept.".
 rule:held-message-denied a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-C-7;
     ans:outcome o:refuse;
     ans:recordReason r:approval-denied;

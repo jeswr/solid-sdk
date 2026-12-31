@@ -7,6 +7,7 @@ import {
   checkCoreRecord,
   type EntryKind,
   type RecordReport,
+  readReferenceRecord,
   verifyCoreRecord,
 } from "../src/engine/core-record.js";
 import { CONFIG_PUBLIC } from "../src/profile/configurations.js";
@@ -109,6 +110,36 @@ it.each([
   expect(problems([end])).not.toEqual([]);
   expect(problems([...waiting, end])).not.toEqual([]);
   expect(problems(held({ ...refused, go: end }))).not.toEqual([]);
+});
+
+it("names the message and the action of a sending beside the findings, and changes none", () => {
+  const M = { subject: { id: "M", digest: "sha-256:m" } };
+  const action = { id: "A", digest: "sha-256:a" };
+  const run = (id: number) => ({ run: { gate: "outbound-gate", id } });
+  const reason = "approval-required";
+  const log = (carriesOut?: typeof action) => [
+    question("p", run(1)),
+    decided("go", ["p"], { question: "May it go ahead?", ...M, ...run(1) }),
+    question("h", { result: "not established", reason, ...run(2) }),
+    decided("ask-principal", ["h"], { reason, ...run(2) }),
+    entry("request"),
+    entry("action", { id: "send", ...M, carriesOut }),
+    entry("result", { names: ["send"], ...M }),
+    decided("stop", [], {
+      question: "May it go ahead?",
+      reason: "stopped-by-principal",
+      ...run(3),
+    }),
+  ];
+  const plainReport = check(log());
+  expect(plainReport).not.toHaveProperty("releaseContexts");
+  expect(listed(plainReport)).toEqual(["2 C-1d run-shared", "2 R-1 question-elsewhere"]);
+  const { releaseContexts, ...judgment } = check(log(action));
+  expect(judgment).toEqual(plainReport);
+  expect(releaseContexts).toEqual([
+    { findingIndex: 0, message: M.subject, action },
+    { findingIndex: 1, message: M.subject, action },
+  ]);
 });
 
 describe("checkCoreRecord", () => {
@@ -1691,6 +1722,33 @@ describe("verifyCoreRecord", () => {
     expect(findings.find(({ problem }) => problem === "digest-differs")?.detail).toBe(
       "sha-256:document (document), taken sha-256:m (message-object)",
     );
+  });
+
+  it("reads what a message carries out only from the start of its sending", () => {
+    const action = { actionId: "urn:example:a1", actionDigest: "sha-256:a" };
+    const release = { ...says, type: "activity", activityType: "message-release", id: "urn:s" };
+    const carried = (...rows: object[]) => {
+      const kept = keep(rows as LedgerRecord[]);
+      return readReferenceRecord(kept.entries(), kept.head()).entries.map((e) => e.carriesOut);
+    };
+    const pair = { id: action.actionId, digest: action.actionDigest };
+    const started = { ...release, status: "started" };
+    const intended = { ...release, status: "intended" };
+    const copy = { ...says, type: "message-out", id: "urn:copy" };
+    expect(carried({ ...started, ...action })).toEqual([pair]);
+    expect(carried({ ...intended, ...action })).toEqual([undefined]);
+    expect(carried({ ...copy, ...action })).toEqual([undefined]);
+    expect(carried({ ...started, ...action, activityType: "example" })).toEqual([undefined]);
+    expect(carried({ ...started, actionId: action.actionId })).toEqual([undefined]);
+    expect(carried({ ...started, ...action, messageDigest: undefined })).toEqual([undefined]);
+    // The same identifier with another digest is another pair.
+    const { messageId, messageDigest } = says as unknown as Record<string, string>;
+    expect(carried({ ...started, actionId: messageId, actionDigest: messageDigest })).toEqual([
+      undefined,
+    ]);
+    expect(carried({ ...started, ...action, actionId: messageId })).toEqual([
+      { ...pair, id: messageId },
+    ]);
   });
 
   it("takes an entry that gives a message and an action to name neither", () => {
