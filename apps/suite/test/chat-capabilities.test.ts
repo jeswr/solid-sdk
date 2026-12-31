@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ChatClient } from "../src/apps/chat/lib/client";
@@ -98,6 +99,31 @@ it("sends no invitation without notifyAgents, and the invite step says to share 
   );
   // No "Couldn't notify" notice: nobody was meant to be notified.
   expect(await lastToast()).toBe(before);
+});
+
+it("offers a SolidOS room and a direct link even when the private index is unavailable", async () => {
+  const pod = createDemoPod({ root: ROOT });
+  await mount(h(ChatProvider, { session: demo(pod), children: h(NewRoomPage) }));
+  const toggle = document.querySelector<HTMLInputElement>('[role="dialog"] input[type=checkbox]');
+  expect(toggle?.checked).toBe(false);
+  await click(toggle as HTMLElement);
+  expect(toggle?.checked).toBe(true);
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("unsigned");
+  await fill(
+    document.querySelector('input[placeholder="e.g. Book club"]') as HTMLInputElement,
+    "Orchard",
+  );
+  await pickBob();
+  await click(document.querySelector('[role="dialog"] button[type="submit"]') as HTMLElement);
+  await vi.waitFor(() =>
+    expect(document.querySelector<HTMLInputElement>('[role="dialog"] input[readonly]')?.value).toBe(
+      `${ROOT}chat/rooms/orchard/index.ttl#this`,
+    ),
+  );
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+    `Send this link to ${BOB} to open in SolidOS.`,
+  );
+  expect(await lastToast()).toContain("private SolidOS list");
 });
 
 it("after adding people without notifyAgents, offers the invite link to share", async () => {

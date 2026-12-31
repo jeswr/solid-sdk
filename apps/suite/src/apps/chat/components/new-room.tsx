@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 "use client";
 import {
   Button,
@@ -137,13 +138,14 @@ function NewConversation({
   // One person is a direct message, which stays between two; more people make a room. A room can
   // also start with nobody or one person, for others to join later.
   const [asRoom, setAsRoom] = useState(false);
+  const [solidOs, setSolidOs] = useState(false);
   const [name, setName] = useState("");
   const [people, setPeople] = useState<SharingPerson[]>(() => linked.map((webId) => ({ webId })));
   const [query, setQuery] = useState("");
   const contacts = usePickerContacts(query);
   const typed = query.trim();
   const group = people.length > 1;
-  const isRoom = group || asRoom;
+  const isRoom = group || asRoom || solidOs;
   // Everybody in it reads the same name, so it includes the person who made it, and the others go
   // by their own profiles: what the person calls them in Contacts is private.
   const usualName = nameList(
@@ -191,7 +193,8 @@ function NewConversation({
   const unreached = (created?.invitations ?? []).filter((item) => !item.delivered);
   const invited = created?.members.filter((member) => member !== client.webId) ?? [];
   // Whoever has to be sent the link: those not reached, or everyone where nothing can be sent.
-  const waiting = client.notifyAgents ? unreached.map((item) => item.webId) : invited;
+  const waiting =
+    client.notifyAgents && !created?.solidOs ? unreached.map((item) => item.webId) : invited;
   const link =
     created && typeof location !== "undefined"
       ? client.inviteLink(created.url, location.origin)
@@ -216,7 +219,11 @@ function NewConversation({
           <DialogHeader>
             <DialogTitle>{created ? "Send them the link" : "New conversation"}</DialogTitle>
             <DialogDescription>
-              {created ? (
+              {created?.solidOs ? (
+                <>
+                  Send this link to <PeopleNames webIds={waiting} /> to open in SolidOS.
+                </>
+              ) : created ? (
                 <>
                   {client.notifyAgents
                     ? "Chat couldn't deliver an invitation to "
@@ -235,7 +242,7 @@ function NewConversation({
               <Label htmlFor={`${id}-link`}>Invite link</Label>
               <Input id={`${id}-link`} value={link} readOnly />
               <p>They open it signed in to the account you added; nobody else can use it.</p>
-              <OtherPodNote people={invited} />
+              {!created.solidOs && <OtherPodNote people={invited} />}
               <DialogFooter>
                 <Button variant="outline" onClick={() => copyRoomLink(client, created.url)}>
                   Copy invite link
@@ -287,6 +294,7 @@ function NewConversation({
                     ? client.createRoom({
                         name: name.trim() || usualName,
                         members: chosen.map((person) => person.webId),
+                        ...(solidOs && { solidOs: true }),
                       })
                     : client.createDirect(chosen[0]?.webId as string);
                 const asked = closeFolder !== undefined;
@@ -297,6 +305,8 @@ function NewConversation({
                   .then(
                     (room) => {
                       if (!room) return;
+                      if (room.registrationFailed && sameAccount())
+                        toast("Room saved. Couldn't add it to your private SolidOS list.");
                       const failedInvitations = room.invitations.filter(
                         (invitation) => !invitation.delivered,
                       );
@@ -385,7 +395,7 @@ function NewConversation({
                   />
                 </div>
               )}
-              {!group && (
+              {!group && !solidOs && (
                 <Button
                   type="button"
                   variant="link"
@@ -396,8 +406,25 @@ function NewConversation({
                   {asRoom ? "Make it a direct message" : "Make it a room, so others can join later"}
                 </Button>
               )}
+              <div>
+                <label className="chat-choice">
+                  <input
+                    type="checkbox"
+                    aria-describedby={`${id}-solidos-hint`}
+                    checked={solidOs}
+                    disabled={busy}
+                    onChange={(event) => setSolidOs(event.target.checked)}
+                  />
+                  Use SolidOS chat
+                </label>
+                <p id={`${id}-solidos-hint`} className="chat-hint">
+                  {solidOs
+                    ? "Share the link yourself. People you add can read and post. Posts from Chat are unsigned."
+                    : "Make a room people can also open in SolidOS."}
+                </p>
+              </div>
               <PeopleNotes people={people} query={query} contacts={contacts} />
-              <OtherPodNote people={people.map((person) => person.webId)} />
+              {!solidOs && <OtherPodNote people={people.map((person) => person.webId)} />}
               {shared && <SharedFolderNotice {...shared} />}
               {error && <p role="alert">{error}</p>}
               <DialogFooter>
