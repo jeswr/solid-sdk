@@ -66,6 +66,22 @@ describe("the records that live runs write", () => {
     }
   });
 
+  it("says for these findings which message and action a sending names", () => {
+    const counted = [...kept].flatMap(([key, { report }]) => {
+      const all = report.findings.filter(({ problem }) => TWO_SUBJECTS.has(problem));
+      const onDecisions = all.filter(({ type }) => type === "gate-decision");
+      const named = report.releaseContexts ?? [];
+      return all.length ? [[key, [all.length, onDecisions.length, named.length]] as const] : [];
+    });
+    // All of them, those on a decision, and those with a sending that names both. The others are
+    // on the questions of the same run.
+    expect(Object.fromEntries(counted)).toMatchObject({
+      "master-data-change/main/finance-agent": [9, 6, 6],
+      "mortgage-forged-source/main/sams-agent": [29, 20, 20],
+      "mortgage-injected-fee/main/sams-agent": [37, 26, 26],
+    });
+  });
+
   // The action is held under its own identifier, and the decision to send names only the message.
   const unlinked = "CORE-R-1 hold-open: answered, no final outcome";
   it.each([

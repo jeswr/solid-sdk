@@ -4,14 +4,13 @@ import Answerable.Basic
 /-!
 # G-4. Exact approval
 
-> An approval of an action permits the one action the approver was shown, once, until it expires.
-> The gate builds what is shown from the action, and the core writes none of it except where the
-> action is to send the core's own text.
+> An approval permits the exact action the approver was shown, once, until it expires. Where one
+> approval covers accepting an offer and delivering what it needs (CORE-E-7), it permits each of the two
+> once, the delivery only after the acceptance, and it can lapse sooner. The gate builds what is shown
+> from the action, and the core writes none of it except where the action is to send the core's own text.
 
-One approval may cover two actions, an acceptance and its delivery, when the request showed both
-(CORE-E-7). So the statement says "an action the approver was shown", and once for each. Not modelled:
-who wrote what the request says beside the actions, roles (an approver is named as a person), a choice
-from a closed list of an offer, and the task-budget exception for a payment.
+Not modelled: who wrote what the request says beside the actions, roles (an approver is named as a person),
+a choice from a closed list of an offer, and the task-budget exception for a payment.
 
 It is about actions that the gate releases on an approval. An action that goes past the gate uses no
 approval. It breaks G-1, and the row of G-4 in `07-threat-model.md` leaves out ASM-1.

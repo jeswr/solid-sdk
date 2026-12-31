@@ -1,11 +1,14 @@
 // AUTHORED-BY Codex GPT-6
 const path = require('node:path');
 const CopyPlugin = require('copy-webpack-plugin');
+const agentBuild = require('./scripts/agent-build.cjs');
 
 // MV3 bundle: one entry per context. ts-loader compiles with tsconfig.build.json (which
 // flips off the typecheck-only `noEmit`). The popup is loaded as an ES module
 // (<script type="module">); the others are classic content/worker scripts.
-module.exports = {
+// `--env agent` adds "Share this sign-in with my agent" and writes to dist-agent/ instead. It
+// needs permissions that the stores' build doesn't ask for (docs/manifest-permissions.md).
+module.exports = ({ agent = false } = {}) => ({
   mode: 'production',
   devtool: 'source-map',
   // Extension bundles load from disk, not the network; the web-oriented 244 KiB hint does not
@@ -13,8 +16,11 @@ module.exports = {
   // largest: it carries the Suite's own bookmark, recipe and calendar writers.
   performance: { maxAssetSize: 960 * 1024, maxEntrypointSize: 960 * 1024 },
   entry: {
-    'background/service-worker': './src/background/service-worker.ts',
-    'popup/popup': './src/popup/popup.ts',
+    'background/service-worker': [
+      './src/background/service-worker.ts',
+      ...(agent ? ['./src/background/agent-sign-in.ts'] : []),
+    ],
+    'popup/popup': ['./src/popup/popup.ts', ...(agent ? ['./src/popup/agent-sign-in.ts'] : [])],
     'sidepanel/sidepanel': './src/sidepanel/sidepanel.ts',
     'content/content-script': './src/content/content-script.ts',
     'content/formfill': './src/content/formfill-page.ts',
@@ -28,7 +34,7 @@ module.exports = {
     'save/save': './src/save/save.ts',
   },
   output: {
-    path: path.resolve(__dirname, 'dist'),
+    path: path.resolve(__dirname, agent ? 'dist-agent' : 'dist'),
     filename: '[name].js',
     // An MV3 service worker can't load a chunk later, so dynamic imports are bundled in.
     asyncChunks: false,
@@ -62,13 +68,13 @@ module.exports = {
   plugins: [
     new CopyPlugin({
       patterns: [
-        { from: 'src/manifest.json', to: 'manifest.json' },
+        { from: 'src/manifest.json', to: 'manifest.json', ...(agent && { transform: agentBuild.manifest }) },
         { from: 'src/shared/suite-tokens.css', to: 'shared/suite-tokens.css' },
         { from: 'src/shared/fonts', to: 'shared/fonts' },
         { from: 'src/shared/account-surface.css', to: 'shared/account-surface.css' },
         { from: 'src/shared/permission-surface.css', to: 'shared/permission-surface.css' },
-        { from: 'src/popup/popup.html', to: 'popup/popup.html' },
-        { from: 'src/popup/popup.css', to: 'popup/popup.css' },
+        { from: 'src/popup/popup.html', to: 'popup/popup.html', ...(agent && { transform: agentBuild.popup }) },
+        { from: 'src/popup/popup.css', to: 'popup/popup.css', ...(agent && { transform: agentBuild.styles }) },
         { from: 'src/popup/profiles.css', to: 'popup/profiles.css' },
         { from: 'src/sidepanel/sidepanel.html', to: 'sidepanel/sidepanel.html' },
         { from: 'src/sidepanel/sidepanel.css', to: 'sidepanel/sidepanel.css' },
@@ -90,4 +96,4 @@ module.exports = {
       ],
     }),
   ],
-};
+});
