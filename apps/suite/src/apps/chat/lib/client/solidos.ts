@@ -115,7 +115,7 @@ export async function findSolidOsChats(
             // pod-type-index deliberately returns only scoped locations. Keep explicit
             // outside links from the owner's indexes separate for the consent screen.
             if (shared && indexes.has(url) && registration.types.has(type))
-              for (const edge of dataset.match(
+              for (const edge of doc.dataset.match(
                 subject,
                 DataFactory.namedNode(`${NS.SOLID}instance`),
                 null,

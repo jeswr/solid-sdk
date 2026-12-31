@@ -342,3 +342,32 @@ it("lets a person join, send and edit in a SolidOS chat without being listed as 
   await fill("Edited here");
   await vi.waitFor(async () => expect((await first())?.content).toBe("Edited here"));
 });
+
+it("shows SolidOS visits and colours without offering membership changes", async () => {
+  const client = setup();
+  const pod = mocks.session as ChatSession;
+  const url = `${ROOT}Orchard/`;
+  await pod.fetch(`${url}index.ttl`, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: `@prefix wf: <http://www.w3.org/2005/01/wf/flow#>.
+      <#this> a <http://www.w3.org/ns/pim/meeting#LongChat>;
+        <http://purl.org/dc/elements/1.1/author> <${ME}>;
+        wf:participation <#alice>, <#bob>.
+      <#alice> wf:participant <${ME}>.
+      <#bob> wf:participant <${BOB}>; <http://www.w3.org/ns/ui#backgroundColor> "#cbc7d1".`,
+  });
+  await client.join(url);
+  const { view, pane } = await details(url);
+  expect(pane().textContent).toContain("Participants");
+  expect(pane().textContent).toContain("Others may have access.");
+  expect(pane().querySelectorAll(".chat-member-row")).toHaveLength(2);
+  expect(pane().querySelector<HTMLElement>("[data-chat-colour]")?.style.backgroundColor).toBe(
+    "rgb(203, 199, 209)",
+  );
+  expect(view.host.querySelector(".chat-members")?.getAttribute("aria-label")).toBe(
+    "2 participants",
+  );
+  expect(pane().textContent).not.toContain("Remove");
+  expect(view.host.querySelector('[aria-label="Add people"]')).toBeNull();
+});

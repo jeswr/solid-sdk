@@ -435,3 +435,25 @@ it("requires a LongChat descriptor in a registered folder outside Chat", async (
   await expect(bob.room(outside)).rejects.toMatchObject({ code: "invalid-input" });
   expect(bob.knownRoom(outside)).toBeUndefined();
 });
+
+it("bounds SolidOS visitors from a shared room and never contacts a stranger it names", async () => {
+  const outside = `${ALICE}Orchard/`;
+  const entries = Array.from(
+    { length: MAX_REMOTE_LIST + 1 },
+    (_, n) =>
+      `<#this> wf:participation <#id${n}>. <#id${n}> wf:participant <https://p${n}.example/#me>.`,
+  );
+  await net.fetch(`${outside}index.ttl`, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: `@prefix wf: <http://www.w3.org/2005/01/wf/flow#>.
+      <#this> a <http://www.w3.org/ns/pim/meeting#LongChat>. ${entries.join("\n")}`,
+  });
+  grants.open(outside, { revoke });
+  const shared = await bob.room(outside);
+  expect(shared.participants).toHaveLength(MAX_REMOTE_LIST);
+  expect(shared.members).toEqual([]);
+  net.log.length = 0;
+  expect(await bob.profile("https://p0.example/#me")).toBe("p0.example");
+  expect(net.log).toEqual([]);
+});

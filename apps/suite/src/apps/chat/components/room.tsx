@@ -572,6 +572,9 @@ export function RoomView({
       </div>,
     );
   const data = room.data;
+  const people = data.participants?.map((person) => person.webId) ?? data.members;
+  const person = data.participants ? "participant" : "member";
+  const count = `${people.length} ${person}${people.length === 1 ? "" : "s"}`;
   const restricted = data.memberContainers?.length === 0;
   // Only what is in one's own pod is one's own to run, whatever a room elsewhere says.
   const runs = !data.remote && data.creator === session.webId;
@@ -688,18 +691,13 @@ export function RoomView({
           </AppHeading>
           {!data.isDirect && (
             <>
-              <ul
-                className="chat-members"
-                aria-label={`${data.members.length} ${data.members.length === 1 ? "member" : "members"}`}
-              >
-                {data.members.slice(0, 4).map((member) => (
+              <ul className="chat-members" aria-label={count}>
+                {people.slice(0, 4).map((member) => (
                   <MemberAvatar key={member} webId={member} />
                 ))}
-                {data.members.length > 4 && <li>+{data.members.length - 4}</li>}
+                {people.length > 4 && <li>+{people.length - 4}</li>}
               </ul>
-              <p className="chat-member-count">
-                {data.members.length} {data.members.length === 1 ? "member" : "members"}
-              </p>
+              <p className="chat-member-count">{count}</p>
             </>
           )}
           {data.remote && <p className="chat-hint">Kept at {roomHost(url)}</p>}

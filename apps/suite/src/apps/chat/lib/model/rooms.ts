@@ -5,6 +5,7 @@
 import type { DatasetCore } from "@rdfjs/types";
 import { Authorization } from "@solid/object";
 import { DataFactory, Store } from "n3";
+import { addParticipation, type Participation, participants } from "./participation";
 import { roomContainer, roomIndex } from "./paths";
 import { ChatNode, NS, RDF_TYPE, readDate, readRefs, readText } from "./rdf";
 import { ChatModelError, httpIri, isoDate, text } from "./validation";
@@ -32,6 +33,7 @@ export interface ChatRoom {
    * Its access lives in its ACL. Participation alone grants nothing.
    */
   solidOs?: true;
+  participants?: Participation[];
   id: string;
   name: string;
   /** What the room is about, in its creator's words. */
@@ -79,6 +81,7 @@ export function buildSolidOsRoom(room: string, input: RoomInput): Store {
   channel.setIri(`${NS.DC}author`, httpIri(input.creator));
   channel.setDate(`${NS.DC}created`, input.created);
   channel.setIri("http://www.w3.org/ns/ui#sharedPreferences", `${index}#SharedPreferences`);
+  addParticipation(index, dataset, input.creator, input.created);
   return dataset;
 }
 export function readRoom(room: string, dataset: DatasetCore): ChatRoom | undefined {
@@ -108,12 +111,14 @@ function readSolidOsChat(room: string, dataset: DatasetCore): ChatRoom | undefin
   if (!readRefs(dataset, id, RDF_TYPE).includes(`${NS.MEETING}LongChat`)) return undefined;
   const creator =
     readRefs(dataset, id, `${NS.DC}author`)[0] ?? readRefs(dataset, id, `${NS.DCT}creator`)[0];
+  const visits = participants(roomIndex(room), dataset);
   return {
     id,
     name: readText(dataset, id, `${NS.DC}title`) ?? readText(dataset, id, `${NS.DCT}title`) ?? "",
     creator,
     created: readDate(dataset, id, `${NS.DCT}created`) ?? readDate(dataset, id, `${NS.DC}created`),
     members: creator ? [creator] : [],
+    ...(visits.length && { participants: visits }),
     solidOs: true,
   };
 }

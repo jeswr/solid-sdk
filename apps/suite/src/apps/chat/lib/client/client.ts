@@ -91,6 +91,7 @@ import {
 } from "../model";
 import { copyMessageTask, loadProfile, loadRoomFiles, type PersonProfile } from "../model/extras";
 import { addSolidOsReactions, solidOsResource } from "../model/long-chat";
+import type { Participation } from "../model/participation";
 import {
   evaluateQuery,
   MAX_MESSAGE_FIELD_LENGTH,
@@ -153,6 +154,8 @@ export interface Room {
   formerContainers?: MemberContainer[];
   /** A SolidOS LongChat. Its messages share one appendable document per day. */
   solidOs?: true;
+  /** Recorded visits, independent of membership or access. */
+  participants?: Participation[];
   /** Kept in somebody else's pod, which serves whatever it likes: its owner controls never show. */
   remote?: true;
   isDirect: boolean;
@@ -286,6 +289,7 @@ function roomResult(url: string, room: NonNullable<ReturnType<typeof readRoom>>)
     ...(room.memberContainers !== undefined ? { memberContainers: room.memberContainers } : {}),
     ...(room.formerContainers !== undefined ? { formerContainers: room.formerContainers } : {}),
     ...(room.solidOs ? { solidOs: true as const } : {}),
+    ...(room.participants && { participants: room.participants }),
     isDirect: room.members.length === 2 && (room.name === "" || room.name.startsWith("dm:")),
   };
 }
@@ -355,6 +359,7 @@ function remoteResult(room: Room, reader: string): Room {
       ? { description: plainLine(room.description, MAX_ROOM_DESCRIPTION) }
       : {}),
     members: members.slice(0, MAX_REMOTE_LIST),
+    ...(room.participants && { participants: room.participants.slice(0, MAX_REMOTE_LIST) }),
     isDirect: false,
     ...(partner !== undefined ? { claimedPartner: partner } : {}),
   };
@@ -738,6 +743,7 @@ export class ChatClient {
         ...(at.remote && { remote: true as const }),
       };
     }
+    for (const person of room.participants ?? []) this.hearsay.add(person.webId);
     if (!at.remote) {
       const own = roomResult(url, room);
       // Anyone may add themselves to a SolidOS chat's list.

@@ -1,0 +1,14 @@
+# AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
+# Captured from mashlib 3.1.2, chat-pane 4.1.0 and solid-ui 5.1.0 on CSS 7.
+<#this> a <http://www.w3.org/ns/pim/meeting#LongChat>;
+    <http://purl.org/dc/elements/1.1/title> "Pear tree";
+    <http://purl.org/dc/elements/1.1/author> <../../../profile/card#me>;
+    <http://purl.org/dc/elements/1.1/created> "2026-12-30T23:45:54.220Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>;
+    <http://www.w3.org/ns/ui#sharedPreferences> <#SharedPreferences>;
+    <http://www.w3.org/2005/01/wf/flow#participation> <#id1798674363998>, <#id1798674379571>.
+<#id1798674363998> <http://www.w3.org/2005/01/wf/flow#participant> <../../../profile/card#me>;
+    <http://www.w3.org/2002/12/cal/ical#dtstart> "2026-12-30T23:46:03Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>;
+    <http://www.w3.org/ns/ui#backgroundColor> "#ece8dc".
+<#id1798674379571> <http://www.w3.org/2005/01/wf/flow#participant> <../../../../bob/profile/card#me>;
+    <http://www.w3.org/2002/12/cal/ical#dtstart> "2026-12-30T23:46:19Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>;
+    <http://www.w3.org/ns/ui#backgroundColor> "#cbc7d1".

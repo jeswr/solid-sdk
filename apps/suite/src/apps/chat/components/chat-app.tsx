@@ -102,12 +102,20 @@ export function PersonName({ webId, first = false }: { webId: string; first?: bo
  */
 function MemberRow({ room, webId, actor }: { room: Room; webId: string; actor: string }) {
   const { displayName } = useProfile(webId);
+  const colour = room.participants?.find((visit) => visit.webId === webId)?.colour;
   const name = displayName || personLabel(webId);
   const { blocked } = useChat();
   const host = URL.canParse(webId) ? new URL(webId).host : "";
   return (
     <li>
       <div className="chat-member-row">
+        {colour && (
+          <span
+            aria-hidden="true"
+            data-chat-colour=""
+            style={{ backgroundColor: colour, width: "0.5rem", alignSelf: "stretch" }}
+          />
+        )}
         <ChatAvatar id={webId} name={name} />
         <div className="chat-member-name">
           <PersonMenu webId={webId} name={name} direct={room.isDirect}>
@@ -207,14 +215,17 @@ function Details({ url }: { url: string }) {
           Kept at {roomHost(url)}. Whoever runs that pod can read and change everything in it.
         </p>
       )}
-      <h3>Members</h3>
+      <h3>{room.data?.solidOs ? "Participants" : "Members"}</h3>
+      {room.data?.solidOs && <p className="chat-hint">Others may have access.</p>}
       {room.status === "error" && !room.data ? (
         failure(room.error, room.retry)
       ) : (
         <ul>
-          {room.data?.members.map((webId) => (
-            <MemberRow key={webId} room={room.data as Room} webId={webId} actor={session.webId} />
-          ))}
+          {(room.data?.participants?.map((person) => person.webId) ?? room.data?.members)?.map(
+            (webId) => (
+              <MemberRow key={webId} room={room.data as Room} webId={webId} actor={session.webId} />
+            ),
+          )}
         </ul>
       )}
       <SharedMedia
