@@ -1760,3 +1760,168 @@ describe.each(models)("%s hosted deletion", (model) => {
     }
   }, 90000);
 });
+
+import { createRequire } from "node:module";
+import { parseRdfSync } from "@jeswr/fetch-rdf";
+import { ACP, serialize } from "@jeswr/pod-access";
+import { SOLID } from "@jeswr/pod-access/requests-solid";
+import type { DataFactory } from "@rdfjs/types";
+
+const sdk = createRequire(import.meta.resolve("@jeswr/pod-access"));
+const factory: DataFactory = sdk("n3").DataFactory;
+async function profileCard(...links: [string, string][]) {
+  const { Agent } = sdk("@solid/object");
+  const { OptionalAs, NamedNodeFrom } = sdk("@rdfjs/wrapper");
+  const graph = parseRdfSync("");
+  const me = new Agent(host, graph, factory);
+  me.pimStorage.add(storageRoot);
+  for (const [property, value] of links)
+    OptionalAs.object(me, property, value, NamedNodeFrom.string);
+  return serialize(graph);
+}
+
+describe("server discovery and the precise scope of access evidence", () => {
+  it("returns the verified CSS host on the exact assignment path, using only the public transport", async () => {
+    const pod = await offer("wac");
+    pod.put(profile, await profileCard());
+    pod.reset();
+    const signal = new AbortController().signal;
+    const result = await verifyHostedOwner(pod.assignment.brief, pod.fetch, signal);
+    expect(result).toEqual({ ...hostedTarget(pod.assignment.brief), owner: host });
+    expect(pod.writes).toEqual([]);
+    for (const call of pod.reads) {
+      expect(call.init.credentials).toBe("omit");
+      expect(call.headers.has("authorization")).toBe(false);
+      expect(call.url).not.toBe(pod.assignment.request);
+      expect(call.url).not.toBe(pod.assignment.brief);
+    }
+  });
+  it("walks CSS ACP above a path pod to the origin and rejects a new top-level matcher or unknown ancestor", async () => {
+    const pod = await hostingPod("acp");
+    const paths = hostingPaths(root, eventId);
+    for (const url of [
+      root,
+      `${root}hosted/`,
+      paths.base,
+      paths.folder,
+      paths.hosting,
+      paths.log,
+    ]) {
+      pod.put(url);
+      await pod.policy(url);
+    }
+    const publicProbe = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      expect(String(input)).toMatch(/^https:\/\/host\.example\/alice\/[\da-f-]+$/);
+      expect(init).toMatchObject({
+        credentials: "omit",
+        method: "HEAD",
+        cache: "no-store",
+        redirect: "manual",
+      });
+      return new Response(null, { status: 403 });
+    });
+    vi.stubGlobal("fetch", publicProbe);
+    try {
+      const nested = createHostingAccess({ ...pod.config, storageRoot: root }, paths.eventUrl);
+      const native = `<${root}.acr>; rel="${ACP}accessControl", <http://www.w3.org/ns/pim/space#Storage>; rel="type", <http://www.w3.org/ns/ldp#Container>; rel="type"`;
+      pod.hooks.after = ({ url, method }, response) => {
+        if (url === root && method === "HEAD") response?.headers.set("link", native);
+      };
+      expect(await nested.checkPrivate(paths.log)).toBe(pod.get(paths.log).etag);
+      expect(publicProbe).toHaveBeenCalled();
+      expect(
+        pod.reads.filter((r) => !r.url.startsWith(root)).map((r) => [r.method, r.url]),
+      ).toEqual([
+        ["HEAD", storageRoot],
+        ["GET", storageRoot + ".acr"],
+      ]);
+      await pod.policy(storageRoot, rights(stranger, ["read"], "members"));
+      await expect(nested.checkPrivate(paths.log)).rejects.toThrow();
+      await pod.policy(storageRoot, rights(guest, ["control"]));
+      await expect(nested.checkPrivate(paths.log)).rejects.toThrow();
+      pod.hooks.before = ({ url }) =>
+        url === storageRoot + ".acr" ? new Response(null, { status: 403 }) : undefined;
+      await expect(nested.checkPrivate(paths.log)).rejects.toThrow();
+      expect(pod.writes).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe.each(models)("%s evidence boundaries", (model) => {
+  it("supports an older private profile pointer without preferences, refusing public aliases and unrelated destinations", async () => {
+    const pod = await draft(model);
+    await stored(pod);
+    const pointer: [string, string] = [SOLID.privateTypeIndex, indexes.index];
+    for (const links of [
+      [pointer, [SOLID.publicTypeIndex, indexes.index]],
+      [[SOLID.privateTypeIndex, pod.paths.log]],
+      [[SOLID.privateTypeIndex, otherEvent]],
+      [[SOLID.privateTypeIndex, indexes.index + pod.suffix]],
+      [[SOLID.privateTypeIndex, settings + "prefs.ttl/"]],
+    ]) {
+      pod.put(profile, await profileCard(...(links as [string, string][])));
+      await expect(pod.access.register(pod.guard)).rejects.toThrow();
+      expect(pod.writes).toEqual([]);
+    }
+    pod.put(profile, await profileCard(pointer));
+    await pod.access.register(pod.guard);
+    expect(pod.files.has(indexes.prefs)).toBe(false);
+    expect(pod.writes.every((w) => [indexes.index, settings].includes(w.url))).toBe(true);
+    expect(await registrations(pod)).toEqual([{ location: pod.paths.eventUrl, source: "private" }]);
+  }, 30000);
+
+  it("distinguishes actual zero-length responses from missing, partial or truncated data", async () => {
+    const pod = await offer(model);
+    const { access, assignment, paths } = pod;
+    for (const problem of [
+      "no-type",
+      "partial",
+      "truncated",
+      "short",
+      "oversized",
+      "invalid-utf8",
+    ]) {
+      const fresh = await offer(model);
+      fresh.hooks.after = ({ url, method }, response) => {
+        if (url !== assignment.brief || method !== "GET" || !response) return;
+        if (problem === "no-type") response.headers.delete("content-type");
+        if (problem === "partial") response.headers.set("content-range", "bytes 0-0/5000");
+        if (problem === "short") response.headers.set("content-length", "800");
+        if (problem === "truncated") {
+          response.headers.set("content-length", "42");
+          return new Response(null, { headers: response.headers });
+        }
+        if (problem === "oversized")
+          return new Response(" ".repeat(1025), { headers: response.headers });
+        if (problem === "invalid-utf8")
+          return new Response(new Uint8Array([255]), { headers: response.headers });
+      };
+      await expect(fresh.grant(), problem).rejects.toThrow();
+      expect(fresh.writes).toEqual([]);
+    }
+    pod.hooks.after = ({ url, method }, response) => {
+      if (url === assignment.brief && method === "GET") {
+        response?.headers.set("content-length", "0");
+        return new Response(null, { headers: response?.headers });
+      }
+    };
+    await pod.grant();
+    expect(await access.assignmentRights(idA, helperOne)).toMatchObject({
+      brief: { url: paths.assignment(idA).brief },
+    });
+  }, 30000);
+
+  it("accepts a complete listing without links or one with 'next' only inside a target address", async () => {
+    const pod = await draft(model);
+    const { access, paths, guard } = pod;
+    pod.hooks.after = ({ url, method }, response) => {
+      if (method !== "GET" || !url.endsWith("/")) return;
+      if (url === paths.folder) response?.headers.delete("link");
+      else response?.headers.append("link", '<https://host.example/next/page>; rel="describedby"');
+    };
+    await access.prepareEvent(guard);
+    expect(pod.writes).toHaveLength(0);
+  }, 30000);
+});
