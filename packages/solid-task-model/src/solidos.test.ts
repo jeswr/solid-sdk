@@ -109,3 +109,28 @@ it("requires a valid tracker link for recovery and checks dates without rolling 
   expect(parseTask(`${state}#b`, dataset)).toBeUndefined();
   expect(parseTask(`${state}#c`, dataset)?.dueDate).toEqual(new Date("2024-02-29Z"));
 });
+
+it.each([
+  "",
+  "@en",
+])("edits a repeated title or description %s without dropping the other values", async (tag) => {
+  const dataset = await read(`<#it> a wf:Open; wf:tracker <index.ttl#this>;
+    dc:title "First"${tag}, "Other"${tag}; wf:description "Before"${tag}, "Notes"${tag}.`);
+  const issue = new Task(`${state}#it`, dataset, DataFactory);
+  expect(issue.title).toBe("First");
+  expect(issue.description).toBe("Before");
+  issue.title = "Revised";
+  issue.description = "Updated";
+  const saved = await read(await storeToTurtle(dataset));
+  const next = new Task(issue.id, saved, DataFactory);
+  expect(next.title).toBe("Revised");
+  expect(next.description).toBe("Updated");
+  next.title = "Again";
+  next.description = "More";
+  const reread = await read(await storeToTurtle(saved));
+  expect(parseTask(state, reread)).toMatchObject({ title: "Again", description: "More" });
+  for (const quad of await read(
+    `<#it> dc:title "Again"${tag}, "Other"${tag}; wf:description "More"${tag}, "Notes"${tag}.`,
+  ))
+    expect(reread.has(quad)).toBe(true);
+});

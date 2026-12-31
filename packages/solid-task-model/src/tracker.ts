@@ -174,6 +174,7 @@ export function statusState(workflow: WorkflowDef, slug: StatusSlug): "open" | "
 export interface TrackerData {
   /** `dct:title` — the one required field. */
   title: string;
+  description?: string;
   /** `wf:issueClass` — the class the tracker's issues carry (defaults to `wf:Task`). */
   issueClass?: string;
   initialState?: string;
@@ -230,8 +231,17 @@ export class Tracker extends TermWrapper {
   }
   set title(value: string | undefined) {
     const predicates = [dct("title")];
-    if (issueText(this, dc("title"))) predicates.push(dc("title"));
+    if (issueText(this, dct("title"), dc("title"))) predicates.push(dc("title"));
     editIssueText(this, predicates, value);
+  }
+
+  get description(): string | undefined {
+    return issueText(this, wf("description"), dct("description"));
+  }
+  set description(value: string | undefined) {
+    const field = this.stateDocument ? wf("description") : dct("description");
+    const names = this.description ? [wf("description"), dct("description")] : [field];
+    editIssueText(this, names, value);
   }
 
   get initialState(): string | undefined {
@@ -454,7 +464,7 @@ export class Tracker extends TermWrapper {
     // Return a defensive COPY of the default — DEFAULT_WORKFLOW is a shared frozen
     // constant, so handing it out directly would let a consumer's mutation either
     // throw (frozen) or, pre-freeze, corrupt every future caller.
-    if (slugs.size === 0 || choices(this, this.issueClass).length) {
+    if (slugs.size === 0 || this.stateDocument || choices(this, this.issueClass).length) {
       const workflow = issueWorkflow(this);
       if (workflow) return workflow;
       if (slugs.size === 0) return cloneWorkflow(DEFAULT_WORKFLOW);
@@ -569,6 +579,7 @@ export function parseTracker(docUrl: string, dataset: DatasetCore): TrackerData 
     issueClass: doc.issueClass,
     workflow: doc.workflow,
   };
+  if (doc.description !== undefined) data.description = doc.description;
   if (doc.stateStore !== undefined) data.stateStore = doc.stateStore;
   if (doc.initialState !== undefined) data.initialState = doc.initialState;
   if (doc.assigneeClass !== undefined) data.assigneeClass = doc.assigneeClass;
@@ -601,6 +612,7 @@ export function buildTracker(docUrl: string, data: TrackerData): Store {
   // issueClass: a non-http(s) value falls back to wf:Task (the required default).
   doc.issueClass = isHttpIri(data.issueClass) ? data.issueClass : TASK_CLASS;
   doc.stateStore = httpIriOrUndefined(data.stateStore);
+  if (data.description !== undefined) doc.description = data.description;
   // A shared state document uses the pane's binary states unless a board was requested.
   if (doc.stateStore && !doc.stateStore.endsWith("/")) {
     if (data.workflow) doc.defineWorkflow(data.workflow);

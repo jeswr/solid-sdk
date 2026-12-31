@@ -137,6 +137,8 @@ without a fragment still selects only `#it`. Keep the original dataset when edit
 For an issue with an HTTP(S) `wf:tracker` link, the facade accepts a state class
 alone and reads `dc:title` before `dct:title`. It prefers plain text, then English,
 then other languages or a typed literal. Edits keep translations and other titles.
+If several titles in the same language compete, both spellings can carry the
+edited value so it is still selected after a reload.
 It also reads `dc:creator`, the inverse of `wf:dependent` and calendar days in
 `wf:dateDue`. `Task.dueDay` keeps the calendar date independent of the time zone.
 The generated model and the rules below still apply to unlinked tasks.

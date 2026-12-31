@@ -9,24 +9,30 @@ import { wf, xsd } from "./vocab.js";
 // issue-pane 4.1.0 edits dc:title and wf:description. A second spelling may be a
 // translation, a different title, or an old copy. Only change the displayed value
 // and exact copies. Prefer plain text, then English, then another readable literal.
-function literal(doc: TermWrapper, predicate: string): Literal | undefined {
-  const terms = storedObjects(doc, predicate).filter(
-    (term): term is Literal => term.termType === "Literal" && !!sanitizeText(term.value).trim(),
-  );
-  return (
-    terms.find((term) => term.datatype.value === xsd("string")) ??
-    terms.find((term) => /^en(-|$)/i.test(term.language)) ??
-    terms.find((term) => term.language) ??
-    terms[0]
-  );
+function rank(term: Literal): number {
+  if (term.datatype.value === xsd("string")) return 0;
+  if (/^en(-|$)/i.test(term.language)) return 1;
+  return term.language ? 2 : 3;
+}
+
+function literal(doc: TermWrapper, predicates: string[]): Literal | undefined {
+  for (const predicate of predicates) {
+    const terms = storedObjects(doc, predicate).filter(
+      (term): term is Literal => term.termType === "Literal" && !!sanitizeText(term.value).trim(),
+    );
+    if (!terms.length) continue;
+    if (terms.length === 1) return terms[0];
+    // RDF has no first title. Break ties with the value shared by the two spellings.
+    const copies = predicates.filter((p) => p !== predicate).flatMap((p) => storedObjects(doc, p));
+    const score = (term: Literal) => rank(term) * 2 + (copies.some((t) => t.equals(term)) ? 0 : 1);
+    return terms.reduce((best, term) => (score(term) < score(best) ? term : best));
+  }
+  return undefined;
 }
 
 export function issueText(doc: TermWrapper, ...predicates: string[]): string | undefined {
-  for (const predicate of predicates) {
-    const term = literal(doc, predicate);
-    if (term) return sanitizeText(term.value);
-  }
-  return undefined;
+  const term = literal(doc, predicates);
+  return term && sanitizeText(term.value);
 }
 
 export function editIssueText(
@@ -35,13 +41,20 @@ export function editIssueText(
   value: string | undefined,
   mirrorMissing = false,
 ): void {
-  const previous = predicates.map((p) => literal(doc, p)).find((term) => term !== undefined);
+  const previous = literal(doc, predicates);
   const text = value === undefined ? undefined : sanitizeText(value);
   if (text === previous?.value) return;
+  const replacement =
+    text === undefined ? undefined : doc.factory.literal(text, previous?.language || undefined);
   for (const predicate of predicates) {
     const terms = SetFrom.subjectPredicate(doc, predicate, TermAs.term, TermFrom.itself);
     if (previous && !terms.delete(previous) && (!mirrorMissing || terms.size)) continue;
-    if (text !== undefined) terms.add(doc.factory.literal(text, previous?.language || undefined));
+    if (replacement) terms.add(replacement);
+  }
+  // A second title in the same language would otherwise hide the edit after a reload.
+  if (replacement && issueText(doc, ...predicates) !== text) {
+    for (const predicate of predicates)
+      SetFrom.subjectPredicate(doc, predicate, TermAs.term, TermFrom.itself).add(replacement);
   }
 }
 

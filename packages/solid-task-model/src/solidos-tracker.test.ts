@@ -278,3 +278,47 @@ it("reads category priority and the original date even if an explicit time has n
   const other = new Tracker(`${url}#other`, tracker.dataset, DataFactory);
   expect(parseTask(`${state}#Iss42`, dataset, other)).toBeUndefined();
 });
+
+it("reads local state classes and action lists in a shared tracker without a disjoint union", async () => {
+  const tracker = await read(`
+    <#this> a wf:Tracker; wf:issueClass wf:Task;
+      wf:initialState <#status-waiting>; wf:stateStore <state.ttl>.
+    <#status-waiting> a wf:State; rdfs:subClassOf wf:Open;
+      wf:allowedTransitions ([ wf:final <#status-sent> ]).
+    <#status-sent> a wf:State; rdfs:subClassOf wf:Closed; wf:allowedTransitions ().`);
+  const id = `${state}#one`;
+  const graph = Task.buildIssue(id, tracker, { title: "Letter", state: "open" });
+  const entry = new Task(id, graph, DataFactory).withTracker(tracker);
+  expect(entry.status).toBe("waiting");
+  entry.state = "closed";
+  expect([...entry.types]).toEqual([`${url}#status-sent`]);
+  expect(parseTask(id, graph, tracker)?.state).toBe("closed");
+  expect(() => {
+    entry.state = "open";
+  }).toThrow(/not allowed/);
+});
+
+it("keeps a translated board description and other titles when changing the displayed values", async () => {
+  const board = await read(`${config}
+    <#this> dct:title "Shopping", "Groceries"; wf:description "Now"@en, "Maintenant"@fr.`);
+  expect(board.description).toBe("Now");
+  board.title = "Market";
+  board.description = "Tomorrow";
+  const again = await read(await storeToTurtle(new Store([...board.dataset])));
+  expect(again.title).toBe("Market");
+  expect(again.description).toBe("Tomorrow");
+  expect(parseTracker(url, again.dataset)?.description).toBe("Tomorrow");
+  for (const quad of (
+    await read(`<#this> dct:title "Groceries"; wf:description "Tomorrow"@en, "Maintenant"@fr.`)
+  ).dataset)
+    expect(again.dataset.has(quad)).toBe(true);
+});
+
+it("uses the issue pane description field for a new shared board", async () => {
+  const data = { title: "Errands", description: "On the way home", stateStore: state };
+  const custom = buildTracker(url, data);
+  expect(parseTracker(url, custom)).toMatchObject(data);
+  expect([...custom].some((q) => q.predicate.value === wf("description"))).toBe(true);
+  const local = buildTracker(url, { ...data, stateStore: new URL("issues/", state).href });
+  expect([...local].some((q) => q.predicate.value === dct("description"))).toBe(true);
+});
