@@ -350,6 +350,11 @@ it.each([
     expect(after.taskBudgets?.["configured:" + task]?.actions).toHaveLength(beforeActions + 1);
     const rows = f.ledger.entries().map(({ record }) => record);
     const go = rows.findLastIndex((r) => r.type === "gate-decision" && r.effectRelease);
+    // The record names the rule that let the payment go, not the one it was planned under.
+    expect(rows.slice(0, go).findLast((r) => r.type === "authorisation-decision")).toMatchObject({
+      actionDigest: pending.actionDigest,
+      matchedRule: "urn:rule:current",
+    });
     expect(rows.slice(go + 1)).toContainEqual(
       expect.objectContaining({
         type: "outcome",

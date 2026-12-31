@@ -194,6 +194,7 @@ window, then replay key.
 - **MW-13a. The numbers.** A configuration states its limits. One that states none has these. A
   message over one of them is refused with the code shown.
 
+  <!-- generated:limits from docs/specs/agent/formal by tools/answerable-spec. Do not edit here. -->
   | What is limited | Limit | Code |
   |---|---|---|
   | Octets of the signed document as received, attachments not counted (MW-26) | 65,536 | `bounds-exceeded` |
@@ -206,6 +207,7 @@ window, then replay key.
   | Time from `createdAt` to `expiresAt`, which is more than zero | 24 hours | `lifetime-too-long` |
   | Allowance for a difference between clocks, on both ends of the time window | 5 minutes | `not-yet-valid` or `expired` |
   | Messages from one key in any 60 seconds (CORE-E-12) | 64 | `bounds-exceeded` |
+  <!-- /generated:limits -->
 
   A receiver MAY set a lower limit on messages from one key. It SHOULD NOT set another of these
   lower without a configuration that says so, because a sender cannot know of it. The messages
@@ -302,6 +304,7 @@ agent needs to know which is in use.
   than the one it expects, so that a signature made for one kind of thing is never accepted for
   another.
 
+  <!-- generated:signature-types from docs/specs/agent/formal by tools/answerable-spec. Do not edit here. -->
   | What is signed | `typ` |
   |---|---|
   | A message | `awp-jsonld+jws` |
@@ -310,6 +313,7 @@ agent needs to know which is in use.
   | An approval statement | `awp-approval+jws` |
   | A representation statement | `awp-representation+jws` |
   | A principal's instruction to their own agent | `awp-principal-instruction+jws` |
+  <!-- /generated:signature-types -->
 
   A profile that adds a signed statement of its own names its `typ`. A statement in a format
   defined elsewhere, such as an OpenID Federation entity statement, keeps the header of that
