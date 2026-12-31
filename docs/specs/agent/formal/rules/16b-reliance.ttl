@@ -17,7 +17,7 @@
 
 under:reliance a ans:Applicability; rdfs:label "Reliance, every version";
     ans:coversVersion <https://answerableagents.org/ns/profile/reliance/precedence-rules/0.1>, <https://answerableagents.org/ns/profile/reliance/stated-confidence/0.1>, <https://answerableagents.org/ns/profile/reliance/corroboration/0.1>, <https://answerableagents.org/ns/profile/reliance/quality-certificate/0.1>;
-    rdfs:comment "Every configuration that selects a reliance profile version. The pinned text of the versions 0.1 has RL-8 and RL-9 in the same words as the current text.".
+    rdfs:comment "Every configuration that selects a reliance profile version. The pinned text of the versions 0.1 has RL-9 in the same words as the current text, and RL-8 without the two sentences of 30 December 2026 on one approval for two actions.".
 
 rule:reliance-by-choice a ans:CheckRule; ans:appliesUnder under:reliance; vs:term_status "unstable";
     ans:atCheck check:limits-approval;
@@ -29,6 +29,3 @@ rule:method-accepted-exactly a ans:CheckRule; ans:appliesUnder under:reliance; v
     ans:givesVerdict v:fail;
     ans:verdictReason r:method-not-accepted;
     rdfs:comment "The method of a statement is not itself on the list of accepted methods, a broader method being on the list or not, or the receiver does not know the method, or its policy excludes the method or one of its broader methods (RL-3, RL-9).".
-# Stated here and not beside the rule, because the rule stands in ../answerable-decision-semantics.ttl.
-# An action that depends on an unadmitted claim stops, unless the claim may be put to a person first.
-rule:dependent-action ans:givesWayTo rule:reliance-by-choice.

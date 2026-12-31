@@ -9,6 +9,10 @@ import { inspect } from "../src/run.ts";
 
 const OVERVIEW = `${SPECS}/00-overview.md`;
 const CORE = `${SPECS}/01-core.md`;
+const DECISIONS = `${SPECS}/06-decision-semantics.md`;
+const SEMANTICS = `${FORMAL}/answerable-decision-semantics.ttl`;
+const KINDS = `${FORMAL}/overview/message-kinds.ttl`;
+const OUTCOMES = `${FORMAL}/overview/outcomes.ttl`;
 const LAYERS = `${FORMAL}/overview/checks-and-layers.ttl`;
 const RULES = `${FORMAL}/rules/06-decision-semantics.ttl`;
 
@@ -23,40 +27,83 @@ async function faults(part: typeof rules, path?: string, before = "", after = ""
   return findings.map(({ where, what }) => `${where} ${what}`);
 }
 
-describe("the tables of the overview and of Answerable Core", () => {
-  it("say what the graphs say", async () => {
-    expect(await faults(foundation)).toEqual([]);
+describe("the tables of documents 00, 01 and 06", () => {
+  const tables = (changed: Record<string, string> = {}) =>
+    inspect([foundation], openContext(undefined, changed));
+
+  it("are what the graphs give", async () => {
+    const { findings, drift } = await tables();
+    expect(findings).toEqual([]);
+    expect([...drift.keys()]).toEqual([]);
   });
 
-  const second = "| Inbound 2. Trust framework | Authenticity, trust framework |\n";
+  const Registry = `${VOCAB}/answerable-registries.ttl`;
+  const row = "| Inbound 2. Trust framework | Authenticity, trust framework |";
+  const agreed = "| Commitments | `commitments` | What was agreed, and is it binding? |";
   it.each([
-    ["a layer of a check in the text", OVERVIEW, "Identity, authenticity, transport", "Identity"],
-    ["a layer of a check in the RDF", LAYERS, "layer:meaning layer:reliance", "layer:reliance"],
-    ["the order of the checks", OVERVIEW, second, ""],
-    ["the question of a layer", CORE, "What was agreed, and is it binding?", "What was agreed?"],
-    ["the name of a layer", CORE, "| `usage-control` |", "| `usage` |"],
-    ["the meaning of a kind", CORE, "| Decline, with a reason code |", "| Decline |"],
+    ["a row of the overview", OVERVIEW, row, "| Inbound 2. Trust framework | Authenticity |"],
+    ["a row of Core", CORE, agreed, "| Commitments | `commitments` | What was agreed? |"],
+    ["a row of Decision Semantics", DECISIONS, "| Final for this action. ", "| Final. "],
+  ])("a change of %s is found and undone", async (_, path, before, after) => {
+    const text = openContext().read(path);
+    expect(text).toContain(before);
+    const { drift } = await tables({ [path]: text.replace(before, after) });
+    expect(drift.get(path)).toBe(text);
+  });
+
+  it.each([
     [
-      "a row twice",
-      CORE,
-      "| `accept` | Accept identified terms |",
-      "| `accept` | Accept identified terms |\n| `accept` | Accept identified terms |",
+      "the layers of a check",
+      LAYERS,
+      "layer:meaning layer:reliance",
+      "layer:reliance",
+      OVERVIEW,
+      "| Inbound 5. Reliance | Reliance |",
     ],
     [
-      "a kind in the registry",
-      `${VOCAB}/answerable-registries.ttl`,
+      "a code in the registry",
+      Registry,
       'skos:notation "receipt"',
       'skos:notation "receipts"',
+      CORE,
+      "| `receipts` | State what was received or done |",
     ],
-  ])("a change of %s is a finding", async (_, path, before, after) => {
-    expect((await faults(foundation, path, before, after)).length).toBeGreaterThan(0);
+    [
+      "the question of a check",
+      SEMANTICS,
+      "Is this the least data that does the job?",
+      "Is this the least data?",
+      DECISIONS,
+      "| 3 | Disclosure | Is this the least data? |",
+    ],
+    [
+      "a clause that allows an outcome",
+      SEMANTICS,
+      "ans:allowedBy c:CORE-IN-19, c:CORE-IN-22 ; ans:only true",
+      "ans:allowedBy c:CORE-IN-19 ; ans:only true",
+      DECISIONS,
+      "| Hold for the principal | `ask-principal` | `ask-principal` | A hold (CORE-C-7) | CORE-IN-19 only |",
+    ],
+  ])("a change of %s reaches the document", async (_, path, before, after, file, printed) => {
+    const text = openContext().read(path);
+    expect(text).toContain(before);
+    const { drift } = await tables({ [path]: text.replace(before, after) });
+    expect(drift.get(file)).toContain(printed);
   });
 
-  it("rows in another order are a finding", async () => {
-    const third = "| Inbound 3. Mandate | Identity, delegated authority, trust framework |\n";
-    expect(await faults(foundation, OVERVIEW, second + third, third + second)).toEqual([
-      `${OVERVIEW}, table of checks and layers has its rows in another order than the RDF`,
-    ]);
+  it.each([
+    [
+      "two kinds have one position",
+      KINDS,
+      "kind:propose ans:position 3",
+      "kind:propose ans:position 4",
+    ],
+    ["a printed meaning differs from the definition", KINDS, "The answer to `d", "An answer to `d"],
+    ["an outcome has no place in the table", OUTCOMES, "[ ans:outcome o:refuse ]", ""],
+  ])("no table is given when %s", async (_, path, before, after) => {
+    const text = openContext().read(path);
+    expect(text).toContain(before);
+    await expect(tables({ [path]: text.replace(before, after) })).rejects.toThrow();
   });
 });
 

@@ -1,0 +1,27 @@
+# AUTHORED-BY Claude Opus 5.6
+# The order of the table of section 4.2 of ../../01-core.md. The kinds and their meanings come from
+# vocab/answerable-registries.ttl. The term is a DRAFT, NOT PUBLISHED (see ../terms.ttl).
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix kind: <https://w3id.org/jeswr/awp#kind/> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ans:printedMeaning a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Printed meaning" ;
+    rdfs:comment "The published definition as the table prints it, where the table sets a code in backticks. Only the backticks and the last full stop differ." ;
+    rdfs:range xsd:string .
+
+kind:describe ans:position 1 .
+kind:description ans:position 2 .
+kind:propose ans:position 3 .
+kind:accept ans:position 4 .
+kind:refuse ans:position 5 .
+kind:challenge ans:position 6 .
+kind:invoke ans:position 7 .
+kind:deliver ans:position 8 .
+kind:receipt ans:position 9 .
+kind:unsupported ans:position 10 .
+kind:indeterminate ans:position 11 .
+
+kind:description ans:printedMeaning "The answer to `describe`" .
