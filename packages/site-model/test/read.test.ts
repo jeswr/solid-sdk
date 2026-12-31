@@ -187,6 +187,11 @@ describe("readSiteModel errors", () => {
       /not a valid CsrfSource/,
     ],
     [
+      "a cookie CSRF source with two names",
+      `${HEAD} ; schema:potentialAction <https://a.test/m#op> . ${OP('; sab:csrfRule [ a sab:CsrfRule ; sab:csrfSource [ a sab:CsrfSource ; sab:sourceKind "cookie" ; schema:name "a", "b" ] ; sab:csrfTarget [ a sab:CsrfTarget ; sab:targetKind "header" ; schema:name "X" ] ]')}`,
+      /schema.org\/name> that a CsrfSource can't have/,
+    ],
+    [
       "an html CSRF source without a selector",
       `${HEAD} ; schema:potentialAction <https://a.test/m#op> . ${OP('; sab:csrfRule [ a sab:CsrfRule ; sab:csrfSource [ a sab:CsrfSource ; sab:sourceKind "html" ; schema:urlTemplate "https://a.test/" ; sab:attribute "value" ] ; sab:csrfTarget [ a sab:CsrfTarget ; sab:targetKind "form" ; schema:name "t" ] ]')}`,
       /not a valid CsrfSource/,

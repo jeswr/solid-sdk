@@ -6,7 +6,7 @@ import { createParseScope, type ParseScope } from "@jeswr/model-runtime";
 import type { Quad } from "@rdfjs/types";
 import { DataFactory, type Store } from "n3";
 import { SiteModelError } from "./errors.js";
-import { entities } from "./generated/model.js";
+import siteModel, { entities } from "./generated/model.js";
 import { ParameterLists } from "./lists.js";
 import { normaliseSchemaTerms, type ParseOptions, parseText, skolemise } from "./rdf.js";
 import type {
@@ -64,7 +64,27 @@ class Reader {
         `<${iri}> is not a valid ${name}: it is untyped, a field is missing or malformed, or its fields don't belong together`,
       );
     }
+    this.complete(name, iri, data);
     return data as DataOf<N>;
+  }
+
+  /**
+   * The generated model leaves out an optional value that it can't use. Here that would lose a
+   * part of what the author asked for without a sign, so such a node is refused.
+   */
+  private complete(name: EntityName, iri: string, data: object): void {
+    const subject = DataFactory.namedNode(iri);
+    const entity = siteModel.manifest.entities.find((e) => e.name === name);
+    const fields = entity && "fields" in entity ? (entity.fields ?? []) : [];
+    for (const { name: field, predicate } of fields) {
+      const stated = this.dataset.countQuads(subject, DataFactory.namedNode(predicate), null, null);
+      const value = (data as Record<string, unknown>)[field];
+      const used = Array.isArray(value) ? value.length : value === undefined ? 0 : 1;
+      if (used < stated)
+        throw new SiteModelError(
+          `<${iri}> has a value of <${predicate}> that a ${name} can't have`,
+        );
+    }
   }
 
   /** Read linked nodes in schema:position order (unpositioned last, then by IRI). */
@@ -130,7 +150,8 @@ class Reader {
 
   csrfSource(iri: string): CsrfSource {
     const s = this.node("CsrfSource", iri);
-    // The generated model has checked that the fields of the kind are there (sh:xone).
+    // The generated model has checked that the fields of the kind are there (sh:xone), and
+    // node() that each of them has a usable value.
     switch (s.kind) {
       case "cookie":
         return { kind: "cookie", name: s.name as string };

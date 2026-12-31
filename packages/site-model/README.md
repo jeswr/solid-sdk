@@ -39,6 +39,7 @@ with the `https://schema.org/` scheme throughout; readers normalise `http://sche
 | `Operation`, `Flow` | `sab:Operation`, `sab:Flow` (both `rdfs:subClassOf schema:Action`); `sab:actionType` (the schema.org action class), `schema:name` (label), `schema:description`, `sab:input`, `sab:effect`, `schema:position` |
 | `Operation.request` | `schema:target` a `schema:EntryPoint`: `schema:httpMethod`, `schema:urlTemplate`, `schema:contentType`, `sab:bodyTemplate`, `sab:header` (`schema:PropertyValue` name/value pairs) |
 | `Operation.session` | `sab:session` `sab:NoSession` or `sab:SignedIn` |
+| `Operation.writeResponse` | `sab:responsePolicy` a `sab:ResponsePolicy`, only on a write: where a success leads, the evidence it shows, and the reads that confirm it |
 | `EffectClass` | `sab:effect` `sab:Read` < `sab:ReversibleWrite` < `sab:IrreversibleWrite` < `sab:Payment` (concepts of `sab:EffectScheme`) |
 | `ActionOutcome` | Executor-authored `sab:ActionOutcome`: `sab:status` (`sab:Completed`, `sab:Failed` or `sab:Uncertain`), `sab:target` (operation/flow label), `sab:effect`, authorized payment total (`schema:price`, `schema:priceCurrency`), and optional created-item IRI (`schema:result`) with its trusted facts |
 | `Parameter` | `sab:Parameter` (`rdfs:subClassOf schema:PropertyValueSpecification`): `schema:valueName`, `sab:valuePath` (a predicate, or an RDF list for a sequence path, as in SHACL), `sab:range`, `schema:valueRequired`, `sab:location`, `schema:description`, `sab:option` (RDF list), `skos:example`, `schema:defaultValue` |
@@ -228,6 +229,7 @@ generator would need if one does.
 |---|---|---|
 | A site model is a variable-size graph (n operations, each with n inputs...). Composite entities have fixed fragments per node, so links are plain IRI fields and `sh:class` on links is dropped from the profile. | `src/read.ts` walks links; the normative shapes keep `sh:class`. | Composite links to repeated child nodes (sets of nested entities with minted subjects). |
 | `sab:valuePath` is a predicate IRI or an RDF list; `sab:option` is an RDF list. | `src/lists.ts` via `@rdfjs/wrapper` `RdfList`. | `rdf:List` field projection, and `sh:or` of IRI and list. |
+| Conditional payment amount/currency requiredness and the currency pattern on `ActionOutcome`. | Normative shapes and executor output checks; the generated profile keeps those fields optional. | A conditional rule that counts only usable values when it reads. |
 | `sh:pattern "^https?://"` on string-valued URL templates and the probe URL. | Kept in the normative shapes only. | A reviewed pattern guard for string fields. |
 | The shared `sabsh:LearnedActionShape` (`sh:node` from the operation and flow shapes). | Inlined into both shapes of the profile. | Flat `sh:node` conjunction. |
 | Field names `value` and `datatype` are reserved by the runtime. | Projected as `propertyValue` and `valueDatatype`. | None (a naming rule). |

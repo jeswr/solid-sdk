@@ -10,13 +10,13 @@
   },
   "inputs": {
     "ontology.ttl": "1f00cf715b3aa82e0e742aec65e156b14268ca334d5ff08b936f267ce386c75b",
-    "shapes.shacl.ttl": "be6fd7c118ac173eefaa3cef5508dc497dcbb673189207b8c66246e2f3c5384d",
+    "shapes.shacl.ttl": "63241e94343a0b77ec14fb87a96c2a47ab5804b84afa38c18c865c46360bdc30",
     "codegen.config.json": "a994504bcfb9ddb8ff68152413a0ee198e4f731b70da7395da38e4d427d7f44c"
   },
   "outputs": {
     "model.d.ts": "fb5617839ce67f029ed4e7b1440b345f2318693953e86cfb663113ee8dfa8b56",
-    "model.js": "0f93bfe69b4390952bb544db7c1fe3cba1f7f0904e7853ffadb639aab89c0148",
-    "model.json": "47a51754e310f0365ecadf676ead3d902edf6088f6fee74b2c0d84a9f8a4d800",
-    "shapes.ttl": "0e32f25c7faf2460dd7f85fdd83a55efee32ba7deceb13a8c77d5c6161e617a1"
+    "model.js": "cd8ea756f4cb2d5ca2e75218209d1ec7ac18604281df12ac425ebf7f22bac11d",
+    "model.json": "8aabc6d124df1265e5db48f1c9cab6da5a4d08d1077316db7ae7fc505f8fae43",
+    "shapes.ttl": "62cbf50e373efb84b1afd0324ca2b7be25159ba55ccce6aeb1b4198b432cd741"
   }
 }

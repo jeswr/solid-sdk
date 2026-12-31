@@ -24,78 +24,6 @@ const manifest = {
       "typeIris": [
         "https://jeswr.org/ns/site-action#ActionOutcome"
       ],
-      "invariants": [
-        {
-          "shape": "https://jeswr.org/ns/site-action/codegen-shapes#de77b9b1f1d4589817e541d62ff836026073243631dd0f187b7429eb8bcae047-ActionOutcomeShape",
-          "severity": "Violation",
-          "expression": {
-            "op": "or",
-            "expressions": [
-              {
-                "op": "and",
-                "expressions": [
-                  {
-                    "op": "values",
-                    "path": "https://jeswr.org/ns/site-action#status",
-                    "where": {
-                      "terms": [
-                        {
-                          "kind": "iri",
-                          "value": "https://jeswr.org/ns/site-action#Failed"
-                        },
-                        {
-                          "kind": "iri",
-                          "value": "https://jeswr.org/ns/site-action#Uncertain"
-                        }
-                      ]
-                    },
-                    "every": true,
-                    "min": 1
-                  }
-                ]
-              },
-              {
-                "op": "and",
-                "expressions": [
-                  {
-                    "op": "values",
-                    "path": "https://jeswr.org/ns/site-action#effect",
-                    "where": {
-                      "terms": [
-                        {
-                          "kind": "iri",
-                          "value": "https://jeswr.org/ns/site-action#ReversibleWrite"
-                        },
-                        {
-                          "kind": "iri",
-                          "value": "https://jeswr.org/ns/site-action#IrreversibleWrite"
-                        }
-                      ]
-                    },
-                    "every": true,
-                    "min": 1
-                  }
-                ]
-              },
-              {
-                "op": "and",
-                "expressions": [
-                  {
-                    "op": "values",
-                    "path": "https://schema.org/price",
-                    "min": 1
-                  },
-                  {
-                    "op": "values",
-                    "path": "https://schema.org/priceCurrency",
-                    "min": 1
-                  }
-                ]
-              }
-            ]
-          }
-        }
-      ],
       "subject": {
         "convention": "self"
       },
@@ -157,9 +85,7 @@ const manifest = {
           "kind": "literal",
           "datatype": "http://www.w3.org/2001/XMLSchema#string",
           "maxCount": 1,
-          "guards": {
-            "stringPattern": "upper-alpha-3"
-          }
+          "guards": {}
         },
         {
           "name": "result",

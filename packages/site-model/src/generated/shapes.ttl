@@ -8,15 +8,16 @@
 @prefix skos: <http://www.w3.org/2004/02/skos/core#>.
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
 
-shapes:05660214cf94d1182e535173765cc40ff7377e4e2351ac8278a96378b3d2b6f2-n49 rdf:first sab:ReversibleWrite;
-    rdf:rest shapes:dcc59eae2f6d92b8687be0182d614a35f68a9c9cbd9b857a428f2521611e6148-n93.
+shapes:0159adc4c784076b620fcb23ae0f95b934639422a24a3b2f551b8789c4cc01c5-n9 sh:hasValue "identity";
+    sh:path sab:bindingKind.
+shapes:04738de563cb802a612236b1e7d7feccb24991fefdab3b253050522fb8841a4f-n51 sh:minCount 1;
+    sh:path schema:value.
+shapes:05a33aa5becdb81f80f34eb5e092b24becf93c05fe08151ef2703d8b738a7361-n49 sh:hasValue "html";
+    sh:path sab:format.
 shapes:063efaeeb257987e810a671a553198e62ab496777d7aa6c3dd697f3b841805d4-ResponsePolicy-readBack sh:maxCount 1;
     sh:name "readBack";
     sh:nodeKind sh:IRI;
     sh:path sab:readBack.
-shapes:06def8fed9322ebccbe90f5f324cec462eee9de325304cf61d1d1db09993797a-n79 sh:property shapes:51e132306a294695e2d38d16cc0fa37ba55a5564e85cade43ab540b29a0218c5-n48, shapes:52833dafcc5a41a56123086f8f2c85c5589e0dc6bd61c05d616a106f85e5df10-n29, shapes:b5551940694d93f32d7a170c970854408a1a2ab20329e1a60a3666a3b3801120-n31, shapes:e88dbacd43553ce16ce2001817476b4d5b6a01fdfcd260627346d34b5d1a35ba-n60.
-shapes:07b9001d55c36918f00a95fa873158a5dae82213c1e3f3e24b301d6bdad0fab4-n5 rdf:first sab:ReversibleWrite;
-    rdf:rest shapes:4f9cf824f2181542e519087cc2fab501040ddaed8d223d3255152c990c5b2426-n46.
 shapes:0841e4ec6cf5fa1c35d3cbc9c59001efe83dabc9401cf2bd59053637771f0a2b-ScopeConstantShape a sh:NodeShape;
     sh:property shapes:099ad7a8a13e08e1b678bee49b88fcaffb91dcb5116119ee532c2062db302461-ScopeConstant-value, shapes:52df90ede098caa9305dd9148874c35a9d4c569aaa564dc9a746e373733ea3c5-ScopeConstant-location, shapes:9936368e7d72e9b5a7813bb31348e8cac1b4c2c1569f9d95c8b9144360a856f9-ScopeConstant-position, shapes:b3f98336357af4179b76f00a29c9df464aa1d6f125e8a086b1bbd9f75716c940-ScopeConstant-name;
     sh:targetClass sab:ScopeConstant.
@@ -28,13 +29,15 @@ shapes:099ad7a8a13e08e1b678bee49b88fcaffb91dcb5116119ee532c2062db302461-ScopeCon
     sh:minCount 1;
     sh:name "sent";
     sh:path schema:value.
+shapes:0a5c3edbbe5d6c12bdaac5f0400085fb5558926fffa4f59f49eb7f5fd1824102-n107 sh:property shapes:1f30ff7f1a17c194fb484c2b7f02115e1b602ea55bae93e2742e3fc789f41d69-n90, shapes:4812976b9f4f7f38cf9f157ac93ebd669993d27680f98d02716713f5afc5f408-n78, shapes:943d46ce62a58c28023a234137b695cf7e413d374fe758dcf2d6c606441b406a-n27, shapes:cf0701afeb17c2d96aa410536794d0726556e96363c8dbd13e3b57ef7b9f18cc-n20.
+shapes:0a8591dcded4e373bf199283fc67863c2e1d1cf29aa08106157b433cd77e4907-n70 rdf:first "json";
+    rdf:rest shapes:27a1dc5df66998fbed03cc9f084d3c7266e5990f7cb1866786be3290b39f3d24-n34.
 shapes:0b25ebce450081847f689945584804ad8d3022c468a040bce8068c56c4675825-ActionOutcome-priceCurrency sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "currency";
-    sh:path schema:priceCurrency;
-    sh:pattern "^[A-Z]{3}$".
-shapes:0cf4dd5b9b015f8c565d5124026f967cc633d28f02ce2ceaa06bae4d92fddcef-n92 sh:hasValue "json";
-    sh:path sab:sourceKind.
+    sh:path schema:priceCurrency.
+shapes:0d5fab2fc2a3315d0cfcc859f73e8f8feb22369d17394c6f565eaeed77e280ed-n85 rdf:first "identity";
+    rdf:rest shapes:1618c0a71ff5e5134fe4583e417ec0fae154050555c8fe3be0f865f753c8d61a-n73.
 shapes:0dc093a8505aad28f90754450d53905ee79fe3cd89d7ccd9ab24eb3fa863009e-Extraction-idField sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "idField";
@@ -42,13 +45,13 @@ shapes:0dc093a8505aad28f90754450d53905ee79fe3cd89d7ccd9ab24eb3fa863009e-Extracti
 shapes:0e230623afe19b2c5df6993a4d2f7966650415f8d7375685e16de77969e8a1e9-CsrfSourceShape a sh:NodeShape;
     sh:property shapes:3f8334012ff03a8d0d8d93c7ac1ab88356120d717d65b1b6390db59f0b4d7560-CsrfSource-name, shapes:48cc1ee3addabb09a5b288d3759c21abde42d2f5b0988bbe177e36be41158564-CsrfSource-pointer, shapes:60082839dde207825d3e900fdad5e4e146d9c16ad2ec7e70badf6b6ba9b89870-CsrfSource-selector, shapes:899ec3a101668a3ac572d861e9860effb9fc427d8a097b135db4b5e81b76f314-CsrfSource-sourceKind, shapes:9f5ded86ac78250c4eddae11e7c67fa77bec398427d91e64045d9b62f7029c47-CsrfSource-attribute, shapes:ec48893734595299d91a5ea3f2136d92efa9f45ea2e636fcbb23b70a3c97ecc0-CsrfSource-urlTemplate;
     sh:targetClass sab:CsrfSource;
-    sh:xone shapes:3a8dd110f47619c3450c49e953aa293e10a094a3fce7f56d9ba0b5a9387a8696-n45.
+    sh:xone shapes:567cf9947ab0097af93fb337ff4d607d32fa5aa57d4a6af670fbb589df1a5ba2-n23.
 shapes:0ea41bfef1925a62f43dd0d64be09eb688b17b619905cee89d017adb49b12fe4-InputChange-numberSuffix sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "suffix";
     sh:path sab:numberSuffix.
-shapes:0fbc34519f463f01da88e526722cf8d8609185a7bcb4189673b16211d2bd71fb-n90 rdf:first "query";
-    rdf:rest shapes:56db17b6c016dd647ed9a7a39439847b821681a36f493824b8dbcd9ef0d4ce25-n115.
+shapes:0f0189e618016b992e988bd416eb0dd6bebabe41fcc3527f1078fadce34c4c54-n18 rdf:first "form";
+    rdf:rest shapes:8e46734d99557e9c738bb344171368e00270a9bb1dbe0af5e254c44babae8e9f-n16.
 shapes:112a145e6c88c1c4e844051cc64e1bbbe754eee30f04cb13ca52d73388e91200-ConstantChangeShape a sh:NodeShape;
     sh:property shapes:4b3e048df3150dcf7bc44929d26493f2abe3d658a8fdd172585573f6fdec2395-ConstantChange-fieldProperty, shapes:b090d7362c227b9d06b5e748eba42fa6ab8b507bbbfb56f1bb58690ae8442f01-ConstantChange-value, shapes:ba6fcecf6a3ab3041af85c9bfc8e7d75af94468a0adeabeaf4dbf453ca6dde8a-ConstantChange-name, shapes:fa83a216c3f8bf028e4efd7a79a8799b834c0b6208d2dd6e24f4167a46cd22bf-ConstantChange-position;
     sh:targetClass sab:ConstantChange.
@@ -56,46 +59,46 @@ shapes:127da6f4e1320d45abfe20b2a27293d0919f7e8631c6cae5a9f7a9a4283487bb-Operatio
     sh:name "writeResponse";
     sh:nodeKind sh:IRI;
     sh:path sab:responsePolicy.
-shapes:129f4839d557946a7375a24da162054d0e4533ec1588064f1361632192c36413-n14 rdf:first "multipart/form-data";
-    rdf:rest rdf:nil.
-shapes:13c67861e807d0135b565e7b579f3551bd05b3e006c00729d72a46d3a27f07ff-n107 rdf:first sab:ReversibleWrite;
-    rdf:rest shapes:732bc21b9d3a171119982256b1b0c54080386a196c36354da3972e0979c55c89-n111.
 shapes:14623cb80b053f177a7a8905386a43987afd92f0f879fc50ae64791515dd9fc3-EntryPoint-urlTemplate sh:datatype xsd:string;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "urlTemplate";
     sh:path schema:urlTemplate.
-shapes:155ecec4a2ff4f115d0afde912f60673f0c63fd2ac64f8067352a283243862d0-n3 rdf:first sab:ReversibleWrite;
-    rdf:rest shapes:7941f296362b22c211be3f3859a3a04cfdbf93077e3864cf62d50956fc67bbcd-n109.
+shapes:14d163c3aaf0931020bb84e99d046c43c6939f75bf31fe5e6c6e38d81bec5d25-n28 rdf:first "header";
+    rdf:rest rdf:nil.
 shapes:160a25b9f16f8677fa877190f6e67aaf83c97f79a4efadea07f9ba222e6ed5f5-RefreshRule-urlTemplate sh:datatype xsd:string;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "urlTemplate";
     sh:path schema:urlTemplate.
-shapes:18b90b9fe195c98499f68a579683c92e6ac5fc44e4d353fa16c15759394ed65c-n0 rdf:first shapes:99ca2e07eef48ac82fc1563968e6fe7bbee780a8b89a5ad9e0492705959e0b72-n36;
-    rdf:rest rdf:nil.
-shapes:198cb6a7f2e186f40ecbe44d897774ab00ac5ec85d25b8b0bc75767d7be2c354-n63 rdf:first "html";
-    rdf:rest shapes:ec9d4bb5f72578e26d87e9cc7c87f2173791c830a91d9d46d1d0149ff3c901ef-n65.
-shapes:1a1502d5bfdc81f2e0bf0d57fc076551ebba0241beb82f40ea77ebae5b88cf16-n34 sh:maxCount 0;
-    sh:path sab:attribute.
+shapes:1618c0a71ff5e5134fe4583e417ec0fae154050555c8fe3be0f865f753c8d61a-n73 rdf:first "input";
+    rdf:rest shapes:456de0400b898e7c131c986062a68a0bb691d5e49a051578b00ccf082767855f-n0.
+shapes:175a0271b90f402c8ec1438ebd584663e67c16ebb89c1cb756159d3ac3aac9ac-n79 sh:property shapes:1cd7eb39a81132f3a97fff47695cf7995e2554265be359ca276a2a4b47b8c7cc-n92, shapes:3cad4e10b2d4ab83e7d6a507384947b3613f719d641540df14e4622d621c5a0a-n12, shapes:47cb3fa317efb532b5abe553be257506c47297e3a75ee5b3f22c687314f4c607-n46.
 shapes:1b1ba4bed1d7ee0def24c8111f05c07f7cae05529fcb1b271e0d1c3b3cc194e7-Flow-wasDerivedFrom sh:name "derivedFrom";
     sh:nodeKind sh:IRI;
     sh:path prov:wasDerivedFrom.
-shapes:1b99df83b451f2ee150edfd286f34ab8a534958fdcd500426ce511f80431b442-n83 rdf:first "manual";
-    rdf:rest rdf:nil.
-shapes:1cb4f3a3526b86da59c46d54873d855642a564a4a308a3f12a75499f2a473830-n117 rdf:first sab:Uncertain;
-    rdf:rest rdf:nil.
-shapes:1cec977ed12ada6168be79bbcb94783d9422a36bbd6bee75a202418bbb83cf05-n41 sh:property shapes:48cdbe3ca7ff9d23ac105fd12f4fe75f68303c1422e2734bb3f83dd2adc14988-n78, shapes:fcb7acfe842074537129f963a6b188a123b295ed4823d4848deb74d3b35aba8a-n88.
+shapes:1c41240cfc6818fcb3a67088f1a6b003440f8143d6fcddadca21ef6503c0d0d1-n29 sh:maxCount 0;
+    sh:path sab:attribute.
+shapes:1cd7eb39a81132f3a97fff47695cf7995e2554265be359ca276a2a4b47b8c7cc-n92 sh:minCount 1;
+    sh:path schema:name.
+shapes:1db4ac26c01dbf555e7e9138c49b40f1c0799b1e1fce1162961618250f38189d-n65 sh:minCount 1;
+    sh:path schema:urlTemplate.
 shapes:1e1d1adcf0cc9e4c85c63551ff215d5f2211dd1a7336aa66fe3c7c0608f320e2-FieldRule-selectorPath sh:datatype xsd:string;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "path";
     sh:path sab:selectorPath.
+shapes:1f30ff7f1a17c194fb484c2b7f02115e1b602ea55bae93e2742e3fc789f41d69-n90 sh:minCount 1;
+    sh:path sab:attribute.
 shapes:20a6dd76555da3d24144c0c8298224bb8064eec975dad555d63446bc1fa544fb-CsrfRule-csrfSource sh:maxCount 1;
     sh:minCount 1;
     sh:name "source";
     sh:nodeKind sh:IRI;
     sh:path sab:csrfSource.
+shapes:20bb998e1daa56accf70de2e14b00e91d510bd1f29b3e9fd4327ce9d72561c7f-n4 rdf:first "PUT";
+    rdf:rest shapes:31d15a8d22cb6b7165dabd063cb062c42d7c96b960f4110a4538aee4f2119fa9-n26.
+shapes:2142bb23af7254ba84f0ad0bfd686d9b57ae08b9f7a5b47d50975011f5fb8672-n6 sh:hasValue "cookie";
+    sh:path sab:sourceKind.
 shapes:2157ddd811bd954458554dd853a4a0a7827cfc0d19e5eee44b7ea089cc4ac001-InputEvidence-inputName sh:datatype xsd:string;
     sh:maxCount 1;
     sh:minCount 1;
@@ -114,12 +117,18 @@ shapes:230432bcb77bb6ad271a9518ec9a74db2e28bf94a75428bfb596406d453b8d7a-Verified
 shapes:23705421b6b0a4f28d2e54b29d6853ce9f9753cc2fc5752bd01b9eb4c32226c7-Operation-csrfRule sh:name "csrf";
     sh:nodeKind sh:IRI;
     sh:path sab:csrfRule.
-shapes:25383b62895feebfaec4901938235abd6dc80174c14100e4cfb81c5fdf465197-ActionOutcome-effect sh:in shapes:155ecec4a2ff4f115d0afde912f60673f0c63fd2ac64f8067352a283243862d0-n3;
+shapes:2504fc8c8c82d65784a2055be8099580391098dff940ad0f2fd61ca5706055f4-n21 rdf:first "json";
+    rdf:rest shapes:2c70d75d26f1223cb05b88374e54b12d8ca58d5bc6c73db0d89b12a79dcb8bc2-n82.
+shapes:25383b62895feebfaec4901938235abd6dc80174c14100e4cfb81c5fdf465197-ActionOutcome-effect sh:in shapes:7d5d80f53f896c77c9d4551d6578d1fb01f11b620b21c5a2751ef25933683ba8-n105;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "effect";
     sh:nodeKind sh:IRI;
     sh:path sab:effect.
+shapes:25858171ece3793ed599476b417af1f1cc0511cf28fb1e5df31436108fe88d2e-n52 sh:minCount 1;
+    sh:path sab:numberSuffix.
+shapes:258ea548df6f04c111f5a7e3ec1bcf795a07244569df6762c2d64b1067c5b89b-n54 rdf:first "html";
+    rdf:rest rdf:nil.
 shapes:25ad84f32517545e38f2b4f4de0337daf563cdd9aa13f3ec99831fa3b3729867-ReadBack-identityPattern sh:datatype xsd:string;
     sh:maxCount 1;
     sh:minCount 1;
@@ -130,9 +139,10 @@ shapes:25ef1a869647ee98896913dcd0c7234d1440f5e789df14db3ef6f8d21ebea472-SiteMode
     sh:name "site";
     sh:nodeKind sh:IRI;
     sh:path schema:url.
-shapes:28c01f26304cbc3a6878e22f590ec293471b7505e5565a67af996bfefa4b0607-n121 rdf:first "value";
+shapes:27a1dc5df66998fbed03cc9f084d3c7266e5990f7cb1866786be3290b39f3d24-n34 rdf:first "meta";
     rdf:rest rdf:nil.
-shapes:293a861a9fdccf2da7e5ea442bbc81fecb84d74ced78fa102aa9fe599da49486-n61 sh:property shapes:8a9fca65c0ed92f2d69721fcc9377653e906395e245bd0092c5eaf444d5d8596-n72.
+shapes:29ea5572111a8ab143e346a0a6997b3b8e60e60d9bdc103b63e32d6e15697151-n32 rdf:first "js-analysis";
+    rdf:rest shapes:e033f8d05c27dbfe3bbb2134050265242b2b485a1c09828579f3be1ad41e0f5d-n8.
 shapes:29f13f78944fc7de00582c498580b61ce70498774bd7e725a1524b1148550e1f-Operation-actionType sh:maxCount 1;
     sh:minCount 1;
     sh:name "actionType";
@@ -152,32 +162,34 @@ shapes:2b674e42575dce9c64e3d3769a7af199b2cfd15fd1322d96dedee62343ec706f-Response
 shapes:2b77853d2207ebbfad34f31fb87aa1b78670a0063ed6191e40fefc398bfdf841-EffectCheck-constantChange sh:name "constantChanges";
     sh:nodeKind sh:IRI;
     sh:path sab:constantChange.
+shapes:2bec320b2f7d005c6ca7c3bb39b327e74a6dd2ec71db31477aaebed54d862e6d-n103 rdf:first "header";
+    rdf:rest shapes:aa4b39634ae206597ee1042dab2fe19b4e4d991c0d5169348e6456d5bc8f325e-n35.
+shapes:2c70d75d26f1223cb05b88374e54b12d8ca58d5bc6c73db0d89b12a79dcb8bc2-n82 rdf:first "html";
+    rdf:rest rdf:nil.
+shapes:2cab5721cab15382d53d28c51074c6f10736d7a6eba3ab6a71aa316af973dfb0-n98 rdf:first "login-envelope";
+    rdf:rest rdf:nil.
 shapes:2d442f8884f9b63dc4573d20c120e86e17c338f4927ef47b43eb747c76a90169-EffectCheck-identityPattern sh:datatype xsd:string;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "identityPattern";
     sh:path sab:identityPattern.
-shapes:2da387bf155982729ee849089cb6b4d94ebc7ba49f7ab888dca49cedf82e66b4-n81 rdf:first shapes:e24425d2c0c90f611f997d4723408c644417c602581fc0b3f6ac61213f3772f5-n25;
-    rdf:rest shapes:aa583eb28a9921b6cfeda250657bec1024d512b8becbfa6b3a25a9348dd5edc3-n122.
 shapes:2e318e405019551ff7252479380c7ab9dab5fa81ad7118aaf4677b57c8313a2b-Operation-input sh:name "inputs";
     sh:nodeKind sh:IRI;
     sh:path sab:input.
+shapes:2f735b97b21fadc40b2b29447fb1c00569f1e56f2a5ae582390ac9afe95e2742-n104 sh:property shapes:1db4ac26c01dbf555e7e9138c49b40f1c0799b1e1fce1162961618250f38189d-n65, shapes:f3f1278ebddc8c6593c6bb98dd62a4de707a110754ffda8087494b33122700f2-n45, shapes:f4f18d57b050dbf4bd5e7360d414785dde2d4a16b1db4b678b46cec40bcef310-n19.
 shapes:2fa3439ec4a1e8b82d9f9c5e359449bef5b4726759243eb73ad26671607ed0bd-SuccessMarker-value sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "expected";
     sh:path schema:value.
-shapes:3048e7bd18f94c831eba4b8e6923a0db4fd1fb52e5523e085c7796c56c7c98a6-n4 rdf:first shapes:293a861a9fdccf2da7e5ea442bbc81fecb84d74ced78fa102aa9fe599da49486-n61;
-    rdf:rest rdf:nil.
-shapes:30bbd54fa0b4d4a8e5660dd50b27e65fa88e4ab39acbd46aeb0d9179ebb4b122-n51 rdf:first sab:Payment;
-    rdf:rest rdf:nil.
-shapes:31bb8839a548196d893951880bde5cb8affec26452e5a302ad082e87a9668686-n30 sh:property shapes:924fc1f7dce465f07772a5cc391e114ad49bcf43da3725546c154f6a1f5c541a-n47, shapes:eddc02889b14cb1cff88018d2d918301cbcf41331554158c6ce3b8178cb20fab-n123, shapes:ef010991fb1c32acdfbf46aa9ba98b441d7e6352e987f87cbea19656223a77c7-n9.
+shapes:31d15a8d22cb6b7165dabd063cb062c42d7c96b960f4110a4538aee4f2119fa9-n26 rdf:first "PATCH";
+    rdf:rest shapes:a4e140fa58c5c44e7a47b3a8926a32387e7de557c174b5fcab1843f146a384a9-n22.
 shapes:324164be0996fe2de47b09f97d8bdaff154ca9ded74a365542956b4042eb6853-SessionCheck-refusal sh:maxCount 1;
     sh:minCount 1;
     sh:name "refusal";
     sh:nodeKind sh:IRI;
     sh:path sab:refusal.
-shapes:33243699701c023c7baf745463d68043774225dea7e56afe1fa7698bcc7dde57-n58 rdf:first "form";
-    rdf:rest shapes:a8c653a153bec3a58e1816bdc7b807a1a855cbe6799b21dff23f78c67ed05ca7-n37.
+shapes:33653be0e4b183c3c7b98145b8f0da625a9e6712939c19bdbcd548efbf9d9388-n42 rdf:first "authentication-status";
+    rdf:rest shapes:8d6d2a6f9c185f11304f4ae53837684bf4b014193d1467b46a2f9d5a0e8825f5-n63.
 shapes:33c651d9aa2c629d9733255aa59fd9c8d012dc320962c260c7f71a8db907d1e9-FieldRule-untrusted sh:datatype xsd:boolean;
     sh:maxCount 1;
     sh:name "untrusted";
@@ -187,8 +199,8 @@ shapes:34a22143b98e2631cd4df9545c8e031aabc3e0808fe950f07bab5c1b4095b876-Flow-nam
     sh:minCount 1;
     sh:name "label";
     sh:path schema:name.
-shapes:358766c79e2e361edc1e600485e91e7aa32819ac4244edc93cfdec895832c476-n86 rdf:first "POST";
-    rdf:rest shapes:dd6aa242d208e248c47ead417b8ff9d129853dcf53d2b09e8c8f035f02d1f01c-n16.
+shapes:3524f43e3cbaf07be195da61bdbf163f76a26de018eccdf19b779e893b23ce22-n47 rdf:first shapes:2f735b97b21fadc40b2b29447fb1c00569f1e56f2a5ae582390ac9afe95e2742-n104;
+    rdf:rest shapes:ec05901cc022f2215c3991dff6cef973c591077cf20e187e4a6e6093c15960dd-n108.
 shapes:359ccdf6547baca3da6f0ba1d01bb65226993439368fed51658f71f1e89292f7-ResponseBinding-name sh:datatype xsd:string;
     sh:maxCount 1;
     sh:minCount 1;
@@ -204,6 +216,8 @@ shapes:36319e5591a22c932f12fb34b2bf08ccff1e17fd03259d14adb21985d6acb25a-ReadBack
     sh:name "operation";
     sh:nodeKind sh:IRI;
     sh:path sab:operation.
+shapes:36edb0ab32b850dbf7aa3e752623f25035a347b395af6922d11c1aba58d131c0-n43 rdf:first "manual";
+    rdf:rest rdf:nil.
 shapes:37319d54de4ed6cd1716c3127937bbcf9b717b2097c9c635ce58e8364dfad352-LoginRoute-sessionCookie sh:datatype xsd:string;
     sh:name "sessionCookies";
     sh:path sab:sessionCookie.
@@ -211,10 +225,6 @@ shapes:374491cfe0a298ad84371743bf76d6e0c0002127190cb94d5c69f8039bfe3724-SuccessM
     sh:maxCount 1;
     sh:name "attribute";
     sh:path sab:attribute.
-shapes:374b86a67c201641b2686b574d56426b4503637bac28ed82ea769369b5bfcfb1-n101 rdf:first "json";
-    rdf:rest shapes:bcccc19151a46c01b1f5a648cc5810b6857fee20bedcd6c249e44df00dbfa60b-n38.
-shapes:376095ce6bb51e635c9951bff01a6aff005216360c4a5afe2bcc9786b27980a9-n104 rdf:first sab:Read;
-    rdf:rest shapes:05660214cf94d1182e535173765cc40ff7377e4e2351ac8278a96378b3d2b6f2-n49.
 shapes:37e20fcb8d41bfe923eab0199cec3fee2d6a9916a5b9f8c93101f9ee1ae1607c-ReadBackShape a sh:NodeShape;
     sh:property shapes:25ad84f32517545e38f2b4f4de0337daf563cdd9aa13f3ec99831fa3b3729867-ReadBack-identityPattern, shapes:36319e5591a22c932f12fb34b2bf08ccff1e17fd03259d14adb21985d6acb25a-ReadBack-operation, shapes:382b68e332266e671cd01eb1dd85ac234ed18c49b687e0427c399a12df8b1c73-ReadBack-identityAlias, shapes:95a8fc92d98383bf5ac2521d639bba2683d01b8aa1e1d76b76ca831f316f636d-ReadBack-responseBinding;
     sh:targetClass sab:ReadBack.
@@ -224,36 +234,34 @@ shapes:382b68e332266e671cd01eb1dd85ac234ed18c49b687e0427c399a12df8b1c73-ReadBack
 shapes:38c87c65e9d3f3e87b757c2cdac0343044a84880177d9e1285bbd50e6e37d1fe-EffectCheckShape a sh:NodeShape;
     sh:property shapes:2b77853d2207ebbfad34f31fb87aa1b78670a0063ed6191e40fefc398bfdf841-EffectCheck-constantChange, shapes:2d442f8884f9b63dc4573d20c120e86e17c338f4927ef47b43eb747c76a90169-EffectCheck-identityPattern, shapes:62318e4733591999e620848b24930f12aa7ca61f83dfdab2bc8a11464df7793b-EffectCheck-identityAlias, shapes:6ed20e4f71b46ffea14cfbfdaebaf55845bbb0cbe88d3ceba52ee2ce3d38854d-EffectCheck-identityInput, shapes:7a97be5200d0c1f18b2c1970e3be25df79318d2a5d2f54a5b05d28a208353c80-EffectCheck-operation, shapes:b7ea30217641746359d0b4bb6bf409d1fdfbdda5285284867115a9c172cd5451-EffectCheck-notFoundSignature, shapes:c24bd13d546a818d4ae9bbe08149496d4e434b1965cb4f2c3c272e972a9304be-EffectCheck-responseBinding, shapes:c7b879cf7a2f52f9100751338e14e3f4d125942c28f3239d667e08ddfe3b169a-EffectCheck-scopeConstant, shapes:cdec76da7c459d8b51f1799d86a626ab08b0776711bf1cf115cb4edce986583e-EffectCheck-inputChange, shapes:cf619fc475a5ac8122b782ff524fe3d7ea9f171a1b06f40f0c060e5305c8da7b-EffectCheck-displaySlug, shapes:d051e11d4c3fe9edba587f24836c42374bfcc4f5308b8cf3345734e2d84addcf-EffectCheck-sessionCheck;
     sh:targetClass sab:EffectCheck.
-shapes:38db533cc77507899c6b11334d2203d2f0ad3027c879209f5ed210ec7b4cbfc1-n26 rdf:first "header";
-    rdf:rest rdf:nil.
-shapes:39e0c8e949f6f8aed86071ef204eaaf7c4eb7c7883ba9334a6b3465427743fdc-n102 sh:property shapes:8797918d9975451b76357ff7a755027d67936e2fc0b0450d5842b85e74c89792-n28, shapes:dc367cfc06931e097b19bdb12a10c00d99459a551c5e8c48b7e0e3404d1b246f-n39, shapes:ebc4f9da39656ae1f50c3b137f15c0d05f3868305afac7b893b9fc9d40b806fe-n59.
 shapes:39e167cfe71b62240b558ad4fdd4a209797184676f3b251bc343898ced9c0421-SuccessMarker-format sh:datatype xsd:string;
-    sh:in shapes:374b86a67c201641b2686b574d56426b4503637bac28ed82ea769369b5bfcfb1-n101;
+    sh:in shapes:c93336fcbe461163bb7bdae015426929b72fc2377abcc299acbeab6516cdd9b0-n67;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "format";
     sh:path sab:format.
+shapes:3a6f2eee7f72961c17bdb20c5f84e394c255775dc69857f1358fd53abe5819c3-n101 rdf:first sab:Payment;
+    rdf:rest rdf:nil.
 shapes:3a8bb78121d939f3b29ebb6ee44f3daff4d05f85aa77e598674660a365975ebb-SuccessMarkerShape a sh:NodeShape;
     sh:property shapes:2fa3439ec4a1e8b82d9f9c5e359449bef5b4726759243eb73ad26671607ed0bd-SuccessMarker-value, shapes:374491cfe0a298ad84371743bf76d6e0c0002127190cb94d5c69f8039bfe3724-SuccessMarker-attribute, shapes:39e167cfe71b62240b558ad4fdd4a209797184676f3b251bc343898ced9c0421-SuccessMarker-format, shapes:8ebf17fc5df1aa7f77f2a7c67644aab6590f86e116fba174f68e3e65193e9199-SuccessMarker-selectorPath;
     sh:targetClass sab:SuccessMarker;
-    sh:xone shapes:cf4f26ff861877a74b370af69af53da685d8f5a577f3a41bed9927518113eea4-n95.
-shapes:3a8dd110f47619c3450c49e953aa293e10a094a3fce7f56d9ba0b5a9387a8696-n45 rdf:first shapes:4f5afc7885f7d5b60028f18969273ccb71b4afb127bcef8cc660cb941363bc6c-n2;
-    rdf:rest shapes:57ea3b355d03759b07008c8b71048d43fd99ed7e214eff2c1cc3e99a6d86dabc-n62.
+    sh:xone shapes:eb3529a74360227778fd78915515fe7fc2658f5d9f439234d0472825470cc0a5-n99.
+shapes:3b67756359979ab149638ef5395eb33f2a98e5d350d7a22135d65afcc714b59d-n10 rdf:first "multipart/form-data";
+    rdf:rest rdf:nil.
+shapes:3b83f0c0203cb619564512e6eaa5363d574fb04ecada3f36ef4cdb1911095bd7-n39 rdf:first shapes:6f5727cfe03b4a0104bd4f3ee1aa7a7a03b6961fbbb93f36e8fa936b7fe6282d-n7;
+    rdf:rest shapes:ac377e328311fdfdf6cb31a38abecf62ce1b8db1af6435a027d126393abd1167-n60.
 shapes:3b89e3552d19df8ae6ee8e82341dd7a82b535c97b1a0736debc492fa026cd870-InputChangeShape a sh:NodeShape;
     sh:property shapes:0ea41bfef1925a62f43dd0d64be09eb688b17b619905cee89d017adb49b12fe4-InputChange-numberSuffix, shapes:5edb253e5d1340ac17e81387102bb6d34b12cd6db5f2c6756940efe256506c77-InputChange-numberPrefix, shapes:7293f205d31a1a900ecbf860a2118c0c26109c86a1628719a75f0f65d0248b1e-InputChange-fieldProperty, shapes:8e96985c0b1d5d2e0be1c90305e0cd44425cf6c16977c572ce8e7d7a34eca554-InputChange-changeMode, shapes:d1114d2e3f112341388b156368a2791afb8d06050b4f6d4f95c79e237b5890d4-InputChange-numberScale, shapes:f42a763c17105a0dad98393efe938f193e6bc84ab3f58c5c3f216d79e20fbed5-InputChange-inputName, shapes:f5838a00c7bc3927af2f346fd0955ddff22ef8f2763da2ee49edc2abaa1fbf29-InputChange-position;
     sh:targetClass sab:InputChange;
-    sh:xone shapes:5a6d66aee769d357e8f78151dd0f9fc32606b10cdb152112c86f250a11a24cc2-n68.
-shapes:3b92bee66ec932f9cb5d8ca83b20dd45d83ce0ef8c94e20ad0ff8e12a9439631-n75 rdf:first "manual";
-    rdf:rest rdf:nil.
+    sh:xone shapes:3b83f0c0203cb619564512e6eaa5363d574fb04ecada3f36ef4cdb1911095bd7-n39.
+shapes:3cad4e10b2d4ab83e7d6a507384947b3613f719d641540df14e4622d621c5a0a-n12 sh:hasValue "meta";
+    sh:path sab:sourceKind.
 shapes:3d077694a5187fe7ae01f94beb8b0425665299360ae646463ac58fe8645ee9cc-Operation-lastVerified sh:datatype xsd:dateTime;
     sh:maxCount 1;
     sh:name "lastVerified";
     sh:path sab:lastVerified.
-shapes:3d134b95e75508fcf4510f41eecc047625266b106a403bb86c0887e2de86030f-n57 rdf:first "body";
-    rdf:rest shapes:e0741cf99a28f5cb956111c072fc3e610a52b54deb55ed9bf57110e5489065a3-n80.
-shapes:3db9edd6f5f0953a48144dc98a489ee773ed403efcfef5bc5b1a42eb4b59d013-n94 sh:property shapes:1a1502d5bfdc81f2e0bf0d57fc076551ebba0241beb82f40ea77ebae5b88cf16-n34, shapes:5fbf302952d7ae2bb2159ff1f86212c43996e8c698b107f4a6d19c811ded42b6-n73, shapes:9baad445b7734000f47de4ec2bc5591b8b3773e0e37009eb66d3b7cd9cb18d88-n50.
-shapes:3e17f2d6d50511318cfcf2486d0b318bf3403643fc48b7445ed0f95155489dd8-n110 rdf:first sab:Completed;
-    rdf:rest shapes:4d10c616bc660127f8500cd5575b6dc3600e787376938090ea693282dd9c2224-n82.
+shapes:3de2221e66f6e6cc31919d70adcab8dfc477ddf2656780e963c5ebec1f77442f-n109 rdf:first sab:Read;
+    rdf:rest shapes:96108b701341a1110f604ea19ec257d048937a5dd22d3eb8a932e82e9b2e26cd-n48.
 shapes:3e3b0870f614d35f3291f865996a862dbc71959f6fe2453f67760bfae5d7b5fd-Parameter-description sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "description";
@@ -267,18 +275,20 @@ shapes:3f9aade3a161e8a646b6249c9d06543c3c8ac06bf8d1afa4174220b5c59e88a2-ActionOu
     sh:nodeKind sh:IRI;
     sh:path schema:result;
     sh:pattern "^https?://".
+shapes:4085f39d83b29ce2e3dfe3d7078ba6346f75eab9fbbf0cd1e775ac6aac54f2dd-n53 sh:minCount 1;
+    sh:path sab:numberPrefix.
 shapes:40f004443e7731b795e12967d0c9e84a0564083b3bb3f1072a8828821720cc02-ResponseBindingShape a sh:NodeShape;
     sh:property shapes:359ccdf6547baca3da6f0ba1d01bb65226993439368fed51658f71f1e89292f7-ResponseBinding-name, shapes:c1ce7d8acbd2ac299cbb7aaf5e82934d8d349dfaceb78a9efa4a72a46df3b034-ResponseBinding-bindingKind, shapes:c4be7f37aaf830150c120a0220f0d6d0d8b3b0129f7b280184f8a8c898342511-ResponseBinding-value;
     sh:targetClass sab:ResponseBinding;
-    sh:xone shapes:aa0c67d6576d67e2b2fb352f309ffb5249f9b6b18361896ba1afccfe857d1f8c-n120.
+    sh:xone shapes:7bb3ae47bf02e9e2147ffa33bb51671eb60cb9d96e432be4b1dcfa9a87294990-n68.
 shapes:4111ef17cf7b73ad7057ac479e159dae69ac8aaae84a51e6c022020bf6925379-VerifiedRouteShape a sh:NodeShape;
     sh:property shapes:230432bcb77bb6ad271a9518ec9a74db2e28bf94a75428bfb596406d453b8d7a-VerifiedRoute-position, shapes:910436578207dcc9638f3e10be2ebe91a7598f7e8f79b71e9588fa880b594cd8-VerifiedRoute-loginAddress, shapes:af3e46c43e3451ae6da3fdd8173d1ddd8d92c3729089e102538891a2934aee85-VerifiedRoute-viaUrl, shapes:e8b5fb4004821896f4353ca4395c08dd0f0402a8567c5ec67022241a06646f17-VerifiedRoute-requestedUrl, shapes:f12ec839b90429f3634abc40cd2763cbf8fb11183bfb31b6276e23a83e3836a4-VerifiedRoute-url;
     sh:targetClass sab:VerifiedRoute.
 shapes:413b493de38d4a932e385b5b5db47d5d00ae9732a61fd3184ac2d4799ae57688-Flow-step sh:name "steps";
     sh:nodeKind sh:IRI;
     sh:path sab:step.
-shapes:41653275304035aa14048c20598fbed8e2567e91fc7cc422fcb9fdf1100dd976-n7 rdf:first "identity";
-    rdf:rest shapes:8be0f054cf22ca6f78fa8b838271609fa2b1bdadee66fd3227f23fddf4766587-n10.
+shapes:420cc702347b7e86700afe30859f5033cc918687d105a83707df802747338403-n94 rdf:first "cookie";
+    rdf:rest shapes:6b218e5de013f643cf636289a646d7697407acfc9076ea351c0683d0ab7fcc02-n80.
 shapes:421364c07660093b64a74d960e58456a15ba7a9efe710bd19cc5469d195abf7b-LoginRoute-position sh:datatype xsd:integer;
     sh:maxCount 1;
     sh:minInclusive 0;
@@ -287,20 +297,22 @@ shapes:421364c07660093b64a74d960e58456a15ba7a9efe710bd19cc5469d195abf7b-LoginRou
 shapes:42956d4fb84f1154fce115e870501b8a9bf1742ebd4687cbd3dc9da8d845bfcf-SiteModel-loginRoute sh:name "loginRoutes";
     sh:nodeKind sh:IRI;
     sh:path sab:loginRoute.
-shapes:44ad9e0c87b008eee17b447af122ecf8751f18273432c4af48b811ebb4c37563-n103 rdf:first "fallback";
-    rdf:rest shapes:3b92bee66ec932f9cb5d8ca83b20dd45d83ce0ef8c94e20ad0ff8e12a9439631-n75.
-shapes:46398381457741933ba7331a42b38e4ec23456c22b9e8cc1cb8f66e724ab5188-n19 rdf:first "cookie";
-    rdf:rest shapes:198cb6a7f2e186f40ecbe44d897774ab00ac5ec85d25b8b0bc75767d7be2c354-n63.
+shapes:456de0400b898e7c131c986062a68a0bb691d5e49a051578b00ccf082767855f-n0 rdf:first "value";
+    rdf:rest rdf:nil.
+shapes:45c239f1321310722d305dc54bf9af4154eb13b372d162fef6f7a5ed420e306c-n40 rdf:first "form";
+    rdf:rest shapes:29ea5572111a8ab143e346a0a6997b3b8e60e60d9bdc103b63e32d6e15697151-n32.
+shapes:47cb3fa317efb532b5abe553be257506c47297e3a75ee5b3f22c687314f4c607-n46 sh:minCount 1;
+    sh:path schema:urlTemplate.
 shapes:480bb46188cfa0482d9005bddfa5916fd6a17bd76a2257abef1cb92c8e3ce60b-Parameter-defaultValue sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "default";
     sh:path schema:defaultValue.
+shapes:4812976b9f4f7f38cf9f157ac93ebd669993d27680f98d02716713f5afc5f408-n78 sh:hasValue "html";
+    sh:path sab:sourceKind.
 shapes:48cc1ee3addabb09a5b288d3759c21abde42d2f5b0988bbe177e36be41158564-CsrfSource-pointer sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "pointer";
     sh:path sab:pointer.
-shapes:48cdbe3ca7ff9d23ac105fd12f4fe75f68303c1422e2734bb3f83dd2adc14988-n78 sh:minCount 1;
-    sh:path schema:price.
 shapes:49e812e82504929ab1735f5ff13fe8c601816ab04912566d1567ed4b66951082-Operation-position sh:datatype xsd:integer;
     sh:maxCount 1;
     sh:minInclusive 0;
@@ -310,38 +322,28 @@ shapes:4a994815fa1ba13dab21824afabe7e0a7923f677ae56a4f96a098147dd23df00-Refusal-
     sh:maxCount 1;
     sh:name "route";
     sh:path sab:refusedTo.
+shapes:4ad7ab4317d2090880d3530f5b3e2ab949430f796e72f8843ba77e5419716364-n38 sh:maxCount 0;
+    sh:path schema:value.
 shapes:4b3e048df3150dcf7bc44929d26493f2abe3d658a8fdd172585573f6fdec2395-ConstantChange-fieldProperty sh:maxCount 1;
     sh:minCount 1;
     sh:name "property";
     sh:nodeKind sh:IRI;
     sh:path sab:fieldProperty.
-shapes:4b628c6f86059db9eab7e546b70cdac0dcd3f8ee4d656626dd8e0ac601ed5a3c-n24 sh:minCount 1;
-    sh:path schema:urlTemplate.
-shapes:4be5bcf819157af18ba5fa0e5eb24dfc12feb5683e95c18984c5ee6cebf424d4-n105 rdf:first "application/json";
-    rdf:rest shapes:9656ab54380b51c54fd28b53e6af91cefa96855bdf78fdb229880df12ff8e8ea-n20.
-shapes:4d10c616bc660127f8500cd5575b6dc3600e787376938090ea693282dd9c2224-n82 rdf:first sab:Failed;
-    rdf:rest shapes:1cb4f3a3526b86da59c46d54873d855642a564a4a308a3f12a75499f2a473830-n117.
-shapes:4d953a39e6b2a4e59b0e0c15307834211c428f24a2a93b0f22d60aad6b78ed1e-n6 rdf:first "form";
-    rdf:rest shapes:8ff57986e1e9b7747a00ef530a3331907f6d061b60eca6923d3afdef6a230fb8-n21.
-shapes:4ecb7fe97c2d3def7246e33fe850240eb28bdcd21a6f752ec71889f60f7e9c8b-n55 rdf:first "login-envelope";
+shapes:4b451bce86baa6b904b32f68dfcc2b291a030703e70b098ee7b37ac77df77a57-n76 rdf:first "fallback";
+    rdf:rest shapes:abb6aecf79b24760f0f9b2827016d04d9a283631b6dd03358d87506626b77e58-n11.
+shapes:4bc1d195bbc986cd5ce418571af94cfb7e66f5bc227325f46aad37ad429e86b5-n84 rdf:first "value";
     rdf:rest rdf:nil.
-shapes:4f5afc7885f7d5b60028f18969273ccb71b4afb127bcef8cc660cb941363bc6c-n2 sh:property shapes:8e1fe66381569eb92b4a6bd186eba6a320a60d05d73d29b216b47fa961b6e321-n96, shapes:bde091ea1d1de943415163d4558126346adba9a475c5e2c28181c2029a4e4b39-n42.
-shapes:4f9cf824f2181542e519087cc2fab501040ddaed8d223d3255152c990c5b2426-n46 rdf:first sab:IrreversibleWrite;
-    rdf:rest shapes:f4182fdc83318966212e3be25919fe19c9ba74ded1d5d2974bd720b60d7474fe-n106.
 shapes:4fdc0ef92c4f84fed3a7e66e46e8eb7edb87535ce4732500745dfd6814ae982a-Refusal-refusalKind sh:datatype xsd:string;
-    sh:in shapes:e819b339d22fb0d6620846c3534912391cd7974ed90c29b8274a2ea07b77ba91-n13;
+    sh:in shapes:a5f5854787329e9b7b72056f6548f4291462490d8b861cd93ec7d3ef9cab62e2-n36;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "kind";
     sh:path sab:refusalKind.
-shapes:51159d03b226514861e7393a9c82709e6f358d233955ecfe7fe0fb7bb23fa05e-n112 sh:minCount 1;
-    sh:path schema:value.
-shapes:51e132306a294695e2d38d16cc0fa37ba55a5564e85cade43ab540b29a0218c5-n48 sh:minCount 1;
-    sh:path sab:selector.
-shapes:52833dafcc5a41a56123086f8f2c85c5589e0dc6bd61c05d616a106f85e5df10-n29 sh:minCount 1;
-    sh:path sab:attribute.
+shapes:52bb4215728478975854103fe3507655a40a0225b68d07b71b3fab8b9e1f0414-n57 rdf:first sab:Read;
+    rdf:rest shapes:a44cffa5769f27bb801a12830182db0b1a13bb7c5f57c6829d6f76d9b34c2625-n1.
+shapes:52bf2334028b74debff1ea073844460ee26505c824b892ff0f97e3eac8b33133-n5 sh:property shapes:2142bb23af7254ba84f0ad0bfd686d9b57ae08b9f7a5b47d50975011f5fb8672-n6, shapes:612044674cadaa0ae948111dfe363fb652baae9ddc727b18a3d384390c8dc428-n95.
 shapes:52df90ede098caa9305dd9148874c35a9d4c569aaa564dc9a746e373733ea3c5-ScopeConstant-location sh:datatype xsd:string;
-    sh:in shapes:0fbc34519f463f01da88e526722cf8d8609185a7bcb4189673b16211d2bd71fb-n90;
+    sh:in shapes:751eb6288c848ff7ac407ba9ca28583fe94f19490aeb9ce0bf8c4c10b40f23f5-n88;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "location";
@@ -351,22 +353,18 @@ shapes:52e6ad26291918c9016aa87dcd2ed469f958caca6123ca03cc00aa808c94fb6e-ActionOu
     sh:minCount 1;
     sh:name "target";
     sh:path sab:target.
+shapes:5375dd5428ae491b6503c513a9c448d692bec818895fb52335a66c90d708f7ff-n62 rdf:first shapes:ffa6d1be94f906fc9c34b07e5f26ac90069ac0ddd1168e3507b4286c005f6130-n41;
+    rdf:rest rdf:nil.
 shapes:549f3bb915b52ba930af6824eee319d8286968f6870b79065a71142a8e36fbe7-FlowStepShape a sh:NodeShape;
     sh:property shapes:989bc161dafc37e03a691b4b8e372e4e286ff2c979052b32197fa2cc936a505b-FlowStep-position, shapes:a407ff67defa1187d85a3863b33a03736129c34b59391f6a80ace9049b196d60-FlowStep-operation, shapes:f24d40465ba32c04999c7f498f9a5970b14586d90d909f672fe54614d3fe8871-FlowStep-binding;
     sh:targetClass sab:FlowStep.
-shapes:56a48b08ba42777e5044612d63d3596dbffc094d6f57fc589a06da4ab95765f3-n52 sh:minCount 1;
-    sh:path sab:numberSuffix.
-shapes:56db17b6c016dd647ed9a7a39439847b821681a36f493824b8dbcd9ef0d4ce25-n115 rdf:first "header";
-    rdf:rest rdf:nil.
-shapes:57ea3b355d03759b07008c8b71048d43fd99ed7e214eff2c1cc3e99a6d86dabc-n62 rdf:first shapes:06def8fed9322ebccbe90f5f324cec462eee9de325304cf61d1d1db09993797a-n79;
-    rdf:rest shapes:bd47f09d94711edb2d19746101c2b43d458e1eb227a9e784b65b46e0f5df0ad4-n100.
+shapes:567cf9947ab0097af93fb337ff4d607d32fa5aa57d4a6af670fbb589df1a5ba2-n23 rdf:first shapes:52bf2334028b74debff1ea073844460ee26505c824b892ff0f97e3eac8b33133-n5;
+    rdf:rest shapes:bbb855fbe47182b45a3c3f2aec24a338172432fca28609b729a92cf1822a4f35-n66.
 shapes:59d5d084c77c506c4ddbb128fe00826e55fe80971dcee69d848fdeb54c5c1418-Parameter-valueName sh:datatype xsd:string;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "name";
     sh:path schema:valueName.
-shapes:5a6d66aee769d357e8f78151dd0f9fc32606b10cdb152112c86f250a11a24cc2-n68 rdf:first shapes:ae1dc53b55050c6da86911cbffa768f20c4ab41d94bbfb6f562c1ab70b709ad4-n54;
-    rdf:rest shapes:c568528d136785c45fd86835d9f12996fc05164d4c755ad8a9951416f79a6a7a-n118.
 shapes:5ae8086c975d6d17f833720d745d20888d29b480445dd671ff93ba6df783fdd0-LoginRoute-probeUrl sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "probeUrl";
@@ -388,22 +386,20 @@ shapes:5edb253e5d1340ac17e81387102bb6d34b12cd6db5f2c6756940efe256506c77-InputCha
     sh:name "prefix";
     sh:path sab:numberPrefix.
 shapes:5f12ac81bbb2b6f127343a0f0ce5782383ffba64558b018da7c1cd08c70c44d5-EntryPoint-httpMethod sh:datatype xsd:string;
-    sh:in shapes:e20c4ef31da62f1058df2affeb6e2064009ae374efa3523bc82a17e0c9cdf639-n91;
+    sh:in shapes:d92a077fe039baae0d16db0d04a2b3c0ef3decb301623861ea9dd2acdb650764-n15;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "method";
     sh:path schema:httpMethod.
-shapes:5fbf302952d7ae2bb2159ff1f86212c43996e8c698b107f4a6d19c811ded42b6-n73 sh:minCount 1;
-    sh:path schema:value.
 shapes:60082839dde207825d3e900fdad5e4e146d9c16ad2ec7e70badf6b6ba9b89870-CsrfSource-selector sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "selector";
     sh:path sab:selector.
+shapes:612044674cadaa0ae948111dfe363fb652baae9ddc727b18a3d384390c8dc428-n95 sh:minCount 1;
+    sh:path schema:name.
 shapes:62318e4733591999e620848b24930f12aa7ca61f83dfdab2bc8a11464df7793b-EffectCheck-identityAlias sh:datatype xsd:string;
     sh:name "identityAliases";
     sh:path sab:identityAlias.
-shapes:63614f0200ce0b8d076d2f02097aa7337ebfd97e3c0e678172727558d46d31f7-n84 rdf:first "fallback";
-    rdf:rest shapes:1b99df83b451f2ee150edfd286f34ab8a534958fdcd500426ce511f80431b442-n83.
 shapes:64949b130c14c77e55683e81355489d8b5e98a7bd5e8fe91828194fb95de2c99-ResponseSignature-statusCode sh:datatype xsd:integer;
     sh:maxCount 1;
     sh:maxInclusive 599;
@@ -416,47 +412,50 @@ shapes:6672a74c5f668ef4d92f7b0a17da6d66dfefc9c869fb9701bdee59dffa582850-Property
     sh:minCount 1;
     sh:name "propertyValue";
     sh:path schema:value.
+shapes:69690d522935e0acfdd580b46040e67b9cc532155bf506800ea697b805bab45a-n74 rdf:first sab:SignedIn;
+    rdf:rest rdf:nil.
+shapes:6b218e5de013f643cf636289a646d7697407acfc9076ea351c0683d0ab7fcc02-n80 rdf:first "html";
+    rdf:rest shapes:0a8591dcded4e373bf199283fc67863c2e1d1cf29aa08106157b433cd77e4907-n70.
 shapes:6b74da79a0b734eac874962fd240b280c67b61e3b6a9dc46bae603777d9ba756-InputEvidence-fieldProperty sh:maxCount 1;
     sh:minCount 1;
     sh:name "property";
     sh:nodeKind sh:IRI;
     sh:path sab:fieldProperty.
-shapes:6c219afcb8ddbe9c554c5391743bd922eafab6bf648ab6f0a1e2b5397a8362ab-ActionOutcome-status sh:in shapes:3e17f2d6d50511318cfcf2486d0b318bf3403643fc48b7445ed0f95155489dd8-n110;
+shapes:6c219afcb8ddbe9c554c5391743bd922eafab6bf648ab6f0a1e2b5397a8362ab-ActionOutcome-status sh:in shapes:bbcb8dafd13ed3bdfc968957508ff46c4b79d4a5eddc925da203e4e972384e69-n3;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "status";
     sh:nodeKind sh:IRI;
-    sh:path sab:status.
-shapes:6c99fdc917e848d3f85fa84edf5c2c8a83597d849288629cf2e067d69434b925-n74 sh:in shapes:9c6ab7e5478e0040e66fbc7f0443ca182959728cd7e6313c0dc07706d7005885-n18;
-    sh:minCount 1;
     sh:path sab:status.
 shapes:6ed20e4f71b46ffea14cfbfdaebaf55845bbb0cbe88d3ceba52ee2ce3d38854d-EffectCheck-identityInput sh:datatype xsd:string;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "identityInput";
     sh:path sab:identityInput.
+shapes:6f5727cfe03b4a0104bd4f3ee1aa7a7a03b6961fbbb93f36e8fa936b7fe6282d-n7 sh:property shapes:25858171ece3793ed599476b417af1f1cc0511cf28fb1e5df31436108fe88d2e-n52, shapes:4085f39d83b29ce2e3dfe3d7078ba6346f75eab9fbbf0cd1e775ac6aac54f2dd-n53, shapes:da7be04c9174ef02374e2588d842bf51c550a7130d5c152423c0740b583982c8-n96.
 shapes:7293f205d31a1a900ecbf860a2118c0c26109c86a1628719a75f0f65d0248b1e-InputChange-fieldProperty sh:maxCount 1;
     sh:minCount 1;
     sh:name "property";
     sh:nodeKind sh:IRI;
     sh:path sab:fieldProperty.
-shapes:732bc21b9d3a171119982256b1b0c54080386a196c36354da3972e0979c55c89-n111 rdf:first sab:IrreversibleWrite;
-    rdf:rest rdf:nil.
+shapes:72f24dd00dd87d09c6d4686946f32e9f64ee0d20d6c1039d97ad496bb7fc2b21-n106 rdf:first "form";
+    rdf:rest shapes:ac4a50b8680903968e722e2c0caa10d0152c11329c59b652f9b1da8b792b809f-n83.
 shapes:73f9cb075c0d98c052eb5ef40809577944a4de0653ce86cfdb3dd318d883b2a8-EntryPoint-bodyTemplate sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "bodyTemplate";
     sh:path sab:bodyTemplate.
-shapes:742dbaa7cfcb93d8bb4fe0690d5cbddc3ea7c04b4ff89307399606dff2c8af90-n35 rdf:first "demonstration";
-    rdf:rest shapes:63614f0200ce0b8d076d2f02097aa7337ebfd97e3c0e678172727558d46d31f7-n84.
-shapes:74a80a126af9c931c3840f2ee8460a89ad027da66fc11c18304d5486bc969bd4-n56 rdf:first "query";
+shapes:74fb0df1f2b40cc51d9c68878d09275aa3421b98b10051107b87ea0d23adee16-n77 rdf:first "query";
     rdf:rest rdf:nil.
-shapes:75c8eaf96938f026fb9ef251aeb50d5a7828ba150b95c8f7a352474dc92b1f12-n77 sh:in shapes:a0a005ffe942526e304e3cf2a82397eb0ea42b4376d0a6242b645a2a5d22491a-n71;
-    sh:minCount 1;
-    sh:path sab:bindingKind.
+shapes:751eb6288c848ff7ac407ba9ca28583fe94f19490aeb9ce0bf8c4c10b40f23f5-n88 rdf:first "query";
+    rdf:rest shapes:14d163c3aaf0931020bb84e99d046c43c6939f75bf31fe5e6c6e38d81bec5d25-n28.
 shapes:75ebbbece9af6a642f291fb4a9fe25f9b3704a223c2921f2f04287801960a2f6-ResponsePolicy-successMarker sh:maxCount 1;
     sh:name "successMarker";
     sh:nodeKind sh:IRI;
     sh:path sab:successMarker.
+shapes:762776034235f749e7f1b9a9307934c4efb10b0c92b29a249248b69f18a695b1-n44 rdf:first "body";
+    rdf:rest shapes:72f24dd00dd87d09c6d4686946f32e9f64ee0d20d6c1039d97ad496bb7fc2b21-n106.
+shapes:7685fadcac6b784e980fd167f6bba8204aaad3197f7ba4ddebb2a518e8604240-n102 rdf:first "demonstration";
+    rdf:rest shapes:95e0a0e31534b4309ba42964c9f9e2ff2a8032b9b24527edf1a4123f968e68fb-n55.
 shapes:7716c8304774eab5ef578fe419f2c8f69ece376e0623528c1c8a03c0ad6ee2e4-FieldRule-position sh:datatype xsd:integer;
     sh:maxCount 1;
     sh:minInclusive 0;
@@ -469,8 +468,8 @@ shapes:775407dc13f7d25874f8c27fddbb51aab6909a891730d46828db7479f01cc259-Extracti
 shapes:77c14bf218f3bd5067174d96468cb366eda0c89bceef80331860e13f7cca3587-SiteModel-potentialAction sh:name "actions";
     sh:nodeKind sh:IRI;
     sh:path schema:potentialAction.
-shapes:7941f296362b22c211be3f3859a3a04cfdbf93077e3864cf62d50956fc67bbcd-n109 rdf:first sab:IrreversibleWrite;
-    rdf:rest shapes:30bbd54fa0b4d4a8e5660dd50b27e65fa88e4ab39acbd46aeb0d9179ebb4b122-n51.
+shapes:79b2b8cbd1cc16ad2f5d2ffdf1a3734aab0b607e0059d9ca936f6da3f5c16caf-n56 rdf:first sab:Failed;
+    rdf:rest shapes:df03eceb8e151ba83d3e540b00f92509ae67e9c4f2e8982397c9b6361e8d51e2-n59.
 shapes:79c93cd1fe8758cacac99b84d144e98387a444d3cd0e310aacdc47d50dc77b85-ResponsePolicy-redirectCount sh:datatype xsd:integer;
     sh:maxCount 1;
     sh:minInclusive 1;
@@ -480,86 +479,84 @@ shapes:79f2c392cb84e10962fc96d67e48cde7b2245145d3bddd37a4e00673381038c4-Paramete
     sh:maxCount 1;
     sh:name "example";
     sh:path skos:example.
-shapes:79fbf6d1d7556415f38e4054b9cfe726cc4241af5b7a7a303a3cd01f05a64d2a-n43 rdf:first "crawl";
-    rdf:rest shapes:4d953a39e6b2a4e59b0e0c15307834211c428f24a2a93b0f22d60aad6b78ed1e-n6.
 shapes:7a97be5200d0c1f18b2c1970e3be25df79318d2a5d2f54a5b05d28a208353c80-EffectCheck-operation sh:maxCount 1;
     sh:minCount 1;
     sh:name "operation";
     sh:nodeKind sh:IRI;
     sh:path sab:operation.
-shapes:7b1eefe6ff177bf81706af5115cc852e74014f2f818dfa82fb563e1ff6eda1d8-n87 sh:property shapes:6c99fdc917e848d3f85fa84edf5c2c8a83597d849288629cf2e067d69434b925-n74.
-shapes:7b7a01fc5e6951564bf2fa7f4dab97c31db1f76a364e9b96488e2183d587fdc6-n44 rdf:first "DELETE";
-    rdf:rest rdf:nil.
 shapes:7bafbf82e7564414ffe754c747a8d4ac64d92e574bf27b6628968d17ff16e683-Operation-attempts sh:datatype xsd:nonNegativeInteger;
     sh:maxCount 1;
     sh:name "attempts";
     sh:path sab:attempts.
+shapes:7bb3ae47bf02e9e2147ffa33bb51671eb60cb9d96e432be4b1dcfa9a87294990-n68 rdf:first shapes:e4bd8d0fa0fb5f6f189535df1830137c8a74775f2826306da671871cc7f3fa96-n97;
+    rdf:rest shapes:5375dd5428ae491b6503c513a9c448d692bec818895fb52335a66c90d708f7ff-n62.
 shapes:7bfb1257487377e1f3aad0195683458d569015c029e7c5742c51a70f3f756485-EntryPoint-contentType sh:datatype xsd:string;
-    sh:in shapes:4be5bcf819157af18ba5fa0e5eb24dfc12feb5683e95c18984c5ee6cebf424d4-n105;
+    sh:in shapes:f82e3e5a0d9872989e0147fb35040b2fed773f4774ac8b25c7e2437447c77308-n93;
     sh:maxCount 1;
     sh:name "contentType";
     sh:path schema:contentType.
-shapes:7d5296d2664f39f293946d7670dc278792fb8c24ca19be4e36dde3465bc24753-n66 sh:minCount 1;
-    sh:path sab:numberPrefix.
+shapes:7d5d80f53f896c77c9d4551d6578d1fb01f11b620b21c5a2751ef25933683ba8-n105 rdf:first sab:ReversibleWrite;
+    rdf:rest shapes:7ef9af9f48a2594b7a0e3798a61475facf2b88cb00584996a1906f1022e5c52a-n25.
 shapes:7e16ecc1822518b041dc187d60caf952ba07a205b6c254c591ae1dd0a14f88d2-FieldRuleShape a sh:NodeShape;
     sh:property shapes:1e1d1adcf0cc9e4c85c63551ff215d5f2211dd1a7336aa66fe3c7c0608f320e2-FieldRule-selectorPath, shapes:2af815cfbaae44f7cc7c6296603381760d12e4d3b4bd01ecd128b8d2d038fe5b-FieldRule-fieldProperty, shapes:33c651d9aa2c629d9733255aa59fd9c8d012dc320962c260c7f71a8db907d1e9-FieldRule-untrusted, shapes:7716c8304774eab5ef578fe419f2c8f69ece376e0623528c1c8a03c0ad6ee2e4-FieldRule-position, shapes:cb47d15592c550d3322fbd9c2a277e97a7b9e2d0d4f46898369f92f7acfe4a58-FieldRule-valueDatatype, shapes:f854fb2504ef1e8d4d81a1db16ac1a5af3f431f6a8040fd76a9826d3222bd996-FieldRule-attribute;
     sh:targetClass sab:FieldRule.
+shapes:7ef9af9f48a2594b7a0e3798a61475facf2b88cb00584996a1906f1022e5c52a-n25 rdf:first sab:IrreversibleWrite;
+    rdf:rest shapes:3a6f2eee7f72961c17bdb20c5f84e394c255775dc69857f1358fd53abe5819c3-n101.
+shapes:7fe9d5ae6e3f5c85f9ccee1dbfbdc457b240fc1dfea26c2edc64c19bb6672df0-n64 rdf:first "query";
+    rdf:rest shapes:762776034235f749e7f1b9a9307934c4efb10b0c92b29a249248b69f18a695b1-n44.
+shapes:809b0ed90ae20ddd50ac8de981cb5336be76ca02ec7d2d291d975ba1665b2020-n89 rdf:first sab:IrreversibleWrite;
+    rdf:rest shapes:9c9e2bed4faef26c217e30311a2603ffc0e8883e44861cdf3b85cd0ee2a33bd9-n58.
 shapes:81641faf9d44de386039e96a53effd62344323fe32d0d83f38aebb39584b3b13-Extraction-format sh:datatype xsd:string;
-    sh:in shapes:82a67524ce0f9535d7d36314d2438ca46654751299609ec37884e496ab3c8463-n76;
+    sh:in shapes:2504fc8c8c82d65784a2055be8099580391098dff940ad0f2fd61ca5706055f4-n21;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "format";
     sh:path sab:format.
-shapes:826eca17a56e114666f213fe2ced70ffdb11c81056a433225c740611fe77e875-n11 sh:property shapes:0cf4dd5b9b015f8c565d5124026f967cc633d28f02ce2ceaa06bae4d92fddcef-n92, shapes:4b628c6f86059db9eab7e546b70cdac0dcd3f8ee4d656626dd8e0ac601ed5a3c-n24, shapes:dbd3512e0db66a5225f5518f9ca452e690a0f4f3d0787b61404015deab1f9bf4-n33.
-shapes:82a67524ce0f9535d7d36314d2438ca46654751299609ec37884e496ab3c8463-n76 rdf:first "json";
-    rdf:rest shapes:da06fea8481ed51b920930dadf3eb5d6cca4ab09fe8163c68eb9c378ee5b2dd5-n69.
-shapes:82d2686f65cc5017fb79ed7eaa1610d92faaba9782d485e07bafb4c27402c45d-n64 sh:maxCount 0;
-    sh:path schema:value.
-shapes:83d3fdd993b74a54a28fc3bf9fa43203cd84a4e11b844a69e2078748ea6cda57-Flow-effect sh:in shapes:376095ce6bb51e635c9951bff01a6aff005216360c4a5afe2bcc9786b27980a9-n104;
+shapes:835ccfeefa6a66762d8c263cf65c39e3f64a4579a9d014222963ae35ca559640-n81 sh:maxCount 0;
+    sh:path sab:numberPrefix.
+shapes:83d3fdd993b74a54a28fc3bf9fa43203cd84a4e11b844a69e2078748ea6cda57-Flow-effect sh:in shapes:3de2221e66f6e6cc31919d70adcab8dfc477ddf2656780e963c5ebec1f77442f-n109;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "effect";
     sh:nodeKind sh:IRI;
     sh:path sab:effect.
+shapes:84ef50a2c71520660cecdfa8239fabb337c4d7ed0aee736c9b13ff3b5bea7654-n50 rdf:first sab:IrreversibleWrite;
+    rdf:rest shapes:9c743e4330de2bab200ecd96a54ed2c582f1995140a61ef7d8946042e3640bc6-n17.
 shapes:85a5ab106d8e516e289a8959701d02175c22bccaf040f74e3e9db2353547e658-Parameter-valueRequired sh:datatype xsd:boolean;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "required";
     sh:path schema:valueRequired.
-shapes:86099f23cdaa8e068cedcc3400999f58e612ee64c513e45e0e12fca449cd354e-n27 rdf:first "value";
-    rdf:rest rdf:nil.
 shapes:8654f7dc16b6cedff9fa6a7c229e55ad689fc82dae89f55a7a6f35c784b08ef5-LoginRoute-loginMethod sh:datatype xsd:string;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "method";
     sh:path sab:loginMethod.
-shapes:8797918d9975451b76357ff7a755027d67936e2fc0b0450d5842b85e74c89792-n28 sh:minCount 1;
-    sh:path schema:urlTemplate.
 shapes:8916768f22395f84ba744a9b8f6b03b15fa73e4a7246253893a413217d2d32c1-ParameterShape a sh:NodeShape;
     sh:property shapes:21782d873c09d37d7cd0986211a8bff936c32833cf3933092b3d1aaf1ebb4c99-Parameter-range, shapes:3e3b0870f614d35f3291f865996a862dbc71959f6fe2453f67760bfae5d7b5fd-Parameter-description, shapes:480bb46188cfa0482d9005bddfa5916fd6a17bd76a2257abef1cb92c8e3ce60b-Parameter-defaultValue, shapes:59d5d084c77c506c4ddbb128fe00826e55fe80971dcee69d848fdeb54c5c1418-Parameter-valueName, shapes:79f2c392cb84e10962fc96d67e48cde7b2245145d3bddd37a4e00673381038c4-Parameter-example, shapes:85a5ab106d8e516e289a8959701d02175c22bccaf040f74e3e9db2353547e658-Parameter-valueRequired, shapes:9a5f3f531b323e523e736958416dddfa6eccf8b63049e2a7247f2ddeea98a309-Parameter-position, shapes:f93cc3951361b6441486393f0b073abc2f1b7999ddee917fce258152587f18c9-Parameter-location;
     sh:targetClass sab:Parameter.
 shapes:899ec3a101668a3ac572d861e9860effb9fc427d8a097b135db4b5e81b76f314-CsrfSource-sourceKind sh:datatype xsd:string;
-    sh:in shapes:46398381457741933ba7331a42b38e4ec23456c22b9e8cc1cb8f66e724ab5188-n19;
+    sh:in shapes:420cc702347b7e86700afe30859f5033cc918687d105a83707df802747338403-n94;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "kind";
     sh:path sab:sourceKind.
-shapes:8a9fca65c0ed92f2d69721fcc9377653e906395e245bd0092c5eaf444d5d8596-n72 sh:hasValue "html";
-    sh:path sab:format.
-shapes:8be0f054cf22ca6f78fa8b838271609fa2b1bdadee66fd3227f23fddf4766587-n10 rdf:first "input";
-    rdf:rest shapes:28c01f26304cbc3a6878e22f590ec293471b7505e5565a67af996bfefa4b0607-n121.
+shapes:8a34e97ef13c4ce4be93f0b7dc139edbed92dba0a2a27311edc7ed479568099b-n69 rdf:first shapes:91e49bc6276686a563861e52c360b7968208762a84fdc15a0c65083a00bdf5d0-n61;
+    rdf:rest rdf:nil.
 shapes:8d1e8a1f0e8a7796eb24319b7467aaa46b3109410fa877e771cad0fefd5d78a2-ResponseSignature-contentType sh:datatype xsd:string;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "contentType";
     sh:path schema:contentType.
+shapes:8d6d2a6f9c185f11304f4ae53837684bf4b014193d1467b46a2f9d5a0e8825f5-n63 rdf:first "login-page";
+    rdf:rest shapes:2cab5721cab15382d53d28c51074c6f10736d7a6eba3ab6a71aa316af973dfb0-n98.
 shapes:8d8299f41e9f51b757022194808c25fc94894551cb86d383e8247480549e0bd2-SessionCheckShape a sh:NodeShape;
     sh:property shapes:324164be0996fe2de47b09f97d8bdaff154ca9ded74a365542956b4042eb6853-SessionCheck-refusal, shapes:99fd8c6127d2ac0f83646ebbe79730518fbb3c4bb311a6e1913bb2d6d294b00f-SessionCheck-responseBinding, shapes:b83eda250d7e3e89e6503a8492f42954e9a1cc6657ceaefd00cc42d7fd4aa85b-SessionCheck-signature, shapes:e126a47f2f0f9cdc6319e2d003250436e3daaddca1bdf5cea4e60c773567983a-SessionCheck-operation;
     sh:targetClass sab:SessionCheck.
-shapes:8e1fe66381569eb92b4a6bd186eba6a320a60d05d73d29b216b47fa961b6e321-n96 sh:hasValue "cookie";
-    sh:path sab:sourceKind.
+shapes:8e46734d99557e9c738bb344171368e00270a9bb1dbe0af5e254c44babae8e9f-n16 rdf:first "js-analysis";
+    rdf:rest shapes:7685fadcac6b784e980fd167f6bba8204aaad3197f7ba4ddebb2a518e8604240-n102.
 shapes:8e96985c0b1d5d2e0be1c90305e0cd44425cf6c16977c572ce8e7d7a34eca554-InputChange-changeMode sh:datatype xsd:string;
-    sh:in shapes:d79e77eef88c5ff5d11cc3ba301bc156363ad93164aa9d607fb57f3ce61a7161-n114;
+    sh:in shapes:d9f3044b5122541b3a6d6d0a54f63cf13d4f9451ee87787dd32129a220862a4c-n100;
     sh:maxCount 1;
     sh:name "mode";
     sh:path sab:changeMode.
@@ -568,28 +565,27 @@ shapes:8ebf17fc5df1aa7f77f2a7c67644aab6590f86e116fba174f68e3e65193e9199-SuccessM
     sh:minCount 1;
     sh:name "path";
     sh:path sab:selectorPath.
-shapes:8ff57986e1e9b7747a00ef530a3331907f6d061b60eca6923d3afdef6a230fb8-n21 rdf:first "js-analysis";
-    rdf:rest shapes:742dbaa7cfcb93d8bb4fe0690d5cbddc3ea7c04b4ff89307399606dff2c8af90-n35.
-shapes:90e74d664146f7d46a0d2357b7df332e49b53b59b11c7efba8c2fe8a5341f47f-n116 rdf:first "header";
-    rdf:rest shapes:a416581510f31ee78eba60e8d76376809600be321ee7327470a9dd60c56b7eeb-n32.
+shapes:907682f2a2357969e42e2a74581845736ae0490d093921e4ab4f690adccff12f-n30 rdf:first "application/x-www-form-urlencoded";
+    rdf:rest shapes:3b67756359979ab149638ef5395eb33f2a98e5d350d7a22135d65afcc714b59d-n10.
 shapes:910436578207dcc9638f3e10be2ebe91a7598f7e8f79b71e9588fa880b594cd8-VerifiedRoute-loginAddress sh:datatype xsd:string;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "route";
     sh:path sab:loginAddress.
+shapes:91e49bc6276686a563861e52c360b7968208762a84fdc15a0c65083a00bdf5d0-n61 sh:property shapes:05a33aa5becdb81f80f34eb5e092b24becf93c05fe08151ef2703d8b738a7361-n49.
 shapes:922400dc7e44f9335055ccff4c74f295f78cffb9255d6ac38c65d2302fa09fa2-Operation-extraction sh:maxCount 1;
     sh:name "extraction";
     sh:nodeKind sh:IRI;
     sh:path sab:extraction.
-shapes:924fc1f7dce465f07772a5cc391e114ad49bcf43da3725546c154f6a1f5c541a-n47 sh:maxCount 0;
-    sh:path sab:numberPrefix.
-shapes:928e07f5646a2ee1ab55f936142a6e5257747b9b1605eea6d42e6fcc15c16bd3-n113 rdf:first "PATCH";
-    rdf:rest shapes:7b7a01fc5e6951564bf2fa7f4dab97c31db1f76a364e9b96488e2183d587fdc6-n44.
+shapes:943d46ce62a58c28023a234137b695cf7e413d374fe758dcf2d6c606441b406a-n27 sh:minCount 1;
+    sh:path schema:urlTemplate.
 shapes:95a8fc92d98383bf5ac2521d639bba2683d01b8aa1e1d76b76ca831f316f636d-ReadBack-responseBinding sh:name "bindings";
     sh:nodeKind sh:IRI;
     sh:path sab:responseBinding.
-shapes:9656ab54380b51c54fd28b53e6af91cefa96855bdf78fdb229880df12ff8e8ea-n20 rdf:first "application/x-www-form-urlencoded";
-    rdf:rest shapes:129f4839d557946a7375a24da162054d0e4533ec1588064f1361632192c36413-n14.
+shapes:95e0a0e31534b4309ba42964c9f9e2ff2a8032b9b24527edf1a4123f968e68fb-n55 rdf:first "fallback";
+    rdf:rest shapes:36edb0ab32b850dbf7aa3e752623f25035a347b395af6922d11c1aba58d131c0-n43.
+shapes:96108b701341a1110f604ea19ec257d048937a5dd22d3eb8a932e82e9b2e26cd-n48 rdf:first sab:ReversibleWrite;
+    rdf:rest shapes:809b0ed90ae20ddd50ac8de981cb5336be76ca02ec7d2d291d975ba1665b2020-n89.
 shapes:989bc161dafc37e03a691b4b8e372e4e286ff2c979052b32197fa2cc936a505b-FlowStep-position sh:datatype xsd:integer;
     sh:maxCount 1;
     sh:minCount 1;
@@ -608,12 +604,9 @@ shapes:999209e87afdea13623d9c9e15d3fc3e69fea7695982705561548d3cd2d8a6fa-Flow-con
     sh:minInclusive 0;
     sh:name "confidence";
     sh:path sab:confidence.
-shapes:99ca2e07eef48ac82fc1563968e6fe7bbee780a8b89a5ad9e0492705959e0b72-n36 sh:property shapes:51159d03b226514861e7393a9c82709e6f358d233955ecfe7fe0fb7bb23fa05e-n112, shapes:75c8eaf96938f026fb9ef251aeb50d5a7828ba150b95c8f7a352474dc92b1f12-n77.
 shapes:99fd8c6127d2ac0f83646ebbe79730518fbb3c4bb311a6e1913bb2d6d294b00f-SessionCheck-responseBinding sh:name "bindings";
     sh:nodeKind sh:IRI;
     sh:path sab:responseBinding.
-shapes:9a139582e4c262d1c5e05f155d4546a8124a749b5f5a7a16c2f9df2f9c8b9066-n17 rdf:first shapes:7b1eefe6ff177bf81706af5115cc852e74014f2f818dfa82fb563e1ff6eda1d8-n87;
-    rdf:rest shapes:2da387bf155982729ee849089cb6b4d94ebc7ba49f7ab888dca49cedf82e66b4-n81.
 shapes:9a5f3f531b323e523e736958416dddfa6eccf8b63049e2a7247f2ddeea98a309-Parameter-position sh:datatype xsd:integer;
     sh:maxCount 1;
     sh:minInclusive 0;
@@ -622,22 +615,22 @@ shapes:9a5f3f531b323e523e736958416dddfa6eccf8b63049e2a7247f2ddeea98a309-Paramete
 shapes:9a8261acc6f6ee8772bc80c362c3e53e9d7655f2ad9c38642e5d01edb7e3ef6a-PropertyValueShape a sh:NodeShape;
     sh:property shapes:6672a74c5f668ef4d92f7b0a17da6d66dfefc9c869fb9701bdee59dffa582850-PropertyValue-value, shapes:e4929f16b98ddb4c4d40e2d70883e6f33bf2b4d9191249032529cb0db9d41f4a-PropertyValue-name;
     sh:targetClass schema:PropertyValue.
-shapes:9baad445b7734000f47de4ec2bc5591b8b3773e0e37009eb66d3b7cd9cb18d88-n50 sh:hasValue "json";
-    sh:path sab:format.
+shapes:9ae385fba0800bedf8a356463abbc8e8621bcae311718db6b4bfe87a0d0fcd97-n75 sh:maxCount 0;
+    sh:path sab:numberSuffix.
 shapes:9bc1ec9a64c07935944d7f6783d9102bc7017204ff448b6e486d035b8fc82b74-Operation-successes sh:datatype xsd:nonNegativeInteger;
     sh:maxCount 1;
     sh:name "successes";
     sh:path sab:successes.
-shapes:9c6ab7e5478e0040e66fbc7f0443ca182959728cd7e6313c0dc07706d7005885-n18 rdf:first sab:Failed;
-    rdf:rest shapes:d6a7cae1c2184417aef5552abfa6c4726ead38be271661c7c5e700d8fdb0ebf4-n85.
+shapes:9c743e4330de2bab200ecd96a54ed2c582f1995140a61ef7d8946042e3640bc6-n17 rdf:first sab:Payment;
+    rdf:rest rdf:nil.
+shapes:9c9e2bed4faef26c217e30311a2603ffc0e8883e44861cdf3b85cd0ee2a33bd9-n58 rdf:first sab:Payment;
+    rdf:rest rdf:nil.
 shapes:9e8d770cc28d736e50f7b84029750f98c1e02d88e5b655b860a30601b9641b91-Flow-successes sh:datatype xsd:nonNegativeInteger;
     sh:maxCount 1;
     sh:name "successes";
     sh:path sab:successes.
-shapes:9ed11b793a97af074f3ec39e13efc7f31db2e50aba4de72bcdaebd4622bea328-n53 rdf:first sab:NoSession;
-    rdf:rest shapes:f4e5fb7c4e94c7dd1b0a30a94fc88281f1610346cf9fc268b4d14c430eb42b91-n8.
 shapes:9f0e9d284b724bd91e3a49a08a1de297adc7c6cacc39c15eb29754e97ad9f1e1-Flow-learnMethod sh:datatype xsd:string;
-    sh:in shapes:79fbf6d1d7556415f38e4054b9cfe726cc4241af5b7a7a303a3cd01f05a64d2a-n43;
+    sh:in shapes:fa1bded1f9bce772e789b32760cf849c2bba6d507c7d4f61bf9e142751dde255-n71;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "method";
@@ -646,8 +639,7 @@ shapes:9f5ded86ac78250c4eddae11e7c67fa77bec398427d91e64045d9b62f7029c47-CsrfSour
     sh:maxCount 1;
     sh:name "attribute";
     sh:path sab:attribute.
-shapes:a0a005ffe942526e304e3cf2a82397eb0ea42b4376d0a6242b645a2a5d22491a-n71 rdf:first "input";
-    rdf:rest shapes:86099f23cdaa8e068cedcc3400999f58e612ee64c513e45e0e12fca449cd354e-n27.
+shapes:9ffbc7a7966df82e424e47ade7d0ec7ce489036bd0a6eaa7e1585ab19ad754e9-n33 sh:property shapes:04738de563cb802a612236b1e7d7feccb24991fefdab3b253050522fb8841a4f-n51, shapes:1c41240cfc6818fcb3a67088f1a6b003440f8143d6fcddadca21ef6503c0d0d1-n29, shapes:eb3f3a4c6c749f650fd502f67f38d7381d5a3330d5ee5bec4f79c76d33c5acbb-n91.
 shapes:a2cfbd5f1b1f5d1e876daca36db3aed37c89340748e6475552280683803ac395-ResponsePolicy-effectCheck sh:maxCount 1;
     sh:name "effectCheck";
     sh:nodeKind sh:IRI;
@@ -657,33 +649,40 @@ shapes:a407ff67defa1187d85a3863b33a03736129c34b59391f6a80ace9049b196d60-FlowStep
     sh:name "operation";
     sh:nodeKind sh:IRI;
     sh:path sab:operation.
-shapes:a416581510f31ee78eba60e8d76376809600be321ee7327470a9dd60c56b7eeb-n32 rdf:first "form";
-    rdf:rest shapes:74a80a126af9c931c3840f2ee8460a89ad027da66fc11c18304d5486bc969bd4-n56.
-shapes:a720de439efcf2d2398b7d1ad38a66f9054fb3a2bb0dff93c60af8f072e51f06-n89 rdf:first "authentication-status";
-    rdf:rest shapes:c32b7d752909b9f1f1ec64e142efd46f8bf0189bc2cf5fc2b7e246ea45dfec31-n97.
+shapes:a44cffa5769f27bb801a12830182db0b1a13bb7c5f57c6829d6f76d9b34c2625-n1 rdf:first sab:ReversibleWrite;
+    rdf:rest shapes:84ef50a2c71520660cecdfa8239fabb337c4d7ed0aee736c9b13ff3b5bea7654-n50.
+shapes:a4e140fa58c5c44e7a47b3a8926a32387e7de557c174b5fcab1843f146a384a9-n22 rdf:first "DELETE";
+    rdf:rest rdf:nil.
+shapes:a4f1da7b4f39e7ced4513237e282f325494e8719dcf8bce67d96ffb3916f1cba-n37 sh:property shapes:835ccfeefa6a66762d8c263cf65c39e3f64a4579a9d014222963ae35ca559640-n81, shapes:9ae385fba0800bedf8a356463abbc8e8621bcae311718db6b4bfe87a0d0fcd97-n75, shapes:ed23748d2101a0cdf7a43ad4a20027f85e5a6823b0985b187a481b937afe6e79-n24.
+shapes:a5f5854787329e9b7b72056f6548f4291462490d8b861cd93ec7d3ef9cab62e2-n36 rdf:first "login-redirect";
+    rdf:rest shapes:33653be0e4b183c3c7b98145b8f0da625a9e6712939c19bdbcd548efbf9d9388-n42.
 shapes:a7d322c8dd0cbf6e6d92e997773bcdd093c0afe480e52591900c2ae640fe8b14-ResponseSignatureShape a sh:NodeShape;
     sh:property shapes:64949b130c14c77e55683e81355489d8b5e98a7bd5e8fe91828194fb95de2c99-ResponseSignature-statusCode, shapes:8d1e8a1f0e8a7796eb24319b7467aaa46b3109410fa877e771cad0fefd5d78a2-ResponseSignature-contentType, shapes:b541d37bf983da38e8c8114d840a6b212dfdd4cb315ab6d09f4fa71d4cb628e2-ResponseSignature-structureHash;
     sh:targetClass sab:ResponseSignature.
-shapes:a8c653a153bec3a58e1816bdc7b807a1a855cbe6799b21dff23f78c67ed05ca7-n37 rdf:first "js-analysis";
-    rdf:rest shapes:bcdb581a3b463ac80a99fd3b0b7d8ac262c10ddd4c8b0916808f5ffd2b6503e3-n15.
+shapes:a850687af4d413a850099ffab708162a31a3929607d036720b2c60022d809272-n2 rdf:first "path";
+    rdf:rest shapes:7fe9d5ae6e3f5c85f9ccee1dbfbdc457b240fc1dfea26c2edc64c19bb6672df0-n64.
 shapes:a9e795683fab229df258c46625146c8bba55236002b524508be73c5252e20411-ResponsePolicy-inputEvidence sh:maxCount 1;
     sh:name "inputEvidence";
     sh:nodeKind sh:IRI;
     sh:path sab:inputEvidence.
-shapes:aa0c67d6576d67e2b2fb352f309ffb5249f9b6b18361896ba1afccfe857d1f8c-n120 rdf:first shapes:ddc47a7efa20f2329b909e15c1155838905d446b23fda03c5d3d1d38b65e6580-n70;
-    rdf:rest shapes:18b90b9fe195c98499f68a579683c92e6ac5fc44e4d353fa16c15759394ed65c-n0.
-shapes:aa583eb28a9921b6cfeda250657bec1024d512b8becbfa6b3a25a9348dd5edc3-n122 rdf:first shapes:1cec977ed12ada6168be79bbcb94783d9422a36bbd6bee75a202418bbb83cf05-n41;
-    rdf:rest rdf:nil.
+shapes:aa4b39634ae206597ee1042dab2fe19b4e4d991c0d5169348e6456d5bc8f325e-n35 rdf:first "form";
+    rdf:rest shapes:74fb0df1f2b40cc51d9c68878d09275aa3421b98b10051107b87ea0d23adee16-n77.
 shapes:aadbaa6a90842f4db7d2a463abcba6b102acc430da5229f6d82f8a43b19c0817-ResponsePolicy-completionOnly sh:datatype xsd:boolean;
     sh:maxCount 1;
     sh:name "completionOnly";
     sh:path sab:completionOnly.
+shapes:abb6aecf79b24760f0f9b2827016d04d9a283631b6dd03358d87506626b77e58-n11 rdf:first "manual";
+    rdf:rest rdf:nil.
 shapes:ac2903805b4725c470ccd2c40b05fe3d0f9fffde9c57eaf42a0638c3f54314b8-RefreshRule-tokenPointer sh:datatype xsd:string;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "tokenPointer";
     sh:path sab:tokenPointer.
-shapes:acc03624125529911f1328fc9b58b98f37c9b5d3c5a6c8dec4958274a5c13e01-Operation-effect sh:in shapes:e8d6820ab17a02ce05be1f63e40433a9808a1dbae824dd0de7e3589d3a8e832d-n99;
+shapes:ac377e328311fdfdf6cb31a38abecf62ce1b8db1af6435a027d126393abd1167-n60 rdf:first shapes:a4f1da7b4f39e7ced4513237e282f325494e8719dcf8bce67d96ffb3916f1cba-n37;
+    rdf:rest rdf:nil.
+shapes:ac4a50b8680903968e722e2c0caa10d0152c11329c59b652f9b1da8b792b809f-n83 rdf:first "header";
+    rdf:rest rdf:nil.
+shapes:acc03624125529911f1328fc9b58b98f37c9b5d3c5a6c8dec4958274a5c13e01-Operation-effect sh:in shapes:52bb4215728478975854103fe3507655a40a0225b68d07b71b3fab8b9e1f0414-n57;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "effect";
@@ -693,7 +692,6 @@ shapes:ad1a62335892db145f6d6316385a1e41c5bd2adec65dda6a2e368f03fab7b2e4-LoginRou
     sh:name "operation";
     sh:nodeKind sh:IRI;
     sh:path sab:operation.
-shapes:ae1dc53b55050c6da86911cbffa768f20c4ab41d94bbfb6f562c1ab70b709ad4-n54 sh:property shapes:56a48b08ba42777e5044612d63d3596dbffc094d6f57fc589a06da4ab95765f3-n52, shapes:7d5296d2664f39f293946d7670dc278792fb8c24ca19be4e36dde3465bc24753-n66, shapes:e2c0ec11a8424eb80043bc9101153c5326dd93820a2f5b43ff7d71992986cda7-n40.
 shapes:ae2baf193e5edfb42ee9184a031b2a1b08ab83458e1aa37f0422d345e6d77386-LoginRouteShape a sh:NodeShape;
     sh:property shapes:37319d54de4ed6cd1716c3127937bbcf9b717b2097c9c635ce58e8364dfad352-LoginRoute-sessionCookie, shapes:421364c07660093b64a74d960e58456a15ba7a9efe710bd19cc5469d195abf7b-LoginRoute-position, shapes:5ae8086c975d6d17f833720d745d20888d29b480445dd671ff93ba6df783fdd0-LoginRoute-probeUrl, shapes:8654f7dc16b6cedff9fa6a7c229e55ad689fc82dae89f55a7a6f35c784b08ef5-LoginRoute-loginMethod, shapes:ad1a62335892db145f6d6316385a1e41c5bd2adec65dda6a2e368f03fab7b2e4-LoginRoute-operation, shapes:ea85cd944f1dc5123d431b50b99d4d79910b4bff2393cb286ec92089062f919c-LoginRoute-refresh;
     sh:targetClass sab:LoginRoute.
@@ -706,13 +704,15 @@ shapes:b090d7362c227b9d06b5e748eba42fa6ab8b507bbbfb56f1bb58690ae8442f01-Constant
     sh:minCount 1;
     sh:name "sent";
     sh:path schema:value.
-shapes:b21f812b282967015c8efbc51c3d88f834518228fcf5ee47168f1eea4bb68ab0-n1 rdf:first "meta";
-    rdf:rest rdf:nil.
+shapes:b16ccf3552c237859739bb8ade7459524cd297c70e5d1ebb8cb873400bd1d7b1-n13 rdf:first "input";
+    rdf:rest shapes:4bc1d195bbc986cd5ce418571af94cfb7e66f5bc227325f46aad37ad429e86b5-n84.
 shapes:b3f98336357af4179b76f00a29c9df464aa1d6f125e8a086b1bbd9f75716c940-ScopeConstant-name sh:datatype xsd:string;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "name";
     sh:path schema:name.
+shapes:b4696ae50063486db0751d141e4f177fd0ce6195e4c685e2997187b47aba3f73-n87 rdf:first sab:NoSession;
+    rdf:rest shapes:69690d522935e0acfdd580b46040e67b9cc532155bf506800ea697b805bab45a-n74.
 shapes:b4ed9e74fad7b180b3397749c8aef1933db6c1efa499836c6b34042c00cb1fe8-Extraction-itemPath sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "itemPath";
@@ -722,8 +722,6 @@ shapes:b541d37bf983da38e8c8114d840a6b212dfdd4cb315ab6d09f4fa71d4cb628e2-Response
     sh:minCount 1;
     sh:name "structure";
     sh:path sab:structureHash.
-shapes:b5551940694d93f32d7a170c970854408a1a2ab20329e1a60a3666a3b3801120-n31 sh:hasValue "html";
-    sh:path sab:sourceKind.
 shapes:b5b0633acce7a1bcc52a9312e03a9e72bebdc547890fbdac34d51abd1299bf3d-Operation-generatedAtTime sh:datatype xsd:dateTime;
     sh:maxCount 1;
     sh:minCount 1;
@@ -751,39 +749,31 @@ shapes:ba6fcecf6a3ab3041af85c9bfc8e7d75af94468a0adeabeaf4dbf453ca6dde8a-Constant
 shapes:bb0762c6c662f129b567a1be004bce74a125e27529cf7fc875a58f13bc921a78-FlowShape a sh:NodeShape;
     sh:property shapes:1b1ba4bed1d7ee0def24c8111f05c07f7cae05529fcb1b271e0d1c3b3cc194e7-Flow-wasDerivedFrom, shapes:34a22143b98e2631cd4df9545c8e031aabc3e0808fe950f07bab5c1b4095b876-Flow-name, shapes:413b493de38d4a932e385b5b5db47d5d00ae9732a61fd3184ac2d4799ae57688-Flow-step, shapes:5ddc6882de3034c922bfe4b8774394d962542b2f6ef5a28d99c1b0595b214253-Flow-description, shapes:83d3fdd993b74a54a28fc3bf9fa43203cd84a4e11b844a69e2078748ea6cda57-Flow-effect, shapes:999209e87afdea13623d9c9e15d3fc3e69fea7695982705561548d3cd2d8a6fa-Flow-confidence, shapes:9e8d770cc28d736e50f7b84029750f98c1e02d88e5b655b860a30601b9641b91-Flow-successes, shapes:9f0e9d284b724bd91e3a49a08a1de297adc7c6cacc39c15eb29754e97ad9f1e1-Flow-learnMethod, shapes:bcc820cf70e3b6ceec24b976a05aec8197b4620bb303ed865ae32130d3dde5fc-Flow-lastVerified, shapes:cfbee86f05cbb922bf801c0cd392038cb3f8232d2609b631c0b20639e03a5fda-Flow-position, shapes:dc4b18e71396b1cd02d031e1f6839e6a4408678274907a414a7a10f1a14f9968-Flow-generatedAtTime, shapes:ef568b8a718a11a294bde2c326cd2d3f3e341847b2b3f10107c827abdc462c44-Flow-input, shapes:f50f9258d5a44e257f7780327a4e645226eebb28508fb8604d3c5e1c490ec192-Flow-attempts, shapes:fdaf359146ef13c49471faeaa4e165264c523b91e179180bf800f771f28930b4-Flow-actionType;
     sh:targetClass sab:Flow.
-shapes:bc58108ff13dc884bd965c8172074c9de666e74ac72fa9d0f827113289d072e1-n22 rdf:first sab:Payment;
-    rdf:rest rdf:nil.
+shapes:bbb855fbe47182b45a3c3f2aec24a338172432fca28609b729a92cf1822a4f35-n66 rdf:first shapes:0a5c3edbbe5d6c12bdaac5f0400085fb5558926fffa4f59f49eb7f5fd1824102-n107;
+    rdf:rest shapes:3524f43e3cbaf07be195da61bdbf163f76a26de018eccdf19b779e893b23ce22-n47.
+shapes:bbcb8dafd13ed3bdfc968957508ff46c4b79d4a5eddc925da203e4e972384e69-n3 rdf:first sab:Completed;
+    rdf:rest shapes:79b2b8cbd1cc16ad2f5d2ffdf1a3734aab0b607e0059d9ca936f6da3f5c16caf-n56.
 shapes:bcc820cf70e3b6ceec24b976a05aec8197b4620bb303ed865ae32130d3dde5fc-Flow-lastVerified sh:datatype xsd:dateTime;
     sh:maxCount 1;
     sh:name "lastVerified";
     sh:path sab:lastVerified.
-shapes:bcccc19151a46c01b1f5a648cc5810b6857fee20bedcd6c249e44df00dbfa60b-n38 rdf:first "html";
-    rdf:rest rdf:nil.
-shapes:bcdb581a3b463ac80a99fd3b0b7d8ac262c10ddd4c8b0916808f5ffd2b6503e3-n15 rdf:first "demonstration";
-    rdf:rest shapes:44ad9e0c87b008eee17b447af122ecf8751f18273432c4af48b811ebb4c37563-n103.
-shapes:bd47f09d94711edb2d19746101c2b43d458e1eb227a9e784b65b46e0f5df0ad4-n100 rdf:first shapes:826eca17a56e114666f213fe2ced70ffdb11c81056a433225c740611fe77e875-n11;
-    rdf:rest shapes:dec0f891392a08cb7df98c5ca6fbb22e2d4fc5cf8ccd0632276ad0d46140058a-n23.
-shapes:bde091ea1d1de943415163d4558126346adba9a475c5e2c28181c2029a4e4b39-n42 sh:minCount 1;
-    sh:path schema:name.
 shapes:c075800ebe5be9a9caa40aa7b4a45abde51b4509901bc1a06eca6ab94cc2970b-Operation-name sh:datatype xsd:string;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "label";
     sh:path schema:name.
 shapes:c1ce7d8acbd2ac299cbb7aaf5e82934d8d349dfaceb78a9efa4a72a46df3b034-ResponseBinding-bindingKind sh:datatype xsd:string;
-    sh:in shapes:41653275304035aa14048c20598fbed8e2567e91fc7cc422fcb9fdf1100dd976-n7;
+    sh:in shapes:0d5fab2fc2a3315d0cfcc859f73e8f8feb22369d17394c6f565eaeed77e280ed-n85;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "kind";
     sh:path sab:bindingKind.
+shapes:c2398eb9cf889e1aa08a48d0c7bd86e1105474d936973bb2ff461df8a7e51a90-n72 sh:in shapes:b16ccf3552c237859739bb8ade7459524cd297c70e5d1ebb8cb873400bd1d7b1-n13;
+    sh:minCount 1;
+    sh:path sab:bindingKind.
 shapes:c24bd13d546a818d4ae9bbe08149496d4e434b1965cb4f2c3c272e972a9304be-EffectCheck-responseBinding sh:name "bindings";
     sh:nodeKind sh:IRI;
     sh:path sab:responseBinding.
-shapes:c32b7d752909b9f1f1ec64e142efd46f8bf0189bc2cf5fc2b7e246ea45dfec31-n97 rdf:first "login-page";
-    rdf:rest shapes:4ecb7fe97c2d3def7246e33fe850240eb28bdcd21a6f752ec71889f60f7e9c8b-n55.
-shapes:c357659d2ca97a3ef6afe28e800527a260aac2dc224df075c3c706e3744510e6-n67 sh:in shapes:13c67861e807d0135b565e7b579f3551bd05b3e006c00729d72a46d3a27f07ff-n107;
-    sh:minCount 1;
-    sh:path sab:effect.
 shapes:c4be7f37aaf830150c120a0220f0d6d0d8b3b0129f7b280184f8a8c898342511-ResponseBinding-value sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "bound";
@@ -791,13 +781,11 @@ shapes:c4be7f37aaf830150c120a0220f0d6d0d8b3b0129f7b280184f8a8c898342511-Response
 shapes:c54eb80b1186426007805f97bdf5c6c477b4336d5472e2feae8ea331c87d3497-OperationShape a sh:NodeShape;
     sh:property shapes:127da6f4e1320d45abfe20b2a27293d0919f7e8631c6cae5a9f7a9a4283487bb-Operation-responsePolicy, shapes:23705421b6b0a4f28d2e54b29d6853ce9f9753cc2fc5752bd01b9eb4c32226c7-Operation-csrfRule, shapes:29f13f78944fc7de00582c498580b61ce70498774bd7e725a1524b1148550e1f-Operation-actionType, shapes:2e318e405019551ff7252479380c7ab9dab5fa81ad7118aaf4677b57c8313a2b-Operation-input, shapes:3d077694a5187fe7ae01f94beb8b0425665299360ae646463ac58fe8645ee9cc-Operation-lastVerified, shapes:49e812e82504929ab1735f5ff13fe8c601816ab04912566d1567ed4b66951082-Operation-position, shapes:7bafbf82e7564414ffe754c747a8d4ac64d92e574bf27b6628968d17ff16e683-Operation-attempts, shapes:922400dc7e44f9335055ccff4c74f295f78cffb9255d6ac38c65d2302fa09fa2-Operation-extraction, shapes:9bc1ec9a64c07935944d7f6783d9102bc7017204ff448b6e486d035b8fc82b74-Operation-successes, shapes:acc03624125529911f1328fc9b58b98f37c9b5d3c5a6c8dec4958274a5c13e01-Operation-effect, shapes:b5b0633acce7a1bcc52a9312e03a9e72bebdc547890fbdac34d51abd1299bf3d-Operation-generatedAtTime, shapes:c075800ebe5be9a9caa40aa7b4a45abde51b4509901bc1a06eca6ab94cc2970b-Operation-name, shapes:cefec252f2c9c68c0c104382997a5f2d5f0b52fe7a8ab11e891c587d72f536ae-Operation-session, shapes:e0ac779cbf58098e18e6a5d15cde9e3b793d172dd4f051264a05c8b0a105df62-Operation-wasDerivedFrom, shapes:e0ffdf4e14534e7cbde4dfc0b900dbbdc9141969e4e0e22da3512ab73b33e250-Operation-target, shapes:e7313f21a8f847590f64ce7828b011cabbf49799fc8af2627e47dd38344c976b-Operation-learnMethod, shapes:efbd5ef2320844852bc0059481c28c1c7740f6ba65026f2ed98a119ed5b99b3f-Operation-returnsShape, shapes:f0fd034895dcccf77a94844eddd68585fa0bf6a96184722647c2cca44ec7f678-Operation-description, shapes:fe6eba8ddb69d9f8a0d56ee66cee10c0e0dc85347cc9825c8ef1127f3d76bdd5-Operation-confidence;
     sh:targetClass sab:Operation.
-shapes:c568528d136785c45fd86835d9f12996fc05164d4c755ad8a9951416f79a6a7a-n118 rdf:first shapes:31bb8839a548196d893951880bde5cb8affec26452e5a302ad082e87a9668686-n30;
-    rdf:rest rdf:nil.
 shapes:c7b879cf7a2f52f9100751338e14e3f4d125942c28f3239d667e08ddfe3b169a-EffectCheck-scopeConstant sh:name "scopeConstants";
     sh:nodeKind sh:IRI;
     sh:path sab:scopeConstant.
-shapes:cac1853b758c68f9635480f6c98ecb37e6d15a8a008288634758d4fc2f4cf630-n12 sh:hasValue "identity";
-    sh:path sab:bindingKind.
+shapes:c93336fcbe461163bb7bdae015426929b72fc2377abcc299acbeab6516cdd9b0-n67 rdf:first "json";
+    rdf:rest shapes:258ea548df6f04c111f5a7e3ec1bcf795a07244569df6762c2d64b1067c5b89b-n54.
 shapes:cb47d15592c550d3322fbd9c2a277e97a7b9e2d0d4f46898369f92f7acfe4a58-FieldRule-valueDatatype sh:maxCount 1;
     sh:name "valueDatatype";
     sh:nodeKind sh:IRI;
@@ -806,7 +794,7 @@ shapes:cdaab92fbd229b68f5c671666311263e74c60f4be1707afa525ea8d904eddb2c-Response
     sh:property shapes:063efaeeb257987e810a671a553198e62ab496777d7aa6c3dd697f3b841805d4-ResponsePolicy-readBack, shapes:2b674e42575dce9c64e3d3769a7af199b2cfd15fd1322d96dedee62343ec706f-ResponsePolicy-finalStatus, shapes:75ebbbece9af6a642f291fb4a9fe25f9b3704a223c2921f2f04287801960a2f6-ResponsePolicy-successMarker, shapes:79c93cd1fe8758cacac99b84d144e98387a444d3cd0e310aacdc47d50dc77b85-ResponsePolicy-redirectCount, shapes:a2cfbd5f1b1f5d1e876daca36db3aed37c89340748e6475552280683803ac395-ResponsePolicy-effectCheck, shapes:a9e795683fab229df258c46625146c8bba55236002b524508be73c5252e20411-ResponsePolicy-inputEvidence, shapes:aadbaa6a90842f4db7d2a463abcba6b102acc430da5229f6d82f8a43b19c0817-ResponsePolicy-completionOnly, shapes:d3abdaa2d29825b578a2a6fa8e480982a5cc415f5e9f3e5a06926e7d164bc90f-ResponsePolicy-errorLocation, shapes:f4f3474ab1767ab5c50da971dc8bbe3694469b80ee7a7b02053d95d57c71d2a6-ResponsePolicy-extraction, shapes:fe2c86276609d01d98c49dceb8cf1352195fa39f21c15cd4691c09a72038a58a-ResponsePolicy-createdLocation;
     sh:targetClass sab:ResponsePolicy.
 shapes:cdce5bc77d105b4b27eb1caf15f666af410b80474b26436512633d03e9286df2-CsrfTarget-targetKind sh:datatype xsd:string;
-    sh:in shapes:90e74d664146f7d46a0d2357b7df332e49b53b59b11c7efba8c2fe8a5341f47f-n116;
+    sh:in shapes:2bec320b2f7d005c6ca7c3bb39b327e74a6dd2ec71db31477aaebed54d862e6d-n103;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "kind";
@@ -814,14 +802,14 @@ shapes:cdce5bc77d105b4b27eb1caf15f666af410b80474b26436512633d03e9286df2-CsrfTarg
 shapes:cdec76da7c459d8b51f1799d86a626ab08b0776711bf1cf115cb4edce986583e-EffectCheck-inputChange sh:name "changes";
     sh:nodeKind sh:IRI;
     sh:path sab:inputChange.
-shapes:cefec252f2c9c68c0c104382997a5f2d5f0b52fe7a8ab11e891c587d72f536ae-Operation-session sh:in shapes:9ed11b793a97af074f3ec39e13efc7f31db2e50aba4de72bcdaebd4622bea328-n53;
+shapes:cefec252f2c9c68c0c104382997a5f2d5f0b52fe7a8ab11e891c587d72f536ae-Operation-session sh:in shapes:b4696ae50063486db0751d141e4f177fd0ce6195e4c685e2997187b47aba3f73-n87;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "session";
     sh:nodeKind sh:IRI;
     sh:path sab:session.
-shapes:cf4f26ff861877a74b370af69af53da685d8f5a577f3a41bed9927518113eea4-n95 rdf:first shapes:3db9edd6f5f0953a48144dc98a489ee773ed403efcfef5bc5b1a42eb4b59d013-n94;
-    rdf:rest shapes:3048e7bd18f94c831eba4b8e6923a0db4fd1fb52e5523e085c7796c56c7c98a6-n4.
+shapes:cf0701afeb17c2d96aa410536794d0726556e96363c8dbd13e3b57ef7b9f18cc-n20 sh:minCount 1;
+    sh:path sab:selector.
 shapes:cf619fc475a5ac8122b782ff524fe3d7ea9f171a1b06f40f0c060e5305c8da7b-EffectCheck-displaySlug sh:datatype xsd:boolean;
     sh:maxCount 1;
     sh:name "displaySlug";
@@ -853,46 +841,40 @@ shapes:d33473011486c289830d6ff18cd8ac71c98568ba79a1083055846441ad29219d-EntryPoi
 shapes:d3abdaa2d29825b578a2a6fa8e480982a5cc415f5e9f3e5a06926e7d164bc90f-ResponsePolicy-errorLocation sh:datatype xsd:string;
     sh:name "errorLocations";
     sh:path sab:errorLocation.
-shapes:d6a7cae1c2184417aef5552abfa6c4726ead38be271661c7c5e700d8fdb0ebf4-n85 rdf:first sab:Uncertain;
-    rdf:rest rdf:nil.
-shapes:d79e77eef88c5ff5d11cc3ba301bc156363ad93164aa9d607fb57f3ce61a7161-n114 rdf:first "delta";
-    rdf:rest rdf:nil.
 shapes:d7fa8b8f4b576bf437e89b6fc12c84c1f2d6497f69dba0679c1ecab5e215023b-Extraction-fieldRule sh:name "fields";
     sh:nodeKind sh:IRI;
     sh:path sab:fieldRule.
-shapes:da06fea8481ed51b920930dadf3eb5d6cca4ab09fe8163c68eb9c378ee5b2dd5-n69 rdf:first "html";
+shapes:d92a077fe039baae0d16db0d04a2b3c0ef3decb301623861ea9dd2acdb650764-n15 rdf:first "GET";
+    rdf:rest shapes:ded16a1e20ea8b00e70dda9d25cfb40303adcbe3a9a0a384fb0411bba539f488-n86.
+shapes:d9f3044b5122541b3a6d6d0a54f63cf13d4f9451ee87787dd32129a220862a4c-n100 rdf:first "delta";
     rdf:rest rdf:nil.
+shapes:da7be04c9174ef02374e2588d842bf51c550a7130d5c152423c0740b583982c8-n96 sh:minCount 1;
+    sh:path sab:numberScale.
+shapes:db47b9221562058471260c6fb7c4340de4cfe489a9887b9407cf0d3336e3d1d2-n31 sh:minCount 1;
+    sh:path schema:value.
 shapes:dbc35755b8b8588536ed83424b61edbce0321ad7d81a302caad1230979035f9e-RefreshRule-expiresInPointer sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "expiresInPointer";
     sh:path sab:expiresInPointer.
-shapes:dbd3512e0db66a5225f5518f9ca452e690a0f4f3d0787b61404015deab1f9bf4-n33 sh:minCount 1;
-    sh:path sab:pointer.
-shapes:dc367cfc06931e097b19bdb12a10c00d99459a551c5e8c48b7e0e3404d1b246f-n39 sh:hasValue "meta";
-    sh:path sab:sourceKind.
 shapes:dc4b18e71396b1cd02d031e1f6839e6a4408678274907a414a7a10f1a14f9968-Flow-generatedAtTime sh:datatype xsd:dateTime;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "learnedAt";
     sh:path prov:generatedAtTime.
-shapes:dcc59eae2f6d92b8687be0182d614a35f68a9c9cbd9b857a428f2521611e6148-n93 rdf:first sab:IrreversibleWrite;
-    rdf:rest shapes:bc58108ff13dc884bd965c8172074c9de666e74ac72fa9d0f827113289d072e1-n22.
-shapes:dd6aa242d208e248c47ead417b8ff9d129853dcf53d2b09e8c8f035f02d1f01c-n16 rdf:first "PUT";
-    rdf:rest shapes:928e07f5646a2ee1ab55f936142a6e5257747b9b1605eea6d42e6fcc15c16bd3-n113.
-shapes:ddc47a7efa20f2329b909e15c1155838905d446b23fda03c5d3d1d38b65e6580-n70 sh:property shapes:82d2686f65cc5017fb79ed7eaa1610d92faaba9782d485e07bafb4c27402c45d-n64, shapes:cac1853b758c68f9635480f6c98ecb37e6d15a8a008288634758d4fc2f4cf630-n12.
+shapes:ddaaa4039047d2b74dc8e46d710b7ced6fd1c358d7377f0c7e46ac64987ec639-n14 rdf:first "crawl";
+    rdf:rest shapes:0f0189e618016b992e988bd416eb0dd6bebabe41fcc3527f1078fadce34c4c54-n18.
 shapes:ddf5f47a1037cfd51f449df274ac170fec48449154171b506d67da3a40fb4459-EntryPointShape a sh:NodeShape;
     sh:property shapes:14623cb80b053f177a7a8905386a43987afd92f0f879fc50ae64791515dd9fc3-EntryPoint-urlTemplate, shapes:5f12ac81bbb2b6f127343a0f0ce5782383ffba64558b018da7c1cd08c70c44d5-EntryPoint-httpMethod, shapes:73f9cb075c0d98c052eb5ef40809577944a4de0653ce86cfdb3dd318d883b2a8-EntryPoint-bodyTemplate, shapes:7bfb1257487377e1f3aad0195683458d569015c029e7c5742c51a70f3f756485-EntryPoint-contentType, shapes:d33473011486c289830d6ff18cd8ac71c98568ba79a1083055846441ad29219d-EntryPoint-header;
     sh:targetClass schema:EntryPoint.
 shapes:de77b9b1f1d4589817e541d62ff836026073243631dd0f187b7429eb8bcae047-ActionOutcomeShape a sh:NodeShape;
-    sh:or shapes:9a139582e4c262d1c5e05f155d4546a8124a749b5f5a7a16c2f9df2f9c8b9066-n17;
     sh:property shapes:0b25ebce450081847f689945584804ad8d3022c468a040bce8068c56c4675825-ActionOutcome-priceCurrency, shapes:25383b62895feebfaec4901938235abd6dc80174c14100e4cfb81c5fdf465197-ActionOutcome-effect, shapes:3f9aade3a161e8a646b6249c9d06543c3c8ac06bf8d1afa4174220b5c59e88a2-ActionOutcome-result, shapes:52e6ad26291918c9016aa87dcd2ed469f958caca6123ca03cc00aa808c94fb6e-ActionOutcome-target, shapes:5c8e0595800ddba416ad62eee0891cddb6a92ec29d60a6713c921d40b9ef5ee2-ActionOutcome-price, shapes:6c219afcb8ddbe9c554c5391743bd922eafab6bf648ab6f0a1e2b5397a8362ab-ActionOutcome-status;
     sh:targetClass sab:ActionOutcome.
-shapes:dec0f891392a08cb7df98c5ca6fbb22e2d4fc5cf8ccd0632276ad0d46140058a-n23 rdf:first shapes:39e0c8e949f6f8aed86071ef204eaaf7c4eb7c7883ba9334a6b3465427743fdc-n102;
+shapes:ded16a1e20ea8b00e70dda9d25cfb40303adcbe3a9a0a384fb0411bba539f488-n86 rdf:first "POST";
+    rdf:rest shapes:20bb998e1daa56accf70de2e14b00e91d510bd1f29b3e9fd4327ce9d72561c7f-n4.
+shapes:df03eceb8e151ba83d3e540b00f92509ae67e9c4f2e8982397c9b6361e8d51e2-n59 rdf:first sab:Uncertain;
     rdf:rest rdf:nil.
-shapes:df70eed225072f5ddd5e51b1bb124df99616a226f70462984cbe75a4ef827187-n98 rdf:first "path";
-    rdf:rest shapes:e64a6dc1b551cc6e2e4a9c482602c1d095f02fd4d291fcb9eaad0d5bd52b12cf-n119.
-shapes:e0741cf99a28f5cb956111c072fc3e610a52b54deb55ed9bf57110e5489065a3-n80 rdf:first "form";
-    rdf:rest shapes:38db533cc77507899c6b11334d2203d2f0ad3027c879209f5ed210ec7b4cbfc1-n26.
+shapes:e033f8d05c27dbfe3bbb2134050265242b2b485a1c09828579f3be1ad41e0f5d-n8 rdf:first "demonstration";
+    rdf:rest shapes:4b451bce86baa6b904b32f68dfcc2b291a030703e70b098ee7b37ac77df77a57-n76.
 shapes:e0ac779cbf58098e18e6a5d15cde9e3b793d172dd4f051264a05c8b0a105df62-Operation-wasDerivedFrom sh:name "derivedFrom";
     sh:nodeKind sh:IRI;
     sh:path prov:wasDerivedFrom.
@@ -906,22 +888,14 @@ shapes:e126a47f2f0f9cdc6319e2d003250436e3daaddca1bdf5cea4e60c773567983a-SessionC
     sh:name "operation";
     sh:nodeKind sh:IRI;
     sh:path sab:operation.
-shapes:e20c4ef31da62f1058df2affeb6e2064009ae374efa3523bc82a17e0c9cdf639-n91 rdf:first "GET";
-    rdf:rest shapes:358766c79e2e361edc1e600485e91e7aa32819ac4244edc93cfdec895832c476-n86.
-shapes:e24425d2c0c90f611f997d4723408c644417c602581fc0b3f6ac61213f3772f5-n25 sh:property shapes:c357659d2ca97a3ef6afe28e800527a260aac2dc224df075c3c706e3744510e6-n67.
-shapes:e2c0ec11a8424eb80043bc9101153c5326dd93820a2f5b43ff7d71992986cda7-n40 sh:minCount 1;
-    sh:path sab:numberScale.
-shapes:e3cb3da6f1974dc9193caa4f2365a87f385dcaa4763ccb2f73929e1c001a4242-n108 rdf:first "crawl";
-    rdf:rest shapes:33243699701c023c7baf745463d68043774225dea7e56afe1fa7698bcc7dde57-n58.
 shapes:e4929f16b98ddb4c4d40e2d70883e6f33bf2b4d9191249032529cb0db9d41f4a-PropertyValue-name sh:datatype xsd:string;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "name";
     sh:path schema:name.
-shapes:e64a6dc1b551cc6e2e4a9c482602c1d095f02fd4d291fcb9eaad0d5bd52b12cf-n119 rdf:first "query";
-    rdf:rest shapes:3d134b95e75508fcf4510f41eecc047625266b106a403bb86c0887e2de86030f-n57.
+shapes:e4bd8d0fa0fb5f6f189535df1830137c8a74775f2826306da671871cc7f3fa96-n97 sh:property shapes:0159adc4c784076b620fcb23ae0f95b934639422a24a3b2f551b8789c4cc01c5-n9, shapes:4ad7ab4317d2090880d3530f5b3e2ab949430f796e72f8843ba77e5419716364-n38.
 shapes:e7313f21a8f847590f64ce7828b011cabbf49799fc8af2627e47dd38344c976b-Operation-learnMethod sh:datatype xsd:string;
-    sh:in shapes:e3cb3da6f1974dc9193caa4f2365a87f385dcaa4763ccb2f73929e1c001a4242-n108;
+    sh:in shapes:ddaaa4039047d2b74dc8e46d710b7ced6fd1c358d7377f0c7e46ac64987ec639-n14;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "method";
@@ -929,16 +903,10 @@ shapes:e7313f21a8f847590f64ce7828b011cabbf49799fc8af2627e47dd38344c976b-Operatio
 shapes:e7fcb59e6db1f5b886fb150c4cf7d250e7a3c20d4610ee2224d5276c2a854d0c-InputEvidenceShape a sh:NodeShape;
     sh:property shapes:2157ddd811bd954458554dd853a4a0a7827cfc0d19e5eee44b7ea089cc4ac001-InputEvidence-inputName, shapes:6b74da79a0b734eac874962fd240b280c67b61e3b6a9dc46bae603777d9ba756-InputEvidence-fieldProperty;
     sh:targetClass sab:InputEvidence.
-shapes:e819b339d22fb0d6620846c3534912391cd7974ed90c29b8274a2ea07b77ba91-n13 rdf:first "login-redirect";
-    rdf:rest shapes:a720de439efcf2d2398b7d1ad38a66f9054fb3a2bb0dff93c60af8f072e51f06-n89.
-shapes:e88dbacd43553ce16ce2001817476b4d5b6a01fdfcd260627346d34b5d1a35ba-n60 sh:minCount 1;
-    sh:path schema:urlTemplate.
 shapes:e8b5fb4004821896f4353ca4395c08dd0f0402a8567c5ec67022241a06646f17-VerifiedRoute-requestedUrl sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "requested";
     sh:path sab:requestedUrl.
-shapes:e8d6820ab17a02ce05be1f63e40433a9808a1dbae824dd0de7e3589d3a8e832d-n99 rdf:first sab:Read;
-    rdf:rest shapes:07b9001d55c36918f00a95fa873158a5dae82213c1e3f3e24b301d6bdad0fab4-n5.
 shapes:e8e8ec7f3e38f6be2343a41558e8be23cbcb0c9657e50b5aee2830d9c9fa7011-ExtractionShape a sh:NodeShape;
     sh:property shapes:0dc093a8505aad28f90754450d53905ee79fe3cd89d7ccd9ab24eb3fa863009e-Extraction-idField, shapes:775407dc13f7d25874f8c27fddbb51aab6909a891730d46828db7479f01cc259-Extraction-totalPath, shapes:81641faf9d44de386039e96a53effd62344323fe32d0d83f38aebb39584b3b13-Extraction-format, shapes:b4ed9e74fad7b180b3397749c8aef1933db6c1efa499836c6b34042c00cb1fe8-Extraction-itemPath, shapes:d7fa8b8f4b576bf437e89b6fc12c84c1f2d6497f69dba0679c1ecab5e215023b-Extraction-fieldRule, shapes:f51ba256c078b4134a6e0275b30fbc947733ea69d5bb3896185f404a9979e9b7-Extraction-itemType;
     sh:targetClass sab:Extraction.
@@ -951,21 +919,21 @@ shapes:ea85cd944f1dc5123d431b50b99d4d79910b4bff2393cb286ec92089062f919c-LoginRou
     sh:name "refresh";
     sh:nodeKind sh:IRI;
     sh:path sab:refresh.
-shapes:ebc4f9da39656ae1f50c3b137f15c0d05f3868305afac7b893b9fc9d40b806fe-n59 sh:minCount 1;
-    sh:path schema:name.
+shapes:eb3529a74360227778fd78915515fe7fc2658f5d9f439234d0472825470cc0a5-n99 rdf:first shapes:9ffbc7a7966df82e424e47ade7d0ec7ce489036bd0a6eaa7e1585ab19ad754e9-n33;
+    rdf:rest shapes:8a34e97ef13c4ce4be93f0b7dc139edbed92dba0a2a27311edc7ed479568099b-n69.
+shapes:eb3f3a4c6c749f650fd502f67f38d7381d5a3330d5ee5bec4f79c76d33c5acbb-n91 sh:hasValue "json";
+    sh:path sab:format.
+shapes:ec05901cc022f2215c3991dff6cef973c591077cf20e187e4a6e6093c15960dd-n108 rdf:first shapes:175a0271b90f402c8ec1438ebd584663e67c16ebb89c1cb756159d3ac3aac9ac-n79;
+    rdf:rest rdf:nil.
 shapes:ec48893734595299d91a5ea3f2136d92efa9f45ea2e636fcbb23b70a3c97ecc0-CsrfSource-urlTemplate sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "urlTemplate";
     sh:path schema:urlTemplate.
-shapes:ec9d4bb5f72578e26d87e9cc7c87f2173791c830a91d9d46d1d0149ff3c901ef-n65 rdf:first "json";
-    rdf:rest shapes:b21f812b282967015c8efbc51c3d88f834518228fcf5ee47168f1eea4bb68ab0-n1.
-shapes:eddc02889b14cb1cff88018d2d918301cbcf41331554158c6ce3b8178cb20fab-n123 sh:maxCount 0;
+shapes:ed23748d2101a0cdf7a43ad4a20027f85e5a6823b0985b187a481b937afe6e79-n24 sh:maxCount 0;
     sh:path sab:numberScale.
 shapes:ee6ef8758a7107311b1915c181b0ffc3b45fb647a03951aca573277d36d3ca1e-RefusalShape a sh:NodeShape;
     sh:property shapes:08d94c25c2e7a2ed6da4671499fd844d31033ebf674d5073473e2965efe35fbe-Refusal-loginAddress, shapes:4a994815fa1ba13dab21824afabe7e0a7923f677ae56a4f96a098147dd23df00-Refusal-refusedTo, shapes:4fdc0ef92c4f84fed3a7e66e46e8eb7edb87535ce4732500745dfd6814ae982a-Refusal-refusalKind, shapes:5ba60beb9a4af361971fb2a164206ee73393b213a0f7becd1c4a27da8a3b0cf9-Refusal-verifiedRoute;
     sh:targetClass sab:Refusal.
-shapes:ef010991fb1c32acdfbf46aa9ba98b441d7e6352e987f87cbea19656223a77c7-n9 sh:maxCount 0;
-    sh:path sab:numberSuffix.
 shapes:ef568b8a718a11a294bde2c326cd2d3f3e341847b2b3f10107c827abdc462c44-Flow-input sh:name "inputs";
     sh:nodeKind sh:IRI;
     sh:path sab:input.
@@ -991,15 +959,15 @@ shapes:f1e125b75f55d680ad51977323c2e71d7335a4368ec6dc8618ef54ee3b85a252-CsrfRule
 shapes:f24d40465ba32c04999c7f498f9a5970b14586d90d909f672fe54614d3fe8871-FlowStep-binding sh:name "bindings";
     sh:nodeKind sh:IRI;
     sh:path sab:binding.
-shapes:f4182fdc83318966212e3be25919fe19c9ba74ded1d5d2974bd720b60d7474fe-n106 rdf:first sab:Payment;
-    rdf:rest rdf:nil.
+shapes:f3f1278ebddc8c6593c6bb98dd62a4de707a110754ffda8087494b33122700f2-n45 sh:hasValue "json";
+    sh:path sab:sourceKind.
 shapes:f42a763c17105a0dad98393efe938f193e6bc84ab3f58c5c3f216d79e20fbed5-InputChange-inputName sh:datatype xsd:string;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "input";
     sh:path sab:inputName.
-shapes:f4e5fb7c4e94c7dd1b0a30a94fc88281f1610346cf9fc268b4d14c430eb42b91-n8 rdf:first sab:SignedIn;
-    rdf:rest rdf:nil.
+shapes:f4f18d57b050dbf4bd5e7360d414785dde2d4a16b1db4b678b46cec40bcef310-n19 sh:minCount 1;
+    sh:path sab:pointer.
 shapes:f4f3474ab1767ab5c50da971dc8bbe3694469b80ee7a7b02053d95d57c71d2a6-ResponsePolicy-extraction sh:maxCount 1;
     sh:name "extraction";
     sh:nodeKind sh:IRI;
@@ -1023,16 +991,20 @@ shapes:f62e77c8c5f113f413d815c806d019991c8e6115bf84135a10d524a9fbd9f461-SiteMode
     sh:minCount 1;
     sh:name "version";
     sh:path schema:version.
+shapes:f82e3e5a0d9872989e0147fb35040b2fed773f4774ac8b25c7e2437447c77308-n93 rdf:first "application/json";
+    rdf:rest shapes:907682f2a2357969e42e2a74581845736ae0490d093921e4ab4f690adccff12f-n30.
 shapes:f854fb2504ef1e8d4d81a1db16ac1a5af3f431f6a8040fd76a9826d3222bd996-FieldRule-attribute sh:datatype xsd:string;
     sh:maxCount 1;
     sh:name "attribute";
     sh:path sab:attribute.
 shapes:f93cc3951361b6441486393f0b073abc2f1b7999ddee917fce258152587f18c9-Parameter-location sh:datatype xsd:string;
-    sh:in shapes:df70eed225072f5ddd5e51b1bb124df99616a226f70462984cbe75a4ef827187-n98;
+    sh:in shapes:a850687af4d413a850099ffab708162a31a3929607d036720b2c60022d809272-n2;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "location";
     sh:path sab:location.
+shapes:fa1bded1f9bce772e789b32760cf849c2bba6d507c7d4f61bf9e142751dde255-n71 rdf:first "crawl";
+    rdf:rest shapes:45c239f1321310722d305dc54bf9af4154eb13b372d162fef6f7a5ed420e306c-n40.
 shapes:fa83a216c3f8bf028e4efd7a79a8799b834c0b6208d2dd6e24f4167a46cd22bf-ConstantChange-position sh:datatype xsd:integer;
     sh:maxCount 1;
     sh:minInclusive 0;
@@ -1043,8 +1015,6 @@ shapes:fc78d4589cab1866796ae551371bde5ae9ed4670c6c1bea2e4acee496173889c-CsrfRule
     sh:minInclusive 0;
     sh:name "position";
     sh:path schema:position.
-shapes:fcb7acfe842074537129f963a6b188a123b295ed4823d4848deb74d3b35aba8a-n88 sh:minCount 1;
-    sh:path schema:priceCurrency.
 shapes:fdaf359146ef13c49471faeaa4e165264c523b91e179180bf800f771f28930b4-Flow-actionType sh:maxCount 1;
     sh:minCount 1;
     sh:name "actionType";
@@ -1062,3 +1032,4 @@ shapes:fe6eba8ddb69d9f8a0d56ee66cee10c0e0dc85347cc9825c8ef1127f3d76bdd5-Operatio
     sh:minInclusive 0;
     sh:name "confidence";
     sh:path sab:confidence.
+shapes:ffa6d1be94f906fc9c34b07e5f26ac90069ac0ddd1168e3507b4286c005f6130-n41 sh:property shapes:c2398eb9cf889e1aa08a48d0c7bd86e1105474d936973bb2ff461df8a7e51a90-n72, shapes:db47b9221562058471260c6fb7c4340de4cfe489a9887b9407cf0d3336e3d1d2-n31.

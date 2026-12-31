@@ -6,7 +6,6 @@ import env from "@zazuko/env-node";
 import { Parser, Writer } from "n3";
 import SHACLValidator from "rdf-validate-shacl";
 import { describe, expect, it } from "vitest";
-import { entities } from "../src/generated/model.js";
 import {
   canonicalSiteModel,
   type EffectCheck,
@@ -21,8 +20,6 @@ import {
 } from "../src/index.js";
 import { addToCart, checkout, model, S, search, viewProduct, X } from "./fixtures.js";
 
-const DONE = "https://jeswr.org/ns/site-action#Completed";
-const PAID = "https://jeswr.org/ns/site-action#Payment";
 const HASH = "ab".repeat(32);
 
 const created: ResponsePolicy = {
@@ -238,6 +235,26 @@ describe("a stored policy that says something else is refused", () => {
       /not a valid SuccessMarker/,
     ],
     ["a missing item that answers 200", /sab:statusCode 404/, "sab:statusCode 200", /404 or 410/],
+    ["two final statuses", "sab:finalStatus 200", "sab:finalStatus 200, 201", /finalStatus/],
+    [
+      "a refused address that is no text",
+      'sab:refusedTo "/login"',
+      "sab:refusedTo <https://shop.test/login>",
+      /refusedTo/,
+    ],
+    [
+      "a number scale that is out of range",
+      /sab:numberScale \d+/,
+      "sab:numberScale 21",
+      /numberScale/,
+    ],
+    [
+      "an error address that is no text",
+      'sab:errorLocation "',
+      'sab:errorLocation <https://shop.test/error>, "',
+      /errorLocation/,
+    ],
+    ["a constant that is no text", 'schema:value "trail"', "schema:value <urn:x>", /value/],
   ])("%s", async (_name, from, to, message) => {
     const read = await edit(from, to);
     expect(read).toThrow(SiteModelError);
@@ -369,31 +386,5 @@ describe("normative shapes", () => {
       .filter((iri) => iri.startsWith("https://jeswr.org/ns/site-action#"));
     expect(used.filter((iri) => !defined.has(iri))).toEqual([]);
     expect(new Writer().quadsToString(quads)).toContain(X);
-  });
-});
-
-describe("the generated model checks what belongs together", () => {
-  it.each<[string, Parameters<typeof entities.ActionOutcome.build>[1]]>([
-    ["a paid outcome without its amount", { status: DONE, effect: PAID, target: "Pay" }],
-    [
-      "a paid outcome without a currency code",
-      { status: DONE, effect: PAID, target: "Pay", amount: 20, currency: "pounds" },
-    ],
-  ])("refuses %s", (_name, data) => {
-    expect(() => entities.ActionOutcome.build("https://shop.test/outcome", data)).toThrow(
-      TypeError,
-    );
-  });
-
-  it("writes a paid outcome that is complete", () => {
-    const data = {
-      status: DONE,
-      effect: PAID,
-      target: "Pay",
-      amount: 20,
-      currency: "GBP",
-    } as const;
-    const store = entities.ActionOutcome.build("https://shop.test/outcome", data);
-    expect(entities.ActionOutcome.parse("https://shop.test/outcome", store)).toMatchObject(data);
   });
 });

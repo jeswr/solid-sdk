@@ -20,6 +20,9 @@
 #   - The shared sabsh:LearnedActionShape (sh:node) of the normative shapes is inlined
 #     into the Operation and Flow shapes: admission projects sh:node only as a
 #     composite link.
+#   - ActionOutcome's conditional payment requiredness and currency pattern are
+#     omitted: the generated reader counts a value before it drops an unusable one, so
+#     it could not be relied on. The executor enforces these on output.
 #   - The pattern of a structure hash is omitted: admission has no reviewed guard for
 #     it. validateSiteModel checks it.
 
@@ -36,14 +39,8 @@
   sh:property [ sh:path sab:target ; sh:name "target" ; sh:datatype xsd:string ; sh:minCount 1 ; sh:maxCount 1 ] ;
   sh:property [ sh:path sab:effect ; sh:name "effect" ; sh:nodeKind sh:IRI ; sh:minCount 1 ; sh:maxCount 1 ; sh:in ( sab:ReversibleWrite sab:IrreversibleWrite sab:Payment ) ] ;
   sh:property [ sh:path schema:price ; sh:name "amount" ; sh:datatype xsd:decimal ; sh:minInclusive 0 ; sh:maxCount 1 ] ;
-  sh:property [ sh:path schema:priceCurrency ; sh:name "currency" ; sh:datatype xsd:string ; sh:pattern "^[A-Z]{3}$" ; sh:maxCount 1 ] ;
-  sh:property [ sh:path schema:result ; sh:name "result" ; sh:nodeKind sh:IRI ; sh:pattern "^https?://" ; sh:maxCount 1 ] ;
-  sh:or (
-    [ sh:property [ sh:path sab:status ; sh:in ( sab:Failed sab:Uncertain ) ; sh:minCount 1 ] ]
-    [ sh:property [ sh:path sab:effect ; sh:in ( sab:ReversibleWrite sab:IrreversibleWrite ) ; sh:minCount 1 ] ]
-    [ sh:property [ sh:path schema:price ; sh:minCount 1 ] ;
-      sh:property [ sh:path schema:priceCurrency ; sh:minCount 1 ] ]
-  ) .
+  sh:property [ sh:path schema:priceCurrency ; sh:name "currency" ; sh:datatype xsd:string ; sh:maxCount 1 ] ;
+  sh:property [ sh:path schema:result ; sh:name "result" ; sh:nodeKind sh:IRI ; sh:pattern "^https?://" ; sh:maxCount 1 ] .
 
 [] a sh:NodeShape ;
   sh:targetClass sab:SiteModel ;
