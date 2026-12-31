@@ -121,6 +121,11 @@ export interface OutboxEntry {
   readonly approvalEvidence?: import("../gates/approval-release.js").ReleaseEvidence;
   /** The scope and action approvals used to decide what the message carries. */
   readonly conveyance?: {
+    /** The claim types found in the body, and the operation whose vocabulary types it. */
+    readonly bodyClaims?: readonly string[];
+    /** The task whose items the gate read for these claims. A restart can set another task. */
+    readonly task?: string;
+    readonly contentOperation?: { readonly id: Iri; readonly version: string };
     readonly purpose?: Iri;
     readonly retentionDays?: number;
     readonly operation?: Iri;

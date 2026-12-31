@@ -866,6 +866,8 @@ interface ReleaseStep {
   conditions?: readonly DisclosureCondition[];
   replyDigest?: string;
   compactJws?: boolean;
+  /** The task whose items the gate read for the claims in the body. */
+  bodyTask?: string;
 }
 
 type Continuation =
@@ -2175,6 +2177,7 @@ export class AgentRuntime {
         memory.facts,
       );
     this.outbound = new OutboundGate({
+      withConfiguration: (id, run) => this.withConfiguration(id, run),
       ...(this.outboundRoots && { roots: this.outboundRoots }),
       listedTool: (kind, tool) => this.#implementation.statement.tools[kind].includes(tool),
       stopped: () => this.stopped,
@@ -4986,6 +4989,15 @@ export class AgentRuntime {
         message,
         wire,
         authorities: "authorities" in checked ? checked.authorities : [],
+        ...(checked.bodyClaims && {
+          conveyance: {
+            bodyClaims: [...checked.bodyClaims],
+            task: checked.bodyTask,
+            contentOperation: { ...NAMED_APPROVAL_OPERATION },
+            purpose: checked.intent.purpose,
+            operation: NAMED_APPROVAL_OPERATION.id,
+          },
+        }),
         namedApproval: {
           actionDigest: pending.actionDigest,
           ...(previousAnswer ? { previousAnswer } : {}),
@@ -18499,7 +18511,9 @@ export class AgentRuntime {
       if (failure) return { ...failure, detail: "A carried statement has no current issuer path." };
     }
     if (check !== "list" && !this.repeatedCommitment(message)) {
-      const carried = this.queuedCarriedItemRefusal(entry, message, actors);
+      const carried =
+        this.queuedCarriedItemRefusal(entry, message, actors) ??
+        this.queuedBodyRefusal(entry, message);
       if (carried) return carried;
     }
     if (check !== "list" && entry.heldRelease) {
@@ -18577,6 +18591,33 @@ export class AgentRuntime {
       retentionDays: typeof retention === "number" ? retention : undefined,
       operation: conversation && this.operationOf(conversation),
     };
+  }
+
+  /**
+   * Decide again whether the claims in the body of a saved message may go (CORE-OUT-12). An entry
+   * that names none has nothing to decide, or is of an earlier version of this agent.
+   */
+  private queuedBodyRefusal(entry: OutboxEntry, message: AnyMessage): ReleaseRefusal | undefined {
+    const {
+      bodyClaims: claims,
+      task,
+      contentOperation,
+      purpose,
+      retentionDays,
+    } = entry.conveyance ?? {};
+    if (!claims?.length) return;
+    const operation =
+      (message.body as { operation?: OperationRef }).operation ??
+      contentOperation ??
+      this.state.conversations[entry.conversation]?.operation;
+    const content = operation && this.contentProfiles.get(operationKey(operation));
+    return this.outbound.savedBodyRefusal(message, {
+      claims,
+      task,
+      content,
+      purpose,
+      retentionDays,
+    });
   }
 
   private queuedCarriedItemRefusal(
@@ -18744,6 +18785,8 @@ export class AgentRuntime {
       return { reason: "expired", detail: `message expired at ${message.expiresAt}` };
     const refusal = this.handOffRefusal(entry, message);
     if (refusal?.statusRule) return refusal;
+    if (refusal?.bodyClaim)
+      return { ...refusal, reason: "not-authorised", gateReason: refusal.reason };
     if (
       refusal?.reason === "no-agreement" ||
       refusal?.reason === "protocol-violation" ||
@@ -19385,8 +19428,9 @@ export class AgentRuntime {
     }
     if (refusal) {
       const reason =
-        (refusal.carriedItem && refusal.reason === "approval-required") ||
-        refusal.reason === "unsupported-configuration"
+        !refusal.bodyClaim &&
+        ((refusal.carriedItem && refusal.reason === "approval-required") ||
+          refusal.reason === "unsupported-configuration")
           ? refusal.reason
           : "not-authorised";
       return { sendRefusal: [unshown?.reason ?? reason, refusal.detail], refusal };
@@ -20232,7 +20276,8 @@ export class AgentRuntime {
           );
       }
       return [
-        (this.outboundRoots?.current()?.reason ?? refusal.reason) as TransmissionRefusal,
+        ((!refusal.bodyClaim && this.outboundRoots?.current()?.reason) ||
+          refusal.reason) as TransmissionRefusal,
         refusal.statusRule ? `${refusal.reason}: ${refusal.detail}` : refusal.detail,
       ];
     }
@@ -22391,6 +22436,7 @@ export class AgentRuntime {
           ...(cont.conditions ? { conditions: cont.conditions } : {}),
           ...(cont.replyDigest ? { authoredText: true, replyDigest: cont.replyDigest } : {}),
           ...(cont.compactJws ? { compactJws: true } : {}),
+          ...(cont.bodyTask ? { bodyTask: cont.bodyTask } : {}),
         };
         if (durable) {
           this.waitForAgreement(message, opts);
@@ -23192,6 +23238,8 @@ export class AgentRuntime {
       };
       /** The saved reply that `resume` gives again. It is checked, and nothing else changes. */
       again?: OutboxEntry;
+      /** The task whose items the gate read for the body before the message was held. */
+      bodyTask?: string;
       /** This message opens an exchange. If the gate stops it, the conversation ends. */
       opens?: boolean;
       compactJws?: boolean;
@@ -24276,6 +24324,7 @@ export class AgentRuntime {
         ? { approved: true, ...(opts.held && { approvedRelease: opts.held.intent }) }
         : {}),
       ...(opts.again ? { again: true } : {}),
+      bodyTask: opts.again?.conveyance?.task ?? opts.bodyTask,
       budgetExceeded:
         !opts.again &&
         !opts.intent &&
@@ -24290,6 +24339,7 @@ export class AgentRuntime {
               release.intent,
               {
                 type: "release-message",
+                bodyTask: release.bodyTask,
                 ...(release.undecidedUse ? { undecidedUse: true } : {}),
                 ...(release.heldByRule ? { heldByRule: true } : {}),
                 ...(opts.yesNeeded ? { yesNeeded: opts.yesNeeded } : {}),
@@ -25009,8 +25059,13 @@ export class AgentRuntime {
           : {}),
         ...(opts.intent ? { intent: opts.intent } : {}),
         ...(approvalEvidence ? { approvalEvidence } : {}),
-        ...(message.evidence?.length && {
+        ...((message.evidence?.length || release.bodyClaims) && {
           conveyance: {
+            ...(release.bodyClaims && {
+              bodyClaims: [...release.bodyClaims],
+              task: release.bodyTask,
+              ...(operation && { contentOperation: copyData(operation) }),
+            }),
             purpose: release.intent.purpose,
             retentionDays,
             operation: releaseOperation,
@@ -26113,6 +26168,7 @@ export class AgentRuntime {
         conditions: opts.conditions,
         approved: opts.approved,
         compactJws: opts.compactJws,
+        bodyTask: opts.bodyTask,
         replyDigest: opts.replyDigest,
         document: opts.resumePacket,
         after: opts.after,
@@ -26596,6 +26652,16 @@ export class AgentRuntime {
     try {
       this.selectConversation(id);
       return check();
+    } finally {
+      this.carriage = previous;
+    }
+  }
+
+  private withConfiguration<T>(id: string, run: () => T): T {
+    const previous = this.carriage;
+    this.carriage = id;
+    try {
+      return run();
     } finally {
       this.carriage = previous;
     }
