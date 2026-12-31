@@ -7,7 +7,8 @@ import { z } from "zod";
 /**
  * Unsaved entries, kept in this browser only. Each draft belongs to one account and one pod,
  * is removed once the pod has the entry, and never outlives the account's session: signing out
- * removes it, as does opening Journal after signing out elsewhere. Photos are not kept.
+ * removes it, as does opening Journal after signing out elsewhere. We keep links to verified
+ * uploads, never the photo bytes.
  *
  * An account can move to another storage and stay signed in. Its drafts for the old storage then
  * stay too: they are never saved anywhere unasked, and go when the person says so or signs out.
@@ -102,6 +103,11 @@ export function draftHasWords(draft: JournalDraft | undefined, entry: EntryData)
     // Photos added in the editor are in the entry only.
     draft.images.every((image) => entry.images?.includes(image))
   );
+}
+
+/** The words may have been stored before the last photo was uploaded. */
+export function draftHasPhotos(draft: JournalDraft | undefined, entry: Pick<EntryData, "images">) {
+  return (entry.images ?? []).every((image) => draft?.images.includes(image));
 }
 
 /** Timestamps alone cannot distinguish two writes in the same clock tick. */

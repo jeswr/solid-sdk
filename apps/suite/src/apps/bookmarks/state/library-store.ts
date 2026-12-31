@@ -285,7 +285,8 @@ export function createLibraryStore(
           }
           done++;
         } catch (error) {
-          failure = error;
+          // Other writes already on their way can fail after an access refusal.
+          if (!accessDenied(failure)) failure = error;
           if (record && isConflict(error)) await refresh(id, record);
           stopped ||= stopsBatch(error);
         }
@@ -343,6 +344,8 @@ export function createLibraryStore(
   };
   return {
     getSnapshot: () => snapshot,
+    // A local ID survives refreshes here, but only the resource URL survives a reload.
+    resourceFor: (id: string) => confirmed.get(id)?.url ?? id,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => {

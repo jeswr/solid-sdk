@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 
 import { readFile } from "node:fs/promises";
@@ -183,6 +184,53 @@ it("recovers a real create 412 through an explicitly chosen fresh create", async
   expect(entries).toHaveLength(1);
   expect(entries[0]?.text).toBe(draft.text);
   expect(entries[0]?.images).toHaveLength(1);
+});
+
+it.each([
+  "save",
+  "delete",
+])("leaves a second device's unseen photo intact when resolving a %s conflict", async (action) => {
+  const { session, store } = await fixture();
+  await store.initialize();
+  const original = await store.save(draft);
+  const here = new JournalController(store, vi.fn());
+  await here.load();
+  const there = await openJournalData(session);
+  await there.initialize();
+  const reviewed = await there.save({ ...draft, text: "At the harbour" }, original);
+  if (action === "delete") here.remove(original);
+  else
+    here.save({ ...draft, text: "On the ferry" }, original, [
+      new Blob(["boat"], { type: "image/png" }),
+    ]);
+  await here.settled();
+  const first = here.getSnapshot().failed[0];
+  expect(first?.conflict).toBe(true);
+  expect(here.getSnapshot().entries[0]?.etag).toBe(reviewed.etag);
+  // Only the photo changes between seeing the conflict and deciding what to keep.
+  const image = await there.attach(new Blob(["harbour"], { type: "image/png" }));
+  const latest = await there.save({ ...reviewed, images: [image] }, reviewed);
+  here.overwriteFailed(first?.id ?? -1, reviewed);
+  await here.settled();
+  expect(await there.read(original.url)).toMatchObject({ etag: latest.etag, images: [image] });
+  const retry = here.getSnapshot().failed[0];
+  expect(retry).toMatchObject({ conflict: true, existing: { etag: original.etag } });
+  if (action === "save") {
+    here.saveFailedAsNew(retry?.id ?? -1);
+    await here.settled();
+    const saved = await there.list();
+    expect(saved).toHaveLength(2);
+    const copy = saved.find(({ url }) => url !== original.url);
+    expect(copy?.text).toBe("On the ferry");
+    expect(await (await there.photo(copy?.images?.[0] as string)).text()).toBe("boat");
+    expect(await (await there.photo(image)).text()).toBe("harbour");
+  } else {
+    here.overwriteFailed(retry?.id ?? -1, latest);
+    await here.settled();
+    expect(await there.list()).toEqual([]);
+    expect(await (await there.photo(image)).text()).toBe("harbour");
+  }
+  expect(here.getSnapshot().failed).toEqual([]);
 });
 
 it("refuses to read or write a reserved entry shared after an interrupted create", async () => {

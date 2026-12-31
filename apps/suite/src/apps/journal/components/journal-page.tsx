@@ -56,7 +56,13 @@ import { AppFrame, AppHeading } from "@/shell/app-frame";
 import { useCreateIntent } from "@/shell/create-intent";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { useConnectionState } from "@/shell/sync/connection-state";
-import { draftHasWords, draftSavedAs, type JournalDraft, type StrandedDraft } from "../lib/drafts";
+import {
+  draftHasPhotos,
+  draftHasWords,
+  draftSavedAs,
+  type JournalDraft,
+  type StrandedDraft,
+} from "../lib/drafts";
 import {
   dayName,
   type EntryFilters,
@@ -130,6 +136,7 @@ export function JournalPage() {
     skipped,
     needsPrivacy,
     privacyMessage,
+    unverifiedPhotos = [],
     importing,
     photo,
     controller,
@@ -211,11 +218,11 @@ export function JournalPage() {
   const place = selected ? order.indexOf(selected) : -1;
   const linkTarget = saving > 0 || failed.length > 0 || writings.length > 0 ? "_blank" : "_self";
   /** Failed words or photos that only this page has. */
-  const onlyHere = failed.some(
-    (edit) =>
-      edit.photos?.length ||
-      (edit.data && !(edit.draft && draftHasWords(drafts.stored(edit.draft), edit.data))),
-  );
+  const onlyHere = failed.some(({ data, photos, draft }) => {
+    if (!data) return false;
+    const kept = draft ? drafts.stored(draft) : undefined;
+    return photos?.length || !draftHasWords(kept, data) || !draftHasPhotos(kept, data);
+  });
   useEffect(() => (onlyHere ? warnBeforeLeaving() : undefined), [onlyHere]);
   // These finish when the person moves to another app, but not when the page closes.
   const arriving = importing?.running === true;
@@ -678,7 +685,10 @@ export function JournalPage() {
             {store.registrationWarning}
           </p>
         )}
-        <WaitingEntries />
+        <WaitingEntries
+          unverifiedPhotos={unverifiedPhotos}
+          dismiss={() => controller.dismissPhotoWarnings(unverifiedPhotos)}
+        />
         <div role="status" className="jn-muted jn-saving">
           {saving
             ? `Saving ${saving === 1 ? "your entry" : `${saving} entries`}…`

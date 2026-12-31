@@ -419,6 +419,224 @@ async function writeAndDelete(page: Page, title: string, colours = ["teal"]) {
   return move;
 }
 
+test("Journal recovers an uploaded photo after a refused save and reload", async ({ browser }) => {
+  test.setTimeout(240_000);
+  const { page, uploadedPhotos, contents, close } = await binOwner(browser, "Traveller");
+  try {
+    await page.goto("/journal");
+    await button(page, "New entry").click();
+    const editor = page.getByRole("dialog", { name: "New entry" });
+    const title = "The last train";
+    await editor.getByLabel("Title (optional)").fill(title);
+    await editor.getByLabel("Your words").fill("Home before midnight.");
+    await editor.getByLabel("Attach photos").setInputFiles({
+      name: "train.png",
+      mimeType: "image/png",
+      buffer: await picture(page, "midnightblue"),
+    });
+    await podTrouble(page, ({ method, url }) =>
+      method === "PUT" && /\/journal\/[^/]+\.ttl$/.test(url) ? 403 : undefined,
+    );
+    await editor.getByRole("button", { name: "Save entry" }).click();
+    await expect(main(page).getByRole("alert")).toContainText("You don't have access.");
+    await expect(button(page, "Retry unsaved changes")).toBeVisible();
+    const photos = uploadedPhotos();
+    expect(photos).toHaveLength(1);
+    await contents(photos, []);
+    await podTrouble(page);
+    await page.reload();
+    await button(page, "Continue writing").click();
+    await expect(editor.getByLabel("Your words")).toHaveValue("Home before midnight.");
+    await expect(editor.getByAltText("Journal attachment 1")).toBeVisible();
+    await editor.getByRole("button", { name: "Save entry" }).click();
+    await expect(button(page, title)).toBeVisible();
+    await expect(page.locator(".jn-saving")).toHaveText("");
+    await settled(page);
+    await page.reload();
+    await button(page, title).click();
+    await expect(button(page, "Open photo 1")).toBeVisible();
+    expect(uploadedPhotos()).toEqual(photos);
+    await button(page, "Close").click();
+    await expect(button(page, "Continue writing")).toHaveCount(0);
+  } finally {
+    await close();
+  }
+});
+
+test("Journal keeps the address of a refused photo clean-up after retry", async ({ browser }) => {
+  test.setTimeout(240_000);
+  const { page, uploadedPhotos, contents, close } = await binOwner(browser, "Climber");
+  try {
+    await page.goto("/journal");
+    await button(page, "New entry").click();
+    const editor = page.getByRole("dialog", { name: "New entry" });
+    await editor.getByLabel("Title (optional)").fill("On the ridge");
+    await editor.getByLabel("Attach photos").setInputFiles({
+      name: "ridge.png",
+      mimeType: "image/png",
+      buffer: await picture(page, "navy"),
+    });
+    let original = "";
+    const deletes: string[] = [];
+    await podTrouble(page, ({ method, url }) => {
+      if (method === "PUT" && /\/journal\/[^/]+\.png$/.test(url)) original = url;
+      if (original && url === `${original}.acl`) return 403;
+      if (method === "DELETE" && url === original) {
+        deletes.push(url);
+        return 403;
+      }
+      return undefined;
+    });
+    await editor.getByRole("button", { name: "Save entry" }).click();
+    const warning = page.getByRole("region", { name: "Photos to check" });
+    await expect(warning).toBeVisible();
+    await expect(main(page)).toContainText("You don't have access.");
+    expect(original).not.toBe("");
+    expect(deletes).toEqual([original]);
+    await expect(warning.getByRole("alert")).not.toContainText(original);
+    await podTrouble(page);
+    await button(page, "Retry unsaved changes").click();
+    await expect(button(page, "On the ridge")).toBeVisible();
+    await expect(page.locator(".jn-saving")).toHaveText("");
+    await settled(page);
+    await button(page, "Show photo addresses").click();
+    await expect(warning.getByRole("listitem")).toHaveText([original]);
+    const uploads = uploadedPhotos();
+    expect(uploads).toHaveLength(2);
+    await contents(uploads, []);
+    await button(page, "Dismiss photo warning").click();
+    await expect(warning).toHaveCount(0);
+    await page.reload();
+    await button(page, "On the ridge").click();
+    await expect(button(page, "Open photo 1").locator("img")).toHaveJSProperty("naturalWidth", 64);
+  } finally {
+    await close();
+  }
+});
+
+test("Journal keeps both devices' words and photos after conflicting edits", async ({
+  browser,
+}) => {
+  test.setTimeout(240_000);
+  const me = await signedIn(browser, "Sailor");
+  const second = await newContext(browser);
+  try {
+    const page = await me.context.newPage();
+    const other = await second.newPage();
+    await writeEntry(page, "The crossing", []);
+    await signIn(other, me.person);
+    await other.goto("/journal");
+    const edit = async (on: Page, title: string, words: string, colour: string) => {
+      await button(on, "The crossing").click();
+      await button(on, "Edit entry").click();
+      const editor = on.getByRole("dialog", { name: "Edit entry" });
+      await editor.getByLabel("Title (optional)").fill(title);
+      await editor.getByLabel("Your words").fill(words);
+      await editor.getByLabel("Attach photos").setInputFiles({
+        name: "sea.png",
+        mimeType: "image/png",
+        buffer: await picture(on, colour),
+      });
+      return editor.getByRole("button", { name: "Save entry" });
+    };
+    const mine = await edit(page, "At sea", "From the ferry", "navy");
+    const theirs = await edit(other, "Back on land", "From the harbour", "green");
+    await theirs.click();
+    await expect(button(other, "Back on land")).toBeVisible();
+    await expect(other.locator(".jn-saving")).toHaveText("");
+    await settled(other);
+    await mine.click();
+    await expect(button(page, "Back on land")).toBeVisible();
+    await button(page, "Review versions").click();
+    const review = page.getByRole("dialog", { name: "Review versions" });
+    await expect(review).toContainText("From the ferry");
+    await expect(review).toContainText("From the harbour");
+    await expect(review.getByRole("img")).toHaveCount(2);
+    await review.getByRole("button", { name: "Keep both" }).click();
+    await expect(review).toBeHidden();
+    await expect(page.locator(".jn-saving")).toHaveText("");
+    await settled(page);
+    await other.reload();
+    await expect(other.locator(".jn-entry")).toHaveCount(2);
+    for (const [title, words, colour] of [
+      ["At sea", "From the ferry", [0, 0, 128]],
+      ["Back on land", "From the harbour", [0, 128, 0]],
+    ] as const) {
+      await button(other, title).click();
+      await expect(other.locator(".jn-reader")).toContainText(words);
+      const photo = button(other, "Open photo 1").locator("img");
+      await expect(photo).toHaveJSProperty("naturalWidth", 64);
+      expect(
+        await photo.evaluate((image: HTMLImageElement) => {
+          const context = document
+            .createElement("canvas")
+            .getContext("2d") as CanvasRenderingContext2D;
+          context.drawImage(image, 0, 0);
+          return Array.from(context.getImageData(0, 0, 1, 1).data.slice(0, 3));
+        }),
+      ).toEqual(colour);
+      await button(other, "Close").click();
+    }
+  } finally {
+    await second.close();
+    await me.close();
+  }
+});
+
+test("Journal retries just the missing Day One photo from the same second", async ({ browser }) => {
+  test.setTimeout(240_000);
+  const { page, uploadedPhotos, close } = await binOwner(browser, "Hiker");
+  try {
+    await page.goto("/journal");
+    const entries = ["lake", "sky"].map((identifier) => ({
+      creationDate: "2025-04-12T10:30:00Z",
+      photos: [{ identifier, type: "png" }],
+    }));
+    const archive = {
+      name: "day-one.zip",
+      mimeType: "application/zip",
+      buffer: Buffer.from(
+        zipSync({
+          "Journal.json": strToU8(JSON.stringify({ entries })),
+          "photos/lake.png": await picture(page, "green"),
+          "photos/sky.png": await picture(page, "navy"),
+        }),
+      ),
+    };
+    const pick = async () => {
+      await button(page, "Journal options").click();
+      await page.getByRole("menuitem", { name: "Import entries" }).click();
+    };
+    const dialog = page.getByRole("dialog", { name: "Import entries" });
+    const choose = async (status: string) => {
+      await dialog.getByLabel("ZIP file").setInputFiles(archive);
+      await expect(dialog.getByRole("status")).toContainText(status);
+    };
+    await pick();
+    await choose("2 entries to import.");
+    let uploads = 0;
+    await podTrouble(page, ({ method, url }) =>
+      method === "PUT" && /\/journal\/[^/]+\.png$/.test(url) && ++uploads === 2 ? 403 : undefined,
+    );
+    await dialog.getByRole("button", { name: "Import", exact: true }).click();
+    await expect(button(page, "Import again")).toBeVisible();
+    await expect(main(page)).toContainText("You don't have access.");
+    await podTrouble(page);
+    await button(page, "Import again").click();
+    await choose("1 entry to import.");
+    await dialog.getByRole("button", { name: "Import", exact: true }).click();
+    await expect(page.locator(".jn-entry")).toHaveCount(2);
+    await settled(page);
+    await page.reload();
+    await expect(page.locator(".jn-entry img")).toHaveCount(2);
+    expect(uploadedPhotos()).toHaveLength(2);
+    await pick();
+    await choose("Nothing new to import.");
+  } finally {
+    await close();
+  }
+});
+
 test("Journal restores a retried deletion at a fresh address after reload", async ({ browser }) => {
   test.setTimeout(240_000);
   const { page, written, contents, close } = await binOwner(browser, "Watcher");

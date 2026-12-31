@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { type BookmarkData, httpIriOrUndefined } from "@jeswr/solid-bookmark";
 import type { BookmarkItem } from "./library";
@@ -83,32 +84,46 @@ export function findSaved(items: readonly BookmarkItem[], url: string): Bookmark
 }
 
 /**
- * What an import would add. One link in several folders becomes one bookmark with the tags of
- * all of them; a link that is saved already is left as it is.
+ * One link in several folders becomes one bookmark. Keep each distinct annotation in
+ * file order, including highlights, without replacing anything already saved.
  */
 export function newBookmarks(
   imported: readonly BookmarkData[],
   saved: readonly BookmarkItem[],
-): { fresh: BookmarkData[]; repeated: number; already: number } {
-  const known = new Set(saved.map((item) => linkKey(item.data.url)));
-  const fresh = new Map<string, BookmarkData>();
+): { fresh: BookmarkData[]; repeated: number; already: number; copies?: BookmarkData[] } {
+  const known = Map.groupBy(saved, (item) => linkKey(item.data.url));
+  const groups = Map.groupBy(imported, (data) => linkKey(data.url));
+  const fresh: BookmarkData[] = [];
+  const copies: BookmarkData[] = [];
   let repeated = 0;
   let already = 0;
-  for (const data of imported) {
-    const key = linkKey(data.url);
-    const before = fresh.get(key);
-    if (known.has(key)) already++;
-    else if (!before) fresh.set(key, data);
-    else {
-      repeated++;
-      fresh.set(key, {
-        ...data,
-        ...before,
-        tags: [...new Set([...(before.tags ?? []), ...(data.tags ?? [])])].sort(),
-      });
+  const annotations = ["notes", "description"] as const;
+  for (const [key, group] of groups) {
+    // The first row supplies the title and address. Later rows can fill absent fields.
+    const result = group.reduce((first, next) => Object.assign({}, next, first));
+    if (group.length > 1) {
+      result.tags = [...new Set(group.flatMap((data) => data.tags ?? []))].sort();
+      for (const field of annotations) {
+        const parts = new Set(group.map((data) => data[field]).filter(Boolean));
+        if (parts.size) result[field] = [...parts].join("\n\n");
+      }
+    }
+    const existing = known.get(key);
+    if (!existing) {
+      fresh.push(result);
+      repeated += group.length - 1;
+    } else {
+      already += group.length;
+      // A separate copy is opt-in. Importing the same file again won't offer it twice.
+      if (
+        annotations.some(
+          (field) => result[field] && !existing.some(({ data }) => data[field] === result[field]),
+        )
+      )
+        copies.push(result);
     }
   }
-  return { fresh: [...fresh.values()], repeated, already };
+  return { fresh, repeated, already, ...(copies.length && { copies }) };
 }
 
 /** Twelve of the suite's app colours, about 30 degrees apart so no two look like the same site. */

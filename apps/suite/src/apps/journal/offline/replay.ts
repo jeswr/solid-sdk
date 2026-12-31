@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 
 import { serialize } from "@jeswr/rdf-serialize";
@@ -12,9 +13,11 @@ import {
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import type { Outbox, ReplayDelegate } from "@jeswr/suite-sdk/offline";
 import { z } from "zod";
+import { accessDenied } from "@/lib/bin";
 import { strongVersion } from "@/lib/session/edit-scope";
 import { outboxTransport } from "@/shell/lib/real-outbox";
 import type { EditVersions } from "@/shell/sync/edit-context";
+import { photoCleanup } from "../lib/data/store";
 import { decodeEntry, JOURNAL_REPLAY, journalFolder, type Owner } from "./entry";
 
 const conflict = (url: string) =>
@@ -58,6 +61,7 @@ function writer(
 ): JournalStore {
   let marker: string | undefined;
   let resuming = false;
+  const cleanup = photoCleanup();
   const storage: StorageClient = {
     ...client,
     ...(demo
@@ -109,14 +113,21 @@ function writer(
     async delete(target, opts) {
       if (target !== url || !strongVersion(opts?.ifMatch) || target.endsWith(".ttl"))
         throw conflict(target);
-      return client.delete(target, { ...opts, signal });
+      try {
+        return await client.delete(target, { ...opts, signal });
+      } catch (error) {
+        if (accessDenied(error)) cleanup.refused(target);
+        throw error;
+      }
     },
   };
-  return createJournalStore(
-    storage,
-    null,
-    webId,
-    outboxTransport(fetch, () => !signal.aborted, signal),
+  return cleanup.watch(
+    createJournalStore(
+      storage,
+      null,
+      webId,
+      outboxTransport(fetch, () => !signal.aborted, signal),
+    ),
   );
 }
 

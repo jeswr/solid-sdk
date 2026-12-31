@@ -6,6 +6,7 @@ import {
   type EntryData,
   entryEntity,
   type JournalEntry,
+  JournalPhotoLeftError,
   JournalPrivacyError,
   type JournalStore,
 } from "@jeswr/solid-journal";
@@ -22,13 +23,15 @@ type Edit = {
   data: EntryData | null;
   photos?: Blob[];
   existing?: JournalEntry;
-  overwrite?: boolean;
+  overwrite?: { reviewed: JournalEntry | undefined };
   /** Start from exactly the version in `existing`, even if this page has saved a newer one. */
   exact?: boolean;
   /** The draft kept in this browser for this edit. */
   draft?: string;
   /** The version of that draft which was sent; undefined when it could not be stored. */
   version?: number | undefined;
+  /** Once an upload is private, keep its link with the words, even between uploads. */
+  keepPhotos?: (images: string[]) => { draft: string; version: number | undefined };
   /** Called once the pod has this edit or the person discards it: its draft can go. */
   settled?: (() => void) | undefined;
 };
@@ -44,6 +47,8 @@ export interface JournalSnapshot {
   skipped: number;
   needsPrivacy: boolean;
   privacyMessage: string | null;
+  /** A retry can succeed at a different address. Keep every earlier warning until dismissed. */
+  unverifiedPhotos: string[];
   /** An import under way, or one that ended with entries left out, until it is dismissed. */
   importing: {
     done: number;
@@ -66,8 +71,12 @@ const IMPORT_AT_ONCE = 5;
 const SHOW_EVERY_MS = 500;
 /** A screenful: what a journal opens on is shown as soon as this many entries are here. */
 const FIRST_SCREEN = 20;
+const sameEntry = (seen: JournalEntry, fresh: JournalEntry) =>
+  seen.url === fresh.url &&
+  isomorphicGraph(entryEntity.build(seen.url, seen), entryEntity.build(fresh.url, fresh));
 const stopsImport = (error: unknown) =>
   error instanceof JournalPrivacyError ||
+  accessDenied(error) ||
   (typeof error === "object" &&
     error !== null &&
     "code" in error &&
@@ -96,6 +105,7 @@ export class JournalController {
     skipped: 0,
     needsPrivacy: false,
     privacyMessage: null,
+    unverifiedPhotos: [],
     importing: null,
   };
   constructor(
@@ -187,6 +197,21 @@ export class JournalController {
   reload(): Promise<void> {
     return this.load((options) => this.store.list({ ...options, onlyChanged: true }));
   }
+  private privacyFailure(error: unknown) {
+    if (error instanceof JournalPhotoLeftError) {
+      this.publish({
+        unverifiedPhotos: [...new Set([...this.snapshot.unverifiedPhotos, error.url])],
+      });
+      return accessDenied(error) ? NO_ACCESS : undefined;
+    }
+    if (accessDenied(error)) return NO_ACCESS;
+    if (error instanceof JournalPrivacyError) return error.message;
+  }
+  dismissPhotoWarnings(reviewed: string[]) {
+    this.publish({
+      unverifiedPhotos: this.snapshot.unverifiedPhotos.filter((url) => !reviewed.includes(url)),
+    });
+  }
   /** Adds entries from another app's file, a few at a time. Leaving Journal stops it. */
   async importEntries(items: readonly ImportedEntry[]): Promise<void> {
     if (this.snapshot.importing?.running) return;
@@ -195,9 +220,10 @@ export class JournalController {
     let failed = 0;
     let stopped = false;
     let shown = Date.now();
-    let privacy = {};
+    const warnings = new Set<string>();
     const show = (running: boolean) => {
       shown = Date.now();
+      const privacy = warnings.size ? { privacyMessage: [...warnings].join(" ") } : {};
       this.publish({ importing: { done, failed, total, running, ...privacy } });
     };
     show(true);
@@ -215,7 +241,8 @@ export class JournalController {
         } catch (error) {
           failed++;
           stopped ||= stopsImport(error);
-          if (error instanceof JournalPrivacyError) privacy = { privacyMessage: error.message };
+          const message = this.privacyFailure(error);
+          if (message) warnings.add(message);
         }
         if (Date.now() - shown >= SHOW_EVERY_MS) show(true);
       }
@@ -234,7 +261,7 @@ export class JournalController {
     existing?: JournalEntry,
     photos: Blob[] = [],
     settled?: () => void,
-    options: Pick<Edit, "exact" | "draft" | "version"> = {},
+    options: Pick<Edit, "exact" | "draft" | "version" | "keepPhotos"> = {},
   ): void {
     this.enqueue({
       id: ++this.generation,
@@ -293,8 +320,16 @@ export class JournalController {
       let current = edit.existing;
       try {
         if (edit.overwrite) {
-          // Explicit user choice only. Even Overwrite uses a fresh conditional validator.
-          current = edit.key.startsWith("draft:") ? undefined : await this.store.read(edit.key);
+          if (edit.key.startsWith("draft:")) current = undefined;
+          else {
+            // A second device can edit again while the person is comparing versions.
+            // Accept a refreshed validator only for the entry they actually reviewed.
+            const { reviewed } = edit.overwrite;
+            const fresh = await this.store.read(edit.key);
+            if (!reviewed || !sameEntry(reviewed, fresh))
+              throw new Error("This entry changed again. Review the latest version.");
+            current = fresh;
+          }
         } else {
           if (current?.url.startsWith("draft:")) current = undefined;
           const seen = new Set<string>();
@@ -313,12 +348,7 @@ export class JournalController {
             // somebody else's edit, even while our next save is queued. Don't take it as
             // permission to overwrite or delete it.
             const fresh = await this.store.read(current.url);
-            if (
-              !isomorphicGraph(
-                entryEntity.build(current.url, current),
-                entryEntity.build(fresh.url, fresh),
-              )
-            )
+            if (!sameEntry(current, fresh))
               throw Object.assign(new Error("This entry changed after it was saved."), {
                 code: "precondition-failed",
               });
@@ -339,8 +369,10 @@ export class JournalController {
             const photo = edit.photos[0] as Blob;
             const image = await this.store.attach(photo);
             uploaded.push(image);
-            edit.data = { ...edit.data, images: [...(edit.data.images ?? []), image] };
+            const images: string[] = [...(edit.data.images ?? []), image];
+            edit.data = { ...edit.data, images };
             edit.photos = edit.photos.slice(1);
+            if (edit.keepPhotos) Object.assign(edit, edit.keepPhotos(images));
           }
           const result = waiting ?? (await this.store.save(edit.data, current));
           if (current?.etag) {
@@ -384,6 +416,7 @@ export class JournalController {
           this.confirmed.delete(edit.key);
         }
       } catch (error) {
+        const privacyMessage = this.privacyFailure(error);
         this.snapshot = {
           ...this.snapshot,
           failed: [
@@ -396,11 +429,11 @@ export class JournalController {
               settled: edit.settled,
               ...(edit.exact ? { exact: true } : {}),
               ...(edit.draft ? { draft: edit.draft, version: edit.version } : {}),
+              ...(edit.keepPhotos && { keepPhotos: edit.keepPhotos }),
               ...(current ? { existing: current } : {}),
-              ...(error instanceof JournalPrivacyError ? { privacyMessage: error.message } : {}),
-              ...(accessDenied(error) && { privacyMessage: NO_ACCESS }),
+              ...(privacyMessage && { privacyMessage }),
               conflict:
-                edit.overwrite === true ||
+                !!edit.overwrite ||
                 (typeof error === "object" &&
                   error !== null &&
                   "code" in error &&
@@ -423,16 +456,17 @@ export class JournalController {
       this.enqueue({ ...edit, id: ++this.generation });
     }
   }
-  overwriteFailed(id: number): void {
+  overwriteFailed(id: number, reviewed?: JournalEntry): void {
     const edit = this.snapshot.failed.find((edit) => edit.id === id && edit.conflict);
     if (!edit) return;
+    const overwrite = { reviewed: reviewed ?? this.baseline.get(edit.key) };
     this.drop(id);
     // A conflicted create has no observed resource to overwrite. A new input identity
     // explicitly starts a fresh create instead of resuming its interrupted URL.
     const data = edit.key.startsWith("draft:") && edit.data ? { ...edit.data } : edit.data;
-    this.enqueue({ ...edit, data, id: ++this.generation, overwrite: true });
+    this.enqueue({ ...edit, data, id: ++this.generation, overwrite });
   }
-  /** For an entry that was deleted elsewhere: there is nothing left to overwrite. */
+  /** Keep this version without replacing or recreating the entry at its original address. */
   saveFailedAsNew(id: number): void {
     const edit = this.snapshot.failed.find((edit) => edit.id === id);
     if (!edit?.data) return;

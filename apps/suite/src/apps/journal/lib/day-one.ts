@@ -1,7 +1,9 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { type EntryData, type JournalEntry, MOODS, validatePhoto } from "@jeswr/solid-journal";
 import { unzipSync } from "fflate";
 import { z } from "zod";
+import { accessDenied } from "@/lib/bin";
 
 /**
  * Day One's JSON export: a ZIP with one JSON file a journal and a `photos` folder. Journal's own
@@ -45,6 +47,8 @@ const journal = z.object({
 
 export interface DayOneEntry {
   data: EntryData;
+  /** Within a single ZIP these names identify the pictures without unpacking them. */
+  photoPaths: string[];
   /** Taken out of the file only when asked for: a long journal's photos are gigabytes. */
   photos: () => Blob[];
   /** Photos that Journal can't keep: another format, empty, over 10 MB, or not in the file. */
@@ -69,9 +73,73 @@ const LIMIT = 2 ** 31;
 /** The words of a lifetime are a few megabytes; more would only be made to fill the memory. */
 const TEXT_LIMIT = 200 * 1024 * 1024;
 const second = (date: Date) => Math.floor(date.getTime() / 1000);
-/** The same entry brought in twice: written in the same second, in the same words. */
-export const sameEntry = ({ created, text }: Pick<EntryData, "created" | "text">) =>
-  `${second(created)}\n${text.trim()}`;
+/** Possible matches. A title, mood or place can be the entire entry. */
+export const sameEntry = ({ created, text, title, tags, mood, location, weather }: EntryData) =>
+  JSON.stringify([
+    second(created),
+    text.trim(),
+    title?.trim(),
+    mood,
+    location?.trim(),
+    weather?.trim(),
+    [...new Set(tags)].sort(),
+  ]);
+
+type ReadPhoto = (url: string) => Promise<Blob>;
+
+/** Compare the actual pictures. The pod can list them in a different order. */
+async function photoSet(files: readonly (string | Blob)[], read: ReadPhoto, signal: AbortSignal) {
+  const sums: string[] = [];
+  for (const file of files) {
+    signal.throwIfAborted();
+    const blob = typeof file === "string" ? await read(file) : file;
+    const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
+    sums.push(new Uint8Array(digest).join("."));
+  }
+  return sums.sort().join("/");
+}
+
+/** When an import stopped part way through, skip only entries whose photos also made it. */
+export async function entriesToImport(
+  file: DayOneFile,
+  saved: readonly JournalEntry[],
+  read: ReadPhoto,
+  signal: AbortSignal,
+) {
+  const groups = Map.groupBy(saved, sameEntry);
+  const seen = new Set<string>();
+  const checked = new Map<JournalEntry, string | null>();
+  const fresh: DayOneEntry[] = [];
+  let unchecked = false;
+  let denied = false;
+  next: for (const item of file.entries) {
+    signal.throwIfAborted();
+    const key = sameEntry(item.data);
+    const source = JSON.stringify([key, item.photoPaths]);
+    if (seen.has(source)) continue;
+    seen.add(source);
+    let wanted: string | undefined;
+    for (const entry of groups.get(key) ?? []) {
+      const images = entry.images ?? [];
+      if (images.length !== item.photoPaths.length) continue;
+      if (!images.length) continue next;
+      wanted ??= await photoSet(item.photos(), read, signal);
+      if (!checked.has(entry)) {
+        try {
+          checked.set(entry, await photoSet(images, read, signal));
+        } catch (error) {
+          signal.throwIfAborted();
+          unchecked = true;
+          denied ||= accessDenied(error);
+          checked.set(entry, null);
+        }
+      }
+      if (checked.get(entry) === wanted) continue next;
+    }
+    fresh.push(item);
+  }
+  return { fresh, unchecked, denied };
+}
 
 /** Day One escapes punctuation that needs none, which would show in search and while editing. */
 function plain(text: string): string {
@@ -154,6 +222,7 @@ export async function readDayOne(file: Blob): Promise<DayOneFile> {
         continue;
       }
       result.entries.push({
+        photoPaths: pictures.map(({ path }) => path).sort(),
         data: {
           ...(title ? { title, text } : ours ? { text } : titled(text)),
           created,

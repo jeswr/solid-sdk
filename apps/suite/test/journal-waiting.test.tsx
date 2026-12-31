@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 import { JournalPhotoLeftError } from "@jeswr/solid-journal";
 import { expect, it, vi } from "vitest";
@@ -88,6 +89,48 @@ it("warns if a photo could not be verified or removed, without announcing its ad
   } finally {
     failed.mockRestore();
   }
+});
+
+it("keeps the photo address through retry even if the next refusal has no address", async () => {
+  const url = "https://pod.example/journal/our-photo.png";
+  const other = "https://pod.example/journal/different.png";
+  const ui = await mount(
+    screen(
+      queue([
+        {
+          ...waiting,
+          status: "failed",
+          error: `You don't have access. ${new JournalPhotoLeftError(url).message}`,
+        },
+        {
+          ...waiting,
+          id: "another",
+          guard: { tag: "tasks.intent.v1" },
+          error: new JournalPhotoLeftError(other).message,
+        },
+      ]).edits,
+    ),
+  );
+  expect(ui.host.textContent).not.toContain(url);
+  expect(ui.host.textContent).toContain("You don't have access.");
+  const refused = queue([
+    {
+      ...waiting,
+      status: "failed",
+      error: "PUT https://pod.example/journal/entry.ttl failed: forbidden (403)",
+    },
+  ]);
+  await ui.render(screen(refused.edits));
+  expect(ui.host.textContent).toContain("You don't have access.");
+  expect(ui.host.textContent).not.toContain("entry.ttl");
+  await click(button("Show photo addresses"));
+  expect(ui.host.textContent).toContain(url);
+  expect(ui.host.textContent).not.toContain(other);
+  expect(ui.host.querySelector('[role="alert"]')?.textContent).not.toContain(url);
+  await ui.render(screen(queue([]).edits));
+  expect(ui.host.textContent).toContain(url);
+  await click(button("Dismiss photo warning"));
+  expect(ui.host.textContent).not.toContain(url);
 });
 
 it("reads words only on request and requires a fresh review if saving the choice fails", async () => {

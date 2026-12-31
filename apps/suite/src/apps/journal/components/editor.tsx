@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
@@ -42,7 +43,7 @@ import { flushSync } from "react-dom";
 import { escapeSuggestionsFirst, TagField } from "@/apps/bookmarks/components/tag-field";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { chooseFiles } from "@/shell/pickers/pick";
-import { type JournalDraft, sameDraft } from "../lib/drafts";
+import { draftHasPhotos, type JournalDraft, sameDraft } from "../lib/drafts";
 import { dayName, entryPlaces, entryTags, promptFor, timeOfDay } from "../lib/entries";
 import { applyStyle, continueLine, type TextEdit, type TextStyle } from "../lib/format";
 import { preparePhoto } from "../lib/prepare-photo";
@@ -89,6 +90,17 @@ function fieldsOf(value: Omit<EditorStart, "created"> | undefined, date: Date): 
     images: [...(value?.images ?? [])],
   };
 }
+function draftOf(id: string, fields: Fields, created: Date, entry?: JournalEntry): JournalDraft {
+  const { date: _date, mood, ...rest } = fields;
+  return {
+    ...rest,
+    id,
+    created: created.toISOString(),
+    updated: Date.now(),
+    ...(mood ? { mood } : {}),
+    ...(entry?.etag ? { entry: { url: entry.url, etag: entry.etag } } : {}),
+  };
+}
 const STYLES = [
   { style: "bold", label: "Bold", icon: Bold },
   { style: "italic", label: "Italic", icon: Italic },
@@ -97,7 +109,13 @@ const STYLES = [
   { style: "quote", label: "Quote", icon: Quote },
 ] as const satisfies readonly { style: TextStyle; label: string; icon: typeof Bold }[];
 const KEYS: Record<string, TextStyle> = { b: "bold", i: "italic" };
-const photoKey = (file: File) => `${file.name}-${file.lastModified}-${file.size}`;
+// Two pictures from the same picker can have the same name, size and modification time.
+const photoKeys = new WeakMap<File, string>();
+function photoKey(file: File) {
+  const key = photoKeys.get(file) ?? crypto.randomUUID();
+  photoKeys.set(file, key);
+  return key;
+}
 
 export function Editor({
   id,
@@ -144,7 +162,9 @@ export function Editor({
   const [dating, setDating] = useState(false);
   const [error, setError] = useState("");
   const [found] = useState(() => (start ? drafts.stored(id) : undefined));
-  const [kept, setKept] = useState(start ? found !== undefined : undefined);
+  const [kept, setKept] = useState(() =>
+    start ? found !== undefined && draftHasPhotos(found, start) : undefined,
+  );
   /** The version of the stored draft this editor last read or wrote. */
   const written = useRef(found);
   const draftId = useRef(id);
@@ -193,19 +213,10 @@ export function Editor({
       setKept(undefined);
       return;
     }
-    const { date, mood, ...rest } = next;
+    const { date } = next;
     const chosen = date === opening.date && entry ? entry.created : new Date(date);
     if (Number.isFinite(chosen.getTime())) created.current = chosen;
-    const editing = entry?.etag ? { url: entry.url, etag: entry.etag } : undefined;
-    const updated = Date.now();
-    const draft: JournalDraft = {
-      ...rest,
-      id: draftId.current,
-      created: created.current.toISOString(),
-      updated,
-      ...(mood ? { mood } : {}),
-      ...(editing ? { entry: editing } : {}),
-    };
+    const draft = draftOf(draftId.current, next, created.current, entry);
     const done = drafts.put(draft, stored ? (written.current ?? null) : null);
     if (done) written.current = draft;
     setKept(done);
@@ -261,10 +272,7 @@ export function Editor({
     for (const file of chosen) {
       const ready = await preparePhoto(file);
       setPreparing((count) => count - 1);
-      if (ready)
-        setPhotos((current) => [
-          ...new Map([...current, ready].map((item) => [photoKey(item), item])).values(),
-        ]);
+      if (ready) setPhotos((current) => [...new Set([...current, ready])]);
       else refused.push(`“${file.name}”`);
     }
     if (!refused.length) return;
@@ -289,12 +297,26 @@ export function Editor({
         photos.length,
       );
       // The draft stays in this browser until the pod has the entry.
-      const draft = draftId.current;
-      const sent = written.current;
+      let draft = draftId.current;
+      let sent = written.current;
       drafts.send(draft);
       controller.save(data, entry, photos, () => drafts.remove(draft, sent ?? null), {
         draft,
         version: sent?.updated,
+        keepPhotos(images) {
+          // The entry can still be refused or the tab closed after any upload. An edit
+          // continued in another tab must keep its own words and its own choice of photos.
+          const stored = drafts.stored(draft);
+          if (stored && !sameDraft(stored, sent)) {
+            drafts.recall(draft);
+            draft = crypto.randomUUID();
+            drafts.send(draft);
+            sent = undefined;
+          }
+          const next = draftOf(draft, { ...fields, images }, data.created, entry);
+          if (drafts.put(next, stored ? (sent ?? null) : null)) sent = next;
+          return { draft, version: sent?.updated };
+        },
         // Written over an older version than the one shown: the pod must refuse it, so the
         // person can choose, rather than follow this page's own later save.
         exact: !!entry && entries.find((item) => item.url === entry.url)?.etag !== entry.etag,

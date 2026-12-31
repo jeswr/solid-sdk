@@ -43,7 +43,7 @@ async function view(page: Page, name: "All" | "Unread" | "Read") {
 async function rowAction(
   page: Page,
   title: string,
-  action: "Mark as read" | "Mark as unread" | "Delete" | "Select",
+  action: "Mark as read" | "Mark as unread" | "Delete" | "Select" | "Edit",
 ) {
   const row = page.locator(".bkm-item", { has: page.getByRole("link", { name: title }) });
   await row.getByRole("button", { name: `Actions for ${title}` }).click();
@@ -237,6 +237,67 @@ test("on a phone the first bookmark is near the top and its actions are in a men
   await expect(page.getByRole("checkbox").first()).toBeChecked();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await context.close();
+});
+
+test("keeps notes and highlights from repeated Raindrop links", async ({ page }) => {
+  await page.goto("/bookmarks");
+  await expect(page.locator(".bkm-item")).toHaveCount(6);
+  await option(page, "menuitem", "Import");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("HTML, CSV or ZIP file").setInputFiles({
+    name: "raindrop.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      [
+        "title,url,folder,note,highlights,excerpt",
+        "Sourdough loaf,https://example.org/loaf,Baking,Sunday,Fold twice,Dough",
+        "Loaf,http://www.example.org/loaf/?utm_source=a,Recipes,Wednesday,Rest overnight,Slow bread",
+      ].join("\n"),
+    ),
+  });
+  await expect(dialog.getByRole("status")).toContainText("1 bookmark to import");
+  await dialog.getByRole("button", { name: "Import bookmarks", exact: true }).click();
+  await expect(page.locator(".bkm-item")).toHaveCount(7);
+  await saved(page);
+  await page.reload();
+  await searchFor(page, "Search bookmarks", "Sunday overnight");
+  await expect(page.locator(".bkm-item")).toHaveCount(1);
+  await rowAction(page, "Sourdough loaf", "Edit");
+  await expect(dialog.getByLabel("Notes", { exact: true })).toHaveValue(
+    "Sunday\n\nFold twice\n\nWednesday\n\nRest overnight",
+  );
+  await expect(dialog.getByLabel("Description", { exact: true })).toHaveValue(
+    "Dough\n\nSlow bread",
+  );
+  await expect(dialog.getByRole("button", { name: "Remove Baking" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Remove Recipes" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Clear search: Sunday overnight" }).click();
+
+  const anotherFile = async () => {
+    await option(page, "menuitem", "Import");
+    await dialog.getByLabel("HTML, CSV or ZIP file").setInputFiles({
+      name: "later.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from("title,url,note\nAnother recipe,https://example.org/loaf,Use spelt"),
+    });
+    await expect(dialog.getByRole("status")).toContainText("1 already saved");
+  };
+  const copy = dialog.getByRole("checkbox", { name: /Keep different notes/ });
+  const submit = dialog.getByRole("button", { name: "Import bookmarks", exact: true });
+  await anotherFile();
+  await expect(copy).not.toBeChecked();
+  await expect(submit).toBeDisabled();
+  await copy.click();
+  await submit.click();
+  await expect(page.locator(".bkm-item")).toHaveCount(8);
+  await saved(page);
+  await page.reload();
+  await expect(page.getByRole("link", { name: "Sourdough loaf", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Another recipe", exact: true })).toBeVisible();
+  await anotherFile();
+  await expect(copy).toHaveCount(0);
+  await expect(submit).toBeDisabled();
 });
 
 test("brings links from Raindrop, narrows to one site and explains the browser button", async ({
@@ -565,6 +626,43 @@ test("a search made far down a long list starts at its first result", async ({ p
 
 test.describe("Editing", () => {
   test.use({ hasTouch: true });
+
+  test("recovers an unfinished bookmark edit after reload without sending it", async ({ page }) => {
+    await page.goto("/bookmarks");
+    await expect(page.locator(".bkm-item")).toHaveCount(6);
+    const link = page.getByLabel("Link to save");
+    await link.fill("example.org/a-new-garden");
+    await link.press("Enter");
+    await expect(page.getByRole("link", { name: "A new garden", exact: true })).toBeVisible();
+    await saved(page);
+    await rowAction(page, "A new garden", "Edit");
+    const dialog = page.getByRole("dialog", { name: "Edit bookmark" });
+    const notes = dialog.getByLabel("Notes", { exact: true });
+    await notes.fill("Save the seeds.\nKeep some for May.");
+    await dialog.getByLabel("Title", { exact: true }).fill("The seed box");
+    await dialog.getByRole("combobox", { name: "Tags" }).fill("seeds");
+    page.once("dialog", (question) => question.accept());
+    await page.reload();
+    await expect(page.getByRole("link", { name: "A new garden", exact: true })).toBeVisible();
+    await expect(dialog).toBeHidden();
+    const resume = page.getByRole("button", { name: "Continue editing" });
+    await resume.click();
+    await expect(notes).toHaveValue("Save the seeds.\nKeep some for May.");
+    await expect(dialog.getByRole("combobox", { name: "Tags" })).toHaveValue("seeds");
+    await saveInReach(
+      page,
+      [notes, dialog.getByLabel("URL", { exact: true })],
+      dialog.getByRole("button", { name: "Save changes", exact: true }),
+    );
+    await expect(dialog).toBeHidden();
+    await saved(page);
+    await page.reload();
+    await rowAction(page, "The seed box", "Edit");
+    await expect(notes).toHaveValue("Save the seeds.\nKeep some for May.");
+    await expect(dialog.getByRole("button", { name: "Remove seeds" })).toBeVisible();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(resume).toHaveCount(0);
+  });
 
   test("keeps Save changes above the keyboard and preserves the notes on reload", async ({
     page,

@@ -1,8 +1,14 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import type { JournalEntry } from "@jeswr/solid-journal";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { expect, it, vi } from "vitest";
-import { DayOneError, readDayOne, sameEntry } from "../src/apps/journal/lib/day-one";
+import {
+  DayOneError,
+  entriesToImport,
+  readDayOne,
+  sameEntry,
+} from "../src/apps/journal/lib/day-one";
 import { exportArchive } from "../src/apps/journal/lib/export";
 
 const zip = (files: Record<string, string | Uint8Array>) =>
@@ -18,6 +24,105 @@ const zip = (files: Record<string, string | Uint8Array>) =>
   ]);
 const document = (...entries: unknown[]) =>
   JSON.stringify({ metadata: { version: "1.0" }, entries });
+
+it("keeps distinct Day One photos from one second and retries only the missing entry", async () => {
+  const creationDate = "2025-06-07T08:09:10Z";
+  const picture = (...names: string[]) => ({
+    creationDate,
+    photos: names.map((identifier) => ({ identifier, type: "png" })),
+  });
+  const file = await readDayOne(
+    zip({
+      "Journal.json": document(
+        picture("one"),
+        picture("two"),
+        picture("one"),
+        picture("one", "two"),
+      ),
+      "photos/one.png": "red",
+      "photos/two.png": "sky",
+    }),
+  );
+  const read = vi.fn(
+    async (url: string) => new Blob([url === "a" ? "red" : "sky"], { type: "image/png" }),
+  );
+  const signal = new AbortController().signal;
+  const base = { text: "", created: new Date(creationDate), etag: '"1"', url: "one.ttl" };
+  const first = { ...base, images: ["a"] };
+  const both = { ...base, url: "both.ttl", images: ["b", "a"] };
+  const one = file.entries[0];
+  if (!one) throw new Error("Missing first photo");
+  const unzip = vi.spyOn(one, "photos");
+  expect((await entriesToImport(file, [], read, signal)).fresh).toHaveLength(3);
+  expect(unzip).not.toHaveBeenCalled();
+  expect(read).not.toHaveBeenCalled();
+  const retry = await entriesToImport(file, [first, both], read, signal);
+  expect(retry.fresh).toEqual([file.entries[1]]);
+  expect(await retry.fresh[0]?.photos()[0]?.text()).toBe("sky");
+  const all = [first, both, { ...base, url: "two.ttl", images: ["b"] }];
+  expect((await entriesToImport(file, all, read, signal)).fresh).toEqual([]);
+});
+
+it("doesn't call an unreadable photo a match or read more photos after closing the import", async () => {
+  const creationDate = "2025-06-07T08:09:10Z";
+  const file = await readDayOne(
+    zip({
+      "Journal.json": document({
+        creationDate,
+        photos: [{ identifier: "one" }, { identifier: "two" }],
+      }),
+      "one.jpeg": "one",
+      "two.jpeg": "two",
+    }),
+  );
+  const saved = [
+    { text: "", created: new Date(creationDate), etag: '"1"', url: "one.ttl", images: ["a", "b"] },
+  ];
+  const stop = new AbortController();
+  for (const status of [403, 503]) {
+    const result = await entriesToImport(
+      file,
+      saved,
+      vi.fn().mockRejectedValue({ status }),
+      stop.signal,
+    );
+    expect(result).toMatchObject({ fresh: file.entries, unchecked: true, denied: status === 403 });
+  }
+  const read = vi.fn(async () => {
+    stop.abort();
+    return new Blob(["one"]);
+  });
+  await expect(entriesToImport(file, saved, read, stop.signal)).rejects.toThrow();
+  expect(read).toHaveBeenCalledOnce();
+});
+
+it("compares titles, moods and other details even when the words match", async () => {
+  const creationDate = "2025-06-07T08:09:10Z";
+  const original = { creationDate, text: "A walk", tags: ["one", "two"] };
+  const changes = [
+    { title: "Waterloo" },
+    { mood: "great" },
+    { tags: ["one"] },
+    { location: { placeName: "Bath" } },
+    { weather: { conditionsDescription: "Windy" } },
+  ];
+  const file = await readDayOne(
+    zip({
+      "Journal.json": document(original, ...changes.map((item) => ({ ...original, ...item }))),
+    }),
+  );
+  const saved = [
+    {
+      created: new Date(creationDate),
+      text: original.text,
+      tags: ["two", "one"],
+      etag: '"1"',
+      url: "one.ttl",
+    },
+  ];
+  const result = await entriesToImport(file, saved, vi.fn(), new AbortController().signal);
+  expect(result.fresh).toEqual(file.entries.slice(1));
+});
 
 it("reads a Day One export: words, dates, tags, place, weather and photos", async () => {
   const file = zip({

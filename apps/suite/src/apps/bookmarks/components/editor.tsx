@@ -2,7 +2,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import type { BookmarkData } from "@jeswr/solid-bookmark";
 import {
   Button,
   Dialog,
@@ -15,7 +14,8 @@ import {
   Label,
   Textarea,
 } from "@jeswr/suite-ui";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { usePodSessionState } from "@/lib/session/pod-session";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import {
@@ -26,47 +26,136 @@ import {
   bookmarkTags,
   rebaseDraft,
 } from "../lib/library";
+import { type EditDraft, keepEdit } from "../lib/quick-draft";
 import { useBookmarkSnapshot, useBookmarks } from "../state/bookmarks-context";
-import { escapeSuggestionsFirst, TagField } from "./tag-field";
+import { escapeSuggestionsFirst, TagField, withTypedTags } from "./tag-field";
+
+const copy = (draft: BookmarkDraft) => ({ ...draft, tags: [...draft.tags] });
+const labels = {
+  title: "Title",
+  url: "URL",
+  notes: "Notes",
+  description: "Description",
+  tags: "Tags",
+};
+const fields = Object.keys(labels) as (keyof BookmarkDraft)[];
+const differs = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b);
 
 export function Editor({
   item,
+  draftId,
+  storageKey,
   initial,
+  onKeep,
   onClose,
   onFailed,
 }: {
   item: BookmarkItem;
-  /** What was typed before a save that failed. */
-  initial?: BookmarkDraft | undefined;
+  draftId: string;
+  storageKey: string;
+  /** Words from this tab, including edits awaiting a save that failed. */
+  initial?: EditDraft | undefined;
   onClose(): void;
-  /** `opening` is the version the draft was typed over. */
-  onFailed(draft: BookmarkDraft, opening: BookmarkData): void;
+  onKeep(draft: EditDraft): void;
+  onFailed(draft: EditDraft): void;
 }) {
   const store = useBookmarks();
   const snapshot = useBookmarkSnapshot();
+  const session = usePodSessionState();
   const online = useConnectionState() === "online";
   const [opening, setOpening] = useState(item.data);
-  const [draft, setDraft] = useState(() => initial ?? bookmarkEditorFields(opening));
+  const [before, setBefore] = useState(initial);
+  const [draft, setDraft] = useState(() =>
+    initial ? rebaseDraft(initial.draft, initial.opening, opening) : bookmarkEditorFields(opening),
+  );
+  const [query, setQuery] = useState(initial?.query ?? "");
+  const suggestions = useMemo(
+    () => bookmarkTags(snapshot.items).map(([name]) => name),
+    [snapshot.items],
+  );
   const [error, setError] = useState("");
   const [leaving, setLeaving] = useState(false);
-  const changed = JSON.stringify(draft) !== JSON.stringify(bookmarkEditorFields(opening));
-  useEffect(() => (changed ? warnBeforeLeaving() : undefined), [changed]);
+  const [kept, setKept] = useState(true);
+  const [waiting, setWaiting] = useState(false);
+  const missing = !!initial && !snapshot.items.some(({ id }) => id === item.id);
+  const target = store?.resourceFor(item.id) ?? item.id;
+  const current = useMemo(() => copy(bookmarkEditorFields(opening)), [opening]);
+  const changed = !!query || differs(draft, current);
+  const record = useMemo(() => {
+    // Reopening updates untouched fields. A second reload still needs to say which
+    // of the fields the person changed also changed on the other device.
+    const conflicts = fields.filter(
+      (field) =>
+        before &&
+        differs(draft[field], current[field]) &&
+        (before.conflicts?.includes(field) ||
+          (differs(before.opening[field], before.draft[field]) &&
+            differs(before.opening[field], current[field]))),
+    );
+    return {
+      id: draftId,
+      target,
+      draft: copy(draft),
+      opening: current,
+      query,
+      ...(conflicts.length > 0 && { conflicts }),
+    };
+  }, [draftId, target, draft, current, query, before]);
+  const saved = useRef(initial);
+  const latest = useRef(record);
+  const active = session.status === "ready" && session.session.active?.() !== false;
+  useLayoutEffect(() => {
+    latest.current = record;
+    if (!active) return;
+    const next = changed ? record : undefined;
+    if (!differs(saved.current, next)) {
+      setKept(true);
+      return;
+    }
+    const ok = keepEdit(storageKey, saved.current, next);
+    if (ok) saved.current = next;
+    setKept(ok);
+  }, [active, storageKey, changed, record]);
+  useEffect(
+    () =>
+      changed
+        ? warnBeforeLeaving(undefined, { within: "/bookmarks", save: async () => kept })
+        : undefined,
+    [changed, kept],
+  );
   const close = () => {
-    if (changed) setLeaving(true);
+    if (changed || !kept) setLeaving(true);
     else onClose();
+  };
+  const discard = () => {
+    if (saved.current && !keepEdit(storageKey, saved.current, undefined)) {
+      setError("Couldn't remove the draft from this tab. Try again.");
+      return;
+    }
+    onClose();
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!store || !online) return;
+    if (!store || !online || !active || missing || waiting) return;
     try {
-      void store
-        .edit([item.id], bookmarkEditPatch(draft, opening), opening)
-        .then((saved) => !saved && onFailed(draft, opening));
-      onClose();
+      const fields = { ...draft, tags: withTypedTags(draft.tags, [query], suggestions) };
+      const sent = saved.current;
+      const writing = store.edit([item.id], bookmarkEditPatch(fields, opening), opening);
+      // If the tab refused a copy, keep the only copy in the form until the save succeeds.
+      if (kept) onClose();
+      else setWaiting(true);
+      void writing.then((ok) => {
+        if (ok && latest.current === record) {
+          if (sent) keepEdit(storageKey, sent, undefined);
+          if (!kept) onClose();
+        } else if (!ok && kept) onFailed(record);
+        if (!kept) setWaiting(false);
+      });
     } catch (error) {
       // Changed elsewhere since it opened: carry on from the newer version, or no retry could work.
       const latest = store.getSnapshot().items.find(({ id }) => id === item.id)?.data;
       if (latest) {
+        setBefore(record);
         setDraft(rebaseDraft(draft, opening, latest));
         setOpening(latest);
       }
@@ -85,9 +174,33 @@ export function Editor({
           <DialogDescription>Only you can see your notes and tags.</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="bkm-form">
-          {initial && (
-            <p role="status" className="bkm-muted">
-              This wasn't saved. Anything you didn't change shows the latest version.
+          {missing ? (
+            <p role="alert">This bookmark isn't available. Copy anything you want to keep.</p>
+          ) : (
+            initial && (
+              <p role="status" className="bkm-muted">
+                Your draft is back. Anything you didn't change shows the latest version.
+              </p>
+            )
+          )}
+          {record.conflicts && (
+            <div className="bkm-notice">
+              <p>These details also changed elsewhere. Saving replaces them and can't be undone.</p>
+              <dl>
+                {record.conflicts.map((field) => (
+                  <div key={field}>
+                    <dt>Saved {field === "url" ? "URL" : labels[field].toLowerCase()}</dt>
+                    <dd dir="auto" className="whitespace-pre-wrap">
+                      {(field === "tags" ? current.tags.join(", ") : current[field]) || "Empty"}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          )}
+          {!kept && (
+            <p role="alert" className="bkm-error">
+              Couldn't keep your latest draft in this tab. Save or copy it before leaving.
             </p>
           )}
           <Label htmlFor="bkm-title">Title</Label>
@@ -100,7 +213,8 @@ export function Editor({
           <TagField
             label="Tags"
             value={draft.tags}
-            suggestions={bookmarkTags(snapshot.items).map(([name]) => name)}
+            suggestions={suggestions}
+            typing={{ query, change: setQuery }}
             placeholder="Add a tag"
             onChange={(tags) => setDraft((current) => ({ ...current, tags }))}
           />
@@ -134,15 +248,27 @@ export function Editor({
             </p>
           )}
           {!online && <p role="status">You're offline. Reconnect to save your changes.</p>}
-          {leaving && changed ? (
+          {leaving && (changed || !kept) ? (
             <DialogFooter data-form-actions="">
               <p role="alert" className="bkm-leaving">
-                Close without saving your changes?
+                Close without saving your changes? Discarding them can't be undone.
               </p>
               <Button type="button" variant="outline" onClick={() => setLeaving(false)}>
                 Keep editing
               </Button>
-              <Button type="button" variant="destructive" onClick={onClose}>
+              {kept && !waiting && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    onKeep(record);
+                    onClose();
+                  }}
+                >
+                  Keep draft
+                </Button>
+              )}
+              <Button type="button" variant="destructive" onClick={discard} disabled={waiting}>
                 Discard changes
               </Button>
             </DialogFooter>
@@ -151,8 +277,8 @@ export function Editor({
               <Button type="button" variant="outline" onClick={close}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={!store || !online}>
-                Save changes
+              <Button type="submit" disabled={!store || !online || missing || waiting}>
+                {waiting ? "Saving…" : "Save changes"}
               </Button>
             </DialogFooter>
           )}

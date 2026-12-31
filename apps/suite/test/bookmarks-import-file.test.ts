@@ -1,4 +1,6 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
+import { serializeNetscapeBookmarks } from "@jeswr/solid-bookmark/netscape";
 import { strToU8, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import {
@@ -6,6 +8,7 @@ import {
   importSizeMessage,
   readImportFile,
 } from "../src/apps/bookmarks/lib/import-file";
+import { newBookmarks } from "../src/apps/bookmarks/lib/links";
 
 const file = (name: string, content: string | Uint8Array) =>
   Object.assign(new Blob([content as BlobPart]), { name });
@@ -17,6 +20,41 @@ const only = async (name: string, content: string) => {
 const link = '<DL><DT><A HREF="https://example.org/">Good</A></DL>';
 
 describe("bookmark files", () => {
+  it("keeps the notes, highlights and descriptions of repeated Raindrop links through export", async () => {
+    const csv = `title,url,folder,note,highlights,excerpt
+Bread,https://example.org/loaf,Baking,First note,Fold twice,Dough
+Again,http://www.example.org/loaf/?utm_source=a,Weekend,Second note,Rest overnight,Slow bread
+Third,https://example.org/loaf,Recipes,First note,Fold twice,Dough
+Fourth,https://example.org/loaf,Recipes,,,`;
+    const { bookmarks } = await readImportFile(file("raindrop.csv", csv));
+    const { fresh, repeated } = newBookmarks(bookmarks, []);
+    const expected = {
+      url: "https://example.org/loaf",
+      title: "Bread",
+      tags: ["Baking", "Recipes", "Weekend"],
+      notes: "First note\n\nFold twice\n\nSecond note\n\nRest overnight",
+      description: "Dough\n\nSlow bread",
+    };
+    expect(repeated).toBe(3);
+    expect(fresh).toMatchObject([expected]);
+    expect(await only("export.html", serializeNetscapeBookmarks(fresh))).toMatchObject(expected);
+    expect(newBookmarks(bookmarks, [{ id: "saved", data: expected }])).toEqual({
+      fresh: [],
+      repeated: 0,
+      already: 4,
+    });
+    const original = { url: expected.url, notes: "My own note", description: "My description" };
+    const result = newBookmarks(bookmarks, [{ id: "original", data: original }]);
+    expect(result.fresh).toEqual([]);
+    expect(result.copies).toMatchObject([expected]);
+    expect(original.notes).toBe("My own note");
+    expect(
+      newBookmarks(bookmarks, [
+        { id: "original", data: original },
+        { id: "copy", data: expected },
+      ]).copies,
+    ).toBeUndefined();
+  });
   it("reads a browser's HTML whatever its name", async () => {
     expect(await only("bookmarks.html", link)).toMatchObject({ title: "Good" });
     expect(await only("export", link)).toMatchObject({ url: "https://example.org/" });

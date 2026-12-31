@@ -18,6 +18,7 @@ import { WebKeyboard } from "../src/shell/phone/keyboard";
 let snapshot: LibrarySnapshot;
 const retryImport = vi.hoisted(() => vi.fn());
 const store = vi.hoisted(() => ({
+  resourceFor: vi.fn((id: string) => id),
   add: vi.fn(async () => true),
   edit: vi.fn(async () => true),
   tag: vi.fn(async () => true),
@@ -720,6 +721,170 @@ const reply = () => {
 };
 const input = (id: string) => document.querySelector<HTMLInputElement>(id) as HTMLInputElement;
 
+it("recovers an edit after reload alongside a quick link and never submits either draft", async () => {
+  await render();
+  await type(field("Link to save"), "example.com/half");
+  await rowAction("First", "Edit");
+  await type(input("#bkm-notes"), "A line\n  still typing ");
+  await type(input("#bkm-description"), "More words");
+  await type(input(".suite-tag-query"), "summ");
+  await reopen();
+  expect(field("Link to save").value).toBe("example.com/half");
+  expect(document.querySelector("[role=dialog]")).toBeNull();
+  await type(field("Link to save"), "example.com/next");
+  await click(button("Continue editing"));
+  expect(input("#bkm-notes").value).toBe("A line\n  still typing ");
+  expect(input("#bkm-description").value).toBe("More words");
+  expect(input(".suite-tag-query").value).toBe("summ");
+  expect(store.edit).not.toHaveBeenCalled();
+  expect(store.add).not.toHaveBeenCalled();
+  await click(button("Save changes"));
+  expect(store.edit).toHaveBeenCalledExactlyOnceWith(
+    ["one"],
+    { notes: "A line\n  still typing", description: "More words", tags: ["summ"] },
+    snapshot.items[0]?.data,
+  );
+  await reopen();
+  expect(host.textContent).not.toContain("Continue editing");
+  expect(field("Link to save").value).toBe("example.com/next");
+});
+
+it("keeps an edit while its save is in flight and a newer edit after an earlier reply", async () => {
+  await render();
+  await rowAction("First", "Edit");
+  await type(input("#bkm-title"), "First attempt");
+  const saving = reply();
+  store.edit.mockReturnValueOnce(saving.promise);
+  await click(button("Save changes"));
+  await reopen();
+  await rowAction("First", "Edit");
+  expect(input("#bkm-title").value).toBe("First attempt");
+  await type(input("#bkm-title"), "Newer words");
+  await saving.answer(true);
+  await reopen();
+  await click(button("Continue editing"));
+  expect(input("#bkm-title").value).toBe("Newer words");
+  await click(button("Cancel"));
+  expect(document.body.textContent).toContain("can't be undone");
+  await click(button("Discard changes"));
+  await reopen();
+  expect(host.textContent).not.toContain("Continue editing");
+});
+
+it("recovers by stored bookmark, shows conflicting words and adopts untouched fields", async () => {
+  const resource = "https://me.example/bookmarks/one.ttl";
+  store.resourceFor.mockImplementation((id) => (id === "one" ? resource : id));
+  try {
+    await render();
+    await rowAction("First", "Edit");
+    await type(input("#bkm-notes"), "My notes");
+    const theirs = { url: "https://example.org/", title: "New title", notes: "From my phone" };
+    snapshot.items = [
+      { id: "unrelated", data: { url: theirs.url, title: "Same link" } },
+      { id: resource, data: theirs },
+    ];
+    await reopen();
+    await click(button("Continue editing"));
+    expect(input("#bkm-title").value).toBe("New title");
+    expect(input("#bkm-notes").value).toBe("My notes");
+    expect(document.body.textContent).toContain("From my phone");
+    await reopen();
+    await click(button("Continue editing"));
+    expect(document.body.textContent).toContain("From my phone");
+    await type(input("#bkm-notes"), "My notes and From my phone");
+    await click(button("Save changes"));
+    expect(store.edit).toHaveBeenCalledExactlyOnceWith(
+      [resource],
+      { notes: "My notes and From my phone" },
+      theirs,
+    );
+  } finally {
+    store.resourceFor.mockImplementation((id) => id);
+  }
+});
+
+it("offers the words to copy without recreating a missing bookmark or editing a duplicate", async () => {
+  await render();
+  await rowAction("First", "Edit");
+  await type(input("#bkm-title"), "Don't lose this");
+  snapshot.items = [{ id: "other", data: { title: "Other", url: "https://example.org/" } }];
+  await reopen();
+  await click(button("Continue editing"));
+  expect(input("#bkm-title").value).toBe("Don't lose this");
+  expect(document.body.textContent).toContain("Copy");
+  expect(button("Save changes").disabled).toBe(true);
+  await click(button("Cancel"));
+  await click(button("Keep draft"));
+  expect(document.querySelector("[role=dialog]")).toBeNull();
+  expect(host.textContent).toContain("until you close this tab or sign out");
+  expect(leavingNeedsWarning()).toBe(true);
+  snapshot.items.push({ id: "one", data: { title: "First", url: "https://example.org/" } });
+  await click(button("Continue editing"));
+  expect(input("#bkm-title").value).toBe("Don't lose this");
+  expect(button("Save changes").disabled).toBe(false);
+  expect(store.add).not.toHaveBeenCalled();
+  expect(store.edit).not.toHaveBeenCalled();
+});
+
+it("keeps the changes visible if discarding from this tab is refused", async () => {
+  await render();
+  await rowAction("First", "Edit");
+  await type(input("#bkm-notes"), "Look again");
+  await click(button("Cancel"));
+  const blocked = vi.spyOn(Storage.prototype, "removeItem").mockImplementationOnce(() => {});
+  try {
+    await click(button("Discard changes"));
+    expect(document.body.textContent).toContain("Couldn't remove the draft");
+    expect(input("#bkm-notes").value).toBe("Look again");
+  } finally {
+    blocked.mockRestore();
+  }
+  await click(button("Keep editing"));
+  await type(input("#bkm-notes"), "");
+  await click(button("Cancel"));
+  await reopen();
+  expect(host.textContent).not.toContain("Continue editing");
+  expect(leavingNeedsWarning()).toBe(false);
+});
+
+it("does not put private notes back after sign-out clears this tab", async () => {
+  await render();
+  await rowAction("First", "Edit");
+  await type(input("#bkm-notes"), "Before sign-out");
+  signedIn = false;
+  sessionStorage.clear();
+  await type(input("#bkm-notes"), "After sign-out");
+  await click(button("Save changes"));
+  expect(store.edit).not.toHaveBeenCalled();
+  expect(sessionStorage.length).toBe(0);
+});
+
+it("warns if the latest edit couldn't be kept locally and keeps the form open during a save", async () => {
+  await render();
+  await rowAction("First", "Edit");
+  await type(input("#bkm-notes"), "First words");
+  const blocked = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("Full");
+  });
+  try {
+    await type(input("#bkm-notes"), "Last words");
+    expect(document.querySelector("[role=dialog] [role=alert]")?.textContent).toContain("draft");
+    expect(leavingNeedsWarning()).toBe(true);
+    const saving = reply();
+    store.edit.mockReturnValueOnce(saving.promise);
+    await click(button("Save changes"));
+    expect(input("#bkm-notes").value).toBe("Last words");
+    await saving.answer(false);
+    expect(input("#bkm-notes").value).toBe("Last words");
+  } finally {
+    blocked.mockRestore();
+  }
+  await type(input("#bkm-notes"), "Recovered");
+  await reopen();
+  await click(button("Continue editing"));
+  expect(input("#bkm-notes").value).toBe("Recovered");
+});
+
 it("warns at the first Undo when this pod can't keep deleted bookmarks", async () => {
   bin.available = false;
   await render();
@@ -952,6 +1117,44 @@ it("does not import a link that is already saved under another spelling", async 
       "1 bookmark to import. 1 already saved.",
     ),
   );
+});
+
+it("offers a separate copy only for different imported notes and never changes a saved link", async () => {
+  await render();
+  await menuAction("Bookmark options", "Import");
+  const csv = "url,note\nhttps://example.org,Raindrop note\nhttps://example.net,";
+  const picker = input("#bkm-import");
+  Object.defineProperty(picker, "files", {
+    value: [
+      {
+        name: "saved.csv",
+        size: csv.length,
+        arrayBuffer: async () => new TextEncoder().encode(csv).buffer,
+      },
+    ],
+  });
+  const choose = () =>
+    act(async () => picker.dispatchEvent(new Event("change", { bubbles: true })));
+  const check = () => document.querySelector("[role=dialog] [role=checkbox]");
+  const submit = () =>
+    button("Import bookmarks", document.querySelector("[role=dialog]") as Element);
+  await choose();
+  await vi.waitFor(() => expect(check()?.getAttribute("aria-checked")).toBe("false"));
+  expect(submit().disabled).toBe(true);
+  await click(check());
+  expect(submit().disabled).toBe(false);
+  await choose();
+  await vi.waitFor(() => expect(check()?.getAttribute("aria-checked")).toBe("false"));
+  expect(submit().disabled).toBe(true);
+  await click(check());
+  await click(submit());
+  expect(store.importBookmarks).toHaveBeenCalledExactlyOnceWith([
+    expect.objectContaining({
+      id: expect.not.stringMatching(/^(one|two)$/),
+      data: expect.objectContaining({ notes: "Raindrop note", url: "https://example.org/" }),
+    }),
+  ]);
+  expect(store.edit).not.toHaveBeenCalled();
 });
 
 const unsentKey = "suite.bookmarks.unsent.v1:https://me.example/#i\u0000https://me.example/";

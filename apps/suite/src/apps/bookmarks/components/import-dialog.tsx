@@ -1,8 +1,10 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 "use client";
 import {
   Button,
+  Checkbox,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -35,15 +37,18 @@ export function ImportDialog({
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [reading, setReading] = useState(false);
-  const { fresh, repeated, already } = useMemo(
+  const [keepCopies, setKeepCopies] = useState(false);
+  const { fresh, repeated, already, copies } = useMemo(
     () => newBookmarks(parsed?.bookmarks ?? [], snapshot.items),
     [parsed, snapshot.items],
   );
+  const additions = keepCopies && copies ? [...fresh, ...copies] : fresh;
   const choose = async (file?: File) => {
     if (!file) return;
     // The picker shows the name of a file chosen in it, but not of one handed over.
     setName(file === given ? file.name : "");
     setReading(true);
+    setKeepCopies(false);
     setError("");
     setParsed(null);
     try {
@@ -92,7 +97,7 @@ export function ImportDialog({
         {parsed && (
           <p role="status">
             {[
-              `${count(fresh.length, "bookmark")} to import.`,
+              `${count(additions.length, "bookmark")} to import.`,
               already && `${already} already saved.`,
               repeated && `${repeated} repeated in the file, with their tags put together.`,
               parsed.skipped && `${count(parsed.skipped, "link")} can't be opened, so left out.`,
@@ -101,16 +106,29 @@ export function ImportDialog({
               .join(" ")}
           </p>
         )}
+        {copies && (
+          <div className="bkm-notice">
+            <Checkbox
+              id="bkm-import-copies"
+              checked={keepCopies}
+              onCheckedChange={(checked) => setKeepCopies(checked === true)}
+            />
+            <Label htmlFor="bkm-import-copies" className="min-w-0 flex-1">
+              Keep different notes or descriptions for {count(copies.length, "saved link")} as{" "}
+              {copies.length === 1 ? "a separate bookmark" : "separate bookmarks"}.
+            </Label>
+          </div>
+        )}
         {connection !== "online" && <p role="status">Reconnect to import your bookmarks.</p>}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
           <Button
-            disabled={!store || !fresh.length || reading || connection !== "online"}
+            disabled={!store || !additions.length || reading || connection !== "online"}
             onClick={() => {
               void store?.importBookmarks(
-                fresh.map((data) => ({
+                additions.map((data) => ({
                   id: crypto.randomUUID(),
                   data: { ...data, created: data.created ?? new Date() },
                 })),

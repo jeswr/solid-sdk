@@ -5,6 +5,7 @@
 import {
   type EntryData,
   type JournalEntry,
+  JournalPhotoLeftError,
   JournalPrivacyError,
   type JournalStore,
 } from "@jeswr/solid-journal";
@@ -784,6 +785,39 @@ describe("importing entries", () => {
     });
     controller.dismissImport();
     expect(controller.getSnapshot().importing).toBeNull();
+  });
+  it("keeps every refused photo clean-up visible through another import and a successful retry", async () => {
+    const { store, controller } = importing();
+    const photo = (name: string) => new JournalPhotoLeftError(`${store.container}${name}.png`);
+    const one = photo("one");
+    const two = photo("two");
+    const three = photo("three");
+    vi.mocked(store.attach)
+      .mockRejectedValueOnce(one)
+      .mockRejectedValueOnce(two)
+      .mockRejectedValueOnce({ status: 403 })
+      .mockRejectedValueOnce(new JournalPrivacyError("Check the folder"));
+    const pictures = () => [new Blob(["a"])];
+    await controller.importEntries(items(10, pictures));
+    expect(store.attach).toHaveBeenCalledTimes(5);
+    expect(controller.getSnapshot().importing?.privacyMessage).toContain("You don't have access.");
+    expect(controller.getSnapshot().importing?.privacyMessage).toContain("Check the folder");
+    const seen = controller.getSnapshot().unverifiedPhotos;
+    expect(seen).toEqual([one.url, two.url]);
+    await controller.importEntries(items(9, pictures));
+    expect(controller.getSnapshot().importing).toBeNull();
+    expect(controller.getSnapshot().unverifiedPhotos).toEqual(seen);
+    vi.mocked(store.attach).mockRejectedValueOnce(three);
+    controller.save(data, undefined, pictures());
+    await controller.settled();
+    expect(controller.getSnapshot().failed[0]?.photos).toHaveLength(1);
+    expect(controller.getSnapshot().failed[0]?.data?.images).toBeUndefined();
+    controller.dismissPhotoWarnings(seen);
+    controller.retryFailed();
+    await controller.settled();
+    expect(controller.getSnapshot().unverifiedPhotos).toEqual([three.url]);
+    controller.dismissPhotoWarnings([three.url]);
+    expect(controller.getSnapshot().unverifiedPhotos).toEqual([]);
   });
   it.each([
     new JournalPrivacyError("shared"),

@@ -3,7 +3,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import type { BookmarkData } from "@jeswr/solid-bookmark";
 import { serializeNetscapeBookmarks } from "@jeswr/solid-bookmark/netscape";
 import {
   Button,
@@ -51,19 +50,19 @@ import { useHandedFile } from "@/lib/handed-file";
 import { saveNatively } from "@/lib/native/save-file";
 import { usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { searchTerms } from "../lib/highlight";
 import {
-  type BookmarkDraft,
   type BookmarkItem,
   type BookmarkSort,
   type BookmarkView,
   bookmarkTags,
   bookmarkTitle,
   commonTags,
-  rebaseDraft,
   visibleBookmarks,
 } from "../lib/library";
+import { draftKey, type EditDraft, readEdits } from "../lib/quick-draft";
 import {
   cancelUnsent,
   dropUnsent,
@@ -126,11 +125,20 @@ export function Library() {
   const [selected, setSelected] = useState<string[]>([]);
   /** The first is open. A failed edit waits its turn behind it, so neither text is dropped. */
   const [editors, setEditors] = useState<
-    { key: string; item: BookmarkItem; initial?: BookmarkDraft }[]
+    { key: string; item: BookmarkItem; initial?: EditDraft }[]
   >([]);
   const editor = editors[0];
   const [dialog, setDialog] = useState<"import" | "tag" | "tags" | "button">();
   const session = usePodSessionState();
+  const storageKey = session.status === "ready" ? draftKey(session.session) : "";
+  const [recovered, setRecovered] = useState(() => readEdits(storageKey));
+  useEffect(
+    () =>
+      recovered.length
+        ? warnBeforeLeaving(undefined, { within: "/bookmarks", save: async () => true })
+        : undefined,
+    [recovered.length],
+  );
   const [handed, setHanded] = useState<File>();
   const [bulkTags, setBulkTags] = useState<string[]>([]);
   const [registrationHintDismissed, setRegistrationHintDismissed] = useState(false);
@@ -304,16 +312,23 @@ export function Library() {
       },
     );
   };
+  /** An edited bookmark may share its link with another. Only resume on the same resource. */
+  const resume = (initial: EditDraft) => {
+    const item = store
+      ?.getSnapshot()
+      .items.find(
+        ({ id }) => id === initial.target || store.resourceFor(id) === initial.target,
+      ) ?? { id: initial.target, data: initial.opening };
+    setRecovered((all) => all.filter(({ id }) => id !== initial.id));
+    setEditors((open) => [...open, { key: initial.id, item, initial }]);
+  };
   /** The latest copy of an item, which may have been saved or changed since it was offered. */
   const edit = (item: BookmarkItem) => {
     const now = store?.getSnapshot().items.find(({ id }) => id === item.id);
-    if (now) setEditors((open) => [...open, { key: crypto.randomUUID(), item: now }]);
-  };
-  /** After a failed save: the typed words again, over the version the pod has now. */
-  const reopen = (item: BookmarkItem, draft: BookmarkDraft, opening: BookmarkData) => {
-    const now = store?.getSnapshot().items.find(({ id }) => id === item.id) ?? item;
-    const initial = rebaseDraft(draft, opening, now.data);
-    setEditors((open) => [...open, { key: crypto.randomUUID(), item: now, initial }]);
+    if (!now || !store) return;
+    const draft = recovered.find(({ target }) => target === store.resourceFor(now.id));
+    if (draft) resume(draft);
+    else setEditors((open) => [...open, { key: crypto.randomUUID(), item: now }]);
   };
   const rowActions: RowActions = {
     edit,
@@ -613,6 +628,21 @@ export function Library() {
             })
           }
         />
+        {recovered.map((draft) => (
+          <div className="bkm-notice" key={draft.id}>
+            <span>
+              Unfinished changes to <bdi>{draft.opening.title || draft.opening.url}</bdi>. Kept
+              until you close this tab or sign out.
+            </span>
+            <Button
+              variant="outline"
+              disabled={snapshot.status === "loading"}
+              onClick={() => resume(draft)}
+            >
+              Continue editing
+            </Button>
+          </div>
+        ))}
         {connection !== "online" && (
           <p className="bkm-notice" role="status">
             You're offline. You can browse and export the bookmarks shown here. Reconnect to save
@@ -878,10 +908,13 @@ export function Library() {
       {editor && (
         <Editor
           key={editor.key}
+          draftId={editor.key}
+          storageKey={storageKey}
           item={editor.item}
           initial={editor.initial}
-          onClose={() => setEditors((open) => open.slice(1))}
-          onFailed={(draft, opening) => reopen(editor.item, draft, opening)}
+          onKeep={(draft) => setRecovered((all) => [...all, draft])}
+          onClose={() => setEditors((open) => open.filter(({ key }) => key !== editor.key))}
+          onFailed={resume}
         />
       )}
       {dialog === "import" && (

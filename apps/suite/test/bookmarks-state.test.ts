@@ -170,9 +170,11 @@ describe("optimistic bookmark library", () => {
     await store.edit([first.url], { title: "Original" });
     await store.tag([first.url], ["old"]);
     expect(repo.update).not.toHaveBeenCalled();
+    expect(store.resourceFor("local")).toBe("local");
     await store.add([{ id: "local", data: { url: "https://example.net/", title: "New" } }]);
     const created = await vi.mocked(repo.create).mock.results[0]?.value;
     if (!created) throw new Error("Missing created fixture");
+    expect(store.resourceFor("local")).toBe(created.url);
     vi.mocked(repo.list).mockResolvedValue({ items: [first, created], skipped: [] });
     await store.load();
     expect(store.getSnapshot().items.map((item) => item.id)).toEqual([first.url, "local"]);
@@ -408,6 +410,33 @@ describe("optimistic bookmark library", () => {
         .mock.calls.slice(6)
         .map(([data]) => data),
     ).toEqual([1, 6, 7].map((index) => batch[index]?.data));
+    expect(store.getSnapshot().importRemaining).toBe(0);
+  });
+  it("keeps the access refusal when a second import fails and retries both with their notes", async () => {
+    const { store, repo, failure } = setup();
+    await store.load();
+    const denied = new StorageError("forbidden", {
+      url: record().url,
+      method: "POST",
+      status: 403,
+    });
+    const batch = ["First", "Second", "Saved"].map((id) => ({
+      id,
+      data: { url: `https://example.net/${id}`, notes: `${id} highlight` },
+    }));
+    vi.mocked(repo.create)
+      .mockRejectedValueOnce(denied)
+      .mockRejectedValueOnce(new Error("Offline"));
+    await store.importBookmarks(batch);
+    expect(failure).toHaveBeenCalledExactlyOnceWith(denied, { left: 2, total: 3 });
+    expect(store.getSnapshot().importRemaining).toBe(2);
+    await store.retryImport();
+    expect(
+      vi
+        .mocked(repo.create)
+        .mock.calls.slice(3)
+        .map(([data]) => data),
+    ).toEqual(batch.slice(0, 2).map(({ data }) => data));
     expect(store.getSnapshot().importRemaining).toBe(0);
   });
   it("changes many bookmarks six at a time and says how far it has come", async () => {

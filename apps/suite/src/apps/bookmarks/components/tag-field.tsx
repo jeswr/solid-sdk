@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { X } from "lucide-react";
@@ -7,6 +8,22 @@ import { useId, useRef, useState } from "react";
 const reveal = (list: HTMLElement | null) => list?.scrollIntoView?.({ block: "nearest" });
 const same = (a: string, b: string) =>
   a.localeCompare(b, undefined, { sensitivity: "accent" }) === 0;
+
+/** Saving a restored form before focusing the field must also include the unfinished tag. */
+export function withTypedTags(
+  value: readonly string[],
+  texts: readonly string[],
+  suggestions: readonly string[],
+) {
+  const next = [...value];
+  for (const text of texts) {
+    const typed = text.trim().replace(/^#+/, "");
+    // Typing "Reading" beside an existing "reading" means that tag.
+    const tag = suggestions.find((known) => same(known, typed)) ?? typed;
+    if (tag && !next.some((known) => same(known, tag))) next.push(tag);
+  }
+  return next;
+}
 
 /** For a dialog's `onEscapeKeyDown`: the first Escape closes the tag suggestions, not the dialog,
  * which hears the key before the field does. */
@@ -25,16 +42,20 @@ export function TagField({
   onChange,
   suggestions,
   placeholder,
+  typing,
 }: {
   label: string;
   value: readonly string[];
   onChange: (tags: string[]) => void;
   suggestions: readonly string[];
   placeholder?: string;
+  typing?: { query: string; change(text: string): void };
 }) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
-  const [query, setQuery] = useState("");
+  const [local, setLocal] = useState("");
+  const query = typing?.query ?? local;
+  const setQuery = typing?.change ?? setLocal;
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const [announcement, setAnnouncement] = useState("");
@@ -53,13 +74,7 @@ export function TagField({
     .slice(0, 8);
   const showing = open && matches.length > 0;
   const add = (texts: readonly string[]) => {
-    const next = [...value];
-    for (const text of texts) {
-      const typed = text.trim().replace(/^#+/, "");
-      // Typing "Reading" beside an existing "reading" means that tag.
-      const tag = suggestions.find((known) => same(known, typed)) ?? typed;
-      if (tag && !next.some((known) => same(known, tag))) next.push(tag);
-    }
+    const next = withTypedTags(value, texts, suggestions);
     const added = next.slice(value.length);
     if (added.length) {
       onChange(next);

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 import { createRequire } from "node:module";
 import type { EntryData, JournalEntry } from "@jeswr/solid-journal";
@@ -13,6 +14,7 @@ import {
 } from "../src/apps/journal/offline/entry";
 import { journalReplay, reviewJournal } from "../src/apps/journal/offline/replay";
 import { EditableJournal } from "../src/apps/journal/offline/session";
+import { JournalController } from "../src/apps/journal/state/journal-controller";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import { editNamespace } from "../src/lib/session/edit-scope";
@@ -428,7 +430,82 @@ it.each(["upload", "verify", "delete"])("protects a queued photo when %s fails",
   expect(deletes).toEqual(
     step === "upload" ? [] : [{ url: entry.images?.[0], etag: expect.stringMatching(/^".+"$/) }],
   );
-  if (step === "delete") expect(item.error).toContain("other people may be able to see it");
+  if (step === "delete") {
+    expect(item.error).toContain("other people may be able to see it");
+    expect(item.error).toContain("You don't have access.");
+  }
+});
+
+it("reports a connected 403 during photo clean-up and keeps the file available for retry", async () => {
+  let uploaded = "";
+  let refused = true;
+  const deletes: string[] = [];
+  const f = await fixture(async (url, init, send) => {
+    if (url.endsWith(".png") && init.method === "PUT") uploaded = url;
+    if (refused && uploaded && url.endsWith(".acl")) return new Response(null, { status: 403 });
+    if (init.method === "DELETE") {
+      deletes.push(url);
+      return new Response(null, { status: 403 });
+    }
+    return send();
+  });
+  const connected = await openJournalData({ ...f.session, fetch: f.fetch });
+  await connected.initialize();
+  const controller = new JournalController(connected, vi.fn());
+  const picture = new Blob(["a photograph"], { type: "image/png" });
+  controller.save(data, undefined, [picture]);
+  await controller.settled();
+  const first = uploaded;
+  expect(deletes).toEqual([first]);
+  const [failure] = controller.getSnapshot().failed;
+  expect(failure?.photos?.[0]).toBe(picture);
+  expect(failure?.privacyMessage).toBe("You don't have access.");
+  expect(controller.getSnapshot().unverifiedPhotos).toEqual([first]);
+  refused = false;
+  controller.retryFailed();
+  await controller.settled();
+  expect(controller.getSnapshot().failed).toEqual([]);
+  expect(uploaded).not.toBe(first);
+  expect(await f.journal.list()).toMatchObject([{ text: words, images: [uploaded] }]);
+  expect(controller.getSnapshot().unverifiedPhotos).toEqual([first]);
+  expect(deletes).toEqual([first]);
+});
+
+it("keeps the original photo through refused clean-up, restart and a later successful replay", async () => {
+  let uploaded = "";
+  let refused = true;
+  const deletes: string[] = [];
+  const f = await fixture(async (url, init, send) => {
+    if (url.endsWith(".png") && init.method === "PUT") uploaded = url;
+    if (refused && uploaded && url.endsWith(".acl")) return new Response(null, { status: 403 });
+    if (init.method === "DELETE") {
+      deletes.push(url);
+      return new Response(null, { status: 403 });
+    }
+    return send();
+  });
+  const first = await keepEntry(owner, queue, data, undefined, [
+    new Blob(["a photograph"], { type: "image/png" }),
+  ]);
+  await f.sync();
+  expect(deletes).toEqual([uploaded]);
+  expect(f.pod.has(first.url)).toBe(false);
+  queue.close();
+  queue = open();
+  await queue.ready;
+  f.register();
+  await f.sync();
+  const [item] = queue.pending();
+  if (!item) throw new Error("The edit was lost during restart");
+  expect(item.error).toContain(uploaded);
+  const local = decodeEntry(owner, first.url, await queue.localBody(item.id));
+  expect(await local.pictures[0]?.blob.text()).toBe("a photograph");
+  refused = false;
+  await queue.retry(item.id);
+  expect(queue.pending()).toEqual([]);
+  expect(await f.journal.list()).toMatchObject([{ text: words, images: [uploaded] }]);
+  expect(await (await f.journal.photo(uploaded)).text()).toBe("a photograph");
+  expect(deletes).toEqual([uploaded]);
 });
 
 it("protects a replacement on a connected photo upload through the same Journal store", async () => {

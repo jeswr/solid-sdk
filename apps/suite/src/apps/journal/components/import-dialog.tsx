@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
@@ -11,27 +12,37 @@ import {
   Input,
   Label,
 } from "@jeswr/suite-ui";
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
+import { NO_ACCESS } from "@/lib/bin";
 import { useConnectionState } from "@/shell/sync/connection-state";
-import { DayOneError, type DayOneFile, readDayOne, sameEntry } from "../lib/day-one";
+import { DayOneError, type DayOneFile, entriesToImport, readDayOne } from "../lib/day-one";
 import { useJournal } from "../state/journal-context";
 
 const counted = (count: number, one: string, many: string) =>
   `${count.toLocaleString()} ${count === 1 ? one : many}`;
 
 export function ImportDialog({ onClose }: { onClose: () => void }) {
-  const { controller, entries } = useJournal();
+  const { controller, entries, photo } = useJournal();
   const online = useConnectionState() === "online";
   const [file, setFile] = useState<DayOneFile>();
   const [reading, setReading] = useState(false);
   const [error, setError] = useState("");
-  const fresh = useMemo(() => {
-    const seen = new Set(entries.map(sameEntry));
-    return (file?.entries ?? []).filter(({ data }) => {
-      const key = sameEntry(data);
-      return !seen.has(key) && seen.add(key);
-    });
-  }, [entries, file]);
+  const [checked, setChecked] = useState<Awaited<ReturnType<typeof entriesToImport>>>();
+  useEffect(() => {
+    setChecked(undefined);
+    if (!file || !online) return;
+    const stop = new AbortController();
+    void entriesToImport(file, entries, photo, stop.signal).then(
+      (result) => {
+        if (!stop.signal.aborted) setChecked(result);
+      },
+      () => {
+        if (!stop.signal.aborted) setError("Couldn't read the photos in this file. Try again.");
+      },
+    );
+    return () => stop.abort();
+  }, [entries, file, online, photo]);
+  const fresh = checked?.fresh ?? [];
   const already = (file?.entries.length ?? 0) - fresh.length;
   const missing = fresh.reduce((total, item) => total + item.missing, 0);
   const choose = async (chosen: File | undefined) => {
@@ -73,7 +84,10 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
             {error}
           </p>
         )}
-        {file && (
+        {file && online && !checked && !error && (
+          <p role="status">Checking for entries you already have…</p>
+        )}
+        {file && checked && (
           <div role="status">
             <p>
               {fresh.length
@@ -81,6 +95,12 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
                 : "Nothing new to import."}
               {already > 0 && ` ${counted(already, "is", "are")} here already.`}
             </p>
+            {checked.unchecked && (
+              <p>
+                {checked.denied && `${NO_ACCESS} `}
+                Some saved photos couldn't be checked. Importing may give you extra copies.
+              </p>
+            )}
             {file.skipped > 0 && (
               <p className="jn-muted">
                 {counted(file.skipped, "entry has", "entries have")} nothing that can be imported:

@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { JournalPage } from "../../src/apps/journal/components/journal-page";
 import { createJournalDrafts } from "../../src/apps/journal/lib/drafts";
 import type { useJournal } from "../../src/apps/journal/state/journal-context";
+import { JournalController } from "../../src/apps/journal/state/journal-controller";
 import { WebKeyboard } from "../../src/shell/phone/keyboard";
 
 vi.mock("../../src/apps/journal/state/journal-context", () => ({
@@ -168,6 +169,25 @@ it("shows the actionable partial-scope explanation", async () => {
   };
   await render();
   expect(host.textContent).toContain("Review both in Drive");
+});
+it("keeps all photo addresses available for checking in Drive without reading them aloud", async () => {
+  const urls = [uploaded, "https://pod.example/journal/two.png"];
+  state.unverifiedPhotos = urls;
+  state.controller.dismissPhotoWarnings = vi.fn();
+  await render();
+  const warning = host.querySelector('[aria-label="Photos to check"]');
+  expect(warning?.querySelector('[role="alert"]')?.textContent).toContain(
+    "Other people may be able to see them",
+  );
+  expect(warning?.querySelector('[role="alert"]')?.textContent).not.toContain("https://");
+  expect(warning?.textContent).toContain("The file may have changed");
+  expect(warning?.textContent).not.toContain(uploaded);
+  await click("Show photo addresses");
+  expect(
+    [...host.querySelectorAll('[aria-label="Photos to check"] li')].map((node) => node.textContent),
+  ).toEqual(urls);
+  await click("Dismiss photo warning");
+  expect(state.controller.dismissPhotoWarnings).toHaveBeenCalledExactlyOnceWith(urls);
 });
 it("offers Discard for a non-conflict failure and protects its rendered links", async () => {
   state.failed = [{ id: 7, key: entry.url, data: entry, existing: entry, conflict: false }];
@@ -620,6 +640,142 @@ const warnsOnLeaving = () => {
   dispatchEvent(leave);
   return leave.defaultPrevented;
 };
+const uploaded = "https://pod.example/journal/one.png";
+
+it("keeps both photos when a phone supplies the same name, size and time", async () => {
+  const options = { type: "image/png", lastModified: 1234 };
+  const sea = new File(["sea"], "image.png", options);
+  const sky = new File(["sky"], "image.png", options);
+  await render();
+  await click("New entry");
+  await attach(sea, sky);
+  expect(document.querySelectorAll(".jn-attachments li")).toHaveLength(2);
+  await click("Save entry");
+  const chosen = vi.mocked(state.controller.save).mock.calls[0]?.[2];
+  expect(chosen?.[0]).toBe(sea);
+  expect(chosen?.[1]).toBe(sky);
+});
+
+function savingPhotos() {
+  const attach = vi.fn(async () => uploaded);
+  const save = vi.fn(async () => entry).mockRejectedValueOnce({ status: 403 });
+  state.photo = () => new Promise(() => {});
+  state.store = { ...state.store, list: async () => [entry], attach, save };
+  state.controller = new JournalController(state.store, vi.fn());
+  const settled = async () => {
+    await act(async () => state.controller.settled());
+    state = { ...state, ...state.controller.getSnapshot() };
+    await render();
+  };
+  return { attach, save, settled };
+}
+
+it.each([
+  "",
+  "The last train",
+])("finds the uploaded photo after a refused entry save and a cold reload (%s)", async (text) => {
+  const pending = savingPhotos();
+  await render();
+  await click("New entry");
+  if (text) await type(words(), text);
+  await attach(photo("one.png"));
+  await click("Save entry");
+  await pending.settled();
+  expect(host.textContent).toContain("You don't have access.");
+  expect(warnsOnLeaving()).toBe(false);
+  state = { ...state, drafts: createJournalDrafts(() => localStorage, account), failed: [] };
+  await remount();
+  expect(state.drafts.getSnapshot()).toMatchObject([{ text, images: [uploaded] }]);
+  await click("Continue writing");
+  expect(words()?.value).toBe(text);
+  expect(button("Remove photo 1")).toBeTruthy();
+  await click("Save entry");
+  await pending.settled();
+  expect(pending.attach).toHaveBeenCalledOnce();
+  expect(pending.save).toHaveBeenLastCalledWith(
+    expect.objectContaining({ text, images: [uploaded] }),
+    undefined,
+  );
+  expect(localStorage.length).toBe(0);
+});
+
+it("keeps each confirmed photo link before the next upload, including on retry", async () => {
+  const pending = savingPhotos();
+  const second = Promise.withResolvers<string>();
+  const two = "https://pod.example/journal/two.png";
+  pending.attach
+    .mockResolvedValueOnce(uploaded)
+    .mockReturnValueOnce(second.promise)
+    .mockResolvedValueOnce(two);
+  await render();
+  await click("A good day");
+  await click("Edit entry");
+  await attach(photo("one.png"), photo("two.png"));
+  await click("Save entry");
+  const cold = () => createJournalDrafts(() => localStorage, account).getSnapshot();
+  expect(cold()).toMatchObject([
+    { text: entry.text, entry: { url: entry.url, etag: entry.etag }, images: [uploaded] },
+  ]);
+  second.reject({ status: 403 });
+  await pending.settled();
+  expect(warnsOnLeaving()).toBe(true);
+  await click("Retry unsaved changes");
+  await pending.settled();
+  expect(cold()).toMatchObject([{ images: [uploaded, two] }]);
+  expect(warnsOnLeaving()).toBe(false);
+  await click("Retry unsaved changes");
+  await pending.settled();
+  expect(pending.attach).toHaveBeenCalledTimes(3);
+  expect(cold()).toEqual([]);
+});
+
+it("keeps another tab's newer words separate from the draft with a photo", async () => {
+  const pending = savingPhotos();
+  const upload = Promise.withResolvers<string>();
+  pending.attach.mockReturnValueOnce(upload.promise);
+  await render();
+  await click("New entry");
+  await type(words(), "My picture");
+  await attach(photo("one.png"));
+  await click("Save entry");
+  const other = createJournalDrafts(() => localStorage, account);
+  const [sent] = other.getSnapshot();
+  if (!sent) throw new Error("Missing draft");
+  other.put({ ...sent, text: "Their words" });
+  upload.resolve(uploaded);
+  await pending.settled();
+  other.refresh();
+  expect(other.getSnapshot()).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: sent.id, text: "Their words", images: [] }),
+      expect.objectContaining({ text: "My picture", images: [uploaded] }),
+    ]),
+  );
+  expect(state.drafts.getSnapshot()).toMatchObject([{ text: "Their words" }]);
+  await click("Retry unsaved changes");
+  await pending.settled();
+  other.refresh();
+  expect(other.getSnapshot()).toMatchObject([{ text: "Their words" }]);
+});
+
+it("warns when storage kept the words but refused the photo link", async () => {
+  const pending = savingPhotos();
+  await render();
+  await click("New entry");
+  await type(words(), "At the station");
+  await attach(photo("one.png"));
+  vi.spyOn(state.drafts, "put").mockReturnValue(false);
+  await click("Save entry");
+  await pending.settled();
+  expect(warnsOnLeaving()).toBe(true);
+  expect(host.textContent).toContain("photo links");
+  await click("Edit");
+  state.failed = [];
+  await render();
+  expect(words()?.value).toBe("At the station");
+  expect(button("Remove photo 1")).toBeTruthy();
+  expect(warnsOnLeaving()).toBe(true);
+});
 /** Another tab of the same browser writes to the same draft. */
 const fromAnotherTab = (text: string) =>
   act(async () => {
@@ -774,6 +930,70 @@ it("offers a new entry for words whose entry was deleted elsewhere", async () =>
   expect(host.textContent).not.toContain("Overwrite");
   await click("Save as new entry");
   expect(state.controller.saveFailedAsNew).toHaveBeenCalledExactlyOnceWith(4);
+});
+
+it("shows both entries before replacing either and lets me keep both", async () => {
+  const mine = { ...entry, title: "Daybreak", text: "My morning", images: [uploaded] };
+  const theirs = {
+    ...entry,
+    text: "Their morning",
+    etag: '"2"',
+    location: "Bridge",
+    tags: ["dawn"],
+  };
+  state.photo = () => new Promise(() => {});
+  state.entries = [theirs];
+  state.failed = [{ id: 5, key: entry.url, data: mine, existing: entry, conflict: true }];
+  await render();
+  expect(host.textContent).not.toContain("Overwrite");
+  await click("Review versions");
+  const dialog = document.querySelector('[role="dialog"]');
+  expect(dialog?.textContent).toContain("My morning");
+  expect(dialog?.textContent).toContain("1 photo");
+  expect(dialog?.textContent).toContain("Their morning");
+  expect(dialog?.textContent).toContain("Bridge");
+  expect(dialog?.textContent).toContain("#dawn");
+  expect(dialog?.textContent).toContain("can't be undone");
+  await click("Keep both");
+  expect(state.controller.saveFailedAsNew).toHaveBeenCalledExactlyOnceWith(5);
+  expect(state.controller.overwriteFailed).not.toHaveBeenCalled();
+});
+
+it.each([
+  "save",
+  "delete",
+])("asks again if the entry changes during a %s review", async (action) => {
+  const theirs = { ...entry, text: "First change", etag: '"2"' };
+  const latest = { ...entry, text: "Second change", etag: '"3"' };
+  state.entries = [theirs];
+  state.failed = [
+    {
+      id: 6,
+      key: entry.url,
+      data: action === "save" ? entry : null,
+      existing: entry,
+      conflict: true,
+    },
+  ];
+  await render();
+  await click("Review versions");
+  const choice = action === "save" ? "Overwrite" : "Delete this version";
+  expect(button(choice).disabled).toBe(false);
+  if (action === "delete") {
+    const warning = document.querySelector('[role="dialog"]')?.textContent;
+    expect(warning).toContain("Recently deleted for 30 days");
+    expect(warning).toContain("can't be undone");
+  }
+  state.entries = [latest];
+  await render();
+  const dialog = document.querySelector('[role="dialog"]');
+  expect(dialog?.textContent).toContain("changed again");
+  expect(dialog?.textContent).not.toContain("First change");
+  expect(dialog?.textContent).not.toContain(choice);
+  await click("Check again");
+  expect(dialog?.textContent).toContain("Second change");
+  await click(choice);
+  expect(state.controller.overwriteFailed).toHaveBeenCalledExactlyOnceWith(6, latest);
 });
 
 it("keeps new photos of every unfinished entry until the page closes, and warns first", async () => {
