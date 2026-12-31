@@ -23,6 +23,7 @@ export interface SolidOsKind {
   path: string;
   file: string;
   fragment: string;
+  via?: { kind: SolidOsKind; predicate: string };
 }
 
 type Account = Pick<PodSession, "webId" | "storageUrl" | "fetch"> & { publicFetch?: typeof fetch };
@@ -65,18 +66,23 @@ export async function openWorkspace(account: Account) {
     return { ...(await storage.readRdf(url, { revalidate: true })), id: url };
   }
 
-  async function subjects(kind: SolidOsKind, address: string) {
+  async function subjects(kind: SolidOsKind, address: string, links?: Set<string>) {
     const target = new URL(address);
     const fragment = target.hash;
     target.hash = "";
     const url = target.href.endsWith("/") ? target.href + kind.file : target.href;
     const file = await read(url);
     const data = new LocalGraph(file.dataset, DataFactory);
-    return [...data.subjects(kind.type)]
-      .filter(({ value }) =>
-        fragment ? value === url + fragment : value === url || value.startsWith(`${url}#`),
-      )
-      .map(({ value }) => ({ ...file, id: value }));
+    const local = ({ value }: Fields) =>
+      fragment ? value === url + fragment : value === url || value.startsWith(`${url}#`);
+    // Follow one explicit hop, e.g. meeting-pane 4.1.0 sharedNotes.
+    // A target still has to be in this pod and declare the expected class.
+    if (links && kind.via) {
+      for (const source of [...data.subjects(kind.via.kind.type)].filter(local))
+        for (const target of source.values(kind.via.predicate))
+          if (target.termType === "NamedNode") links.add(target.value);
+    }
+    return [...data.subjects(kind.type)].filter(local).map(({ value }) => ({ ...file, id: value }));
   }
 
   async function open(kind: SolidOsKind, address: string): Promise<SolidOsFile> {
@@ -106,15 +112,18 @@ export async function openWorkspace(account: Account) {
   // of the pod root. SolidOS's New menu makes a folder but no registration.
   async function find(kind: SolidOsKind): Promise<SolidOsFile[]> {
     const candidates = new Set<string>();
-    const folders = new Set<string>([root + kind.path]);
+    const sources = kind.via ? [kind, kind.via.kind] : [kind];
+    const folders = new Set(sources.map((source) => root + source.path));
     for (const index of (await indexes().catch(() => [])).slice(0, 8)) {
       const file = await storage.readRdf(index, { revalidate: true }).catch(() => null);
       if (!file) continue;
-      for (const row of new LocalGraph(file.dataset, DataFactory).registrations(index, kind.type)) {
-        for (const id of row.instances) candidates.add(id);
-        for (const folder of row.instanceContainers)
-          if (isGrantableTarget(folder, root)) folders.add(folder);
-      }
+      const graph = new LocalGraph(file.dataset, DataFactory);
+      for (const source of sources)
+        for (const row of graph.registrations(index, source.type)) {
+          for (const id of row.instances) candidates.add(id);
+          for (const folder of row.instanceContainers)
+            if (isGrantableTarget(folder, root)) folders.add(folder);
+        }
     }
     for (const folder of [...folders].slice(0, 8).concat(root)) {
       const listing = await storage.list(folder, { revalidate: true }).catch(() => null);
@@ -124,10 +133,18 @@ export async function openWorkspace(account: Account) {
         else if (folder !== root && item.url.endsWith(".ttl")) candidates.add(item.url);
       }
     }
+    const links = new Set<string>();
     const results = await mapConcurrent(
       [...candidates].slice(0, LIMIT),
-      (url) => subjects(kind, url).catch(() => []),
+      (url) => subjects(kind, url, links).catch(() => []),
       4,
+    );
+    results.push(
+      ...(await mapConcurrent(
+        [...links].slice(0, LIMIT),
+        (url) => subjects(kind, url).catch(() => []),
+        4,
+      )),
     );
     return [...new Map(results.flat().map((file) => [file.id, file])).values()];
   }

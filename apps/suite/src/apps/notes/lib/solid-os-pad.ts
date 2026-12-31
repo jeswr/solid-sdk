@@ -1,10 +1,25 @@
 // AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 import { addIriTriple, addLiteralTriple } from "@jeswr/rdf-serialize/wrapper";
 import { DataFactory, Store } from "n3";
-import { DC, Fields, type SolidOsFile, TYPE, XSD } from "@/lib/solid-os/graph";
+import {
+  DC,
+  Fields,
+  MEETING,
+  meetingKind,
+  type SolidOsFile,
+  TYPE,
+  XSD,
+} from "@/lib/solid-os/graph";
 
 const PAD = "http://www.w3.org/ns/pim/pad#";
 export const NOTEPAD = `${PAD}Notepad`;
+export const padKind = {
+  type: NOTEPAD,
+  path: "notes/notepads/",
+  file: "index.ttl",
+  fragment: "#this",
+  via: { kind: meetingKind, predicate: `${MEETING}sharedNotes` },
+};
 const NEXT = `${PAD}next`;
 const CONTENT = "http://rdfs.org/sioc/ns#content";
 

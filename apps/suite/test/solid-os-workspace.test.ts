@@ -4,7 +4,7 @@ import { addIriTriple } from "@jeswr/rdf-serialize/wrapper";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { DataFactory, Store } from "n3";
 import { beforeEach, expect, it, vi } from "vitest";
-import { buildPad, changePad, NOTEPAD, readPad } from "../src/apps/notes/lib/solid-os-pad";
+import { buildPad, changePad, NOTEPAD, padKind, readPad } from "../src/apps/notes/lib/solid-os-pad";
 import { Fields, TYPE } from "../src/lib/solid-os/graph";
 import { openWorkspace } from "../src/lib/solid-os/workspace";
 
@@ -284,4 +284,37 @@ it("does not patch an unversioned index or delete a file without its own version
   mocks.after.mockResolvedValueOnce(false);
   await expect(workspace.create(kind, build)).rejects.toThrow();
   expect(remove).not.toHaveBeenCalled();
+});
+
+it("discovers the real Shared Notes tool from a nested, privately linked SolidOS meeting", async () => {
+  const { workspace, storage } = await setup();
+  const meeting = (await makeContainer(storage, folder, "Estuary meeting")).url;
+  const notes = (await makeContainer(storage, meeting, "SharedNotes")).url;
+  const readFixture = (name: string) =>
+    readFileSync(new URL(`./fixtures/solid-os/${name}.ttl`, import.meta.url), "utf8");
+  await storage.create(meeting, readFixture("meeting-tools"), { name: "index.ttl", ...turtle });
+  await storage.create(notes, readFixture("shared-notes"), { name: "index.ttl", ...turtle });
+  const { dataset, etag } = await storage.readRdf(index);
+  const row = new Fields(`${index}#id1798674156877`, dataset, DataFactory);
+  const mtg = "http://www.w3.org/ns/pim/meeting#";
+  addIriTriple(row, `${solid}forClass`, `${mtg}Meeting`);
+  addIriTriple(row, `${solid}instance`, `${meeting}index.ttl#this`);
+  await storage.writeRdf(index, dataset, { ifMatch: etag as string });
+  const read = vi.spyOn(storage, "readRdf");
+  const request = padKind;
+  const matches = await workspace.find(request);
+  expect(matches.map((f) => f.id).sort()).toEqual([id, `${notes}index.ttl#this`].sort());
+  expect(matches.map(readPad).flatMap((p) => p.lines.map((l) => l.text))).toContain(
+    "Low tide at six",
+  );
+  expect(read.mock.calls.every(([url]) => url.startsWith(root))).toBe(true);
+  const current = await storage.readRdf(`${meeting}index.ttl`);
+  const subject = new Fields(`${meeting}index.ttl#this`, current.dataset, DataFactory);
+  addIriTriple(subject, `${mtg}sharedNotes`, "https://elsewhere.example/private.ttl");
+  subject.values(`${mtg}sharedNotes`).add(DataFactory.literal("a label"));
+  await storage.writeRdf(current.url, current.dataset, { ifMatch: current.etag as string });
+  expect((await workspace.find(request)).map((f) => f.id).sort()).toEqual(
+    matches.map((f) => f.id).sort(),
+  );
+  expect(read.mock.calls.every(([url]) => url.startsWith(root))).toBe(true);
 });

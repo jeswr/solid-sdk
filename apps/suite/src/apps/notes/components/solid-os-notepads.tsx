@@ -5,9 +5,8 @@ import { useId, useState } from "react";
 import { SolidOsEditor, SolidOsFiles } from "@/components/solid-os-files";
 import type { PodSession } from "@/lib/session/types";
 import type { SolidOsWorkspace } from "@/lib/solid-os/workspace";
-import { buildPad, changePad, NOTEPAD, type Pad, readPad } from "../lib/solid-os-pad";
+import { buildPad, changePad, type Pad, padKind, readPad } from "../lib/solid-os-pad";
 
-const kind = { type: NOTEPAD, path: "notes/notepads/", file: "index.ttl", fragment: "#this" };
 function newLine(author: string) {
   return { id: crypto.randomUUID(), author, text: "", indent: 0 };
 }
@@ -33,7 +32,7 @@ function Notepad({
     );
   async function save() {
     const text = lines.map((line) => line.text);
-    if (!pad) return workspace.create(kind, (id) => buildPad(id, title, text, author));
+    if (!pad) return workspace.create(padKind, (id) => buildPad(id, title, text, author));
     await workspace.save(pad.file, changePad(pad, { title, lines: text }, author));
     return { file: pad.file, registered: true };
   }
@@ -80,7 +79,7 @@ export function SolidOsNotepads({ session, close }: { session: PodSession; close
   return (
     <SolidOsFiles
       session={session}
-      kind={kind}
+      kind={padKind}
       title="SolidOS notepads"
       newLabel="New notepad"
       read={readPad}

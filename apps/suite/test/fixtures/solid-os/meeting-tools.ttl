@@ -1,0 +1,36 @@
+# AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
+# Saved by mashlib 3.1.2 on CSS 7. Local server replaced with pod.example.
+@prefix : <#>.
+@prefix cal: <http://www.w3.org/2002/12/cal/ical#>.
+@prefix dc: <http://purl.org/dc/elements/1.1/>.
+@prefix meeting: <http://www.w3.org/ns/pim/meeting#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+@prefix ui: <http://www.w3.org/ns/ui#>.
+@prefix wf: <http://www.w3.org/2005/01/wf/flow#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+@prefix card: <../profile/card#>.
+@prefix icons: <https://solidos.github.io/solid-ui/src/icons/>.
+@prefix index: <SharedNotes/index.ttl#>.
+
+:id1798674156824
+    cal:dtstart "2026-12-30T23:42:36Z"^^xsd:dateTime;
+    wf:participant card:me;
+    ui:backgroundColor "#ccd4d8".
+:id1798677606367
+    a meeting:Tool;
+    rdfs:label "Shared Notes";
+    meeting:icon icons:noun_79217.svg;
+    meeting:target index:this.
+:this
+    a meeting:Meeting;
+    dc:author card:me;
+    dc:created "2026-12-30T23:42:35Z"^^xsd:dateTime;
+    cal:comment "Keep the tide chart";
+    cal:dtend "2027-02-10"^^xsd:date;
+    cal:dtstart "2027-02-09"^^xsd:date;
+    cal:location "Beach hut";
+    cal:summary "Estuary census";
+    wf:participation :id1798674156824;
+    meeting:sharedNotes index:this;
+    meeting:toolList ( :this :id1798677606367 );
+    ui:backgroundColor "#ddddcc"^^xsd:color.

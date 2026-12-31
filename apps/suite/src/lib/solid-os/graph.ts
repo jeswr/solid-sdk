@@ -3,6 +3,13 @@ import type { DatasetCore } from "@rdfjs/types";
 import { SetFrom, TermAs, TermFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
 
+export const MEETING = "http://www.w3.org/ns/pim/meeting#";
+export const meetingKind = {
+  type: `${MEETING}Meeting`,
+  path: "calendar/solid-os/meetings/",
+  file: "index.ttl",
+  fragment: "#this",
+};
 export const DC = "http://purl.org/dc/elements/1.1/";
 export const TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 export const XSD = "http://www.w3.org/2001/XMLSchema#";
