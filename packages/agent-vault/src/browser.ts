@@ -54,7 +54,11 @@ export const nativeRequestSchema = z.discriminatedUnion("type", [
     token: z.string().uuid(),
     message: captureSchema,
   }),
-  z.strictObject({ id, type: z.literal("notices") }),
+  z.strictObject({
+    id,
+    type: z.literal("notices"),
+    after: z.strictObject({ capturedAt: z.number().finite(), entry: z.string().uuid() }).optional(),
+  }),
   z.strictObject({
     id,
     type: z.literal("decide"),
@@ -64,7 +68,7 @@ export const nativeRequestSchema = z.discriminatedUnion("type", [
     approve: z.boolean(),
   }),
 ]);
-/** The newest notices that one answer carries. More appear once these are decided. */
+/** The most notices that one answer carries. */
 export const MAX_NOTICES = 100;
 const noticeSchema = z.strictObject({
   entry: z.string().uuid(),
@@ -96,6 +100,7 @@ export const nativeResultSchema = z.discriminatedUnion("type", [
     type: z.literal("notices"),
     notices: z.array(noticeSchema).max(MAX_NOTICES),
     incomplete: z.literal(true).optional(),
+    more: z.literal(true).optional(),
   }),
   z.strictObject({ type: z.literal("decide"), ended: z.boolean() }),
 ]);

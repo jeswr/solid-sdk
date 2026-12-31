@@ -92,6 +92,55 @@ describe("notices of new sign-ins", () => {
     expect(complete).not.toHaveProperty("result.incomplete");
   });
 
+  it("pages through equal capture times with a stable entry boundary", async () => {
+    const v = await vault();
+    const add = (id: string) =>
+      v.profiles.putAccount({ id, label: id, site: SITE, profile: "personal" });
+    for (const id of ["b", "c", "d", "e"]) await add(id);
+    const ids = v.profiles.accounts().map((a) => a.id);
+    let removed: string | undefined;
+    vi.spyOn(v.sessions, "listPendingBrowserSignIns").mockImplementation(async (site, persona) =>
+      Array.from({ length: 20 }, (_, i) => ({
+        id: `00000000-0000-4000-8000-${String(i * 10 + ids.indexOf(persona)).padStart(12, "0")}`,
+        label: "New sign-in from browser" as const,
+        origin: "browser-capture" as const,
+        status: "pending" as const,
+        capturedAt: i < 2 ? NOW - 1000 : NOW,
+        current: i === 19,
+        site,
+        account: persona,
+      })).filter((n) => n.id !== removed),
+    );
+    const page = async (after?: object) => {
+      const answer = await v.ask({ type: "notices", ...(after && { after }) });
+      if (!answer.ok || answer.result.type !== "notices") throw new Error("Expected notices");
+      return answer.result;
+    };
+    const exact = await page();
+    expect(exact.notices).toHaveLength(100);
+    expect(exact).not.toHaveProperty("more");
+    await add("f");
+    ids.push("f");
+    const first = await page();
+    expect(first.notices).toHaveLength(100);
+    expect(first.more).toBe(true);
+    const boundary = first.notices[99];
+    if (!boundary) throw new Error("Expected a page boundary");
+    const { capturedAt, entry } = boundary;
+    expect(capturedAt).toBe(NOW);
+    expect((await page({ capturedAt, entry })).notices).toHaveLength(20);
+    removed = entry;
+    const rest = await page({ capturedAt, entry });
+    expect(rest.notices).toHaveLength(20);
+    expect(rest.notices.map((n) => n.capturedAt)).toEqual([
+      ...Array(8).fill(NOW),
+      ...Array(12).fill(NOW - 1000),
+    ]);
+    expect(rest).not.toHaveProperty("more");
+    expect(new Set([...first.notices, ...rest.notices].map((n) => n.entry)).size).toBe(120);
+    expect(await v.ask({ type: "notices", after: { capturedAt } })).toMatchObject({ ok: false });
+  });
+
   it("approving removes the notice and leaves a run that uses the session alone", async () => {
     const v = await vault();
     await v.share();

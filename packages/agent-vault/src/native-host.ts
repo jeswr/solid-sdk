@@ -10,11 +10,20 @@ import {
   type NativeResponse,
   nativeRequestSchema,
   nativeResponseSchema,
+  type SignInNotice,
 } from "./browser.js";
 import { acceptCapture, sessionCapture } from "./capture.js";
 import type { Profiles } from "./profiles.js";
 import { origin, parse, VaultError } from "./safe.js";
 import type { LoginTransaction, SessionStore } from "./sessions.js";
+
+type NoticePosition = Pick<SignInNotice, "capturedAt" | "entry">;
+
+/** The entry ID orders captures with the same timestamp, even between page requests. */
+function noticeOrder(a: NoticePosition, b: NoticePosition): number {
+  if (a.capturedAt !== b.capturedAt) return b.capturedAt - a.capturedAt;
+  return a.entry < b.entry ? -1 : a.entry > b.entry ? 1 : 0;
+}
 
 /** One caller-ID-checked port. Same-user processes are outside the threat model. */
 export class NativeVault {
@@ -114,11 +123,18 @@ export class NativeVault {
             incomplete = true;
           }
         }
-        const notices = found.sort((a, b) => b.capturedAt - a.capturedAt).slice(0, MAX_NOTICES);
+        const { after } = request;
+        const page = after ? found.filter((n) => noticeOrder(n, after) > 0) : found;
+        const notices = page.sort(noticeOrder).slice(0, MAX_NOTICES);
         return parse(nativeResponseSchema, {
           id,
           ok: true,
-          result: { type: "notices", notices, ...(incomplete && { incomplete }) },
+          result: {
+            type: "notices",
+            notices,
+            ...(incomplete && { incomplete }),
+            ...(page.length > MAX_NOTICES && { more: true }),
+          },
         });
       }
       if (request.type === "decide") {

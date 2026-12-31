@@ -166,6 +166,43 @@ it('marks partial lists, including an empty page after a decision, until a compl
   await vi.waitFor(() => expect(f.status()).toBe('Approved.'));
 });
 
+it('shows more sign-ins and offers decisions only on the displayed page', async () => {
+  const last = notice(2);
+  const earlier = notice(1, { label: 'Previous' });
+  const held = [last, earlier];
+  const f = fixture(held);
+  await vi.waitFor(() => expect(f.items()).toHaveLength(2));
+  const usual = f.h.native.getMockImplementation()!;
+  f.h.native.mockImplementation(async (request) => {
+    if (request.type !== 'notices') return usual(request);
+    if (request.after) return { type: 'notices', notices: held.slice(1) };
+    if (held.length > 1) return { type: 'notices', notices: [last], more: true };
+    return usual(request);
+  });
+  f.toWorker.emit({ type: 'load' });
+  await vi.waitFor(() => expect(f.status()).toContain('More sign-ins are available.'));
+  f.press('Older sign-ins');
+  await vi.waitFor(() => expect(f.items()[0]).toContain('Previous'));
+  expect(f.h.native).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      type: 'notices',
+      after: { capturedAt: last.capturedAt, entry: last.entry },
+    }),
+  );
+  expect(f.status()).not.toContain('More sign-ins are available.');
+  expect(f.buttons().map((b) => b.textContent)).not.toContain('Older sign-ins');
+  f.toWorker.emit({ type: 'decide', entry: last.entry, approve: true });
+  expect(f.decisions()).toEqual([]);
+  f.press('This was me');
+  await vi.waitFor(() => expect(f.status()).toBe('Approved. Page 2.'));
+  expect(f.decisions()).toEqual([[earlier.entry, true]]);
+  expect(f.items()).toEqual([]);
+  f.press('Newer sign-ins');
+  await vi.waitFor(() => expect(f.items()[0]).toContain('Alex Example'));
+  expect(f.status()).toBe('Approved.');
+  expect(f.buttons().map((b) => b.textContent)).not.toContain('Newer sign-ins');
+});
+
 it('approves one and keeps the others', async () => {
   const f = fixture([notice(2), notice(1)]);
   await vi.waitFor(() => expect(f.items()).toHaveLength(2));

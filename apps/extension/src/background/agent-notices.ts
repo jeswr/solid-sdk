@@ -22,21 +22,34 @@ export function installAgentNotices(
       return;
     }
     let notices: readonly SignInNotice[] = [];
+    // Only the worker chooses the page boundary, from the last row it showed.
+    let boundaries: readonly Pick<SignInNotice, 'capturedAt' | 'entry'>[] = [];
+    let more = false;
     let deciding: string | undefined;
     let decisionMessage = '';
     let closed = false;
     /** Only the newest list may be shown. */
     let asked = 0;
     const show = (message: string) => {
-      if (!closed) port.postMessage({ notices, message, deciding } satisfies NoticesView);
+      if (!closed)
+        port.postMessage({
+          notices,
+          message,
+          deciding,
+          page: boundaries.length + 1,
+          more,
+        } satisfies NoticesView);
     };
-    const load = async () => {
+    const load = async (pages: typeof boundaries = []) => {
       const ask = ++asked;
+      const after = pages.at(-1);
       try {
-        const result = await transport({ type: 'notices' });
+        const result = await transport({ type: 'notices', ...(after && { after }) });
         if (ask !== asked) return;
         if (result.type !== 'notices') throw new Error('Unexpected answer.');
         notices = result.notices;
+        boundaries = pages;
+        more = result.more === true;
         show(
           result.incomplete
             ? `${decisionMessage} Some accounts could not be read. This list is incomplete.`.trim()
@@ -46,6 +59,8 @@ export function installAgentNotices(
         if (ask !== asked) return;
         // An old list could offer a decision that was made already.
         notices = [];
+        boundaries = [];
+        more = false;
         const reason =
           error instanceof NoticeUpgradeRequired
             ? 'Update the native vault host to review new sign-ins.'
@@ -75,7 +90,7 @@ export function installAgentNotices(
             : 'Your vault did not confirm. Check the list before you try again.';
       }
       deciding = undefined;
-      await load();
+      await load(boundaries);
     };
     const refresh = () => {
       if (!deciding) void load();
@@ -88,9 +103,14 @@ export function installAgentNotices(
     });
     port.onMessage.addListener((input: unknown) => {
       const intent = noticesIntent(input);
-      if (!intent || closed) return;
-      if (intent.type === 'load') refresh();
-      else void decide(intent.entry, intent.approve);
+      if (!intent || closed || deciding) return;
+      if (intent.type === 'decide') void decide(intent.entry, intent.approve);
+      else if (intent.type === 'load') refresh();
+      else if (intent.type === 'newer' && boundaries.length) void load(boundaries.slice(0, -1));
+      else if (intent.type === 'older' && more) {
+        const last = notices.at(-1);
+        if (last) void load([...boundaries, { capturedAt: last.capturedAt, entry: last.entry }]);
+      }
     });
   });
   return {

@@ -6,6 +6,7 @@ import { AGENT_NOTICES_PORT, type NoticesIntent, type NoticesView } from '../sha
 export function mountAgentNotices(root: HTMLElement, browser = chrome): void {
   const list = root.querySelector<HTMLUListElement>('#agent-notices-list')!;
   const status = root.querySelector<HTMLElement>('#agent-notices-status')!;
+  const pages = root.querySelector<HTMLElement>('#agent-notices-pages')!;
   const port = browser.runtime.connect({ name: AGENT_NOTICES_PORT });
   const send = (intent: NoticesIntent) => port.postMessage(intent);
   const time = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -28,7 +29,7 @@ export function mountAgentNotices(root: HTMLElement, browser = chrome): void {
     node.addEventListener('click', click);
     return node;
   };
-  const render = ({ notices, message, deciding }: NoticesView) => {
+  const render = ({ notices, message, deciding, page = 1, more = false }: NoticesView) => {
     const focused = root.contains(document.activeElement) ? document.activeElement : undefined;
     const key = focused instanceof HTMLElement ? focused.dataset.key : undefined;
     list.replaceChildren(
@@ -56,8 +57,20 @@ export function mountAgentNotices(root: HTMLElement, browser = chrome): void {
         return item;
       }),
     );
-    status.textContent = message;
-    root.hidden = !notices.length && !message;
+    pages.replaceChildren();
+    pages.hidden = page === 1 && !more;
+    const navigate = (text: string, type: 'older' | 'newer') =>
+      button(text, text, type, deciding !== undefined, () => send({ type }));
+    if (page > 1) pages.append(navigate('Newer sign-ins', 'newer'));
+    if (more) pages.append(navigate('Older sign-ins', 'older'));
+    status.textContent = [
+      message,
+      !pages.hidden && `Page ${page}.`,
+      more && 'More sign-ins are available.',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    root.hidden = !notices.length && !status.textContent;
     // The list was drawn again, so the keyboard would start at the top of the popup.
     if (focused) {
       const same = [...list.querySelectorAll('button')].find(
