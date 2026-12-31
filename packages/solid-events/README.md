@@ -52,6 +52,51 @@ reader can drop an invalid optional value. `checkedHostingRecord` rejects lossy 
 The protocol checks the combinations needed for each operation separately. None of these
 fields on its own authorises a read or write.
 
+## Hosting together
+
+Use `createHostingRepository` for new, named invitations under
+`hosted/events/<event-id>/`. The ordinary repository and Calendar continue to use
+`events/`. No existing event moves. Use `hostedDetails` to start a private copy.
+It keeps text, dates and recurrence and drops links, pictures, previous grants,
+replies, roles, notices and references to other apps.
+
+1. Supply the account's `owner`, `storageRoot`, authenticated `fetch`, RDF `factory`
+   and a `sessionGuard` that throws after sign-out or an account change. The app
+   also supplies a local per-invitation `lock`. Select `acpDialect: "css"` only
+   for trusted CSS ACP. Unknown rights or weak validators stop the operation.
+2. Call `create(details, id)` with a fresh `hostingId()`. Keep this ID across a
+   failed save. Use `change` to add named guests, publish and offer co-host duties.
+   Each co-host may read only their briefing and edit only their request. Only the
+   host changes the invitation, duties, guest permissions and reply summaries.
+3. Check an invitation address with `verifyHostedOwner` using a public fetch.
+   Compare the exact owner with the sender. Obtain permission for the two
+   addresses from `hostingContact` before calling `openBriefing` or `sendProposal`.
+   Recheck ownership and both files on return. `createHostingBookmarks` stores a
+   private pointer in the helper's settings, without a copy of the briefing.
+4. The host calls `preview` then `decide` on that exact review. The log consumes
+   one request under a strong conditional write. An approval for a new guest
+   requires the host to choose the same WebID and confirm both grants. The helper
+   sees “Reviewed” for every guest suggestion. Sending an inbox message is a
+   separate choice. `recipients` checks the selected accounts against the
+   current guest records and access before returning them.
+5. A named guest opens only the publicly verified address with
+   `readHostedInvitation`. Consent covers one answer for one team version.
+   `refresh` selects current replies before testing consent and shares at most
+   the chosen name, response and day. An ambiguous reading clears the views.
+   A new team, including a returning co-host, requires a new choice.
+6. Reopen the host log after a failure. If it has a pending step, use `recover`.
+   A grant with an unknown outcome is withdrawn. The host can review again.
+   A cancelled event still allows guest reads. Withdraw it before calling
+   `delete`. Deletion checks known private files, removes children first and
+   unregisters the invitation before removing the recovery log. It leaves other
+   people's bookmarks alone. Removal cannot recall earlier copies.
+
+After building pod-access and solid-events, the two loopback server suites are
+`test/hosting-access.live.mjs` and `test/hosting.live.mjs`. Run with
+`node --test --test-concurrency=1 test/hosting-access.live.mjs test/hosting.live.mjs`.
+The first checks raw WAC and ACP rights and failures on Community Solid Server.
+The second runs the decision repository with two helpers and a guest.
+
 ## Repeating events
 
 An event that repeats is still one document with one link. `startDate`, `endDate` and `rsvpDeadline` are those of its
