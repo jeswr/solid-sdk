@@ -504,6 +504,51 @@ it("shows month overflow and searches loaded event fields", async () => {
   expect(search.host.textContent).toContain("Search for an event by its name");
 });
 
+it("steps through adjacent search years and finds the last day of a chosen range", async () => {
+  const account = mocks.session as PodSession;
+  const io = calendarIO(account.fetch, account.storageUrl);
+  for (const [day, name] of [
+    ["2021-03-28", "York & Bath"],
+    ["2021-03-29", "Bath & York tour"],
+  ] as const) {
+    await io.saveEvent(
+      `${DEMO_ROOT}calendar/work/${day}.ttl`,
+      { name, start: day },
+      { create: true },
+    );
+  }
+  mocks.path = "/calendar/search";
+  mocks.query = "Bath & York";
+  const content = () => h(CalendarApp, { children: h(CalendarSearch) });
+  const mounted = await mount(content());
+  await settle();
+  const dates = () => mounted.host.querySelector(".cal-search-dates") as HTMLElement;
+  expect(dates().textContent).toContain("30 Apr 2027");
+  await pressIn(dates(), "Earlier year");
+  expect(mocks.router.push).toHaveBeenLastCalledWith(
+    "/calendar/search?q=Bath+%26+York&from=2025-05-01&to=2026-04-30",
+  );
+  await pressIn(dates(), "Later year");
+  expect(mocks.router.push).toHaveBeenLastCalledWith(
+    "/calendar/search?q=Bath+%26+York&from=2027-05-01&to=2028-04-30",
+  );
+  const [from, to] = dates().querySelectorAll("input");
+  if (!from || !to) throw new Error("No search fields");
+  await changeField(from, "2021-03-20");
+  await submitForm(dates());
+  expect(dates().querySelector('[role="alert"]')?.textContent).toContain("up to a year");
+  expect(from.value).toBe("2021-03-20");
+  await changeField(to, "2021-03-28");
+  await submitForm(dates());
+  const href = mocks.router.push.mock.calls.at(-1)?.[0] as string;
+  expect(href).toBe("/calendar/search?q=Bath+%26+York&from=2021-03-20&to=2021-03-28");
+  mocks.extra = Object.fromEntries(new URL(href, window.location.href).searchParams);
+  await mounted.render(content());
+  await settle();
+  expect(buttons(mounted.host, "York & Bath,")).toHaveLength(1);
+  expect(buttons(mounted.host, "Bath & York tour,")).toHaveLength(0);
+});
+
 it("renders an untrusted calendar colour with a safe swatch in navigation, events and Details", async () => {
   const session = mocks.session as PodSession;
   const io = calendarIO(session.fetch, session.storageUrl);
@@ -2452,6 +2497,95 @@ it("retains offline intents and replays them on online, while rejecting invalid 
     });
   await mounted.unmount();
 });
+it("keeps a refused personal offline draft after reopening and retries only when asked", async () => {
+  const account = mocks.session as PodSession;
+  const url = `${DEMO_ROOT}calendar/work/held.ttl`;
+  let refused = true;
+  let attempts = 0;
+  mocks.session = {
+    ...account,
+    fetch: async (input, init) => {
+      if (String(input) === url && init?.method === "PUT") {
+        attempts++;
+        if (refused) return new Response(null, { status: 403 });
+      }
+      return account.fetch(input, init);
+    },
+  };
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  onTestFinished(() => {
+    online.mockRestore();
+  });
+  let calendar: ReturnType<typeof useCalendarState> | undefined;
+  function Capture() {
+    calendar = useCalendarState();
+    return null;
+  }
+  const first = await mount(h(CalendarApp, { children: h(Capture) }));
+  await settle();
+  await act(async () =>
+    calendar?.mutate({
+      kind: "create",
+      url,
+      data: { name: "Personal draft", start: "2026-11-01", description: "Plan in pencil" },
+    }),
+  );
+  expect(attempts).toBe(0);
+  online.mockReturnValue(true);
+  await act(() => window.dispatchEvent(new Event("online")));
+  await settle();
+  const notice = () =>
+    document.querySelector('[aria-label="Unsent calendar change"]') as HTMLElement;
+  expect(notice().textContent).toContain("You don't have access");
+  expect(notice().textContent).toContain("Personal draft");
+  expect(calendar?.syncStatus).toBe("");
+  expect(calendar?.writes).toEqual([]);
+  await first.unmount();
+  await mount(screen());
+  await settle();
+  expect(attempts).toBe(1);
+  expect(notice().textContent).toContain("Personal draft");
+  refused = false;
+  await pressIn(notice(), "Try again");
+  await settle();
+  expect(notice()).toBeNull();
+  expect(attempts).toBe(2);
+  expect(
+    (await calendarIO(account.fetch, account.storageUrl).loadEvent(url))?.data.description,
+  ).toBe("Plan in pencil");
+});
+it("warns before closing the tab when storage is full, then clears the warning after sync", async () => {
+  const held = await calendarContext();
+  await settle();
+  const setItem = window.Storage.prototype.setItem;
+  const blocked = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(function (
+    this: Storage,
+    key,
+    value,
+  ) {
+    if (key.startsWith("suite:calendar:outbox:")) throw new Error("No space");
+    setItem.call(this, key, value);
+  });
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  onTestFinished(() => {
+    blocked.mockRestore();
+    online.mockRestore();
+  });
+  await act(() =>
+    held.context.mutate({
+      kind: "create",
+      url: `${DEMO_ROOT}calendar/work/low-space.ttl`,
+      data: { name: "Low space", start: "2026-11-01" },
+    }),
+  );
+  expect(held.context.syncStatus).toContain("Keep this tab open");
+  expect(leavingNeedsWarning()).toBe(true);
+  online.mockReturnValue(true);
+  await act(() => window.dispatchEvent(new Event("online")));
+  await settle();
+  expect(held.context.syncStatus).toBe("Saved");
+  expect(leavingNeedsWarning()).toBe(false);
+});
 it("keeps offline writes when navigator reports offline and surfaces non-network transport errors", async () => {
   const account = mocks.session as PodSession;
   let failure: unknown = new Error("transport denied");
@@ -2543,6 +2677,62 @@ it("parses and saves a quick-create title through the existing mutations", async
   const lunch = events.find((e) => e.data.name === "Lunch with Sam");
   expect(lunch?.data.start).toEqual(new Date("2026-11-02T13:00Z"));
   expect(lunch?.data.end).toEqual(new Date("2026-11-02T14:00Z"));
+});
+it.each([
+  403, 500,
+])("keeps quick-create words and calendar through a slow refusal (%i), Escape and retry", async (status) => {
+  const account = mocks.session as PodSession;
+  const response = deferred<Response>();
+  let puts = 0;
+  mocks.session = {
+    ...account,
+    fetch: async (input, init) => {
+      if (init?.method === "PUT" && ++puts === 1) return response.promise;
+      return account.fetch(input, init);
+    },
+  };
+  mocks.path = "/calendar/month";
+  const { host } = await mount(screen("month"));
+  await settle();
+  const cell = host.querySelector('.cal-month [data-day="2026-11-02"]') as HTMLElement;
+  const open = async () => {
+    await act(() => cell.focus());
+    await key(cell, "Enter");
+    await settle();
+    return document.querySelector(".cal-quick") as HTMLElement;
+  };
+  const title = (dialog: HTMLElement) =>
+    dialog.querySelector('[aria-label="Title"]') as HTMLInputElement;
+  const form = await open();
+  const words = "Visit York 1pm";
+  const work = `${DEMO_ROOT}calendar/work.ttl#it`;
+  await changeField(title(form), words);
+  await changeField(form.querySelector("select") as HTMLSelectElement, work);
+  expect(leavingNeedsWarning()).toBe(true);
+  await submitForm(form);
+  await key(title(form), "Escape");
+  await submitForm(form);
+  expect(puts).toBe(1);
+  expect(form.isConnected).toBe(true);
+  expect(form.querySelector("form")?.hasAttribute("inert")).toBe(true);
+  await act(async () => response.resolve(new Response(null, { status })));
+  await settle();
+  expect(form.querySelector('[role="alert"]')?.textContent).toContain(
+    status === 403 ? "You don't have access" : "Your draft is still here",
+  );
+  expect(title(form).value).toBe(words);
+  await key(title(form), "Escape");
+  await settle();
+  expect(form.isConnected).toBe(false);
+  const reopened = await open();
+  expect(title(reopened).value).toBe(words);
+  expect(reopened.querySelector("select")?.value).toBe(work);
+  await submitForm(reopened);
+  await settle();
+  expect(puts).toBe(2);
+  expect(document.querySelector(".cal-quick")).toBeNull();
+  expect(leavingNeedsWarning()).toBe(false);
+  expect(title(await open()).value).toBe("");
 });
 it("infers the calendar for a legacy event and saves its editor fields", async () => {
   const account = mocks.session as PodSession;
@@ -2693,7 +2883,15 @@ it("retains the editor draft on a 412, refreshes preconditions, and allows an ex
   await act(async () => {
     await io.saveEvent(
       url,
-      { ...current.data, name: "Changed elsewhere" },
+      {
+        ...current.data,
+        name: "Changed elsewhere",
+        location: "North entrance",
+        description: "Bring lunch",
+        start: new Date("2026-10-28T11:05:37Z"),
+        end: new Date("2026-10-28T11:50:37Z"),
+        reminders: [{ triggerOffset: "-PT10M" }],
+      },
       { etag: current.etag as string },
     );
   });
@@ -2707,6 +2905,12 @@ it("retains the editor draft on a 412, refreshes preconditions, and allows an ex
   await settle();
   expect(mocks.router.push).not.toHaveBeenCalled();
   expect(form.querySelector('[role="alert"]')?.textContent).toContain("changed elsewhere");
+  expect(form.querySelector(".cal-latest dd")?.textContent).toBe("Changed elsewhere");
+  expect(form.querySelector<HTMLInputElement>("#cal-event-location")?.value).toBe("North entrance");
+  expect(form.querySelector<HTMLTextAreaElement>("#cal-event-description")?.value).toBe(
+    "Bring lunch",
+  );
+  expect(form.querySelector<HTMLInputElement>('[aria-label="Start time"]')?.value).toBe("11:05");
   expect((form.querySelector('[aria-label="Title"]') as HTMLInputElement).value).toBe(
     "My conflict draft",
   );
@@ -2714,6 +2918,54 @@ it("retains the editor draft on a 412, refreshes preconditions, and allows an ex
   await settle();
   expect(mocks.router.push).toHaveBeenCalled();
   expect((await io.loadEvent(url))?.data.name).toBe("My conflict draft");
+  expect((await io.loadEvent(url))?.data).toMatchObject({
+    location: "North entrance",
+    description: "Bring lunch",
+    reminders: [{ triggerOffset: "-PT10M" }],
+    start: new Date("2026-10-28T11:05:37Z"),
+    end: new Date("2026-10-28T11:50:37Z"),
+  });
+});
+it("keeps a changed series intact and offers to copy the draft date instead of dropping a new exception", async () => {
+  const account = mocks.session as PodSession;
+  const io = calendarIO(account.fetch, account.storageUrl);
+  const url = `${DEMO_ROOT}calendar/work/stand-up.ttl`;
+  const old = await io.loadEvent(url);
+  if (!old?.etag || !old.data.recurrence) throw new Error("Missing seed");
+  mocks.path = `/calendar/e/${encodeRef(url)}`;
+  mocks.extra = { occurrence: "2026-10-28T09:30:00.000Z" };
+  const content = (eventRef: string) =>
+    h(CalendarApp, { children: h(CalendarEditorRoute, { eventRef }) });
+  const mounted = await mount(content(encodeRef(url)));
+  await settle();
+  const editor = document.querySelector(".cal-editor-page") as HTMLElement;
+  await changeField(editor.querySelector("#cal-event-title") as HTMLInputElement, "Bring lunch");
+  const exceptDate = [new Date("2026-10-28T09:30:00.000Z")];
+  const recurrence = { ...old.data.recurrence, exceptDate };
+  const etag = old.etag;
+  await act(async () => {
+    await io.saveEvent(url, { ...old.data, recurrence }, { etag });
+  });
+  await submitForm(editor);
+  await pressIn(document.querySelector(".cal-series-dialog") as HTMLElement, "All events");
+  await settle();
+  expect(editor.textContent).toContain("This event changed elsewhere");
+  expect(editor.querySelector<HTMLButtonElement>('[type="submit"]')?.disabled).toBe(true);
+  await submitForm(editor);
+  expect(document.querySelector(".cal-series-dialog")).toBeNull();
+  expect((await io.loadEvent(url))?.data.recurrence?.exceptDate).toEqual(exceptDate);
+  await pressIn(editor, "Copy this date to a new event");
+  expect(mocks.router.push.mock.calls.at(-1)?.[0]).toMatch(/^\/calendar\/e\/new\?/);
+  expect(mocks.router.push.mock.calls.at(-1)?.[0]).not.toContain("lunch");
+  mocks.path = "/calendar/e/new";
+  mocks.extra = {};
+  await mounted.render(content("new"));
+  await settle();
+  expect(document.querySelector<HTMLInputElement>("#cal-event-title")?.value).toBe("Bring lunch");
+  expect(document.querySelector<HTMLInputElement>('[aria-label="Start date"]')?.value).toBe(
+    "2026-10-28",
+  );
+  expect(document.querySelector(".cal-options-summary")?.textContent).toContain("Does not repeat");
 });
 it.each([
   "This event",
@@ -2950,6 +3202,9 @@ it.each([
   ) as HTMLButtonElement;
   expect(button.disabled).toBe(skipped);
   if (skipped) {
+    expect(dialog.querySelector('[aria-label="Import warnings"] summary')?.textContent).toBe(
+      "The time zone wasn't recognised.",
+    );
     expect(dialog.querySelector('[aria-label="Import warnings"]')?.textContent).toContain(
       "Invalid IANA time zone",
     );
@@ -4090,4 +4345,100 @@ it("waits for the invitation before saving an edit, then lets the host keep it p
   expect((await guestRecords()).entries[0]?.data.location).toBe(field.value);
   expect((await repo.read(event.url)).location).toBeUndefined();
   expect(mocks.router.push).toHaveBeenCalledOnce();
+});
+
+it("pages a long preview, then refreshes the calendar once for a batch of imports", async () => {
+  const account = mocks.session as PodSession;
+  const folder = `${DEMO_ROOT}calendar/work/`;
+  let lists = 0;
+  mocks.session = {
+    ...account,
+    fetch: async (input, init) => {
+      if (String(input) === folder && (init?.method ?? "GET") === "GET") lists++;
+      return account.fetch(input, init);
+    },
+  };
+  await mount(screen());
+  await settle();
+  const choose = async (count: number) => {
+    const text = [
+      "BEGIN:VCALENDAR",
+      ...Array.from(
+        { length: count },
+        (_, i) =>
+          `BEGIN:VEVENT\nUID:large-${i}\nSUMMARY:Appointment ${i + 1}\nDTSTART;VALUE=DATE:20261105\nEND:VEVENT`,
+      ),
+      "END:VCALENDAR",
+    ].join("\n");
+    const input = document.querySelector('[aria-label="Import ICS file"]') as HTMLInputElement;
+    Object.defineProperty(input, "files", {
+      configurable: true,
+      value: [{ name: "many.ics", size: text.length, text: async () => text }],
+    });
+    await act(() => input.dispatchEvent(new Event("change", { bubbles: true })));
+    const dialog = document.querySelector(".cal-import-dialog") as HTMLElement;
+    await changeField(
+      dialog.querySelector('[aria-label="Target calendar"]') as HTMLSelectElement,
+      `${DEMO_ROOT}calendar/work.ttl#it`,
+    );
+    return dialog;
+  };
+  const preview = await choose(101);
+  expect(preview.querySelectorAll(".cal-import-list li")).toHaveLength(100);
+  await pressIn(preview, "Show more events (100 of 101)");
+  expect(preview.querySelectorAll(".cal-import-list li")).toHaveLength(101);
+  await pressIn(preview, "Cancel");
+  await settle();
+  const dialog = await choose(8);
+  lists = 0;
+  await pressIn(dialog, "Import");
+  await vi.waitFor(async () => {
+    await settle();
+    expect(dialog.querySelector('[role="status"]')?.textContent).toBe("8 events imported");
+  });
+  expect(lists).toBe(2); // The UID check and a single refresh of the visible window.
+});
+it("imports the same Journal writing reminder only once, preserving a later personal edit", async () => {
+  const { writingReminderFile } = await import("../src/apps/journal/lib/writing-reminder");
+  const session = mocks.session as PodSession;
+  const io = calendarIO(session.fetch, session.storageUrl);
+  const text = writingReminderFile({
+    address: "https://suite.example/journal",
+    days: new Set(["MO", "WE", "FR"]),
+    now: new Date(NOW),
+    time: "19:00",
+    timeZone: "Europe/London",
+  });
+  const work = `${DEMO_ROOT}calendar/work/`;
+  const events = async () =>
+    (
+      await io.eventsInRange(work, new Date("2026-11-02"), new Date("2026-11-03"), "Europe/London")
+    ).filter((e) => e.data.uid === "https://suite.example/journal#writing-reminder");
+  const run = async (summary: string) => {
+    const mounted = await mount(screen());
+    await settle();
+    const input = document.querySelector('[aria-label="Import ICS file"]') as HTMLInputElement;
+    Object.defineProperty(input, "files", {
+      value: [{ name: "reminder.ics", size: text.length, text: async () => text }],
+      configurable: true,
+    });
+    await act(() => input.dispatchEvent(new Event("change", { bubbles: true })));
+    const dialog = document.querySelector(".cal-import-dialog") as HTMLElement;
+    await changeField(
+      dialog.querySelector('[aria-label="Target calendar"]') as HTMLSelectElement,
+      `${DEMO_ROOT}calendar/work.ttl#it`,
+    );
+    await pressIn(dialog, "Import");
+    await settle();
+    expect(dialog.querySelector('[role="status"]')?.textContent).toBe(summary);
+    await pressIn(dialog, "Done");
+    await mounted.unmount();
+  };
+  await run("1 event imported");
+  const [item] = await events();
+  if (!item?.etag) throw Error("Missing reminder");
+  expect(item.data.reminders).toEqual([{ triggerOffset: "PT0S" }]);
+  await io.saveEvent(item.url, { ...item.data, name: "My writing time" }, { etag: item.etag });
+  await run("0 events imported, 1 already in this calendar");
+  expect(await events()).toMatchObject([{ url: item.url, data: { name: "My writing time" } }]);
 });

@@ -2,6 +2,7 @@
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 <!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
+<!-- AUTHORED-BY GPT-6.3 Astra -->
 
 # Calendar model (CAL-00)
 
@@ -18,6 +19,16 @@ Monthly rules may list several weekdays of the same kind. A mix of plain and num
 `expandEvent(event, from, to, timeZone = "UTC")` uses rrule in wall-clock space, returns occurrences overlapping the half-open range, preserves durations, and applies inclusive until and exception dates. Timed series use their optional IANA `timeZone`, persisted as `sched:timeZone`; when absent they use the supplied account/calendar timezone exactly as before. All-day series use civil dates. Nonexistent local times during a DST gap are skipped. Events are never mutated.
 
 `importICal` / `exportICal` cover the modeled VEVENT and DISPLAY VALARM fields, date-only values, named IANA TZIDs via Intl, recurrence, exceptions, UTF-8 folding, TEXT escaping, and persistent UIDs. Export requires an explicit UID or source URL; the full source URL is used as the fallback identity. Imports return timezone contexts aligned with their events, warnings, and a skipped-component count. Cancelled events and series are skipped with an explicit warning. Explicit local ICS dates in DST gaps use the offset before the transition; recurring events starting in a gap are skipped with a warning because the model cannot retain their original wall time alongside the resolved instant. Generated recurrence gap times remain skipped. Imported TZIDs are validated with Intl and retained on each event; unknown zones are skipped with a warning. Zoned events export DTSTART/DTEND and EXDATE as local times with TZID, while UNTIL remains UTC. Later overlap instants cannot be represented by local ICS time and are rejected on export. Events without a zone keep UTC export; the legacy named-zone export option still rejects unzoned timed events. All-day exports remain timezone-independent. Mixed DTSTART/EXDATE or DTSTART/UNTIL date kinds are rejected. Export rejects subsecond modeled instants; generated DTSTAMP metadata is explicitly truncated to seconds. Imported day/week alarm durations are rejected because ICS nominal calendar offsets cannot be preserved by this fixed-duration model; exported fixed day/week offsets use seconds. Custom VTIMEZONE definitions warn; unsupported recurrence/override/alarm features skip the affected event rather than silently altering its meaning. Tasks/VTODO are outside this calendar model.
+
+The file picker uses `importCalendarFile` in `import-file.ts`. It reads the same components as
+`importICal`, then groups the selected files by UID. The latest revision of each changed date
+wins. An EXDATE or a moved or cancelled date excludes the original occurrence from the rule.
+Additional RDATEs and changed dates become individual events, as when editing just one date.
+Their UIDs depend on the series and its original date so a second import recognises them.
+Export writes those dates as separate events too. DURATION counts local days first, then elapsed
+hours, minutes and seconds. The preview warns when a rule would lose information, a reminder
+could not be read or a time zone is unknown. The destination calendar and its waiting writes
+are checked for existing UIDs. Import leaves any previously saved version alone.
 
 `calendarIO(fetch, podRoot)` injects fetch and applies the shared pod-scope guard to every request/redirect. Loads retain ETags and use the final response URL for subject lookup and the returned item. Saves require `{ create: true }` (If-None-Match) or `{ etag }` (If-Match); deletion requires a strong ETag. HTTP errors expose status and returned ETag. `eventsInRange` lists all resources so old recurring series and overlapping events remain discoverable. Errors propagate to the caller rather than masquerading as empty lists.
 

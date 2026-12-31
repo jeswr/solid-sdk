@@ -3,6 +3,7 @@
 import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
 import { historySettled } from "../history";
+import { hideKeyboard, keyboardOverlay, panKeyboard } from "../touch";
 import { accessible, chooseView, openOptions, prepareCalendar, saved } from "./fixtures";
 
 const fixture = new URL("./fixtures/five-events.ics", import.meta.url);
@@ -124,6 +125,40 @@ test("quick-add parses the time and Escape returns focus to the empty slot", asy
   await expect(popover.getByRole("status")).toContainText("13:00");
   await page.keyboard.press("Escape");
   await expect(slot).toBeFocused();
+  await slot.press("Enter");
+  await expect(popover.getByLabel("Title", { exact: true })).toHaveValue(
+    "Lunch with Sam tomorrow 1pm",
+  );
+  await expect(popover.getByRole("status")).toContainText("13:00");
+});
+test.describe(() => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 375, height: 812 } });
+  test("quick-create Save stays above the keyboard when the phone pans", async ({ page }) => {
+    await open(page);
+    const dialog = await quick(page, "2027-01-27");
+    const title = dialog.getByLabel("Title", { exact: true });
+    const save = dialog.getByRole("button", { name: "Save", exact: true });
+    await title.fill("Write up notes");
+    await keyboardOverlay(page, 334);
+    for (const top of [0, 130]) {
+      if (top) await panKeyboard(page, top);
+      await expect(title).toBeFocused();
+      await expect
+        .poll(() =>
+          save.evaluate((button) => {
+            const view = window.visualViewport as VisualViewport;
+            const box = button.getBoundingClientRect();
+            return box.top >= view.offsetTop && box.bottom <= view.offsetTop + view.height;
+          }),
+        )
+        .toBe(true);
+    }
+    await save.click();
+    await expect(dialog).toHaveCount(0);
+    await hideKeyboard(page);
+    await saved(page);
+    await expect(await onDay(page, "2027-01-27", /^Write up notes,/)).toBeVisible();
+  });
 });
 test("imports five fixture events and exports all calendar masters as parseable ICS", async ({
   page,
@@ -346,5 +381,85 @@ test("imports a New York recurring series at the same New York wall time across 
   await page.goto("/calendar/week?d=2026-11-02");
   await expect(
     page.getByRole("button", { name: /^New York weekly, 14:00–15:00, Work$/ }),
+  ).toHaveCount(1);
+});
+
+// AUTHORED-BY GPT-6.3 Astra
+test("imports changed and extra dates once, including a Journal reminder", async ({ page }) => {
+  const calendar = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "BEGIN:VEVENT",
+    "UID:club",
+    "RECURRENCE-ID:20261103T090000Z",
+    "SUMMARY:Moved club",
+    "DTSTART:20261103T140000Z",
+    "DURATION:PT45M",
+    "END:VEVENT",
+    "BEGIN:VEVENT",
+    "UID:club",
+    "SUMMARY:Reading club",
+    "DTSTART:20261102T090000Z",
+    "DURATION:PT1H",
+    "RRULE:FREQ=DAILY;COUNT=4",
+    "RDATE:20261106T090000Z",
+    "EXDATE:20261104T090000Z",
+    "END:VEVENT",
+    "BEGIN:VEVENT",
+    "UID:club",
+    "RECURRENCE-ID:20261105T090000Z",
+    "STATUS:CANCELLED",
+    "END:VEVENT",
+    "BEGIN:VEVENT",
+    "UID:https://suite.example/journal#writing-reminder",
+    "SUMMARY:Write in your journal",
+    "DTSTART:20261102T200000",
+    "DTEND:20261102T201500",
+    "RRULE:FREQ=WEEKLY;BYDAY=MO",
+    "BEGIN:VALARM",
+    "ACTION:DISPLAY",
+    "DESCRIPTION:Write in your journal",
+    "TRIGGER:PT0S",
+    "END:VALARM",
+    "END:VEVENT",
+    "BEGIN:VEVENT",
+    "UID:missed",
+    "SUMMARY:Broken date",
+    "DTSTART:20261131T090000Z",
+    "END:VEVENT",
+    "END:VCALENDAR",
+    "",
+  ].join("\r\n");
+  for (const status of ["4 events imported", "0 events imported, 4 already in this calendar"]) {
+    await open(page, "2026-11-02");
+    await menu(page);
+    await page.getByRole("menuitem", { name: "Import…", exact: true }).click();
+    await page.getByLabel("Import ICS file", { exact: true }).setInputFiles({
+      name: "meetings.ics",
+      mimeType: "text/calendar",
+      buffer: Buffer.from(calendar),
+    });
+    const dialog = page.getByRole("dialog", { name: "Import calendar events" });
+    await expect(dialog.getByRole("list", { name: "Import warnings" })).toContainText(
+      "Broken date",
+    );
+    await expect(
+      dialog.getByRole("list", { name: "Events to import" }).getByRole("listitem"),
+    ).toHaveCount(4);
+    await accessible(page);
+    await dialog.getByRole("button", { name: "Import", exact: true }).click();
+    await expect(dialog.getByRole("status")).toHaveText(status);
+    await dialog.getByRole("button", { name: "Done", exact: true }).click();
+    await closeNavigation(page);
+  }
+  await page.goto("/calendar/week?d=2026-11-02");
+  await expect(page.getByRole("button", { name: /^Reading club, 09:00–10:00, Work$/ })).toHaveCount(
+    2,
+  );
+  await expect(page.getByRole("button", { name: /^Moved club, 14:00–14:45, Work$/ })).toHaveCount(
+    1,
+  );
+  await expect(
+    page.getByRole("button", { name: /^Write in your journal, 20:00–20:15, Work$/ }),
   ).toHaveCount(1);
 });

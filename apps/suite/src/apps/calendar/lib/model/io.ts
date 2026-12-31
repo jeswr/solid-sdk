@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { containedResources } from "@jeswr/ldp-container";
@@ -64,6 +65,19 @@ export function malformed(error: unknown): boolean {
     if (cause instanceof TypeError || (cause as Error).name === "AbortError") return false;
   return true;
 }
+type Listing = {
+  tooMany: boolean;
+  reads: {
+    url: string;
+    item?: StoredItem<CalendarEvent> | undefined;
+    unreadable: unknown[];
+    failed?: { error: unknown };
+  }[];
+};
+// A render can ask for the visible week, the next reminders and search at once.
+// Only reads begun in the same turn share a listing. The next refresh (even during
+// a slow read) must observe any new versions, and another account has its own fetch.
+const reading = new WeakMap<typeof globalThis.fetch, Map<string, Promise<Listing>>>();
 const REFUSED = new Set([401, 403, 404, 410]);
 /** Explicit scope + fetch; no authentication or ambient global fetch assumptions. */
 export function calendarIO(fetch: typeof globalThis.fetch, podRoot: string) {
@@ -152,6 +166,48 @@ export function calendarIO(fetch: typeof globalThis.fetch, podRoot: string) {
       throw error;
     }
   }
+  function readEvents(
+    containerUrl: string,
+    maxEvents: number | undefined,
+    skipRefused: boolean | undefined,
+  ): Promise<Listing> {
+    let batch = reading.get(fetch);
+    if (!batch) {
+      batch = new Map();
+      reading.set(fetch, batch);
+      queueMicrotask(() => reading.delete(fetch));
+    }
+    const key = JSON.stringify([podRoot, containerUrl, maxEvents, skipRefused]);
+    const pending = batch.get(key);
+    if (pending) return pending;
+    const request = (async () => {
+      const listed = await listResources(containerUrl);
+      const reads = await concurrently(listed.slice(0, maxEvents), async (url) => {
+        // One event that can't be understood must not hide the rest of the range: other people
+        // may be able to add to the folder. Network and scope errors still propagate.
+        const unreadable: unknown[] = [];
+        try {
+          const item = await load(url, (target, dataset) => {
+            try {
+              return parseEvent(target, dataset);
+            } catch (error) {
+              unreadable.push(error);
+              return undefined;
+            }
+          });
+          return { url, item, unreadable };
+        } catch (error) {
+          if (malformed(error)) return { url, unreadable: [error] };
+          if (skipRefused && REFUSED.has((error as { status?: number }).status ?? 0))
+            return { url, unreadable };
+          return { url, failed: { error }, unreadable };
+        }
+      });
+      return { reads, tooMany: maxEvents !== undefined && listed.length > maxEvents };
+    })();
+    batch.set(key, request);
+    return request;
+  }
   return {
     loadCalendar: (url: string) => load(url, parseCalendar),
     loadEvent: (url: string) => load(url, parseEvent),
@@ -203,30 +259,8 @@ export function calendarIO(fetch: typeof globalThis.fetch, podRoot: string) {
       { maxDates = MAX_DATES, maxEvents, skipRefused }: EventLimits = {},
     ): Promise<StoredItem<CalendarEvent>[]> {
       const events: StoredItem<CalendarEvent>[] = [];
-      const listed = await listResources(containerUrl);
-      if (maxEvents !== undefined && listed.length > maxEvents)
-        onUnreadable?.(containerUrl, new RangeError("Too many events"));
-      const reads = await concurrently(listed.slice(0, maxEvents), async (url) => {
-        // One event that can't be understood must not hide the rest of the range: other people
-        // may be able to add to the folder. Network and scope errors still propagate.
-        const unreadable: unknown[] = [];
-        try {
-          const item = await load(url, (target, dataset) => {
-            try {
-              return parseEvent(target, dataset);
-            } catch (error) {
-              unreadable.push(error);
-              return undefined;
-            }
-          });
-          return { url, item, unreadable };
-        } catch (error) {
-          if (malformed(error)) return { url, unreadable: [error] };
-          if (skipRefused && REFUSED.has((error as { status?: number }).status ?? 0))
-            return { url, unreadable };
-          return { url, failed: { error }, unreadable };
-        }
-      });
+      const { reads, tooMany } = await readEvents(containerUrl, maxEvents, skipRefused);
+      if (tooMany) onUnreadable?.(containerUrl, new RangeError("Too many events"));
       // Taken in listing order, so what is reported does not depend on which answer came first.
       for (const { url, item, failed, unreadable } of reads) {
         if (failed) throw failed.error;

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { podScopedUrl } from "@jeswr/guarded-fetch";
 import { type CalendarDate, type CalendarEvent, validateEvent } from "../lib/model";
 import { createSeriesIntents, type SeriesRecovery } from "./intents";
@@ -7,6 +8,12 @@ import type { EventWrite } from "./repository";
 export interface OutboxStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
+}
+/** Once the editor has closed, a refused write needs a place to be reviewed. */
+export interface DeferredDelivery {
+  key: string;
+  ready(write: EventWrite): boolean;
+  problem(error: unknown): NonNullable<EventWrite["stopped"]>;
 }
 /** A change this tab saved, for taking back exactly that change. */
 export interface WrittenChange {
@@ -74,10 +81,12 @@ export function createEventOutbox(
   storage: OutboxStorage,
   /** `followed`: another change to the event waits, and needs the version this one becomes. */
   send: (write: EventWrite, followed?: boolean) => Promise<unknown>,
-  changed: (writes: EventWrite[], offline: boolean) => void,
+  changed: (writes: EventWrite[], offline: boolean, kept?: boolean, failed?: boolean) => void,
   allowed: (write: EventWrite) => void,
   recovery?: SeriesRecovery,
+  delivery?: DeferredDelivery,
 ) {
+  const key = delivery?.key ?? outboxKey(webId);
   const intents = recovery && createSeriesIntents(webId, send, allowed, recovery);
   let offline = false;
   // One WebID may use several storages, and they share this queue: a write for another storage
@@ -86,7 +95,7 @@ export function createEventOutbox(
     !recovery || podScopedUrl(recovery.storageUrl, url, { allowRoot: false }) !== undefined;
   const stored = (): EventWrite[] => {
     try {
-      const envelope = JSON.parse(storage.getItem(outboxKey(webId)) ?? "null");
+      const envelope = JSON.parse(storage.getItem(key) ?? "null");
       if (
         envelope?.v === 1 &&
         envelope.webId === webId &&
@@ -99,18 +108,35 @@ export function createEventOutbox(
     }
     return [];
   };
-  const elsewhere = () => stored().filter((write) => !here(write));
   let entries: EventWrite[] = stored().filter(here);
-  function publish() {
+  // A second open tab can queue a different event between two saves in this one. Only
+  // replace the entries this tab actually saw or published, including on restore and Undo.
+  let ours = new Set(entries.map((write) => write.url));
+  const elsewhere = () =>
+    stored().filter((write) => !here(write) || (delivery && !ours.has(write.url)));
+  // A refused foreground save returns to its editor. Once that has closed, keep the draft here.
+  const deferred = new WeakSet(entries);
+  // A cross-calendar move or split can only be completed in the foreground.
+  const transient = new WeakSet<EventWrite>();
+  function publish(failed = false) {
+    let kept = true;
     try {
+      const saved = entries.filter((entry) => !transient.has(entry));
       storage.setItem(
-        outboxKey(webId),
-        JSON.stringify({ v: 1, webId, writes: [...elsewhere(), ...entries] }),
+        key,
+        JSON.stringify({
+          v: 1,
+          webId,
+          writes: [...elsewhere(), ...saved],
+        }),
       );
+      ours = new Set(saved.map((write) => write.url));
     } catch {
       /* The current tab retains the queue when storage is full. */
+      kept = false;
     }
-    changed([...entries], offline);
+    if (delivery) changed([...entries], offline, kept, failed);
+    else changed([...entries], offline);
   }
   let running: Promise<void> | undefined;
   const outcomes = new WeakMap<EventWrite, unknown>();
@@ -128,9 +154,20 @@ export function createEventOutbox(
   }
   async function drain() {
     while (entries.length) {
-      const write = entries[0] as EventWrite;
+      const write = entries.find(
+        (entry) => !delivery || (!entry.stopped && (!deferred.has(entry) || delivery.ready(entry))),
+      );
+      if (!write) return;
       try {
         conditional(write);
+        if (
+          delivery &&
+          !recovery &&
+          deferred.has(write) &&
+          write.kind !== "delete" &&
+          write.data.retainFrom !== undefined
+        )
+          throw new Error("Open this event again to make a copy.");
         allowed(write);
         sending = write;
         const followed = entries.some((entry) => entry !== write && entry.url === write.url);
@@ -160,6 +197,12 @@ export function createEventOutbox(
         }
         etags.delete(write.url);
         knownEtags.delete(write.url);
+        if (delivery && deferred.has(write)) {
+          for (const entry of entries)
+            if (entry.url === write.url) entry.stopped = delivery.problem(error);
+          publish();
+          continue;
+        }
         // A dependent intent must never run after its prerequisite failed.
         for (const entry of entries) if (entry.url === write.url) outcomes.set(entry, error);
         entries = entries.filter((entry) => entry.url !== write.url);
@@ -167,7 +210,7 @@ export function createEventOutbox(
         sending = undefined;
       }
       entries = entries.filter((e) => e !== write);
-      publish();
+      publish(outcomes.has(write));
     }
   }
   function flush(): Promise<void> {
@@ -185,6 +228,14 @@ export function createEventOutbox(
   return {
     restore: publish,
     flush,
+    /** Only a stopped change can be discarded here. A retry still needs its original ETag. */
+    review(url: string, action: "discard" | "retry") {
+      if (action === "discard")
+        entries = entries.filter((entry) => entry.url !== url || !entry.stopped);
+      else for (const entry of entries) if (entry.url === url) delete entry.stopped;
+      publish();
+      return flush();
+    },
     /**
      * What takes back a deletion that is still waiting, undefined when none is; it returns
      * false once the deletion is on its way.
@@ -271,8 +322,12 @@ export function createEventOutbox(
      * to the event instead of following it.
      */
     async save(write: EventWrite, requireConfirmation = false, exact = false) {
+      // Delivery state belongs to this attempt, never to the event or its caller.
+      if (delivery) write = { ...write };
       intents?.assertAvailable(write.url);
       const dependency = entries.find((entry) => entry.url === write.url);
+      if (dependency?.stopped)
+        throw new Error("Review your earlier change to this event before saving again.");
       if (exact && dependency) throw changedSince();
       if (!dependency) conditional(write);
       allowed(write);
@@ -291,15 +346,20 @@ export function createEventOutbox(
         publish();
         return;
       }
-      const queued = [...elsewhere(), ...entries];
+      const others = elsewhere();
+      if (delivery && others.some((other) => other.url === write.url))
+        throw new Error("Another tab has a change waiting for this event. Check it before saving.");
+      const queued = [...others, ...entries];
       if (queued.length >= 100 || JSON.stringify([...queued, write]).length > 512000)
         throw new Error("Calendar outbox is full");
       entries.push(write);
+      if (delivery && !recovery && requireConfirmation) transient.add(write);
       if (write.kind !== "delete") holders.set(write.data, write);
       publish();
       if (!offline) await flush();
       const error = outcomes.get(write);
       if (error !== undefined) throw error;
+      deferred.add(write);
       if (requireConfirmation && entries.includes(write)) {
         entries = entries.filter((entry) => entry !== write);
         publish();

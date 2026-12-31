@@ -655,6 +655,25 @@
   font-weight: 600;
   margin-bottom: 4px;
 }
+.cal-search-dates,
+.cal-search-dates form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.cal-search-dates p,
+.cal-search-dates details[open] {
+  width: 100%;
+}
+.cal-search-dates form {
+  align-items: flex-end;
+  margin-block: 8px;
+}
+.cal-search-dates summary {
+  padding: 8px;
+  cursor: pointer;
+}
 .cal-search-day {
   display: grid;
   grid-template-columns: 132px minmax(0, 1fr);
@@ -884,6 +903,9 @@
   display: grid;
   gap: 6px;
 }
+.cal-search-dates .cal-field {
+  min-width: 0;
+}
 .cal-field > label {
   display: grid;
   gap: 6px;
@@ -927,8 +949,19 @@
 }
 .cal-quick {
   width: min(360px, calc(100vw - 24px));
+  max-height: min(
+    var(--radix-popover-content-available-height, 100dvh),
+    calc(100dvh - var(--keyboard-inset, 0px) - var(--keyboard-offset, 0px) - 24px)
+  );
   overflow: auto;
+  scroll-padding-bottom: 64px;
   padding: 16px;
+}
+.cal-quick .cal-actions {
+  position: sticky;
+  bottom: -16px;
+  padding-block: 8px;
+  background: var(--popover);
 }
 .cal-quick h2 {
   font-weight: 600;
@@ -992,6 +1025,17 @@
   border-top: 1px solid var(--border);
   background: inherit;
 }
+.cal-latest {
+  display: grid;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.cal-latest dt {
+  font-weight: 500;
+}
+.cal-latest dd {
+  white-space: pre-wrap;
+}
 .cal-title-read {
   display: flex;
   flex-wrap: wrap;
@@ -1027,7 +1071,14 @@
 .cal-import-list .cal-muted {
   flex: none;
 }
+.cal-import-target {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
 .cal-import-dialog {
+  overflow-wrap: anywhere;
   max-height: calc(100dvh - 32px);
   overflow: auto;
 }

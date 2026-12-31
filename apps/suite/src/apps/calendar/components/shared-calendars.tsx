@@ -1,6 +1,13 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
   Button,
   Checkbox,
   Dialog,
@@ -16,14 +23,26 @@ import {
 } from "@jeswr/suite-ui";
 import { MoreHorizontal } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 import { OpenSharedLink, sharedLinkGrant } from "@/components/open-shared-link";
+import { isAllowed } from "@/lib/other-pods/agreements";
 import { useCalendarState } from "../state/calendar-context";
-import { isPrivate, sharedAddresses, sharedProblem, withdrawConsent } from "../state/shared";
+import { calendarHolding, newEventHref } from "../state/editing";
+import { eventContainer } from "../state/repository";
+import {
+  isPrivate,
+  sharedAddresses,
+  sharedProblem,
+  statusOf,
+  withdrawConsent,
+} from "../state/shared";
 import type { SharedRow } from "../state/shared-calendars";
 import { sharedCalendarHref } from "../state/shared-link";
-import { remindsOf, setReminding, sharedOwner } from "../state/view";
+import { sharedRowFor } from "../state/shared-outbox";
+import { calendarHref, dateKey, remindsOf, setReminding, sharedOwner } from "../state/view";
 import { ColourField } from "./colour-field";
+import { useCalendarEditing } from "./event-editor";
 
 /** Takes a calendar off the person's list; the message can put it back. */
 export function useRemoveShared() {
@@ -91,7 +110,8 @@ export function ColourDialog({
 /** What is wrong with a calendar on the list, or whose it is when nothing is. */
 function describe({ calendar, error, events, owner, host }: SharedRow): string {
   const whose = sharedOwner(owner ? { owner, host } : { host });
-  if (error !== undefined) return `${whose}. ${sharedProblem(error)}`;
+  if (error !== undefined)
+    return `${whose}. ${statusOf(error) === 403 ? "You don't have access. " : ""}${sharedProblem(error)}`;
   if (!calendar) return whose;
   if (events === "failed") return `${whose}. Its events can't be loaded right now`;
   if (events === "partial") return `${whose}. Some of its events can't be shown`;
@@ -188,19 +208,34 @@ export function SharedCalendars() {
  * After signing in, one question for all the calendars that need the person's account again. It
  * stands above their own calendar, which has loaded meanwhile and can be used as it is.
  */
-export function SharedCalendarsConsent() {
+function Consent() {
   const { session, shared } = useCalendarState();
   const [later, setLater] = useState(false);
-  const waiting = shared.rows.filter(({ error }) => error !== undefined && isPrivate(error));
+  const waiting = shared.rows.filter(
+    ({ error, url, calendar }) =>
+      isPrivate(error) ||
+      (calendar &&
+        !calendar.shared?.savedAccess &&
+        !isAllowed(session, calendar.container) &&
+        shared.waiting.some(
+          (write) => !write.stopped && write.url.startsWith(eventContainer(url)),
+        )),
+  );
   const first = waiting[0];
-  const grant = first && sharedLinkGrant(session, first.url, first.error);
-  if (!grant || later) return null;
+  if (!first || later) return null;
+  const grant =
+    first.calendar && session.mode === "solid"
+      ? session.grantResource
+      : sharedLinkGrant(session, first.url, first.error);
+  if (!grant) return null;
   const names = new Intl.ListFormat("en-GB").format(waiting.map(({ title }) => title));
+  const unsent = shared.waiting.some((write) => !write.stopped && sharedRowFor(waiting, write.url));
   return (
     <section className="cal-shared-consent" aria-label="Shared calendars">
       <p>
-        {names} {waiting.length === 1 ? "is" : "are"} private, and your account hasn't been used
-        there since this page was loaded.
+        {unsent
+          ? `Open ${names} with your account to send the changes saved on this device.`
+          : `${names} ${waiting.length === 1 ? "is" : "are"} private, and your account hasn't been used there since this page was loaded.`}
       </p>
       <OpenSharedLink
         grant={grant}
@@ -213,5 +248,80 @@ export function SharedCalendarsConsent() {
         Not now
       </Button>
     </section>
+  );
+}
+
+/** Keep refused changes separate from the owner's current version. The person can open their
+ * draft as a new event, and only an explicit discard removes it from this device. */
+function UnsentChange() {
+  const { shared, personal, known } = useCalendarState();
+  const editing = useCalendarEditing();
+  const router = useRouter();
+  const [discard, setDiscard] = useState(false);
+  const queue = shared.waiting.some((entry) => entry.stopped) ? shared : personal;
+  const first = queue.waiting.find((entry) => entry.stopped);
+  if (!first) return null;
+  const { url, stopped } = first;
+  const row = sharedRowFor(shared.rows, url);
+  const title = row?.title ?? calendarHolding(known, url)?.title ?? "this calendar";
+  const draft = queue.waiting.findLast((entry) => entry.url === url && entry.kind !== "delete");
+  const data = draft && draft.kind !== "delete" ? draft.data : undefined;
+  const name = data ? `your change to ‘${data.name}’` : "your deletion";
+  const reason =
+    stopped === "access"
+      ? `You don't have access to change ${title} any more.`
+      : stopped === "changed"
+        ? `The event changed in ${title} while you were offline.`
+        : `Couldn't save to ${title}.`;
+  return (
+    <section className="cal-shared-consent" aria-label="Unsent calendar change">
+      <p role="alert">
+        {reason} We kept {name} {queue.kept ? "on this device" : "in this tab"}.
+      </p>
+      <div>
+        {data && (
+          <Button
+            onClick={() => {
+              const { uid: _uid, retainFrom: _source, ...fields } = data;
+              const copy = { ...fields, inCalendar: "" };
+              editing?.startDraft(copy);
+              router.push(newEventHref(copy, calendarHref("week", dateKey(data.start))));
+            }}
+          >
+            Save a copy…
+          </Button>
+        )}
+        {stopped !== "changed" && (queue === personal || row?.calendar?.shared?.canEdit) && (
+          <Button variant="outline" onClick={() => void queue.review(url, "retry")}>
+            Try again
+          </Button>
+        )}
+        <Button variant="ghost" onClick={() => setDiscard(true)}>
+          Discard change…
+        </Button>
+      </div>
+      <AlertDialog open={discard} onOpenChange={setDiscard}>
+        <AlertDialogContent>
+          <AlertDialogTitle>Discard {name}?</AlertDialogTitle>
+          <AlertDialogDescription>
+            This removes the unsent change from this device. It can't be undone. The calendar stays
+            as it is.
+          </AlertDialogDescription>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction onClick={() => void queue.review(url, "discard")}>
+            Discard change
+          </AlertDialogAction>
+        </AlertDialogContent>
+      </AlertDialog>
+    </section>
+  );
+}
+
+export function SharedCalendarsConsent() {
+  return (
+    <>
+      <UnsentChange />
+      <Consent />
+    </>
   );
 }

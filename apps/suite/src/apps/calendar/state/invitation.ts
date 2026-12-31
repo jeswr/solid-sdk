@@ -38,12 +38,21 @@ export function linkedInvitation(
   return invitation;
 }
 
-export function invitationHref(
+export function guestInvitationDocument(
   entry: { url: string; uid: string | undefined },
   storageUrl: string,
 ): string | undefined {
   const invitation = linkedInvitation(entry, storageUrl);
   if (!invitation || podScopedUrl(storageUrl, invitation)) return undefined;
+  return invitation;
+}
+
+export function invitationHref(
+  entry: { url: string; uid: string | undefined },
+  storageUrl: string,
+): string | undefined {
+  const invitation = guestInvitationDocument(entry, storageUrl);
+  if (!invitation) return undefined;
   return `/events?${new URLSearchParams({ show: "invited", invitation: encodeRef(invitation) })}`;
 }
 

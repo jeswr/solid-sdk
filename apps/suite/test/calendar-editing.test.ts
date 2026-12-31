@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 import { describe, expect, it } from "vitest";
 import {
   type CalendarEvent,
@@ -13,6 +14,7 @@ import {
   eventDocument,
   planSeriesEdit,
   quickDraft,
+  reviewChanges,
   timeUnread,
 } from "../src/apps/calendar/state/editing";
 import type { CalendarInfo } from "../src/apps/calendar/state/view";
@@ -53,6 +55,53 @@ const zoned: CalendarEvent = {
 function occurrences(e: CalendarEvent) {
   return expandEvent(e, new Date("2026-10-01"), new Date("2026-12-01"), zone);
 }
+describe("reviewing a newer version", () => {
+  const before = { ...timed, recurrence: undefined, description: "Original", location: "Library" };
+  const later = {
+    ...before,
+    name: "The other title",
+    description: undefined,
+    location: "Park",
+    start: new Date("2026-10-19T13:30:09Z"),
+    end: new Date("2026-10-19T14:30:09Z"),
+    timeZone: "Europe/London",
+    reminders: [{ triggerOffset: "-PT15M" }],
+  };
+  it("keeps all the latest untouched details, including removals, and the words typed here", () => {
+    const draft = { ...before, name: "My title" };
+    const result = reviewChanges(before, later, draft, false);
+    expect(result.event).toEqual({ ...later, name: "My title" });
+    expect(result.fields).toEqual(["name", "location", "description", "reminders"]);
+    expect(result.takeDates).toBe(true);
+    expect(result.blocked).toBe(false);
+    expect(draft).toEqual({ ...before, name: "My title" });
+  });
+  it("keeps a time or zone edited here, and the date picked from a series", () => {
+    expect(reviewChanges(before, later, before, true).takeDates).toBe(false);
+    expect(
+      reviewChanges(before, later, { ...before, timeZone: "Asia/Tokyo" }, false).event.start,
+    ).toEqual(before.start);
+    const occurrence = { ...timed, start: new Date("2026-10-25T09:00Z") };
+    expect(reviewChanges(timed, { ...timed, name: "Changed" }, occurrence, false)).toMatchObject({
+      event: { ...occurrence, name: "Changed" },
+      dates: false,
+      blocked: false,
+    });
+  });
+  it("never applies the old form to another event, calendar or changed series", () => {
+    for (const latest of [
+      { ...later, uid: "other" },
+      { ...later, inCalendar: "https://example.org/other#it" },
+      timed,
+    ]) {
+      expect(reviewChanges(before, latest, before, false)).toMatchObject({
+        blocked: true,
+        event: before,
+      });
+    }
+    expect(reviewChanges(timed, before, timed, false).blocked).toBe(true);
+  });
+});
 describe("Calendar references and quick drafts", () => {
   it("round-trips opaque document refs and rejects off-container targets", () => {
     expect(decodeEventRef(encodeRef(url), root, calendars)).toBe(url);

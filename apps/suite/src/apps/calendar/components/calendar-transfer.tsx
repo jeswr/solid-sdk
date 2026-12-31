@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
 import {
@@ -15,12 +16,18 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { MoreHorizontal } from "lucide-react";
-import { createContext, type ReactNode, useContext, useRef, useState } from "react";
+import { createContext, memo, type ReactNode, useContext, useRef, useState } from "react";
 import { dateLocale } from "@/lib/dates";
 import { useHandedFile } from "@/lib/handed-file";
 import { useCalendarState, useEventMutations } from "../state/calendar-context";
 import { FIRST_CALENDAR, FIRST_CHOICE } from "../state/first-calendar";
-import { exportCalendar, importCalendar, importEvents } from "../state/transfer";
+import {
+  existingUids,
+  exportCalendar,
+  importCalendar,
+  importDocument,
+  importEvents,
+} from "../state/transfer";
 import { type CalendarInfo, dateKey, localDate } from "../state/view";
 import { CalendarSelect, useCalendarEditing } from "./event-editor";
 import { CalendarDialog, DeleteCalendar } from "./manage-calendar";
@@ -37,8 +44,54 @@ const startDay = () =>
     year: "numeric",
   });
 const events = (count: number) => `${count} ${count === 1 ? "event" : "events"}`;
+// A long preview needn't be drawn again on every progress update.
+const Preview = memo(function Preview({ parsed }: { parsed: ReturnType<typeof importCalendar> }) {
+  const [limit, setLimit] = useState(100);
+  const day = startDay();
+  return (
+    <>
+      <p>
+        {events(parsed.events.length)}
+        {parsed.skipped > 0 && ` · ${parsed.skipped} left out`}
+      </p>
+      {!!parsed.events.length && (
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: a list that scrolls must take focus to be scrolled by keyboard
+        <ul className="cal-import-list" aria-label="Events to import" tabIndex={0}>
+          {parsed.events.slice(0, limit).map((event) => (
+            <li key={event.uid}>
+              <span dir="auto">{event.name}</span>
+              <span className="cal-muted">{day.format(localDate(dateKey(event.start)))}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {parsed.events.length > limit && (
+        <Button type="button" variant="outline" onClick={() => setLimit(limit + 100)}>
+          Show more events ({limit} of {parsed.events.length})
+        </Button>
+      )}
+      {!!parsed.warnings.length && (
+        <ul aria-label="Import warnings">
+          {parsed.warnings.map((w, i) => (
+            <li key={String(i)}>
+              {w === "Invalid IANA time zone" ? (
+                <details>
+                  <summary>The time zone wasn't recognised.</summary>
+                  {w}
+                </details>
+              ) : (
+                w
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+});
 export function CalendarTransferProvider({ children }: { children: ReactNode }) {
-  const { calendars, prefs, writable, createFirst } = useCalendarState();
+  const { calendars, prefs, writable, createFirst, track, writes, importBatch } =
+    useCalendarState();
   const editing = useCalendarEditing();
   const picker = useRef<HTMLInputElement>(null);
   const [calendar, setCalendar] = useState("");
@@ -61,17 +114,10 @@ export function CalendarTransferProvider({ children }: { children: ReactNode }) 
     try {
       if (!files.length || files.some((f) => !/\.ics$/i.test(f.name) || f.size > 5 * 1024 * 1024))
         throw new Error("Choose .ics files up to 5 MB each.");
-      const results = await Promise.all(
-        files.map(async (f) =>
-          importCalendar(await f.text(), Intl.DateTimeFormat().resolvedOptions().timeZone),
-        ),
+      const contents = await Promise.all(
+        files.map(async (f) => ({ name: f.name, text: await f.text() })),
       );
-      setParsed({
-        events: results.flatMap((r) => r.events),
-        timeZones: results.flatMap((r) => r.timeZones),
-        warnings: results.flatMap((r) => r.warnings),
-        skipped: results.reduce((n, r) => n + r.skipped, 0),
-      });
+      setParsed(importCalendar(contents, Intl.DateTimeFormat().resolvedOptions().timeZone));
       setCalendar(
         target
           ? `${target.replace(/#it$/, "")}#it`
@@ -100,6 +146,7 @@ export function CalendarTransferProvider({ children }: { children: ReactNode }) 
         aria-label="Import ICS file"
         type="file"
         accept=".ics,text/calendar"
+        multiple
         hidden
         onChange={(e) => {
           const files = Array.from(e.target.files ?? []);
@@ -116,41 +163,23 @@ export function CalendarTransferProvider({ children }: { children: ReactNode }) 
         <DialogContent className="cal-import-dialog">
           <DialogTitle>Import calendar events</DialogTitle>
           <DialogDescription>Check the events and choose their calendar.</DialogDescription>
-          {parsed && (
-            <p>
-              {events(parsed.events.length)}
-              {parsed.skipped > 0 && ` · ${parsed.skipped} left out`}
-            </p>
+          {parsed && <Preview parsed={parsed} />}
+          {!result && (
+            <fieldset disabled={progress !== undefined} className="cal-import-target">
+              <CalendarSelect label="Target calendar" value={calendar} onChange={setCalendar} />
+            </fieldset>
           )}
-          {!!parsed?.events.length && (
-            // biome-ignore lint/a11y/noNoninteractiveTabindex: a list that scrolls must take focus to be scrolled by keyboard
-            <ul className="cal-import-list" aria-label="Events to import" tabIndex={0}>
-              {parsed.events.map((event, i) => (
-                <li key={String(i)}>
-                  <span dir="auto">{event.name}</span>
-                  <span className="cal-muted">
-                    {startDay().format(localDate(dateKey(event.start)))}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-          {!!parsed?.warnings.length && (
-            <ul aria-label="Import warnings">
-              {parsed.warnings.map((w, i) => (
-                <li key={String(i)}>{w}</li>
-              ))}
-            </ul>
-          )}
-          <CalendarSelect label="Target calendar" value={calendar} onChange={setCalendar} />
           {error && <p role="alert">{error}</p>}
           {progress !== undefined && (
             <p role="status" aria-live="polite">
               {result
-                ? `${events(result.imported)} imported${result.failed.length ? `, ${result.failed.length} failed` : ""}`
-                : `Importing ${progress} of ${parsed?.events.length ?? 0}…`}
+                ? `${events(result.imported)} imported${result.duplicates ? `, ${result.duplicates} already in this calendar` : ""}${result.failed.length ? `, ${result.failed.length} failed` : ""}`
+                : progress < 0
+                  ? "Checking for existing events…"
+                  : `Importing ${progress} of ${parsed?.events.length ?? 0}…`}
             </p>
           )}
+          {result?.refused && <p role="alert">You don't have access to save these events.</p>}
           {!!result?.failed.length && (
             <ul aria-label="Failed imports">
               {result.failed.map((name, i) => (
@@ -173,7 +202,7 @@ export function CalendarTransferProvider({ children }: { children: ReactNode }) 
                       setError("Choose a calendar.");
                       return;
                     }
-                    setProgress(0);
+                    setProgress(-1);
                     try {
                       target ??= await createFirst();
                     } catch (failure) {
@@ -181,19 +210,35 @@ export function CalendarTransferProvider({ children }: { children: ReactNode }) 
                       setError((failure as Error).message);
                       return;
                     }
-                    const { url, container, shared } = target;
-                    const summary = await importEvents(
-                      parsed.events,
-                      (event) =>
-                        mutations.create(new URL(`${crypto.randomUUID()}.ttl`, container).href, {
-                          ...event,
-                          inCalendar: `${url}#it`,
-                          uid: crypto.randomUUID(),
-                        }),
-                      setProgress,
-                    );
-                    if (!shared) editing?.remember(url);
-                    setResult(summary);
+                    const destination = target;
+                    try {
+                      const existing = await track((account) =>
+                        existingUids(account, destination, writes),
+                      );
+                      setProgress(0);
+                      const summary = await importBatch(destination, () =>
+                        importEvents(
+                          parsed.events,
+                          (event) =>
+                            mutations.create(importDocument(destination, event.uid), {
+                              ...event,
+                              inCalendar: `${destination.url}#it`,
+                            }),
+                          setProgress,
+                          existing,
+                        ),
+                      );
+                      if (!destination.shared && summary.imported)
+                        editing?.remember(destination.url);
+                      setResult(summary);
+                    } catch (failure) {
+                      setProgress(undefined);
+                      setError(
+                        Object(failure).status === 403
+                          ? "You don't have access to this calendar."
+                          : "Couldn't check for events already in this calendar. Please try again.",
+                      );
+                    }
                   }}
                 >
                   Import
@@ -298,7 +343,12 @@ export function CalendarMenu({ calendar }: { calendar: CalendarInfo }) {
                 anchor.remove();
                 setTimeout(() => URL.revokeObjectURL(blob), 1000);
               },
-              () => toast.error("Couldn't export this calendar. Please retry."),
+              (error) =>
+                toast.error(
+                  Object(error).status === 403
+                    ? "You don't have access to this calendar."
+                    : "Couldn't export this calendar. Please retry.",
+                ),
             );
           }}
         >

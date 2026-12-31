@@ -463,6 +463,41 @@ export function withSourceCalendar(
   const inCalendar = source?.shared ? held : (item.data.inCalendar ?? held);
   return { ...item, data: { ...item.data, inCalendar } };
 }
+const datesOf = ({ start, end, timeZone, recurrence }: CalendarEvent) =>
+  JSON.stringify([start, end, timeZone, recurrence]);
+
+/** Rebase an open form on a newer version. Only take fields the person left alone.
+ * The start, end, zone and repeat rule belong together. A changed series may no longer
+ * contain the occurrence being edited, so it needs a new choice from the calendar. */
+export function reviewChanges(
+  before: CalendarEvent,
+  latest: CalendarEvent,
+  draft: CalendarEvent,
+  editedWhen: boolean,
+) {
+  const fields = (["name", "location", "description", "reminders"] as const).filter(
+    (key) => JSON.stringify(before[key]) !== JSON.stringify(latest[key]),
+  );
+  const dates = datesOf(before) !== datesOf(latest);
+  const blocked =
+    before.uid !== latest.uid ||
+    before.inCalendar !== latest.inCalendar ||
+    (dates && Boolean(before.recurrence || latest.recurrence));
+  const event = { ...draft };
+  const takeDates = dates && !editedWhen && datesOf(before) === datesOf(draft);
+  if (!blocked) {
+    for (const key of fields) {
+      if (JSON.stringify(draft[key]) === JSON.stringify(before[key]))
+        Object.assign(event, { [key]: latest[key] });
+    }
+    if (takeDates) {
+      event.start = latest.start;
+      event.end = latest.end;
+      event.timeZone = latest.timeZone;
+    }
+  }
+  return { event, fields, latest, dates, takeDates, blocked };
+}
 /** The stored event, or undefined when there is none there any more. */
 export async function storedEvent(
   account: CalendarAccount,
@@ -486,7 +521,9 @@ export async function occurrenceSource(
   if (!data.recurrence) return withSourceCalendar({ url, etag, data }, calendars);
   const local = localEventItem(url, writes);
   const item =
-    local === undefined ? await storedEvent(accountHolding(account, calendars, url), url) : local;
+    local === undefined
+      ? await storedEvent(calendarHolding(calendars, url)?.shared?.reader ?? account, url)
+      : local;
   if (!item) throw new Error("This event is no longer here.");
   return withSourceCalendar(item, calendars);
 }

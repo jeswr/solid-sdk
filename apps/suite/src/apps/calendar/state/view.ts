@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 
 import { durationMilliseconds } from "@jeswr/solid-scheduling/events";
 import { type SuiteToken, tokens } from "@jeswr/suite-ui/tokens";
@@ -63,6 +64,8 @@ export interface SharedFrom {
   owner?: string;
   /** Whether this account may add, change and delete events there. */
   canEdit: boolean;
+  /** Last known access while offline. Only a fresh answer can authorise sending a change. */
+  savedAccess?: true;
   /** What its documents are saved with: scoped to where it is kept. */
   account: CalendarAccount;
   /** The same, reading through the copy this device keeps for offline use. */

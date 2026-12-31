@@ -1,6 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import "./helpers/british-dates";
+import { createEventsRepository, EVENT_STATUS } from "@jeswr/solid-events";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { FRIENDS_ROOT } from "../src/lib/demo-pod/constants";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -8,7 +10,7 @@ import { seedFriendsPod } from "../src/lib/demo-pod/seed-friends";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { OWN, READER, type SolidSession, THEIRS, twoPeople } from "./calendar-shared-pods";
 import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
-import { ALICE } from "./forms-pod";
+import { ALICE, ROOT } from "./forms-pod";
 
 const mocks = vi.hoisted(() => ({
   session: undefined as PodSession | undefined,
@@ -39,12 +41,15 @@ import { CalendarScreen } from "../src/apps/calendar/components/calendar-views";
 import { CalendarEditorRoute } from "../src/apps/calendar/components/event-editor";
 import { SharedCalendarPage } from "../src/apps/calendar/components/shared-calendar";
 import { type CalendarEvent, calendarIO } from "../src/apps/calendar/lib/model";
+import { entryDocumentName } from "../src/apps/calendar/state/add-to-calendar";
 import { addCalendar } from "../src/apps/calendar/state/added";
 import { useEventMutations } from "../src/apps/calendar/state/calendar-context";
 import { discoverCalendars } from "../src/apps/calendar/state/repository";
 import { SHARED_REFRESH_MS } from "../src/apps/calendar/state/shared-calendars";
 import { sharedCalendarHref } from "../src/apps/calendar/state/shared-link";
+import { sharedOutboxKey } from "../src/apps/calendar/state/shared-outbox";
 import { type CalendarView, PALETTE } from "../src/apps/calendar/state/view";
+import * as transport from "../src/apps/events/state/transport";
 import { encodeRef } from "../src/lib/refs";
 
 type Pods = Awaited<ReturnType<typeof twoPeople>>;
@@ -146,6 +151,73 @@ const submit = (form: Element | null | undefined) =>
 /** Agree at once for every calendar that waits for it. */
 const openAll = () => press("Open with your account");
 const form = () => document.querySelector<HTMLElement>(".cal-editor-page");
+
+it("checks just the private invitation from Calendar on a fresh device and offers the host's new time", async () => {
+  const host = createDemoPod({ root: ROOT });
+  const repository = createEventsRepository({
+    fetch: host.fetch,
+    storageRoot: ROOT,
+    owner: ALICE,
+    demo: true,
+  });
+  const created = new Date("2026-10-01T00:00Z");
+  const invitation = await repository.create({
+    name: "Lunch at the pier",
+    organizer: ALICE,
+    startDate: new Date("2026-11-04T16:45Z"),
+    eventStatus: EVENT_STATUS.scheduled,
+    visibility: "invitees",
+    guestListVisible: false,
+    publication: "published",
+    created,
+    modified: created,
+  });
+  // In-memory transport. The session still enforces exact per-address consent.
+  vi.spyOn(transport, "invitationFetch").mockReturnValue(session.fetch);
+  const uid = `${invitation.url}#it`;
+  const url = `${OWN}calendar/personal/${entryDocumentName(uid)}`;
+  const io = calendarIO(session.fetch, OWN);
+  const note = "Bring my spare glasses";
+  await io.saveEvent(
+    url,
+    { ...meeting, name: "My lunch", uid, description: note },
+    { create: true },
+  );
+  pods.hooks.intercept = async (method, address) =>
+    address === invitation.url
+      ? pods.granted.has(address)
+        ? host.fetch(address, { method })
+        : new Response(null, { status: 401 })
+      : undefined;
+  await mount(screen());
+  await until(() => events("My lunch").length === 1);
+  expect(pods.sent.some((request) => request.url === invitation.url)).toBe(false);
+  const open = async () => click(await until(() => events("My lunch")[0]));
+  await open();
+  const first = await until(() => labelled("Invitation time"));
+  expect(first.textContent).toContain("You don't have access");
+  expect(pods.grants).toEqual([]);
+  await press("Open with your account", first);
+  const panel = await until(() => button("Update time") && labelled("Invitation time"));
+  expect(pods.grants).toEqual([invitation.url]);
+  expect(panel.textContent).toMatch(/In your calendar.*14:00.*On the invitation.*16:45/);
+  await press("Keep my time", panel);
+  expect((await io.loadEvent(url))?.data.start).toEqual(meeting.start);
+  await press("Close event details");
+  await open();
+  await press("Update time");
+  await until(() => !document.querySelector(".cal-details"));
+  await until(() => events("My lunch")[0]?.getAttribute("aria-label")?.includes("16:45"));
+  expect((await io.loadEvent(url))?.data).toMatchObject({
+    name: "My lunch",
+    description: note,
+    reminders: meeting.reminders,
+    start: invitation.startDate,
+  });
+  expect(pods.sent.filter((r) => r.url === invitation.url).every((r) => r.method === "GET")).toBe(
+    true,
+  );
+});
 
 it("asks once for every added calendar after a sign-in, while the person's own stands", async () => {
   const team = await added("Team", "viewer");
@@ -383,6 +455,26 @@ it("saves a new event in a calendar the person may change, chosen by them", asyn
   expect(await names(team.folder)).toEqual(["Allotment meeting", "Seed swap"]);
   expect(localStorage.getItem(`suite:calendar:last:${READER}`) ?? "").not.toContain(team.url);
 });
+it("checks the shared calendar for duplicates and imports a whole file once", async () => {
+  const { team } = await editing();
+  const file =
+    "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:seeds\nSUMMARY:Seeds\nDTSTART;VALUE=DATE:20261106\nEND:VEVENT\nEND:VCALENDAR";
+  for (const outcome of ["1 event imported", "0 events imported, 1 already in this calendar"]) {
+    const input = labelled("Import ICS file") as HTMLInputElement;
+    Object.defineProperty(input, "files", {
+      configurable: true,
+      value: [{ name: "seeds.ics", size: file.length, text: async () => file }],
+    });
+    await act(() => input.dispatchEvent(new Event("change", { bubbles: true })));
+    const dialog = await until(() => document.querySelector<HTMLElement>(".cal-import-dialog"));
+    await change(labelled("Target calendar", dialog), `${team.url}#it`);
+    await press("Import", dialog);
+    await until(() => dialog.querySelector('[role="status"]')?.textContent === outcome);
+    await press("Done", dialog);
+    await until(() => !document.querySelector(".cal-import-dialog"));
+  }
+  expect(await names(team.folder)).toEqual(["Allotment meeting", "Seeds"]);
+});
 it("changes, moves and deletes an event there", async () => {
   const { team, view } = await editing();
   const url = `${team.folder}meeting.ttl`;
@@ -528,6 +620,284 @@ it("needs a connection to change someone else's calendar, and leaves nothing wai
   await settle(300);
   expect(pods.sent.filter(({ method }) => method === "PUT")).toEqual([]);
   expect((await pods.alice.loadEvent(url))?.data.name).toBe("Allotment meeting");
+});
+
+const waiting = () => JSON.parse(localStorage.getItem(sharedOutboxKey(session)) ?? "{}").writes;
+it("lets the person keep an edit when the connection drops at the instant they press Save", async () => {
+  const { team, view } = await editing();
+  const url = `${team.folder}meeting.ttl`;
+  mocks.path = `/calendar/e/${encodeRef(url)}`;
+  await view.render(editor(encodeRef(url)));
+  const loaded = await until(() => form());
+  await change(labelled("Title", loaded), "Bring seedlings");
+  // The browser has not delivered the offline event yet.
+  const online = vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+  await submit(loaded.querySelector("form"));
+  await until(() => loaded.textContent?.includes("Save again to keep your change on this device"));
+  expect(waiting()).toEqual([]);
+  await submit(loaded.querySelector("form"));
+  await until(() => mocks.router.push.mock.calls.length > 0);
+  expect(waiting()).toMatchObject([{ kind: "update", data: { name: "Bring seedlings" } }]);
+  expect((await pods.alice.loadEvent(url))?.data.name).toBe(meeting.name);
+  online.mockReturnValue(true);
+  await act(() => window.dispatchEvent(new window.Event("online")));
+  await until(() => !waiting().length);
+  expect((await pods.alice.loadEvent(url))?.data.name).toBe("Bring seedlings");
+});
+async function disconnected() {
+  const online = vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+  pods.hooks.intercept = async () => {
+    throw new TypeError("No connection");
+  };
+  await act(() => window.dispatchEvent(new window.Event("offline")));
+  return async (intercept?: Pods["hooks"]["intercept"]) => {
+    if (intercept) pods.hooks.intercept = intercept;
+    else delete pods.hooks.intercept;
+    online.mockReturnValue(true);
+    await act(() => window.dispatchEvent(new window.Event("online")));
+  };
+}
+async function changeOffline(view: Awaited<ReturnType<typeof mount>>, url: string, title: string) {
+  mocks.path = `/calendar/e/${encodeRef(url)}`;
+  mocks.router.push.mockReset();
+  await view.render(editor(encodeRef(url)));
+  const loaded = await until(() => form());
+  expect(loaded.textContent).toContain("Changes stay on this device");
+  await change(labelled("Title", loaded), title);
+  await submit(loaded.querySelector("form"));
+  await until(() => mocks.router.push.mock.calls.length > 0);
+  expect(text()).toContain("Saved on this device, will sync");
+  mocks.path = "/calendar/week";
+  await view.render(screen());
+  await until(() => events(title).length === 1);
+}
+it("remembers each calendar's own editing permission while another is still opening", async () => {
+  const fast = await added("Early", "editor");
+  const slow = await added("Later", "viewer", { meeting: dayOut });
+  const publicEvent = { ...dayOut, name: "Open garden" };
+  const last = await added("Garden", "link", { garden: publicEvent });
+  const firstAnswer = deferred<void>();
+  const wait = deferred<void>();
+  pods.hooks.intercept = async (method, url) => {
+    if (method === "HEAD" && url === last.folder) await firstAnswer.promise;
+    if (method === "HEAD" && url === slow.folder && pods.granted.has(slow.folder))
+      await wait.promise;
+    return undefined;
+  };
+  const view = await mount(screen());
+  await until(
+    () => text().includes("Early") && text().includes("Later") && text().includes("are private"),
+  );
+  await openAll();
+  await until(() => events("Allotment meeting").length === 1);
+  const key = Object.keys(localStorage).find((key) => key.endsWith("\u0000editable"));
+  if (!key) throw new Error("Missing editable calendars");
+  expect(JSON.parse(localStorage.getItem(key) ?? "[]")).toEqual([fast.url]);
+  await act(() => wait.resolve());
+  await until(() => events(dayOut.name).length === 1);
+  expect(JSON.parse(localStorage.getItem(key) ?? "[]")).toEqual([fast.url]);
+  // The link calendar has not answered even the first, anonymous request yet.
+  expect(events(publicEvent.name)).toHaveLength(0);
+  await act(() => firstAnswer.resolve());
+  await until(() => events(publicEvent.name).length === 1);
+  expect(JSON.parse(localStorage.getItem(key) ?? "[]")).toEqual([fast.url]);
+  await view.unmount();
+});
+it("confirms that a shared deletion is permanent before keeping it offline and sending it once", async () => {
+  const { team } = await editing();
+  const url = `${team.folder}meeting.ttl`;
+  const reconnect = await disconnected();
+  pods.sent.length = 0;
+  await click(await until(() => events(meeting.name)[0]));
+  await press("Delete", await until(() => document.querySelector(".cal-details")));
+  const confirm = await until(() => document.querySelector('[role="alertdialog"]'));
+  expect(confirm.textContent).toContain("can't be brought back");
+  await press("Delete", confirm);
+  await until(() => events(meeting.name).length === 0);
+  expect(waiting()).toMatchObject([{ kind: "delete", url }]);
+  expect((await pods.alice.loadEvent(url))?.data.name).toBe(meeting.name);
+  expect(pods.sent.filter((r) => r.method === "DELETE")).toEqual([]);
+  await reconnect();
+  await until(() => !waiting().length);
+  expect(pods.sent.filter((r) => r.method === "DELETE" && r.url === url)).toHaveLength(1);
+  expect(await names(team.folder)).toEqual([]);
+});
+it("opens an event from the saved copy offline and sends both edits in order on reconnect", async () => {
+  const { team, view } = await editing();
+  const url = `${team.folder}meeting.ttl`;
+  const reconnect = await disconnected();
+  pods.sent.length = 0;
+  await changeOffline(view, url, "Plot meeting");
+  await changeOffline(view, url, "Seeds and plots");
+  expect(waiting()).toHaveLength(2);
+  expect(pods.sent.some(({ method }) => method === "PUT")).toBe(false);
+  expect((await pods.alice.loadEvent(url))?.data.name).toBe(meeting.name);
+  await reconnect();
+  await until(() => !waiting().length);
+  expect((await pods.alice.loadEvent(url))?.data.name).toBe("Seeds and plots");
+  const sent = pods.sent.filter((r) => r.url === url && r.method === "PUT");
+  expect(sent).toHaveLength(2);
+  expect(new Headers(sent[0]?.init.headers).get("if-match")).not.toBe(
+    new Headers(sent[1]?.init.headers).get("if-match"),
+  );
+});
+it("reopens a previously editable calendar offline but never uses saved access to send a change", async () => {
+  const { team, view } = await editing();
+  const url = `${team.folder}meeting.ttl`;
+  await settle();
+  await view.unmount();
+  pods.granted.clear();
+  session = pods.session();
+  mocks.session = session;
+  const reconnect = await disconnected();
+  const again = await mount(screen());
+  await until(() => events(meeting.name).length === 1);
+  await changeOffline(again, url, "Weekend plans");
+  pods.sent.length = 0;
+  await reconnect();
+  await until(() =>
+    text().includes("Open Team with your account to send the changes saved on this device."),
+  );
+  expect(pods.sent.filter(({ url, who }) => url.startsWith(THEIRS) && who)).toEqual([]);
+  expect((await pods.alice.loadEvent(url))?.data.name).toBe(meeting.name);
+  await openAll();
+  await until(() => !waiting().length);
+  expect((await pods.alice.loadEvent(url))?.data.name).toBe("Weekend plans");
+});
+it("keeps an offline event on this device until the reader opens that calendar again with their account", async () => {
+  const { team, view } = await editing();
+  const reconnect = await disconnected();
+  mocks.path = "/calendar/e/new";
+  mocks.extra = { start: "2026-11-06", end: "2026-11-07" };
+  await view.render(editor("new"));
+  const loaded = await until(() => form());
+  await change(labelled("Title", loaded), "Seed swap");
+  await change(labelled("Calendar", loaded), `${team.url}#it`);
+  await submit(loaded.querySelector("form"));
+  await until(() => mocks.router.push.mock.calls.length > 0);
+  expect(waiting()).toMatchObject([{ kind: "create", data: { name: "Seed swap" } }]);
+  await view.unmount();
+  pods.granted.clear();
+  pods.sent.length = 0;
+  session = pods.session();
+  mocks.session = session;
+  await reconnect();
+  mocks.path = "/calendar/week";
+  mocks.extra = {};
+  await mount(screen());
+  await until(() =>
+    text().includes("Open Team with your account to send the changes saved on this device."),
+  );
+  expect(pods.sent.filter(({ url, who }) => url.startsWith(THEIRS) && who)).toEqual([]);
+  expect(await names(team.folder)).toEqual([meeting.name]);
+  await openAll();
+  await until(() => !waiting().length);
+  expect(await names(team.folder)).toEqual([meeting.name, "Seed swap"]);
+  expect(
+    pods.sent.filter(({ method, url }) => url.startsWith(THEIRS) && method === "PUT"),
+  ).toHaveLength(1);
+});
+it("waits for the new permission check on reconnect, even with this page still open", async () => {
+  const { team, view } = await editing();
+  const url = `${team.folder}meeting.ttl`;
+  const reconnect = await disconnected();
+  await changeOffline(view, url, "Pending review");
+  const wait = deferred<void>();
+  pods.sent.length = 0;
+  await reconnect(async (method, address) => {
+    if (method === "HEAD" && address === team.folder) {
+      await wait.promise;
+      return new Response(null, { status: 403 });
+    }
+    return undefined;
+  });
+  await until(() => pods.sent.some((r) => r.method === "HEAD" && r.url === team.folder));
+  expect(waiting()).toMatchObject([{ kind: "update", data: { name: "Pending review" } }]);
+  await act(() => wait.resolve());
+  const notice = await until(() => labelled("Unsent calendar change"));
+  expect(notice.textContent).toContain("You don't have access to change Team any more.");
+  expect(notice.textContent).toContain("Pending review");
+  expect(pods.sent.filter((r) => r.url === url && r.method === "PUT")).toEqual([]);
+  expect((await pods.alice.loadEvent(url))?.data.name).toBe(meeting.name);
+});
+it("keeps a draft available when a private calendar refuses access after a restart", async () => {
+  const { team, view } = await editing();
+  const url = `${team.folder}meeting.ttl`;
+  const reconnect = await disconnected();
+  await changeOffline(view, url, "Check my notes");
+  await view.unmount();
+  pods.granted.clear();
+  session = pods.session();
+  mocks.session = session;
+  await reconnect();
+  const reopened = await mount(screen());
+  await until(() => text().includes("Open Team with your account to send"));
+  pods.sent.length = 0;
+  pods.hooks.intercept = async (_method, address) =>
+    address.startsWith(THEIRS) ? new Response(null, { status: 403 }) : undefined;
+  await openAll();
+  const notice = await until(() => labelled("Unsent calendar change"));
+  expect(notice.textContent).toContain("You don't have access to change Team any more.");
+  expect(button("Save a copy…", notice)).toBeTruthy();
+  expect(waiting()).toMatchObject([{ stopped: "access", data: { name: "Check my notes" } }]);
+  expect(pods.sent.filter((r) => r.url === url && r.method === "PUT")).toEqual([]);
+  mocks.path = `/calendar/e/${encodeRef(url)}`;
+  await reopened.render(editor(encodeRef(url)));
+  await until(() => text().includes("You don't have access to Team."));
+  expect(waiting()).toHaveLength(1);
+});
+it("keeps the draft and offers a personal copy if the owner withdrew editing while offline", async () => {
+  const { team, view } = await editing();
+  const url = `${team.folder}meeting.ttl`;
+  const reconnect = await disconnected();
+  await changeOffline(view, url, "Notes for my plot");
+  await team.adapter.setPerson(team.url, READER, "viewer", { narrowOnly: true });
+  await reconnect();
+  const notice = await until(() => labelled("Unsent calendar change"));
+  expect(notice.textContent).toContain("You don't have access to change Team any more.");
+  expect(notice.textContent).toContain("Notes for my plot");
+  expect(waiting()).toMatchObject([{ stopped: "access", data: { name: "Notes for my plot" } }]);
+  expect((await pods.alice.loadEvent(url))?.data.name).toBe(meeting.name);
+  await until(() => events(meeting.name).length === 1);
+  await press("Save a copy…", notice);
+  expect(mocks.router.push).toHaveBeenLastCalledWith(expect.stringContaining("/calendar/e/new?"));
+  mocks.path = "/calendar/e/new";
+  await view.render(editor("new"));
+  const loaded = await until(() => form());
+  expect((labelled("Title", loaded) as HTMLInputElement).value).toBe("Notes for my plot");
+  await change(labelled("Calendar", loaded), `${PERSONAL}#it`);
+  await submit(loaded.querySelector("form"));
+  await until(() => mocks.router.push.mock.calls.length === 3);
+  mocks.path = "/calendar/week";
+  await view.render(screen());
+  await until(() => events("Notes for my plot").length === 1);
+  await press("Discard change…");
+  const confirm = await until(() => document.querySelector('[role="alertdialog"]'));
+  expect(confirm.textContent).toContain("can't be undone");
+  await press("Cancel", confirm);
+  expect(waiting()).toHaveLength(1);
+  await press("Discard change…");
+  await press("Discard change");
+  await until(() => !waiting().length);
+  expect(events("Notes for my plot")).toHaveLength(1);
+  expect((await pods.alice.loadEvent(url))?.data.name).toBe(meeting.name);
+});
+it("shows both versions when someone else has changed the shared event and never forces a retry", async () => {
+  const { team, view } = await editing();
+  const url = `${team.folder}meeting.ttl`;
+  const reconnect = await disconnected();
+  await changeOffline(view, url, "My plot");
+  const etag = (await pods.alice.loadEvent(url))?.etag;
+  if (!etag) throw new Error("Missing original version");
+  await pods.alice.saveEvent(url, { ...meeting, name: "Someone else's plan" }, { etag });
+  await reconnect();
+  const notice = await until(() => labelled("Unsent calendar change"));
+  expect(notice.textContent).toContain("The event changed in Team");
+  expect(notice.textContent).toContain("My plot");
+  expect(button("Try again", notice)).toBeUndefined();
+  await until(() => events("Someone else's plan").length === 1);
+  expect((await pods.alice.loadEvent(url))?.data.name).toBe("Someone else's plan");
+  expect(waiting()).toMatchObject([{ stopped: "changed" }]);
 });
 
 it("refuses a change to a calendar the person may only view, wherever it is asked for", async () => {

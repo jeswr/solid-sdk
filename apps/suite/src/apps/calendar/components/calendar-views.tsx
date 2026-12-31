@@ -7,6 +7,7 @@
 import {
   Button,
   EmptyState,
+  Input,
   LoadingSkeleton,
   Popover,
   PopoverContent,
@@ -39,7 +40,13 @@ import {
   monthRangeLabel,
 } from "../state/month-layout";
 import { findEvent, findReturnPlace, savedPlace } from "../state/return-focus";
-import { type SearchDay, searchEvents } from "../state/search";
+import {
+  FIRST_SEARCH_DAY,
+  LAST_SEARCH_DAY,
+  type SearchDay,
+  searchEvents,
+  searchRange,
+} from "../state/search";
 import { secondZoneColumn, useSecondZone } from "../state/second-zone";
 import { type DueTask, useDueTasks } from "../state/task-due";
 import { clockLabel, localZone } from "../state/time-zone";
@@ -1335,14 +1342,118 @@ function CalendarWarnings({ state }: { state: ReturnType<typeof useEventsInRange
     </div>
   );
 }
+function SearchDates({
+  query,
+  date,
+  range,
+}: {
+  query: string;
+  date: string;
+  range: ReturnType<typeof searchRange>;
+}) {
+  const router = useRouter();
+  const { from, to } = range;
+  const last = addDays(to, -1);
+  const [error, setError] = useState("");
+  const [firstDay, setFirst] = useState(from);
+  const [lastDay, setLast] = useState(last);
+  const format = new Intl.DateTimeFormat(dateLocale(), { dateStyle: "medium" });
+  const search = (start: string, end: string) => {
+    const next = searchRange(date, start, end);
+    if (next.error) {
+      setError(next.error);
+      return;
+    }
+    router.push(`/calendar/search?${new URLSearchParams({ q: query, from: start, to: end })}`);
+  };
+  return (
+    <div className="cal-search-dates">
+      <p className="cal-muted" aria-live="polite">
+        Searching events from {format.format(localDate(from))} to {format.format(localDate(last))}
+      </p>
+      {range.error && <p role="alert">{range.error} Showing the usual dates.</p>}
+      <div className="cal-actions">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={from <= FIRST_SEARCH_DAY}
+          onClick={() =>
+            search(
+              addMonths(from, -12) < FIRST_SEARCH_DAY ? FIRST_SEARCH_DAY : addMonths(from, -12),
+              addDays(from, -1),
+            )
+          }
+        >
+          Earlier year
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={last >= LAST_SEARCH_DAY}
+          onClick={() =>
+            search(to, to >= "9998-01-01" ? LAST_SEARCH_DAY : addDays(addMonths(to, 12), -1))
+          }
+        >
+          Later year
+        </Button>
+      </div>
+      <details>
+        <summary>Choose dates</summary>
+        <form
+          aria-label="Search dates"
+          onSubmit={(event) => {
+            event.preventDefault();
+            search(firstDay, lastDay);
+          }}
+        >
+          <label className="cal-field" htmlFor="cal-search-from">
+            From
+            <Input
+              id="cal-search-from"
+              type="date"
+              required
+              min={FIRST_SEARCH_DAY}
+              max={LAST_SEARCH_DAY}
+              value={firstDay}
+              onChange={(event) => {
+                setFirst(event.target.value);
+                setError("");
+              }}
+            />
+          </label>
+          <label className="cal-field" htmlFor="cal-search-to">
+            To
+            <Input
+              id="cal-search-to"
+              type="date"
+              required
+              min={FIRST_SEARCH_DAY}
+              max={LAST_SEARCH_DAY}
+              value={lastDay}
+              onChange={(event) => {
+                setLast(event.target.value);
+                setError("");
+              }}
+            />
+          </label>
+          <Button type="submit" size="sm">
+            Search dates
+          </Button>
+        </form>
+        {error && <p role="alert">{error}</p>}
+      </details>
+    </div>
+  );
+}
 export function CalendarSearch() {
   const params = useSearchParams();
   const { date } = useCalendarNavigation();
   const q = params.get("q")?.trim() ?? "";
-  const from = addMonths(date, -6);
-  const to = addMonths(date, 6);
+  const range = searchRange(date, params.get("from"), params.get("to"));
+  const { from, to } = range;
   const state = useEventsInRange(from, to);
-  const format = new Intl.DateTimeFormat(dateLocale(), { dateStyle: "medium" });
   const dayFormat = new Intl.DateTimeFormat(dateLocale(), {
     weekday: "short",
     day: "numeric",
@@ -1385,6 +1496,7 @@ export function CalendarSearch() {
     );
   return (
     <div className="cal-search-results">
+      <SearchDates key={`${from}|${to}`} query={q} date={date} range={range} />
       <CalendarWarnings state={state} />
       <HostedNotice />
       {renderAsync({
@@ -1408,9 +1520,6 @@ export function CalendarSearch() {
           </>
         ),
       })}
-      <p className="cal-muted">
-        Searching events from {format.format(localDate(from))} to {format.format(localDate(to))}
-      </p>
     </div>
   );
 }

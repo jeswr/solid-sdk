@@ -1,5 +1,35 @@
 // AUTHORED-BY Claude Opus 5.6
-import { dateKey, type Occurrence } from "./view";
+// AUTHORED-BY GPT-6.3 Astra
+import { addDays, addMonths, dateKey, localDate, type Occurrence } from "./view";
+
+// The view warms two extra months on either side. Leave room at the ends of the date picker.
+export const FIRST_SEARCH_DAY = "0002-01-01";
+export const LAST_SEARCH_DAY = "9998-12-31";
+const valid = (day: string) =>
+  /^\d{4}-\d{2}-\d{2}$/.test(day) &&
+  day >= FIRST_SEARCH_DAY &&
+  day <= LAST_SEARCH_DAY &&
+  dateKey(localDate(day)) === day;
+
+/** Keep recurrence expansion bounded to the same year at a time as the initial search.
+ * Both the date picker and the address include the last day. The range reader excludes it. */
+export function searchRange(date: string, first: string | null, last: string | null) {
+  const centre =
+    date < FIRST_SEARCH_DAY ? "0002-07-01" : date > LAST_SEARCH_DAY ? "9998-07-01" : date;
+  const from = addMonths(centre, -6);
+  const to = addMonths(centre, 6);
+  const fallback = {
+    from: from < FIRST_SEARCH_DAY ? FIRST_SEARCH_DAY : from,
+    to: to > "9999-01-01" ? "9999-01-01" : to,
+    error: "",
+  };
+  if (first === null && last === null) return fallback;
+  if (!first || !last || !valid(first) || !valid(last))
+    return { ...fallback, error: "Enter a start and end date." };
+  if (first > last) return { ...fallback, error: "The end date can't be before the start." };
+  if (last >= addDays(first, 366)) return { ...fallback, error: "Search up to a year at a time." };
+  return { from: first, to: addDays(last, 1), error: "" };
+}
 
 export interface SearchDay {
   day: string;

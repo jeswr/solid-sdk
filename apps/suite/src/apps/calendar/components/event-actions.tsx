@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import { useRouter } from "next/navigation";
@@ -76,7 +77,9 @@ export function useEventActions() {
         return true;
       } catch (failure) {
         // The save path already said what went wrong with a refused write.
-        if (failure instanceof SharedSaveError) toast.error(failure.message);
+        if (Object(failure).status === 403)
+          toast.error("You don't have access to delete this event.");
+        else if (failure instanceof SharedSaveError) toast.error(failure.message);
         else if (!(failure instanceof CalendarHttpError))
           toast.error("Couldn't delete the event. Please try again.");
         return false;

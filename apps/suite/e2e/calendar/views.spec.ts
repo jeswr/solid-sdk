@@ -1,11 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3 Astra
 import AxeBuilder from "@axe-core/playwright";
 import { buildEvent, serializeDataset } from "@jeswr/solid-scheduling/events";
 import { expect, type Page, test } from "@playwright/test";
 import type { DemoPodSnapshot } from "../../src/lib/demo-pod/pod";
-import { accessible, chooseView, editDemo, prepareCalendar } from "./fixtures";
+import { accessible, chooseView, editDemo, eventEditor, prepareCalendar, saved } from "./fixtures";
 
 const ROOT = "https://alice.demo.pod/";
 const DATE = "2026-11-01";
@@ -288,6 +289,78 @@ test("searches the labelled six-month window and opens a read-only result", asyn
     page.getByRole("heading", { name: "Dinner with friends", exact: true }),
   ).toBeVisible();
   await expect(page.getByText("Bring something to share.", { exact: true })).toBeVisible();
+});
+
+test("search reaches earlier and later years and remembers chosen dates on Back", async ({
+  page,
+}) => {
+  await page.goto("/calendar/search?q=Dinner&d=2026-11-01");
+  const dinner = page.getByRole("button", { name: /^Dinner with friends,/ });
+  const dates = page.locator(".cal-search-dates");
+  await expect(dinner).toHaveCount(1);
+  await dates.getByRole("button", { name: "Earlier year" }).click();
+  await expect(dates).toContainText("1 May 2025 to 30 Apr 2026");
+  await expect(dinner).toHaveCount(0);
+  await dates.getByRole("button", { name: "Later year" }).click();
+  await expect(dinner).toHaveCount(1);
+  await dates.getByText("Choose dates").click();
+  await dates.getByLabel("From", { exact: true }).fill("2026-11-02");
+  await dates.getByLabel("To", { exact: true }).fill("2026-11-01");
+  await dates.getByRole("button", { name: "Search dates" }).click();
+  await expect(dates.getByRole("alert")).toContainText("before the start");
+  await dates.getByLabel("From", { exact: true }).fill("2026-11-01");
+  await dates.getByRole("button", { name: "Search dates" }).click();
+  await expect(page).toHaveURL(/q=Dinner&from=2026-11-01&to=2026-11-01/);
+  await expect(dinner).toHaveCount(1);
+  await dates.getByRole("button", { name: "Later year" }).click();
+  await expect(dinner).toHaveCount(0);
+  await page.goBack();
+  await expect(dinner).toHaveCount(1);
+  await expect(dates).toContainText("1 Nov 2026 to 1 Nov 2026");
+});
+
+test("an offline conflict keeps the newer event and offers the draft after reload", async ({
+  page,
+  context,
+}) => {
+  await open(page, "day");
+  await page.getByRole("button", { name: /^Dinner with friends,/ }).click();
+  await page.locator(".cal-details").getByRole("button", { name: "Edit", exact: true }).click();
+  const form = eventEditor(page);
+  await form.getByLabel("Title", { exact: true }).fill("My dinner notes");
+  await form.getByLabel("Description", { exact: true }).fill("Remember to bring chairs");
+  const path = "calendar/personal/evening.ttl";
+  const body = await serializeDataset(
+    buildEvent(`${ROOT}${path}`, {
+      name: "Their dinner",
+      start: new Date("2026-11-01T19:00:00Z"),
+      end: new Date("2026-11-01T21:00:00Z"),
+      inCalendar: `${ROOT}calendar/personal.ttl#it`,
+    }),
+  );
+  await editDemo(page, [{ path, body }]);
+  await context.setOffline(true);
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Saved on this device, will sync", { exact: true })).toBeVisible();
+  await context.setOffline(false);
+  const pending = page.getByRole("region", { name: "Unsent calendar change" });
+  await expect(pending).toContainText("My dinner notes");
+  await expect(page.getByRole("button", { name: /^Their dinner,/ })).toBeVisible();
+  await page.reload();
+  await pending.getByRole("button", { name: "Save a copy…" }).click();
+  await expect(form.getByLabel("Description", { exact: true })).toHaveValue(
+    "Remember to bring chairs",
+  );
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await pending.getByRole("button", { name: "Discard change…" }).click();
+  const confirm = page.getByRole("alertdialog");
+  await expect(confirm).toContainText("can't be undone");
+  await confirm.getByRole("button", { name: "Discard change", exact: true }).click();
+  await expect(pending).toHaveCount(0);
+  await saved(page);
+  await page.goto(`/calendar/day?d=${DATE}`);
+  for (const title of ["Their dinner", "My dinner notes"])
+    await expect(page.getByRole("button", { name: new RegExp(`^${title},`) })).toHaveCount(1);
 });
 
 test("creates a named calendar with a persisted colour", async ({ page }) => {

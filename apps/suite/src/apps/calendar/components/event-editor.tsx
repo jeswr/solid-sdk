@@ -45,6 +45,8 @@ import { emailSource, withoutEmail } from "@/lib/calendar-mail";
 import { dateLocale } from "@/lib/dates";
 import { MAIL_PARAM, readMailDraft } from "@/lib/mail-draft";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
+import { keepKeyboard } from "@/shell/phone/keyboard";
+import { useConnectionState } from "@/shell/sync/connection-state";
 import {
   asDate,
   type CalendarDate,
@@ -70,6 +72,7 @@ import {
   planSeriesEdit,
   quickDraft,
   readTitle,
+  reviewChanges,
   type SeriesMode,
   type SeriesReplacement,
   storedEvent,
@@ -82,9 +85,10 @@ import type { GuestEvent, Hosting } from "../state/guest-event";
 import { hostedInvitation, invitationDocument } from "../state/invitation";
 import { inviteHref, inviteNote } from "../state/invite";
 import { type GuestList, suggestedGuests, suggestedText } from "../state/new-event";
+import { deviceOffline } from "../state/offline-cache";
 import { placeOf, type ReturnPlace, savedEventOf } from "../state/return-focus";
 import { sharedRow } from "../state/selection";
-import { SharedSaveError, sharedProblem } from "../state/shared";
+import { SharedSaveError, sharedProblem, statusOf } from "../state/shared";
 import { audienceText } from "../state/sharing";
 import { editedInstant, fieldDay, localZone, zoneFieldDate } from "../state/time-zone";
 import {
@@ -111,7 +115,9 @@ import { SeriesScopeDialog } from "./series-scope-dialog";
 interface Quick {
   data: CalendarEvent;
   anchor: HTMLElement;
+  preview?: CalendarEvent | undefined;
 }
+const quickSlot = ({ start, end }: CalendarEvent) => JSON.stringify([start, end]);
 const Editing = createContext<
   | {
       openQuick: (start: CalendarDate, end: CalendarDate, anchor: HTMLElement) => void;
@@ -142,6 +148,9 @@ function useLarge() {
 export function CalendarEditingProvider({ children }: { children: ReactNode }) {
   const { calendars, prefs, session, reload } = useCalendarState();
   const [quick, setQuick] = useState<Quick>();
+  // Escape still gives focus back to the slot. Reopening it restores the exact words typed,
+  // including any date phrase. Nothing goes in the address or another account's storage.
+  const unfinished = useRef(new Map<string, Omit<Quick, "anchor">>());
   const [draft, setDraft] = useState<CalendarEvent>();
   const [lastCalendar, setLast] = useState("");
   // An event has no place for the addresses of guests who only get an email. This provider
@@ -187,17 +196,37 @@ export function CalendarEditingProvider({ children }: { children: ReactNode }) {
             return;
           }
           const inCalendar = calendar ? `${calendar.url}#it` : FIRST_CHOICE;
-          setQuick({ data: { name: "", start, end, inCalendar }, anchor });
+          const data = { name: "", start, end, inCalendar };
+          setQuick({ ...(unfinished.current.get(quickSlot(data)) ?? { data }), anchor });
         },
       }}
     >
       {children}
       {quick && (
         <QuickCreate
-          key={String(quick.data.start)}
+          key={quickSlot(quick.data)}
           quick={quick}
-          close={() => setQuick(undefined)}
+          close={(held) => {
+            const slot = quickSlot(quick.data);
+            setQuick(undefined);
+            if (!held) {
+              unfinished.current.delete(slot);
+              return;
+            }
+            unfinished.current.set(slot, held);
+            toast("Draft kept in this time slot for this visit.", {
+              duration: 10_000,
+              action: {
+                label: "Reopen",
+                onClick: () => {
+                  if (quick.anchor.isConnected && unfinished.current.get(slot) === held)
+                    setQuick((current) => current ?? { ...held, anchor: quick.anchor });
+                },
+              },
+            });
+          }}
           more={(data) => {
+            unfinished.current.delete(quickSlot(quick.data));
             setDraft(data);
             setQuick(undefined);
           }}
@@ -295,13 +324,19 @@ export function CalendarSelect({
 /** Says beside the calendar that an event saved there is not the person's alone. */
 function WhoElse({ calendar }: { calendar: CalendarInfo }) {
   const audience = useAudience(calendar);
+  const offline = deviceOffline(useConnectionState());
   const text = calendar.shared
     ? `${calendar.shared.owner ?? calendar.shared.host} keeps this calendar. Everyone who can open it sees the event.`
     : audience && audienceText(audience);
   return text ? (
     <p className="cal-who-else">
       <Users size={14} aria-hidden="true" />
-      <span>{text}</span>
+      <span>
+        {text}
+        {calendar.shared &&
+          offline &&
+          " You're offline. Changes stay on this device until you're back online."}
+      </span>
     </p>
   ) : null;
 }
@@ -311,12 +346,12 @@ function QuickCreate({
   more,
 }: {
   quick: Quick;
-  close: () => void;
+  close: (held?: Omit<Quick, "anchor">) => void;
   more: (data: CalendarEvent) => void;
 }) {
-  const [title, setTitle] = useState("");
+  const [title, setTitle] = useState(quick.data.name);
   const [calendar, setCalendar] = useState(quick.data.inCalendar ?? "");
-  const [parsed, setParsed] = useState<CalendarEvent>();
+  const [parsed, setParsed] = useState<CalendarEvent | undefined>(quick.preview);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   /** The title whose time couldn't be read, once the person has been told. */
@@ -331,7 +366,23 @@ function QuickCreate({
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
-  const anchor = useRef(quick.anchor);
+  const anchor = useRef({
+    contextElement: quick.anchor,
+    getBoundingClientRect: () => {
+      // The keyboard may cover the time slot itself. Place the form just inside the
+      // visible page in that case, even if the browser panned to the focused input.
+      if (document.documentElement.hasAttribute("data-phone-keyboard"))
+        return new DOMRect(
+          window.innerWidth / 2,
+          (window.visualViewport?.offsetTop ?? 0) + 12,
+          0,
+          0,
+        );
+      return quick.anchor.getBoundingClientRect();
+    },
+  });
+  const dirty = Boolean(title.trim());
+  useEffect(() => (dirty ? warnBeforeLeaving() : undefined), [dirty]);
   const parse = (title: string) => {
     const data = quickDraft(
       title,
@@ -372,28 +423,34 @@ function QuickCreate({
       data = { ...data, inCalendar: `${target.url}#it` };
       const url = new URL(`${crypto.randomUUID()}.ttl`, target.container).href;
       const uid = crypto.randomUUID();
-      if (target.shared) await mutations.create(url, { ...data, uid });
-      else {
-        editing?.remember(target.url);
-        void mutations
-          .create(url, { ...withDefaultReminder(data, defaultReminder), uid })
-          .catch(() => {});
-      }
+      const event = target.shared ? data : withDefaultReminder(data, defaultReminder);
+      await mutations.create(url, { ...event, uid });
+      if (!target.shared) editing?.remember(target.url);
       saved.current = true;
       setSavedEvent(savedEventOf(data, target.url));
       close();
     } catch (failure) {
       working.current = false;
       setSaving(false);
-      setError((failure as Error).message);
+      setError(
+        Object(failure).status === 403
+          ? "You don't have access to this calendar."
+          : failure instanceof SharedSaveError || (!target && failure instanceof Error)
+            ? failure.message
+            : "Couldn't save this event. Your draft is still here. Try again.",
+      );
     }
   };
-  const rect = quick.anchor.getBoundingClientRect();
   return (
     <Popover
       open
       onOpenChange={(open) => {
-        if (!open) close();
+        if (!open && !working.current)
+          close(
+            dirty
+              ? { data: { ...quick.data, name: title, inCalendar: calendar }, preview: parsed }
+              : undefined,
+          );
       }}
     >
       <PopoverAnchor virtualRef={anchor} />
@@ -402,7 +459,13 @@ function QuickCreate({
         aria-label="New event"
         role="dialog"
         collisionPadding={12}
-        style={{ maxHeight: `calc(100dvh - ${Math.min(rect.top, 20) + 24}px)` }}
+        sticky="always"
+        onEscapeKeyDown={(event) => {
+          if (working.current) event.preventDefault();
+        }}
+        onInteractOutside={(event) => {
+          if (working.current) event.preventDefault();
+        }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           // The view moves to an event just saved; the keyboard stays without moving it back.
@@ -411,6 +474,7 @@ function QuickCreate({
       >
         <h2>New event</h2>
         <form
+          inert={saving}
           onSubmit={(event) => {
             event.preventDefault();
             if (!working.current) void save();
@@ -454,7 +518,7 @@ function QuickCreate({
           <CalendarSelect value={calendar} onChange={setCalendar} />
           {error && <p role="alert">{error}</p>}
           <div className="cal-actions">
-            <Button type="submit" disabled={saving}>
+            <Button type="submit" disabled={saving} onMouseDown={keepKeyboard}>
               {saving ? "Saving…" : "Save"}
             </Button>
             <Button
@@ -465,7 +529,7 @@ function QuickCreate({
                 try {
                   const data = title.trim()
                     ? parse(title)
-                    : { ...quick.data, inCalendar: calendar };
+                    : { ...quick.data, name: "", inCalendar: calendar };
                   more(data);
                   router.push(newEventHref(data, `${pathname}?${params}`));
                 } catch {
@@ -589,7 +653,7 @@ function emailDraft(
   };
 }
 export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
-  const { session, calendars, known, shared, writes, prefs } = useCalendarState();
+  const { session, calendars, known, shared, writes, prefs, track } = useCalendarState();
   const elsewhere = sharedRow(shared.rows, eventRef);
   // Someone else's calendar opens in its own time, after the person's.
   const opening = Boolean(elsewhere && !elsewhere.calendar && elsewhere.error === undefined);
@@ -654,7 +718,9 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
           setError(
             elsewhere.calendar
               ? `You can view ${elsewhere.title}, not change it.`
-              : `Couldn't open ${elsewhere.title}. ${sharedProblem(elsewhere.error)}.`,
+              : statusOf(elsewhere.error) === 403
+                ? `You don't have access to ${elsewhere.title}.`
+                : `Couldn't open ${elsewhere.title}. ${sharedProblem(elsewhere.error)}.`,
           );
           return;
         }
@@ -665,7 +731,9 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
         const local = localEventItem(url, writes);
         if (local) setLoaded(prepare(local));
         else
-          void storedEvent(accountHolding(session, known, url), url).then(
+          void track((account) =>
+            storedEvent(elsewhere?.calendar?.shared?.reader ?? account, url),
+          ).then(
             (item) => {
               if (!live) return;
               if (item) setLoaded(prepare(item));
@@ -720,6 +788,46 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
     </>
   );
 }
+function eventWhen({ start, end, timeZone }: CalendarEvent) {
+  return readWhen(zoneFieldDate(start, timeZone), zoneFieldDate(end, timeZone));
+}
+
+function LatestDetails({ changes }: { changes: ReturnType<typeof reviewChanges> }) {
+  const { fields, latest, dates } = changes;
+  const labels = {
+    name: "Title",
+    location: "Location",
+    description: "Description",
+    reminders: "Reminders",
+  };
+  return (
+    <>
+      <strong>Changed elsewhere</strong>
+      <dl>
+        {fields.map((key) => (
+          <div key={key}>
+            <dt>{labels[key]}</dt>
+            <dd dir="auto">
+              {(key === "reminders"
+                ? latest.reminders?.map(reminderSummary).join(", ")
+                : latest[key]) || "Removed"}
+            </dd>
+          </div>
+        ))}
+        {dates && (
+          <div>
+            <dt>When</dt>
+            <dd>
+              {eventDateRange(latest, latest.timeZone)} {latest.timeZone}
+              {latest.recurrence && ` · ${recurrenceSummary(latest.recurrence)}`}
+            </dd>
+          </div>
+        )}
+      </dl>
+    </>
+  );
+}
+
 function EventEditor({
   item,
   mail,
@@ -777,12 +885,13 @@ function EventEditor({
   const originalText = mailSource?.text ?? "";
   const [message, setMessage] = useState(originalText);
   // Fields show and accept wall-clock time in the event's own zone (state/time-zone.ts).
-  const initialWhen = () =>
-    readWhen(
-      zoneFieldDate(initial.start, initial.timeZone),
-      zoneFieldDate(initial.end, initial.timeZone),
-    );
-  const [ownWhen, setOwnWhen] = useState(initialWhen);
+  const [savedTimes, setSavedTimes] = useState(initial);
+  const [ownWhen, setOwnWhen] = useState(() => eventWhen(initial));
+  const [changes, setChanges] = useState<ReturnType<typeof reviewChanges>>();
+  const changedDetails = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (changes) changedDetails.current?.focus();
+  }, [changes]);
   const [ownRule, setOwnRule] = useState(uiRule(initial));
   // A title typed for a new event may say when it is, as in quick create. What it says shows in
   // the form and is saved, until the person sets the date by hand or keeps the title as typed.
@@ -873,7 +982,7 @@ function EventEditor({
   const mutations = useEventMutations();
   const remove = useDeleteEvent();
   const originalSignature = useRef(
-    JSON.stringify({ data: initial, when: initialWhen(), rule: uiRule(initial) }),
+    JSON.stringify({ data: initial, when: eventWhen(initial), rule: uiRule(initial) }),
   );
   // A calendar the field picked by itself is not an edit (#616 F5).
   const autoCalendar = useRef<string | undefined>(undefined);
@@ -907,6 +1016,7 @@ function EventEditor({
     if (!busy) dirty ? setDiscard(true) : close();
   };
   const calendar = writable.find((c) => `${c.url}#it` === data.inCalendar);
+  const offline = deviceOffline(useConnectionState());
   /** The person whose calendar an existing event is in, when it isn't theirs. */
   const holder = item.url ? calendarHolding(known, item.url)?.shared : undefined;
   const canInvite =
@@ -950,16 +1060,16 @@ function EventEditor({
       unchanged: boolean,
     ) =>
       // The inputs show whole minutes: an untouched time keeps its stored seconds.
-      unchanged && data.timeZone === initial.timeZone
+      unchanged && data.timeZone === savedTimes.timeZone
         ? stored
-        : editedInstant(field, data.timeZone, stored, initial.timeZone);
-    const first = initialWhen();
+        : editedInstant(field, data.timeZone, stored, savedTimes.timeZone);
+    const first = eventWhen(savedTimes);
     const same = (...keys: (keyof When)[]) => keys.every((key) => when[key] === first[key]);
-    const begin = read(start, initial.start, same("allDay", "startDay", "startTime"));
+    const begin = read(start, savedTimes.start, same("allDay", "startDay", "startTime"));
     const finish = read(
       end,
-      initial.end,
-      initial.end !== undefined && same("allDay", "endDay", "endTime"),
+      savedTimes.end,
+      savedTimes.end !== undefined && same("allDay", "endDay", "endTime"),
     );
     if (!begin || !finish)
       throw new Error(allDay ? "Enter a start and end date." : "Enter a start and end time.");
@@ -1069,7 +1179,6 @@ function EventEditor({
       if (draft) setEmail({ draft, finish });
       else finish();
     } catch (failure) {
-      working.current = false;
       if (!active()) return;
       let message =
         failure instanceof Error ? failure.message : "Couldn't save this event. Please retry.";
@@ -1092,20 +1201,52 @@ function EventEditor({
           failure instanceof SharedSaveError
             ? `You don't have access. ${failure.message}`
             : "You don't have access to this calendar.";
-      } else if (failure instanceof Error && "status" in failure && failure.status === 412) {
+      } else if (
+        source?.url &&
+        failure instanceof Error &&
+        "status" in failure &&
+        failure.status === 412
+      ) {
         const { fetch, storageUrl } = accountHolding(session, known, item.url);
         const latest = await calendarIO(fetch, storageUrl)
           .loadEvent(item.url)
           .catch(() => null);
-        if (latest) confirmed.current = latest;
-        message = "This event changed elsewhere. Review your draft and save again.";
+        if (!active()) return;
+        message =
+          "This event changed elsewhere. Couldn't load the new details. Your draft is still here.";
+        if (latest) {
+          const next = withSourceCalendar(latest, known);
+          const update = reviewChanges(
+            source.data,
+            next.data,
+            own,
+            JSON.stringify(ownWhen) !== JSON.stringify(eventWhen(savedTimes)),
+          );
+          // The form keeps the message and its private link in separate fields.
+          if (mailSource && update.fields.includes("description")) update.blocked = true;
+          if (update.blocked) {
+            message =
+              "This event changed elsewhere. Open it again before changing it. Your draft is still here.";
+          } else {
+            confirmed.current = next;
+            setOwn(update.event);
+            if (update.takeDates) {
+              setSavedTimes(next.data);
+              setOwnWhen(eventWhen(next.data));
+            }
+            message = "This event changed elsewhere. Review the form before saving again.";
+          }
+          setChanges(update);
+        }
       }
+      working.current = false;
       if (active()) setError(message);
     } finally {
       if (active()) setBusy(false);
     }
   }
   function request(action: "save" | "delete") {
+    if (changes?.blocked) return;
     if (action === "save" && checking) return;
     if (snapshot.error) {
       setError(snapshot.error);
@@ -1114,6 +1255,10 @@ function EventEditor({
     try {
       if (action === "save") {
         const edited = assembled();
+        // The connection can disappear between drawing the form and pressing Save. Give the
+        // person the same notice about keeping a local copy that the offline form shows.
+        if (calendar?.shared && !offline && !navigator.onLine)
+          throw new SharedSaveError(calendar, undefined, true);
         if (query.trim()) throw new Error("Add the guest or clear the Guests field before saving.");
         if (inviting && guestNote && !onlyEmail) throw new Error(guestNote);
         if (
@@ -1144,7 +1289,12 @@ function EventEditor({
   );
   const buttons = (
     <>
-      <Button type="submit" form={FORM_ID} disabled={busy || checking}>
+      <Button
+        type="submit"
+        form={FORM_ID}
+        disabled={busy || checking || changes?.blocked}
+        onMouseDown={keepKeyboard}
+      >
         Save
       </Button>
       <Button type="button" variant="outline" onClick={cancel}>
@@ -1153,7 +1303,12 @@ function EventEditor({
     </>
   );
   const deletion = item.url && (
-    <Button type="button" variant="destructive" disabled={busy} onClick={() => request("delete")}>
+    <Button
+      type="button"
+      variant="destructive"
+      disabled={busy || changes?.blocked}
+      onClick={() => request("delete")}
+    >
       Delete
     </Button>
   );
@@ -1180,6 +1335,46 @@ function EventEditor({
           request("save");
         }}
       >
+        {changes && (
+          <div className="cal-latest" ref={changedDetails} tabIndex={-1}>
+            <LatestDetails changes={changes} />
+            {!changes.blocked ? (
+              <p>
+                We kept your edits and filled in the rest from the latest version. Save uses the
+                details in the form.
+              </p>
+            ) : (
+              editing &&
+              !query &&
+              !inviting &&
+              !host && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    try {
+                      const current = assembled();
+                      const copy = {
+                        ...current,
+                        // Let the calendar field choose a visible personal calendar.
+                        inCalendar: "",
+                        recurrence: undefined,
+                        uid: undefined,
+                        retainFrom: undefined,
+                      };
+                      editing.startDraft(copy);
+                      router.push(newEventHref(copy, calendarHref("week", dateKey(copy.start))));
+                    } catch (error) {
+                      setError((error as Error).message);
+                    }
+                  }}
+                >
+                  Copy this date to a new event
+                </Button>
+              )
+            )}
+          </div>
+        )}
         <label className="cal-field" htmlFor="cal-event-title">
           Title
           <Input

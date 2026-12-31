@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // Calendar-only port of Pod Manager ical.ts: TEXT escaping, unfolding and UTF-8 folding.
@@ -191,7 +192,7 @@ export function exportICal(opts: {
   lines.push("END:VCALENDAR");
   return `${lines.map(foldContentLine).join("\r\n")}\r\n`;
 }
-interface Property {
+export interface Property {
   name: string;
   params: string;
   value: string;
@@ -205,15 +206,19 @@ export interface ImportedICal {
   warnings: string[];
   skipped: number;
 }
-/** Unsupported overrides skip every component with that UID; other unsupported semantics skip the event. */
-export function importICal(text: string, floatingTimeZone = "UTC"): ImportedICal {
+export interface EventComponent {
+  properties: Property[];
+  alarms: Property[][];
+}
+/** Unfold once and isolate event properties from alarms and unrelated components. */
+export function readICalComponents(text: string) {
   const result: ImportedICal = { events: [], timeZones: [], warnings: [], skipped: 0 };
   const lines = text
     .replace(/^\uFEFF/, "")
     .replace(/\r\n[ \t]|\n[ \t]/g, "")
     .split(/\r?\n/);
   const stack: string[] = [];
-  const components: { properties: Property[]; alarms: Property[][] }[] = [];
+  const components: EventComponent[] = [];
   let event: Property[] = [],
     alarms: Property[][] = [],
     alarm: Property[] = [];
@@ -256,19 +261,24 @@ export function importICal(text: string, floatingTimeZone = "UTC"): ImportedICal
     if (stack.at(-1) === "VALARM") alarm.push(property);
   }
   if (stack.length) result.warnings.push("Unclosed ICS component");
-  const uid = (properties: Property[]) => {
-    const value = properties.find((p) => p.name === "UID")?.value;
-    return value === undefined ? undefined : unescapeText(value);
-  };
+  return { components, result };
+}
+export function eventUid(properties: Property[]) {
+  const value = properties.find((p) => p.name === "UID")?.value;
+  return value === undefined ? undefined : unescapeText(value);
+}
+/** Strict round trips: every component must fit a single model record. File imports can split a series. */
+export function importICal(text: string, floatingTimeZone = "UTC"): ImportedICal {
+  const { components, result } = readICalComponents(text);
   const overridden = new Set(
     components
       .filter(({ properties }) => properties.some((p) => p.name === "RECURRENCE-ID"))
-      .map(({ properties }) => uid(properties))
+      .map(({ properties }) => eventUid(properties))
       .filter((value) => value !== undefined),
   );
   for (const { properties, alarms } of components) {
     try {
-      const seriesUid = uid(properties);
+      const seriesUid = eventUid(properties);
       if (seriesUid !== undefined && overridden.has(seriesUid))
         throw new TypeError("Unsupported ICS recurrence override; skipped entire series");
       const parsed = parseEventProperties(properties, alarms, floatingTimeZone);
@@ -281,7 +291,35 @@ export function importICal(text: string, floatingTimeZone = "UTC"): ImportedICal
   }
   return result;
 }
-function parseEventProperties(
+export const propertyZone = (p: Property) => /(?:^|;)TZID="?([^;"]*)"?/i.exec(p.params)?.[1];
+export function propertyDate(p: Property, floatingTimeZone: string): CalendarDate {
+  const timeZone = propertyZone(p);
+  if (timeZone !== undefined) validateTimeZone(timeZone);
+  const value = parseICalDate(p.value, timeZone ?? floatingTimeZone);
+  if (/(?:^|;)VALUE=DATE(?:;|$)/i.test(p.params) !== (typeof value === "string"))
+    throw new TypeError("ICS date kind mismatch");
+  return value;
+}
+export function parseICalAlarm(props: Property[]): Reminder {
+  const trigger = props.find((p) => p.name === "TRIGGER");
+  if (
+    !trigger ||
+    /RELATED=END/i.test(trigger.params) ||
+    props.some((p) => ["REPEAT", "DURATION"].includes(p.name))
+  )
+    throw new TypeError("Unsupported ICS alarm");
+  if (props.find((p) => p.name === "ACTION")?.value !== "DISPLAY")
+    throw new TypeError("Unsupported ICS alarm action");
+  if (/VALUE=DATE-TIME/i.test(trigger.params)) {
+    const value = parseICalDate(trigger.value);
+    if (typeof value === "string") throw new TypeError("Absolute alarm needs an instant");
+    return { triggerTime: value };
+  }
+  if (/[DW]/.test(trigger.value))
+    throw new TypeError("Unsupported nominal day/week ICS alarm duration");
+  return { triggerOffset: trigger.value };
+}
+export function parseEventProperties(
   properties: Property[],
   alarms: Property[][],
   floatingTimeZone: string,
@@ -293,43 +331,16 @@ function parseEventProperties(
     throw new TypeError("Unsupported ICS event property");
   const start = get("DTSTART");
   if (!start) throw new TypeError("ICS event needs DTSTART");
-  const zone = (p: Property) => /(?:^|;)TZID="?([^;"]*)"?/i.exec(p.params)?.[1];
-  const timeZone = zone(start);
-  if (timeZone !== undefined) validateTimeZone(timeZone);
-  const date = (p: Property): CalendarDate => {
-    const timeZone = zone(p);
-    if (timeZone !== undefined) validateTimeZone(timeZone);
-    const value = parseICalDate(p.value, timeZone ?? floatingTimeZone);
-    if (/(?:^|;)VALUE=DATE(?:;|$)/i.test(p.params) !== (typeof value === "string"))
-      throw new TypeError("ICS date kind mismatch");
-    return value;
-  };
+  const timeZone = propertyZone(start);
+  const date = (p: Property) => propertyDate(p, floatingTimeZone);
   const rule = get("RRULE");
-  const recurrence = rule ? ruleFromICal(rule.value, zone(start) ?? floatingTimeZone) : undefined;
+  const recurrence = rule ? ruleFromICal(rule.value, timeZone ?? floatingTimeZone) : undefined;
   const exceptions = properties
     .filter((p) => p.name === "EXDATE")
     .flatMap((p) => p.value.split(",").map((value) => date({ ...p, value })));
   if (exceptions.length && !recurrence) throw new TypeError("EXDATE needs a recurrence rule");
   if (recurrence) recurrence.exceptDate = exceptions;
-  const reminders: Reminder[] = alarms.map((props) => {
-    const trigger = props.find((p) => p.name === "TRIGGER");
-    if (
-      !trigger ||
-      /RELATED=END/i.test(trigger.params) ||
-      props.some((p) => ["REPEAT", "DURATION"].includes(p.name))
-    )
-      throw new TypeError("Unsupported ICS alarm");
-    if (props.find((p) => p.name === "ACTION")?.value !== "DISPLAY")
-      throw new TypeError("Unsupported ICS alarm action");
-    if (/VALUE=DATE-TIME/i.test(trigger.params)) {
-      const value = parseICalDate(trigger.value);
-      if (typeof value === "string") throw new TypeError("Absolute alarm needs an instant");
-      return { triggerTime: value };
-    }
-    if (/[DW]/.test(trigger.value))
-      throw new TypeError("Unsupported nominal day/week ICS alarm duration");
-    return { triggerOffset: trigger.value };
-  });
+  const reminders = alarms.map(parseICalAlarm);
   const end = get("DTEND");
   const event: CalendarEvent = {
     name: unescapeText(get("SUMMARY")?.value ?? ""),
@@ -338,7 +349,7 @@ function parseEventProperties(
     end: end ? date(end) : undefined,
     location: get("LOCATION") && unescapeText((get("LOCATION") as Property).value),
     description: get("DESCRIPTION") && unescapeText((get("DESCRIPTION") as Property).value),
-    uid: get("UID") && unescapeText((get("UID") as Property).value),
+    uid: eventUid(properties),
     recurrence,
     reminders,
   };
@@ -348,7 +359,7 @@ function parseEventProperties(
     recurrence &&
     event.start instanceof Date &&
     !start.value.endsWith("Z") &&
-    formatICalDate(wallClock(event.start, zone(start) ?? floatingTimeZone)).slice(0, -1) !==
+    formatICalDate(wallClock(event.start, timeZone ?? floatingTimeZone)).slice(0, -1) !==
       start.value
   )
     throw new TypeError("Unsupported recurring ICS DTSTART in a timezone gap");

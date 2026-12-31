@@ -437,6 +437,21 @@ test("Calendar invites one guest and offers the moved time on their second devic
     await open(second);
     await expect(details(second)).toContainText(note);
     await expect(details(second)).toContainText(/:15/);
+    const compareInCalendar = async () => {
+      const panel = details(second).getByRole("region", { name: "Invitation time", exact: true });
+      const agree = button(panel, "Open with your account");
+      await expect(agree.or(button(panel, "Update time"))).toBeVisible(SHARING);
+      if (await agree.isVisible()) await agree.click();
+      await expect(panel).toContainText("The invitation has a different time.", SHARING);
+      await expect(panel).toContainText("Your notes and reminders will stay.");
+      return panel;
+    };
+    const comparison = await compareInCalendar();
+    await expect(comparison).toContainText(/In your calendar.*:15/);
+    await expect(comparison).toContainText(/On the invitation.*:45/);
+    await button(comparison, "Keep my time").click();
+    await expect(comparison).toBeHidden();
+    await expect(details(second)).toContainText(/:15/);
     await details(second).getByRole("link", { name: "Open the invitation in Events" }).click();
     await granted(second);
     const times = second.getByRole("region", { name: "Calendar time" });
@@ -456,6 +471,31 @@ test("Calendar invites one guest and offers the moved time on their second devic
     await button(details(first), "Edit").click();
     await expect(start(first)).toHaveValue("16:45");
     await expect(form(first).getByLabel("End time", { exact: true })).toHaveValue("17:45");
+
+    // A second change can be reviewed and accepted on the phone without leaving Calendar.
+    await open(alice);
+    await button(details(alice), "Edit").click();
+    await expect(
+      form(alice).getByRole("list", { name: "Invited guests" }).getByRole("listitem"),
+    ).toHaveCount(1, SHARING);
+    await start(alice).fill("18:20");
+    await button(form(alice), "Save").click();
+    await button(review, "Update invitation").click();
+    await expect(entry(alice)).toHaveAccessibleName(/:20/, SHARING);
+    await settled(alice);
+    await open(second);
+    const latest = await compareInCalendar();
+    await expect(latest).toContainText(/In your calendar.*:45/);
+    await expect(latest).toContainText(/On the invitation.*:20/);
+    await button(latest, "Update time").click();
+    await expect(details(second)).toBeHidden(SHARING);
+    await expect(entry(second)).toHaveAccessibleName(/:20/, SHARING);
+    await settled(second);
+    await open(second);
+    await expect(details(second)).toContainText(note);
+    await button(details(second), "Edit").click();
+    await expect(start(second)).toHaveValue("18:20");
+    await expect(form(second).getByLabel("End time", { exact: true })).toHaveValue("19:20");
   } finally {
     await phone.close();
     await first.close();

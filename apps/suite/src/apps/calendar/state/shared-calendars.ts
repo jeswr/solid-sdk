@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { sharedTransport } from "@/lib/other-pods/transport";
@@ -11,7 +12,7 @@ import {
   sharedCacheKey,
   unreachable,
 } from "./offline-cache";
-import { loadSharedCalendar, noteConsent, type OpenedCalendar } from "./shared";
+import { loadSharedCalendar, noteConsent, type OpenedCalendar, statusOf } from "./shared";
 import type { CalendarInfo } from "./view";
 
 /** Other people's calendars opened at the same time. */
@@ -24,13 +25,25 @@ export interface SharedRow extends AddedCalendar {
   host: string;
   /** Present once it has opened; it stays while its pod can't be reached. */
   calendar?: CalendarInfo;
+  /** Keep the view while we recheck, but wait for a fresh answer before sending anything. */
+  checking?: boolean;
   mayAsk?: boolean;
   /** Why it did not open. */
   error?: unknown;
   /** Its events did not load, or not all of them. */
   events?: "failed" | "partial";
 }
-type Result = { opened: OpenedCalendar } | { error: unknown };
+type Result = { opened: OpenedCalendar; check: object } | { error: unknown };
+
+/** The read cache holds documents, not the access headers on a folder. This hint only lets
+ * the editor open offline. The outbox waits for a fresh check and a new agreement. */
+function lastEditors(key: string): Set<string> {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(key) ?? "[]"));
+  } catch {
+    return new Set();
+  }
+}
 
 /**
  * Other people's calendars, opened beside the person's own: each on its own, so one that is slow
@@ -39,7 +52,11 @@ type Result = { opened: OpenedCalendar } | { error: unknown };
 export function useSharedCalendars<Loaded>(
   session: PodSession,
   added: readonly AddedCalendar[],
-  { offline, keepOffline }: { offline: () => boolean; keepOffline: boolean | null },
+  {
+    offline,
+    keepOffline,
+    online,
+  }: { offline: () => boolean; keepOffline: boolean | null; online: boolean },
 ) {
   const reader = useMemo(
     () =>
@@ -55,8 +72,33 @@ export function useSharedCalendars<Loaded>(
     if (keepOffline !== null) reader.setEnabled(keepOffline);
   }, [reader, keepOffline]);
   const [results, setResults] = useState<ReadonlyMap<string, Result>>(new Map());
+  const accessKey = `${sharedCacheKey(session.webId, session.storageUrl)}\u0000editable`;
+  const editors = useMemo(() => lastEditors(accessKey), [accessKey]);
+  useEffect(() => {
+    if (keepOffline === null) return;
+    try {
+      if (!keepOffline) {
+        editors.clear();
+        localStorage.removeItem(accessKey);
+        return;
+      }
+      if (!results.size) return;
+      const listed = new Set(added.map(({ url }) => url));
+      for (const url of editors) if (!listed.has(url)) editors.delete(url);
+      for (const { url } of added) {
+        const result = results.get(url);
+        if (!result) continue;
+        if ("opened" in result && result.opened.calendar.shared.canEdit) editors.add(url);
+        else if ("opened" in result || statusOf(result.error) === 403) editors.delete(url);
+      }
+      localStorage.setItem(accessKey, JSON.stringify([...editors]));
+    } catch {
+      // With storage disabled, only the current page remembers who may edit.
+    }
+  }, [added, editors, keepOffline, results, accessKey]);
   const [events, setEvents] = useState<ReadonlyMap<string, SharedRow["events"]>>(new Map());
   const [revision, setRevision] = useState(0);
+  const check = useMemo(() => ({ revision, online }), [revision, online]);
   const refreshed = useRef(0);
   /** Their events by range, for as long as nobody asks for them again. */
   const cache = useMemo(() => new Map<string, Promise<Loaded>>(), []);
@@ -76,10 +118,15 @@ export function useSharedCalendars<Loaded>(
       if (!live) return;
       try {
         const opened = await reader.track(
-          ({ fetch }) => loadSharedCalendar(session, known.url, { transport: fetch, known }),
+          ({ fetch }) =>
+            loadSharedCalendar(session, known.url, {
+              transport: fetch,
+              known,
+              offlineAccess: () => (offline() ? editors.has(known.url) : undefined),
+            }),
           known.url,
         );
-        note(known.url, () => ({ opened }));
+        note(known.url, () => ({ opened, check }));
       } catch (error) {
         note(known.url, (before) =>
           before && "opened" in before && unreachable(error) ? before : { error },
@@ -89,7 +136,7 @@ export function useSharedCalendars<Loaded>(
     return () => {
       live = false;
     };
-  }, [session, reader, addresses, revision]);
+  }, [session, reader, addresses, check, editors, offline]);
   // Nobody tells this page about a change in someone else's pod.
   useEffect(() => {
     if (addresses === "[]") return;
@@ -120,13 +167,14 @@ export function useSharedCalendars<Loaded>(
           ...(result && "opened" in result
             ? {
                 calendar: { ...result.opened.calendar, colour: entry.colour },
+                checking: result.check !== check,
                 mayAsk: result.opened.mayAsk,
                 ...(trouble ? { events: trouble } : {}),
               }
             : {}),
         };
       }),
-    [added, results, events],
+    [added, results, events, check],
   );
   const calendars = useMemo(() => rows.flatMap(({ calendar }) => calendar ?? []), [rows]);
   const noteEvents = useCallback((url: string, state: SharedRow["events"]) => {

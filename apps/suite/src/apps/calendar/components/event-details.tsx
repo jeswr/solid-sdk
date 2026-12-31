@@ -23,7 +23,7 @@ import { useCalendarState } from "../state/calendar-context";
 import { directionsTo } from "../state/directions";
 import { editorHref, type SeriesMode } from "../state/editing";
 import { guestInvitation } from "../state/guest-email";
-import { hostedInvitation, invitationHref } from "../state/invitation";
+import { guestInvitationDocument, hostedInvitation, invitationHref } from "../state/invitation";
 import { INVITE, inviteHref, inviteNote } from "../state/invite";
 import { entrySource } from "../state/selection";
 import {
@@ -40,6 +40,7 @@ import { DeleteSharedEvent, NO_UNDO } from "./delete-shared-event";
 import { useEventActions } from "./event-actions";
 import { useCalendarEditing } from "./event-editor";
 import { EventZoneLine } from "./event-time-zone";
+import { InvitationTimePanel } from "./invitation-time";
 import { SeriesScopeDialog } from "./series-scope-dialog";
 
 /** A place opens on a map only when asked; a meeting address is a link already. */
@@ -139,6 +140,8 @@ export function EventDetails() {
       : undefined;
   const email = shared ? undefined : emailSource(event.description);
   const invitation = shared ? undefined : invitationHref(entry, session.storageUrl);
+  const invitationUrl =
+    invitation && !readOnly && guestInvitationDocument(entry, session.storageUrl);
   const guests = (!shared && editing?.guestsFor(selected.url)) || [];
   // Someone else's event isn't the person's to invite others to.
   const invite =
@@ -172,6 +175,13 @@ export function EventDetails() {
       </header>
       <p>{eventDateRange(event)}</p>
       <EventZoneLine event={event} />
+      {invitationUrl && (
+        <InvitationTimePanel
+          key={JSON.stringify([selected.url, selected.etag, invitationUrl])}
+          item={selected}
+          address={invitationUrl}
+        />
+      )}
       {event.recurrence && <p>{recurrenceSummary(event.recurrence)}</p>}
       <p className="cal-calendar-name">
         <span className="cal-swatch" style={{ backgroundColor: selected.calendar.colour }} />

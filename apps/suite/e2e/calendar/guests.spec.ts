@@ -232,6 +232,40 @@ test("the invitation review scrolls from the keyboard", async ({ page }) => {
   await expect(button(review(page), "Keep editing")).toBeFocused();
 });
 
+test("reviewing a conflict keeps my title and the other tab's notes and time", async ({
+  page,
+  context,
+}) => {
+  const name = "Saturday market";
+  await page.goto(newEvent({ title: name }));
+  await save(page).click();
+  await expect(entry(page, name)).toBeVisible();
+  await saved(page);
+  await edit(page, name);
+  await field(page, "Title").fill("Farmers’ market");
+  const tab = await context.newPage();
+  await prepareCalendar(tab);
+  await tab.goto(day);
+  await edit(tab, name);
+  await field(tab, "Description").fill("Meet at the west gate");
+  await field(tab, "Start time").fill("11:15");
+  await save(tab).click();
+  await expect(entry(tab, name)).toHaveAccessibleName(/11:15/);
+  await saved(tab);
+  await save(page).click();
+  await expect(eventEditor(page).getByRole("alert")).toContainText("changed elsewhere");
+  await expect(field(page, "Title")).toHaveValue("Farmers’ market");
+  await expect(field(page, "Description")).toHaveValue("Meet at the west gate");
+  await expect(field(page, "Start time")).toHaveValue("11:15");
+  await save(page).click();
+  await expect(entry(page, "Farmers’ market")).toHaveAccessibleName(/11:15/);
+  await saved(page);
+  await tab.reload();
+  await entry(tab, "Farmers’ market").click();
+  await expect(details(tab)).toContainText("Meet at the west gate");
+  await tab.close();
+});
+
 test("a second tab's edit survives an old offer to update the time", async ({ page, context }) => {
   const name = "Book club at Alex's";
   await page.goto("/events?show=invited");

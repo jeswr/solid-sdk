@@ -304,27 +304,41 @@ function review(
     before,
     after,
     href: addedHref([entry]),
-    update: (checked) =>
-      withJournalLock(receiptKey(session.webId, event.url), async () => {
-        if (
-          !active() ||
-          !live(checked) ||
-          checked.url !== event.url ||
-          checked.organizer !== event.organizer ||
-          !alike(calendarEntry(checked), calendarEntry(event)) ||
-          readReceipt(session.webId, event.url)?.revision !== revision
-        )
-          return false;
-        const io = calendarIO(session.fetch, session.storageUrl);
-        // Only the two times the person saw, against precisely the version they saw.
-        await io.saveEvent(
-          item.url,
-          { ...before, start: after.start, end: after.end },
-          { etag: item.etag as string },
-        );
-        return active();
-      }),
+    update: checkedTimeUpdate(session, event, revision, active, async () => {
+      const io = calendarIO(session.fetch, session.storageUrl);
+      // Only the two times the person saw, against precisely the version they saw.
+      await io.saveEvent(
+        item.url,
+        { ...before, start: after.start, end: after.end },
+        { etag: item.etag as string },
+      );
+    }),
   };
+}
+
+/** Both the invitation and its Calendar entry offer this choice. A reply from another
+ * tab or a later invitation invalidates either offer, even without a previous receipt. */
+export function checkedTimeUpdate(
+  session: PodSession,
+  event: Invitation,
+  revision: string | undefined,
+  active: () => boolean,
+  save: () => Promise<unknown>,
+): TimeReview["update"] {
+  return (checked) =>
+    withJournalLock(receiptKey(session.webId, event.url), async () => {
+      if (
+        !active() ||
+        !live(checked) ||
+        checked.url !== event.url ||
+        checked.organizer !== event.organizer ||
+        !alike(calendarEntry(checked), calendarEntry(event)) ||
+        readReceipt(session.webId, event.url)?.revision !== revision
+      )
+        return false;
+      await save();
+      return active();
+    });
 }
 
 /** A host opening Events after a fresh sign-in can check the same two times as a guest.

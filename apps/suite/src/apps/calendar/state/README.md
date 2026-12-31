@@ -9,7 +9,7 @@ the full plan, operation scope, account, pod, master ETag and replacement URL. C
 retain the replacement ETag, an attempted master write, rollback and completion. Ordinary
 occurrence/following deletions only change the master and remain single outbox writes.
 
-The outbox is one queue per WebID. A write for another of that WebID's storages stays queued,
+The personal outbox is one queue per WebID. A write for another of that WebID's storages stays queued,
 untouched, until Calendar opens on that storage.
 
 Calendar and Contacts use `DurableJournal` from `@jeswr/solid-offline/journal`: one localStorage key per operation,
@@ -74,9 +74,15 @@ and never before it is shown, with limits on time, events and dates. After a new
 button agrees for all of them. The copy kept for offline use is under its own key, so it never
 pushes out the person's own, and it goes at sign-out with theirs.
 
-Changes to someone else's calendar are sent at once or refused, and never wait in the outbox. The
-agreement to use the person's account there ends with the sign-in, and a change that waited could
-arrive long after the owner had taken the access back.
+An editable calendar keeps its last known access with its offline copy. Ordinary changes can
+wait on the device in a separate outbox for that account and storage. The saved access lets
+the person edit offline. Sending needs a fresh access check and permission to use the account
+there for this sign-in. A move between calendars or a change that creates a replacement before
+editing a shared series still needs a connection to confirm both steps.
+
+On either kind of calendar a refused change stays available for review. A newer version on
+the pod is shown in the calendar and the waiting edit can be copied to the person's own
+calendar or discarded with confirmation. The original version check still applies on retry.
 
 ## Events the person hosts
 
@@ -100,10 +106,13 @@ the reply first and leaving out large snapshots in full. A change or cancellatio
 when the person opens the invitation again. `invitation.ts` links to it only from a matching entry.
 
 After sign-out or on another device there may be no record of what the calendar last got.
-Opening the invitation compares the times without guessing the person's reply. If they differ,
-the person can keep their time or update just the start and end. Events checks the invitation,
-the reply and the calendar entry's version again before changing it. Tabs use the same Web Lock
-for replying and updating the calendar. Conditional writes also protect edits made on other devices.
+Opening a verified invitation entry in Calendar compares the times without guessing the person's
+reply. The grid never contacts hosts. A private invitation can be opened with the account for
+that address alone. If the dates differ, the person can keep their time or take the new one,
+including the rule and exceptions for a series. Notes and reminders stay. Events checks the
+invitation, the reply and the calendar entry's version again before changing it. Tabs use the
+same Web Lock for replying and updating the calendar. Conditional writes also protect edits
+made on other devices.
 
 ## Calendars at a web address
 

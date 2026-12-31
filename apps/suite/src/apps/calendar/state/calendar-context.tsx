@@ -19,6 +19,7 @@ import {
 } from "react";
 import { type PodSession, usePodSessionState } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { type CalendarEvent, calendarIO, expandEvent, validateEvent } from "../lib/model";
@@ -36,7 +37,7 @@ import {
   deviceOffline,
   unreachable,
 } from "./offline-cache";
-import { createEventOutbox, isNetworkUnavailable, networkUnavailable } from "./outbox";
+import { createEventOutbox, isNetworkUnavailable, networkUnavailable, outboxKey } from "./outbox";
 import {
   isSettingsDocument,
   type SettingsPlace,
@@ -56,8 +57,8 @@ import {
 } from "./repository";
 import { findReturnPlace, placeOf, type ReturnPlace, type SavedEvent } from "./return-focus";
 import { selectionHref } from "./selection";
-import { SharedSaveError } from "./shared";
 import { useSharedCalendars } from "./shared-calendars";
+import { createSharedOutbox, readyToReview, stoppedBy } from "./shared-outbox";
 import { type CalendarAudience, calendarAudience } from "./sharing";
 import { createTrash, type Trash } from "./trash";
 import { versionOf } from "./undo-change";
@@ -102,15 +103,22 @@ type EventsState =
   | { status: "loading" }
   | { status: "error"; error: unknown }
   | ({ status: "ready" } & RangeResult);
+interface WaitingChanges {
+  waiting: readonly EventWrite[];
+  review: ReturnType<typeof createEventOutbox>["review"];
+  kept: boolean;
+}
 interface CalendarContextValue {
   session: PodSession;
   calendars: CalendarsState;
+  personal: WaitingChanges;
   /** Other people's calendars on this person's list, opened or not. */
-  shared: ReturnType<typeof useSharedCalendars<RangeResult>> & {
-    add: (calendar: Pick<AddedCalendar, "url" | "title" | "owner" | "colour">) => Promise<void>;
-    recolour: (row: AddedCalendar, colour: string) => Promise<void>;
-    remove: (row: AddedCalendar) => Promise<void>;
-  };
+  shared: ReturnType<typeof useSharedCalendars<RangeResult>> &
+    WaitingChanges & {
+      add: (calendar: Pick<AddedCalendar, "url" | "title" | "owner" | "colour">) => Promise<void>;
+      recolour: (row: AddedCalendar, colour: string) => Promise<void>;
+      remove: (row: AddedCalendar) => Promise<void>;
+    };
   /** The events the person hosts in the Events app, loaded after the calendars. */
   hosted: HostedEvents;
   /** Every calendar whose events are known by address: the person's own, then those shared. */
@@ -154,6 +162,8 @@ interface CalendarContextValue {
   deleteCalendar: (calendar: CalendarInfo) => Promise<void>;
   /** The person's own calendar to save in when they have none yet: made now, and known at once. */
   createFirst: () => Promise<CalendarInfo>;
+  /** While the file dialog shows progress, refresh the calendar once, after the last write. */
+  importBatch: <T>(target: CalendarInfo, work: () => Promise<T>) => Promise<T>;
   /** Whether the account's Calendar settings are kept in the pod; unknown until it has answered. */
   settingsPlace: SettingsPlace | undefined;
   selected: Occurrence | undefined;
@@ -223,10 +233,10 @@ function SessionCalendarProvider({
   const shared = useSharedCalendars<RangeResult>(
     session,
     calendars.status === "ready" ? calendars.added : NO_ADDED,
-    { offline, keepOffline },
+    { offline, keepOffline, online: connection === "online" },
   );
-  const sharedCalendars = useRef<readonly CalendarInfo[]>([]);
-  sharedCalendars.current = shared.calendars;
+  const sharedNow = useRef(shared);
+  sharedNow.current = shared;
   const { reload: reloadShared } = shared;
   const [prefs, updatePrefs] = useState<Preferences>({ hidden: [], view: "week", weekStart: 1 });
   const [revision, setRevision] = useState(0);
@@ -239,17 +249,44 @@ function SessionCalendarProvider({
     return () => setPreviews((current) => current.filter((item) => item !== write));
   }, []);
   const [syncStatus, setSyncStatus] = useState("");
+  const [tabOnly, setTabOnly] = useState(false);
   const savedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(savedTimer.current), []);
   // Nothing is said until there is something to save; "Saved" then stays only for a moment.
-  const reportSaving = useCallback((waiting: number, offline: boolean) => {
-    clearTimeout(savedTimer.current);
-    setSyncStatus((current) => {
-      if (waiting) return offline ? "Saved on this device, will sync" : "Saving…";
-      return current && "Saved";
-    });
-    if (!waiting) savedTimer.current = setTimeout(() => setSyncStatus(""), SAVED_FOR);
-  }, []);
+  const queues = useRef({
+    own: { waiting: 0, offline: false, stopped: false, kept: true },
+    shared: { waiting: 0, offline: false, stopped: false, kept: true },
+  });
+  const reportSaving = useCallback(
+    (
+      which: "own" | "shared",
+      entries: EventWrite[],
+      offline: boolean,
+      kept = true,
+      failed = false,
+    ) => {
+      clearTimeout(savedTimer.current);
+      const waiting = entries.filter((entry) => !entry.stopped).length;
+      queues.current[which] = { waiting, offline, stopped: waiting !== entries.length, kept };
+      const all = Object.values(queues.current);
+      const active = all.filter((queue) => queue.waiting > 0);
+      const inMemory = all.some((queue) => (queue.waiting > 0 || queue.stopped) && !queue.kept);
+      setTabOnly(inMemory);
+      setSyncStatus((current) => {
+        if (inMemory) return "Keep this tab open until your changes are saved.";
+        if (active.length)
+          return active.some((queue) => queue.offline)
+            ? "Saved on this device, will sync"
+            : "Saving…";
+        if (failed || all.some((queue) => queue.stopped)) return "";
+        return current && "Saved";
+      });
+      if (!active.length && !inMemory)
+        savedTimer.current = setTimeout(() => setSyncStatus(""), SAVED_FOR);
+    },
+    [],
+  );
+  useEffect(() => (tabOnly ? warnBeforeLeaving() : undefined), [tabOnly]);
   const calendarRef = useRef(calendars);
   calendarRef.current = calendars;
   const [selected, setSelected] = useState<Occurrence>();
@@ -268,7 +305,10 @@ function SessionCalendarProvider({
     undefined,
   );
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const importing = useRef(false);
+  const [beforeImport, setBeforeImport] = useState<EventWrite[]>();
   const reload = useCallback(() => {
+    if (importing.current) return;
     cache.clear();
     setRevision((n) => n + 1);
   }, [cache]);
@@ -387,13 +427,15 @@ function SessionCalendarProvider({
         (error, conflict) => {
           if (isNetworkUnavailable(error)) return;
           toast.error(
-            conflict
-              ? "This event changed elsewhere. The latest version has been loaded."
-              : "Couldn't save the event. Your change was reverted.",
+            Object(error).status === 403
+              ? "You don't have access to this calendar."
+              : conflict
+                ? "This event changed elsewhere. The latest version has been loaded."
+                : "Couldn't save the event. Your change was reverted.",
           );
         },
         // An event moved here from someone else's calendar brings its place from there.
-        (url) => calendarHolding(sharedCalendars.current, url)?.shared?.account,
+        (url) => calendarHolding(sharedNow.current.calendars, url)?.shared?.account,
       ),
     [sending, reload],
   );
@@ -413,9 +455,9 @@ function SessionCalendarProvider({
           const { loadEvent } = calendarIO(session.fetch, session.storageUrl);
           return versionOf(loadEvent, write.url, write.data).catch(() => null);
         },
-        (entries, offline) => {
+        (entries, offline, kept, failed) => {
           setQueuedWrites(entries);
-          reportSaving(entries.length, offline);
+          reportSaving("own", entries, offline, kept, failed);
         },
         (write) => {
           const current = calendarRef.current;
@@ -428,50 +470,43 @@ function SessionCalendarProvider({
           warn: (message) => toast.error(message),
           notice: (message) => toast(message),
         },
+        {
+          key: outboxKey(session.webId),
+          ready: () => session.active?.() !== false,
+          problem: stoppedBy,
+        },
       ),
     [session, mutate, trash, reportSaving],
   );
   const [sharedWrites, setSharedWrites] = useState<EventWrite[]>([]);
   const [sharedQueue, setSharedQueue] = useState<EventWrite[]>([]);
-  // Changes to other people's calendars are sent at once or not at all. Kept for later, they
-  // would need the person's agreement to use their account there, which ends with the sign-in,
-  // and an owner who had taken access back meanwhile would refuse them long after the fact.
   const sharedOutbox = useMemo(() => {
-    const at = (url: string) => calendarHolding(sharedCalendars.current, url) as CalendarInfo;
-    const send = eventMutations(
+    return createSharedOutbox(
       session,
+      () => sharedNow.current,
       setSharedWrites,
-      reloadShared,
-      () => undefined,
-      (url) => calendarHolding(sharedCalendars.current, url)?.shared?.account,
-    );
-    return createEventOutbox(
-      session.webId,
-      { getItem: () => null, setItem: () => undefined },
-      async (write) => {
-        const calendar = at(write.url);
-        try {
-          if (!navigator.onLine) throw new TypeError("Offline");
-          return await send(write);
-        } catch (error) {
-          throw new SharedSaveError(calendar, error, !navigator.onLine);
-        }
+      () => {
+        if (!importing.current) reloadShared();
       },
-      (entries) => {
+      (entries, offline, kept, failed) => {
         setSharedQueue(entries);
-        reportSaving(entries.length, false);
-      },
-      (write) => {
-        eventDocument(write.url, session.storageUrl, sharedCalendars.current);
-        const calendar = at(write.url);
-        if (isReadOnly(calendar)) throw new Error(`You can only view ${calendar.title}.`);
-        if (write.kind !== "delete") validateEvent(write.data);
+        reportSaving(
+          "shared",
+          entries,
+          offline ||
+            entries.some(
+              (entry) => !entry.stopped && !calendarHolding(sharedNow.current.calendars, entry.url),
+            ),
+          kept,
+          failed,
+        );
       },
     );
   }, [session, reloadShared, reportSaving]);
   /** Each write goes to the outbox of the calendar that holds it. */
   const writer = useMemo(() => {
-    const isShared = (url: string) => calendarHolding(sharedCalendars.current, url) !== undefined;
+    const isShared = (url: string) =>
+      calendarHolding(sharedNow.current.calendars, url) !== undefined;
     const box = (url: string) => (isShared(url) ? sharedOutbox : outbox);
     const compound = outbox.compound as NonNullable<typeof outbox.compound>;
     return {
@@ -484,7 +519,7 @@ function SessionCalendarProvider({
           if (etag !== null) throw error;
           // Some pods don't name the version they saved: ask for it.
           const { fetch, storageUrl } =
-            calendarHolding(sharedCalendars.current, url)?.shared?.account ?? session;
+            calendarHolding(sharedNow.current.calendars, url)?.shared?.account ?? session;
           const saved = await calendarIO(fetch, storageUrl)
             .loadEvent(url)
             .catch(() => null);
@@ -500,6 +535,23 @@ function SessionCalendarProvider({
     };
   }, [session, outbox, sharedOutbox]);
   const ready = calendars.status === "ready";
+  useEffect(() => {
+    sharedOutbox.restore();
+  }, [sharedOutbox]);
+  // Wait for the list, then for each calendar's access check. The other pod may have
+  // withdrawn access while we were away, even if this page is still open.
+  const opened = ready
+    ? JSON.stringify(
+        shared.rows.map((row) => [
+          row.url,
+          row.calendar?.shared?.canEdit,
+          readyToReview(session, row),
+        ]),
+      )
+    : undefined;
+  useEffect(() => {
+    if (opened !== undefined && connection === "online") void sharedOutbox.flush();
+  }, [sharedOutbox, connection, opened]);
   useEffect(() => {
     if (!ready) return;
     outbox.restore();
@@ -701,14 +753,28 @@ function SessionCalendarProvider({
   const visibleWrites = useMemo(() => {
     const going = previews.filter(({ kind }) => kind === "delete");
     const shown = previews.filter(({ kind }) => kind !== "delete");
-    return [...shown, ...writes, ...queuedWrites, ...sharedWrites, ...sharedQueue, ...going];
+    return [
+      ...shown,
+      ...writes,
+      ...queuedWrites.filter((entry) => !entry.stopped),
+      ...sharedWrites,
+      ...sharedQueue.filter((entry) => !entry.stopped),
+      ...going,
+    ];
   }, [previews, writes, queuedWrites, sharedWrites, sharedQueue]);
   return (
     <Context
       value={{
         session,
         calendars,
-        shared: { ...shared, ...sharedActions },
+        personal: { waiting: queuedWrites, review: outbox.review, kept: queues.current.own.kept },
+        shared: {
+          ...shared,
+          ...sharedActions,
+          waiting: sharedQueue,
+          review: sharedOutbox.review,
+          kept: queues.current.shared.kept,
+        },
         hosted,
         known,
         writable,
@@ -721,7 +787,20 @@ function SessionCalendarProvider({
         track,
         offlineCopy,
         cache,
-        writes: visibleWrites,
+        writes: beforeImport ?? visibleWrites,
+        importBatch: async (target, work) => {
+          importing.current = true;
+          setBeforeImport(visibleWrites);
+          try {
+            return await work();
+          } finally {
+            importing.current = false;
+            setBeforeImport(undefined);
+            clearTimeout(refreshTimer.current);
+            reload();
+            if (target.shared) reloadShared();
+          }
+        },
         syncStatus,
         mutate: writer.mutate,
         compound: writer.compound,

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type CalendarEvent, CalendarHttpError } from "../src/apps/calendar/lib/model";
 import { loadRange } from "../src/apps/calendar/state/repository";
@@ -178,6 +179,19 @@ describe("opening another person's calendar", () => {
           : new Response(null, { status: 200 });
       expect(await reason(note)).toBe("wrong");
     }
+  });
+  it("never treats a policy failure when opening the folder as permission to edit offline", async () => {
+    const pods = await twoPeople();
+    const team = await pods.calendar("policy", "Team", { plan }, "link");
+    const offlineAccess = vi.fn(() => true);
+    pods.hooks.intercept = async (method, url) => {
+      if (method === "HEAD" && url === team.folder) throw new Error("Policy refused");
+      return undefined;
+    };
+    await expect(loadSharedCalendar(pods.session(), team.url, { offlineAccess })).rejects.toThrow(
+      "Policy refused",
+    );
+    expect(offlineAccess).not.toHaveBeenCalled();
   });
   it("fails when the events are closed to the reader, and shows a calendar that has none yet", async () => {
     const pods = await twoPeople();

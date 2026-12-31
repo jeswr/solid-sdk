@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { withWriteAccess } from "@jeswr/storage-client";
 import { mayOpenAddress } from "@/lib/other-pods/address";
@@ -108,9 +109,12 @@ export async function loadSharedCalendar(
   {
     transport,
     known,
+    offlineAccess,
   }: {
     transport?: typeof globalThis.fetch | undefined;
     known?: Pick<AddedCalendar, "owner" | "colour" | "title"> | undefined;
+    /** A hint for the editor if the saved copy opens without a connection. */
+    offlineAccess?: () => boolean | undefined;
   } = {},
 ): Promise<OpenedCalendar> {
   const url = calendarDocument(address);
@@ -121,10 +125,16 @@ export async function loadSharedCalendar(
   const agreed = consented(session, url);
   const head = createPodScopedFetch(reader.storageUrl, { fetch: reader.fetch })(container, {
     method: "HEAD",
+  }).catch((error: unknown) => {
+    const last = error instanceof TypeError ? offlineAccess?.() : undefined;
+    if (last === undefined) throw error;
+    return last;
   });
   /** Whether the person may add to the folder with the events; undefined when it doesn't say. */
   const folderSays = async () => {
-    const { ok, headers } = await head;
+    const answer = await head;
+    if (typeof answer === "boolean") return answer;
+    const { ok, headers } = answer;
     return ok ? canWriteFromWacAllow(headers.get("wac-allow")) : false;
   };
   let documentSays: boolean | undefined;
@@ -146,9 +156,10 @@ export async function loadSharedCalendar(
     head,
   ]);
   if (!item) throw new SharedLinkError("wrong");
-  const missing = folder.status === 404 || folder.status === 410;
+  const saved = typeof folder === "boolean";
   // Its name without its events would look like a calendar with nothing in it.
-  if (!folder.ok && !missing) throw new CalendarHttpError(folder.status, null);
+  if (!saved && !folder.ok && folder.status !== 404 && folder.status !== 410)
+    throw new CalendarHttpError(folder.status, null);
   const may = (await folderSays()) ?? documentSays;
   return {
     calendar: {
@@ -162,6 +173,7 @@ export async function loadSharedCalendar(
         ...(known?.owner ? { owner: known.owner } : {}),
         // Never offered when the pod says nothing. Saving still reports a refusal.
         canEdit: may ?? false,
+        ...(saved ? { savedAccess: true } : {}),
         account: sharedAccount(session, url),
         reader,
       },
@@ -194,7 +206,7 @@ export class SharedSaveError extends Error {
     const status = statusOf(cause);
     super(
       offline
-        ? `You're offline. Changes to ${title} need a connection, because it is in someone else's pod.`
+        ? `You're offline. Changes to ${title} need a connection to reach everyone. Save again to keep your change on this device and send it when you're back online.`
         : status === 401 || status === 403
           ? `${shared?.owner ?? shared?.host} doesn't let you change ${title}.`
           : status === 412 || status === 409

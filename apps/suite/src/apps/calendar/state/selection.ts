@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { podScopedUrl } from "@jeswr/guarded-fetch";
 import { decodeRef, encodeRef } from "../../../lib/refs";
 import { type CalendarDate, expandEvent } from "../lib/model";
@@ -6,7 +7,7 @@ import { calendarHolding, decodeEventRef, storedEvent } from "./editing";
 import { importedEvent } from "./imported";
 import { type CalendarAccount, eventContainer } from "./repository";
 import type { SharedRow } from "./shared-calendars";
-import { accountOf, type CalendarInfo, type Occurrence } from "./view";
+import type { CalendarInfo, Occurrence } from "./view";
 
 /** The open event in an address: `event` names its document, `at` which repeat of it. */
 export const SELECTION_PARAMS = ["event", "at"] as const;
@@ -58,7 +59,7 @@ export async function loadSelection(
   const calendar = imported ?? (calendarHolding(calendars, url) as CalendarInfo);
   const item = await (imported
     ? importedEvent(account, imported, url)
-    : storedEvent(accountOf(account, calendar), url));
+    : storedEvent(calendar.shared?.reader ?? account, url));
   if (!item) return undefined;
   let data: Occurrence["data"] | undefined = item.data;
   if (at && item.data.recurrence) {

@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch, podScopedUrl, refuseRedirects } from "@jeswr/guarded-fetch";
 import { createOwnerOnlyDestinationChecks } from "@jeswr/pod-access";
@@ -498,7 +499,11 @@ export type EventWrite = (
       /** Where in Trash a copy goes before the event does (`trash.ts`). */
       keep?: string;
     }
-) & { confirmation?: { etag: string | null } };
+) & {
+  confirmation?: { etag: string | null };
+  /** A change refused after the editor closed. It stays local until reviewed. */
+  stopped?: "access" | "changed" | "failed";
+};
 /** Serial per resource; each queued intent remains visible when an older write fails. */
 export function eventMutations(
   account: CalendarAccount,

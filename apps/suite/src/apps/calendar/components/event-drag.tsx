@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import {
@@ -245,7 +246,9 @@ export function CalendarDragProvider({ children }: { children: ReactNode }) {
         leftover.current.current = replacement.current;
         message =
           "Couldn't finish moving the event, so a copy of it may remain. Your next move removes it, or delete it yourself.";
-      } else if (failure instanceof SharedSaveError) message = failure.message;
+      } else if (Object(failure).status === 403)
+        message = "You don't have access to change this event.";
+      else if (failure instanceof SharedSaveError) message = failure.message;
       else if (!(failure instanceof CalendarHttpError))
         // The save path already reported (and reverted) a failed pod write.
         message =

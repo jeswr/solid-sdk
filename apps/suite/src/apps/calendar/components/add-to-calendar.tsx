@@ -50,7 +50,7 @@ type State =
 const plural = (count: number) => (count === 1 ? "event" : `${count} events`);
 
 /** A repeating event keeps the clock of its own zone, so its times and days are told in it. */
-function Schedule({ event }: { event: CalendarEvent }) {
+export function Schedule({ event }: { event: CalendarEvent }) {
   const rule = event.recurrence;
   const timeZone = rule && event.timeZone;
   const day = new Intl.DateTimeFormat(dateLocale(), {

@@ -237,3 +237,76 @@ test("an editor adds, changes and deletes events in the other person's calendar"
   await theirs.close();
   await page.close();
 });
+
+// AUTHORED-BY GPT-6.3 Astra
+test("an offline shared edit syncs on reconnect and a refused edit stays available to copy", async () => {
+  test.slow();
+  const page = await alice.context.newPage();
+  await page.goto(WEEK);
+  await createCalendar(page, "Workshop");
+  await save(page, await createEvent(page, "Sketching", "Workshop"));
+  await page.goto(WEEK);
+  await loaded(page);
+  const theirs = await added(await shareWithBob(page, "Workshop", "Editor"));
+  await theirs.goto("/calendar/day?d=2027-01-06");
+  await theirs
+    .getByRole("region", { name: "Shared calendars", exact: true })
+    .getByRole("button", { name: "Open with your account", exact: true })
+    .click();
+  const change = async (from: string, to: string) => {
+    await event(theirs, from).click();
+    await theirs.getByRole("button", { name: "Edit", exact: true }).click();
+    const editor = eventEditor(theirs, "Edit event");
+    await editor.getByLabel("Title", { exact: true }).fill(to);
+    await bob.context.setOffline(true);
+    await expect(editor.getByText(/Changes stay on this device/)).toBeVisible();
+    await editor.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+      theirs.getByText("Saved on this device, will sync", { exact: true }),
+    ).toBeVisible();
+    await expect(event(theirs, to)).toBeVisible();
+  };
+  try {
+    await change("Sketching", "Life drawing");
+    await page.reload();
+    await expect(event(page, "Sketching")).toBeVisible();
+    await bob.context.setOffline(false);
+    await expect(theirs.locator(".cal-sync-status")).toHaveText("Saved");
+    await settled(theirs);
+    await page.reload();
+    await expect(event(page, "Life drawing")).toBeVisible();
+
+    await change("Life drawing", "Private notes");
+    const dialog = await share(page, "Workshop");
+    const role = withAccess(dialog).getByRole("combobox");
+    await role.click();
+    await page.getByRole("option", { name: "Viewer", exact: true }).click();
+    await expect(role).toContainText("Viewer");
+    await dialog.getByRole("button", { name: "Done", exact: true }).click();
+    await settled(page);
+    await bob.context.setOffline(false);
+    const notice = theirs.getByRole("region", { name: "Unsent calendar change" });
+    await expect(notice).toContainText("You don't have access to change Workshop any more.");
+    await expect(event(theirs, "Life drawing")).toBeVisible();
+    await notice.getByRole("button", { name: "Save a copy…" }).click();
+    const copy = eventEditor(theirs, "New event");
+    await expect(copy.getByLabel("Title", { exact: true })).toHaveValue("Private notes");
+    await save(theirs, copy);
+    await expect(event(theirs, "Private notes")).toBeVisible();
+    // A copy is independent. Only discard the waiting edit once its replacement is saved.
+    await notice.getByRole("button", { name: "Discard change…", exact: true }).click();
+    const confirm = theirs.getByRole("alertdialog");
+    await expect(confirm).toContainText("can't be undone");
+    await confirm.getByRole("button", { name: "Discard change", exact: true }).click();
+    await expect(notice).toHaveCount(0);
+    await theirs.reload();
+    await expect(event(theirs, "Private notes")).toBeVisible();
+    await page.reload();
+    await expect(event(page, "Life drawing")).toBeVisible();
+    await expect(event(page, "Private notes")).toHaveCount(0);
+  } finally {
+    await bob.context.setOffline(false);
+    await theirs.close();
+    await page.close();
+  }
+});
