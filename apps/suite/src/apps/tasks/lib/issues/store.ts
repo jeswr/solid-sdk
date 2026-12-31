@@ -46,6 +46,60 @@ export class IssuesTaskStore extends TaskStore {
       },
     ];
   }
+  /** An older Inbox has only folder registrations. Include its existing projects and
+   * linked tasks in the same repair, without making ordinary lists write to the pod. */
+  protected override async register(stateStore: string, repairInbox = false): Promise<void> {
+    if (!repairInbox || this.config.typeIndex === false) return super.register(stateStore);
+    const registrations = this.registrations(stateStore);
+    const members: { tracker: string; url: string }[] = [];
+    const projects = await this.issuesIO.list(this.projects);
+    for (const url of projects) {
+      if (!isIssueMember(url, this.projects)) continue;
+      try {
+        const project = await this.readProject(url);
+        const folder = this.taskFolder(project);
+        if (folder !== stateStore) registrations.push(...this.registrations(folder));
+        for (const item of await this.listTasks(folder)) {
+          if (item.task.project === project.tracker.id)
+            members.push({ tracker: project.tracker.id, url: item.url });
+        }
+      } catch {
+        // An unreadable or invalid project must not prevent opening the Inbox.
+      }
+    }
+    await this.index.register(registrations, members);
+  }
+  // The SolidOS outline follows rdfs:seeAlso, but the issue pane never opens
+  // members of an LDP listing. Keep these links in the owner's private index:
+  // the project document can be shared more widely than the tasks themselves.
+  private async indexTask(item: StoredTask, remove = false): Promise<void> {
+    if (
+      this.config.typeIndex === false ||
+      !this.config.ensurePrivateIndexAccess ||
+      item.etag?.startsWith('"tasks-offline-')
+    )
+      return;
+    const folder = new URL("./", item.url).href;
+    const project = `${folder.slice(0, -1)}.ttl`;
+    const tracker = `${project}#this`;
+    if (
+      !isIssueMember(project, this.projects) ||
+      !isIssueMember(item.url, folder) ||
+      item.task.project !== tracker
+    )
+      return;
+    try {
+      await this.index.register(remove ? [] : this.registrations(folder), [
+        {
+          tracker,
+          url: item.url,
+          remove,
+        },
+      ]);
+    } catch {
+      // The task write already committed. An edit can repair a missing link.
+    }
+  }
   canWrite(url: string, append = false): boolean {
     return allowsWrite(this.permissions.get(documentUrl(url)) ?? null, append);
   }
@@ -297,7 +351,11 @@ export class IssuesTaskStore extends TaskStore {
     id: string = crypto.randomUUID(),
     onReserved?: (resource: Resource) => void,
   ): Promise<StoredTask> {
-    if (!isIssuesProject(project)) return super.createTask(project, data, id, onReserved);
+    if (!isIssuesProject(project)) {
+      const item = await super.createTask(project, data, id, onReserved);
+      await this.indexTask(item);
+      return item;
+    }
     if (!this.canCreate(project)) throw new ModelError(403, project.tracker.stateStore as string);
     if (!/^[a-zA-Z0-9-]+$/.test(id)) throw new TypeError("Invalid task identifier.");
     const state = project.tracker.stateDocument;
@@ -350,7 +408,8 @@ export class IssuesTaskStore extends TaskStore {
       isIssueMember(item.url, project.tracker.stateStore as string),
     );
     if (project && !this.canEdit(project, item)) throw new ModelError(403, item.url);
-    return super.deleteTask(item, project || item.task instanceof IssueItem ? undefined : options);
+    await super.deleteTask(item, project || item.task instanceof IssueItem ? undefined : options);
+    if (!project) await this.indexTask(item, true);
   }
   override async updateTask(
     item: StoredTask,
@@ -364,7 +423,11 @@ export class IssuesTaskStore extends TaskStore {
       );
     if (item.url.includes("#") && !project?.tracker.stateDocument)
       throw new ModelError(409, item.url);
-    if (!project) return super.updateTask(item, change);
+    if (!project) {
+      const saved = await super.updateTask(item, change);
+      await this.indexTask(saved);
+      return saved;
+    }
     if (!this.canEdit(project, item)) throw new ModelError(403, item.url);
     const shared = project.tracker.stateDocument;
     const current = shared ? await this.issuesIO.read(document) : item;

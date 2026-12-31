@@ -167,6 +167,11 @@ export class TaskItem extends Task {
   }
   set attachments(value: readonly string[]) {
     const values = new Set(value.map(requireHttp));
+    if (!this.issueTracker && !this.extra.nodes(`${NS.WF}attachment`).size) {
+      this.extra.clear(`${SCHEMA}associatedMedia`);
+      for (const iri of values) this.extra.iris(`${SCHEMA}associatedMedia`).add(iri);
+      return;
+    }
     const existing = this.attachments;
     for (const iri of existing) {
       if (values.has(iri)) continue;

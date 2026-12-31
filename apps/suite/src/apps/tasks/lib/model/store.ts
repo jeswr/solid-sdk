@@ -151,7 +151,7 @@ export class TaskStore {
   }
   readonly projects: string;
   private readonly io: RdfIO;
-  private readonly index: TypeIndex;
+  protected readonly index: TypeIndex;
   private readonly now: () => Date;
   private readonly uuid: () => string;
   private readonly trash: TrashStore;
@@ -308,7 +308,7 @@ export class TaskStore {
       { forClass: `${NS.WF}Task`, location: stateStore, kind: "instanceContainer" },
     ];
   }
-  private async register(stateStore: string): Promise<void> {
+  protected async register(stateStore: string, _repairInbox = false): Promise<void> {
     if (this.options.typeIndex === false) return;
     await this.index.register(this.registrations(stateStore));
   }
@@ -599,7 +599,8 @@ export class TaskStore {
     const making = this.taskContainer(stateStore).then(onMade);
     if (!inbox) await making;
     // Neither is left running when the other fails: a clean-up would race with it.
-    for (const step of await Promise.allSettled([making, this.register(stateStore)]))
+    const registering = this.register(stateStore, inbox && !onMade);
+    for (const step of await Promise.allSettled([making, registering]))
       if (step.status === "rejected") throw step.reason;
   }
   /** Register an Inbox that is already in use, then mark it ready over whatever it says by now. */

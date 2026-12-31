@@ -30,7 +30,7 @@ export interface Registration {
 export class Index extends DatasetWrapper {
   *locations(forClass: string): Iterable<Registration> {
     for (const { subject, object } of this.match(
-      null,
+      undefined,
       this.factory.namedNode(`${NS.SOLID}forClass`),
     )) {
       if (object.termType !== "NamedNode" || !termsEqual(object.value, forClass)) continue;
@@ -177,7 +177,10 @@ export class TypeIndex {
     return registrations.every((desired) => index.registers(desired));
   }
   /** Idempotent by (class, predicate, location). Re-read and merge on bounded 412 conflicts. */
-  async register(registrations: readonly Registration[]): Promise<void> {
+  async register(
+    registrations: readonly Registration[],
+    members: readonly { tracker: string; url: string; remove?: boolean }[] = [],
+  ): Promise<void> {
     for (let attempt = 0; ; attempt++) {
       try {
         const resource = await this.privateIndex();
@@ -192,6 +195,14 @@ export class TypeIndex {
           reg.setIri(`${NS.SOLID}forClass`, canonicalize(desired.forClass));
           reg.setIri(`${NS.SOLID}${desired.kind}`, desired.location);
           changed = true;
+        }
+        for (const member of members) {
+          const links = node(member.tracker, resource.dataset).iris(`${NS.RDFS}seeAlso`);
+          if (member.remove) changed = links.delete(member.url) || changed;
+          else if (!links.has(member.url)) {
+            links.add(member.url);
+            changed = true;
+          }
         }
         if (changed) await this.io.write(resource.url, resource.dataset, { etag: resource.etag });
         return;

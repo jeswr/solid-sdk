@@ -1,7 +1,9 @@
 // AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 import { expect, it } from "vitest";
 import { discoverIssues } from "../../src/apps/tasks/lib/issues/discovery";
+import { IssuesTaskStore } from "../../src/apps/tasks/lib/issues/store";
 import { NS, node, serialize } from "../../src/apps/tasks/lib/model/rdf";
+import { TaskStore } from "../../src/apps/tasks/lib/model/store";
 import { TypeIndex } from "../../src/apps/tasks/lib/model/type-index";
 import { storage, webId } from "./pod";
 import { issuesFixture } from "./tasks-issues-fixtures";
@@ -79,4 +81,132 @@ it("registers the actual tracker as well as the folder in the verified private i
   expect(pod.privatePolicies.has(privateIndex)).toBe(true);
   expect(pod.files.has(publicIndex)).toBe(false);
   expect(await serialize(await pod.dataset(`${storage}profile/card`))).not.toContain(project.url);
+});
+
+it("lets the SolidOS outline load a task from the owner's index without copying its text", async () => {
+  const { pod, store } = await issuesFixture();
+  const inbox = await store.bootstrapInbox();
+  const original = await pod.dataset(privateIndex);
+  const trackerBefore = await pod.dataset(inbox.url);
+  const link = `${NS.RDFS}seeAlso`;
+  const added = await store.createTask(
+    inbox,
+    { state: "open", title: "Order stamps", description: "For the parcel" },
+    "stamps",
+  );
+  const data = await pod.dataset(privateIndex);
+  for (const q of original) expect(data.has(q)).toBe(true);
+  expect([...node(inbox.tracker.id, data).iris(link)]).toEqual([added.url]);
+  expect(data.size).toBe(original.size + 1);
+  const visible = await pod.dataset(inbox.url);
+  expect(visible.size).toBe(trackerBefore.size);
+  for (const q of trackerBefore) expect(visible.has(q)).toBe(true);
+  expect(node(added.task.id, await pod.dataset(added.url)).iri(`${NS.WF}tracker`)).toBe(
+    inbox.tracker.id,
+  );
+  const body = await serialize(data);
+  expect(body).not.toContain("Order stamps");
+  expect(body).not.toContain("For the parcel");
+  expect(pod.files.has(publicIndex)).toBe(false);
+  const puts = () =>
+    pod.requests.filter((r) => r.url === privateIndex && r.method === "PUT").length;
+  const before = puts();
+  const edited = await store.updateTask(added, (t) => {
+    t.title = "Buy stamps";
+  });
+  expect(puts()).toBe(before);
+  await store.deleteTask(edited);
+  expect(node(inbox.tracker.id, await pod.dataset(privateIndex)).iris(link).size).toBe(0);
+  expect(puts()).toBe(before + 1);
+});
+
+it("repairs a missing link after an older client saved the file, merging concurrent index edits", async () => {
+  const { pod, store } = await issuesFixture();
+  const inbox = await store.bootstrapInbox();
+  const legacy = new TaskStore({ storage, webId, fetch: pod.fetch, typeIndex: false });
+  const old = await legacy.createTask(inbox, { state: "open", title: "Older task" }, "old");
+  let raced = false;
+  pod.intercept = ({ method, url }) => {
+    if (!raced && method === "PUT" && url === privateIndex) {
+      raced = true;
+      pod.seed(url, `${pod.files.get(url)?.body}\n<#other> <urn:foreign> "Keep".`);
+      return new Response(null, { status: 412 });
+    }
+    return undefined;
+  };
+  await store.updateTask(old, (t) => {
+    t.title = "Revised";
+  });
+  const data = await pod.dataset(privateIndex);
+  expect(raced).toBe(true);
+  expect(node(`${privateIndex}#other`, data).text("urn:foreign")).toBe("Keep");
+  expect([...node(inbox.tracker.id, data).iris(`${NS.RDFS}seeAlso`)]).toEqual([old.url]);
+});
+
+it("saves tasks even when their private index cannot be verified and never indexes a shared tracker", async () => {
+  const { pod, store, project } = await issuesFixture();
+  const inbox = await store.bootstrapInbox();
+  const before = pod.files.get(privateIndex);
+  const denied = new IssuesTaskStore({
+    storage,
+    webId,
+    fetch: pod.fetch,
+    ensurePrivateIndexAccess: async () => false,
+  });
+  const absent = new IssuesTaskStore({ storage, webId, fetch: pod.fetch });
+  const disabled = new IssuesTaskStore({
+    storage,
+    webId,
+    fetch: pod.fetch,
+    typeIndex: false,
+    ensurePrivateIndexAccess: pod.ensurePrivateIndexAccess,
+  });
+  for (const client of [denied, absent, disabled]) {
+    const task = await client.createTask(inbox, { state: "open", title: "New task" });
+    expect(pod.files.has(task.url)).toBe(true);
+  }
+  await store.createTask(project, { state: "open", title: "External issue" });
+  expect(pod.files.get(privateIndex)).toBe(before);
+  expect(pod.files.has(publicIndex)).toBe(false);
+});
+
+it("links older projects once when an Inbox with folder registrations is reopened", async () => {
+  const { pod, store } = await issuesFixture();
+  const legacy = new TaskStore({
+    storage,
+    webId,
+    fetch: pod.fetch,
+    ensurePrivateIndexAccess: pod.ensurePrivateIndexAccess,
+    ensurePrivateTasksAccess: pod.ensurePrivateIndexAccess,
+  });
+  const inbox = await legacy.bootstrapInbox();
+  const project = await legacy.createProject("Run errands");
+  const stamp = await legacy.createTask(inbox, { title: "Stamps", state: "open" }, "stamps");
+  const bread = await legacy.createTask(project, { title: "Bread", state: "open" }, "bread");
+  pod.seed(`${inbox.tracker.stateStore}notes.ttl`, '<#it> <urn:memo> "Keep".');
+  pod.seed(
+    `${inbox.tracker.stateStore}alias.ttl`,
+    (await serialize(stamp.dataset))
+      .replaceAll(stamp.url, `${inbox.tracker.stateStore}alias.ttl`)
+      .replace(inbox.tracker.id, project.tracker.id),
+  );
+  pod.seed(`${store.projects}foreign.ttl`, '<#this> <urn:thing> "Keep".');
+  const previous = await pod.dataset(privateIndex);
+  await store.bootstrapInbox();
+  const data = await pod.dataset(privateIndex);
+  for (const q of previous) expect(data.has(q)).toBe(true);
+  const links = (id: string) => [...node(id, data).iris(`${NS.RDFS}seeAlso`)];
+  expect(links(inbox.tracker.id)).toEqual([stamp.url]);
+  expect(links(project.tracker.id)).toEqual([bread.url]);
+  const places = await new TypeIndex(store.issuesIO, storage, webId).locations(klass);
+  expect(
+    places
+      .filter((p) => p.kind === "instance")
+      .map((p) => p.location)
+      .sort(),
+  ).toEqual([inbox.tracker.id, project.tracker.id].sort());
+  pod.requests.length = 0;
+  await store.bootstrapInbox();
+  expect(pod.mutations()).toEqual([]);
+  expect(pod.requests.map((r) => r.url)).not.toContain(bread.url);
 });
