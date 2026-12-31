@@ -11,7 +11,17 @@ import {
   hostingPaths,
   verifyHostedOwner,
 } from "../dist/index.js";
-import { first, guest, ok, owner, root, second, stranger, withCss } from "./css-hosting.mjs";
+import {
+  first,
+  guest,
+  ok,
+  owner,
+  root,
+  second,
+  stranger,
+  withCss,
+  withExtraAccess,
+} from "./css-hosting.mjs";
 
 const people = [owner, first, second, guest, stranger, undefined];
 const put = (etag, body = "", type = "text/turtle") => ({
@@ -161,6 +171,45 @@ for (const model of ["wac", "acp"]) {
         assert.equal((await verifyHostedOwner(assignment.brief, as()))?.owner, owner);
       });
       await t.test(
+        "reject open-root inheritance, an ancestor matcher, a foreign controller and a copied child grant",
+        async () => {
+          const seen = effects.length;
+          const proveRefusal = async () => {
+            await assert.rejects(access.guestRights());
+            await assert.rejects(access.prepareAssignment(crypto.randomUUID(), guard));
+            assert.equal(effects.length, seen);
+          };
+          for (const who of [undefined, first, second, guest, stranger]) {
+            await withExtraAccess(model, fetch, root, who, "read", "both", async () => {
+              await ok(await as(who)(`${root}private/reserved.ttl`));
+              await proveRefusal();
+            });
+            await denied(as, who, `${root}private/reserved.ttl`);
+          }
+          await withExtraAccess(model, fetch, paths.base, second, "read", "members", async () => {
+            if (model === "acp") await ok(await as(second)(paths.log));
+            else await denied(as, second, paths.log);
+            await proveRefusal();
+          });
+          await withExtraAccess(
+            model,
+            fetch,
+            paths.hosting,
+            stranger,
+            "control",
+            "resource",
+            proveRefusal,
+          );
+          await withExtraAccess(model, fetch, paths.log, guest, "read", "resource", async () => {
+            await ok(await as(guest)(paths.log));
+            await assert.rejects(access.guestRights());
+            await assert.rejects(access.checkPrivate(paths.log));
+          });
+          assert.equal(effects.length, seen);
+          await denied(as, guest, paths.log);
+        },
+      );
+      await t.test(
         "only the two helpers read their own briefs and write their own requests",
         async () => {
           const live = await access.grantAssignment(id, first, reserved, guard);
@@ -256,6 +305,39 @@ for (const model of ["wac", "acp"]) {
             [id, assignment],
             [id2, next],
           ]) {
+            if (files === next) {
+              const lost = [];
+              const cut = async (input, init) => {
+                const response = await fetch(input, init);
+                if (init?.method === "PUT") {
+                  await ok(response);
+                  const url = String(input);
+                  // Lose both revokes, both clears, then both seals. A clear may
+                  // be repeated on a still-unsealed, owner-only file.
+                  const affected = lost.filter((name) => name === url).length;
+                  if (affected < (url.endsWith(suffix) ? 2 : 1)) {
+                    lost.push(url);
+                    throw new Error("Lost");
+                  }
+                }
+                return response;
+              };
+              for (let i = 1; i <= 3; i++) {
+                const retry = createHostingAccess({ ...options, fetch: cut }, paths.eventUrl);
+                await assert.rejects(retry.retireAssignment(key, guard, effects));
+                assert.equal(lost.length, i * 2);
+                await denied(as, second, files.brief);
+                await denied(as, second, files.request);
+              }
+              assert.deepEqual(lost, [
+                files.brief + suffix,
+                files.request + suffix,
+                files.brief,
+                files.request,
+                files.brief + suffix,
+                files.request + suffix,
+              ]);
+            }
             await access.retireAssignment(key, guard, effects);
             await access.checkRetired(key, effects);
             await checkRights({ as, fetch, suffix }, files.brief);
@@ -324,6 +406,133 @@ for (const model of ["wac", "acp"]) {
               await denied(as, first, old.request, put(pair.request.etag));
             }
           }
+        },
+      );
+      await t.test(
+        "narrow from observed state after losing each guest grant and removal response",
+        async () => {
+          for (let lose = 1; lose <= 4; lose++) {
+            let writes = 0;
+            const cut = async (input, init) => {
+              const response = await fetch(input, init);
+              if (init?.method === "PUT" && ++writes === lose) {
+                await ok(response);
+                throw new Error("Lost");
+              }
+              return response;
+            };
+            const start = effects.length;
+            const uncertain = createHostingAccess({ ...options, fetch: cut }, paths.eventUrl);
+            await assert.rejects(async () => {
+              const granted = await uncertain.setGuestRights(
+                guest,
+                "commenter",
+                await access.guestRights(),
+                guard,
+              );
+              await uncertain.setGuestRights(guest, null, granted, guard);
+            });
+            assert.equal(writes, lose);
+            const mark = effects.length;
+            const result = await access.setGuestRights(
+              guest,
+              null,
+              await access.guestRights(),
+              guard,
+              effects.slice(start),
+            );
+            assert.deepEqual(result.guests, []);
+            assert.ok(effects.slice(mark).every((w) => !w.grant));
+            await denied(as, guest, paths.eventUrl);
+            await denied(as, guest, paths.replies, {
+              method: "POST",
+              headers: { "content-type": "text/turtle" },
+              body: "",
+            });
+          }
+        },
+      );
+      await t.test("an unknown file blocks deletion before any destructive effect", async () => {
+        const url = paths.hosting + "unrelated.ttl";
+        await ok(
+          await fetch(url, {
+            method: "PUT",
+            body: "# Keep",
+            headers: { "content-type": "text/turtle", "if-none-match": "*" },
+          }),
+        );
+        const plan = {
+          assignmentIds: assignments,
+          inviteeUrls: [record],
+          historyUrls: [history],
+          replyUrls: replies,
+          invitationEtag: await tag(fetch, paths.eventUrl),
+          logEtag: await tag(fetch, paths.log),
+        };
+        const seen = effects.length;
+        await assert.rejects(access.deleteHostedEvent(plan, guard), /Another file/);
+        assert.equal(effects.length, seen);
+        assert.equal(await tag(fetch, paths.eventUrl), plan.invitationEtag);
+        assert.equal(await tag(fetch, paths.log), plan.logEtag);
+        await ok(await fetch(url, drop(await tag(fetch, url))));
+      });
+      await t.test(
+        "resume after losing each DELETE and the private unregister response on CSS",
+        async () => {
+          const index = `${root}settings/privateTypeIndex.ttl`;
+          const plan = {
+            assignmentIds: assignments,
+            inviteeUrls: [record],
+            historyUrls: [history],
+            replyUrls: replies,
+            invitationEtag: await tag(fetch, paths.eventUrl),
+            logEtag: await tag(fetch, paths.log),
+          };
+          const sequence = [
+            ...assignments.flatMap((key) => {
+              const f = paths.assignment(key);
+              return key === id ? [f.brief, f.folder] : [f.brief, f.request, f.folder];
+            }),
+            history,
+            record,
+            ...replies,
+            paths.invitees,
+            paths.replies,
+            paths.eventUrl,
+            index,
+            paths.log,
+            paths.hosting,
+            paths.folder,
+          ];
+          const written = [];
+          const interrupted = async (input, init) => {
+            const response = await fetch(input, init);
+            if (init?.method === "DELETE" || init?.method === "PUT") {
+              await ok(response);
+              assert.equal(init.method, String(input) === index ? "PUT" : "DELETE");
+              assert.equal(new Headers(init.headers).get("if-match"), effects.at(-1).ifMatch);
+              written.push(String(input));
+              throw new Error("Lost after committing");
+            }
+            return response;
+          };
+          for (let i = 0; i < sequence.length; i++) {
+            const retry = createHostingAccess({ ...options, fetch: interrupted }, paths.eventUrl);
+            await assert.rejects(retry.deleteHostedEvent(structuredClone(plan), guard));
+            assert.deepEqual(written, sequence.slice(0, i + 1));
+            if (i < sequence.indexOf(paths.log))
+              assert.equal(await tag(fetch, paths.log), plan.logEtag);
+            if (i >= sequence.indexOf(index))
+              assert.ok(!(await (await ok(await fetch(index))).text()).includes(paths.eventUrl));
+          }
+          await access.deleteHostedEvent(plan, guard);
+          for (const url of sequence) {
+            if (url === index) continue;
+            assert.equal((await fetch(url)).status, 404);
+            assert.equal((await fetch(url + suffix)).status, 404);
+          }
+          await ok(await fetch(paths.base));
+          await ok(await fetch(index));
         },
       );
     });
