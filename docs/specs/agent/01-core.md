@@ -255,17 +255,18 @@ treats them.
   fields. Otherwise neither offer can be accepted, and either party MAY make a new offer in a
   new conversation. An offer that does not stand has no effect and needs no reply. Its sender
   MAY counter the one that stands.
-- **CORE-M-15. Answering a challenge.** An `invoke` answering a challenge MUST copy `needs.id`
-  and `needs.nonce` into `body.challenge` from the receiver's outstanding challenge to that
-  invocation in the same conversation. Apart from these, its operation, purpose, basis and input
-  MUST stay the same, except for what the challenge asks to change. A challenge that asks for a
-  stronger approval asks for new approval evidence and for no other change. The answer is a new
-  message with its own identifier and time window. After checking integrity and handling any
-  redelivery under the applicable rules, for a fresh answer that satisfies the applicable
-  conversation and challenge-binding rules, the receiver MUST check the challenge deadline
-  stated in `needs` on its own clock, both on evaluation and on resumption after a hold. At or
-  after that deadline it MUST refuse the answer with `expired`. The same holds for a `deliver`
-  that corrects another after a challenge.
+- **CORE-M-15. Answering a challenge.** A `challenge` to an `invoke` MUST give its `needs`
+  node an IRI. An `invoke` answering a challenge MUST copy `needs.id` and `needs.nonce` into
+  `body.challenge` from the receiver's outstanding challenge to that invocation in the same
+  conversation. Apart from these, its operation, purpose, basis and input MUST stay the same,
+  except for what the challenge asks to change. A challenge that asks for a stronger approval
+  asks for new approval evidence and for no other change. The answer is a new message with its
+  own identifier and time window. After checking integrity and handling any redelivery under
+  the applicable rules, for a fresh answer that satisfies the applicable conversation and
+  challenge-binding rules, the receiver MUST check the challenge deadline stated in `needs` on
+  its own clock, both on evaluation and on resumption after a hold. At or after that deadline
+  it MUST refuse the answer with `expired`. The same holds for a `deliver` that corrects
+  another after a challenge.
 - **CORE-M-16. What a receipt reports.** A `receipt` MUST identify one subject as its profile
   defines. It acknowledges an `accept` only if it is admitted as the verified offeror's answer
   to that exact `accept` under the commitments profile. A receipt for performance alone never
@@ -292,18 +293,18 @@ on.
   established. *Integrity:* the message is intact, is inside its time window, is meant for this
   agent or for anyone, and is not a changed copy of a message already seen, and the key that
   signed it was found through the identity profile in force and not taken from the message
-  alone. The time window does not bar an otherwise admissible final answer from the verified
-  offeror to the exact recorded `accept`, where the commitments profile allows late admission.
-  *Source:* for each claim the agent will rely on, the source is accepted as an authority for
-  that kind of claim, about that subject, for the current purpose. *Representation and
+  alone. After its time window closes, an otherwise admissible final answer from the verified
+  offeror to the exact recorded `accept` may be admitted where the commitments profile permits
+  it. *Source:* for each claim the agent will rely on, the source is accepted as an authority
+  for that kind of claim, about that subject, for the current purpose. *Representation and
   authority:* where the sender acts for a principal, its authority traces back to that
   principal, covers the requested action, purpose and recipient, and has not expired or been
   withdrawn. A `refuse`, `unsupported` or `indeterminate` that carries no claim or data and
-  withdraws no offer needs no authority and has only the effect CORE-M-12 allows. A mandate that
-  comes with it gives no authority, and the agent MUST NOT keep it as one. *Terms:* the agent
-  can keep every prohibition and every duty in the terms attached to the content, and those
-  terms allow the use it intends. *Fitness:* each item is good enough for the task, which means
-  fresh enough, produced in an acceptable way, sure enough and complete enough.
+  withdraws no offer needs no authority and has only the effect CORE-M-12 allows. A mandate
+  that comes with it gives no authority, and the agent MUST NOT keep it as one. *Terms:* the
+  agent can keep every prohibition and every duty in the terms attached to the content, and
+  those terms allow the use it intends. *Fitness:* each item is good enough for the task,
+  which means fresh enough, produced in an acceptable way, sure enough and complete enough.
 - **CORE-E-1a. Public requests.** A public request (CORE-M-13) is the one case in which an
   agent admits content from a message that has no proof. Before it does, it MUST establish
   that the configuration the header names allows a request of this kind without a proof,

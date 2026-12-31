@@ -123,35 +123,51 @@ offeror answers the `accept` with a `receipt` so that the acceptor knows it arri
   names. Refuse a wrong link or round with `protocol-violation` and a valid round above the
   applicable limit with `round-limit`. A counter-offer need not be about the same operation,
   unless the domain profile says so.
-- An `accept` whose digest does not match the offer is refused with `terms-digest-mismatch`.
+- Apply the competing-acceptance and settled-offer rules below first. Otherwise, an `accept`
+  whose digest does not match the offer is refused with `terms-digest-mismatch`.
 - For a settled offer, use the final-answer rule below. While a live decision on one acceptance
-  is pending, the competing-acceptance rule below applies to a different acceptance that passes
-  integrity, including after the offer's deadline. Otherwise, an `accept` of an unsettled offer
-  after the offer's deadline is refused with `expired`.
+  is pending, the competing-acceptance rule below applies to a different acceptance that
+  passes integrity, including at or after the offer's deadline. Otherwise, an `accept` of an
+  unsettled offer at or after the offer's deadline is refused with `expired`.
 - An `accept` has one final answer. The offeror answers every verified `accept` of its own offer,
   from the party it made the offer to, with a signed `receipt` when it admits it and with a
   signed `refuse` that names it when it does not, whatever the reason: also when the `accept`
   arrives after its own validity or the offer's, after a withdrawal, or after the exchange is
-  closed. The acceptor admits this answer whenever it arrives, also after the validity of the
-  message that carries it. An `indeterminate` or a `challenge` is not a final answer: the state
-  of the agreement stays as it was.
-- The first final answer settles the offer. The offeror records its decision before it sends
-  the answer. It keeps that one answer with the offer for as long as its record holds the
-  offer, gives it to every repeat of that `accept`, and never changes it. Where the answer is
-  a `refuse`, the exchange closes, unless it holds an agreement that is in effect or pending,
-  and a new agreement needs a new `propose`. Any other `accept` of a settled offer is refused,
-  with `protocol-violation` where an `accept` was admitted and with `conversation-closed`
-  where none was. That refusal touches neither the agreement nor its exchange. While a live
-  decision on an acceptance is pending, a different verified acceptance of the same offer from
-  its offeree gets a provisional `indeterminate` with `missing-context` that names the new
-  acceptance and changes no offer, agreement or conversation. For a competing acceptance, the
-  offeror MUST keep the replay key and structured message digest until the message's time
-  window closes. It MUST refuse conflicting reuse under CORE-IN-2a. It evaluates an identical
-  redelivery afresh and gives the answer then due under this section. The offeror MAY discard
-  the provisional reply or regenerate the refusal of a competing acceptance of a settled
-  offer. It MUST record the refusal under CORE-R-1. If the approver declines an acceptance or
-  the approval deadline passes without an answer, the offeror gives that acceptance a final
-  `refuse`.
+  closed. A final `receipt` MUST name the identifier of the `accept` in `inReplyTo` and its
+  digest in `body.ref`. The activity reported as completed MUST be admission of that `accept`.
+  The acceptor admits this answer whenever it arrives, also after the validity of the message
+  that carries it. An `indeterminate` or a `challenge` is not a final answer: the state of the
+  agreement stays as it was.
+- The first final answer settles the offer, except for a final refusal that this section says
+  leaves the offer unchanged. The offeror records its decision before it sends the answer. It
+  keeps that one answer with the offer for as long as its record holds the offer, gives it to
+  every repeat of that `accept`, and never changes it. Where the answer is a `refuse`, the
+  exchange closes, unless it holds an agreement that is in effect or pending, and a new
+  agreement needs a new `propose`. If the approver declines an acceptance or the approval
+  deadline passes without an answer, the offeror gives that acceptance a final `refuse`.
+- While a live decision on an acceptance is pending, a different acceptance of the same offer
+  from its offeree that passes integrity gets a provisional `indeterminate` with
+  `missing-context` that names the new acceptance and changes no offer, agreement or
+  conversation. Where that different acceptance is verified but arrives after its own time
+  window closes, the offeror refuses it with `expired`. That refusal is final for that
+  acceptance only. It does not settle the offer, and it leaves the pending decision and the
+  exchange as they are. Record and keep that refusal with the offer. On an exact repeat of
+  that `accept`, give the same refusal under the final-answer dispatch rules before applying
+  any rule for a different acceptance. For a competing acceptance, the offeror MUST keep the
+  replay key and structured message digest until the message's time window closes. It MUST
+  refuse conflicting reuse under CORE-IN-2a. If the competing `accept` has no final answer,
+  evaluate an identical redelivery afresh and give the answer then due. If it has a final
+  answer, resend it or reproduce the same refusal under the settled-offer rule, without a new
+  inbound verdict or outcome. If the receiver cannot retain the replay identity of a new
+  competing acceptance, it refuses the delivery at integrity with `capacity`. This delivery
+  failure is an exception to the final-answer requirement. The receiver MUST NOT send a signed
+  `refuse` for that acceptance on this ground. The delivery failure changes no offer,
+  agreement or conversation.
+- Any other `accept` of a settled offer is refused, with `protocol-violation` where an
+  `accept` was admitted and with `conversation-closed` where none was. That refusal touches
+  neither the agreement nor its exchange. The offeror MAY discard the provisional reply or
+  regenerate the refusal of a competing acceptance of a settled offer. It MUST record the
+  refusal under CORE-R-1.
 - An answer that cannot go out yet waits and does not change. A stop by the principal, a blocked
   recipient and a limit on messages hold a final answer back as they hold back any other message.
   The offeror sends it when they no longer apply.
@@ -218,20 +234,21 @@ offeror answers the `accept` with a `receipt` so that the acceptor knows it arri
   is never pending: its record changes when it admits the `accept`, and it sends the `receipt`.
   While pending, the acceptor MUST NOT perform a step under the old agreement or under the new
   one, and MUST NOT take an action with lasting effect that rests on either: such a step waits.
-  On a verified `receipt` that names the digest of the `accept`, the acceptor records the old
-  agreement as replaced or ended and the new one as in effect, from the time the receipt states.
-  The acceptor and offeror follow the retry and final-answer rules above. A verified `receipt`
-  resolves the state whenever it arrives, also after the offer's validity has ended, because it
-  shows the offeror admitted the `accept` in time. A verified `refuse` from the offeror that
-  names that `accept` resolves it the other way: the old agreement is still in effect and the
-  new one was never made. The offeror MUST NOT refuse an `accept` it has admitted, and MUST NOT
-  admit one it has refused. This version defines no other message that resolves it. Until one of
-  the two arrives the state stays pending, nothing is performed under either agreement, and the
-  acceptor's gate tells its principal. The two parties MAY leave the state by a new `propose`
-  and `accept` that names both agreements. An offeror that holds the old agreement as replaced
-  by the new one admits both digests, because it cannot know that its `receipt` was lost. The
-  terms of the new agreement name the old one, so this holds also when the entries about the old
-  one have been removed from its record.
+  On a verified final `receipt` that names the identifier of the `accept` in `inReplyTo` and
+  its digest in `body.ref`, the acceptor records the old agreement as replaced or ended and
+  the new one as in effect, from the time the receipt states. The acceptor and offeror follow
+  the retry and final-answer rules above. A verified `receipt` resolves the state whenever it
+  arrives, also after the offer's validity has ended, because it shows the offeror admitted
+  the `accept` in time. A verified `refuse` from the offeror that names that `accept` resolves
+  it the other way: the old agreement is still in effect and the new one was never made. The
+  offeror MUST NOT refuse an `accept` it has admitted, and MUST NOT admit one it has refused.
+  This version defines no other message that resolves it. Until one of the two arrives the
+  state stays pending, nothing is performed under either agreement, and the acceptor's gate
+  tells its principal. The two parties MAY leave the state by a new `propose` and `accept`
+  that names both agreements. An offeror that holds the old agreement as replaced by the new
+  one admits both digests, because it cannot know that its `receipt` was lost. The terms of
+  the new agreement name the old one, so this holds also when the entries about the old one
+  have been removed from its record.
 - The offeror refuses an `accept` with `no-agreement` when the agreement it would replace
   or end is not in effect in its own record. So where each party has accepted the other's
   replacement of the same agreement, both are refused, and the old agreement stands.
