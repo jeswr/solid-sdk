@@ -143,6 +143,8 @@ async function fixture(
     stateStore?: (name: string) => StateStore;
     /** The offeror's adapter for the configuration of every message. */
     adapter?: { installed: boolean };
+    /** What the offeror shows with every message, also after it is opened again. */
+    shown?: readonly EvidenceItem[];
   } = {},
 ) {
   const { delivery } = options;
@@ -483,6 +485,7 @@ async function fixture(
           name: String,
         }),
         recordMirror: mirror,
+        ...(who.name === offeror.name && options.shown && { supplementaryEvidence: options.shown }),
         ...(options.adapter &&
           installed && {
             usageModel: new FixedUsageModel(),
@@ -8882,43 +8885,158 @@ it("knows the repeat of a receipt from a saved state without its sender, after a
   f.a.close();
 });
 
+/** A statement about the offeror, by itself. */
+const membership = async (f: Awaited<ReturnType<typeof fixture>>): Promise<EvidenceItem> => ({
+  role: "membership",
+  format: "jws-compact",
+  value: await signStatement(f.cast.get(offeror.name).ownerKey, "awp-statement+jws", {
+    id: "urn:test:membership",
+    issuer: offeror.party,
+    subject: offeror.party,
+    validUntil: "2026-12-14T00:00:00Z",
+  }),
+});
+/** The process ends after it saved a decision and before it signed the answer. */
+const decideOnly = async (
+  f: Awaited<ReturnType<typeof fixture>>,
+  wire: Parameters<AgentRuntime["receive"]>[0],
+) => {
+  f.a["releaseAnswer"] = async () => {
+    throw new Error("disk full");
+  };
+  await expect(f.a.receive(wire)).rejects.toThrow("disk full");
+  f.a.close();
+  return f.open(offeror);
+};
+
 it.each([
   "at once",
-  "when the first try to release it fails",
+  "after a restart",
 ])("gives only a reason in the refusal of an acceptance with a refused identity, %s", async (when) => {
-  const f = await fixture(quote, undefined, false, true);
+  const shown: EvidenceItem[] = [];
+  const f = await fixture(quote, undefined, false, true, true, { shown });
   const accept = await f.approveAccept();
-  const membership: EvidenceItem = {
-    role: "membership",
-    format: "jws-compact",
-    value: await signStatement(f.cast.get(offeror.name).ownerKey, "awp-statement+jws", {
-      id: "urn:test:membership",
-      issuer: offeror.party,
-      subject: offeror.party,
-      validUntil: "2026-12-14T00:00:00Z",
-    }),
-  };
-  const shows = (runtime: AgentRuntime) =>
-    Object.assign(runtime["options"].gates!, { supplementaryEvidence: [membership] });
+  shown.push(await membership(f));
+  withOtherIdentity(f.a);
   let a = f.a;
-  shows(a);
-  withOtherIdentity(a);
-  if (when !== "at once") {
-    a["releaseAnswer"] = async () => {
-      throw new Error("disk full");
-    };
-    await expect(a.receive(accept.wire)).rejects.toThrow("disk full");
-    a.close();
-    a = await f.open(offeror);
-    shows(a);
+  if (when === "after a restart") {
+    // The answer is signed as soon as the agent is open again.
+    a = await decideOnly(f, accept.wire);
+    withOtherIdentity(a);
   }
   const { outbound } = await a.receive(accept.wire);
-  expect(outbound.map(({ message }) => message)).toMatchObject([
-    { kind: "refuse", body: { ref: accept.id, reason: "unsupported-configuration" } },
-  ]);
-  expect(outbound[0]?.message).not.toHaveProperty("evidence");
-  expect((await a.receive(accept.wire)).outbound.map((o) => o.wire)).toEqual([outbound[0]?.wire]);
+  expect(a["state"].recordMessages[f.offer.id]).toMatchObject({ refusedIntegrity: true });
+  expect(outbound.map(({ message }) => message)).toMatchObject([{ kind: "refuse" }]);
+  const refusal = required(outbound[0]);
+  expect(refusal.message.body).toEqual({ ref: accept.id, reason: "unsupported-configuration" });
+  expect(refusal.message).not.toHaveProperty("evidence");
+  expect(refusal.message).not.toHaveProperty("content");
+  for (let i = 0; i < 2; i++) {
+    withOtherIdentity(a);
+    expect((await a.receive(accept.wire)).outbound.map((o) => o.wire)).toEqual([refusal.wire]);
+  }
   a.close();
+  f.b.close();
+});
+
+it("shows its evidence in the refusal of an intact acceptance, also after a restart", async () => {
+  const shown: EvidenceItem[] = [];
+  const f = await fixture(quote, undefined, false, true, true, { shown });
+  const accept = await f.approveAccept();
+  const chain = await membership(f);
+  shown.push(chain);
+  // The peer takes nothing of this party without its chain.
+  Object.assign(f.b["options"].gates!, {
+    federation: {
+      policy: { subject: offeror.party },
+      resolveBlock: () => undefined,
+      present: async (items: readonly EvidenceItem[]) => ({
+        ok: items.some(({ value }) => value === chain.value),
+        path: [],
+        reason: "lookup-failed",
+        entities: [],
+      }),
+    },
+  });
+  weaker(f);
+  const a = await decideOnly(f, accept.wire);
+  const refusal = required((await a.receive(accept.wire)).outbound[0]);
+  expect(a["state"].recordMessages[f.offer.id]).not.toHaveProperty("refusedIntegrity");
+  expect(refusal.message).toMatchObject({ kind: "refuse", body: { ref: accept.id } });
+  expect(refusal.message.evidence).toContainEqual(chain);
+  // This answer holds more than a reason, so it is no answer to a failed integrity check.
+  withOtherIdentity(a);
+  expect((await a.receive(accept.wire)).outbound).toEqual([]);
+  expect((await f.b.receive(refusal.wire)).disposition).toBe("accepted");
+  expect(f.b.agreementsHoldingRecord()).toEqual([]);
+  a.close();
+  f.b.close();
+});
+
+it("gives only a reason to a second acceptance with a refused identity, once the first is settled", async () => {
+  const shown: EvidenceItem[] = [];
+  const f = await fixture(quote, undefined, false, true, true, {
+    configurationApproval: true,
+    shown,
+  });
+  const accept = await f.approveAccept();
+  shown.push(await membership(f));
+  weaker(f);
+  const { actionDigest } = required((await f.a.receive(accept.wire)).pendingApproval);
+  const second = await craftSigned(f.cast.get(offeree.name), {
+    ...accept.message,
+    id: "urn:test:second",
+  });
+  withOtherIdentity(f.a);
+  expect((await f.a.receive(second)).outbound).toEqual([]);
+  const denied = await f.a.submitApproval(
+    await f.cast.approval(offeror.name, actionDigest, f.conversation, "deny"),
+  );
+  expect(denied.outbound.map(({ kind }) => kind)).toEqual(["refuse"]);
+  withOtherIdentity(f.a);
+  const [refusal] = (await f.a.receive(second)).outbound;
+  expect(required(refusal).message).toMatchObject({ kind: "refuse" });
+  expect(required(refusal).message.body).toEqual({
+    ref: "urn:test:second",
+    reason: "conversation-closed",
+  });
+  expect(required(refusal).message).not.toHaveProperty("evidence");
+  expect(f.a["state"].recordMessages[f.offer.id]).toMatchObject({ settledAccept: accept.id });
+  f.a.close();
+  f.b.close();
+});
+
+it("gives nothing to an acceptance with a refused identity that matches no own offer", async () => {
+  const f = await fixture(quote, undefined, false, true);
+  const accept = await f.approveAccept();
+  const other: Message<"accept"> = {
+    ...(accept.message as Message<"accept">),
+    id: "urn:test:other",
+    body: {
+      ...(accept.message as Message<"accept">).body,
+      proposal: "urn:test:no-offer" as Message<"accept">["body"]["proposal"],
+    },
+  };
+  const wire = await craftSigned(f.cast.get(offeree.name), other);
+  withOtherIdentity(f.a);
+  expect(await f.a.receive(wire)).toMatchObject({ disposition: "rejected", outbound: [] });
+  // An older version could save another answer to it.
+  const saved = await f.a["emit"](
+    f.conversation,
+    "unsupported",
+    { ref: other.id, reason: "unsupported-configuration" },
+    { inReplyTo: other.id, force: true },
+  );
+  f.a["state"].seen[f.a["replayKeys"](other, true).refused] = {
+    digest: digestOf(other),
+    wireDigest: f.a["inbound"].replayDigest(wire),
+    expiresAt: other.expiresAt,
+    disposition: "rejected",
+    responses: [saved.id],
+  };
+  withOtherIdentity(f.a);
+  expect(await f.a.receive(wire)).toMatchObject({ disposition: "duplicate", outbound: [] });
+  f.a.close();
   f.b.close();
 });
 
