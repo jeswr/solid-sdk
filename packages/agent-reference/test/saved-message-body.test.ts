@@ -370,6 +370,29 @@ it.each(
   }
 });
 
+it.each([
+  true,
+  false,
+])("knows the present task in a waiting message only if it was made for it (made for another: %s)", async (other) => {
+  const [first, second] = tasks;
+  const made = other ? first : second;
+  const f = await fixture({ gates: { taskId: made } });
+  // Nobody has said that the purpose needs the note, so free text waits for a yes.
+  f.enter(allowed, made, "note");
+  vi.spyOn(
+    f.runtime as unknown as { messageAgreementRefusal: () => unknown },
+    "messageAgreementRefusal",
+  ).mockReturnValueOnce({ reason: "pending-agreement" });
+  expect(await f.start({ reference: second })).toMatchObject({
+    disposition: "pending-agreement",
+    outbound: [],
+  });
+  await f.restart(undefined, { taskId: second });
+  const { outbound } = await f.runtime.recover();
+  expect(outbound).toHaveLength(other ? 0 : 1);
+  expect(f.runtime.pendingApprovals()).toHaveLength(other ? 1 : 0);
+});
+
 // The name is part of the saved form, so another one would lose the task of what is saved now.
 it.each([
   "a message held for approval",

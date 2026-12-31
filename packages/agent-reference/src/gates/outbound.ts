@@ -5478,6 +5478,8 @@ export class OutboundGate {
     const known = {
       identifiers: this.deps.memory.knownIdentifiers(task, envelope.conversationId, {
         ...this.deps.gate,
+        // The agent's present task says nothing about a message that was made for another one.
+        ...(opts.task !== undefined && { taskId: opts.task }),
         content: opts.content,
       }),
       terms: opts.knownTerms,

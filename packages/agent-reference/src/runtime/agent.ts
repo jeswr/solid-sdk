@@ -23393,8 +23393,11 @@ export class AgentRuntime {
     body: object,
     kind: MessageKind,
     challenged?: OperationRef,
-    task = this.options.gates?.taskId ?? conv.id,
+    /** The task that a saved message was made for. */
+    savedTask?: string,
   ) {
+    const { gates } = this.options;
+    const task = savedTask ?? gates?.taskId ?? conv.id;
     const operation =
       (body as { operation?: OperationRef }).operation ??
       challenged ??
@@ -23417,7 +23420,7 @@ export class AgentRuntime {
     };
     const known = {
       identifiers: this.gateMemory.knownIdentifiers(task, conv.id, {
-        gate: this.options.gates,
+        gate: savedTask === undefined ? gates : { ...gates, taskId: savedTask },
         content,
       }),
       terms: new Set(this.trust.data.keys.map((key) => key.kid)),
