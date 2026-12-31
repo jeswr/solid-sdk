@@ -736,7 +736,8 @@ it("asks about a new document after expiry and refuses the first yes and an acti
       }),
     }),
   ]);
-  refused(await runtime.submitApproval(firstYes), "approval-denied");
+  // The question ended because its document did, and the late yes is told so (CORE-E-14).
+  refused(await runtime.submitApproval(firstYes), "expired");
   refused(
     await runtime.submitApproval(
       await f.cast.approval(

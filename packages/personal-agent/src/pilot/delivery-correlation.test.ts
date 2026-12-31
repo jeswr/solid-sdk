@@ -18,6 +18,7 @@ const message = (kind: string, id: string, body: object) =>
     id,
     conversation: "urn:conversation",
     kind,
+    from: {},
     configuration: CONFIG_PUBLIC,
     body,
   }) as AnyMessage;

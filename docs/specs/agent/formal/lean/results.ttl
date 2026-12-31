@@ -79,7 +79,7 @@ proof:G-3-support a ans:ProofResult ;
 
 proof:G-4 a ans:ProofResult ;
     ans:resultFor guarantee:G-4 ;
-    ans:ofStatement "The first two sentences" ;
+    ans:ofStatement "The first three sentences" ;
     ans:proofStatus status:proved ;
     ans:shows "For each release the gate marks as approved, the mandate named in its basis has a matching grant that names the approver. The trace contains, in this order, a gate ask to that approver, a display to them of the same request value, and their signature. The approval carries the identifier, the digests and the list of unvouched claims of that request, and no ask of another request has its identifier. The released action is in its list. The request lists this action alone, or lists an acceptance followed by an action marked as delivery for the same offer ID. For a paired delivery, a gated acceptance for that ID went out earlier under the same approval, and no earlier `offerEnded` event names that ID. The approval has not expired, and the gate had not previously released the same action under that approval" ;
     ans:theorem "Answerable.g4_exact_approval" ;
@@ -242,7 +242,7 @@ proof:baseline-G-3-support a ans:ProofResult ;
 
 proof:baseline-G-4 a ans:ProofResult ;
     ans:resultFor guarantee:G-4 ;
-    ans:ofStatement "The first two sentences" ;
+    ans:ofStatement "The first three sentences" ;
     ans:underConfiguration <https://answerableagents.org/ns/config/baseline/0.1> ;
     ans:proofStatus status:proved ;
     ans:appliesResult proof:G-4 ;
@@ -278,7 +278,7 @@ proof:baseline-G-7-stop a ans:ProofResult ;
 
 proof:baseline-G-7-withdrawal a ans:ProofResult ;
     ans:resultFor guarantee:G-7 ;
-    ans:ofStatement "The last sentence, at the gate of the agent itself" ;
+    ans:ofStatement "The last sentence, at the gate of the agent itself, without its condition that the authority profile asks for a fresh status" ;
     ans:underConfiguration <https://answerableagents.org/ns/config/baseline/0.1> ;
     ans:proofStatus status:refuted ;
     ans:shows "In this modeled baseline run, the only proposal follows the principal's signature over the withdrawal, and the gate releases the action on an earlier unexpired answer. The modeled `AllBut []` premises hold, and the pins are right" ;
@@ -417,7 +417,7 @@ proof:entry-email-G-3-support a ans:ProofResult ;
 
 proof:entry-email-G-4 a ans:ProofResult ;
     ans:resultFor guarantee:G-4 ;
-    ans:ofStatement "The first two sentences" ;
+    ans:ofStatement "The first three sentences" ;
     ans:underConfiguration <https://answerableagents.org/ns/config/entry-email/0.1> ;
     ans:proofStatus status:proved ;
     ans:appliesResult proof:G-4 ;

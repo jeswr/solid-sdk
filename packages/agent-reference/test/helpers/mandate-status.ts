@@ -61,6 +61,10 @@ export async function statusFixture(
     performs?: () => void;
     /** The bank's handler for a question requires the asker's representation. */
     askNeedsRepresentation?: boolean;
+    /** What the bank delivers after an agreement needs no approval, also when the agreement did. */
+    delivers?: boolean;
+    /** Anybody may ask the bank a question. */
+    publicAsk?: boolean;
     /** The answer to a question is given to the gate without a stated action. */
     unstated?: boolean;
     /** What each agent's effect finds when it is reconciled. */
@@ -179,6 +183,11 @@ export async function statusFixture(
     conversation: ctx.conversation.id,
     parameters: {},
   });
+  const deliveryIntent = (ctx: Parameters<typeof intent>[0]): ActionIntent => ({
+    ...intent(ctx),
+    operation: ASK.id,
+    target: ASK.id,
+  });
   const executed: string[] = [];
   const adapter: EffectAdapter = {
     id: "urn:adapter:ledger",
@@ -236,7 +245,7 @@ export async function statusFixture(
               basis: { kind: "agreement", agreement: agreement.id },
               output: {},
             },
-            intent: intent(ctx),
+            intent: opts.delivers ? deliveryIntent(ctx) : intent(ctx),
           },
         ],
       };
@@ -259,7 +268,7 @@ export async function statusFixture(
         ...operation,
         label: "statement",
         pattern: "invoke",
-        access: "represented",
+        access: opts.publicAsk ? "public" : "represented",
         roles: ["initiator", "responder"],
         models: [],
         effects: [],

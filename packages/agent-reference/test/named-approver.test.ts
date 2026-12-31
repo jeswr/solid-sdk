@@ -79,6 +79,7 @@ import { required } from "./helpers/runtime-controls.js";
 
 const at = "2026-11-13T09:00:00.000Z";
 const end = "2026-11-13T10:00:00.000Z";
+const later = (instant: string) => new Date(Date.parse(instant) + 3600_000).toISOString();
 const person = "https://reviewer.example/profile#me";
 const reviewerActor = "urn:reviewer:agent";
 const org = "urn:publisher";
@@ -437,12 +438,13 @@ async function fixture({
     on = runtime,
     params = adapterInput ?? parameters,
     about = conversation,
+    key = `${task}:effect`,
   ) =>
     on.runTask({
       taskId: task,
       kind: "publish-note",
       plan: {
-        key: `${task}:effect`,
+        key,
         adapter,
         activityType: "urn:activity:publish-note",
         intent: {
@@ -3359,6 +3361,31 @@ it.each([
   }
 });
 
+it("sends its approval request whatever the agent's own words say about the count", async () => {
+  const f = await fixture({ webId: true });
+  try {
+    const request = required((await f.runtime.pendingNamedApprovalRequests())[0]);
+    const { outbox } = f.runtime["state"];
+    expect(outbox[request.messageId]?.conveyance).toMatchObject({
+      bodyClaims: [],
+      task: outbox[request.messageId]?.conversation,
+    });
+    Object.assign(f.runtime["options"].gates as object, {
+      vocabulary: { "input.count": { type: "number", claimType: "fictional" } },
+    });
+    expect(
+      await f.runtime.transmit(request, {
+        send: async (_, lastCheck) => {
+          lastCheck();
+          return { outcome: "accepted", providerRef: "named-request" };
+        },
+      }),
+    ).toMatchObject({ status: "sent" });
+  } finally {
+    f.runtime.close();
+  }
+});
+
 it.each([
   true,
   false,
@@ -3404,4 +3431,37 @@ it("keeps the issuer's elapsed duty in the signed statement and rejects an added
       }),
     ).toMatchObject({ outcome: "stop", reason: "terms-not-acceptable" });
   }
+});
+
+it("asks no named approver about a question that has ended (sst-ans.417)", async () => {
+  const f = await fixture({ recordPolicy: { period: "P30D" } });
+  f.advance("2026-12-13T08:59:59.000Z");
+  const request = required((await f.runtime.pendingNamedApprovalRequests())[0]);
+  f.advance("2026-12-13T09:00:00.000Z");
+  expect(await f.runtime.pendingNamedApprovalRequests()).toEqual([]);
+  const send = vi.fn();
+  expect(await f.runtime.transmit(request, { send })).toMatchObject({ status: "refused" });
+  expect(send).not.toHaveBeenCalled();
+});
+
+it.each([
+  undefined,
+  { period: "P30D" },
+])("takes a fresh answer after one that had expired (policy %s)", async (recordPolicy) => {
+  const f = await fixture({ recordPolicy });
+  const answer = await f.sign({ id: "urn:approval:slow" });
+  f.advance(end);
+  expect(await f.runtime.submitOrganisationApproval(answer)).toMatchObject({
+    disposition: "rejected",
+    reason: "approval-denied",
+    outbound: [],
+  });
+  expect(f.ledger.entries().map(({ record }) => record.type)).not.toContain("approval-refused");
+  expect(f.released()).toBe(0);
+  const fresh = await f.submit({
+    id: "urn:approval:fresh",
+    issuedAt: end,
+    validUntil: "2026-11-13T11:00:00.000Z",
+  });
+  expect(fresh.disposition).toBe("accepted");
 });
