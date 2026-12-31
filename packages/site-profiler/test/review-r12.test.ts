@@ -12,7 +12,7 @@ it.each([
   ['<div role="alert" aria-invalid="true">Invalid</div>', true],
 ])("r12 records complete-response failure independently of neutral flashes (%s)", async (flash, failed) => {
   const handlers = new Map<string, (event: unknown) => void>();
-  const page = {};
+  const page = { on: () => undefined };
   const context = {
     route: async () => undefined,
     addInitScript: async () => undefined,
