@@ -3359,6 +3359,31 @@ it.each([
   }
 });
 
+it("sends its approval request whatever the agent's own words say about the count", async () => {
+  const f = await fixture({ webId: true });
+  try {
+    const request = required((await f.runtime.pendingNamedApprovalRequests())[0]);
+    const { outbox } = f.runtime["state"];
+    expect(outbox[request.messageId]?.conveyance).toMatchObject({
+      bodyClaims: [],
+      task: outbox[request.messageId]?.conversation,
+    });
+    Object.assign(f.runtime["options"].gates as object, {
+      vocabulary: { "input.count": { type: "number", claimType: "fictional" } },
+    });
+    expect(
+      await f.runtime.transmit(request, {
+        send: async (_, lastCheck) => {
+          lastCheck();
+          return { outcome: "accepted", providerRef: "named-request" };
+        },
+      }),
+    ).toMatchObject({ status: "sent" });
+  } finally {
+    f.runtime.close();
+  }
+});
+
 it.each([
   true,
   false,
