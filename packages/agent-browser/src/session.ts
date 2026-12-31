@@ -208,6 +208,7 @@ export async function loginWithPassword(
         inputs: [],
         request: { method: "GET", urlTemplate: route.probeUrl },
         csrf: undefined,
+        writeResponse: undefined,
         effect: "read",
         session: "signed-in",
       };

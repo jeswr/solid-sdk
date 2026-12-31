@@ -281,8 +281,8 @@ runs it with the current session, origin guard, budgets, extraction and redactio
 exactly one matching identity and the recorded input-to-field equality promote the
 created URL. Missing/unlearned reads, denied reads, duplicates, partial results or changed
 fields yield Uncertain and retain the write fingerprint; the write is never retried.
-Untrusted prose participates only in the bounded equality check. The shared SiteModel
-contract stays unchanged; persist the policy artifact alongside the RDF model.
+Untrusted prose participates only in the bounded equality check. The RDF model
+carries the policy (`sab:responsePolicy`).
 `site-profiler/test/write-readback.test.ts` covers matching/different delete flashes,
 script-rendered creation, duplicate results, name/identity mismatch, a denied gate and
 unlearned reads. The live product demonstration witnesses an ordinary ID-range grid read

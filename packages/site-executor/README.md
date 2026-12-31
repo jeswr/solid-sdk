@@ -435,7 +435,8 @@ retains its repeat fingerprint. The POST is sent once; redirects use GET.
 The site model carries these declarations as `writeResponse` of the write operation, also in RDF.
 The executor checks each one itself before it uses it, and refuses the model if one is invalid or
 belongs to a read. A host can declare its own through the option `writeResponses`, keyed by
-operation ID. Such a declaration replaces the one in the model; nothing is merged:
+operation ID. Such a declaration replaces the one in the model; nothing is merged. Whether the
+reads that it names exist shows only when the write runs:
 
 ```ts
 writeResponses: {
@@ -601,8 +602,8 @@ runs it with the current session, origin guard, budgets, extraction and redactio
 exactly one matching identity and the recorded input-to-field equality promote the
 created URL. Missing/unlearned reads, denied reads, duplicates, partial results or changed
 fields yield Uncertain and retain the write fingerprint; the write is never retried.
-Untrusted prose participates only in the bounded equality check. The shared SiteModel
-contract stays unchanged; persist the policy artifact alongside the RDF model.
+Untrusted prose participates only in the bounded equality check. The RDF model
+carries the policy (`sab:responsePolicy`).
 `site-profiler/test/write-readback.test.ts` covers matching/different delete flashes,
 script-rendered creation, duplicate results, name/identity mismatch, a denied gate and
 unlearned reads. The live product demonstration witnesses an ordinary ID-range grid read
