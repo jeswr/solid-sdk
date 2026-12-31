@@ -109,6 +109,10 @@ export function protectedConversations(
       if (
         !o.handedOff &&
         !o.namedApproval &&
+        // A challenge of a conversation that has ended can't be answered any more.
+        !(
+          o.kind === "challenge" && isTerminal(state.conversations[o.conversation]?.phase ?? "open")
+        ) &&
         !answeredOffers.has(o.id) &&
         !opts.acceptedExchanges?.has(o.id)
       )
