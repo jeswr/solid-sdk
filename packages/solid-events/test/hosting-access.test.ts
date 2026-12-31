@@ -2001,3 +2001,75 @@ describe.each(models)("%s damaged retirement evidence", (model) => {
     await ended(pod, idA);
   }, 30000);
 });
+
+describe.each(models)("%s last checks before widening", (model) => {
+  it("blocks a replacement between confirmation and the role engine's final read before guest Read or Append", async () => {
+    for (const stage of ["viewer", "commenter"] as const) {
+      for (const target of ["eventUrl", "replies"] as const) {
+        const pod = await draft(model);
+        const { paths, access, guard } = pod;
+        let confirmed = await access.guestRights();
+        if (stage === "commenter")
+          confirmed = await access.setGuestRights(guest, "viewer", confirmed, guard);
+        pod.reset();
+        let replaced = false;
+        pod.hooks.after = ({ url, method }) => {
+          if (!replaced && url === paths[target] && method === "HEAD") {
+            // The decision and the first raw proof saw the old version. The
+            // subsequent policy read sees unchanged ACLs on new content.
+            replaced = true;
+            pod.touch(url);
+          }
+        };
+        await expect(
+          access.setGuestRights(guest, stage, confirmed, guard),
+          target,
+        ).rejects.toThrow();
+        expect(replaced).toBe(true);
+        expect(pod.writes).toEqual([]);
+        expect(pod.steps).toEqual([]);
+      }
+    }
+  }, 30000);
+
+  it("never exposes a replaced empty file while planning an offer, even with identical policy versions", async () => {
+    for (const field of ["brief", "request"] as const) {
+      const pod = await offer(model);
+      const target = pod.assignment[field];
+      let replaced = false;
+      pod.hooks.after = ({ url, method }) => {
+        if (!replaced && url === target && method === "GET") {
+          replaced = true;
+          pod.put(url, "Changed while granting");
+        }
+      };
+      await expect(pod.grant()).rejects.toThrow();
+      expect(replaced).toBe(true);
+      expect(pod.writes).toEqual([]);
+      expect(pod.steps).toEqual([]);
+      expect(pod.get(target).body).toBe("Changed while granting");
+    }
+  }, 30000);
+
+  it("rechecks the request and private folders before granting briefing access", async () => {
+    for (const race of ["request", "folder", "policy"]) {
+      const pod = await offer(model);
+      const { brief, request, folder } = pod.assignment;
+      let earlier = false,
+        replaced = false;
+      pod.hooks.after = async ({ url, method }) => {
+        if (url === pod.empty.request.control && method === "PUT") earlier = true;
+        if (earlier && !replaced && url === brief && method === "GET") {
+          replaced = true;
+          if (race === "request") pod.put(request, "Premature reply");
+          if (race === "folder") await pod.policy(folder, rights(guest, ["read"]));
+          if (race === "policy") await pod.policy(request, rights(stranger, ["read", "write"]));
+        }
+      };
+      await expect(pod.grant(), race).rejects.toThrow();
+      expect(replaced).toBe(true);
+      expect(pod.steps.map((step) => step.target)).toEqual([request]);
+      expect((await observed(pod, brief)).resource).toEqual([manager]);
+    }
+  }, 30000);
+});
