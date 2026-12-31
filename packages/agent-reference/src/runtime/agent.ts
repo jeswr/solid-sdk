@@ -12948,12 +12948,7 @@ export class AgentRuntime {
     const withdrawal = fit?.ok ? fit.withdrawalAgreement : undefined;
     const next = this.inboundTransition(conv, msg, withdrawal, withoutMessageLimit(this.limits));
     if (!next.ok && next.reason !== "configuration-mismatch" && next.reason !== "round-limit") {
-      // CORE-M-15: an answer to a challenge, or a delivery that corrects one, came too late.
-      const late = next.reason === "expired" && (msg.kind === "invoke" || msg.kind === "deliver");
-      return fail(
-        late || next.reason === "no-agreement" ? next.reason : "protocol-violation",
-        next.detail,
-      );
+      return fail(next.reason === "no-agreement" ? next.reason : "protocol-violation", next.detail);
     }
     if (!this.answersKnown(conv, msg))
       return fail("protocol-violation", "The referenced message is absent.");

@@ -613,7 +613,7 @@ it("names the round limit before the message limit", async () => {
 
 it.each([
   ["in time", 1, [["pass", "fits-conversation"]]],
-  ["after its deadline", 0, [["fail", "expired"]]],
+  ["after its deadline", 0, [["fail", "protocol-violation"]]],
   ["after its deadline with another nonce", 0, [["fail", "protocol-violation"]], "urn:other"],
 ] as const)("judges an answer to a challenge %s", async (_, left, wanted, nonce?: string) => {
   const challenge = { id: "urn:test:challenge", nonce: "urn:test:nonce" };
@@ -777,7 +777,7 @@ it.each([
 
 it.each([
   ["the challenge in time", "urn:test:challenge", 60_000, ["pass", "fits-conversation"]],
-  ["the challenge too late", "urn:test:challenge", -1, ["fail", "expired"]],
+  ["the challenge too late", "urn:test:challenge", -1, ["fail", "protocol-violation"]],
   ["the request in time", "urn:test:request", 60_000, ["fail", "protocol-violation"]],
   ["the request too late", "urn:test:request", -1, ["fail", "protocol-violation"]],
 ] as const)("checks a correction that answers %s", async (_, inReplyTo, left, verdict) => {
