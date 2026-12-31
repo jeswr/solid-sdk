@@ -16,11 +16,14 @@ const line = new RegExp(
   "gm",
 );
 
+/** The marker of a generated block, on a line of its own. It is no part of the text. */
+const marker = /^[ \t]*<!-- \/?generated:.*-->\n/gm;
+
 /** The numbered clauses of one document, in order. */
 export function proseClauses(markdown: string): ProseClause[] {
   const clauses: ProseClause[] = [];
   let section = "";
-  for (const [, heading, id, body] of markdown.matchAll(line)) {
+  for (const [, heading, id, body] of markdown.replace(marker, "").matchAll(line)) {
     if (heading) section = heading;
     else if (id && body) clauses.push({ id, section, text: body.replace("**", "").trim() });
   }
