@@ -18,6 +18,7 @@
  * preserved, and lets the user retry against the fresh version (no silent
  * overwrite, no lost edits).
  */
+import { fileStorage } from "@/lib/file-description";
 import { useSession } from "@/components/session-provider";
 import { useEffect, useRef, useState } from "react";
 import { Loader2, Save, RotateCcw, TriangleAlert, CheckCircle2 } from "lucide-react";
@@ -48,7 +49,7 @@ type SaveState =
   | { kind: "error"; message: string };
 
 export function SourceEditor({ url }: { url: string }) {
-  const { podFetch } = useSession();
+  const { podFetch, activeStorage } = useSession();
   const [raw, setRaw] = useState<RawResource | null>(null);
   const [body, setBody] = useState("");
   const [loadError, setLoadError] = useState<Error | null>(null);
@@ -95,6 +96,7 @@ export function SourceEditor({ url }: { url: string }) {
     setSave({ kind: "saving" });
     try {
       const { etag } = await writeRaw(url, body, {
+        storage: await fileStorage(activeStorage, podFetch),
         contentType: raw.contentType ?? "text/turtle",
         etag: etagRef.current,
         fetchImpl: podFetch,

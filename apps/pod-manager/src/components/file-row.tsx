@@ -14,6 +14,7 @@
  * fetch unauthenticated and 401.
  */
 import { downloadBlobUrl } from "@jeswr/suite-ui/blob-url";
+import { fileStorage } from "@/lib/file-description";
 import { useSession } from "@/components/session-provider";
 import { useState } from "react";
 import Link from "next/link";
@@ -225,7 +226,7 @@ function RenameDialog({
   onOpenChange: (open: boolean) => void;
   onDone: () => void;
 }) {
-  const { podFetch } = useSession();
+  const { podFetch, webId } = useSession();
   const [name, setName] = useState(item.name);
   const [busy, setBusy] = useState(false);
 
@@ -238,7 +239,8 @@ function RenameDialog({
         onOpenChange(false);
         return;
       }
-      await renameResource(item.url, to, podFetch);
+      if (!webId) throw new Error("Sign in to rename files.");
+      await renameResource(item.url, to, podFetch, { storage: await fileStorage(root, podFetch), webId });
       toast.success(`Renamed to “${nameFromUrl(to)}”.`);
       onDone();
       onOpenChange(false);

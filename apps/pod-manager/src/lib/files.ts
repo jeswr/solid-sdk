@@ -29,6 +29,8 @@
  * that guard exists for. `files.ts` does not re-check scope (the UI owns the
  * active-storage list); it assumes the caller already constrained the URL.
  */
+import type { StorageClient } from "@jeswr/storage-client";
+import { renameKeepingAccess, saveDescribedFile } from "./file-description.js";
 import { requireStrongEtag } from "@jeswr/pod-access/requests-solid";
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { Parser } from "n3";
@@ -286,6 +288,8 @@ export async function readBytes(
 
 /** Options for a raw-body write (source editor save, upload). */
 export interface WriteRawOptions {
+  /** The selected pod when replacing an existing file in the source editor. */
+  storage?: StorageClient;
   /** MIME type to send as `Content-Type` (defaults to `text/turtle`). */
   contentType?: string;
   /** `If-Match` — fail with 412 on a concurrent edit instead of clobbering. */
@@ -310,6 +314,10 @@ export async function writeRaw(
   body: string | Blob | ArrayBuffer | Uint8Array,
   opts: WriteRawOptions = {},
 ): Promise<{ etag: string | null }> {
+  if (opts.storage && !opts.createOnly) {
+    const saved = await saveDescribedFile(opts.storage, url, body, opts.contentType ?? "text/turtle", opts.etag);
+    if (saved) return saved;
+  }
   const headers: Record<string, string> = {
     "content-type": opts.contentType ?? "text/turtle",
   };
@@ -485,10 +493,12 @@ export async function renameResource(
   from: string,
   to: string,
   fetchImpl?: typeof fetch,
+  access?: { storage: StorageClient; webId: string },
 ): Promise<{ url: string }> {
   if (isContainerUrl(from)) {
     throw new Error("Folders can't be renamed yet — create a new folder and move items into it.");
   }
+  if (access) return renameKeepingAccess(from, to, fetchImpl ?? fetch, access);
   const source = await readBytes(from, fetchImpl);
   if (!source.etag) throw new ResourceWriteError(from, 428);
   try {
