@@ -4,8 +4,12 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Reliance
 
-Draft 0.5, 13 November 2026. Layer 4b. Split out of the paper's fourth gap (trust
-frameworks).
+Draft 0.5, 13 November 2026, revised 30 December 2026. Layer 4b. Split out of the
+paper's fourth gap (trust frameworks).
+
+The revision of 30 December adds to RL-8 what holds where one approval covers two actions. It
+binds a configuration published after it (CORE-L-15). Whether the reference engine's question
+already meets it has not been checked.
 
 **Question: how far should I rely on this, for this task?**
 
@@ -50,8 +54,11 @@ that is good enough for a task, and which statement prevails when two disagree.
   someone decide, the outbound mandate check leads to step-up authorization with
   `method-not-accepted`. The gate shows the approver the mandate authorizes the statement,
   who made it and that nobody vouches for it (UNS-18, UNS-19). A yes covers that action
-  only. A domain profile SHOULD NOT name a kind of claim this way when the action pays or
-  discloses personal data to anyone but the person who made the statement.
+  only. This also holds where one approval covers accepting an offer and delivering what it
+  needs (CORE-E-7). The request then names the statement for each of the two actions that
+  depends on it, and the yes covers only those. A domain profile SHOULD NOT name a kind of
+  claim this way when the action pays or discloses personal data to anyone but the person who
+  made the statement.
 
 - **RL-9. Methods are a taxonomy.** The methods of RL-1 are a SKOS concept scheme with a
   version that the configuration fixes. A domain profile, or two agents through the shared
