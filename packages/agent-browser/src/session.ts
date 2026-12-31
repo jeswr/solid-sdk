@@ -238,6 +238,10 @@ export function createTaskExecutor(
   const values = credentialContext.secrets;
   return {
     ...executor,
+    async bindSession() {
+      return (await options.sessions.get(siteOrigin(options.model.site), options.persona))
+        ?.isCurrent;
+    },
     approve: gate.approve,
     reject: gate.reject,
     redact: (text) => redact(values, text),

@@ -345,8 +345,13 @@ cookies/tokens. Request ids are positive integers:
 | `list` | `id`, `site` | display-only `profiles`, site `personas`, vetted `cookieDomains` |
 | `beginLogin` | `id`, `site`, `profile`, `persona` | opaque generation `token` |
 | `capture` | `id`, `token`, `message` (exact `captureSchema`) | acknowledgement only |
-| `notices` | `id` | up to 100 newest pending browser sign-ins across configured accounts, with entry ID, site, persona, label, time and whether the non-stale session for that site and persona came from this entry |
+| `notices` | `id`, optional `after` | up to 100 pending browser sign-ins across configured accounts, with entry ID, site, persona, label, time and whether the non-stale session for that site and persona came from this entry. The host sets `incomplete` to true if it could read only some accounts or none of them. |
 | `decide` | `id`, `site`, `persona`, `entry`, `approve` | `ended` is true when refusal removes a non-stale session for that site and persona |
+
+The extension first sends `list` with an empty `site` to ask about notice support on that
+connection. The host returns empty lists and `supportsNotices: true`. The extension sends
+`notices` and `decide` only after that confirmation. Sharing uses the usual site-specific
+requests on the same connection.
 
 Success is `{ id, ok: true, result: { type, ... } }`; refusal is
 `{ id, ok: false, error: 'invalid' | 'denied' | 'unavailable' }`. Invalid framing closes the
@@ -363,12 +368,17 @@ session and appends a pending **New sign-in from browser** entry. The host can c
 It returns only entry ID, site, account, label, origin, status, capture time and whether the
 non-stale session for that site and account came from this sign-in. Each site/account record keeps
 up to 20 of the latest notices, with fewer kept if the record would grow too large. Retained notices
-survive restart, later captures, login resets and revocation. The extension's popup shows the newest
-100 across configured accounts. `sessions.decideBrowserSignIn(site, account, id, approve)` removes one.
+survive restart, later captures, login resets and revocation. The popup shows the newest 100 first.
+When the host sets `more` to true, pass the last row’s `{ capturedAt, entry }` as `after` to get
+the next page. The entry ID orders notices with the same capture time. Each request reads the
+current list. `sessions.decideBrowserSignIn(site, account, id, approve)` removes one notice.
 Refusing the source notice also deletes that site/account's saved session and prevents a running
 task from writing it back. Refusing a superseded notice only removes that notice. Another persona
-may still have the same sign-in, and a running task may keep using a copy it already holds. Compose
-`NativeVault` with `ended(site, account)` to stop keep-alive then. Pending is a notification
+may still have the same sign-in. Each shared bundle provides a host-only `isCurrent()` check
+bound to that sign-in and login generation. The executor and fallback browser check it before
+each request. Approval and cookie updates preserve that binding. Refusal or replacement stops
+the run at its next check. Requests already sent may finish. Compose `NativeVault` with
+`ended(site, account)` to stop keep-alive on refusal. Pending is a notification
 status: it does not add an approval gate to current session use.
 
 ## Threat model and limits

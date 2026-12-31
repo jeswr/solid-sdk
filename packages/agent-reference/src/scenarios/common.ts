@@ -181,11 +181,15 @@ export class Cast {
       | "recordPolicy"
       | "retainApprovalPrompts"
     > &
-      Partial<Pick<AgentRuntimeOptions, "store">> & { readonly segmentMaxEntries?: number } = {},
+      Partial<Pick<AgentRuntimeOptions, "store">> & {
+        readonly segmentMaxEntries?: number;
+        readonly ledger?: MemoryLedger;
+      } = {},
   ): Promise<{ runtime: AgentRuntime; ledger: MemoryLedger }> {
     const p = this.get(name);
-    const { segmentMaxEntries, ...options } = extra;
-    const ledger = new MemoryLedger(segmentMaxEntries === undefined ? {} : { segmentMaxEntries });
+    const { segmentMaxEntries, ledger: saved, ...options } = extra;
+    const ledger =
+      saved ?? new MemoryLedger(segmentMaxEntries === undefined ? {} : { segmentMaxEntries });
     const trust = await TrustStore.load(this.trust.get(name));
     const runtime = await AgentRuntime.create({
       identity: {

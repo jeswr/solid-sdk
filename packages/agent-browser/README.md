@@ -120,12 +120,18 @@ The supplied Codex wrapper manages its own login. Real models are opt-in and nev
 
 ## Trace and demo
 
-`runTask` returns `format: "agent-browser-trace/0.1"`, an outcome (`answer`, `ask` or
-`maxSteps`), optional answer/question text, and steps recording request, statuses,
+`runTask` returns `format: "agent-browser-trace/0.1"`, an outcome (`answer`, `ask`,
+`stopped` or `maxSteps`), optional answer/question text, and steps recording request, statuses,
 approval summary/decision, observations, elapsed milliseconds and prompt token estimate
 (`ceil(chars / 4)`). It excludes transport headers, credentials and raw HTTP responses.
 The executor owns extraction redaction; the task adapter also redacts known login and
 session values. Custom executors must uphold the same no-secrets result contract.
+With `createTaskExecutor`, a task binds the vault's shared sign-in when it starts. If the
+vault can no longer confirm that sign-in, the task returns `stopped` at its next check.
+The HTTP executor and fallback browser check before each request, including redirects and
+approved writes. A request already sent may still complete. A new task binds the sign-in
+current at its own start. A custom executor supplies `bindSession` for the same behavior.
+
 Host options accept `credentialContext` (registered `secrets`, cookie `declaredNames` and
 `loginCookieNames`); the existing `cookieContext` option also contributes declarations.
 Login, fallback discovery, replay verification and replacement executors share this context

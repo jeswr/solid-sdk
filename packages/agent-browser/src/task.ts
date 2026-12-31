@@ -64,14 +64,20 @@ export async function runTask(options: RunTaskOptions): Promise<TaskTrace> {
         completed.set(entry.fingerprint, `the action of step ${current}`);
   };
   const retryAllowed = new Set(options.allowRetryOf ?? []);
-  const exclusions = () =>
-    !options.allowRepeats && completed.size
+  const taskSessionIsCurrent =
+    maxSteps && executor.bindSession
+      ? await executor.bindSession().catch(() => async () => false)
+      : undefined;
+  const exclusions = () => ({
+    ...(taskSessionIsCurrent ? { taskSessionIsCurrent } : {}),
+    ...(!options.allowRepeats && completed.size
       ? {
           excludeFingerprints: [...completed.keys()].filter(
             (fingerprint) => !retryAllowed.has(fingerprint),
           ),
         }
-      : {};
+      : {}),
+  });
   const start = performance.now();
   const trace: TaskTrace = {
     format: "agent-browser-trace/0.1",
@@ -81,7 +87,18 @@ export async function runTask(options: RunTaskOptions): Promise<TaskTrace> {
     promptTokensEstimate: 0,
     elapsedMs: 0,
   };
+  const stopped = async () => {
+    if (!taskSessionIsCurrent) return false;
+    try {
+      if (await taskSessionIsCurrent()) return false;
+    } catch {
+      // The host could not confirm the original sign-in.
+    }
+    trace.outcome = "stopped";
+    return true;
+  };
   for (let index = 0; index < maxSteps; index++) {
+    if (await stopped()) break;
     current = index + 1;
     const began = performance.now();
     const input = budgetHistory(
@@ -114,6 +131,11 @@ export async function runTask(options: RunTaskOptions): Promise<TaskTrace> {
     const previousExecutor = executor;
     try {
       const output = await planner.next(input);
+      if (await stopped()) {
+        step.error = "The shared sign-in is no longer available.";
+        step.statuses.push(step.status);
+        break;
+      }
       step.kind = output.kind;
       if (output.kind === "answer" || output.kind === "ask") {
         step.status = output.kind;
@@ -249,7 +271,7 @@ export async function runTask(options: RunTaskOptions): Promise<TaskTrace> {
         } catch {
           decision = "deny";
         }
-        const allowed = permits(decision, result);
+        const allowed = !(await stopped()) && permits(decision, result);
         step.approval = {
           summary: redact(approval.summary),
           decision:
@@ -269,7 +291,10 @@ export async function runTask(options: RunTaskOptions): Promise<TaskTrace> {
             observations: result.observations,
             committed: result.committed,
             requests: result.requests,
-            error: "The user denied this action.",
+            error:
+              trace.outcome === "stopped"
+                ? "The shared sign-in is no longer available."
+                : "The user denied this action.",
           };
         } else {
           executor.approve?.(approval.id);
@@ -346,6 +371,7 @@ export async function runTask(options: RunTaskOptions): Promise<TaskTrace> {
     } finally {
       step.elapsedMs = Math.round(performance.now() - began);
     }
+    if (trace.outcome === "stopped" || (index + 1 === maxSteps && (await stopped()))) break;
   }
   trace.elapsedMs = Math.round(performance.now() - start);
   // Also cover values learned from refreshed cookies during the final execution.

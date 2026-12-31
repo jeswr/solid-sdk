@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { applyCsrfToken, compileOperation } from "../src/compile.js";
 import { InMemorySessions } from "../src/cookies.js";
 import { createExecutor, type ExecutorOptions } from "../src/executor.js";
+import { createApprovalGate } from "../src/gate.js";
 import { actionRequest } from "./helpers.js";
 
 const origin = "https://shop.test";
@@ -54,6 +55,37 @@ const sessions = () => {
 };
 
 describe("session tokens in URL paths", () => {
+  it.each([
+    "first",
+    "redirect",
+    "unavailable",
+  ])("checks a shared sign-in at each hop (%s)", async (when) => {
+    const store = sessions();
+    const bundle = await store.get(origin);
+    if (!bundle) throw new Error("Expected a session");
+    const transport = vi.fn<NonNullable<ExecutorOptions["fetch"]>>(
+      async () => new Response(null, { status: 303, headers: { location: "/portal/next" } }),
+    );
+    const isCurrent = vi.fn(async () => {
+      if (when === "unavailable") throw new Error("private store diagnostic");
+      return when === "redirect" && transport.mock.calls.length === 0;
+    });
+    const executor = createExecutor({
+      model: model([operation()]),
+      sessions: { get: async () => ({ ...bundle, isCurrent }), update: store.update.bind(store) },
+      fetch: transport,
+    });
+    const result = await executor.execute({
+      node: "urn:view",
+      types: ["https://schema.org/ViewAction"],
+      values: () => [],
+    });
+    expect(result).toMatchObject({ status: "error", errorKind: "no-session", committed: [] });
+    expect(transport).toHaveBeenCalledTimes(when === "redirect" ? 1 : 0);
+    expect(result.requests).toBe(transport.mock.calls.length);
+    expect(JSON.stringify(result)).not.toContain("private store diagnostic");
+  });
+
   it("decorates an unbound whole segment after approval and redacts token echoes", async () => {
     const transport = vi.fn<NonNullable<ExecutorOptions["fetch"]>>(async (input) => {
       expect(String(input)).toBe(`${origin}/portal/key/fixture-session-12345/items`);
@@ -226,6 +258,47 @@ describe("read routing and expired sessions", () => {
         actionRequest("[] a schema:ViewAction."),
       ),
     ).toMatchObject({ status: "error", errorKind: "no-session" });
+  });
+  it("keeps an approval bound to the original shared sign-in", async () => {
+    const gate = createApprovalGate();
+    const store = sessions();
+    const bundle = await store.get(origin);
+    if (!bundle) throw new Error("Expected a session");
+    let generation = 1;
+    const transport = vi.fn<NonNullable<ExecutorOptions["fetch"]>>(async () =>
+      Response.json({ items: [] }),
+    );
+    const op: Operation = {
+      ...operation(),
+      csrf: [],
+      session: "none",
+      effect: "irreversible-write",
+      request: { method: "POST", urlTemplate: `${origin}/portal/items` },
+    };
+    const executor = createExecutor({
+      model: model([op]),
+      sessions: {
+        async get() {
+          const original = generation;
+          return { ...bundle, isCurrent: async () => original === generation };
+        },
+        update: store.update.bind(store),
+      },
+      gate,
+      fetch: transport,
+    });
+    const request = {
+      node: "urn:view",
+      types: ["https://schema.org/ViewAction"],
+      values: () => [],
+    };
+    const first = await executor.execute(request);
+    if (!first.approval) throw new Error("Expected an approval");
+    generation++;
+    gate.approve(first.approval.id);
+    const result = await executor.execute(request, { approvalId: first.approval.id });
+    expect(result).toMatchObject({ errorKind: "no-session", committed: [], requests: 0 });
+    expect(transport).not.toHaveBeenCalled();
   });
   it("a selected write still asks for approval and never sends before consent", async () => {
     const transport = vi.fn<NonNullable<ExecutorOptions["fetch"]>>();

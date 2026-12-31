@@ -20,9 +20,9 @@ import {
   isMessagePacket,
   type LocalConfigurations,
   type MessagePacket,
-  messageJwsVersion,
   messageProofOptions,
   rememberMessagePacket,
+  sealsAsCompactJws,
   usesVersionedJws,
   verifyMessagePacket,
 } from "./message-packet.js";
@@ -93,8 +93,8 @@ async function verifyDecodedProof(
   });
   if (checked.outcome !== "valid") return undefined;
   const parsed = validateMessage(checked.payload);
-  // CORE-L-17 fixes the profile version for each published configuration ID used by the store.
-  return parsed.ok && messageJwsVersion(parsed.message.configuration, local) === "0.1"
+  // CORE-L-17 fixes the proof form for each published configuration ID used by the store.
+  return parsed.ok && sealsAsCompactJws(parsed.message.configuration, local)
     ? { node: MessageNode.toNode(parsed.message), pinned: checked.pinned, packet: undefined }
     : undefined;
 }

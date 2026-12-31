@@ -6,6 +6,7 @@ import type {
   ExecutionStatus,
   Executor,
   ExecutorOptions,
+  SessionBundle,
 } from "@jeswr/site-executor";
 import type { EffectClass, SiteModel } from "@jeswr/site-model";
 import type { Fallback } from "./fallback/index.js";
@@ -40,6 +41,8 @@ export type ApprovalDecision = "approve" | "deny" | { limit: number };
 export type Approver = (request: ApprovalRequest) => ApprovalDecision | Promise<ApprovalDecision>;
 
 export interface TaskExecutor extends Executor {
+  /** Bind one run to its initial shared sign-in, even as the executor is rebuilt or reused. */
+  bindSession?(): Promise<SessionBundle["isCurrent"]>;
   execute(...args: Parameters<Executor["execute"]>): Promise<TaskExecutionResult>;
   approve?(id: string): boolean;
   reject?(id: string): boolean;
@@ -107,7 +110,7 @@ export interface TaskTrace {
   goal: string;
   /** Host storage value, present only when fallback ran; never sent to the planner. */
   model?: SiteModel;
-  outcome: "answer" | "ask" | "maxSteps";
+  outcome: "answer" | "ask" | "maxSteps" | "stopped";
   text?: string;
   steps: TraceStep[];
   promptTokensEstimate: number;

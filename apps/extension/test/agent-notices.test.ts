@@ -30,13 +30,17 @@ const channel = () => {
   };
 };
 /** The vault's list lives in `held`; `answers` can replace what it says to a decision. */
-function fixture(held: SignInNotice[] = [], sender?: object) {
+function fixture(held: SignInNotice[] = [], sender?: object, legacy = false) {
   const h = captureHarness();
   const usual = h.native.getMockImplementation()!;
   const answers = {
     decide: async (ended: boolean): Promise<NativeResult> => ({ type: 'decide', ended }),
   };
   h.native.mockImplementation(async (request) => {
+    if (request.type === 'list' && !request.site) {
+      if (legacy) throw new Error('unsupported');
+      return { type: 'list', profiles: [], personas: [], cookieDomains: [], supportsNotices: true };
+    }
     if (request.type === 'notices') return { type: 'notices', notices: [...held] };
     if (request.type !== 'decide') return usual(request);
     const index = held.findIndex((n) => n.entry === request.entry);
@@ -87,9 +91,46 @@ function fixture(held: SignInNotice[] = [], sender?: object) {
   };
 }
 
+it('checks support once per native connection before requesting notices', async () => {
+  const f = fixture([notice(1)]);
+  await vi.waitFor(() => expect(f.items()).toHaveLength(1));
+  f.toWorker.emit({ type: 'load' });
+  await vi.waitFor(() =>
+    expect(f.h.native.mock.calls.map(([r]) => r.type)).toEqual(['list', 'notices', 'notices']),
+  );
+  f.h.nativePort.onDisconnect.emit(undefined);
+  f.h.nativePort.onMessage.clear();
+  f.toWorker.emit({ type: 'load' });
+  await vi.waitFor(() =>
+    expect(f.h.native.mock.calls.map(([r]) => r.type)).toEqual([
+      'list',
+      'notices',
+      'notices',
+      'list',
+      'notices',
+    ]),
+  );
+});
+
+it('keeps sharing available with a host that only supports the original requests', async () => {
+  const f = fixture([], undefined, true);
+  const sharing = await confirming(f.h);
+  sharing.confirm();
+  await phase(sharing, 'shared');
+  await vi.waitFor(() => expect(f.status()).toContain('Update'));
+  expect(f.h.native.mock.calls.map(([r]) => r.type)).toEqual([
+    'list',
+    'list',
+    'beginLogin',
+    'capture',
+  ]);
+  expect(f.h.nativePort.disconnect).not.toHaveBeenCalled();
+  expect(f.h.browser.runtime.connectNative).toHaveBeenCalledTimes(1);
+});
+
 it('stays hidden while there is nothing new', async () => {
   const f = fixture();
-  await vi.waitFor(() => expect(f.h.native).toHaveBeenCalled());
+  await vi.waitFor(() => expect(f.h.native).toHaveBeenCalledTimes(2));
   await Promise.resolve();
   expect(f.root.hidden).toBe(true);
 });
@@ -101,6 +142,65 @@ it('shows each notice with its site, persona and current status', async () => {
   expect(f.items()[0]).toMatch(/^https:\/\/shop\.test with Alex Example, .*current saved sign-in/);
   expect(f.items()[1]).toMatch(/^https:\/\/other\.test .*no longer current for this persona\.$/);
   expect(f.buttons()[1].getAttribute('aria-label')).toContain('Refuse: the sign-in to');
+});
+
+it('marks partial lists, including an empty page after a decision, until a complete refresh', async () => {
+  const f = fixture([notice(1)]);
+  await vi.waitFor(() => expect(f.items()).toHaveLength(1));
+  const usual = f.h.native.getMockImplementation()!;
+  f.h.native.mockImplementation(async (request) => {
+    const result = await usual(request);
+    return result.type === 'notices' ? { ...result, incomplete: true } : result;
+  });
+  f.toWorker.emit({ type: 'load' });
+  await vi.waitFor(() => expect(f.status()).toContain('Some accounts could not be read.'));
+  expect(f.items()).toHaveLength(1);
+  f.press('This was me');
+  await vi.waitFor(() =>
+    expect(f.status()).toContain('Approved. Some accounts could not be read.'),
+  );
+  expect(f.root.hidden).toBe(false);
+  expect(f.items()).toEqual([]);
+  f.h.native.mockImplementation(usual);
+  f.toWorker.emit({ type: 'load' });
+  await vi.waitFor(() => expect(f.status()).toBe('Approved.'));
+});
+
+it('shows more sign-ins and offers decisions only on the displayed page', async () => {
+  const last = notice(2);
+  const earlier = notice(1, { label: 'Previous' });
+  const held = [last, earlier];
+  const f = fixture(held);
+  await vi.waitFor(() => expect(f.items()).toHaveLength(2));
+  const usual = f.h.native.getMockImplementation()!;
+  f.h.native.mockImplementation(async (request) => {
+    if (request.type !== 'notices') return usual(request);
+    if (request.after) return { type: 'notices', notices: held.slice(1) };
+    if (held.length > 1) return { type: 'notices', notices: [last], more: true };
+    return usual(request);
+  });
+  f.toWorker.emit({ type: 'load' });
+  await vi.waitFor(() => expect(f.status()).toContain('More sign-ins are available.'));
+  f.press('Older sign-ins');
+  await vi.waitFor(() => expect(f.items()[0]).toContain('Previous'));
+  expect(f.h.native).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      type: 'notices',
+      after: { capturedAt: last.capturedAt, entry: last.entry },
+    }),
+  );
+  expect(f.status()).not.toContain('More sign-ins are available.');
+  expect(f.buttons().map((b) => b.textContent)).not.toContain('Older sign-ins');
+  f.toWorker.emit({ type: 'decide', entry: last.entry, approve: true });
+  expect(f.decisions()).toEqual([]);
+  f.press('This was me');
+  await vi.waitFor(() => expect(f.status()).toBe('Approved. Page 2.'));
+  expect(f.decisions()).toEqual([[earlier.entry, true]]);
+  expect(f.items()).toEqual([]);
+  f.press('Newer sign-ins');
+  await vi.waitFor(() => expect(f.items()[0]).toContain('Alex Example'));
+  expect(f.status()).toBe('Approved.');
+  expect(f.buttons().map((b) => b.textContent)).not.toContain('Newer sign-ins');
 });
 
 it('approves one and keeps the others', async () => {
@@ -121,7 +221,8 @@ it('scopes refusal feedback to the named persona and distinguishes notice remova
   f.press('Refuse');
   await vi.waitFor(() => expect(f.status()).toContain('Alex Example (alex) was removed.'));
   expect(f.status()).toContain('Another persona may still have this sign-in.');
-  expect(f.status()).toContain('may use it until it ends');
+  expect(f.status()).toContain('stops tasks using this sign-in at the next check');
+  expect(f.status()).toContain('Requests already sent may finish.');
   expect(f.status()).toContain('Sign out on the site too');
   f.press('Refuse');
   await vi.waitFor(() => expect(f.status()).toBe('Refused. The notice was removed.'));
@@ -136,9 +237,26 @@ it('keeps two alike rows apart, also for the keyboard', async () => {
   expect(f.items()[1]).toContain('Alex Example (alex)');
   f.buttons()[3].focus();
   f.toWorker.emit({ type: 'load' });
-  await vi.waitFor(() => expect(f.h.native).toHaveBeenCalledTimes(2));
+  await vi.waitFor(() => expect(f.h.native).toHaveBeenCalledTimes(3));
   await vi.waitFor(() => expect(f.buttons()).toContain(document.activeElement));
   expect(document.activeElement).toBe(f.buttons()[3]);
+});
+
+it('names every action distinctly for sign-ins displayed in the same second', async () => {
+  const capturedAt = notice(1).capturedAt;
+  const f = fixture([
+    notice(3, { capturedAt, current: true }),
+    notice(2, { capturedAt }),
+    notice(1),
+  ]);
+  await vi.waitFor(() => expect(f.items()).toHaveLength(3));
+  const labels = f.buttons().map((button) => button.getAttribute('aria-label'));
+  expect(new Set(labels).size).toBe(6);
+  expect(labels[0]).toContain('current saved sign-in');
+  expect(labels[3]).toContain('no longer current');
+  expect(new Set(f.items()).size).toBe(3);
+  f.press('Refuse', 2);
+  await vi.waitFor(() => expect(f.decisions()).toEqual([[notice(1).entry, false]]));
 });
 
 it('takes one decision at a time', async () => {
@@ -191,7 +309,7 @@ it('refreshes on review and keeps the refusal message after cancel', async () =>
     return usual(request);
   });
   f.press('Refuse');
-  await vi.waitFor(() => expect(f.h.native).toHaveBeenCalledTimes(3));
+  await vi.waitFor(() => expect(f.h.native).toHaveBeenCalledTimes(4));
   const sharing = await confirming(f.h);
   sharing.cancel();
   await phase(sharing, 'cancelled');

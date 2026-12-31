@@ -183,7 +183,8 @@ export interface LearningResult {
 }
 export interface LearnFallbackOptions {
   model: SiteModel;
-  driver: Pick<BrowserDriver, "candidates"> & Partial<Pick<BrowserDriver, "credentialContext">>;
+  driver: Pick<BrowserDriver, "candidates"> &
+    Partial<Pick<BrowserDriver, "credentialContext" | "sessionIsCurrent">>;
   credentialContext?: ExecutorOptions["credentialContext"];
   request: ActionRequest;
   sessions: SessionProvider;
@@ -395,7 +396,9 @@ export async function learnFallback(options: LearnFallbackOptions): Promise<Lear
           persona: options.persona,
           fetch: options.transport,
         });
-        const result = await verifier.execute(request);
+        const result = await verifier.execute(request, {
+          taskSessionIsCurrent: driver.sessionIsCurrent?.bind(driver),
+        });
         if (result.status !== "done" || !result.observations.some((o) => o.itemCount > 0)) {
           reject("Executor replay did not extract an item.");
           continue;

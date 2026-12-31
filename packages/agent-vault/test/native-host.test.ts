@@ -55,6 +55,26 @@ describe("native framing", () => {
   });
 });
 describe("native vault", () => {
+  it("answers a notice capability check without listing accounts", async () => {
+    const state = setup();
+    await account(state.profiles);
+    const host = new NativeVault(state);
+    expect(await host.handle({ id: 17, type: "list", site: "" })).toEqual({
+      id: 17,
+      ok: true,
+      result: {
+        type: "list",
+        profiles: [],
+        personas: [],
+        cookieDomains: [],
+        supportsNotices: true,
+      },
+    });
+    const ordinary = await host.handle({ id: 18, type: "list", site: SITE });
+    expect(ordinary.ok).toBe(true);
+    if (ordinary.ok) expect(ordinary.result).not.toHaveProperty("supportsNotices");
+  });
+
   it("stops old probes during review and hands accepted cookies to keep-alive", async () => {
     const state = setup();
     await account(state.profiles);

@@ -116,6 +116,7 @@ export interface BrowserDriverOptions {
   cookieContext?: CookieSecretContext;
   credentialContext?: ExecutorOptions["credentialContext"];
   sessions: SessionProvider;
+  taskSessionIsCurrent?: SessionBundle["isCurrent"];
   persona?: string;
   approver?: Approver;
   maxApprovals?: number;
@@ -398,6 +399,18 @@ export class BrowserDriver {
     );
   }
 
+  /** Both the browser's own sign-in and the one bound at task start must still be current. */
+  async sessionIsCurrent(): Promise<boolean> {
+    try {
+      for (const check of [this.session?.isCurrent, this.options.taskSessionIsCurrent]) {
+        if (check && !(await check())) return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private isDocumentResponse(req: Request): boolean {
     if (!this.documentResponse) return false;
     const destination = new URL(this.documentResponse.url);
@@ -526,6 +539,10 @@ export class BrowserDriver {
       const known = knownWrites(this.options.operations ?? [], method, url);
       const needsGrant = method !== "GET" || Boolean(getForm && !readForm) || known.length > 0;
       let write: CommittedWrite | undefined;
+      if (!needsGrant && (!(await this.sessionIsCurrent()) || this.closed || this.failure)) {
+        await stop("guard", "The shared sign-in is no longer available.");
+        return;
+      }
       if (needsGrant) {
         if (
           step === undefined ||
@@ -686,6 +703,10 @@ export class BrowserDriver {
         }
         gate.approve(asked.approval.id);
         const grant = await gate.authorize({ ...gateRequest, approvalId: asked.approval.id });
+        if (!(await this.sessionIsCurrent())) {
+          await stop("guard", "The shared sign-in is no longer available.");
+          return;
+        }
         if (
           grant.kind !== "allow" ||
           this.closed ||

@@ -8,12 +8,13 @@ import {
 } from '@jeswr/agent-vault/browser';
 import { VaultRefusal } from '../shared/agent-capture';
 import { installAgentCapture } from './agent-capture';
-import { installAgentNotices } from './agent-notices';
+import { installAgentNotices, NoticeUpgradeRequired } from './agent-notices';
 
 /** The worker owns one native port, keeping the vault's scheduler alive after the popup closes. */
 export function installNativeVaultBridge(browser = chrome): void {
   let port: chrome.runtime.Port | undefined;
   let nextId = 0;
+  let noticeSupport: Promise<boolean> | undefined;
   const pending = new Map<
     number,
     {
@@ -26,6 +27,7 @@ export function installNativeVaultBridge(browser = chrome): void {
   const disconnect = () => {
     const previous = port;
     port = undefined;
+    noticeSupport = undefined;
     for (const request of pending.values()) {
       clearTimeout(request.timer);
       request.reject();
@@ -88,7 +90,30 @@ export function installNativeVaultBridge(browser = chrome): void {
       }
     });
   // No generic popup-to-native proxy: all capture capabilities belong to the lease machine.
-  const notices = installAgentNotices(browser, request);
+  // All host versions correlate list replies by request ID. The probe needs no active site.
+  const checkSupport = async () => {
+    try {
+      const answer = await request({ type: 'list', site: '' });
+      return answer.type === 'list' && answer.supportsNotices === true;
+    } catch (error) {
+      if (error instanceof VaultRefusal) return false;
+      throw error;
+    }
+  };
+  const notices = installAgentNotices(browser, async (input) => {
+    const checked = noticeSupport ?? checkSupport();
+    if (port) noticeSupport = checked;
+    let supported: boolean;
+    try {
+      supported = await checked;
+    } catch (error) {
+      if (checked === noticeSupport) noticeSupport = undefined;
+      throw error;
+    }
+    if (checked !== noticeSupport) throw new Error('Agent vault unavailable.');
+    if (!supported) throw new NoticeUpgradeRequired();
+    return request(input);
+  });
   installAgentCapture(browser, async (input) => {
     const result = await request(input);
     if (result.type === 'beginLogin' || result.type === 'capture') notices.refresh();

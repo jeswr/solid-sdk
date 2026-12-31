@@ -51,6 +51,30 @@ async function vault() {
 }
 
 describe("notices of new sign-ins", () => {
+  it("keeps a run bound to its shared sign-in across vault instances and updates", async () => {
+    const v = await vault();
+    const agent = new SessionStore(v.records, { now: () => NOW });
+    await v.share();
+    const first = await agent.get(SITE, "alex");
+    expect(await first?.isCurrent?.()).toBe(true);
+    await v.share();
+    const [current, older] = await v.notices();
+    expect(await first?.isCurrent?.()).toBe(false);
+    const second = await agent.get(SITE, "alex");
+    if (!second) throw new Error("Expected the current session");
+    expect(Object.keys(second)).not.toContain("isCurrent");
+    expect(await agent.update(SITE, "alex", second)).toMatchObject({ accepted: true });
+    await v.decide(older, false);
+    expect(await second.isCurrent?.()).toBe(true);
+    await v.decide(current, false);
+    expect(await second.isCurrent?.()).toBe(false);
+    await v.share();
+    expect(await second.isCurrent?.()).toBe(false);
+    const last = await agent.get(SITE, "alex");
+    await v.decide((await v.notices())[0], true);
+    expect(await last?.isCurrent?.()).toBe(true);
+  });
+
   it("lists them newest first, without session material", async () => {
     const v = await vault();
     expect(await v.notices()).toEqual([]);
@@ -62,6 +86,83 @@ describe("notices of new sign-ins", () => {
       [SITE, "alex", NOW + 1000, false],
     ]);
     expect(JSON.stringify(notices)).not.toContain(COOKIE);
+  });
+
+  it("returns readable notices and flags a partial list until every account is readable", async () => {
+    const v = await vault();
+    await account(v.profiles, "a");
+    await v.share();
+    const expected = await v.notices();
+    expect(expected).toHaveLength(1);
+    const read = v.sessions.listPendingBrowserSignIns.bind(v.sessions);
+    const spy = vi
+      .spyOn(v.sessions, "listPendingBrowserSignIns")
+      .mockImplementation(async (site, persona) => {
+        if (persona === "a") throw new Error("fixture-detail");
+        return read(site, persona);
+      });
+    const partial = await v.ask({ type: "notices" });
+    expect(partial).toMatchObject({
+      ok: true,
+      result: { type: "notices", incomplete: true, notices: expected },
+    });
+    expect(JSON.stringify(partial)).not.toContain("fixture-detail");
+    spy.mockRestore();
+    const complete = await v.ask({ type: "notices" });
+    expect(complete).toMatchObject({
+      ok: true,
+      result: { type: "notices", notices: expected },
+    });
+    expect(complete).not.toHaveProperty("result.incomplete");
+  });
+
+  it("pages through equal capture times with a stable entry boundary", async () => {
+    const v = await vault();
+    const add = (id: string) =>
+      v.profiles.putAccount({ id, label: id, site: SITE, profile: "personal" });
+    for (const id of ["b", "c", "d", "e"]) await add(id);
+    const ids = v.profiles.accounts().map((a) => a.id);
+    let removed: string | undefined;
+    vi.spyOn(v.sessions, "listPendingBrowserSignIns").mockImplementation(async (site, persona) =>
+      Array.from({ length: 20 }, (_, i) => ({
+        id: `00000000-0000-4000-8000-${String(i * 10 + ids.indexOf(persona)).padStart(12, "0")}`,
+        label: "New sign-in from browser" as const,
+        origin: "browser-capture" as const,
+        status: "pending" as const,
+        capturedAt: i < 2 ? NOW - 1000 : NOW,
+        current: i === 19,
+        site,
+        account: persona,
+      })).filter((n) => n.id !== removed),
+    );
+    const page = async (after?: object) => {
+      const answer = await v.ask({ type: "notices", ...(after && { after }) });
+      if (!answer.ok || answer.result.type !== "notices") throw new Error("Expected notices");
+      return answer.result;
+    };
+    const exact = await page();
+    expect(exact.notices).toHaveLength(100);
+    expect(exact).not.toHaveProperty("more");
+    await add("f");
+    ids.push("f");
+    const first = await page();
+    expect(first.notices).toHaveLength(100);
+    expect(first.more).toBe(true);
+    const boundary = first.notices[99];
+    if (!boundary) throw new Error("Expected a page boundary");
+    const { capturedAt, entry } = boundary;
+    expect(capturedAt).toBe(NOW);
+    expect((await page({ capturedAt, entry })).notices).toHaveLength(20);
+    removed = entry;
+    const rest = await page({ capturedAt, entry });
+    expect(rest.notices).toHaveLength(20);
+    expect(rest.notices.map((n) => n.capturedAt)).toEqual([
+      ...Array(8).fill(NOW),
+      ...Array(12).fill(NOW - 1000),
+    ]);
+    expect(rest).not.toHaveProperty("more");
+    expect(new Set([...first.notices, ...rest.notices].map((n) => n.entry)).size).toBe(120);
+    expect(await v.ask({ type: "notices", after: { capturedAt } })).toMatchObject({ ok: false });
   });
 
   it("approving removes the notice and leaves a run that uses the session alone", async () => {

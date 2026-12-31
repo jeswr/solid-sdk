@@ -14,7 +14,7 @@ import {
   scriptedPlanner,
 } from "../src/index.js";
 import { readQuads } from "../src/rdf.js";
-import { buy, injection, modelFixture, productIri } from "./fixtures.js";
+import { buy, injection, modelFixture, productIri, search } from "./fixtures.js";
 
 /** Inject HTTP at the existing executor seam; use the real compiler, gate, cookies and extraction. */
 function transport(longReviews = false) {
@@ -68,6 +68,76 @@ function transport(longReviews = false) {
 }
 
 describe("host login and real executor composition (in-process transport)", () => {
+  it("stops a task at its own sign-in even when a later task can use a replacement", async () => {
+    const model = modelFixture();
+    const fixture = transport();
+    let generation = 1;
+    const sessions = {
+      async get() {
+        const current = generation;
+        return { cookies: [], isCurrent: async () => current === generation };
+      },
+      async update() {},
+    };
+    const executor = createTaskExecutor({ model, sessions, fetch: fixture.fetch });
+    const action = { kind: "act" as const, turtle: search };
+    const next = vi.fn(async () => {
+      generation++;
+      return action;
+    });
+    const options = {
+      model,
+      executor,
+      goal: "Find shoes",
+      approver: () => "deny" as const,
+      maxSteps: 2,
+    };
+    const stopped = await runTask({ ...options, planner: { next } });
+    expect(stopped.outcome).toBe("stopped");
+    expect(next).toHaveBeenCalledOnce();
+    expect(fixture.fetch).not.toHaveBeenCalled();
+    const replacement = await runTask({
+      ...options,
+      planner: scriptedPlanner([action, { kind: "answer", text: "Done" }]),
+    });
+    expect(replacement.outcome).toBe("answer");
+    expect(fixture.fetch).toHaveBeenCalledOnce();
+  });
+
+  it("ends the task when its sign-in ends while the person considers an action", async () => {
+    const model = modelFixture();
+    const fixture = transport();
+    const sessions = new InMemorySessions();
+    let current = true;
+    sessions.set(model.site, "buyer", {
+      cookies: [{ name: "sid", value: fixture.sid, domain: "shop.test", path: "/" }],
+      isCurrent: async () => current,
+    });
+    const executor = createTaskExecutor({
+      model,
+      sessions,
+      persona: "buyer",
+      fetch: fixture.fetch,
+    });
+    const approver = vi.fn(() => {
+      current = false;
+      return "approve" as const;
+    });
+    const trace = await runTask({
+      goal: "Buy the shoes",
+      model,
+      executor,
+      planner: shopPlanner(),
+      approver,
+      persona: "buyer",
+    });
+    expect(approver).toHaveBeenCalledOnce();
+    expect(trace.outcome).toBe("stopped");
+    expect(trace.steps.map((step) => step.status)).toEqual(["done", "denied"]);
+    expect(fixture.orders()).toBe(0);
+    expect(fixture.fetch.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
+  });
+
   it("merges host cookie declarations with vault and current-model declarations after rebuilds", async () => {
     const model = modelFixture();
     const sessions = new InMemorySessions();

@@ -425,11 +425,15 @@ export function decideNative(request: BridgeRequest): BridgeDecision {
       RANK.indexOf(stage.outcome) < RANK.indexOf(worst.outcome) ? stage : worst,
     );
   };
+  // The last step of the gate, which adds its check of the record of what is about to leave.
+  const release = ({ gate, intent }: (typeof stages)[number]) =>
+    gate.sealEffect(intent, digestOf(intent), request.call.args).announce();
   let stage = run(false);
   // An approval lets the call go only if the gate, checking again with it, then says go.
   if (stage.outcome === "ask-principal") {
     const approved = run(true);
-    if (approved.outcome !== "go") stage = { ...approved, outcome: "stop" };
+    if (approved.outcome === "go") release(approved);
+    else stage = { ...approved, outcome: "stop" };
   }
   const deciding =
     stage.outcome === "go"
@@ -439,8 +443,7 @@ export function decideNative(request: BridgeRequest): BridgeDecision {
             ? c.verdict === "fail" || c.verdict === "indeterminate"
             : c.verdict === "ask-principal",
         ) ?? stage.checks.find((c) => c.verdict === "ask-principal"));
-  if (stage.outcome === "go")
-    stage.gate.sealEffect(stage.intent, digestOf(stage.intent), request.call.args).announce();
+  if (stage.outcome === "go") release(stage);
   // Every verdict of every check that ran, for each recipient and for the check with approval.
   const checks = stages.flatMap(({ recorded }) => recorded());
   return {

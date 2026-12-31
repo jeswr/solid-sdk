@@ -309,13 +309,37 @@ export class SessionStore implements SessionProvider {
       .map((c) => ({ ...c }));
     // An explicit login reset supplies a revision even before its first cookie arrives.
     if (!cookies.length && !bundle.headers && bundle.cookies.length) return undefined;
-    return opaque({
+    const result: SessionBundle = opaque({
       cookies,
       ...(bundle.credentialCookies ? { credentialCookies: [...bundle.credentialCookies] } : {}),
       ...(bundle.loginCookies ? { loginCookies: [...bundle.loginCookies] } : {}),
       ...(bundle.headers ? { headers: { ...bundle.headers } } : {}),
       revision: r.revision,
     });
+    if (r.origin === "browser-capture") {
+      // Keep the check host-only. Copying or persisting the cookie jar carries no callback.
+      const { site, account, generation } = r;
+      const source = sourceOf(r);
+      Object.defineProperty(result, "isCurrent", {
+        value: async () => {
+          let current = false;
+          // Read after key acquisition under the same lock as the native host's decision.
+          await this.#records.update("sessions", this.#key(site, account), stateSchema, (saved) => {
+            current =
+              !!saved &&
+              !saved.stale &&
+              saved.site === site &&
+              saved.account === account &&
+              saved.origin === "browser-capture" &&
+              saved.generation === generation &&
+              sourceOf(saved) === source;
+            return undefined;
+          });
+          return current;
+        },
+      });
+    }
+    return result;
   }
   /** Callback capability restricted to this site, account and login generation. */
   forLogin(transaction: LoginTransaction): SessionProvider {

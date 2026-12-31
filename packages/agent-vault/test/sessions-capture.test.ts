@@ -1,11 +1,15 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare module specifiers
+import { MAX_PRIVATE_RECORD } from "@jeswr/agent-credentials";
+import { statSync } from "fs";
+import { join } from "path";
 import { inspect } from "util";
 import { describe, expect, it, vi } from "vitest";
 import {
   acceptCapture,
   EncryptedRecords,
+  recordKey,
   Secret,
   type SessionState,
   SessionStore,
@@ -53,6 +57,25 @@ const initialState = (): SessionState => ({
 });
 
 describe("encrypted sessions and validated capture", () => {
+  it("checks a run after key acquisition against the latest decision for its own persona", async () => {
+    const { sessions, writer, entered, release, block } = delayedSessions();
+    for (const account of ["alex", "work"]) {
+      const login = await writer.beginLogin(SITE, account);
+      await writer.storeCapture({ ...initialState(), account, origin: "browser-capture" }, login);
+    }
+    const alex = await sessions.get(SITE, "alex");
+    const work = await sessions.get(SITE, "work");
+    const [notice] = await writer.listPendingBrowserSignIns(SITE, "alex");
+    if (!alex?.isCurrent || !notice) throw new Error("Expected a shared sign-in");
+    block();
+    const checking = alex.isCurrent();
+    await entered.promise;
+    expect(await writer.decideBrowserSignIn(SITE, "alex", notice.id, false)).toBe(true);
+    release.resolve();
+    expect(await checking).toBe(false);
+    expect(await work?.isCurrent?.()).toBe(true);
+  });
+
   it("keeps what the executor knows about the cookies", async () => {
     const { sessions } = setup();
     await sessions.store(initialState());
@@ -76,6 +99,33 @@ describe("encrypted sessions and validated capture", () => {
     expect(entries.map((e) => e.capturedAt - NOW)).toEqual(
       Array.from({ length: 20 }, (_, i) => i + 5),
     );
+  });
+  it("keeps both notices through the last base64 block that fits in one record", async () => {
+    const { dir, sessions } = setup();
+    const cookies = Array.from({ length: 6 }, (_, i) => ({
+      ...cookie(),
+      name: `part${i}`,
+      value: "x".repeat(7985),
+    }));
+    for (const capturedAt of [NOW, NOW + 1]) {
+      const transaction = await sessions.beginLogin(SITE, "alex");
+      await sessions.storeCapture(
+        { ...initialState(), capturedAt, origin: "browser-capture", bundle: { cookies } },
+        transaction,
+      );
+    }
+    const notices = () => sessions.listPendingBrowserSignIns(SITE, "alex");
+    expect((await notices()).map((n) => n.capturedAt)).toEqual([NOW, NOW + 1]);
+    const name = recordKey("sessions", JSON.stringify([SITE, "alex"]));
+    expect(statSync(join(dir, "vault", `${name}.json`)).size).toBe(MAX_PRIVATE_RECORD - 2);
+
+    // One more byte needs another four base64 characters.
+    const saved = await sessions.get(SITE, "alex");
+    const larger = cookies.map((c, i) => (i === 0 ? { ...c, value: `${c.value}x` } : c));
+    expect(await sessions.update(SITE, "alex", { ...saved, cookies: larger })).toMatchObject({
+      accepted: true,
+    });
+    expect((await notices()).map((n) => n.capturedAt)).toEqual([NOW + 1]);
   });
   it("drops old notices when a large sign-in needs their room", async () => {
     const { sessions } = setup();
