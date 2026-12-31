@@ -138,7 +138,7 @@ describe("the outbound gate alone", () => {
     expect(verdicts(request, "limits-approval")).toEqual(
       expect.arrayContaining(["ask-principal", "pass"]),
     );
-    expect(verdicts(pay(), "evidence")).toContain("pass");
+    for (const r of [request, pay()]) expect(verdicts(r, "evidence")).toContain("pass");
   });
 
   it("does not let the text that the agent read decide whether a record may be shared", () => {
