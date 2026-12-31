@@ -45,6 +45,23 @@ suggestions in the body. Footnotes cannot record suggestions, so they stay
 as written. If the text or notes change during a search, use Check matches
 or move to a match to check the new results before replacing anything.
 
+## Moving through a report
+
+Open the outline from View or the button beside the menus on a phone.
+Ctrl+Alt+O (Command+Option+O on a Mac) focuses its search. Type part of
+a heading and press Enter to go to it. Up and Down move through results.
+With the list focused, Right expands a section or moves to its first child
+and Left folds a section or moves to its parent. The directions follow the
+reading order. Home and End reach the first and last entries. Escape clears
+a search, then returns to the document.
+
+Folding only changes the list. Searching includes folded headings. In
+Pages view the outline shows the page of each heading. Enter a page number
+to go to the first line on that sheet. A page without body text keeps the
+keyboard away from the old caret. The outline and the page indicator follow
+the visible selection or search result and update as you scroll. Page
+numbers follow the layout on this screen. None of these actions edits the file.
+
 ## Pages and footnotes
 
 File > Page setup sets paper size, orientation, margins, header, footer and page

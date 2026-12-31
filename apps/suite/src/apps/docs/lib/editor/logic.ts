@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex
 import { formatDay } from "@/lib/dates";
 import { buildOutline, documentStatistics, projectPlainText } from "../outline";
@@ -136,6 +137,7 @@ export const shortcuts = [
   ["Mod+Alt+Shift+F", "Go to footnote and back"],
   ["Enter", "Show the card of a selected linked item"],
   ["Mod+F / Mod+H", "Find and replace"],
+  ["Mod+Alt+O", "Find a heading or page"],
   ["Mod+Shift+C", "Word count"],
   ["Mod+Z / Mod+Shift+Z", "Undo / Redo"],
   ["Mod+\\", "Clear formatting"],

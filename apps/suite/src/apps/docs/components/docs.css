@@ -471,7 +471,32 @@
   font-variant-numeric: tabular-nums;
 }
 .docs-outline {
-  padding: 20px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  max-height: inherit;
+  padding: 12px;
+}
+.docs-outline-dialog[data-slot] {
+  display: flex;
+  flex-direction: column;
+  top: calc(50% - var(--docs-keyboard-inset, 0px) / 2);
+  max-height: calc(100dvh - 32px - var(--docs-keyboard-inset, 0px));
+  padding: 0;
+  overflow: hidden;
+}
+.docs-outline-dialog .docs-outline {
+  height: min(560px, 72dvh);
+}
+.docs-outline-dialog .docs-outline-heading h2 {
+  color: var(--foreground);
+  font-size: 17px;
+}
+.docs-outline input[data-slot] {
+  flex: none;
+  width: 100%;
+  font-size: 13px;
 }
 .docs-outline-heading {
   display: flex;
@@ -507,7 +532,10 @@
   top: calc(80px + var(--docs-find-height, 0px));
   align-self: flex-start;
   max-height: calc(100dvh - var(--music-bar-h, 0px) - 150px - var(--docs-find-height, 0px));
-  overflow-y: auto;
+  overflow: hidden;
+}
+.docs-menu-row {
+  display: contents;
 }
 .docs-account {
   flex: none;
@@ -557,8 +585,7 @@
   color: var(--primary-soft-foreground);
 }
 .docs-outline-heading {
-  margin-bottom: 8px;
-  padding-inline-start: 12px;
+  padding-inline-start: 6px;
 }
 .docs-outline-heading button {
   flex: none;
@@ -570,11 +597,55 @@
   color: var(--foreground-muted);
 }
 .docs-outline nav {
+  min-height: 0;
+  overscroll-behavior: contain;
+  overflow-y: auto;
+  padding: 4px;
+  margin-inline: -4px;
+  scroll-padding: 4px;
+  scrollbar-width: thin;
+}
+.docs-outline nav ul {
   display: grid;
-  gap: 2px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.docs-outline nav ul ul {
+  padding-inline-start: 12px;
+}
+.docs-outline nav li {
+  min-width: 0;
+}
+.docs-outline-row {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  align-items: start;
+}
+.docs-outline-row > button[data-heading] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-column: 2;
+  grid-row: 1;
+  padding-inline: 8px;
+}
+.docs-outline-row > button[data-page]::after {
+  content: attr(data-page);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.docs-outline-row > button[aria-expanded] {
+  grid-column: 1;
+  grid-row: 1;
+  width: 28px;
+  padding-inline: 0;
+  justify-content: center;
+}
+.docs-outline-row > button[aria-expanded] svg {
+  width: 15px;
+  height: 15px;
 }
 .docs-outline nav button {
-  justify-content: start;
   text-align: start;
   white-space: normal;
   overflow-wrap: anywhere;
@@ -594,6 +665,12 @@
 .docs-outline nav button[aria-current] {
   color: var(--primary-soft-foreground);
   background: var(--primary-soft);
+  font-weight: 500;
+}
+.docs-outline nav .docs-outline-go {
+  width: 100%;
+  justify-content: start;
+  color: var(--primary);
   font-weight: 500;
 }
 .docs-toolbar {
@@ -1985,19 +2062,36 @@
   .docs-editor-shell .suite-topbar-actions ~ span:has(> .suite-shell-icon-button) {
     display: none;
   }
-  .docs-outline-pane {
-    position: fixed;
-    z-index: 30;
-    inset: auto 0 0;
-    top: auto;
-    width: 100%;
-    max-height: 60dvh;
-    background: var(--surface);
-    border-top: 1px solid var(--border);
-    box-shadow: var(--shadow-2);
+  .docs-menu-row {
+    display: flex;
+    background: var(--background);
+    align-items: center;
+  }
+  .docs-menu-row > button[data-slot] {
+    flex: none;
+    width: 40px;
+    height: 40px;
+  }
+  .docs-outline input[data-slot] {
+    font-size: 16px;
+    min-height: 40px;
+  }
+  .docs-outline-row {
+    grid-template-columns: 40px minmax(0, 1fr);
+  }
+  .docs-outline-row > button[aria-expanded] {
+    width: 40px;
+  }
+  .docs-outline nav button {
+    font-size: 15px;
+    min-height: 42px;
   }
   .docs-menubar {
     position: static;
+    flex: 1;
+    min-width: 0;
+    height: 40px;
+    align-items: center;
     padding-inline: 4px;
     overflow-x: auto;
     scrollbar-width: none;
@@ -2168,6 +2262,7 @@
     padding: 0;
   }
   .docs-toolbar,
+  .docs-menu-row,
   .docs-menubar,
   .docs-outline-pane,
   .docs-outline,

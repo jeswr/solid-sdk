@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /**
  * Pages as separate sheets. The browser breaks the text itself, with the rules it prints with:
@@ -25,12 +26,15 @@ export function pageAt(text: HTMLElement, place: Element | undefined): number | 
   if (!layout || !place) return undefined;
   return Math.floor((place.getBoundingClientRect().top - layout.box.top) / layout.drawn + 0.01) + 1;
 }
-/** The page across the middle of the screen, and how many there are. */
-export function pagesShown(text: HTMLElement): { page: number; total: number } | undefined {
+/** The page at a visible place, or across the middle of the screen. */
+export function pagesShown(
+  text: HTMLElement,
+  line?: number,
+): { page: number; total: number } | undefined {
   const layout = layoutOf(text);
   if (!layout) return undefined;
   const { box, drawn } = layout;
   const total = Math.max(1, Math.ceil(box.height / drawn));
-  const middle = Math.floor((window.innerHeight / 2 - box.top) / drawn) + 1;
+  const middle = Math.floor(((line ?? window.innerHeight / 2) - box.top) / drawn) + 1;
   return { page: Math.min(total, Math.max(1, middle)), total };
 }

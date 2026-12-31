@@ -98,7 +98,7 @@ import { ImageUpload } from "./image-upload";
 import { ImportDialog } from "./import-dialog";
 import { InlineTitle } from "./inline-title";
 import { LinkBubble } from "./link-bubble";
-import { OutlinePane } from "./outline-pane";
+import { OutlineDialog, OutlinePane } from "./outline-pane";
 import { PageCount } from "./page-count";
 import { PageSetupDialog, usePageSetup } from "./page-setup";
 import { PictureDescription } from "./picture-description";
@@ -378,14 +378,17 @@ function HydratedEditor({
   const [pinned, setPinned] = useState(false);
   const [help, setHelp] = useState(false);
   const [why, setWhy] = useState(false);
-  const [outline, setOutline] = useState(true);
+  const [sideOutline, setSideOutline] = useState(true);
+  const [outlineDialog, setOutlineDialog] = useState(false);
+  const [roomForBoth, setRoomForBoth] = useState(false);
+  const headingSearch = useRef<HTMLInputElement>(null);
   const showOutline = useRef<HTMLButtonElement>(null);
   const returnToOutline = useRef(false);
   useEffect(() => {
     // The pane's own button has just gone away: land on the one that replaces it.
-    if (!outline && returnToOutline.current) showOutline.current?.focus();
+    if (!sideOutline && returnToOutline.current) showOutline.current?.focus();
     returnToOutline.current = false;
-  }, [outline]);
+  }, [sideOutline]);
   const [zoom, setZoom] = useState(100);
   const page = useLightPage();
   const storedPage = usePageSetup(runtime.doc);
@@ -499,6 +502,12 @@ function HydratedEditor({
   const { note, setNote, noteFormatting } = useActiveNote(editor, history || runtime.readOnly);
   const nameByHand = useAutoTitle(runtime, editor);
   const comments = useDocumentComments(runtime, editor);
+  const separateOutline = pageView.phone || (!!comments.sidebar && !roomForBoth);
+  const outline = separateOutline ? outlineDialog : sideOutline;
+  const setOutline = separateOutline ? setOutlineDialog : setSideOutline;
+  useEffect(() => {
+    if (!separateOutline) setOutlineDialog(false);
+  }, [separateOutline]);
   // Window-level shortcuts read the latest comment controls and history state.
   const commentKeys = useRef({ toggle: comments.toggle, step: comments.step, history });
   commentKeys.current = { toggle: comments.toggle, step: comments.step, history };
@@ -513,7 +522,13 @@ function HydratedEditor({
   useEffect(() => {
     setMac(/Mac|iPhone|iPad/.test(navigator.platform));
     // On phones and upright tablets the page needs the room; the outline is one tap away.
-    if (narrowScreen()) setOutline(false);
+    if (narrowScreen()) setSideOutline(false);
+    const room = window.matchMedia?.("(min-width: 1481px)");
+    if (!room) return;
+    const resized = () => setRoomForBoth(room.matches);
+    resized();
+    room.addEventListener("change", resized);
+    return () => room.removeEventListener("change", resized);
   }, []);
   useEffect(() => {
     setTitle(runtime.title);
@@ -555,6 +570,22 @@ function HydratedEditor({
         setHistory(true);
       }
       const comment = commentKeys.current;
+      if (
+        !comment.history &&
+        (event.ctrlKey || event.metaKey) &&
+        event.altKey &&
+        !event.shiftKey &&
+        event.code === "KeyO" &&
+        !event.isComposing &&
+        !event.getModifierState("AltGraph")
+      ) {
+        event.preventDefault();
+        setOutline(true);
+        requestAnimationFrame(() => {
+          headingSearch.current?.focus({ preventScroll: true });
+          headingSearch.current?.select();
+        });
+      }
       const direction = commentNavigationKey(event);
       if (direction && !comment.history) {
         // Next / previous comment works from the document and from the comments pane.
@@ -574,6 +605,10 @@ function HydratedEditor({
       }
       if (
         event.key === "[" &&
+        !comment.history &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
         !(event.target as HTMLElement).closest("input,textarea,select,[contenteditable=true]")
       ) {
         event.preventDefault();
@@ -582,7 +617,7 @@ function HydratedEditor({
     };
     addEventListener("keydown", outsideKeys);
     return () => removeEventListener("keydown", outsideKeys);
-  }, [moving]);
+  }, [moving, setOutline]);
   useEffect(() => {
     if (!editor) return;
     // A keyboard that comes up shortens the page: keep the line it is for in view.
@@ -926,6 +961,7 @@ function HydratedEditor({
       mac,
       online,
       outline,
+      setOutline,
       zoom,
       draft,
       readOnly,
@@ -1103,7 +1139,20 @@ function HydratedEditor({
         }
       >
         <div className="docs-editing-controls" inert={moving}>
-          {menubar}
+          <div className="docs-menu-row">
+            {menubar}
+            {pageView.phone && !history && (
+              <IconButton
+                label="Show outline"
+                variant="ghost"
+                aria-haspopup="dialog"
+                aria-expanded={outline}
+                onClick={() => setOutline(true)}
+              >
+                <TableOfContents aria-hidden="true" size={18} />
+              </IconButton>
+            )}
+          </div>
         </div>
         {sharing.dialog}
         {importing && editor && (
@@ -1200,22 +1249,29 @@ function HydratedEditor({
           )}
         </div>
         <div className="docs-writing-area" inert={moving}>
-          {outline && !history && (
+          {separateOutline && !history && (
+            <OutlineDialog
+              open={outline}
+              editor={editor}
+              inputRef={headingSearch}
+              pages={pageView.pages}
+              close={() => setOutline(false)}
+            />
+          )}
+          {!separateOutline && outline && !history && (
             <aside className="docs-outline-pane" aria-label="Document outline pane">
               <OutlinePane
                 editor={editor}
-                picked={() => {
-                  if (smallScreen()) setOutline(false);
-                }}
+                inputRef={headingSearch}
+                pages={pageView.pages}
                 close={() => {
                   setOutline(false);
-                  if (smallScreen() && editor) focusDocument(editor);
-                  else returnToOutline.current = true;
+                  returnToOutline.current = true;
                 }}
               />
             </aside>
           )}
-          {!outline && !history && (
+          {!pageView.phone && !outline && !history && (
             <div className="docs-outline-show">
               <IconButton
                 variant="ghost"
