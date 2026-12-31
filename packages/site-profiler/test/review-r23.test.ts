@@ -263,6 +263,59 @@ describe("the site's origin", () => {
     expect(outside).toEqual([]);
   });
 
+  it("connects no WebSocket from a worker, and lets the worker use the site", async () => {
+    const sockets: string[] = [];
+    site.on("upgrade", (req, socket) => {
+      sockets.push(req.url ?? "");
+      socket.destroy();
+    });
+    const work = (from: string) =>
+      `try { new WebSocket("${origin.replace("http", "ws")}/socket?${from}"); } catch {}
+       fetch("${origin}/data?${from}", { mode: "no-cors" }).catch(() => {});`;
+    const script =
+      (text: string): Page =>
+      (_req, res) => {
+        res.setHeader("content-type", "text/javascript");
+        res.end(text);
+      };
+    pages.set("/worker.js", script(`${work("file")} try { new Worker("/inner.js"); } catch {}`));
+    pages.set("/inner.js", script(work("inner")));
+    pages.set("/data", html("ok"));
+    const start = `
+      new Worker("/worker.js");
+      new Worker(URL.createObjectURL(new Blob([${JSON.stringify(work("blob"))}])));
+      new Worker("data:text/javascript," + encodeURIComponent(${JSON.stringify(work("data"))}));`;
+    pages.set("/", html(`<script>${start}</script><iframe src="/frame"></iframe>`));
+    pages.set("/frame", html(`<script>${start}</script>`));
+    const { page, recorder } = await recording();
+    await page.goto(`${origin}/`);
+    await settled(recorder);
+    site.removeAllListeners("upgrade");
+    expect(sockets).toEqual([]);
+    expect(hits.map((hit) => hit.url)).toEqual(
+      expect.arrayContaining(["/data?file", "/data?blob", "/data?data"]),
+    );
+    expect(recorder.workers).toBeGreaterThanOrEqual(6);
+    // The site's page is the one that the site made.
+    expect(await page.locator("meta[http-equiv]").count()).toBe(0);
+  });
+
+  it("gives no document WebRTC or WebTransport", async () => {
+    pages.set(
+      "/",
+      html(`<script>
+        const kinds = (scope) => [scope.RTCPeerConnection, scope.webkitRTCPeerConnection, scope.WebTransport].map((k) => typeof k);
+        const frame = document.createElement("iframe");
+        document.documentElement.append(frame);
+        window.found = [...kinds(window), ...kinds(frame.contentWindow)];
+      </script>`),
+    );
+    const { page } = await recording();
+    await page.goto(`${origin}/`);
+    const found = await page.evaluate(() => (globalThis as unknown as { found: string[] }).found);
+    expect(found).toEqual(Array(6).fill("undefined"));
+  });
+
   it("loads only the document of a sandbox, and all of a frame with the site's origin", async () => {
     const child = (name: string) => html(`<img src="/image?${name}"><h1>${name}</h1>`);
     pages.set(

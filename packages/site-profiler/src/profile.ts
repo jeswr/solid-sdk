@@ -361,6 +361,10 @@ export async function profileSite(options: ProfileOptions): Promise<ProfileResul
       warnings.push(
         `guard: closed ${recorder.popups} ${recorder.popups === 1 ? "page" : "pages"} that the site opened itself; popups are not recorded`,
       );
+    if (recorder.workers)
+      warnings.push(
+        `guard: the site started ${recorder.workers} background ${recorder.workers === 1 ? "worker" : "workers"}; a worker can't open a WebSocket or another worker`,
+      );
     if (recorder.incomplete)
       warnings.push("recording is incomplete: some requests were still open when the wait ended");
     if (recorder.otherOrigins.size)

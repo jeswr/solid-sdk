@@ -3,7 +3,8 @@
 // only, so each page also gets a guard on response headers that checks each redirect like a first
 // request before it is followed. Only pages that a script opens with `context.newPage()` have that
 // guard from the start. A page that the site opens itself is closed, and its requests are stopped.
-// Nothing tells which frame opens a WebSocket, so every one is closed before it connects.
+// Nothing tells which frame opens a WebSocket, so every one is closed before it connects. Workers
+// can't open one, and pages have no WebRTC.
 
 import type { BrowserContext, Frame, Page, Request } from "playwright";
 
@@ -28,6 +29,40 @@ export interface SitePolicy {
   redirected(url: string): void;
 }
 
+/** Lets scripts load over HTTP, where every request is checked, and open no WebSocket. */
+const HTTP_ONLY = "connect-src http: https: blob: data:";
+
+/**
+ * Runs in every document before its own scripts. Without WebRTC and WebTransport a page can only
+ * use requests and WebSockets. The policy is for its workers: those from a `blob:` or `data:`
+ * address take it over, and Playwright sees no WebSocket of a worker.
+ */
+function closeOtherChannels(policy: string): void {
+  // A shared worker belongs to no page, so nothing here would see its requests.
+  for (const name of [
+    "SharedWorker",
+    "RTCPeerConnection",
+    "webkitRTCPeerConnection",
+    "WebTransport",
+  ])
+    Reflect.deleteProperty(globalThis, name);
+  const apply = () => {
+    if (!document.head) return false;
+    const meta = document.createElement("meta");
+    meta.httpEquiv = "Content-Security-Policy";
+    meta.content = policy;
+    document.head.prepend(meta);
+    // A policy stays when its element goes, and the page then looks as the site made it.
+    meta.remove();
+    return true;
+  };
+  if (apply()) return;
+  const waiting = new MutationObserver(() => {
+    if (apply()) waiting.disconnect();
+  });
+  waiting.observe(document, { childList: true, subtree: true });
+}
+
 const withoutFragment = (url: string) => url.replace(/#.*$/, "");
 
 const hasAddress = (frame: Frame) => /^https?:/.test(frame.url());
@@ -50,6 +85,8 @@ export class SiteGuard {
   readonly refusedRedirects = new Set<string>();
   /** How many pages the site opened itself. */
   popups = 0;
+  /** How many workers the site's pages started. */
+  workers = 0;
   private readonly navigations = new WeakMap<Page, string>();
   private readonly guarded = new WeakSet<Page>();
   /**
@@ -83,6 +120,7 @@ export class SiteGuard {
       this.opening++;
       try {
         const page = await open();
+        page.on("worker", () => this.workers++);
         await this.guard(page);
         this.guarded.add(page);
         return page;
@@ -92,10 +130,7 @@ export class SiteGuard {
           for (const page of context.pages()) if (!this.guarded.has(page)) this.closePopup(page);
       }
     };
-    // A shared worker belongs to no page, so nothing here would see its requests.
-    await context.addInitScript(() => {
-      Reflect.deleteProperty(globalThis, "SharedWorker");
-    });
+    await context.addInitScript(closeOtherChannels, HTTP_ONLY);
     await context.routeWebSocket(
       () => true,
       (socket) => {
@@ -256,10 +291,22 @@ export class SiteGuard {
             this.navigations.set(page, hop.url);
         }
       } finally {
+        // A worker's script brings its own policy. Nothing sees what a worker in a worker does.
+        const worker = event.resourceType === "Other" && status >= 200 && status < 300;
+        const policy = {
+          name: "Content-Security-Policy",
+          value: `${HTTP_ONLY}; worker-src 'none'`,
+        };
         // A page that closed meanwhile has nothing left to continue.
         (stop
           ? session.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" })
-          : session.send("Fetch.continueRequest", { requestId })
+          : worker
+            ? session.send("Fetch.continueResponse", {
+                requestId,
+                responseCode: status,
+                responseHeaders: [...responseHeaders, policy],
+              })
+            : session.send("Fetch.continueRequest", { requestId })
         ).catch(() => undefined);
       }
     });

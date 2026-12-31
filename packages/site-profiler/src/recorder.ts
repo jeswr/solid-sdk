@@ -322,6 +322,10 @@ export class Recorder {
   get popups(): number {
     return this.site?.popups ?? 0;
   }
+  /** How many workers the site's pages started. */
+  get workers(): number {
+    return this.site?.workers ?? 0;
+  }
 
   /** Where the page's failed navigation was redirected to when the guard stopped it. */
   stoppedNavigation(page: Page): string | undefined {

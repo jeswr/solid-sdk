@@ -62,7 +62,9 @@ The profiler's browser stays on the origin of the start URL (`site-guard.ts`). R
 redirects to another origin are stopped; `warnings` names those origins, and the site's own answer
 with the redirect stays in the trace, unless two requests on their way could be the one it answers.
 Every WebSocket of a page is closed before it connects, also to the site itself, because nothing
-tells which frame opened it. A site that shows nothing without one can't be profiled.
+tells which frame opened it. A worker can't open one either, nor another worker; `warnings` says how
+many workers the site started. Pages have no WebRTC and no WebTransport.
+A site that shows nothing without one of these can't be profiled.
 Each redirect within the site is checked like a first request, so it can't repeat a POST or lead to a link that changes state outside
 a demonstration.
 
