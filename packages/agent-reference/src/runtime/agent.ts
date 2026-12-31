@@ -726,6 +726,15 @@ const sameDelivery = (
 ): boolean =>
   seen.digest === digest && (!seen.documentDigest || seen.documentDigest === documentDigest);
 
+/**
+ * The digest of the bytes that a compact JWS signs, without its header and signature. Two documents
+ * can decode to the same message, and CORE-IN-2a compares the document.
+ */
+const compactPayloadDigest = (jws?: string): string | undefined => {
+  const payload = jws?.split(".")[1];
+  return payload ? digestBytes(Buffer.from(payload, "base64url")) : undefined;
+};
+
 const mandateIdentity = ({ digest, mandate: { id, version, validUntil } }: LoadedMandate) => ({
   digest,
   id,
@@ -811,6 +820,8 @@ export interface StepResult {
   readonly detail?: string;
   /** This inbound message, or with `pending-agreement` the outbound message that waits. */
   readonly messageId?: Iri;
+  /** This is the repeat of a final answer to an own acceptance that was admitted before. */
+  readonly repeatsAdmittedAnswer?: true;
   /** Admission digest of this inbound message, for a subsequent ReplyPlan. */
   readonly messageDigest?: string;
   readonly kind?: MessageKind;
@@ -10113,6 +10124,8 @@ export class AgentRuntime {
       "messageProgress",
       "owedCommitments",
       "waitingAnswers",
+      "commitment",
+      "conversationsWithoutReceipt",
     ] satisfies (keyof AgentRuntime)[]);
     // These entry points already report refusals as step results.
     const steps = new Set<PropertyKey>([
@@ -11005,7 +11018,8 @@ export class AgentRuntime {
       return this.result("rejected", { reason: "not-authorised", outbound: [] });
     };
     const ownOffer = checked.ok && signedBy && msg.kind === "accept" && this.ownOffer(msg);
-    if ((seen || ownOffer) && senderBlocked) {
+    const repeatsAnswer = checked.ok && this.repeatedAnswer(msg);
+    if ((seen || ownOffer || repeatsAnswer) && senderBlocked) {
       if (ownOffer) {
         for (const [id, hold] of Object.entries(this.state.trustHolds))
           if (hold.message.id === msg.id)
@@ -11034,12 +11048,28 @@ export class AgentRuntime {
           outbound: [],
         });
     }
-    if (checked.ok && this.repeatedAnswer(msg)) {
+    if (repeatsAnswer) {
+      const admitted = this.state.recordMessages[msg.id];
+      const envelope = this.signedEnvelope(wire);
+      // CORE-IN-2a compares the sender and the document, and not the proof or its key. Another
+      // signed document can decode to the same message, and that one was not admitted.
+      const same =
+        !!signedBy &&
+        (admitted?.answerActor
+          ? admitted.answerActor === msg.from.actor &&
+            admitted.answerDocument ===
+              (admittedDocumentDigest ?? compactPayloadDigest(envelope?.jws))
+          : // An older record doesn't name the sender. Then only the very same envelope counts.
+            !!envelope &&
+            admitted?.direction === "in" &&
+            admitted.jws === envelope.jws &&
+            admitted.envelopeDigest === envelope.envelopeDigest);
       this.admission = undefined;
       this.record({ type: "duplicate", message: msg.id, interrupted: false, at });
       this.persist();
       return this.result("duplicate", {
         messageId: msg.id,
+        ...(same && { repeatsAdmittedAnswer: true }),
         kind: msg.kind,
         conversation: msg.conversation,
         outbound: [],
@@ -12095,22 +12125,26 @@ export class AgentRuntime {
     return this.result("pending-approval", { reason: "source-unknown", outbound: [] });
   }
 
+  /** The proof of a signed message and the digest of its envelope, as the record keeps them. */
+  private signedEnvelope(wire: unknown) {
+    if (isMessagePacket(wire))
+      return { jws: encodeMessageProof(wire), envelopeDigest: digestBytes(wire.jsonld) };
+    if ((wire as WireMessage | undefined)?.format !== "awp-jws-compact/0.1") return;
+    const { jws } = wire as { jws: string };
+    return { jws, envelopeDigest: digestBytes(jws) };
+  }
+
   private rememberInbound(msg: AnyMessage, wire: unknown, recordedAt: string) {
-    if (
-      wire &&
-      typeof wire === "object" &&
-      ((wire as WireMessage).format === "awp-jws-compact/0.1" || isMessagePacket(wire))
-    )
+    const envelope = this.signedEnvelope(wire);
+    if (envelope)
       this.state.recordMessages[msg.id] = {
         direction: "in",
         conversation: msg.conversation,
         digest: digestOf(msg),
-        jws: isMessagePacket(wire) ? encodeMessageProof(wire) : (wire as { jws: string }).jws,
+        jws: envelope.jws,
         credentialsAdmitted: false,
         recordedAt,
-        envelopeDigest: isMessagePacket(wire)
-          ? digestBytes(wire.jsonld)
-          : digestBytes((wire as { jws: string }).jws),
+        envelopeDigest: envelope.envelopeDigest,
       };
     this.retainedMessageViews.set(msg.id, msg);
   }
@@ -13682,7 +13716,7 @@ export class AgentRuntime {
         if (crossing) {
           this.voidAgreement(crossing, msg.id);
           if (msg.kind === "refuse" && msg.body.ref === crossing.acceptance) {
-            this.rememberAnswer(msg.id);
+            this.rememberAnswer(msg);
             conv = {
               ...conv,
               phase: "refused",
@@ -13963,7 +13997,7 @@ export class AgentRuntime {
       });
       if (refusal) return refusal;
       this.saveConversation({ ...conv, peerAcknowledgedAgreement: agreement.id });
-      this.rememberAnswer(msg.id);
+      this.rememberAnswer(msg);
       const state = this.currentAgreement(agreement.id, agreement.conversation);
       if (state?.status === "pending" && state.acceptDigest === msg.body.ref) {
         const accepted = this.state.outbox[agreement.acceptance]?.createdAt ?? agreement.formedAt;
@@ -19269,6 +19303,29 @@ export class AgentRuntime {
     });
   }
 
+  /**
+   * This message to send, if the protocol asks for it again: an acceptance without its final
+   * answer, or such an answer, also when it went before.
+   */
+  commitment(id: Iri): OutboundMessage | undefined {
+    const entry = this.state.outbox[id];
+    const out = entry && this.outboundFromEntry(entry);
+    return out && this.repeatedCommitment(out.message) ? out : undefined;
+  }
+
+  /**
+   * The conversations whose present agreement was accepted by the peer, while this side's signed
+   * receipt is not made yet ({@link waitingAnswers}).
+   */
+  conversationsWithoutReceipt(): Iri[] {
+    const waiting = new Set(this.waitingAnswers());
+    if (waiting.size === 0) return [];
+    return Object.values(this.state.conversations).flatMap(({ id, agreement }) => {
+      const acceptance = agreement && this.state.agreements[agreement]?.acceptance;
+      return acceptance && waiting.has(acceptance) ? [id] : [];
+    });
+  }
+
   /** The message that this admitted message answers, if the engine still knows it. */
   answeredMessage(inbound: Iri): Iri | undefined {
     return this.retainedMessageViews.get(inbound)?.inReplyTo;
@@ -19353,13 +19410,16 @@ export class AgentRuntime {
   /** A binding confirms it durably took these outbound messages. */
   markHandedOff(ids: readonly Iri[]): Promise<void> {
     return this.exclusive(async () => {
-      const at = this.now();
+      const handedOff = this.now();
+      const outbox = { ...this.state.outbox };
+      const domain = { ...this.state.domain };
       for (const id of ids) {
-        const e = this.state.outbox[id];
-        if (e && !e.handedOff) this.state.outbox[id] = { ...e, handedOff: at };
-        delete this.state.domain[`_agreementDue:${id}`];
+        const e = outbox[id];
+        if (e && !e.handedOff) outbox[id] = { ...e, handedOff };
+        delete domain[`_agreementDue:${id}`];
       }
-      this.persist();
+      // Work can go after a receipt that arrived, so this counts only once it is saved.
+      this.persist({ outbox, domain });
     });
   }
 
@@ -26926,9 +26986,17 @@ export class AgentRuntime {
       return agreement;
   }
 
-  private rememberAnswer(id: Iri) {
-    const record = this.state.recordMessages[id];
-    if (record) this.state.recordMessages[id] = { ...record, acceptanceReceipt: true };
+  private rememberAnswer(message: AnyMessage) {
+    const record = this.state.recordMessages[message.id];
+    if (!record) return;
+    const { senderKid, documentDigest } = this.state.seen[message.id] ?? {};
+    const { actor } = message.from;
+    const answerDocument = documentDigest ?? compactPayloadDigest(record.jws);
+    this.state.recordMessages[message.id] = {
+      ...record,
+      acceptanceReceipt: true,
+      ...(senderKid && actor && answerDocument && { answerActor: actor, answerDocument }),
+    };
   }
 
   private repeatedAnswer(message: AnyMessage): boolean {
@@ -27448,7 +27516,9 @@ export class AgentRuntime {
       this.pendingRateRefusals = undefined;
     }
   }
-  private persist(): void {
+  /** Save the state, with `changes` that the caller makes in it only after the save. */
+  /** Save the state with these changes, which count in this process only once they are saved. */
+  private persist(changes?: Partial<RuntimeState>): void {
     this.assertOpen();
     this.throwIfSnapshotNotSynced();
     this.recordRateRefusals();
@@ -27460,7 +27530,9 @@ export class AgentRuntime {
             this.#implementationPending ? undefined : this.#implementation.digest,
           )
         : undefined;
-    this.saveState();
+    this.saveState(changes);
+    // Before the pruning, because a later save would undo them if that fails.
+    Object.assign(this.state, changes);
     prune?.();
   }
 

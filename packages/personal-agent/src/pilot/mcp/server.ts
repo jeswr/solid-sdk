@@ -366,10 +366,15 @@ async function serveAgent(
     {
       title: "Acknowledge hand-off",
       description:
-        "Record that these outbound messages were handed to a carrier (e.g. delivered to the peer's interface). Unacknowledged ones stay listed.",
-      inputSchema: { ids: z.array(z.string().min(3).max(512)).min(1).max(MAX_LIST) },
+        "Record that these outbound messages were handed to a carrier (e.g. delivered to the peer's interface). Unacknowledged ones stay listed. Under agreement rules 0.2 the receipt that settles an agreement stays listed (`waiting`) until `delivered` says that the peer accepted it, and so does the work after it.",
+      inputSchema: {
+        ids: z.array(z.string().min(3).max(512)).min(1).max(MAX_LIST),
+        delivered: z.boolean().optional(),
+      },
     },
-    guarded(async (args: { ids: string[] }) => host.ack(args.ids)),
+    guarded(async (args: { ids: string[]; delivered?: boolean }) =>
+      host.ack(args.ids, args.delivered),
+    ),
   );
 
   if (options.a2a || options.public) {
