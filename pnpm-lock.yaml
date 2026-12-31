@@ -24,8 +24,8 @@ importers:
         specifier: ^25.9.2
         version: 25.9.5
       js-yaml:
-        specifier: 4.3.2
-        version: 4.3.2
+        specifier: 4.3.3
+        version: 4.3.3
       marked:
         specifier: 17.0.6
         version: 17.0.6
@@ -14226,6 +14226,9 @@ packages:
   '@types/readable-stream@4.0.24':
     resolution: {integrity: sha512-NRvUNC/JFGPJvqdAfEve8oginbM6V08u5NzLWpG8MwA2kTPOLnqk+wpwuPT+mp3aUsxyuT6m2gnrPuHYCruzEg==}
 
+  '@types/readable-stream@4.0.25':
+    resolution: {integrity: sha512-7GsxL8Wd5X3jh73/qgW7WCnbBvGSdD8U3E4Jiuus3/8I+PN20DtlkJtwFhr/sImXfDDQ2Z03i/9wNiIF3TVSsw==}
+
   '@types/retry@0.12.5':
     resolution: {integrity: sha512-3xSjTp3v03X/lSQLkczaN9UIEwJMoMCA1+Nb5HfbJEQWogdeQIyVtTvxPXDQjZ5zws8rFQfVfRdz03ARihPJgw==}
 
@@ -17454,6 +17457,10 @@ packages:
 
   js-yaml@4.3.2:
     resolution: {integrity: sha512-SFNOvSJ+Dgf/9An904Yx+CgSlIPCkIpao4qo51lpee25TIRejdH3rhR4EZMGoNx3/TP3O+wzWuiTFl4sqbltzA==}
+    hasBin: true
+
+  js-yaml@4.3.3:
+    resolution: {integrity: sha512-Ba8qCsNXxvfnGJyExbqwstn5IFwq8XC2HkzWmJasttDy0B+wDPhZ6CfwcSpSUcgjChic8VBPQG0yumFhofT0rQ==}
     hasBin: true
 
   jsdom@25.0.1:
@@ -30645,7 +30652,7 @@ snapshots:
   '@types/rdf-dataset-ext@1.0.8':
     dependencies:
       '@rdfjs/types': 2.0.1
-      '@types/readable-stream': 4.0.24
+      '@types/readable-stream': 4.0.25
 
   '@types/rdf-validate-shacl@0.4.9':
     dependencies:
@@ -30767,6 +30774,10 @@ snapshots:
       safe-buffer: 5.1.2
 
   '@types/readable-stream@4.0.24':
+    dependencies:
+      '@types/node': 22.19.21
+
+  '@types/readable-stream@4.0.25':
     dependencies:
       '@types/node': 22.19.21
 
@@ -32755,7 +32766,7 @@ snapshots:
     dependencies:
       env-paths: 2.2.1
       import-fresh: 3.3.1
-      js-yaml: 4.3.2
+      js-yaml: 4.3.3
       parse-json: 5.2.0
     optionalDependencies:
       typescript: 5.9.3
@@ -34730,6 +34741,10 @@ snapshots:
   js-tokens@4.0.0: {}
 
   js-yaml@4.3.2:
+    dependencies:
+      argparse: 2.0.1
+
+  js-yaml@4.3.3:
     dependencies:
       argparse: 2.0.1
 
