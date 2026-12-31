@@ -1925,3 +1925,79 @@ describe.each(models)("%s evidence boundaries", (model) => {
     expect(pod.writes).toHaveLength(0);
   }, 30000);
 });
+
+import { readGrants, sealAccess, setGrants } from "@jeswr/pod-access/roles";
+
+describe.each(models)("%s damaged retirement evidence", (model) => {
+  it("withdraws unexpected access even if a stale seal or securing mark remains, without reading the request", async () => {
+    const pod = await offer(model);
+    const {
+      assignment: { brief, request },
+      access,
+      guard,
+      suffix,
+    } = pod;
+    await pod.grant();
+    pod.put(brief, "A private offer");
+    pod.put(request, "Unsafe", "application/octet-stream");
+    const options = {
+      model,
+      root: storageRoot,
+      webId: host,
+      fetch: pod.fetch,
+      implementation: "css" as const,
+    };
+    await sealAccess(brief, options);
+    const prior = await readGrants(request, options);
+    const changed = await setGrants([request], prior.grants, {
+      ...options,
+      ownOnly: true,
+      securing: true,
+      expected: prior,
+    });
+    expect(changed.failed).toEqual([]);
+    expect((await observed(pod, brief)).sealed).toBe(true);
+    expect((await observed(pod, request)).securing).toBe(true);
+    await expect(access.checkRetired(idA)).rejects.toThrow();
+    await expect(access.assignmentRights(idA, helperOne)).rejects.toThrow();
+    const compromised = structuredClone(pod.files);
+    for (const interrupt of [false, true]) {
+      pod.restore(compromised);
+      pod.reset();
+      pod.hooks.before = ({ url, method }) => {
+        if (method === "GET" && url === request && pod.get(request).body)
+          throw new Error("Read the request before clearing");
+      };
+      if (interrupt) {
+        pod.hooks.after = ({ method, url }) => {
+          if (method === "PUT" && url === brief + suffix && pod.writes.length === 1)
+            throw new Error("Lost response");
+        };
+        await expect(access.retireAssignment(idA, guard)).rejects.toThrow();
+        pod.hooks.after = undefined;
+      }
+      await access.retireAssignment(idA, guard);
+      await ended(pod, idA);
+      expect(pod.steps.every((step) => !step.grant)).toBe(true);
+      assertSteps(pod);
+    }
+  }, 30000);
+  it("keeps the seal intact and forces a new version if a pending grant could match a sealed policy again", async () => {
+    const pod = await offer(model);
+    const { access, guard } = pod;
+    await pod.grant();
+    const grant = pod.steps[0];
+    if (!grant || !grant.ifMatch) throw new Error("Missing original grant");
+    await access.retireAssignment(idA, guard, [grant]);
+    pod.get(grant.url).etag = grant.ifMatch;
+    await expect(access.checkRetired(idA, [grant])).rejects.toThrow();
+    pod.reset();
+    await access.retireAssignment(idA, guard, [grant]);
+    expect(pod.steps).toEqual([
+      { method: "PUT", target: grant.target, url: grant.url, ifMatch: grant.ifMatch },
+    ]);
+    expect(pod.get(grant.url).etag).not.toBe(grant.ifMatch);
+    await access.checkRetired(idA, [grant]);
+    await ended(pod, idA);
+  }, 30000);
+});
