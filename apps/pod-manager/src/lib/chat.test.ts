@@ -181,3 +181,33 @@ async function serialize(ds: import("@rdfjs/types").DatasetCore): Promise<string
   const { serializeTurtle } = await import("./pod-data.js");
   return serializeTurtle(ds);
 }
+
+describe("SolidOS 3.1.2 ActivityStreams Note pane", () => {
+  const author = WEBID;
+  const created = new Date("2026-12-28T13:35:00Z");
+  const content = "The first curlew arrived";
+  const as = "https://www.w3.org/ns/activitystreams#";
+
+  it("supplies the text, attribution and time the Note pane reads, beside the original fields", () => {
+    const ds = buildMessage(M1, { author, created, content });
+    const values = (predicate: string) => [...ds].filter(q => q.predicate.value === predicate)
+      .map(q => [q.subject.value, q.object.termType, q.object.value]);
+    expect(values(`${as}content`)).toEqual([[`${M1}#it`, "Literal", content]]);
+    expect(values(`${as}published`)).toEqual([[`${M1}#it`, "Literal", created.toISOString()]]);
+    expect(values(`${as}attributedTo`)).toEqual([[`${M1}#it`, "NamedNode", author]]);
+    expect(values("http://rdfs.org/sioc/ns#content")).toEqual(values(`${as}content`));
+    expect(values("http://xmlns.com/foaf/0.1/maker")).toEqual(values(`${as}attributedTo`));
+    expect(values("http://purl.org/dc/terms/created")).toEqual(values(`${as}published`));
+  });
+
+  it("reads both the old form and a note with just ActivityStreams fields", () => {
+    const ds = buildMessage(M1, { author, created, content });
+    const type = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
+    const old = new Store([...ds].filter(q => !q.predicate.value.startsWith(as)));
+    const note = new Store([...ds].filter(q => q.predicate.value.startsWith(as)
+      || (q.predicate.value === type && q.object.value === `${as}Note`)));
+    for (const data of [old, note]) {
+      expect(parseMessage(M1, data)).toEqual({ url: M1, author, created: created.toISOString(), content });
+    }
+  });
+});

@@ -69,22 +69,28 @@ export class MessageDoc extends TermWrapper {
     return this;
   }
   get content(): string | undefined {
-    return OptionalFrom.subjectPredicate(this, `${SIOC}content`, LiteralAs.string);
+    return OptionalFrom.subjectPredicate(this, `${SIOC}content`, LiteralAs.string)
+      ?? OptionalFrom.subjectPredicate(this, `${AS}content`, LiteralAs.string);
   }
   set content(v: string | undefined) {
     OptionalAs.object(this, `${SIOC}content`, v, LiteralFrom.string);
+    OptionalAs.object(this, `${AS}content`, v, LiteralFrom.string);
   }
   get author(): string | undefined {
-    return OptionalFrom.subjectPredicate(this, `${FOAF}maker`, NamedNodeAs.string);
+    return OptionalFrom.subjectPredicate(this, `${FOAF}maker`, NamedNodeAs.string)
+      ?? OptionalFrom.subjectPredicate(this, `${AS}attributedTo`, NamedNodeAs.string);
   }
   set author(v: string | undefined) {
     OptionalAs.object(this, `${FOAF}maker`, v, NamedNodeFrom.string);
+    OptionalAs.object(this, `${AS}attributedTo`, v, NamedNodeFrom.string);
   }
   get created(): Date | undefined {
-    return OptionalFrom.subjectPredicate(this, `${DCT}created`, LiteralAs.date);
+    return OptionalFrom.subjectPredicate(this, `${DCT}created`, LiteralAs.date)
+      ?? OptionalFrom.subjectPredicate(this, `${AS}published`, LiteralAs.date);
   }
   set created(v: Date | undefined) {
     OptionalAs.object(this, `${DCT}created`, v, LiteralFrom.dateTime);
+    OptionalAs.object(this, `${AS}published`, v, LiteralFrom.dateTime);
   }
 }
 
@@ -112,7 +118,7 @@ export function parseMessage(
   dataset: import("@rdfjs/types").DatasetCore,
 ): ChatMessage | undefined {
   const doc = new MessageDoc(`${url}#it`, dataset, DataFactory);
-  if (!doc.types.has(MESSAGE_CLASS)) return undefined;
+  if (!doc.types.has(MESSAGE_CLASS) && !doc.types.has(`${AS}Note`)) return undefined;
   return {
     url,
     author: doc.author,
