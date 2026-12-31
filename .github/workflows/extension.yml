@@ -54,6 +54,9 @@ jobs:
           # apt mirrors are unreachable, fall back to the browser download alone.
           timeout 600 pnpm exec playwright install --with-deps chromium \
             || { echo "::warning::playwright --with-deps failed; installing Chromium without system deps"; pnpm exec playwright install chromium; }
+      # The other build, with "Share this sign-in with my agent" (scripts/agent-build.cjs).
+      - name: Build the extension with agent sign-in
+        run: pnpm --filter @jeswr/app-extension run build:agent
       # Builds, checks and packs what the stores get, then tests the unpacked zip itself.
       - name: Pack the store zips
         working-directory: apps/extension

@@ -136,7 +136,7 @@ function requestFrame(head: RequestHead, maxBytes: number) {
 
 type DirectHttpRuntime = Pick<
   AgentRuntime,
-  "receive" | "endpointsFor" | "mayRepeatReply" | "transmit"
+  "receive" | "endpointsFor" | "replyWithheld" | "transmit"
 > &
   /** Needed under version 0.2 of the agreement rules, to see that a peer did not take a receipt. */
   Partial<Pick<AgentRuntime, "commitment">>;
@@ -252,7 +252,8 @@ export class DirectHttpBinding {
       // Socket carriage writes in the dispatch fence's own turn. Materialized
       // carriage hands the checked response back to its caller there.
       return await new Promise<DirectHttpResponse>((resolve, reject) => {
-        void respondWithReplies(
+        let withheld = false;
+        respondWithReplies(
           this.runtime,
           [
             {
@@ -275,12 +276,13 @@ export class DirectHttpBinding {
           ],
           (included) => {
             const reply = included[0];
-            const response =
-              reply && reply.body.byteLength <= this.maxEnvelopeBytes ? reply : empty(202);
-            write?.(response);
-            resolve(response);
+            withheld = !reply || reply.body.byteLength > this.maxEnvelopeBytes;
+            if (!reply || withheld) return;
+            write?.(reply);
+            resolve(reply);
           },
-        ).catch(reject);
+          // Without a reply, the answer waits until the record says why.
+        ).then(() => withheld && resolve(empty(202)), reject);
       });
     } catch {
       return empty(500);

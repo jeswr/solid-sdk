@@ -19,6 +19,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { digestBytes } from "@jeswr/agent-reference/core/canonical";
+import { Admission } from "@jeswr/agent-reference/gates/inbound";
 import { signCompactBytes } from "@jeswr/agent-reference/mechanisms/jws";
 import { signPrincipalInstruction } from "@jeswr/agent-reference/mechanisms/statements";
 import { CONFIG_ED25519 } from "@jeswr/agent-reference/profile/configurations";
@@ -188,6 +189,7 @@ async function fixture() {
   return {
     agent,
     host,
+    peer,
     rt,
     root,
     now,
@@ -460,10 +462,15 @@ it("notes during a stop that a receipt has arrived, and nothing else", async () 
   const work = required(f.host.undelivered().find(({ kind }) => kind === "invoke"));
   const ack = (ids: string[], delivered?: boolean) => f.host.call(() => f.host.ack(ids, delivered));
   await f.control("stop", 1);
-  expect(await ack([receipt.id])).toEqual({ acknowledged: [], unknown: [receipt.id] });
+  expect(await ack([receipt.id])).toEqual({
+    acknowledged: [],
+    unknown: [],
+    waiting: [receipt.id],
+  });
   expect(await ack([receipt.id, work.id], true)).toEqual({
     acknowledged: [receipt.id],
-    unknown: [work.id],
+    unknown: [],
+    waiting: [work.id],
   });
   expect(await ack([receipt.id], true)).toEqual({ acknowledged: [], unknown: [receipt.id] });
   expect(kinds(f.host)).toEqual([]);
@@ -959,4 +966,162 @@ it("keeps the pause of a failed message that needs no agreement", async () => {
   f.host.sendFailed(id);
   expect(await poll(59_000)).toBe(0);
   expect(await poll(1_000)).toBe(1);
+});
+
+/** The host asks for more evidence, and the peer has asked for that answer twice. */
+async function repeatedChallenge(repeats = true) {
+  const f = await fixture();
+  using _incomplete = vi.spyOn(Admission.prototype, "complete").mockResolvedValueOnce({
+    ok: false,
+    reason: "missing-context",
+    detail: "Evidence is incomplete.",
+    askMore: true,
+  });
+  const started = await f.peer.startInvocation({
+    peer: buyer,
+    operation,
+    input: {},
+    basis: { kind: "public" },
+    models: [],
+    discover: false,
+    configuration: CONFIG_ED25519,
+  });
+  const { wire } = required(started.outbound[0]);
+  await f.deliver(wire);
+  const challenge = required(f.host.undelivered().find(({ kind }) => kind === "challenge"));
+  if (challenge.message.kind !== "challenge") throw new Error("Expected challenge");
+  const end = Date.parse(challenge.message.body.needs.expiresAt);
+  if (repeats) {
+    await f.host.call(() => f.host.ack([challenge.id]));
+    expect(kinds(f.host)).toEqual([]);
+  }
+  const repeat = repeats ? await f.deliver(wire) : { outbound: [] };
+  return {
+    ...f,
+    challenge,
+    repeat,
+    again: () => f.deliver(wire),
+    list: (limit?: number) => f.host.call(() => f.host.listOutbound({ limit })),
+    end: () => f.advance(end - f.now().getTime()),
+  };
+}
+
+it("shows a challenge again while it is open, and not afterwards", async () => {
+  const f = await repeatedChallenge();
+  const { id } = f.challenge;
+  expect(f.repeat.outbound).toMatchObject([{ id }]);
+  expect(await f.list()).toMatchObject({ outbound: [{ id }], total: 1 });
+  f.end();
+  expect(f.now().getTime()).toBeLessThan(Date.parse(f.challenge.message.expiresAt));
+  expect(f.host.undelivered()).toEqual([]);
+  expect(await f.list()).toMatchObject({ outbound: [], total: 0 });
+  expect((await f.again()).outbound).toEqual([]);
+});
+
+it("leaves out a challenge that ends while the page is shown", async () => {
+  const f = await repeatedChallenge();
+  const other = { ...f.challenge, id: "urn:test:first", kind: "deliver" as const };
+  let slow = false;
+  using _ends = vi.spyOn(f.rt, "disclosureHold").mockImplementation((id) => {
+    // The first item of the page takes until the challenge is over.
+    if (slow && id === other.id) f.end();
+    return { protected: false, holds: true };
+  });
+  using _more = vi.spyOn(f.rt, "undeliveredOutbound").mockReturnValue([other]);
+  // Now both are prepared.
+  expect(await f.list()).toMatchObject({ total: 2 });
+  slow = true;
+  const listed = await f.list();
+  expect(listed).toMatchObject({ outbound: [{ id: other.id }], total: 1 });
+  expect(listed).not.toHaveProperty("nextCursor");
+});
+
+it("leaves out a challenge that ends while it is shown itself", async () => {
+  const f = await repeatedChallenge();
+  // Now it is prepared.
+  expect(await f.list()).toMatchObject({ total: 1 });
+  const mayRepeat = f.rt.mayRepeatReply.bind(f.rt);
+  let asking = false;
+  using _asks = vi.spyOn(f.rt, "mayRepeatReply").mockImplementation((id) => {
+    asking = true;
+    try {
+      return mayRepeat(id);
+    } finally {
+      asking = false;
+    }
+  });
+  using ends = vi.spyOn(f.rt, "disclosureHold").mockImplementation((id) => {
+    // Only the page itself takes until the challenge is over.
+    if (!asking && id === f.challenge.id) f.end();
+    return { protected: false, holds: true };
+  });
+  expect(await f.list()).toMatchObject({ outbound: [], total: 0 });
+  expect(ends).toHaveBeenCalled();
+});
+
+it("records the first hand-off of a challenge that is reported after its end", async () => {
+  const f = await repeatedChallenge(false);
+  const { id } = f.challenge;
+  f.end();
+  expect(f.host.undelivered()).toEqual([]);
+  const ack = () => f.host.call(() => f.host.ack([id]));
+  expect(await ack()).toEqual({ acknowledged: [id], unknown: [] });
+  expect(await ack()).toEqual({ acknowledged: [], unknown: [id] });
+});
+
+it("records a hand-off that is reported after the challenge is over", async () => {
+  const f = await repeatedChallenge();
+  const { id } = f.challenge;
+  f.end();
+  expect(f.host.undelivered()).toEqual([]);
+  const ack = () => f.host.call(() => f.host.ack([id, "urn:test:unknown"]));
+  expect(await ack()).toEqual({ acknowledged: [id], unknown: ["urn:test:unknown"] });
+  // It is known only until somebody has acknowledged it.
+  expect(await ack()).toEqual({ acknowledged: [], unknown: [id, "urn:test:unknown"] });
+});
+
+it("leaves out a challenge that ends while the list is prepared", async () => {
+  const f = await repeatedChallenge();
+  const mayRepeat = f.rt.mayRepeatReply.bind(f.rt);
+  using _ends = vi.spyOn(f.rt, "mayRepeatReply").mockImplementationOnce((id) => {
+    const open = mayRepeat(id);
+    f.end();
+    return open;
+  });
+  const listed = await f.list();
+  expect(listed).toMatchObject({ outbound: [], total: 0 });
+  expect(JSON.stringify(listed)).not.toContain(f.challenge.id);
+});
+
+it("shows no offer that may have arrived to a caller that carries it itself", async () => {
+  const f = await fixture();
+  const agreed = f.rt.conversation(f.first.conversation)?.agreementDigest;
+  const started = await f.rt.startNegotiation({
+    peer: supplier,
+    operation,
+    terms: { ...quote, replaces: [required(agreed)] },
+    models: [],
+    discover: false,
+    configuration: CONFIG_ED25519,
+  });
+  const offer = required(started.outbound[0]);
+  const listed = async () => (await f.host.call(() => f.host.listOutbound({}))).outbound;
+  expect(await listed()).toMatchObject([{ id: offer.id }]);
+  await f.rt.transmit(
+    {
+      messageId: offer.id,
+      binding: "test",
+      externalId: "test",
+      wireDigest: wireDigest(offer.wire),
+    },
+    {
+      send: async (_out, lastCheck) => {
+        lastCheck();
+        throw new Error("The connection was lost.");
+      },
+    },
+  );
+  expect(await listed()).toEqual([]);
+  // The carriers that send through the engine still see it.
+  expect(f.host.undelivered().map(({ id }) => id)).toEqual([offer.id]);
 });

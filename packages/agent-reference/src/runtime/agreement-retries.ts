@@ -211,11 +211,11 @@ export class AgreementRetries {
    * waits for its own receipt. Ask again after each send, because a reply can release more
    * messages or replace the agreement, and a stop can come at any time.
    */
-  nextDue(): OutboundMessage | undefined {
+  nextDue(includeOwnOffers = true): OutboundMessage | undefined {
     if (!this.runtime.holdsForAgreement || this.stopped()) return;
     const owed = owedReceipts(this.runtime);
     const next = this.runtime
-      .agreementMessages()
+      .agreementMessages(includeOwnOffers)
       .find(
         (message) =>
           message.state === "due" && this.ready(message.id) && !owed.has(message.conversation),

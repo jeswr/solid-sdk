@@ -125,6 +125,8 @@ export interface OutboxEntry {
     readonly bodyClaims?: readonly string[];
     /** The task whose items the gate read for these claims. A restart can set another task. */
     readonly task?: string;
+    /** Whether the saved task was configured. Older entries may omit this. */
+    readonly taskConfigured?: boolean;
     readonly contentOperation?: { readonly id: Iri; readonly version: string };
     readonly purpose?: Iri;
     readonly retentionDays?: number;
@@ -151,6 +153,8 @@ export interface OutboxEntry {
   /** Exact action digest of a private approval request. Its recipient is resolved at send time. */
   readonly namedApproval?: {
     readonly actionDigest: string;
+    /** The waiting question that this request asks. Absent if the question has no identifier. */
+    readonly question?: string;
     readonly previousAnswer?: string;
   };
   /**
@@ -230,7 +234,12 @@ export interface PendingAction {
   readonly continuation: Json;
   readonly releaseBinding?: import("../gates/approval-release.js").ApprovalReleaseBinding;
   readonly prompt?: string;
+  /** Digest of the words shown, kept also where the words themselves are not. */
+  readonly promptDigest?: string;
   readonly namedApproval?: { readonly people: readonly Iri[] };
+  /** Names this question on this device. A changed or new question has another one. Absent in
+   * state saved before it was kept. */
+  readonly question?: string;
   readonly createdAt: string;
 }
 

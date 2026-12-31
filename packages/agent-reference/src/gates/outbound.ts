@@ -663,7 +663,11 @@ export class OutboundGate {
 
   private readonly pendingGo = new Map<
     string,
-    { readonly authorities: readonly Iri[]; readonly ends: readonly string[] }
+    {
+      readonly authorities: readonly Iri[];
+      readonly ends: readonly string[];
+      readonly ownerApproval: boolean;
+    }
   >();
   private authorities?: Set<Iri>;
   private ends?: Set<string>;
@@ -677,6 +681,11 @@ export class OutboundGate {
   /** When the facts that the successful check of this exact action chose stop being usable. */
   actionEnds(intent: ActionIntent): readonly string[] {
     return this.pendingGo.get(actionDigest(intent))?.ends ?? [];
+  }
+
+  /** Whether the successful check of this exact action counted on the owner's approval. */
+  needsOwnerApproval(intent: ActionIntent): boolean {
+    return this.pendingGo.get(actionDigest(intent))?.ownerApproval ?? false;
   }
 
   /** A check passes on something that ends then. A wait for the record lasts no longer. */
@@ -2293,7 +2302,11 @@ export class OutboundGate {
     }
     if (!this.deps.stopped?.()) {
       if (checked.outcome === "go" || checked.yesNeeded) {
-        this.pendingGo.set(subject, { authorities: [...authorities], ends: [...ends] });
+        this.pendingGo.set(subject, {
+          authorities: [...authorities],
+          ends: [...ends],
+          ownerApproval: "ownerApprovalRequired" in checked && !!checked.ownerApprovalRequired,
+        });
       }
       return checked;
     }
@@ -5288,6 +5301,22 @@ export class OutboundGate {
     this.decide("stop", "The round limit stops the message before release.", reason);
   }
 
+  /** The action that would go now is not the one that the principal approved. */
+  unapproved(intent: ActionIntent): void {
+    this.beginMessageRun();
+    this.setAction(intent);
+    this.pendingGo.delete(actionDigest(intent));
+    this.verdict(
+      [],
+      actionDigest(intent),
+      "limits-approval",
+      "fail",
+      `The action that would go now is not the one that ${this.owner} approved.`,
+      { reason: "approval-mismatch" },
+    );
+    this.decide("stop", `This is not the action that ${this.owner} approved.`, "approval-mismatch");
+  }
+
   /** The principal declined a held action: it stops. */
   declined(intent: ActionIntent): void {
     this.setAction(intent);
@@ -5450,6 +5479,7 @@ export class OutboundGate {
       opening?: ActionIntent;
       /** The task that a saved message was made for. Its items decide about the message. */
       task?: string;
+      taskConfigured?: boolean;
     },
   ): {
     outcome: OutboundOutcome;
@@ -5460,6 +5490,8 @@ export class OutboundGate {
     bodyClaims?: readonly string[];
     /** The task whose items decide about this message. */
     task: string;
+    /** Whether the task was configured. Absent for a legacy task equal to the conversation ID. */
+    taskConfigured?: boolean;
     /** Brief 31 §2.1: held because no mandate rule decides a use of the principal's own data. */
     undecidedUse?: true;
     /** Held because a mandate rule lets a statement that the message carries go only on a yes. */
@@ -5475,9 +5507,14 @@ export class OutboundGate {
     const vocabulary = { ...this.deps.gate.vocabulary, ...opts.content?.vocabulary };
     const purposes = { ...opts.content?.purposes, ...this.deps.gate.purposes };
     const task = opts.task ?? this.deps.gate.taskId ?? envelope.conversationId;
+    const taskConfigured =
+      opts.task === undefined
+        ? this.deps.gate.taskId !== undefined
+        : (opts.taskConfigured ?? (task === envelope.conversationId ? undefined : true));
     const known = {
       identifiers: this.deps.memory.knownIdentifiers(task, envelope.conversationId, {
         ...this.deps.gate,
+        ...(opts.task !== undefined && { taskId: taskConfigured === true ? task : undefined }),
         content: opts.content,
       }),
       terms: opts.knownTerms,
@@ -5547,11 +5584,28 @@ export class OutboundGate {
       digest,
       intent,
       task,
+      taskConfigured,
       ...(bodyClaims && { bodyClaims }),
     });
     if (!released.ok) {
       this.stopPurposeConflict(digest, verdicts);
       return finish("stop", "purpose-not-permitted");
+    }
+    // A legacy task equal to the conversation might have been only a memory key.
+    if (
+      taskConfigured === undefined &&
+      !known.identifiers.has(task) &&
+      !this.deps.memory.descriptionAddresses.has(task) &&
+      freeMessageStrings(message, vocabulary, {
+        ...known,
+        identifiers: new Set(known.identifiers).add(task),
+      }).length < free.length
+    ) {
+      const reason = "missing-context";
+      const detail = "The saved task's origin is needed to classify this message.";
+      this.verdict(verdicts, digest, "disclosure", "indeterminate", detail, { reason });
+      this.decide("stop", detail, reason);
+      return { ...finish("stop", reason), detail };
     }
     const context = this.deps.memory.context(task);
     const engine = this.deps.policyEngine ?? solidOdrlEngine;

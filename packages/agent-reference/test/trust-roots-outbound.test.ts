@@ -552,6 +552,15 @@ describe("outbound trust roots", () => {
     expect(prepare).toHaveBeenCalled();
     for (const [, , , , , , , payload] of prepare.mock.calls)
       expect(payload?.known.identifiers).toContain(reference);
+    // The same for the saved message when it goes again: the present task stays unknown to it.
+    prepare.mockClear();
+    Object.assign(agent["options"], { trackHandOff: true });
+    expect((await agent.recover()).outbound).toHaveLength(1);
+    expect(prepare).toHaveBeenCalled();
+    for (const [, , , , , , , payload] of prepare.mock.calls) {
+      expect(payload?.known.identifiers).toContain(reference);
+      expect(payload?.known.identifiers).not.toContain("urn:task:other");
+    }
   });
 
   it("redelivers a saved reply under its narrower recipient scope", async () => {
