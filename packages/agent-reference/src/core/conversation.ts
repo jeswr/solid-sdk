@@ -95,6 +95,8 @@ export interface ConversationState {
       {
         readonly operation: OperationRef;
         readonly basis: Basis;
+        /** A public request that named no principal. Requests saved earlier don't say so. */
+        readonly named?: false;
         readonly by: Side;
         readonly delivered?: boolean;
         readonly delivery?: Iri;
@@ -330,7 +332,9 @@ export function transition(
   if (isTerminal(state.phase) && !crossing) {
     return fail("conversation-closed", `conversation is ${state.phase}`);
   }
-  if (!crossing && state.messageCount + 1 > limits.maxMessagesPerConversation) {
+  // A refusal that ends the exchange is its last message, so both sides can close at the limit.
+  const ends = message.kind === "refuse" && !withdrawal;
+  if (!crossing && !ends && state.messageCount + 1 > limits.maxMessagesPerConversation) {
     return fail("protocol-violation", CONVERSATION_MESSAGE_LIMIT);
   }
   // A peer that does not accept our configuration can only say so under one of its own;
@@ -593,6 +597,7 @@ export function transition(
           [message.id]: {
             operation: message.body.operation,
             basis,
+            ...(basis.kind === "public" && !message.from.onBehalfOf && { named: false as const }),
             by,
             digest: invocationDigest(message),
           },

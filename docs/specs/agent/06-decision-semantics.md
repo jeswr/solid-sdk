@@ -148,6 +148,7 @@ outcome for the message. The table lists every value the
 `outcome` field of a `decision` event can take, by gate. It is version 0.2 of the outcome
 table. A value that the table does not list for a gate is a defect.
 
+<!-- generated:outcomes from docs/specs/agent/formal by tools/answerable-spec. Do not edit here. -->
 | Gate | Name | `outcome` | `verdict` on the decision | What it is | Allowed by |
 |---|---|---|---|---|---|
 | Inbound | Admit | `admit` | `pass` | Final | CORE-C-2 |
@@ -158,6 +159,7 @@ table. A value that the table does not list for a gate is a defect.
 | Outbound | Step-up authorization | `ask-principal` | `ask-principal` | A hold (CORE-C-7). It is the outcome of this gate run and is not final for the action | CORE-C-3, CORE-OUT-7, CORE-OUT-8, CORE-OUT-15 |
 | Outbound | Stop | `stop` | `fail` | Final | CORE-C-3, and any `fail` |
 | Outbound | Stop and ask for more | `ask-more` | `ask-more` | Final for this action. It is a stop for Answerable Core, with a request to a named party | CORE-OUT-15 only |
+<!-- /generated:outcomes -->
 
 A wait for the record (CORE-OUT-9a) is neither an outcome nor a hold. It has no row,
 because the gate records no `decision` and no verdict for it.
@@ -291,6 +293,7 @@ because the gate records no `decision` and no verdict for it.
 
 ### 5.2 Inbound checks
 
+<!-- generated:inbound-checks from docs/specs/agent/formal by tools/answerable-spec. Do not edit here. -->
 | # | Check | Question |
 |---|---|---|
 | 1 | Integrity | Is the message intact, in its time window, not a changed copy of one seen before, meant for me, and whose key signed it? |
@@ -298,6 +301,7 @@ because the gate records no `decision` and no verdict for it.
 | 3 | Mandate | Is the sending agent acting for who it says, and may that party deal with me in this context? |
 | 4 | Conditions of use | Can I keep the terms attached to this data, and are they compatible with what I need it for? |
 | 5 | Reliance | Is this data good enough for the task: fresh enough, produced in an acceptable way, sure enough, and consistent with what I already hold? |
+<!-- /generated:inbound-checks -->
 
 In the words of the W3C Verifiable Credentials Data Model, integrity is *verification*: is
 this authentic and current. The other four are *validation*: does it meet this receiver's
@@ -478,8 +482,11 @@ next in the exchange.
 
 **After the checks.**
 
-- **CORE-IN-16.** Only admitted content reaches the core, and it reaches the core labeled
-  with its source, terms and quality.
+- **CORE-IN-16.** Content reaches the core only through the inbound gate, in one of two ways.
+  Admitted content is labeled with its source, terms and quality. Unstructured content that is
+  not admitted as evidence, such as a page from an unknown site (CORE-E-5), MAY reach the core
+  only labeled as unstructured (UNS-2). It supports no action and is not kept as a fact
+  (CORE-E-2).
 - **CORE-IN-17.** Nothing enters the agent's memory except through the inbound checks.
 - **CORE-IN-18.** An agent MUST limit the size of messages it will read and the rate at which
   it will accept them from one sender, and MUST refuse beyond those limits before doing any
@@ -625,6 +632,7 @@ CORE-IN-20 and CORE-IN-21 are read together, and with RL-8 of the
 An **action** is anything that has an effect outside the agent: sending a message, calling a
 tool, changing who can read something, making a payment, accepting an offer.
 
+<!-- generated:outbound-checks from docs/specs/agent/formal by tools/answerable-spec. Do not edit here. -->
 | # | Check | Question |
 |---|---|---|
 | 1 | Mandate | Does the principal's mandate allow this action, for this purpose, with this party, and is it within the spending, rate and step limits? |
@@ -632,6 +640,7 @@ tool, changing who can read something, making a payment, accepting an offer.
 | 3 | Disclosure | Is this the least data that does the job? |
 | 4 | Conditions of use | Do the terms on every item being sent allow this use and this recipient, and are the right terms attached for the receiver? |
 | 5 | Accountability | Is everything the receiver will need to check attached, and is the decision written to the record? |
+<!-- /generated:outbound-checks -->
 
 The mandate check runs in two parts. Its first part, at row 1, asks whether the mandate
 allows the action. Its second part applies the limits in CORE-OUT-6 and runs after the
@@ -966,3 +975,5 @@ versions keep their prior rules (CORE-L-15).
 - CORE-IN-2a says that the exception for a late final answer in CORE-IN-2 applies before the replay
   check. It also points to the replay rules for competing acceptances under
   `signed-offer-acceptance` 0.2.
+- CORE-IN-16 says how unstructured content that is not admitted as evidence may reach the core.
+  It said before that only admitted content does, which UNS-2 and CORE-E-5 contradict.

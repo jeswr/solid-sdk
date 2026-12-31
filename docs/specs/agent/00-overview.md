@@ -137,6 +137,7 @@ choose a mechanism. Most checks draw on more than one layer. The check names and
 below are those of Answerable Decision Semantics. Answerable Core states the same questions
 as things to establish, without an order.
 
+<!-- generated:checks-and-layers from docs/specs/agent/formal by tools/answerable-spec. Do not edit here. -->
 | Check | Layers it mainly draws on |
 |---|---|
 | Inbound 1. Integrity | Identity, authenticity, transport |
@@ -149,6 +150,7 @@ as things to establish, without an order.
 | Outbound 3. Disclosure | Authenticity, usage control, data access |
 | Outbound 4. Conditions of use | Usage control |
 | Outbound 5. Accountability | Authenticity, reliance, accountability |
+<!-- /generated:checks-and-layers -->
 
 ## Conventions
 

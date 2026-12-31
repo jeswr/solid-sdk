@@ -6142,9 +6142,10 @@ export class Admission {
 
   /** For whom the sender takes this lasting action, when `mandate-signed` 0.2 applies. */
   private actsUnderMandate(conv: ConversationState, msg: AnyMessage): Iri | undefined {
-    return this.deps.mandateStatus && LASTING_KINDS.has(msg.kind)
-      ? (msg.from.onBehalfOf ?? conv.peer.party)
-      : undefined;
+    if (!this.deps.mandateStatus || !LASTING_KINDS.has(msg.kind)) return undefined;
+    // A public request that names nobody is nobody's, whoever spoke earlier in the exchange.
+    const nobody = msg.kind === "invoke" && msg.body.basis.kind === "public";
+    return msg.from.onBehalfOf ?? (nobody ? undefined : conv.peer.party);
   }
 
   /** A replacement must cover both the action and the agreement. Otherwise the record decides. */

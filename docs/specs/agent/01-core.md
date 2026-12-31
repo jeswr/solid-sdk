@@ -168,6 +168,7 @@ The common set is the concept scheme `https://answerableagents.org/ns/message-ki
 receiver that does not implement a kind answers `unsupported-kind`. It does not fall back to
 a broader kind, because a kind says what the message does.
 
+<!-- generated:message-kinds from docs/specs/agent/formal by tools/answerable-spec. Do not edit here. -->
 | Kind | Meaning |
 |---|---|
 | `describe` | Ask a party to describe itself: the configurations and operations it supports |
@@ -181,6 +182,7 @@ a broader kind, because a kind says what the message does.
 | `receipt` | State what was received or done |
 | `unsupported` | The request used something the receiver does not implement |
 | `indeterminate` | The receiver could not decide, and says why |
+<!-- /generated:message-kinds -->
 
 - **CORE-M-7.** An `accept` MUST identify the exact terms it accepts by digest. Acceptance of
   terms that have since changed is not acceptance.
@@ -591,6 +593,7 @@ check that gives several verdicts in one evaluation has several entries.
 
 ### 8.1 The eleven layers
 
+<!-- generated:layers from docs/specs/agent/formal by tools/answerable-spec. Do not edit here. -->
 | Layer | Identifier | Question |
 |---|---|---|
 | Identity | `identity` | What names a party, and how is its key found? |
@@ -604,6 +607,7 @@ check that gives several verdicts in one evaluation has several entries.
 | Accountability and redress | `accountability` | What happens when something goes wrong? |
 | Transport | `transport` | How does a message get there? |
 | Data access | `data-access` | How does the content get there? |
+<!-- /generated:layers -->
 
 The identifier is the one a trace uses for the layer. Each layer has the IRI
 `https://answerableagents.org/ns/layer/<identifier>`.
