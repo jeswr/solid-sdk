@@ -1,13 +1,40 @@
 // AUTHORED-BY GPT-6.3 Astra
+
+import { createRequire } from "node:module";
+import { parseRdfSync } from "@jeswr/fetch-rdf";
+import { ACP, serialize } from "@jeswr/pod-access";
+import { readPolicyEvidence, SOLID } from "@jeswr/pod-access/requests-solid";
+import { readGrants, sealAccess, setGrants } from "@jeswr/pod-access/roles";
+import { createTypeIndex } from "@jeswr/pod-type-index";
+import { createMemoryStorage } from "@jeswr/storage-client/memory";
+import { createSolidBackend } from "@jeswr/storage-client/solid";
+import type { DataFactory } from "@rdfjs/types";
 import { describe, expect, it, vi } from "vitest";
 import {
   createEventsRepository,
   createHostingAccess,
+  type EventData,
+  entities,
+  type HostedDeletion,
   hostedTarget,
   hostingPaths,
   verifyHostedOwner,
 } from "../src/index.js";
 import { eventData } from "./harness.js";
+import {
+  guest,
+  guestId,
+  type HostingPod,
+  helperOne,
+  helperTwo,
+  host,
+  hostingPod,
+  idA,
+  idB,
+  rights,
+  storageRoot,
+  stranger,
+} from "./hosting-pod.js";
 
 const root = "https://host.example/alice/";
 const owner = `${root}profile/card#me`;
@@ -187,23 +214,6 @@ describe("two owner roots", () => {
     expect(io.fetch).not.toHaveBeenCalled();
   });
 });
-
-import { readPolicyEvidence } from "@jeswr/pod-access/requests-solid";
-import { createMemoryStorage } from "@jeswr/storage-client/memory";
-import {
-  guest,
-  guestId,
-  type HostingPod,
-  helperOne,
-  helperTwo,
-  host,
-  hostingPod,
-  idA,
-  idB,
-  rights,
-  storageRoot,
-  stranger,
-} from "./hosting-pod.js";
 
 const models = ["wac", "acp"] as const;
 const privateFolders = (pod: HostingPod) => [
@@ -1274,17 +1284,13 @@ describe.each(models)("%s guest rights", (model) => {
   });
 });
 
-import { createTypeIndex } from "@jeswr/pod-type-index";
-import { createSolidBackend } from "@jeswr/storage-client/solid";
-import { type EventData, entities } from "../src/index.js";
-
-const settings = storageRoot + "settings/";
-const profile = storageRoot + "profile/card";
+const settings = `${storageRoot}settings/`;
+const profile = `${storageRoot}profile/card`;
 const indexes = {
   settings,
   profile,
-  prefs: settings + "prefs.ttl",
-  index: settings + "privateTypeIndex.ttl",
+  prefs: `${settings}prefs.ttl`,
+  index: `${settings}privateTypeIndex.ttl`,
 };
 async function stored(pod: HostingPod, custom: Partial<EventData> = {}) {
   const data: EventData = {
@@ -1385,7 +1391,7 @@ describe.each(models)("%s private registration", (model) => {
     const pod = await draft(model);
     const { access, guard } = pod;
     await stored(pod);
-    const old = storageRoot + "events/example/index.ttl";
+    const old = `${storageRoot}events/example/index.ttl`;
     await typeIndex(pod).register(entities.Event.typeIri, { instance: old }, { index: "private" });
     const snapshot = structuredClone(pod.files);
     pod.reset();
@@ -1429,8 +1435,6 @@ describe.each(models)("%s private registration", (model) => {
     }
   }, 60000);
 });
-
-import type { HostedDeletion } from "../src/index.js";
 
 const otherEvent = `${storageRoot}events/other/index.ttl`;
 const bookmark = `${settings}event-hosting/${guestId}.ttl`;
@@ -1552,7 +1556,7 @@ describe.each(models)("%s hosted deletion", (model) => {
     const original = structuredClone(pod.files);
     for (const directory of [paths.folder, paths.invitees, paths.replies, paths.hosting, folder]) {
       pod.restore(original);
-      const url = directory + "unknown.ttl";
+      const url = `${directory}unknown.ttl`;
       pod.put(url, "Keep me");
       await expect(access.deleteHostedEvent(plan, guard), directory).rejects.toThrow();
       expect(pod.get(url).body).toBe("Keep me");
@@ -1610,12 +1614,12 @@ describe.each(models)("%s hosted deletion", (model) => {
       { historyUrls: [paths.log] },
       { historyUrls: [bookmark] },
       { replyUrls: [forged] },
-      { replyUrls: [paths.replies + "%2e%2e/"] },
+      { replyUrls: [`${paths.replies}%2e%2e/`] },
       { replyUrls: [pod.reply + pod.suffix] },
-      { replyUrls: [pod.reply + "?q"] },
-      { replyUrls: [pod.reply + "#it"] },
+      { replyUrls: [`${pod.reply}?q`] },
+      { replyUrls: [`${pod.reply}#it`] },
       { replyUrls: [paths.eventUrl] },
-      { replyUrls: [paths.replies + "nested/one.ttl"] },
+      { replyUrls: [`${paths.replies}nested/one.ttl`] },
       { replyUrls: [] },
     ])
       await expect(access.deleteHostedEvent({ ...plan, ...changes }, guard)).rejects.toThrow();
@@ -1699,6 +1703,43 @@ describe.each(models)("%s hosted deletion", (model) => {
     expect(pod.writes).toEqual([]);
   }, 90000);
 
+  it("keeps the invitation and log if a broken pointer hides the private registration", async () => {
+    const pod = await readyToDelete(model);
+    const { access, paths, plan, guard } = pod;
+    const original = structuredClone(pod.files);
+    for (const url of [profile, indexes.prefs]) {
+      pod.restore(original);
+      pod.put(url, await profileCard());
+      await expect(access.deleteHostedEvent(plan, guard), url).rejects.toThrow();
+      expect(pod.writes).toEqual([]);
+      expect(pod.get(indexes.index).body).toContain(paths.eventUrl);
+      expect(pod.files.has(paths.log)).toBe(true);
+    }
+    pod.restore(original);
+    await access.deleteHostedEvent(plan, guard);
+    await assertDeleted(pod);
+  }, 30000);
+
+  it("keeps the log if the approved private index changes after deleting the invitation", async () => {
+    const pod = await readyToDelete(model);
+    const { access, paths, plan, guard } = pod;
+    const original = pod.get(profile).body;
+    const replacement = await profileCard([SOLID.privateTypeIndex, `${settings}other.ttl`]);
+    pod.hooks.after = ({ url, method }) => {
+      if (url === paths.eventUrl && method === "DELETE") pod.put(profile, replacement);
+    };
+    await expect(access.deleteHostedEvent(plan, guard)).rejects.toThrow();
+    expect(pod.get(indexes.index).body).toContain(paths.eventUrl);
+    expect(pod.get(paths.log).etag).toBe(plan.logEtag);
+    pod.hooks.after = undefined;
+    const reopened = createHostingAccess(pod.config, paths.eventUrl);
+    await expect(reopened.deleteHostedEvent(plan, guard)).rejects.toThrow();
+    expect(pod.get(paths.log).etag).toBe(plan.logEtag);
+    pod.put(profile, original);
+    await access.deleteHostedEvent(plan, guard);
+    await assertDeleted(pod);
+  }, 30000);
+
   it("keeps the log when unregister is refused and finishes without the invitation", async () => {
     const pod = await readyToDelete(model);
     const { access, paths, plan, guard } = pod;
@@ -1717,7 +1758,7 @@ describe.each(models)("%s hosted deletion", (model) => {
     const pod = await readyToDelete(model);
     const { access, paths, plan, guard, request, history, brief, folder } = pod;
     const original = structuredClone(pod.files);
-    const foreign = paths.hosting + "another-document";
+    const foreign = `${paths.hosting}another-document`;
     for (const race of [
       "changed",
       "concurrent",
@@ -1760,12 +1801,6 @@ describe.each(models)("%s hosted deletion", (model) => {
     }
   }, 90000);
 });
-
-import { createRequire } from "node:module";
-import { parseRdfSync } from "@jeswr/fetch-rdf";
-import { ACP, serialize } from "@jeswr/pod-access";
-import { SOLID } from "@jeswr/pod-access/requests-solid";
-import type { DataFactory } from "@rdfjs/types";
 
 const sdk = createRequire(import.meta.resolve("@jeswr/pod-access"));
 const factory: DataFactory = sdk("n3").DataFactory;
@@ -1833,14 +1868,14 @@ describe("server discovery and the precise scope of access evidence", () => {
         pod.reads.filter((r) => !r.url.startsWith(root)).map((r) => [r.method, r.url]),
       ).toEqual([
         ["HEAD", storageRoot],
-        ["GET", storageRoot + ".acr"],
+        ["GET", `${storageRoot}.acr`],
       ]);
       await pod.policy(storageRoot, rights(stranger, ["read"], "members"));
       await expect(nested.checkPrivate(paths.log)).rejects.toThrow();
       await pod.policy(storageRoot, rights(guest, ["control"]));
       await expect(nested.checkPrivate(paths.log)).rejects.toThrow();
       pod.hooks.before = ({ url }) =>
-        url === storageRoot + ".acr" ? new Response(null, { status: 403 }) : undefined;
+        url === `${storageRoot}.acr` ? new Response(null, { status: 403 }) : undefined;
       await expect(nested.checkPrivate(paths.log)).rejects.toThrow();
       expect(pod.writes).toEqual([]);
     } finally {
@@ -1859,7 +1894,7 @@ describe.each(models)("%s evidence boundaries", (model) => {
       [[SOLID.privateTypeIndex, pod.paths.log]],
       [[SOLID.privateTypeIndex, otherEvent]],
       [[SOLID.privateTypeIndex, indexes.index + pod.suffix]],
-      [[SOLID.privateTypeIndex, settings + "prefs.ttl/"]],
+      [[SOLID.privateTypeIndex, `${settings}prefs.ttl/`]],
     ]) {
       pod.put(profile, await profileCard(...(links as [string, string][])));
       await expect(pod.access.register(pod.guard)).rejects.toThrow();
@@ -1926,8 +1961,6 @@ describe.each(models)("%s evidence boundaries", (model) => {
   }, 30000);
 });
 
-import { readGrants, sealAccess, setGrants } from "@jeswr/pod-access/roles";
-
 describe.each(models)("%s damaged retirement evidence", (model) => {
   it("withdraws unexpected access even if a stale seal or securing mark remains, without reading the request", async () => {
     const pod = await offer(model);
@@ -1987,7 +2020,7 @@ describe.each(models)("%s damaged retirement evidence", (model) => {
     const { access, guard } = pod;
     await pod.grant();
     const grant = pod.steps[0];
-    if (!grant || !grant.ifMatch) throw new Error("Missing original grant");
+    if (!grant?.ifMatch) throw new Error("Missing original grant");
     await access.retireAssignment(idA, guard, [grant]);
     pod.get(grant.url).etag = grant.ifMatch;
     await expect(access.checkRetired(idA, [grant])).rejects.toThrow();
