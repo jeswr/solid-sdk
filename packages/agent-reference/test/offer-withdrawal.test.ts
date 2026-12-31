@@ -810,6 +810,7 @@ it.each([
 it("admits change terms only under the new message context", async () => {
   const f = await pair();
   const offer = await f.offerChange({ replaces: [f.offerDigest], nothingFurtherDue: true });
+  expect(f.a.disclosureHold(offer.id)).toEqual({ protected: false, holds: true });
   if (!("jsonld" in offer.wire)) throw new Error("Expected RDF");
   const doc = JSON.parse(offer.wire.jsonld);
   expect(doc["@context"]).toBe(ANSWERABLE_CHANGE_CONTEXT);
