@@ -427,3 +427,50 @@ it("does not reuse an existing registration fragment for a different folder", as
   for (const quad of turtleToStore(old, INDEX)) expect(after.has(quad)).toBe(true);
   expect(new TypeIndexDataset(after, DataFactory).all()).toHaveLength(2);
 });
+
+it("reads actual links beside other RDF terms and does not replace them", async () => {
+  const script = bootstrapScript();
+  script[`GET ${WEBID}`] = {
+    body: `<${WEBID}> <${SEE_ALSO}> "more"; <${PREFS}> "settings", <${PREFERENCES}>.`,
+  };
+  script[`GET ${PREFERENCES}`] = {
+    body: `<${WEBID}> <${SOLID}publicTypeIndex> "public"; <${SOLID}privateTypeIndex> [ <https://schema.org/name> "local" ].`,
+    etag: '"prefs"',
+  };
+  const { fetch, calls } = mockFetch(script);
+  await ensureTypeRegistrations({ ...options, fetchImpl: fetch });
+  const write = calls.find((call) => call.method === "PUT" && call.url === PREFERENCES);
+  const result = turtleToStore(write?.body ?? "", PREFERENCES);
+  const values = [
+    ...result.match(
+      DataFactory.namedNode(WEBID),
+      DataFactory.namedNode(`${SOLID}privateTypeIndex`),
+    ),
+  ];
+  expect(values.map(({ object }) => object.termType).sort()).toEqual(["BlankNode", "NamedNode"]);
+  expect(write?.body).toContain('"local"');
+  expect(write?.body).toContain('"public"');
+});
+
+it("rejects two surviving private links before writing the profile", async () => {
+  const script = bootstrapScript();
+  script[`GET ${PREFERENCES}`] = {
+    body: `<${WEBID}> <${SOLID}privateTypeIndex> <${INDEX}>, <${CUSTOM}>.`,
+    etag: '"prefs"',
+  };
+  const { fetch, calls } = mockFetch(script);
+  await expect(ensureTypeRegistrations({ ...options, fetchImpl: fetch })).rejects.toThrow();
+  expect(calls.filter((call) => call.method === "PUT")).toEqual([]);
+});
+
+it("reads the first real index IRI without removing the other terms", () => {
+  const store = turtleToStore(
+    `<${WEBID}> <${SOLID}privateTypeIndex> "note", <${INDEX}>; <${SOLID}publicTypeIndex> [], <${CUSTOM}>.`,
+    PROFILE,
+  );
+  const anchor = new ProfileTypeIndexAnchor(WEBID, store, DataFactory);
+  expect(anchor.privateIndex).toBe(INDEX);
+  expect(anchor.publicIndex).toBe(CUSTOM);
+  expect(anchor.publicIndexes.has(CUSTOM)).toBe(true);
+  expect(store.size).toBe(4);
+});

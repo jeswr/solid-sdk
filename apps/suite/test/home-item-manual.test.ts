@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 import { readFile } from "node:fs/promises";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -779,5 +780,300 @@ describe("manual items never land in a public folder", () => {
       return pod.fetch(input, init);
     });
     await expect(create(status500, second)).rejects.toThrow(second);
+  });
+});
+
+describe("Home registration on a SolidOS profile", () => {
+  const prefs = `${root}settings/prefs.ttl`;
+  const index = `${root}settings/privateTypeIndex.ttl`;
+  const linked = `${root}profile/other`;
+  const link = "http://www.w3.org/ns/pim/space#preferencesFile";
+  const custom = `${root}settings/other.ttl`;
+  const folder = `${root}personal/`;
+  const register = (fetch: typeof globalThis.fetch) =>
+    registerManualType({ storageUrl: root, webId, fetch }, types[0]?.manualForm as string, folder);
+  const seed = (path: string, body: string) => ({ path, contentType: "text/turtle", body });
+
+  it("uses the private link in a linked card and preserves the checkbox and both pointers", async () => {
+    const card = `<#me> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <${linked}#me>.`;
+    const settings = `<${webId}> <${SOLID}privateTypeIndex> <${custom}#a>, <${custom}>.`;
+    const pod = createDemoPod({
+      root,
+      seed: [
+        seed("profile/card", card),
+        seed("profile/other", `<${webId}> <${link}> <${prefs}#file>.`),
+        seed("settings/prefs.ttl", settings),
+        seed(
+          "settings/other.ttl",
+          `<> a <${SOLID}TypeIndex>, <${SOLID}UnlistedDocument>.
+           <#id1798673286181> <${SOLID}forClass> <http://www.w3.org/2006/vcard/ns#AddressBook>;
+             <${SOLID}instance> <friends/index.ttl#this>.`,
+        ),
+      ],
+    });
+    const before = await readResource(pod.fetch, custom);
+    const fetch = vi.fn(pod.fetch);
+    await register(fetch);
+    const after = await readResource(pod.fetch, custom);
+    for (const quad of before.dataset) expect(after.dataset.has(quad)).toBe(true);
+    expect(registrationsFrom(after.dataset)).toEqual([
+      { forClass: types[0]?.manualForm, container: folder },
+    ]);
+    expect(
+      fetch.mock.calls.filter(([, init]) => init?.method === "PUT").map(([url]) => url),
+    ).toEqual([custom]);
+    expect(pod.has(index)).toBe(false);
+  });
+
+  it.each([
+    [
+      "the same public and private links",
+      `<#me> <${SOLID}publicTypeIndex> <${index}#public>.`,
+      "",
+      "",
+    ],
+    ["a public link in preferences", "", `<${webId}> <${SOLID}publicTypeIndex> <${index}>.`, ""],
+    ["a listed document", "", "", `<> a <${SOLID}ListedDocument>.`],
+    ["two private links", `<#me> <${SOLID}privateTypeIndex> <${custom}>.`, "", ""],
+    ["public access", "", "", ""],
+  ])("does not add a private item with %s", async (reason, card, settings, body) => {
+    const pod = createDemoPod({
+      root,
+      seed: [
+        seed("profile/card", `<#me> <${link}> <${prefs}>. ${card}`),
+        seed("settings/prefs.ttl", `<${webId}> <${SOLID}privateTypeIndex> <${index}>. ${settings}`),
+        seed("settings/privateTypeIndex.ttl", `<> a <${SOLID}TypeIndex>. ${body}`),
+        seed("settings/other.ttl", ""),
+      ],
+    });
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const response = await pod.fetch(input, init);
+      if (reason === "public access" && String(input) === index)
+        response.headers.set("wac-allow", 'user="read write control", public="read"');
+      return response;
+    });
+    await expect(register(fetch)).rejects.toThrow();
+    expect(fetch.mock.calls.filter(([, init]) => init?.method === "PUT")).toEqual([]);
+  });
+
+  it("reuses a surviving preferences file after the profile link went missing", async () => {
+    const pod = createDemoPod({
+      root,
+      seed: [
+        seed("profile/card", '<#me> <https://schema.org/name> "Alice".'),
+        seed("settings/prefs.ttl", `<${webId}> <${SOLID}privateTypeIndex> <${custom}#me>.`),
+        seed("settings/other.ttl", `<> a <${SOLID}TypeIndex>.`),
+      ],
+    });
+    const fetch = vi.fn(pod.fetch);
+    await register(fetch);
+    expect(pod.has(index)).toBe(false);
+    expect(registrationsFrom((await readResource(pod.fetch, custom)).dataset)).toHaveLength(1);
+    expect(await (await pod.fetch(`${root}profile/card`)).text()).toContain("preferencesFile");
+    expect(
+      fetch.mock.calls.filter(([, init]) => init?.method === "PUT").map(([url]) => url),
+    ).toEqual([custom, `${root}profile/card`]);
+  });
+
+  it.each([
+    ["public fallback index", `<${SOLID}publicTypeIndex> <${index}>`, ""],
+    ["public fallback preferences", `<${SOLID}publicTypeIndex> <${prefs}>`, ""],
+    [
+      "public link in surviving preferences",
+      "",
+      `<${webId}> <${SOLID}publicTypeIndex> <${custom}>; <${SOLID}privateTypeIndex> <${custom}>.`,
+    ],
+    ["two preferences documents", `<${link}> <${prefs}>, <${custom}>`, ""],
+    ["settings used twice", `<${link}> <${prefs}>; <${SOLID}privateTypeIndex> <${prefs}>`, ""],
+    ["index in a linked card", `<http://www.w3.org/2000/01/rdf-schema#seeAlso> <${index}>`, ""],
+    ["linked settings", `<http://www.w3.org/2000/01/rdf-schema#seeAlso> <${prefs}>`, ""],
+    ["auxiliary file", `<${link}> <${prefs}.acl>`, ""],
+    ["query", `<${SOLID}privateTypeIndex> <${index}?view>`, ""],
+  ])("refuses %s before writing", async (_what, link, contents) => {
+    const pod = createDemoPod({
+      root,
+      seed: [
+        seed("profile/card", link ? `<#me> ${link}.` : ""),
+        seed("settings/prefs.ttl", contents),
+        seed("settings/privateTypeIndex.ttl", ""),
+      ],
+    });
+    const fetch = vi.fn(pod.fetch);
+    await expect(register(fetch)).rejects.toThrow();
+    expect(fetch.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+    expect(fetch.mock.calls.some(([input]) => String(input).endsWith(".acl"))).toBe(false);
+  });
+
+  it("does not create a second index if the surviving file is unreadable", async () => {
+    const pod = createDemoPod({ root, seed: [seed("profile/card", "")] });
+    const fetch = vi.fn<typeof globalThis.fetch>((input, init) =>
+      String(input) === prefs
+        ? Promise.resolve(new Response(null, { status: 403 }))
+        : pod.fetch(input, init),
+    );
+    await expect(register(fetch)).rejects.toThrow();
+    expect(fetch.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+  });
+
+  it.each([
+    "weak version",
+    "named graph",
+    "public preferences",
+  ])("keeps the existing %s intact", async (kind) => {
+    const pod = createDemoPod({
+      root,
+      seed: [
+        seed("profile/card", `<#me> <${link}> <${prefs}>.`),
+        seed("settings/prefs.ttl", `<${webId}> <${SOLID}privateTypeIndex> <${index}>.`),
+        seed("settings/privateTypeIndex.ttl", ""),
+      ],
+    });
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const response = await pod.fetch(input, init);
+      if (String(input) === index && kind === "weak version")
+        response.headers.set("etag", 'W/"old"');
+      if (String(input) === index && kind === "named graph")
+        return new Response('<#g> { <#e> <https://schema.org/name> "Keep". }', {
+          headers: { "content-type": "application/trig", etag: '"existing"' },
+        });
+      if (String(input) === prefs && kind === "public preferences")
+        response.headers.set("wac-allow", 'public="read"');
+      return response;
+    });
+    await expect(register(fetch)).rejects.toThrow();
+    expect(fetch.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+  });
+
+  it("retains other terms even on the two predicates receiving new links", async () => {
+    const pod = createDemoPod({
+      root,
+      seed: [
+        seed("profile/card", `<#me> <${link}> "a note".`),
+        seed(
+          "settings/prefs.ttl",
+          `<${webId}> <${SOLID}privateTypeIndex> [ <https://schema.org/name> "other" ].`,
+        ),
+      ],
+    });
+    await register(pod.fetch);
+    const existing = (await readResource(pod.fetch, `${root}profile/card`)).dataset;
+    expect([...existing].some(({ object }) => object.value === "a note")).toBe(true);
+    const settings = (await readResource(pod.fetch, prefs)).dataset;
+    expect([...settings].some(({ object }) => object.termType === "BlankNode")).toBe(true);
+    expect([...settings].some(({ object }) => object.value === index)).toBe(true);
+  });
+
+  it.each([
+    ["preferences", "privateTypeIndex", custom, false],
+    ["preferences", "publicTypeIndex", index, false],
+    ["profile", "preferencesFile", prefs, true],
+    ["profile", "preferencesFile", custom, false],
+    ["profile", "publicTypeIndex", prefs, false],
+  ] as const)("respects a concurrent %s link for %s at %s", async (which, name, value, matches) => {
+    const path = which === "profile" ? `${root}profile/card` : prefs;
+    const pod = createDemoPod({ root, seed: [seed("profile/card", "")] });
+    let count = 0;
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      if (String(input) === path && ++count === 2) {
+        await pod.fetch(path, {
+          method: "PUT",
+          headers: { "content-type": "text/turtle" },
+          body: `<${webId}> <${name === "preferencesFile" ? link : SOLID + name}> <${value}>.`,
+        });
+      }
+      return pod.fetch(input, init);
+    });
+    if (matches) await register(fetch);
+    else await expect(register(fetch)).rejects.toThrow();
+    expect(
+      fetch.mock.calls.filter(([url, init]) => url === path && init?.method === "PUT"),
+    ).toEqual([]);
+  });
+
+  it("keeps the external card public even without a separate profile reader", async () => {
+    const pod = createDemoPod({ root });
+    const external = vi.fn<typeof globalThis.fetch>(
+      async () =>
+        new Response(`<#me> <${SOLID}privateTypeIndex> <${index}>.`, {
+          headers: { "content-type": "text/turtle" },
+        }),
+    );
+    vi.stubGlobal("fetch", external);
+    try {
+      await registerManualType(
+        { storageUrl: root, webId: "https://identity.example/card#me", fetch: pod.fetch },
+        types[0]?.manualForm as string,
+        folder,
+      );
+      expect(external).toHaveBeenCalledExactlyOnceWith(
+        "https://identity.example/card",
+        expect.objectContaining({ credentials: "omit", redirect: "error" }),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("adds a private link to existing settings without changing the card", async () => {
+    const pod = createDemoPod({
+      root,
+      seed: [
+        seed("profile/card", `<#me> <${link}> <${prefs}>.`),
+        seed("settings/prefs.ttl", '<#x> <https://schema.org/name> "Preferences".'),
+      ],
+    });
+    const fetch = vi.fn(pod.fetch);
+    await register(fetch);
+    expect(await (await pod.fetch(prefs)).text()).toContain("Preferences");
+    expect(await (await pod.fetch(prefs)).text()).toContain(index);
+    expect(
+      fetch.mock.calls.some(
+        ([url, init]) => url === `${root}profile/card` && init?.method === "PUT",
+      ),
+    ).toBe(false);
+  });
+
+  it("keeps an already saved item when the profile has conflicting links", async () => {
+    const type = types[0] as (typeof types)[number];
+    const pod = createDemoPod({
+      root,
+      seed: [
+        seed(
+          "profile/card",
+          `<#me> <${SOLID}privateTypeIndex> <${index}>; <${SOLID}publicTypeIndex> <${index}>.`,
+        ),
+      ],
+    });
+    const session = { storageUrl: root, webId, fetch: pod.fetch };
+    const url = manualUrl(root, type, "Home", "safe");
+    const template = await loadTemplate(type.manualForm as string, url, fetchTemplate);
+    await expect(
+      createManualItem(session, { ...type, manualForm: "" }, url, template, [], {}),
+    ).rejects.toThrow("can't be added manually");
+    await expect(createManualItem(session, type, url, template, [], {})).rejects.toMatchObject({
+      url,
+    });
+    expect(pod.has(url)).toBe(true);
+    expect(pod.has(index)).toBe(false);
+  });
+
+  it("does not register an exposed item when the server omits versions", async () => {
+    const type = types[0] as (typeof types)[number];
+    const pod = createDemoPod({ root });
+    const url = manualUrl(root, type, "Home", "unchecked");
+    const template = await loadTemplate(type.manualForm as string, url, fetchTemplate);
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const response = await pod.fetch(input, init);
+      if (String(input) === url) {
+        response.headers.delete("etag");
+        response.headers.set("wac-allow", 'public="read"');
+      }
+      return response;
+    });
+    await expect(
+      createManualItem({ storageUrl: root, webId, fetch }, type, url, template, [], {}),
+    ).rejects.toThrow("Anyone with the link");
+    expect(pod.has(url)).toBe(false);
+    expect(pod.has(index)).toBe(false);
   });
 });

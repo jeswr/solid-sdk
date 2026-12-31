@@ -1,10 +1,14 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 import { RdfFetchError } from "@jeswr/fetch-rdf";
-import { assertWithinPodScope } from "@jeswr/guarded-fetch";
+import { assertWithinPodScope, PodScopeError } from "@jeswr/guarded-fetch";
+import { isAuxiliaryResource } from "@jeswr/storage-client";
 import { NS } from "@jeswr/suite-vocab";
-import { NamedNodeAs, NamedNodeFrom, OptionalAs, SetFrom, TermWrapper } from "@rdfjs/wrapper";
+import { NamedNodeAs, NamedNodeFrom, SetFrom, TermAs, TermFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
+import { discoverProfileLinks } from "@/apps/docs/lib/model/type-index";
+import { isStrongEtag } from "@/lib/strong-etag";
 import type { FieldSpec } from "../../lib/forms/field-types";
 import { applyFieldEdits } from "../../lib/forms/subject-edit";
 import type { DataType } from "../../lib/model/domains";
@@ -27,8 +31,10 @@ export interface ManualSession {
   publicFetch?: typeof fetch;
 }
 class WritableNode extends TermWrapper {
-  setIri(predicate: string, value: string) {
-    OptionalAs.object(this, predicate, value, NamedNodeFrom.string);
+  addIri(predicate: string, value: string) {
+    SetFrom.subjectPredicate(this, predicate, TermAs.term, TermFrom.itself).add(
+      DataFactory.namedNode(value),
+    );
   }
   type(value: string) {
     SetFrom.subjectPredicate(this, `${NS.RDF}type`, NamedNodeAs.string, NamedNodeFrom.string).add(
@@ -75,6 +81,13 @@ async function update(
     let missing = false;
     try {
       const read = await readResource(session.fetch, target);
+      if (
+        (privateDocument &&
+          (publiclyAccessible(read.headers) ||
+            subjectOf(read.dataset, target).types.includes(`${NS.SOLID}ListedDocument`))) ||
+        [...read.dataset].some((quad) => quad.graph.termType !== "DefaultGraph")
+      )
+        throw new Error("Home can't safely update this file.");
       dataset = new Store([...read.dataset]);
       etag = read.etag;
     } catch (error) {
@@ -83,7 +96,7 @@ async function update(
       missing = true;
     }
     if (!edit(dataset)) return;
-    if (!missing && !etag) throw new Error("Reload and try saving again");
+    if (!missing && !isStrongEtag(etag)) throw new Error("Reload and try saving again");
     const prepared =
       privateDocument && missing ? await preparePrivateDocument(session, target) : undefined;
     // After the empty-document fallback, content replaces exactly that empty document.
@@ -117,13 +130,10 @@ async function update(
   throw new Error("This item keeps changing. Please try again.");
 }
 
-/** Settings advertised by a profile must live in this storage before any authenticated I/O. */
-function settingsInStorage(session: ManualSession, urls: readonly string[]): void {
-  for (const url of urls)
-    if (!inStorage(url, session.storageUrl))
-      throw new Error(
-        "Your profile keeps its settings somewhere else, so Home can't register this here. Skip registration to keep the item.",
-      );
+function unsafeSettings(): never {
+  throw new Error(
+    "Home can't find safe private settings here. Skip registration to keep the item.",
+  );
 }
 
 export async function registerManualType(
@@ -145,31 +155,63 @@ export async function registerManualType(
           redirect: "error",
         });
   const profile = (await readResource(profileFetch, profileUrl)).dataset;
-  const person = subjectOf(profile, session.webId);
-  const indexes = person.iris(`${NS.SOLID}privateTypeIndex`);
-  const preferenceFiles = person.iris("http://www.w3.org/ns/pim/space#preferencesFile");
-  settingsInStorage(session, [...indexes, ...preferenceFiles]);
-  let index = indexes[0];
-  const preferences = preferenceFiles[0];
-  if (!index && preferences) {
-    try {
-      const prefs = await readResource(session.fetch, preferences);
-      const linked = subjectOf(prefs.dataset, session.webId).iris(`${NS.SOLID}privateTypeIndex`);
-      settingsInStorage(session, linked);
-      index = linked[0];
-    } catch (error) {
-      if (!(error instanceof RdfFetchError && error.status === 404)) throw error;
-    }
-  }
+  const checked = (url: string) => {
+    if (!inStorage(url, session.storageUrl) || isAuxiliaryResource(url)) unsafeSettings();
+    return assertWithinPodScope(session.storageUrl, url).replace(/#.*/, "");
+  };
+  const visited = new Set([profileUrl]);
+  const publicFiles = new Set<string>();
+  const readSettings = async (url: string, fetch: typeof globalThis.fetch) => {
+    visited.add(url);
+    const file = await readResource(fetch, checked(url));
+    if (publiclyAccessible(file.headers)) publicFiles.add(url);
+    return file;
+  };
+  const links = await discoverProfileLinks(
+    session.webId,
+    profile,
+    session.fetch,
+    session.storageUrl,
+    true,
+    undefined,
+    readSettings,
+  ).catch((error) => {
+    if (error instanceof PodScopeError) unsafeSettings();
+    throw error;
+  });
+  if (links.preferences.length > 1) unsafeSettings();
+  const preferences = links.preferences[0];
+  const index = links.privateIndexes[0];
   // Updating an external profile needs its own host's editor, never this storage's transport.
   if (!index && !preferences && !internalProfile)
     throw new Error(
       "Your profile doesn't link any settings in this storage yet. Skip registration to keep the item.",
     );
-  const indexUrl = assertWithinPodScope(
-    session.storageUrl,
-    index ?? new URL("settings/privateTypeIndex.ttl", session.storageUrl).href,
+  const prefsUrl = preferences ?? new URL("settings/prefs.ttl", session.storageUrl).href;
+  for (const url of links.publicIndexes) publicFiles.add(url);
+  const indexes = new Set(links.privateIndexes);
+  // A missing link to an existing preferences file must not create a second index.
+  if (!preferences && !index) {
+    if (visited.has(prefsUrl) || publicFiles.has(prefsUrl)) unsafeSettings();
+    try {
+      const file = await readSettings(prefsUrl, session.fetch);
+      const owner = subjectOf(file.dataset, session.webId);
+      for (const url of owner.iris(`${NS.SOLID}publicTypeIndex`)) publicFiles.add(checked(url));
+      for (const url of owner.iris(`${NS.SOLID}privateTypeIndex`)) indexes.add(checked(url));
+    } catch (error) {
+      if (!(error instanceof RdfFetchError && error.status === 404)) throw error;
+    }
+  }
+  const indexUrl = checked(
+    [...indexes][0] ?? new URL("settings/privateTypeIndex.ttl", session.storageUrl).href,
   );
+  if (
+    indexes.size > 1 ||
+    publicFiles.has(indexUrl) ||
+    visited.has(indexUrl) ||
+    publicFiles.has(prefsUrl)
+  )
+    unsafeSettings();
   await update(
     session,
     indexUrl,
@@ -189,40 +231,26 @@ export async function registerManualType(
         DataFactory,
       );
       node.type(`${NS.SOLID}TypeRegistration`);
-      node.setIri(`${NS.SOLID}forClass`, classIri);
-      node.setIri(`${NS.SOLID}instanceContainer`, container);
+      node.addIri(`${NS.SOLID}forClass`, classIri);
+      node.addIri(`${NS.SOLID}instanceContainer`, container);
       return true;
     },
     true,
   );
   if (!index) {
-    const prefsUrl = preferences ?? new URL("settings/prefs.ttl", session.storageUrl).href;
-    await update(
-      session,
-      prefsUrl,
-      (dataset) => {
-        const node = new WritableNode(session.webId, dataset, DataFactory);
-        const existing = subjectOf(dataset, session.webId).iris(`${NS.SOLID}privateTypeIndex`);
-        if (existing.includes(indexUrl)) return false;
-        if (existing.length) throw new Error("Your settings changed. Try saving again.");
-        node.setIri(`${NS.SOLID}privateTypeIndex`, indexUrl);
-        return true;
-      },
-      true,
-    );
-    if (!preferences)
-      await update(session, profileUrl, (dataset) => {
-        const existing = subjectOf(dataset, session.webId).iris(
-          "http://www.w3.org/ns/pim/space#preferencesFile",
-        );
-        if (existing.includes(prefsUrl)) return false;
-        if (existing.length) throw new Error("Your settings changed. Try saving again.");
-        new WritableNode(session.webId, dataset, DataFactory).setIri(
-          "http://www.w3.org/ns/pim/space#preferencesFile",
-          prefsUrl,
-        );
-        return true;
-      });
+    const link = (predicate: string, target: string) => (dataset: Store) => {
+      const owner = subjectOf(dataset, session.webId);
+      if (owner.iris(`${NS.SOLID}publicTypeIndex`).some((url) => checked(url) === target))
+        unsafeSettings();
+      const existing = owner.iris(predicate);
+      if (existing.some((url) => checked(url) !== target))
+        throw new Error("Your settings changed. Try saving again.");
+      if (existing.length) return false;
+      new WritableNode(session.webId, dataset, DataFactory).addIri(predicate, target);
+      return true;
+    };
+    await update(session, prefsUrl, link(`${NS.SOLID}privateTypeIndex`, indexUrl), true);
+    if (!preferences) await update(session, profileUrl, link(`${NS.PIM}preferencesFile`, prefsUrl));
   }
 }
 

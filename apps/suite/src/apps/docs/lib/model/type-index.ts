@@ -33,6 +33,8 @@ import {
   OptionalAs,
   OptionalFrom,
   SetFrom,
+  TermAs,
+  TermFrom,
   TermWrapper,
 } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
@@ -160,27 +162,23 @@ export class ProfileTypeIndexAnchor extends TermWrapper {
       NamedNodeFrom.string,
     );
   }
+  /** Non-link values belong to their author. Leave them in place when linking settings. */
+  links(predicate: string): string[] {
+    return [...SetFrom.subjectPredicate(this, predicate, TermAs.term, TermFrom.itself)]
+      .filter((term) => term.termType === "NamedNode")
+      .map((term) => term.value);
+  }
   get extendedProfiles(): string[] {
     return [
-      ...SetFrom.subjectPredicate(
-        this,
-        "http://www.w3.org/2000/01/rdf-schema#seeAlso",
-        NamedNodeAs.string,
-        NamedNodeFrom.string,
-      ),
-      ...SetFrom.subjectPredicate(
-        this,
-        "http://xmlns.com/foaf/0.1/isPrimaryTopicOf",
-        NamedNodeAs.string,
-        NamedNodeFrom.string,
-      ),
+      ...this.links("http://www.w3.org/2000/01/rdf-schema#seeAlso"),
+      ...this.links("http://xmlns.com/foaf/0.1/isPrimaryTopicOf"),
     ];
   }
   get publicIndex(): string | undefined {
-    return OptionalFrom.subjectPredicate(this, `${SOLID}publicTypeIndex`, NamedNodeAs.string);
+    return this.links(`${SOLID}publicTypeIndex`)[0];
   }
   get privateIndex(): string | undefined {
-    return OptionalFrom.subjectPredicate(this, `${SOLID}privateTypeIndex`, NamedNodeAs.string);
+    return this.links(`${SOLID}privateTypeIndex`)[0];
   }
   set privateIndex(v: string | undefined) {
     OptionalAs.object(this, `${SOLID}privateTypeIndex`, v, NamedNodeFrom.string);
@@ -241,6 +239,7 @@ export async function discoverProfileLinks(
   podRoot: string,
   requireReadable: boolean,
   publicFetch?: typeof fetch,
+  readDocument: (url: string, fetch: typeof globalThis.fetch) => Promise<FetchedRdf> = readRdf,
 ): Promise<{ publicIndexes: string[]; privateIndexes: string[]; preferences: string[] }> {
   const scopedFetch = createPodScopedFetch(podRoot, { fetch: fetchImpl });
   const documents = new Map<string, DatasetCore | undefined>([[documentUrl(webId), profile]]);
@@ -267,7 +266,7 @@ export async function discoverProfileLinks(
     if (documents.size >= 32) throw new Error("Too many linked Type Index profile documents.");
     let dataset: DatasetCore | undefined;
     try {
-      dataset = (await readRdf(url, http)).dataset;
+      dataset = (await readDocument(url, http)).dataset;
     } catch (error) {
       if (
         !(
@@ -285,17 +284,19 @@ export async function discoverProfileLinks(
     const dataset = await read(url, publicFetch ?? scopedFetch);
     if (!dataset) continue;
     const anchor = new ProfileTypeIndexAnchor(webId, dataset, DataFactory);
-    for (const index of anchor.publicIndexes) publicIndexes.add(publicDocument(index));
-    addPrivate(anchor.privateIndexes, privateIndexes);
-    addPrivate(anchor.preferencesFiles, preferences);
+    for (const index of anchor.links(`${SOLID}publicTypeIndex`))
+      publicIndexes.add(publicDocument(index));
+    addPrivate(anchor.links(`${SOLID}privateTypeIndex`), privateIndexes);
+    addPrivate(anchor.links(PREFERENCES_FILE), preferences);
     for (const extended of anchor.extendedProfiles) profiles.add(publicDocument(extended));
   }
   for (const url of preferences) {
     const dataset = await read(url);
     if (!dataset) continue;
     const anchor = new ProfileTypeIndexAnchor(webId, dataset, DataFactory);
-    for (const index of anchor.publicIndexes) publicIndexes.add(publicDocument(index));
-    addPrivate(anchor.privateIndexes, privateIndexes);
+    for (const index of anchor.links(`${SOLID}publicTypeIndex`))
+      publicIndexes.add(publicDocument(index));
+    addPrivate(anchor.links(`${SOLID}privateTypeIndex`), privateIndexes);
   }
   if (requireReadable && !publicFetch) {
     for (const url of [...preferences, ...privateIndexes]) {
@@ -393,13 +394,15 @@ export async function ensureTypeRegistrations(opts: {
         missing = true;
       }
       const anchor = new ProfileTypeIndexAnchor(webId, preferencesDs, DataFactory);
-      const existing = anchor.privateIndex;
+      const surviving = new Set(anchor.links(`${SOLID}privateTypeIndex`).map(documentUrl));
+      if (surviving.size > 1) throw new PrivateIndexAccessError(preferencesUrl);
+      const [existing] = surviving;
       indexUrl = existing
         ? documentUrl(assertWithinPodScope(podRoot, existing))
         : new URL("settings/privateTypeIndex.ttl", podRoot).href;
       const listed = new Set([
         ...links.publicIndexes,
-        ...[...anchor.publicIndexes].map(documentUrl),
+        ...anchor.links(`${SOLID}publicTypeIndex`).map(documentUrl),
       ]);
       if (
         listed.has(preferencesUrl) ||
@@ -416,7 +419,7 @@ export async function ensureTypeRegistrations(opts: {
       await verifyPrivateIndexAccess(indexUrl, webId, podRoot, fetchImpl);
       await verifyPrivateIndexAccess(preferencesUrl, webId, podRoot, fetchImpl);
       if (!existing) {
-        anchor.privateIndex = indexUrl;
+        anchor.privateIndexes.add(indexUrl);
         await writeRdf(preferencesUrl, preferencesDs, {
           etag: preferencesEtag,
           createOnly: missing,
