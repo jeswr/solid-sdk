@@ -67,6 +67,7 @@ reads anything from the carriage.
 
 ## Profiles
 
+<!-- generated:profiles-10 from docs/specs/agent/formal by tools/answerable-spec. Do not edit here. -->
 | Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
 |---|---|---|---|---|---|
 | `direct-http` | Direct HTTP | Baseline | HTTP | Standard | `https://answerableagents.org/ns/profile/transport/direct-http` |
@@ -74,6 +75,7 @@ reads anything from the carriage.
 | `mcp` | MCP | Defined | Model Context Protocol tool calls | Industry specification | `https://answerableagents.org/ns/profile/transport/mcp` |
 | `email` | Email | Defined | Internet mail, MIME | Standard | `https://answerableagents.org/ns/profile/transport/email` |
 | `solid-inbox` | Solid inbox | Sketch | Solid Protocol, Linked Web Storage | Community draft, working draft | `https://answerableagents.org/ns/profile/transport/solid-inbox` |
+<!-- /generated:profiles-10 -->
 
 ### `direct-http`
 
