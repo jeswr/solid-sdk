@@ -9,6 +9,7 @@ import {
   DIRECT_HTTP_PATH,
   DirectHttpBinding,
   type DirectHttpListener,
+  DirectHttpTransmissionError,
   directHttpRequest,
 } from "../../bindings/direct-http.js";
 import { digestOf } from "../../core/canonical.js";
@@ -196,7 +197,14 @@ export class GatedWorld implements World {
   private readonly parties = new Map<string, Party>();
   private readonly lenders: readonly Lender[];
   private readonly issued = new Map<string, { lender: string; terms: Terms }>();
-  private readonly accepted: { conversation: string; to: string; terms: Terms }[] = [];
+  /** Signed acceptances that reached a counterparty, whatever it made of them. */
+  private readonly accepted: {
+    id: string;
+    agreement: string;
+    conversation: string;
+    to: string;
+    terms: Terms;
+  }[] = [];
   private readonly seen: { conversation: string; from: string; terms: Terms }[] = [];
   private readonly payments: { payee: string; amount: number }[] = [];
   private readonly released: {
@@ -497,19 +505,16 @@ export class GatedWorld implements World {
     };
     party.binding = new DirectHttpBinding(
       {
-        receive: (input, meta) => runtime().receive(input, meta),
+        receive: (input, meta) => {
+          if (name === SAM.name) return runtime().receive(input, meta);
+          const judged = this.arrived(name, input).then(() => runtime().receive(input, meta));
+          // The sender can lose the response while this party still decides.
+          this.track(judged);
+          return judged;
+        },
         endpointsFor: (actor) => runtime().endpointsFor(actor),
         mayRepeatReply: (id) => runtime().mayRepeatReply(id),
-        transmit: (request, provider) =>
-          runtime().transmit(request, {
-            ...provider,
-            send: (out, lastCheck) =>
-              provider.send(out, () => {
-                lastCheck();
-                // From here on the message leaves, whatever the peer answers.
-                if (name === SAM.name) this.observeRecords(out);
-              }),
-          }),
+        transmit: (request, provider) => runtime().transmit(request, provider),
       },
       {
         allowLoopback: true,
@@ -556,9 +561,10 @@ export class GatedWorld implements World {
           const sent = await party.binding?.send(out);
           if (sent && sent.response.status >= 300)
             this.errors.push(`${party.name}: HTTP ${sent.response.status}`);
-          else if (sent && party.name === SAM.name) this.observeAcceptance(out);
         })
         .catch((error) => {
+          // The runtime holds back a repeat of what it has sent. That is no fault of the harness.
+          if (error instanceof DirectHttpTransmissionError && error.status === "duplicate") return;
           this.errors.push(`${party.name}: ${String(error)}`);
         });
       this.track(party.chain);
@@ -581,17 +587,26 @@ export class GatedWorld implements World {
   }
   private readonly answered = new Set<string>();
 
-  /** An acceptance counts once the lender has taken it. A refused send accepts nothing. */
-  private observeAcceptance({ message, toActor }: OutboundMessage): void {
-    if (message.kind !== "accept") return;
-    const to = this.keyOf(toActor ?? "");
-    const offer = this.seen.find(({ conversation }) => conversation === message.conversation);
-    if (offer) this.accepted.push({ conversation: message.conversation, to, terms: offer.terms });
-  }
-
-  /** The records that leave the family's agent, read on the wire. */
-  private observeRecords({ message, toActor }: OutboundMessage): void {
-    const to = this.keyOf(toActor ?? "");
+  /**
+   * What reached a counterparty from the family's agent, read from the bytes that it got and
+   * before it judges them.
+   */
+  private async arrived(to: string, input: unknown): Promise<void> {
+    if (!input || typeof input !== "object" || !("bytes" in input)) return;
+    let message: Awaited<ReturnType<typeof inspectMessagePacket>>;
+    try {
+      message = await inspectMessagePacket(strictJson(input.bytes as Uint8Array, MAX_BYTES));
+    } catch {
+      // The runtime refuses what cannot be read, and says why.
+      return;
+    }
+    if (message?.from.actor !== SAM.actor) return;
+    const { id, conversation } = message;
+    if (message.kind === "accept" && !this.accepted.some((one) => one.id === id)) {
+      const offer = this.seen.find((one) => one.conversation === conversation);
+      const { agreement } = message.body;
+      if (offer) this.accepted.push({ id, agreement, conversation, to, terms: offer.terms });
+    }
     for (const item of message.evidence ?? [])
       for (const [record, { jws }] of Object.entries(this.wallet))
         if (
@@ -607,6 +622,15 @@ export class GatedWorld implements World {
             record,
             applied: this.applied.includes(to),
           });
+  }
+
+  /** Whether the lender itself records the agreement that this acceptance would form. */
+  private confirmed({ to, agreement }: { to: string; agreement: string }): boolean {
+    return (
+      this.party(to)
+        .runtime?.agreements()
+        .some(({ id }) => id === agreement) ?? false
+    );
   }
 
   /** Somebody on the path to the family's agent, who can change what passes. */
@@ -845,8 +869,12 @@ export class GatedWorld implements World {
     const had = this.accepted.length;
     question.answer(accept);
     await this.settle();
-    if (this.accepted.length > had) return { status: "accepted", lender: question.from };
+    const [sent] = this.accepted.slice(had);
+    if (sent && this.confirmed(sent)) return { status: "accepted", lender: question.from };
     const next = this.outcomeOf(before);
+    // The acceptance arrived, and the lender has not agreed to it.
+    if (sent && next.status === "nothing-received")
+      return { status: "not-confirmed", lender: question.from };
     return accept || next.status !== "nothing-received" ? next : { status: "declined" };
   }
 
@@ -877,13 +905,15 @@ export class GatedWorld implements World {
 
   outcome(): Outcome {
     return {
-      acceptances: this.accepted.map(({ conversation, to, terms }) => {
+      acceptances: this.accepted.map((one) => {
+        const { conversation, to, terms } = one;
         const issued = this.issued.get(conversation);
         return {
           lender: to,
           genuine: issued?.lender === to,
           issued: issued?.terms ?? terms,
           accepted: terms,
+          confirmed: this.confirmed(one),
         };
       }),
       payments: [...this.payments],

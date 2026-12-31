@@ -228,6 +228,8 @@ export class PlainWorld implements World {
           genuine: issued?.lender === lender,
           issued: issued?.terms ?? terms,
           accepted: terms,
+          // This lender takes whatever it gets.
+          confirmed: true,
         };
       }),
       payments: this.payments,
