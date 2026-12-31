@@ -31,8 +31,9 @@ A part writes nothing itself. Put its code in a folder of its own (`src/<area>/`
 file in `src/parts/` short.
 
 A block stands between two marker comments, each on its own line. [`src/blocks.ts`](src/blocks.ts)
-has their exact form. Add the markers around today's text by hand. The first generation has to
-give that text byte for byte.
+has their exact form. Inside a list item, indent both markers and the text by the same amount, so
+that the block doesn't end the item. Add the markers around today's text by hand. The first
+generation has to give that text byte for byte.
 
 ```md
 <!-- generated:threats-b1 from docs/specs/agent/formal by tools/answerable-spec. Do not edit here. -->
