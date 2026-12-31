@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 import { briefingGraph } from "./hosting-brief.js";
 import { getHostingFile } from "./hosting-documents.js";
 import {
@@ -263,7 +264,13 @@ async function finish(store: OwnerStore, card: HostView, plan: HostingPlan) {
   log.history.push(plan.decision);
   delete log.pending;
   await store.record(card);
-  return store.read(card);
+  const saved = await store.read(card);
+  // An RDF graph has no order. Keep the outcome of this exact operation last
+  // for the caller, even if the pod returned older decisions after it.
+  const completed = saved.log.history.findIndex((row) => row.id === plan.decision.id);
+  check(completed >= 0);
+  saved.log.history.push(...saved.log.history.splice(completed, 1));
+  return saved;
 }
 export async function execute(
   store: OwnerStore,

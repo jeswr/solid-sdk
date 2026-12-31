@@ -1,7 +1,8 @@
 // AUTHORED-BY GPT-6.3 Astra
+import { parseRdf } from "@jeswr/fetch-rdf";
 import { expect, it, vi } from "vitest";
 import { createHostingRepository } from "../src/hosting.js";
-import { logGraph } from "../src/hosting-log.js";
+import { logGraph, parseLog } from "../src/hosting-log.js";
 import { hostingId } from "../src/hosting-protocol.js";
 import { entities } from "../src/model.js";
 import { createHostingAccess, factory, guest, helper, makePod } from "./decision-pod.js";
@@ -130,4 +131,26 @@ it("does not derive a host grant from a forged guest record or a stale listing a
   expect(await repo.list()).toEqual({ events: [], unavailable: [card.url] });
   await expect(repo.open(card.url)).rejects.toThrow();
   expect(changes.length).toBe(begin);
+});
+
+it("reports the verified decision that just completed even if the server serialises earlier decisions last", async () => {
+  const { options, paths, hooks, id, files } = makePod();
+  const repo = createHostingRepository(options);
+  const draft = await repo.create(event, id);
+  hooks.after = async (write) => {
+    if (write.url !== paths.log) return;
+    const file = files.get(paths.log);
+    if (!file) throw Error("Missing log");
+    const graph = await parseRdf(file.text, "text/turtle", { baseIRI: paths.log });
+    const log = parseLog(paths.log, paths.eventUrl, options.owner, factory, graph);
+    if (log.pending) return;
+    log.history.reverse();
+    file.text = await entities.HostingAction.storeToTurtle(
+      logGraph(paths.log, paths.eventUrl, factory, log),
+    );
+  };
+  const added = await repo.change(draft, { operation: "guest", suggestedGuest: guest });
+  expect(added.log.history.at(-1)).toMatchObject({ operation: "guest", outcome: "applied" });
+  const published = await repo.change(added, { operation: "publish" });
+  expect(published.log.history.at(-1)).toMatchObject({ operation: "publish", outcome: "applied" });
 });
