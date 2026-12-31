@@ -414,6 +414,11 @@ next in the exchange.
   held uses the final-answer dispatch rule in Commitments §4, even after the `accept` window
   closes. This dispatch requires the window to have opened, matches both the replay key and
   digest, and gives no new inbound verdict or outcome.
+  After the decision that a competing `accept` waited behind ends, reevaluate an eligible
+  identical retry that still has no final answer under Commitments §4. After resolution,
+  reevaluate a still-unused step with the same replay key and digest under Commitments §4. A
+  value a profile issues to be used once, such as a challenge nonce or the key of a payment
+  order, is a different thing. A second use fails with `replay-conflict`.
   1. *First delivery.* The identifier has not been seen. The message is evaluated.
   2. *Identical retry.* The replay key has been seen and the digest is the same. Subject to
      Commitments §4, the message is not evaluated again. The inbound gate gives no verdict and
@@ -429,11 +434,6 @@ next in the exchange.
   3. *Conflicting reuse.* The replay key has been seen and the digest differs. Integrity fails
      with `replay-conflict` and the message is refused. The first message, its outcome and its
      reply stand.
-  After the decision that a competing `accept` waited behind ends, reevaluate an eligible
-  identical retry that still has no final answer under Commitments §4. After resolution,
-  reevaluate a still-unused step with the same replay key and digest under Commitments §4. A
-  value a profile issues to be used once, such as a challenge nonce or the key of a payment
-  order, is a different thing. A second use fails with `replay-conflict`.
 - **CORE-IN-3.** A message that fails integrity MUST NOT be shown to the core, stored in
   memory, or answered in a way that reveals anything beyond a reason code.
 
