@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { beforeEach, expect, it, vi } from "vitest";
 import {
@@ -786,4 +787,56 @@ it("sends separate as-needed doses once each", async () => {
     at: "2026-11-01T00:12:00.000Z",
   });
   expect(await logged()).toHaveLength(2);
+});
+
+it.each([
+  "discard",
+  "undo",
+  "send",
+] as const)("does not acknowledge %s when the device silently retains a dose", async (operation) => {
+  const { store, entry, logged } = await medicine();
+  keepEntry(account, entry);
+  const ignored = vi.spyOn(window.Storage.prototype, "removeItem").mockImplementationOnce(() => {});
+  try {
+    const task =
+      operation === "discard"
+        ? forgetEntry(account, entry)
+        : operation === "undo"
+          ? prepareDoseUndo(store, account, entry, true)()
+          : sendEntry(store, account, entry);
+    await expect(task).rejects.toThrow();
+    expect(waiting(account).entries).toHaveLength(1);
+    if (operation === "send") {
+      await sendEntry(store, account, entry);
+      expect(await logged()).toHaveLength(1);
+    } else {
+      await forgetEntry(account, entry);
+      expect(await logged()).toEqual([]);
+    }
+    expect(waiting(account).entries).toEqual([]);
+  } finally {
+    ignored.mockRestore();
+  }
+});
+it.each([
+  "refused",
+  "ignored",
+])("%s cleanup after Undo cannot put the dose back on reconnect", async (failure) => {
+  const { store, entry, logged } = await medicine();
+  await keepAndSend(store, entry);
+  keepEntry(account, entry);
+  const blocked = vi.spyOn(window.Storage.prototype, "removeItem").mockImplementationOnce(() => {
+    if (failure === "refused") throw new Error("Unavailable");
+  });
+  try {
+    await expect(prepareDoseUndo(store, account, entry, false)()).rejects.toThrow();
+    expect(await logged()).toEqual([]);
+    const [retry] = waiting(account).entries;
+    if (!retry) throw new Error("Lost the pending Undo");
+    await sendEntry(store, account, retry);
+    expect(await logged()).toEqual([]);
+    expect(waiting(account).entries).toEqual([]);
+  } finally {
+    blocked.mockRestore();
+  }
 });

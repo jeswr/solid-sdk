@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
@@ -87,6 +88,7 @@ export function useDoses(medicines: ReturnType<typeof useRecords>) {
     // Keep every copy in the review queue, including conflicts found before a refresh.
     for (const [iri, { entry }] of waiting)
       if (
+        entry.undo ||
         !entry.etag ||
         prescriptions.get(entry.statement)?.etag !== entry.etag ||
         failures.get(entry.id) instanceof LogConflict

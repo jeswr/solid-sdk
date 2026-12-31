@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 
@@ -166,7 +167,11 @@ export function useDeviceLog(
               tried.current.add(entry.id);
               try {
                 if (!stillWaiting(session, entry)) continue;
-                if ((await sendEntry(store, session, entry)) && entry.type === "dose")
+                if (
+                  (await sendEntry(store, session, entry)) &&
+                  entry.type === "dose" &&
+                  !entry.undo
+                )
                   sent.push(entry);
               } catch (error) {
                 errors.set(
@@ -247,7 +252,7 @@ type DeviceLog = ReturnType<typeof useDeviceLog>;
 function label(entry: PendingEntry, clock: Date) {
   const what =
     entry.type === "dose"
-      ? `${entry.name} · ${entry.outcome}${entry.scheduledAt ? ` (due ${momentLabel(new Date(entry.scheduledAt), clock)})` : ""}`
+      ? `${entry.undo ? "Undo requested · " : ""}${entry.name} · ${entry.outcome}${entry.scheduledAt ? ` (due ${momentLabel(new Date(entry.scheduledAt), clock)})` : ""}`
       : entry.parts
           .map(({ kind, value }) => {
             const metric = CATALOGUE.find((item) => item.kinds.some((part) => part === kind));

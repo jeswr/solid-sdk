@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { z } from "zod";
 import { deviceWritesEnded } from "@/lib/session/device-storage";
@@ -68,6 +69,7 @@ const schema = z.discriminatedUnion("type", [
     name: z.string(),
     statement: z.string(),
     unconfirmed: z.literal(true).optional(),
+    undo: z.literal(true).optional(),
     etag: z.string().nullable(),
     at,
     scheduledAt: at.nullable(),
@@ -126,7 +128,7 @@ type Action =
 function processEntry(account: Account, candidate: PendingEntry, action: Action) {
   const entry = schema.parse(candidate);
   const path = key(account, entry.id);
-  const value = JSON.stringify(entry);
+  let value = JSON.stringify(entry);
   const present = () => localStorage.getItem(path) === value;
   const stale = new Error("Entry no longer queued");
   const check = () => {
@@ -156,9 +158,21 @@ function processEntry(account: Account, candidate: PendingEntry, action: Action)
     let settled = false;
     try {
       check();
-      if (action.kind === "send") await writeEntry(action.store, account.webId, entry, checks);
-      if (action.kind === "undo" && entry.type === "dose" && !action.local)
+      if (
+        entry.type === "dose" &&
+        action.kind !== "discard" &&
+        (entry.undo || (action.kind === "undo" && !action.local))
+      ) {
+        // Record the direction before touching the pod. Even if this tab closes
+        // or cleanup fails, a retry must never put an undone answer back.
+        if (!entry.undo) {
+          value = JSON.stringify(schema.parse({ ...entry, undo: true }));
+          localStorage.setItem(path, value);
+          check();
+        }
         await removeDose(action.store, pendingDose(action.store, entry), checks);
+      } else if (action.kind === "send")
+        await writeEntry(action.store, account.webId, entry, checks);
       confirmed = true;
     } catch (error) {
       // A sign-out can reject the PUT's reply or the following privacy check.
@@ -169,9 +183,10 @@ function processEntry(account: Account, candidate: PendingEntry, action: Action)
     } finally {
       if (confirmed && present()) {
         localStorage.removeItem(path);
-        settled = true;
+        settled = !present();
       }
     }
+    if (confirmed && !settled && present()) throw new Error("Storage unavailable");
     return settled && active(account);
   });
 }
