@@ -257,3 +257,40 @@ it("a lost refresh response leaves the recorded step resumable, never reuses an 
   expect(next?.log.pending).toBeUndefined();
   expect((await first.read()).answers).toEqual([]);
 });
+
+it("Deletion interrupted or folder contains a foreign file · a valid answer cannot authorise deleting an unrelated graph in the same file", async () => {
+  const { first, write, repo, put, files, paths } = await setup();
+  const url = await write("one");
+  const original = files.get(url)?.text;
+  if (!original) throw Error("Missing reply");
+  const unrelated = await entities.HostingAction.serialize(url, { operation: "private" });
+  put(url, `${original}\n${unrelated}`);
+  const draft = await repo.change(first.card, { operation: "withdraw" });
+  await expect(repo.delete(draft)).rejects.toThrow();
+  expect((await repo.open(draft.url)).log.pending).toBeUndefined();
+  expect(files.get(url)?.text).toContain("private");
+  expect(files.has(paths.log)).toBe(true);
+  put(url, original);
+  await repo.delete(draft);
+  expect(files.has(paths.folder)).toBe(false);
+});
+it("protects an answer replaced with unrelated data before resuming a deletion", async () => {
+  const { first, write, repo, put, files, hooks } = await setup();
+  const url = await write("one");
+  const original = files.get(url)?.text;
+  if (!original) throw Error("Missing reply");
+  const draft = await repo.change(first.card, { operation: "withdraw" });
+  hooks.before = (write) => {
+    if (write.method === "DELETE" && write.url === url) throw Error("offline");
+  };
+  await expect(repo.delete(draft)).rejects.toThrow();
+  delete hooks.before;
+  const stopped = await repo.open(draft.url);
+  expect(stopped.log.pending?.phase).toBe("deleting");
+  put(url, await entities.HostingAction.serialize(url, { operation: "unrelated" }));
+  await expect(repo.recover(stopped)).rejects.toThrow();
+  expect(files.get(url)?.text).toContain("unrelated");
+  put(url, original);
+  await repo.recover(stopped);
+  expect(files.has(url)).toBe(false);
+});

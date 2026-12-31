@@ -100,20 +100,37 @@ async function readPrivate(store: OwnerStore, input: RequestInfo | URL, init?: R
   return response;
 }
 
+/** Ordinary guest reads accept documents with unrelated RDF. Before sharing
+ * or deleting, require every file to be one complete private answer to this event.
+ * On deletion the check is repeated against the exact conditional write. */
+export async function privateReplies(
+  store: OwnerStore,
+  members: string[],
+  expected?: string | null,
+) {
+  const replies: Reply[] = [];
+  const read: typeof globalThis.fetch = async (input, init) => {
+    const response = await readPrivate(store, input, init);
+    if (expected !== undefined) check(response.headers.get("etag") === expected);
+    return response;
+  };
+  for (let offset = 0; offset < members.length; offset += 200) {
+    const page = await readReplies(read, store.url, { members, offset });
+    ensure(
+      !page.invalid && !page.missed && !page.listingLimited && page.total === members.length,
+      "An unknown reply file needs checking.",
+    );
+    replies.push(...page.replies);
+  }
+  check(replies.length === members.length);
+  return replies;
+}
+
 async function collect(store: OwnerStore, card: HostView) {
   const before = await store.snapshot(card);
   const members = await store.members(store.paths.replies);
   ensure(members.length <= 2000);
-  const replies: Reply[] = [];
-  for (let offset = 0; offset < members.length; offset += 200) {
-    const page = await readReplies((input, init) => readPrivate(store, input, init), card.url, {
-      members,
-      offset,
-    });
-    check(!page.invalid && !page.missed && !page.listingLimited && page.total === members.length);
-    replies.push(...page.replies);
-  }
-  check(replies.length === members.length);
+  const replies = await privateReplies(store, members);
   const answers = sharedAnswers(replies, { ...card.log.event, url: card.url }, store.now());
   check(sameReviewed(before, await store.snapshot(card)));
   check(sameReviewed(members, await store.members(store.paths.replies)));

@@ -1,7 +1,7 @@
 // AUTHORED-BY GPT-6.3 Astra
 import { readContainerMembers } from "@jeswr/ldp-container";
 import { hostingPaths } from "./hosting-access.js";
-import { refreshAnswers } from "./hosting-answers.js";
+import { privateReplies, refreshAnswers } from "./hosting-answers.js";
 import { getHostingFile } from "./hosting-documents.js";
 import { execute } from "./hosting-effects.js";
 import { type Decision, parseHistory } from "./hosting-log.js";
@@ -30,11 +30,17 @@ import {
   sameReviewed,
 } from "./hosting-store.js";
 import { type EventData, entities, validateEvent } from "./model.js";
-import { readReplies } from "./repository.js";
 
 export type { Appointment, Decision, HostedGuest, HostingLog, HostingPlan } from "./hosting-log.js";
 export type { Confirmation, HostChange, Review } from "./hosting-plan.js";
 export type { HostOptions, HostView } from "./hosting-store.js";
+
+async function archiveAt(store: OwnerStore, url: string, expected?: string | null) {
+  const verified = await store.access.checkPrivate(url);
+  const { dataset, etag } = await getHostingFile(store.fetch, url, "log");
+  check(verified === etag && (expected === undefined || expected === etag));
+  return parseHistory(url, store.url, store.owner, store.factory, dataset);
+}
 
 async function deletion(store: OwnerStore, card: HostView) {
   const { log } = card;
@@ -45,18 +51,30 @@ async function deletion(store: OwnerStore, card: HostView) {
       log.event.publication === "draft" &&
       log.assignments.every((a) => a.stage === "ended"),
   );
+  const replies = new Set(pending.replies);
+  const archives = new Set(log.archives.map((id) => store.archive(id)));
+  const guests = new Map(log.guests.map((guest) => [store.invitee(guest.id), guest]));
   await store.access.deleteHostedEvent(
     {
       logEtag: card.etag,
       invitationEtag: log.eventEtag,
       assignmentIds: log.assignments.map((a) => a.id),
-      inviteeUrls: log.guests.map((g) => store.invitee(g.id)),
+      inviteeUrls: [...guests.keys()],
       replyUrls: pending.replies,
-      historyUrls: log.archives.map((id) => store.archive(id)),
+      historyUrls: [...archives],
     },
     async (write) => {
       store.session();
       if (write.url === store.paths.hosting || write.url === store.paths.folder) return;
+      if (write.method === "DELETE") {
+        if (replies.has(write.url)) await privateReplies(store, [write.url], write.ifMatch);
+        if (archives.has(write.url)) await archiveAt(store, write.url, write.ifMatch);
+        const guest = guests.get(write.url);
+        if (guest) {
+          check(guest.etag === write.ifMatch);
+          await store.verifyGuest(guest);
+        }
+      }
       await store.current(card);
     },
   );
@@ -71,14 +89,8 @@ async function planDeletion(store: OwnerStore, card: HostView) {
     await store.access.checkRetired(a.id);
   }
   const replies = await store.members(store.paths.replies);
-  for (let offset = 0; offset < replies.length; offset += 200) {
-    const page = await readReplies(store.fetch, card.url, { members: replies, offset });
-    ensure(
-      !page.invalid && !page.missed && page.total === replies.length && !page.listingLimited,
-      "An unknown reply file is blocking deletion.",
-    );
-    for (const reply of page.replies) await store.access.checkPrivate(reply.url);
-  }
+  await privateReplies(store, replies);
+  for (const id of log.archives) await archiveAt(store, store.archive(id));
   log.revision = hostingId();
   log.pending = {
     phase: "deleting",
@@ -322,13 +334,7 @@ export function createHostingRepository(options: HostOptions) {
     const s = store(shown.url);
     const { log } = await s.read(shown);
     const all: Decision[] = [];
-    for (const id of log.archives) {
-      const url = s.archive(id);
-      const verified = await s.access.checkPrivate(url);
-      const { dataset, etag } = await getHostingFile(s.fetch, url, "log");
-      check(verified === etag);
-      all.push(...parseHistory(url, s.url, owner, s.factory, dataset));
-    }
+    for (const id of log.archives) all.push(...(await archiveAt(s, s.archive(id))));
     return [...all, ...log.history];
   }
   return {
