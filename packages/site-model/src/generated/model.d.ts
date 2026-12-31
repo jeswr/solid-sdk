@@ -43,6 +43,40 @@ export interface ActionOutcomeEntity {
   ): Promise<ActionOutcomeData | undefined>;
 }
 
+export interface ConstantChangeData {
+  "property": string;
+  "name": string;
+  "position"?: number;
+  "sent": string;
+}
+
+export interface ConstantChangeWrapper extends EntityWrapper {
+  "property"?: string;
+  "name"?: string;
+  "position"?: number;
+  "sent"?: string;
+}
+
+export interface ConstantChangeEntity {
+  readonly name: "ConstantChange";
+  readonly typeIri: string;
+  readonly Wrapper: new (
+    term: string | Term,
+    dataset: DatasetCore,
+    factory: DataFactory,
+  ) => ConstantChangeWrapper;
+  subject(resourceUrl: string): string;
+  build(resourceUrl: string, data: ConstantChangeData): Store;
+  parse(resourceUrl: string, dataset: DatasetCore, options?: ParseOptions): ConstantChangeData | undefined;
+  serialize(resourceUrl: string, data: ConstantChangeData): Promise<string>;
+  storeToTurtle(store: Store): Promise<string>;
+  parseDocument(
+    resourceUrl: string,
+    body: string,
+    contentType?: string | null,
+  ): Promise<ConstantChangeData | undefined>;
+}
+
 export interface CsrfRuleData {
   "source": string;
   "target": string;
@@ -141,6 +175,54 @@ export interface CsrfTargetEntity {
     body: string,
     contentType?: string | null,
   ): Promise<CsrfTargetData | undefined>;
+}
+
+export interface EffectCheckData {
+  "constantChanges"?: string[];
+  "displaySlug"?: boolean;
+  "identityAliases"?: string[];
+  "identityInput": string;
+  "identityPattern": string;
+  "changes"?: string[];
+  "notFound"?: string;
+  "operation": string;
+  "bindings"?: string[];
+  "scopeConstants"?: string[];
+  "sessionCheck"?: string;
+}
+
+export interface EffectCheckWrapper extends EntityWrapper {
+  readonly "constantChanges": Set<string>;
+  "displaySlug"?: boolean;
+  readonly "identityAliases": Set<string>;
+  "identityInput"?: string;
+  "identityPattern"?: string;
+  readonly "changes": Set<string>;
+  "notFound"?: string;
+  "operation"?: string;
+  readonly "bindings": Set<string>;
+  readonly "scopeConstants": Set<string>;
+  "sessionCheck"?: string;
+}
+
+export interface EffectCheckEntity {
+  readonly name: "EffectCheck";
+  readonly typeIri: string;
+  readonly Wrapper: new (
+    term: string | Term,
+    dataset: DatasetCore,
+    factory: DataFactory,
+  ) => EffectCheckWrapper;
+  subject(resourceUrl: string): string;
+  build(resourceUrl: string, data: EffectCheckData): Store;
+  parse(resourceUrl: string, dataset: DatasetCore, options?: ParseOptions): EffectCheckData | undefined;
+  serialize(resourceUrl: string, data: EffectCheckData): Promise<string>;
+  storeToTurtle(store: Store): Promise<string>;
+  parseDocument(
+    resourceUrl: string,
+    body: string,
+    contentType?: string | null,
+  ): Promise<EffectCheckData | undefined>;
 }
 
 export interface ExtractionData {
@@ -305,6 +387,76 @@ export interface FlowStepEntity {
   ): Promise<FlowStepData | undefined>;
 }
 
+export interface InputChangeData {
+  "mode"?: "delta";
+  "property": string;
+  "input": string;
+  "prefix"?: string;
+  "scale"?: number;
+  "suffix"?: string;
+  "position"?: number;
+}
+
+export interface InputChangeWrapper extends EntityWrapper {
+  "mode"?: "delta";
+  "property"?: string;
+  "input"?: string;
+  "prefix"?: string;
+  "scale"?: number;
+  "suffix"?: string;
+  "position"?: number;
+}
+
+export interface InputChangeEntity {
+  readonly name: "InputChange";
+  readonly typeIri: string;
+  readonly Wrapper: new (
+    term: string | Term,
+    dataset: DatasetCore,
+    factory: DataFactory,
+  ) => InputChangeWrapper;
+  subject(resourceUrl: string): string;
+  build(resourceUrl: string, data: InputChangeData): Store;
+  parse(resourceUrl: string, dataset: DatasetCore, options?: ParseOptions): InputChangeData | undefined;
+  serialize(resourceUrl: string, data: InputChangeData): Promise<string>;
+  storeToTurtle(store: Store): Promise<string>;
+  parseDocument(
+    resourceUrl: string,
+    body: string,
+    contentType?: string | null,
+  ): Promise<InputChangeData | undefined>;
+}
+
+export interface InputEvidenceData {
+  "property": string;
+  "input": string;
+}
+
+export interface InputEvidenceWrapper extends EntityWrapper {
+  "property"?: string;
+  "input"?: string;
+}
+
+export interface InputEvidenceEntity {
+  readonly name: "InputEvidence";
+  readonly typeIri: string;
+  readonly Wrapper: new (
+    term: string | Term,
+    dataset: DatasetCore,
+    factory: DataFactory,
+  ) => InputEvidenceWrapper;
+  subject(resourceUrl: string): string;
+  build(resourceUrl: string, data: InputEvidenceData): Store;
+  parse(resourceUrl: string, dataset: DatasetCore, options?: ParseOptions): InputEvidenceData | undefined;
+  serialize(resourceUrl: string, data: InputEvidenceData): Promise<string>;
+  storeToTurtle(store: Store): Promise<string>;
+  parseDocument(
+    resourceUrl: string,
+    body: string,
+    contentType?: string | null,
+  ): Promise<InputEvidenceData | undefined>;
+}
+
 export interface LoginRouteData {
   "method": string;
   "operation"?: string;
@@ -355,6 +507,7 @@ export interface OperationData {
   "inputs"?: string[];
   "lastVerified"?: Date;
   "method": "crawl" | "form" | "js-analysis" | "demonstration" | "fallback" | "manual";
+  "writeResponse"?: string;
   "returnsShape"?: string;
   "session": "https://jeswr.org/ns/site-action#NoSession" | "https://jeswr.org/ns/site-action#SignedIn";
   "successes"?: number;
@@ -376,6 +529,7 @@ export interface OperationWrapper extends EntityWrapper {
   readonly "inputs": Set<string>;
   "lastVerified"?: Date;
   "method"?: "crawl" | "form" | "js-analysis" | "demonstration" | "fallback" | "manual";
+  "writeResponse"?: string;
   "returnsShape"?: string;
   "session"?: "https://jeswr.org/ns/site-action#NoSession" | "https://jeswr.org/ns/site-action#SignedIn";
   "successes"?: number;
@@ -447,6 +601,40 @@ export interface ParameterEntity {
   ): Promise<ParameterData | undefined>;
 }
 
+export interface ReadBackData {
+  "identityAliases"?: string[];
+  "identityPattern": string;
+  "operation": string;
+  "bindings"?: string[];
+}
+
+export interface ReadBackWrapper extends EntityWrapper {
+  readonly "identityAliases": Set<string>;
+  "identityPattern"?: string;
+  "operation"?: string;
+  readonly "bindings": Set<string>;
+}
+
+export interface ReadBackEntity {
+  readonly name: "ReadBack";
+  readonly typeIri: string;
+  readonly Wrapper: new (
+    term: string | Term,
+    dataset: DatasetCore,
+    factory: DataFactory,
+  ) => ReadBackWrapper;
+  subject(resourceUrl: string): string;
+  build(resourceUrl: string, data: ReadBackData): Store;
+  parse(resourceUrl: string, dataset: DatasetCore, options?: ParseOptions): ReadBackData | undefined;
+  serialize(resourceUrl: string, data: ReadBackData): Promise<string>;
+  storeToTurtle(store: Store): Promise<string>;
+  parseDocument(
+    resourceUrl: string,
+    body: string,
+    contentType?: string | null,
+  ): Promise<ReadBackData | undefined>;
+}
+
 export interface RefreshRuleData {
   "expiresInPointer"?: string;
   "tokenPointer": string;
@@ -477,6 +665,218 @@ export interface RefreshRuleEntity {
     body: string,
     contentType?: string | null,
   ): Promise<RefreshRuleData | undefined>;
+}
+
+export interface RefusalData {
+  "loginRoutes"?: string[];
+  "kind": "login-redirect" | "authentication-status" | "login-page" | "login-envelope";
+  "route"?: string;
+  "verifiedRoutes"?: string[];
+}
+
+export interface RefusalWrapper extends EntityWrapper {
+  readonly "loginRoutes": Set<string>;
+  "kind"?: "login-redirect" | "authentication-status" | "login-page" | "login-envelope";
+  "route"?: string;
+  readonly "verifiedRoutes": Set<string>;
+}
+
+export interface RefusalEntity {
+  readonly name: "Refusal";
+  readonly typeIri: string;
+  readonly Wrapper: new (
+    term: string | Term,
+    dataset: DatasetCore,
+    factory: DataFactory,
+  ) => RefusalWrapper;
+  subject(resourceUrl: string): string;
+  build(resourceUrl: string, data: RefusalData): Store;
+  parse(resourceUrl: string, dataset: DatasetCore, options?: ParseOptions): RefusalData | undefined;
+  serialize(resourceUrl: string, data: RefusalData): Promise<string>;
+  storeToTurtle(store: Store): Promise<string>;
+  parseDocument(
+    resourceUrl: string,
+    body: string,
+    contentType?: string | null,
+  ): Promise<RefusalData | undefined>;
+}
+
+export interface ResponseBindingData {
+  "kind": "identity" | "input" | "value";
+  "name": string;
+  "bound"?: string;
+}
+
+export interface ResponseBindingWrapper extends EntityWrapper {
+  "kind"?: "identity" | "input" | "value";
+  "name"?: string;
+  "bound"?: string;
+}
+
+export interface ResponseBindingEntity {
+  readonly name: "ResponseBinding";
+  readonly typeIri: string;
+  readonly Wrapper: new (
+    term: string | Term,
+    dataset: DatasetCore,
+    factory: DataFactory,
+  ) => ResponseBindingWrapper;
+  subject(resourceUrl: string): string;
+  build(resourceUrl: string, data: ResponseBindingData): Store;
+  parse(resourceUrl: string, dataset: DatasetCore, options?: ParseOptions): ResponseBindingData | undefined;
+  serialize(resourceUrl: string, data: ResponseBindingData): Promise<string>;
+  storeToTurtle(store: Store): Promise<string>;
+  parseDocument(
+    resourceUrl: string,
+    body: string,
+    contentType?: string | null,
+  ): Promise<ResponseBindingData | undefined>;
+}
+
+export interface ResponsePolicyData {
+  "completionOnly"?: boolean;
+  "createdLocation": string;
+  "effectCheck"?: string;
+  "errorLocations"?: string[];
+  "extraction"?: string;
+  "finalStatus"?: number;
+  "inputEvidence"?: string;
+  "readBack"?: string;
+  "redirectCount"?: number;
+  "successMarker"?: string;
+}
+
+export interface ResponsePolicyWrapper extends EntityWrapper {
+  "completionOnly"?: boolean;
+  "createdLocation"?: string;
+  "effectCheck"?: string;
+  readonly "errorLocations": Set<string>;
+  "extraction"?: string;
+  "finalStatus"?: number;
+  "inputEvidence"?: string;
+  "readBack"?: string;
+  "redirectCount"?: number;
+  "successMarker"?: string;
+}
+
+export interface ResponsePolicyEntity {
+  readonly name: "ResponsePolicy";
+  readonly typeIri: string;
+  readonly Wrapper: new (
+    term: string | Term,
+    dataset: DatasetCore,
+    factory: DataFactory,
+  ) => ResponsePolicyWrapper;
+  subject(resourceUrl: string): string;
+  build(resourceUrl: string, data: ResponsePolicyData): Store;
+  parse(resourceUrl: string, dataset: DatasetCore, options?: ParseOptions): ResponsePolicyData | undefined;
+  serialize(resourceUrl: string, data: ResponsePolicyData): Promise<string>;
+  storeToTurtle(store: Store): Promise<string>;
+  parseDocument(
+    resourceUrl: string,
+    body: string,
+    contentType?: string | null,
+  ): Promise<ResponsePolicyData | undefined>;
+}
+
+export interface ResponseSignatureData {
+  "status": number;
+  "structure": string;
+  "contentType": string;
+}
+
+export interface ResponseSignatureWrapper extends EntityWrapper {
+  "status"?: number;
+  "structure"?: string;
+  "contentType"?: string;
+}
+
+export interface ResponseSignatureEntity {
+  readonly name: "ResponseSignature";
+  readonly typeIri: string;
+  readonly Wrapper: new (
+    term: string | Term,
+    dataset: DatasetCore,
+    factory: DataFactory,
+  ) => ResponseSignatureWrapper;
+  subject(resourceUrl: string): string;
+  build(resourceUrl: string, data: ResponseSignatureData): Store;
+  parse(resourceUrl: string, dataset: DatasetCore, options?: ParseOptions): ResponseSignatureData | undefined;
+  serialize(resourceUrl: string, data: ResponseSignatureData): Promise<string>;
+  storeToTurtle(store: Store): Promise<string>;
+  parseDocument(
+    resourceUrl: string,
+    body: string,
+    contentType?: string | null,
+  ): Promise<ResponseSignatureData | undefined>;
+}
+
+export interface ScopeConstantData {
+  "location": "query" | "header";
+  "name": string;
+  "position"?: number;
+  "sent": string;
+}
+
+export interface ScopeConstantWrapper extends EntityWrapper {
+  "location"?: "query" | "header";
+  "name"?: string;
+  "position"?: number;
+  "sent"?: string;
+}
+
+export interface ScopeConstantEntity {
+  readonly name: "ScopeConstant";
+  readonly typeIri: string;
+  readonly Wrapper: new (
+    term: string | Term,
+    dataset: DatasetCore,
+    factory: DataFactory,
+  ) => ScopeConstantWrapper;
+  subject(resourceUrl: string): string;
+  build(resourceUrl: string, data: ScopeConstantData): Store;
+  parse(resourceUrl: string, dataset: DatasetCore, options?: ParseOptions): ScopeConstantData | undefined;
+  serialize(resourceUrl: string, data: ScopeConstantData): Promise<string>;
+  storeToTurtle(store: Store): Promise<string>;
+  parseDocument(
+    resourceUrl: string,
+    body: string,
+    contentType?: string | null,
+  ): Promise<ScopeConstantData | undefined>;
+}
+
+export interface SessionCheckData {
+  "operation": string;
+  "refusal": string;
+  "bindings"?: string[];
+  "signature": string;
+}
+
+export interface SessionCheckWrapper extends EntityWrapper {
+  "operation"?: string;
+  "refusal"?: string;
+  readonly "bindings": Set<string>;
+  "signature"?: string;
+}
+
+export interface SessionCheckEntity {
+  readonly name: "SessionCheck";
+  readonly typeIri: string;
+  readonly Wrapper: new (
+    term: string | Term,
+    dataset: DatasetCore,
+    factory: DataFactory,
+  ) => SessionCheckWrapper;
+  subject(resourceUrl: string): string;
+  build(resourceUrl: string, data: SessionCheckData): Store;
+  parse(resourceUrl: string, dataset: DatasetCore, options?: ParseOptions): SessionCheckData | undefined;
+  serialize(resourceUrl: string, data: SessionCheckData): Promise<string>;
+  storeToTurtle(store: Store): Promise<string>;
+  parseDocument(
+    resourceUrl: string,
+    body: string,
+    contentType?: string | null,
+  ): Promise<SessionCheckData | undefined>;
 }
 
 export interface SiteModelData {
@@ -513,6 +913,76 @@ export interface SiteModelEntity {
     body: string,
     contentType?: string | null,
   ): Promise<SiteModelData | undefined>;
+}
+
+export interface SuccessMarkerData {
+  "attribute"?: string;
+  "format": "json" | "html";
+  "path": string;
+  "expected"?: string;
+}
+
+export interface SuccessMarkerWrapper extends EntityWrapper {
+  "attribute"?: string;
+  "format"?: "json" | "html";
+  "path"?: string;
+  "expected"?: string;
+}
+
+export interface SuccessMarkerEntity {
+  readonly name: "SuccessMarker";
+  readonly typeIri: string;
+  readonly Wrapper: new (
+    term: string | Term,
+    dataset: DatasetCore,
+    factory: DataFactory,
+  ) => SuccessMarkerWrapper;
+  subject(resourceUrl: string): string;
+  build(resourceUrl: string, data: SuccessMarkerData): Store;
+  parse(resourceUrl: string, dataset: DatasetCore, options?: ParseOptions): SuccessMarkerData | undefined;
+  serialize(resourceUrl: string, data: SuccessMarkerData): Promise<string>;
+  storeToTurtle(store: Store): Promise<string>;
+  parseDocument(
+    resourceUrl: string,
+    body: string,
+    contentType?: string | null,
+  ): Promise<SuccessMarkerData | undefined>;
+}
+
+export interface VerifiedRouteData {
+  "route": string;
+  "requested"?: string;
+  "via"?: string;
+  "position"?: number;
+  "url": string;
+}
+
+export interface VerifiedRouteWrapper extends EntityWrapper {
+  "route"?: string;
+  "requested"?: string;
+  "via"?: string;
+  "position"?: number;
+  "url"?: string;
+}
+
+export interface VerifiedRouteEntity {
+  readonly name: "VerifiedRoute";
+  readonly typeIri: string;
+  readonly Wrapper: new (
+    term: string | Term,
+    dataset: DatasetCore,
+    factory: DataFactory,
+  ) => VerifiedRouteWrapper;
+  subject(resourceUrl: string): string;
+  build(resourceUrl: string, data: VerifiedRouteData): Store;
+  parse(resourceUrl: string, dataset: DatasetCore, options?: ParseOptions): VerifiedRouteData | undefined;
+  serialize(resourceUrl: string, data: VerifiedRouteData): Promise<string>;
+  storeToTurtle(store: Store): Promise<string>;
+  parseDocument(
+    resourceUrl: string,
+    body: string,
+    contentType?: string | null,
+  ): Promise<VerifiedRouteData | undefined>;
 }
 
 export interface EntryPointData {
@@ -588,18 +1058,31 @@ export interface GeneratedModel {
   readonly prefixes: Record<string, string>;
   readonly entities: {
   readonly ActionOutcome: ActionOutcomeEntity;
+  readonly ConstantChange: ConstantChangeEntity;
   readonly CsrfRule: CsrfRuleEntity;
   readonly CsrfSource: CsrfSourceEntity;
   readonly CsrfTarget: CsrfTargetEntity;
+  readonly EffectCheck: EffectCheckEntity;
   readonly Extraction: ExtractionEntity;
   readonly FieldRule: FieldRuleEntity;
   readonly Flow: FlowEntity;
   readonly FlowStep: FlowStepEntity;
+  readonly InputChange: InputChangeEntity;
+  readonly InputEvidence: InputEvidenceEntity;
   readonly LoginRoute: LoginRouteEntity;
   readonly Operation: OperationEntity;
   readonly Parameter: ParameterEntity;
+  readonly ReadBack: ReadBackEntity;
   readonly RefreshRule: RefreshRuleEntity;
+  readonly Refusal: RefusalEntity;
+  readonly ResponseBinding: ResponseBindingEntity;
+  readonly ResponsePolicy: ResponsePolicyEntity;
+  readonly ResponseSignature: ResponseSignatureEntity;
+  readonly ScopeConstant: ScopeConstantEntity;
+  readonly SessionCheck: SessionCheckEntity;
   readonly SiteModel: SiteModelEntity;
+  readonly SuccessMarker: SuccessMarkerEntity;
+  readonly VerifiedRoute: VerifiedRouteEntity;
   readonly EntryPoint: EntryPointEntity;
   readonly PropertyValue: PropertyValueEntity;
   };

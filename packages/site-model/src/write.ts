@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 /** writeSiteModel: the typed SiteModel -> Turtle, through the generated model and n3.Writer. */
 import { isSafeAbsoluteIri } from "@jeswr/model-runtime";
 import type { Quad, Quad_Object, Term } from "@rdfjs/types";
@@ -8,15 +9,22 @@ import { SiteModelError } from "./errors.js";
 import { entities } from "./generated/model.js";
 import { ParameterLists } from "./lists.js";
 import { readSiteModel } from "./read.js";
+import { canonicalResponsePolicy } from "./response-policy.js";
 import type {
   CsrfRule,
+  EffectCheck,
   Extraction,
   Flow,
   LoginRoute,
   Operation,
   Parameter,
   Provenance,
+  ReadBack,
   RequestTemplate,
+  ResponseBinding,
+  ResponsePolicy,
+  ResponseSignature,
+  SessionCheck,
   SiteModel,
 } from "./types.js";
 import {
@@ -50,6 +58,10 @@ function date(value: string, field: string): Date {
 
 function sortedEntries(record: Record<string, string>): [string, string][] {
   return Object.entries(record).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+function sortedNames(record: Record<string, unknown>): string[] {
+  return Object.keys(record).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 class Builder {
@@ -174,11 +186,172 @@ class Builder {
     return iri;
   }
 
+  /** The IRIs of `count` child nodes, minted before the children are written. */
+  private children(parent: string, suffix: string, count = 0): string[] {
+    return Array.from({ length: count }, (_, i) => childIri(parent, `${suffix}.${i}`));
+  }
+
+  private bindings(iris: string[], bind: Record<string, ResponseBinding>): void {
+    sortedNames(bind).forEach((name, i) => {
+      const value = bind[name] as ResponseBinding;
+      this.node("ResponseBinding", iris[i] as string, {
+        name,
+        ...("identity" in value
+          ? { kind: "identity" }
+          : "input" in value
+            ? { kind: "input", bound: value.input }
+            : { kind: "value", bound: value.value }),
+      });
+    });
+  }
+
+  private signature(iri: string, s: ResponseSignature): void {
+    this.node("ResponseSignature", iri, {
+      status: s.status,
+      contentType: s.contentType,
+      structure: s.structure,
+    });
+  }
+
+  private readBack(iri: string, r: ReadBack): void {
+    const bindings = this.children(iri, "bind", Object.keys(r.bind).length);
+    this.node("ReadBack", iri, {
+      operation: r.operation,
+      ...(bindings.length ? { bindings } : {}),
+      identityPattern: r.identityPattern,
+      ...(r.identityAliases?.length ? { identityAliases: r.identityAliases } : {}),
+    });
+    this.bindings(bindings, r.bind);
+  }
+
+  private sessionCheck(iri: string, s: SessionCheck): void {
+    const bindings = this.children(iri, "bind", Object.keys(s.bind).length);
+    const signature = childIri(iri, "signature");
+    const refusal = childIri(iri, "refusal");
+    this.node("SessionCheck", iri, {
+      operation: s.operation,
+      ...(bindings.length ? { bindings } : {}),
+      signature,
+      refusal,
+    });
+    this.bindings(bindings, s.bind);
+    this.signature(signature, s.signature);
+    const a = s.anonymous;
+    const verified = this.children(refusal, "verified", a.verifiedRoutes?.length);
+    this.node("Refusal", refusal, {
+      kind: a.refusal,
+      ...(a.loginRoutes.length ? { loginRoutes: a.loginRoutes } : {}),
+      ...(a.route === undefined ? {} : { route: a.route }),
+      ...(verified.length ? { verifiedRoutes: verified } : {}),
+    });
+    a.verifiedRoutes?.forEach((v, i) => {
+      this.node("VerifiedRoute", verified[i] as string, {
+        route: v.route,
+        url: v.url,
+        ...(v.requested === undefined ? {} : { requested: v.requested }),
+        ...(v.via === undefined ? {} : { via: v.via }),
+        position: i,
+      });
+    });
+  }
+
+  private effectCheck(iri: string, e: EffectCheck): void {
+    const bindings = this.children(iri, "bind", Object.keys(e.bind).length);
+    const changes = this.children(iri, "change", e.changes.length);
+    const constants = this.children(iri, "constant", e.constantChanges?.length);
+    const scope = this.children(iri, "scope", e.scopeConstants?.length);
+    const notFound = e.notFound && childIri(iri, "not-found");
+    const session = e.liveness && childIri(iri, "session");
+    this.node("EffectCheck", iri, {
+      operation: e.operation,
+      ...(bindings.length ? { bindings } : {}),
+      identityInput: e.identityInput,
+      identityPattern: e.identityPattern,
+      ...(e.identityAliases?.length ? { identityAliases: e.identityAliases } : {}),
+      ...(changes.length ? { changes } : {}),
+      ...(constants.length ? { constantChanges: constants } : {}),
+      ...(scope.length ? { scopeConstants: scope } : {}),
+      ...(e.displaySlug === undefined ? {} : { displaySlug: e.displaySlug }),
+      ...(notFound === undefined ? {} : { notFound }),
+      ...(session === undefined ? {} : { sessionCheck: session }),
+    });
+    this.bindings(bindings, e.bind);
+    e.changes.forEach((c, i) => {
+      this.node("InputChange", changes[i] as string, {
+        input: c.input,
+        property: c.property,
+        ...(c.mode === undefined ? {} : { mode: c.mode }),
+        ...(c.format === undefined
+          ? {}
+          : { prefix: c.format.prefix, suffix: c.format.suffix, scale: c.format.scale }),
+        position: i,
+      });
+    });
+    e.constantChanges?.forEach((c, i) => {
+      this.node("ConstantChange", constants[i] as string, {
+        name: c.name,
+        sent: c.value,
+        property: c.property,
+        position: i,
+      });
+    });
+    e.scopeConstants?.forEach((c, i) => {
+      this.node("ScopeConstant", scope[i] as string, {
+        location: c.location,
+        name: c.name,
+        sent: c.value,
+        position: i,
+      });
+    });
+    if (e.notFound && notFound) this.signature(notFound, e.notFound);
+    if (e.liveness && session) this.sessionCheck(session, e.liveness);
+  }
+
+  private responsePolicy(iri: string, p: ResponsePolicy): void {
+    const child = (present: unknown, suffix: string) =>
+      present === undefined ? undefined : childIri(iri, suffix);
+    const evidence = child(p.inputEvidence, "evidence");
+    const extraction = child(p.extraction, "extraction");
+    const readBack = child(p.readBack, "read-back");
+    const effect = child(p.verification, "effect");
+    const success = child(p.success, "success");
+    this.node("ResponsePolicy", iri, {
+      createdLocation: p.createdLocationPattern,
+      ...(p.errorLocationPatterns?.length ? { errorLocations: p.errorLocationPatterns } : {}),
+      ...(p.completionOnly === undefined ? {} : { completionOnly: p.completionOnly }),
+      ...(evidence === undefined ? {} : { inputEvidence: evidence }),
+      ...(p.redirectCount === undefined ? {} : { redirectCount: p.redirectCount }),
+      ...(p.finalStatus === undefined ? {} : { finalStatus: p.finalStatus }),
+      ...(extraction === undefined ? {} : { extraction }),
+      ...(readBack === undefined ? {} : { readBack }),
+      ...(effect === undefined ? {} : { effectCheck: effect }),
+      ...(success === undefined ? {} : { successMarker: success }),
+    });
+    if (p.inputEvidence && evidence)
+      this.node("InputEvidence", evidence, {
+        input: p.inputEvidence.input,
+        property: p.inputEvidence.property,
+      });
+    if (p.extraction && extraction) this.extraction(extraction, p.extraction);
+    if (p.readBack && readBack) this.readBack(readBack, p.readBack);
+    if (p.verification && effect) this.effectCheck(effect, p.verification);
+    if (p.success && success)
+      this.node("SuccessMarker", success, {
+        format: p.success.format,
+        path: p.success.format === "json" ? p.success.path : p.success.selector,
+        ...(p.success.format === "html" && p.success.attribute !== undefined
+          ? { attribute: p.success.attribute }
+          : {}),
+        ...(p.success.value === undefined ? {} : { expected: p.success.value }),
+      });
+  }
+
   operation(op: Operation, position: number): void {
     const request = childIri(op.id, "request");
     const inputIris = op.inputs.map((_, i) => childIri(op.id, `input.${i}`));
     const csrfIris = (op.csrf ?? []).map((_, i) => childIri(op.id, `csrf.${i}`));
     const extraction = op.extraction ? childIri(op.id, "extraction") : undefined;
+    const response = op.writeResponse ? childIri(op.id, "response") : undefined;
     this.node("Operation", op.id, {
       actionType: op.actionType,
       label: op.label,
@@ -190,6 +363,7 @@ class Builder {
       ...(csrfIris.length ? { csrf: csrfIris } : {}),
       effect: EFFECT_IRI[op.effect],
       ...(extraction === undefined ? {} : { extraction }),
+      ...(response === undefined ? {} : { writeResponse: response }),
       ...(op.returnsShape === undefined ? {} : { returnsShape: op.returnsShape }),
       ...provenance(op.provenance, op.id),
     });
@@ -197,6 +371,7 @@ class Builder {
     this.request(request, op.request);
     this.csrf(op.id, op.csrf ?? []);
     if (op.extraction && extraction) this.extraction(extraction, op.extraction);
+    if (op.writeResponse && response) this.responsePolicy(response, op.writeResponse);
   }
 
   flow(flow: Flow, position: number): void {
@@ -293,8 +468,8 @@ type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
 /**
  * The form readSiteModel returns for a model: timestamps as Date#toISOString, set-valued
- * fields (derivedFrom, sessionCookies) sorted, and empty optional collections (headers,
- * csrf, login, sessionCookies) dropped. writeSiteModel accepts any input whose canonical
+ * fields (derivedFrom, sessionCookies, the unordered addresses of a response policy) sorted,
+ * and empty optional collections (headers, csrf, login, sessionCookies) dropped. writeSiteModel accepts any input whose canonical
  * form survives the round trip unchanged.
  */
 export function canonicalSiteModel(model: SiteModel): SiteModel {
@@ -310,11 +485,14 @@ export function canonicalSiteModel(model: SiteModel): SiteModel {
   });
   const operations = model.operations.map((op): Operation => {
     const { headers, ...request } = op.request;
-    const { csrf, ...rest } = op;
+    const { csrf, writeResponse, ...rest } = op;
     return {
       ...rest,
       request: headers && Object.keys(headers).length ? { ...request, headers } : request,
       ...(csrf?.length ? { csrf } : {}),
+      ...(writeResponse === undefined
+        ? {}
+        : { writeResponse: canonicalResponsePolicy(writeResponse) }),
       provenance: prov(op.provenance, op.id),
     };
   });
