@@ -185,7 +185,7 @@ export class AgentHost {
   #repeat(messages: readonly OutboundMessage[]): void {
     const { rt } = this.agent;
     if (!rt.holdsForAgreement) return;
-    const listed = new Set(rt.undeliveredOutbound().map(({ id }) => id));
+    const listed = new Set(rt.undeliveredOutbound({ unresolved: true }).map(({ id }) => id));
     for (const message of messages) {
       if (listed.has(message.id)) continue;
       this.#repeats.delete(message.id);
@@ -199,7 +199,7 @@ export class AgentHost {
   /** Every message that can still go keeps its pause, also one that needs no agreement. */
   #prune(): void {
     this.agent.retries.prune([
-      ...this.agent.rt.undeliveredOutbound().map(({ id }) => id),
+      ...this.agent.rt.undeliveredOutbound({ unresolved: true }).map(({ id }) => id),
       ...this.#repeats.keys(),
     ]);
   }
@@ -438,17 +438,26 @@ export class AgentHost {
     return op.run(args);
   }
 
-  /** Undelivered outbound messages (optionally only those addressed to one actor). */
+  /**
+   * Undelivered outbound messages (optionally only those addressed to one actor). The carriers
+   * send them through the engine's `transmit`, which looks after one that may have arrived.
+   */
   undelivered(toActor?: string): OutboundMessage[] {
     const { rt } = this.agent;
-    const waiting = rt.undeliveredOutbound();
+    const waiting = rt.undeliveredOutbound({ unresolved: true });
     const all = rt.principalControl().stopped ? waiting : [...waiting, ...this.#repeats.values()];
     return toActor ? all.filter((m) => m.toActor === toActor) : all;
   }
 
   /** Byte-aware page of undelivered outbound items (see `list_outbound`). */
   async listOutbound(args: { cursor?: string; limit?: number }): Promise<Json> {
-    const all = afterReceipts(this.agent.rt, this.undelivered(), this.now());
+    // The caller carries these itself, so an offer that may have arrived is left out.
+    const listed = new Set(this.agent.rt.undeliveredOutbound().map(({ id }) => id));
+    const all = afterReceipts(
+      this.agent.rt,
+      this.undelivered().filter(({ id }) => listed.has(id) || this.#repeats.has(id)),
+      this.now(),
+    );
     let start = 0;
     if (args.cursor) {
       const at = all.findIndex((m) => m.id === args.cursor);

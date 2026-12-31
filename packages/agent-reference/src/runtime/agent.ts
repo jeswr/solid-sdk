@@ -18611,12 +18611,15 @@ export class AgentRuntime {
    * Outbox entries a binding has not yet confirmed taking (hand-off tracking only).
    * The recipient and the release's supporting authorities must clear the current own list.
    * Action and approval refusals belong at delivery, so the binding can report them.
+   * Under version 0.2, an offer that may have arrived already is not listed. A binding that sends
+   * the same bytes through {@link transmit} asks for it with `unresolved`.
    */
-  undeliveredOutbound(): OutboundMessage[] {
+  undeliveredOutbound(options?: { readonly unresolved?: true }): OutboundMessage[] {
     if (this.snapshotNotSynced || this.inbound.roots || this.stopped || !this.options.trackHandOff)
       return [];
     return Object.values(this.state.outbox)
       .filter((entry) => this.awaitsHandOff(entry))
+      .filter((entry) => options?.unresolved || !this.unresolvedOffer(entry))
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
       .flatMap((entry) => {
         const out = this.outboundFromEntry(entry);
@@ -18624,6 +18627,16 @@ export class AgentRuntime {
           ? []
           : [out];
       });
+  }
+
+  /** An offer under version 0.2 whose transmission has not said whether it arrived. */
+  private unresolvedOffer({ id, kind, conversation }: OutboxEntry): boolean {
+    const status = this.state.transmissions[id]?.status;
+    return (
+      kind === "propose" &&
+      (status === "attempting" || status === "uncertain") &&
+      this.commitments02(conversation)
+    );
   }
 
   private queuedDeliveryApproval(entry: OutboxEntry, message: AnyMessage) {
@@ -19940,7 +19953,7 @@ export class AgentRuntime {
     outcome: ProviderSendResult | undefined,
     why: string,
     attempt: { readonly number: number; readonly resend: boolean },
-    unsent?: () => TransmitResult | undefined,
+    unsent?: (outcome?: ProviderSendResult) => TransmitResult | undefined,
   ) {
     this.inside.exit(() => {
       void this.exclusive(async () => {
@@ -19951,7 +19964,7 @@ export class AgentRuntime {
         // Only the latest attempt may move the record; and a late REFUSAL of a resend says
         // nothing about an EARLIER request, which stays unresolved (positive evidence only).
         const current = rec?.attempts === attempt.number;
-        if ((!rec || (open && current)) && outcome?.outcome !== "accepted" && unsent?.()) {
+        if ((!rec || (open && current)) && outcome?.outcome !== "accepted" && unsent?.(outcome)) {
           // The dispatch fence established that this timed-out attempt never left.
           this.persist();
           return;
@@ -19961,16 +19974,16 @@ export class AgentRuntime {
             providerRef: outcome.providerRef,
             detail: "provider accepted after the effect timeout (late response)",
           });
-        else if (open && current && outcome?.outcome === "rejected" && attempt.resend)
+        else if (open && current && outcome && outcome.outcome !== "accepted" && attempt.resend)
           this.noteTransmission(req, "uncertain", {
             detail: `resend refused after the effect timeout (${outcome.detail.slice(0, 160)}); an earlier request remains unresolved`,
           });
-        else if (open && current && outcome?.outcome === "rejected") {
+        else if (open && current && outcome && outcome.outcome !== "accepted") {
           this.noteTransmission(req, "not-sent", {
             detail: `provider refused after the effect timeout: ${outcome.detail.slice(0, 200)}`,
           });
           delete this.state.domain[`_agreementDue:${req.messageId}`];
-        } else if (open && current && !outcome)
+        } else if (open && current)
           this.noteTransmission(req, "uncertain", { detail: `late settlement: ${why}` });
         else this.noteSupersededResponse(req, attempt.number, outcome);
         this.persist();
@@ -20441,7 +20454,24 @@ export class AgentRuntime {
     // One attempt has one result, also when the adapter answers after the timeout.
     let last: TransmitResult | undefined;
     const finishLast = (checked: ReturnType<typeof check>) => (last ??= finishRefusal(checked));
-    const unsent = () => (!passed && refused ? finishLast(refused) : undefined);
+    // Neither the last check nor, for a message that the engine keeps, the binding let it go.
+    const unsent = (outcome?: ProviderSendResult): TransmitResult | undefined => {
+      if (passed) return;
+      if (refused) return finishLast(refused);
+      const mark = due();
+      if (outcome?.outcome !== "unsent" || !mark) return;
+      if (last) return last;
+      if (interrupted) this.interruptedSends.add(req.messageId);
+      const detail = outcome.detail.slice(0, 200);
+      this.finishUnsentTransmission(req, { number: attempt, resend }, detail, mark);
+      last = { status: resend ? "uncertain" : "not-sent", detail };
+      return last;
+    };
+    // Once the last check has passed, "unsent" no longer shows that nothing went.
+    const sentResult = (value: unknown) => {
+      const read = providerSendResultOf(value);
+      return passed && read?.outcome === "unsent" ? undefined : read;
+    };
     // A timeout does not cancel the request: keep observing it and record its settlement.
     let settled = false;
     sending.pending = true;
@@ -20456,7 +20486,7 @@ export class AgentRuntime {
     let sent: ProviderSendResult | undefined;
     let failure: string | undefined;
     try {
-      sent = providerSendResultOf(await this.bounded(call, "provider send"));
+      sent = sentResult(await this.bounded(call, "provider send"));
       if (!sent) failure = "malformed provider send result";
     } catch (error) {
       failure = `provider error: ${(error as Error).message.slice(0, 200)}`;
@@ -20466,7 +20496,7 @@ export class AgentRuntime {
       const ctx = { number: attempt, resend };
       call.then(
         (v) =>
-          this.settleLate(req, providerSendResultOf(v), "malformed provider result", ctx, unsent),
+          this.settleLate(req, sentResult(v), "malformed provider result", ctx, unsent),
         (e: unknown) =>
           this.settleLate(req, undefined, `provider error: ${String(e)}`, ctx, unsent),
       );
@@ -20497,6 +20527,9 @@ export class AgentRuntime {
         result = { status: "uncertain", detail: "a newer attempt replaced this one" };
       } else if (sent?.outcome !== "accepted" && fenceRefusal) {
         result = finishLast(fenceRefusal);
+      } else if (rec && sent && unsent(sent) && last) {
+        // The request never started, so the engine keeps the message as it was.
+        result = last;
       } else if (failure || !sent) {
         const detail = failure ?? "malformed provider send result";
         this.noteTransmission(req, "uncertain", { detail });

@@ -6544,6 +6544,85 @@ it("does not send an offer again that another binding took", async () => {
   f.b.close();
 });
 
+it.each([
+  ["at once", "not-sent", true],
+  ["after the time limit", "not-sent", true],
+  ["after its last check passed", "uncertain", false],
+] as const)("keeps an offer whose request says %s that it never started", async (when, status, kept) => {
+  const f = await fixture(quote, undefined, false, true, true, { trackHandOff: true });
+  const engine = f.a as unknown as { options: { effectTimeoutMs?: number } };
+  if (when === "after the time limit") engine.options = { ...engine.options, effectTimeoutMs: 20 };
+  const request = transmitRequest(f.offer);
+  const record = () => f.a.transmissions()[0];
+  await f.a.transmit(request, {
+    send: async (_out, lastCheck) => {
+      if (when === "after its last check passed") lastCheck();
+      if (when === "after the time limit") await new Promise((resolve) => setTimeout(resolve, 60));
+      return { outcome: "unsent", detail: "The name of the peer could not be resolved." };
+    },
+  });
+  await vi.waitFor(() => expect(record()).toMatchObject({ status }));
+  const list = () => f.a.undeliveredOutbound().map(({ id }) => id);
+  expect(unsent(f.a)).toEqual(kept ? [["due", f.offer.id]] : []);
+  expect(list()).toEqual(kept ? [f.offer.id] : []);
+  expect(f.a.undeliveredOutbound({ unresolved: true }).map(({ id }) => id)).toEqual([f.offer.id]);
+  // It stays so after a restart, and a try that did not start does not count for the limit.
+  f.a.close();
+  f.a = await f.open(offeror);
+  expect(unsent(f.a)).toEqual(kept ? [["due", f.offer.id]] : []);
+  if (kept) {
+    const never = async () => ({ outcome: "unsent" as const, detail: "No address." });
+    for (let i = 0; i < 4; i++)
+      expect(await f.a.transmit(request, { send: never })).toMatchObject({ status: "not-sent" });
+    const send = async (_out: OutboundMessage, lastCheck: () => void) => {
+      lastCheck();
+      return { outcome: "accepted" as const, providerRef: "ref" };
+    };
+    expect(await f.a.transmit(request, { send })).toMatchObject({ status: "sent" });
+    expect(unsent(f.a)).toEqual([]);
+  }
+  f.a.close();
+  f.b.close();
+});
+
+it("keeps an offer when direct HTTP cannot resolve the peer's name", async () => {
+  const f = await fixture(quote, undefined, false, true);
+  const binding = new DirectHttpBinding(
+    {
+      receive: f.a.receive.bind(f.a),
+      endpointsFor: () => ["https://peer.invalid/awp/exchange"],
+      mayRepeatReply: f.a.mayRepeatReply.bind(f.a),
+      transmit: f.a.transmit.bind(f.a),
+    },
+    { maxEnvelopeBytes: 1024 * 1024 },
+  );
+  await expect(binding.send(f.offer)).rejects.toThrow();
+  expect(unsent(f.a)).toEqual([["due", f.offer.id]]);
+  expect(f.a.transmissions()).toMatchObject([{ status: "not-sent" }]);
+  f.a.close();
+  f.b.close();
+});
+
+it("does not list an offer for another carrier while its send is under way", async () => {
+  const f = await fixture(quote, undefined, false, true, true, { trackHandOff: true });
+  const list = () => f.a.undeliveredOutbound().map(({ id }) => id);
+  expect(list()).toEqual([f.offer.id]);
+  await f.a.transmit(transmitRequest(f.offer), {
+    send: async (_out, lastCheck) => {
+      lastCheck();
+      expect(list()).toEqual([]);
+      throw new Error("The connection was lost.");
+    },
+  });
+  expect(f.a.transmissions()).toMatchObject([{ status: "uncertain" }]);
+  expect(list()).toEqual([]);
+  f.a.close();
+  f.a = await f.open(offeror);
+  expect(list()).toEqual([]);
+  f.a.close();
+  f.b.close();
+});
+
 it("notes only what its own saved calls keep, in each set around them", async () => {
   const f = await fixture(quote, undefined, false, true);
   const { store } = required(f.stores.get(offeror.name));

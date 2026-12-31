@@ -336,15 +336,16 @@ because sealing it failed. The same check makes and sends it when that has passe
 acceptance whose question to the principal has expired.
 
 An offer that an operation of this agent made, and that was saved and never left, is sent later in
-the same way, for example after the process stopped or when the peer's tools could not be read. The
-engine lists it until it is answered, withdrawn or has ended. These offers are not listed:
+the same way, for example after the process stopped, when the peer's tools could not be read, or
+when the peer's name could not be resolved. The engine lists it until it is answered, withdrawn or has ended. These offers are not listed:
 
 - A counteroffer that goes back at once as the reply to the peer's message. There is no independent
   retry of it, also when the principal had to allow it. A peer that repeats its message gets it
   again while it is open. Only a finished message that waited for the principal's yes is listed.
 - An offer that the engine makes while it receives the peer's description. It goes at once with
   the result of that step.
-- An offer that an earlier version of the engine saved. If it surely never left, make it again.
+- An offer that an earlier version of the engine saved. That state does not say whether the offer
+  went out through this adapter. If it surely never left, make it again.
 - An offer whose first try leaves open whether it arrived, such as a lost connection. Ask the peer
   before you make another.
 

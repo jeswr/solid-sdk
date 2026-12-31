@@ -10,12 +10,15 @@ import { createGuardedFetch, type GuardOptions } from "@jeswr/guarded-fetch";
 import { expect, it, vi } from "vitest";
 import { peerCarriage } from "../src/carriage.js";
 
-const transport = vi.hoisted(() => ({ fetch: vi.fn<NonNullable<GuardOptions["pinningFetch"]>>() }));
+const transport = vi.hoisted(() => ({
+  fetch: vi.fn<NonNullable<GuardOptions["pinningFetch"]>>(),
+  lookup: vi.fn(async () => [{ address: "1.1.1.1", family: 4 as const }]),
+}));
 vi.mock("@jeswr/guarded-fetch/node", () => ({
   createNodeGuardedFetch: (options: GuardOptions) =>
     createGuardedFetch({
       ...options,
-      dnsLookup: async () => [{ address: "1.1.1.1", family: 4 }],
+      dnsLookup: transport.lookup,
       pinningFetch: transport.fetch,
     }),
 }));
@@ -185,4 +188,37 @@ it.each([
   );
   await expect(carry(rt, out)).rejects.toThrow("Peer returned an error (-32603)");
   expect(transmit).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["resolved, for a message that the engine keeps", true, "lookup", "unsent"],
+  ["resolved, for any other message", false, "lookup", "throws"],
+  ["reached, for a message that the engine keeps", true, "fetch", "throws"],
+] as const)("says that a request did not start when the peer cannot be %s", async (_name, holds, step, expected) => {
+  const endpoint = "https://peer.example/a2a";
+  const out = {
+    id: "urn:message:unreachable",
+    toActor: "urn:agent:peer",
+    endpoints: [endpoint],
+    message: {},
+    wire: { format: "awp-unsigned-json/0.1", payload: "{}" },
+  } as unknown as OutboundMessage;
+  const lastCheck = vi.fn();
+  let outcome: string | undefined;
+  const rt = {
+    holdsForAgreementUnder: () => holds,
+    principalControl: () => ({ stopped: false }),
+    transmit: async (_req: unknown, io: TransmissionIo) => {
+      outcome = await io.send(out, lastCheck).then(
+        (sent) => sent.outcome,
+        () => "throws",
+      );
+      return { status: "uncertain" };
+    },
+  } as unknown as AgentRuntime;
+  transport[step].mockRejectedValueOnce(new Error("unreachable"));
+  const carry = peerCarriage({ kind: "a2a", actor: out.toActor as string, endpoint });
+  await expect(carry(rt, out)).rejects.toThrow("did not complete");
+  expect(outcome).toBe(expected);
+  expect(lastCheck).toHaveBeenCalledTimes(step === "fetch" ? 1 : 0);
 });

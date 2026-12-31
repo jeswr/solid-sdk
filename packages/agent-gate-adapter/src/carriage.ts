@@ -219,7 +219,18 @@ export function peerCarriage(
             route.kind === "mcp"
               ? mcpRequest("tools/call", id, path, route.token, endpoint.href, bytes)
               : a2aRequest(bytes, id, path);
-          const { frame: reply, error } = await request(frame, id, lastCheck);
+          let began = false;
+          const answered = await request(frame, id, () => {
+            // Also a check that refuses decides: the engine ends the attempt by its own reason.
+            began = true;
+            lastCheck();
+          }).catch((cause: unknown) => {
+            if (began || !holds) throw cause;
+            return undefined;
+          });
+          // The peer's name could not be resolved, or its address was refused.
+          if (!answered) return { outcome: "unsent", detail: "The request did not start." };
+          const { frame: reply, error } = answered;
           // An error shows neither that the peer's agent got the message nor that it didn't: a
           // gateway that has passed the message on can still answer with any of them.
           if (error) {

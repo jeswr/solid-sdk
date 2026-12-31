@@ -305,6 +305,8 @@ export class DirectHttpBinding {
           idempotentResend: true,
           send: async (outbound, lastCheck) => {
             let attempted = false;
+            // The peer's address and the message are fine, so a later try can still succeed.
+            let preparing = false;
             try {
               if (!outbound.toActor) throw new Error("Direct HTTP needs an addressed peer");
               const endpoint = (
@@ -323,11 +325,13 @@ export class DirectHttpBinding {
                 lastCheck();
                 attempted = true;
                 received = await exchange(endpoint, request);
-              } else
+              } else {
+                preparing = true;
                 received = await this.guardedExchange(endpoint, request, () => {
                   lastCheck();
                   attempted = true;
                 });
+              }
               const mediaType = this.responseMediaType(received);
               if (received.status === 200 || received.status === 202) {
                 response = received;
@@ -349,7 +353,7 @@ export class DirectHttpBinding {
               failure = error;
               if (!attempted)
                 return {
-                  outcome: "rejected",
+                  outcome: preparing ? "unsent" : "rejected",
                   detail: error instanceof Error ? error.message : String(error),
                 };
               throw error;
