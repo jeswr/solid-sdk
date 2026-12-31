@@ -164,6 +164,24 @@ describe("the view of the cells", () => {
     expect(g.view.layout()?.frozen).toEqual({ left: 100, top: 40, width: 100, height: 20 });
   });
 
+  it("moves drawings to the new canvas even when no selection event follows a replacement", () => {
+    const g = grid();
+    const seen: string[] = [];
+    const read = () => seen.push(g.view.layout()?.sheetId ?? "");
+    g.view.onLayout(read);
+    read();
+    const next = document.createElement("section");
+    next.append(g.canvas);
+    g.area.replaceWith(next);
+    g.state.active = "remaining";
+    g.state.main = g.viewport();
+    g.view.refresh();
+    expect(g.view.host.parentElement).toBe(next);
+    expect(seen).toEqual(["data", "remaining"]);
+    expect(g.unsubscribe).toHaveBeenCalledOnce();
+    g.view.dispose();
+  });
+
   it("tells of scrolling, zooming and another sheet, until it is let go", () => {
     const g = grid();
     const listener = vi.fn();

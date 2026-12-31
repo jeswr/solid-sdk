@@ -1228,6 +1228,10 @@ export const mountUniver: MountEngine = async (container, options) => {
       loading = false;
     }
     if (newerSnapshot) collaboration?.reset(data);
+    // The engine can announce a replacement canvas before createGrid returns,
+    // while drawings still see the old workbook. Deleting the selected tab
+    // leaves no selection to restore and may produce no further layout event.
+    view?.refresh();
   };
   if (options.collaboration) {
     collaboration = new CollaborationBridge(

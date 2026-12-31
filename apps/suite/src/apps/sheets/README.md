@@ -242,7 +242,8 @@ with its cell log and shows the saved layout. The reader sees new, moved, rename
 tabs, charts, sizes, frozen panes, merged cells, formatting, validation and saved filters.
 Comment text and replies still come from the comments store. Their anchors travel with the
 workbook. The grid keeps the selected sheet by ID while it exists. If it goes away, another
-sheet opens. A fresh grid has its own undo history. An unrelated edit keeps unfamiliar
+sheet opens and its charts are drawn even if the grid reports no new selection.
+A fresh grid has its own undo history. An unrelated edit keeps unfamiliar
 charts, resources, calculation options and explicit null settings from the latest file.
 
 An explicit lack of Write on either authoritative resource opens the editor view only. A
@@ -292,8 +293,9 @@ again. Once Write returns, **Keep a copy and edit here** saves the private work 
 reopening the shared file for fresh edits. Opening a shared workbook never gives permission
 to publish a refused edit. Each shared editor feeds its device mirror in one direction, so
 compaction cannot send another tab's edits. Copy cleanup checks the instance, the edits and
-the saved contents. Web Locks coordinate it with open editors and sign-out. A newer edit in
-another tab stays on the device. The owner's workbook keeps its existing queue and retry
+the saved contents. It counts a second tab's published edit once it appears in the copy
+alongside the private values. A later edit stays on the device. Web Locks coordinate cleanup
+with open editors and sign-out. The owner's workbook keeps its existing queue and retry
 behaviour.
 
 Anonymous views follow public revisions without consuming any account's pending edits.

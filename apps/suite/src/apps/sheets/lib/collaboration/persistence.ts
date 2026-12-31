@@ -207,12 +207,16 @@ export class WorkbookCollaboration {
     const layout = this.layout;
     const rowsOnDevice = this.differences();
     const recoveryId = this.device?.id;
+    const displayed = Y.encodeStateAsUpdate(this.doc);
     const positions = new Map([...sheetStates(this.doc)].map(([id, state]) => [id, axes(state)]));
     return {
       id: this.instanceId,
       holdsMirror: !!this.mirror,
       records: this.refused?.records,
-      state: this.device?.state ?? Y.encodeStateAsUpdate(this.doc),
+      // The database may also contain updates another tab published since
+      // this reader opened. Only the cleanup check sees this union. The two
+      // sheets in the copy are still built and verified independently.
+      state: this.device ? Y.mergeUpdates([this.device.state, displayed]) : displayed,
       included: (snapshot?: Snapshot) => {
         if (
           this.changes !== changes ||

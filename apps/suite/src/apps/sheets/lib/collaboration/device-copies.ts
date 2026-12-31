@@ -148,6 +148,7 @@ const inspect = async <T>(
 // refused file under its own immutable key in the account's existing registry.
 // Unknown custom keys already prevent older tabs and sign-out from deleting it.
 const VERSION = "privateVersion/1/";
+let lastVersionTime = 0;
 
 export interface PrivateVersion {
   key: string;
@@ -173,7 +174,10 @@ async function registry<T>(
 
 export function keepVersion(webId: string, workbook: string, title: string, snapshot: Snapshot) {
   const key = VERSION + crypto.randomUUID();
-  const savedAt = Date.now();
+  // Several captures can share a clock tick. Keep their order when the
+  // registry later returns them by random key, including on coarse clocks.
+  const savedAt = Math.max(Date.now(), lastVersionTime + 1);
+  lastVersionTime = savedAt;
   const saved = registry(webId, workbook, async (db) => {
     const text = JSON.stringify({ title, snapshot, savedAt });
     return new Promise<boolean>((resolve, reject) => {

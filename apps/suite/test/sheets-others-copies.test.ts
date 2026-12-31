@@ -922,6 +922,21 @@ it("keeps a refused cell out of the shared grid and available in a copy", async 
   }
 });
 
+it("lists private versions newest first when the clock reports the same millisecond", async () => {
+  const { book } = await shared();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+  try {
+    const first = keepVersion(BOB.webId, book.container, "First", book.snapshot);
+    const next = keepVersion(BOB.webId, book.container, "Next", book.snapshot);
+    expect(await Promise.all([first.saved, next.saved])).toEqual([true, true]);
+    expect(next.savedAt).toBeGreaterThan(first.savedAt);
+    const versions = await privateVersions(BOB.webId, book.container);
+    expect(versions.map(({ key }) => key)).toEqual([next.key, first.key]);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it("keeps each tab's file separately and clears only the version that was copied", async () => {
   const { book } = await shared();
   const account = BOB.webId;
@@ -1100,6 +1115,46 @@ it("keeps listening while a second tab holds a copy and never replays changes fr
   await owner.destroy();
   await second.destroy();
   await watching.destroy();
+});
+
+it("acknowledges a second tab's published edit once it appears beside the private words in a copy", async () => {
+  const here = await shared();
+  const open = async (readOnly: boolean) => {
+    const { service, opened } = await here.visit();
+    const log = await service.collaborate?.(opened.container, opened.snapshot, readOnly, true);
+    if (!log) throw new Error("Expected an edit log");
+    return { service, opened, log };
+  };
+  const first = await open(false);
+  const second = await open(false);
+  here.access.writes = false;
+  write(first.log, "Private words");
+  await expect(first.log.flush()).rejects.toMatchObject({ status: 403 });
+  await first.log.destroy().catch(() => {});
+  const { service, opened, log } = await open(true);
+  try {
+    here.access.writes = true;
+    write(second.log, "Published words");
+    await second.log.flush();
+    await second.log.destroy();
+    await log.sync();
+    expect(shown(log)).toContain("Published words");
+    const current = structuredClone(opened.snapshot);
+    const cell = (current as unknown as IWorkbookData).sheets.data?.cellData?.[1]?.[0];
+    if (!cell) throw new Error("Expected the shared cell");
+    cell.v = "Published words";
+    const copy = log.snapshotForCopy(current);
+    expect(JSON.stringify(copy)).toContain("Private words");
+    expect(log.copiedEdits().included(copy)).toBe(true);
+    const saving = service.create({ title: "Kept", snapshot: copy, copy: true });
+    expect(await service.dropUnsent?.(opened.container, saving)).toBe(true);
+  } finally {
+    await second.log.destroy();
+    await log.destroy();
+  }
+  const again = await open(true);
+  expect(again.log.unsent).toBe(false);
+  await again.log.destroy();
 });
 
 it.each([

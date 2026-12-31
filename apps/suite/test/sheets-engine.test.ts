@@ -245,7 +245,7 @@ vi.mock("@univerjs/presets", () => ({
   mergeLocales: mock.mergeLocales,
 }));
 
-const view = vi.hoisted(() => ({ dispose: vi.fn() }));
+const view = vi.hoisted(() => ({ dispose: vi.fn(), refresh: vi.fn() }));
 vi.mock("../src/apps/sheets/lib/engine/view", () => ({
   gridView: vi.fn((_container, _api, _injector, current: () => unknown) => ({ ...view, current })),
 }));
@@ -1369,6 +1369,25 @@ it("goes straight to a new conditional format where a sheet has none to look thr
   await engine.run?.("conditionalFormatting");
   expect(mock.commandService.executeCommand).toHaveBeenLastCalledWith(panel, { value: 2 });
   mock.formats.length = 0;
+});
+
+it("redraws the charts on the remaining sheet when a reader's active tab goes away", async () => {
+  const engine = await (await loadEngine())({} as HTMLElement, {
+    snapshot: initial(),
+    dark: false,
+    compact: true,
+    readOnly: true,
+  });
+  try {
+    engine.view?.();
+    mock.workbook.setActiveSheet("removed");
+    const sheets: string[] = [];
+    view.refresh.mockImplementationOnce(() => sheets.push(engine.activeSheet().id));
+    engine.adopt?.(initial(), '"remaining"');
+    expect(sheets).toEqual(["data"]);
+  } finally {
+    engine.dispose();
+  }
 });
 
 it("keeps resources from a newer file when the local engine has no matching plug-in", async () => {

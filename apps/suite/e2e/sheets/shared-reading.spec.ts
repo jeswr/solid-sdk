@@ -81,6 +81,9 @@ test("a reader can copy a chart draft while following the latest chart and activ
   await other.getByRole("button", { name: "OK", exact: true }).click();
   await expect(tab(page, "Stock")).toHaveCount(0, latest);
   await expect.poll(() => csv(page)).toBe("12\r\n18");
+  expect(await page.evaluate(() => window.__sheetsEngine?.snapshot().charts)).toMatchObject({
+    entries: [expect.objectContaining({ title: "Published totals" })],
+  });
   await expect(page.getByRole("img", { name: /^Published totals/ })).toBeVisible();
   await chooseFrom(page, "View", "Show charts");
   await expect(draft).toHaveValue("A title in progress");
@@ -97,14 +100,22 @@ test("two tabs keep only the refused words when a reader reloads", async ({
   const other = await context.newPage();
   await other.goto(original);
   await waitForEngine(other);
-  await page.evaluate((url) => {
-    sessionStorage.setItem("sheets-refused-log", `${url}collab/`);
-    sessionStorage.setItem("sheets-read-only", url);
-  }, container);
+  await page.bringToFront();
+  await waitForEngine(page);
+  await page.evaluate(
+    (url) => sessionStorage.setItem("sheets-refused-log", `${url}collab/`),
+    container,
+  );
   await type(page, 3, "Private words");
   await waitForEngine(page, false);
+  const keep = page.getByRole("button", { name: "Keep my changes as a copy" });
+  await expect(keep).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem("sheets-refusals"))).toBe("1");
+  await expect.poll(() => csv(page)).toContain("Private words");
+  await page.evaluate((url) => sessionStorage.setItem("sheets-read-only", url), container);
   await page.reload();
   await waitForEngine(page, false);
+  await expect(keep).toBeVisible();
   await expect.poll(() => csv(page)).toBe("12\r\n18");
   await type(other, 1, "Changed");
   await type(other, 3, "Shared words");
@@ -116,7 +127,8 @@ test("two tabs keep only the refused words when a reader reloads", async ({
   await other.close();
   await accessible(page, info, "recovery-reading");
   await reviewReader(page, "second-tab");
-  await page.getByRole("button", { name: "Keep my changes as a copy" }).click();
+  await expect(keep).toBeVisible();
+  await keep.click();
   await expect(page).not.toHaveURL(original);
   await waitForEngine(page);
   await expect(tab(page, "On this device")).toBeVisible();

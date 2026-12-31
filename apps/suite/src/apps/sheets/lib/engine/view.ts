@@ -25,7 +25,7 @@ export function gridView(
   api: FUniver,
   injector: ReturnType<Univer["__getInjector"]>,
   current: () => ReturnType<FUniver["createWorkbook"]>,
-): GridView & { dispose(): void } {
+): GridView & { refresh(): void; dispose(): void } {
   const host = document.createElement("div");
   host.className = "sht-chart-layer";
   const listeners = new Set<() => void>();
@@ -176,6 +176,7 @@ export function gridView(
   return {
     host,
     layout,
+    refresh: changed,
     onLayout(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
