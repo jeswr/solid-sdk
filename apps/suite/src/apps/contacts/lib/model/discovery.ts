@@ -148,6 +148,7 @@ export async function discoverContacts(
    * addresses of the people that book lists: whoever opened it reads those, so discovery doesn't.
    */
   onBook?: (document: Snapshot<unknown>) => Promise<readonly string[]> | undefined,
+  onTitle?: (url: string, title: string) => void,
 ) {
   if (!Number.isInteger(limit) || limit < 1)
     throw new TypeError("A positive discovery limit is required.");
@@ -216,6 +217,7 @@ export async function discoverContacts(
       }
       if (!books.size) listing = onBook?.(snapshot);
       books.add(book.id);
+      onTitle?.(model.transport.url(book.id), book.title || new URL(".", book.id).pathname);
     }
     for (const contact of iterateFlatContacts(snapshot.dataset)) {
       signal.throwIfAborted();

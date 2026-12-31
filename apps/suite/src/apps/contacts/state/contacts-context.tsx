@@ -400,6 +400,8 @@ export function useAddressBook() {
     book: state.data.book,
     /** Where the address book is, or will be: the first change makes it. */
     bookUrl: controller.addressBookUrl,
+    canSelectBook: controller.canSelectBook,
+    selectBook: (url: string) => controller.selectBook(url),
     retry: () => controller.refresh(),
     discardQueued: () => controller.discardQueued(),
   };

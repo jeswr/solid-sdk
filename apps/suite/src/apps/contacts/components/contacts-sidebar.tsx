@@ -80,7 +80,7 @@ function EmailLabel({ people }: { people: readonly Snapshot<ContactData>[] }) {
 }
 
 export function ContactsSidebar() {
-  const { bookUrl, status, data, allGroups } = useAddressBook();
+  const { bookUrl, status, data, allGroups, canSelectBook, selectBook } = useAddressBook();
   const groups = useGroups();
   const mutations = useContactMutations();
   const { stars } = useStarred();
@@ -127,6 +127,21 @@ export function ContactsSidebar() {
   );
   return (
     <div className="con-sidebar">
+      {pathname === "/contacts" && data.books && data.books.length > 1 && (
+        <select
+          className="con-select"
+          aria-label="Address book"
+          disabled={!canSelectBook}
+          value={bookUrl}
+          onChange={(event) => void selectBook(event.target.value)}
+        >
+          {data.books.map(({ url, title }) => (
+            <option key={url} value={url}>
+              {title}
+            </option>
+          ))}
+        </select>
+      )}
       <Button asChild>
         <Link href="/contacts/new">
           <Plus size={18} aria-hidden="true" />

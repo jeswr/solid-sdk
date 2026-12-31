@@ -137,6 +137,7 @@ export class MergeChangedError extends Error {
 
 export interface ContactsData {
   book: Snapshot<AddressBookData> | null;
+  books?: { url: string; title: string }[];
   people: Snapshot<ContactData>[];
   groups: Snapshot<ContactGroupData>[];
   /** App-managed trash, newest first. Trashed contacts are in no other list. */
@@ -474,6 +475,7 @@ export class ContactsController {
   private indexRefused = false;
   private indexUrl: string;
   private bookUrl: string;
+  private selectedBook?: string;
   private registrationPending = false;
   private runner: IntentRunner;
   private journals = new Map<string, IntentJournal>();
@@ -520,6 +522,32 @@ export class ContactsController {
   /** Where the address book is, or will be once the first change makes it. */
   get addressBookUrl() {
     return this.baseline.book?.url ?? this.bookUrl;
+  }
+  get canSelectBook() {
+    const state = this.current;
+    return (
+      state.status === "ready" &&
+      this.online &&
+      !state.offline &&
+      !state.saving &&
+      !state.queued &&
+      !state.unfinished
+    );
+  }
+  /** Only a book already discovered in this pod can be selected. */
+  async selectBook(url: string) {
+    if (!this.canSelectBook || !this.baseline.books?.some((book) => book.url === url)) return;
+    this.selectedBook = url;
+    this.indexRefused = false;
+    this.loaded = false;
+    this.publish();
+    await this.refresh();
+    if (this.loadError !== undefined) {
+      // A failed switch leaves the previous list and its write destination together.
+      this.selectedBook = this.bookUrl = this.addressBookUrl;
+      this.loaded = true;
+      this.publish();
+    }
   }
   /** Requests that could not reach the pod at all (fetch's own `TypeError`). */
   private networkFailures = 0;
@@ -608,6 +636,7 @@ export class ContactsController {
     this.indexUrl = this.model.transport.url(index ?? this.indexUrl);
     // The first book found opens while discovery looks for the rest.
     let opening: Opening | undefined;
+    const books: NonNullable<ContactsData["books"]> = [];
     try {
       // AddressBook registrations precede the potentially large Individual containers. Discovery
       // is bounded independently of the full people index load and reports truncation to the UI.
@@ -617,6 +646,7 @@ export class ContactsController {
         undefined,
         undefined,
         (document) => {
+          if (this.selectedBook && this.selectedBook !== document.url) return;
           const opened = (async () => this.openBook(this.model.addressBook(document)))();
           opened.catch(() => {});
           opening = { url: document.url, opened };
@@ -625,10 +655,15 @@ export class ContactsController {
             () => [],
           );
         },
+        (url, title) => books.push({ url, title }),
       );
-      this.bookUrl = this.model.transport.url(found.books[0] ?? (await this.unregisteredBook()));
+      const queued = this.outbox?.list()[0]?.url;
+      const waiting =
+        queued && books.find(({ url }) => isWithinPodScope(new URL(".", url).href, queued));
+      const selected = waiting || books.find(({ url }) => url === this.selectedBook);
+      this.bookUrl = selected?.url ?? books[0]?.url ?? (await this.unregisteredBook());
       this.registrationPending = !found.books.length;
-      return { ...found, opening };
+      return { ...found, books, opening };
     } catch (error) {
       if (error instanceof RdfFetchError && error.status === 404) {
         this.registrationPending = true;
@@ -752,6 +787,7 @@ export class ContactsController {
         ? await this.discover()
         : {
             flat: this.baseline.flat,
+            ...(this.baseline.books && { books: this.baseline.books }),
             incomplete: this.baseline.incomplete,
             opening: undefined,
           };

@@ -84,12 +84,18 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
 }));
 
 import { toast } from "@jeswr/suite-ui";
+import { Store } from "n3";
 import { ContactDuplicates } from "../src/apps/contacts/components/contact-duplicates";
 import { ContactEditor } from "../src/apps/contacts/components/contact-form";
 import { ContactImport } from "../src/apps/contacts/components/contact-import";
 import { insideStorage } from "../src/apps/contacts/components/contact-profile";
 import { ContactsApp } from "../src/apps/contacts/components/contacts-app";
-import type { ContactData } from "../src/apps/contacts/lib/model";
+import {
+  buildAddressBook,
+  type ContactData,
+  discoverContacts,
+  registerAddressBook,
+} from "../src/apps/contacts/lib/model";
 import { ContactsModel } from "../src/apps/contacts/lib/model/book";
 import { useAddressBook } from "../src/apps/contacts/state/contacts-context";
 import {
@@ -1190,6 +1196,40 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     ).not.toContain("Starred");
     await click(star as Element);
     expect(star?.getAttribute("aria-pressed")).toBe("false");
+    await view.unmount();
+  });
+  it("offers a choice of private address books when another app has made one", async () => {
+    const view = await setup();
+    const selector = '.con-sidebar select[aria-label="Address book"]';
+    expect(view.host.querySelector(selector)).toBeNull();
+    const book = `${DEMO_ROOT}Music/index.ttl`;
+    const model = new ContactsModel(view.fetch, DEMO_ROOT);
+    await act(async () => {
+      await model.transport.commit([
+        { url: book, dataset: buildAddressBook(book, { title: "Music" }), etag: null },
+        { url: new URL("people.ttl", book).href, dataset: new Store(), etag: null },
+        { url: new URL("groups.ttl", book).href, dataset: new Store(), etag: null },
+      ]);
+      await registerAddressBook(
+        model,
+        `${DEMO_ROOT}settings/privateTypeIndex.ttl`,
+        undefined,
+        book,
+      );
+      await env.refresh();
+    });
+    expect(
+      (await discoverContacts(model, `${DEMO_ROOT}settings/privateTypeIndex.ttl`)).books,
+    ).toContain(`${book}#this`);
+    await settle(() => expect(view.host.querySelector(selector)?.textContent).toContain("Music"));
+    const select = view.host.querySelector<HTMLSelectElement>(selector);
+    if (!select) throw new Error("Missing book choice");
+    await act(async () => {
+      select.value = book;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await settle(() => expect(view.host.textContent).toContain("No contacts yet"));
+    expect(view.host.querySelector<HTMLSelectElement>(selector)?.value).toBe(book);
     await view.unmount();
   });
   it("dismisses the message about contacts saved elsewhere without moving any contacts", async () => {

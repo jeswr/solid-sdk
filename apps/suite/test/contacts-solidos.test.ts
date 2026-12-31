@@ -452,9 +452,8 @@ test("a group repair on CSS 7 without a PUT ETag reloads the revision before the
   );
 });
 
-async function solidOSDevice(pod: MemoryPod) {
+async function solidOSDevice(pod: MemoryPod, storage = new MemoryIntentStorage()) {
   listContainers(pod);
-  const storage = new MemoryIntentStorage();
   const controller = new ContactsController(
     pod.fetch,
     ROOT,
@@ -534,5 +533,78 @@ describe("making and extending a SolidOS address book", () => {
     controller.setOnline(true);
     await vi.waitFor(() => expect(pod.files.has(id.slice(0, -5))).toBe(true));
     await vi.waitFor(() => expect(controller.getSnapshot().queued).toBeUndefined());
+  });
+});
+
+describe("choosing one of several registered books", () => {
+  async function twoBooks() {
+    const { pod, model } = await orchardPod();
+    await model.createAddressBook({ title: "Music" });
+    await registerAddressBook(model, INDEX);
+    const id = await model.createContact(await model.loadAddressBook(), { name: "Holly" });
+    const controller = await solidOSDevice(pod);
+    return { pod, model, id, controller };
+  }
+
+  test("reads and edits the chosen book, including after a refresh", async () => {
+    const { pod, controller, id, model } = await twoBooks();
+    expect(controller.getSnapshot().data.books).toEqual([
+      { url: orchard, title: "Personal contacts" },
+      { url: model.bookUrl, title: "Music" },
+    ]);
+    const other = new Map([...pod.files].filter(([url]) => url.startsWith(folder)));
+    await controller.selectBook(model.bookUrl);
+    expect(controller.addressBookUrl).toBe(model.bookUrl);
+    await controller.update(id, { name: "Holly Tree" });
+    await controller.refresh();
+    expect(controller.getSnapshot().data.people.map((p) => p.data.name)).toEqual(["Holly Tree"]);
+    expect((await model.loadContact(id)).data.name).toBe("Holly Tree");
+    expect(new Map([...pod.files].filter(([url]) => url.startsWith(folder)))).toEqual(other);
+    await controller.selectBook(orchard);
+    expect(controller.getSnapshot().data.people).toHaveLength(2);
+  });
+
+  test("does not open unregistered addresses or switch under an offline draft", async () => {
+    const { controller, pod, model } = await twoBooks();
+    const count = pod.requests.length;
+    await controller.selectBook("https://elsewhere.example/unknown/index.ttl");
+    expect(pod.requests).toHaveLength(count);
+    controller.setOnline(false);
+    await controller.create({ name: "Elm" });
+    await controller.selectBook(model.bookUrl);
+    expect(controller.addressBookUrl).toBe(orchard);
+    expect(controller.getSnapshot().queued).toBe(1);
+  });
+
+  test("keeps the first book as the write destination when the next one cannot open", async () => {
+    const { controller, model, pod } = await twoBooks();
+    pod.fail = (url, method) =>
+      url === `${ROOT}contacts/groups.ttl` && method === "GET"
+        ? new Response(null, { status: 403 })
+        : undefined;
+    await controller.selectBook(model.bookUrl);
+    expect(controller.getSnapshot().refreshError).toBeDefined();
+    expect(controller.addressBookUrl).toBe(orchard);
+    expect(await controller.create({ name: "Willow" })).toMatch(/\/Orchard\/Person\//);
+  });
+
+  test("opens the queued draft's book again even when it has no title", async () => {
+    const { model, pod } = await twoBooks();
+    const book = await model.loadAddressBook();
+    new ContactBook(`${book.url}#this`, book.dataset, DataFactory).title = undefined;
+    await pod.seedDataset(book.url, book.dataset);
+    const storage = new MemoryIntentStorage();
+    const controller = await solidOSDevice(pod, storage);
+    expect(controller.getSnapshot().data.books).toContainEqual({
+      url: book.url,
+      title: "/alice/contacts/",
+    });
+    await controller.selectBook(book.url);
+    controller.setOnline(false);
+    const id = await controller.create({ name: "Hannah" });
+    const again = await solidOSDevice(pod, storage);
+    expect(again.addressBookUrl).toBe(book.url);
+    await vi.waitFor(() => expect(again.getSnapshot().queued).toBeUndefined());
+    expect((await model.loadContact(id)).data.name).toBe("Hannah");
   });
 });
