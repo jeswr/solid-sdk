@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate; see docs/MODEL-PROVENANCE.md
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 import { describe, it, expect } from "vitest";
 import { parseRdf } from "@jeswr/fetch-rdf";
 import {
@@ -96,4 +97,35 @@ describe("groupsStore CRUD (I/O)", () => {
     groups = await store.list();
     expect(groups).toHaveLength(0);
   });
+});
+
+it("ignores foreign literal and blank friend values without erasing them", async () => {
+  const body = `@prefix foaf: <http://xmlns.com/foaf/0.1/>.
+    <${WEBID}> foaf:knows <${BOB}>, "Someone", [foaf:name "A friend"].
+    <${CAROL}> foaf:knows <${WEBID}>.`;
+  const writes: RequestInit[] = [];
+  const fetchImpl: typeof fetch = async (_input, init) => {
+    if (init?.method === "PUT") writes.push(init);
+    return new Response(body, {
+      headers: { "content-type": "text/turtle", etag: '"one"' },
+    });
+  };
+  expect(readKnows(WEBID, await parseRdf(body, "text/turtle"))).toEqual([BOB]);
+  expect(await addFriend({ webId: WEBID, friend: BOB, fetchImpl })).toEqual([BOB]);
+  expect(await removeFriend({ webId: WEBID, friend: CAROL, fetchImpl })).toEqual([BOB]);
+  expect(writes).toEqual([]);
+  expect(await addFriend({ webId: WEBID, friend: CAROL, fetchImpl })).toEqual([BOB, CAROL]);
+  expect(writes).toHaveLength(1);
+  expect(writes[0]?.redirect).toBe("error");
+  const written = await parseRdf(String(writes[0]?.body), "text/turtle");
+  expect(written.size).toBe(6);
+  expect(readKnows(CAROL, written)).toEqual([WEBID]);
+  expect(writes[0]?.body).toContain("Someone");
+  expect(writes[0]?.body).toContain("A friend");
+});
+
+it("refuses to update friends without a version for the card", async () => {
+  const fetchImpl: typeof fetch = async () =>
+    new Response("", { headers: { "content-type": "text/turtle" } });
+  await expect(addFriend({ webId: WEBID, friend: BOB, fetchImpl })).rejects.toThrow();
 });

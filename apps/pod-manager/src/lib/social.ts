@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate; see docs/MODEL-PROVENANCE.md
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 /**
  * Social depth — the `foaf:knows` friend list on the WebID profile, and
  * address-book **groups** (`vcard:Group`) stored alongside contacts.
@@ -23,12 +24,13 @@ import {
   OptionalAs,
   OptionalFrom,
   SetFrom,
+  TermAs,
+  TermFrom,
   TermWrapper,
 } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
 import { freshRdf } from "./rdf-read.js";
-import { writeResource } from "./pod-data.js";
-import { profileDocUrl, PROFILE_PREFIXES } from "./profile-edit.js";
+import { profileDocUrl, writeProfileCard } from "./profile-edit.js";
 import { createStore, type ProductivityStore, type StoreConfig } from "./productivity-store.js";
 
 const FOAF = "http://xmlns.com/foaf/0.1/";
@@ -57,7 +59,11 @@ export function readKnows(
   webId: string,
   dataset: import("@rdfjs/types").DatasetCore,
 ): string[] {
-  return [...new KnowsCard(webId, dataset, DataFactory).knows].sort();
+  const card = new KnowsCard(webId, dataset, DataFactory);
+  return [...SetFrom.subjectPredicate(card, `${FOAF}knows`, TermAs.term, TermFrom.itself)]
+    .filter((term) => term.termType === "NamedNode")
+    .map((term) => term.value)
+    .sort();
 }
 
 /**
@@ -94,9 +100,10 @@ async function mutateKnows(
   const docUrl = profileDocUrl(webId);
   const { dataset, etag } = await freshRdf(docUrl, fetchImpl);
   const card = new KnowsCard(webId, dataset, DataFactory);
+  const before = dataset.size;
   mutate(card.knows);
-  await writeResource(docUrl, dataset, { etag, fetchImpl, prefixes: PROFILE_PREFIXES });
-  return [...card.knows].sort();
+  if (dataset.size !== before) await writeProfileCard(docUrl, dataset, etag, fetchImpl);
+  return readKnows(webId, dataset);
 }
 
 // ---------------------------------------------------------------------------

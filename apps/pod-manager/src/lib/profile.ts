@@ -1,11 +1,11 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 /**
  * Profile reading — the WebID profile as a plain, serialisable shape the UI
  * can render directly (the UI layer never touches RDF; AGENTS.md Part 2
- * §Layering). Built on `@solid/object`'s `WebIdDataset` + the `ProfileAgent`
+ * §Layering). Built on the requested WebID and the `ProfileAgent`
  * rendering fallback chains.
  */
-import { WebIdDataset } from "@solid/object";
 import { DataFactory } from "n3";
 import { freshRdf } from "./rdf-read.js";
 import { ProfileAgent } from "./profile-agent.js";
@@ -38,7 +38,6 @@ export function readProfile(
   dataset: import("@rdfjs/types").DatasetCore,
 ): PodProfile {
   const agent = new ProfileAgent(webId, dataset, DataFactory);
-  const main = new WebIdDataset(dataset, DataFactory).mainSubject;
   const document = new URL(webId);
   document.hash = "";
   return {
@@ -48,7 +47,7 @@ export function readProfile(
     avatarUrl: agent.avatarUrl ?? undefined,
     bio: agent.bio ?? undefined,
     storages: [...agent.storageUrls],
-    issuers: [...(main?.oidcIssuer ?? [])],
+    issuers: [...agent.oidcIssuer],
   };
 }
 

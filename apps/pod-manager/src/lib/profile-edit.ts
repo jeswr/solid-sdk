@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate; see docs/MODEL-PROVENANCE.md
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 /**
  * Profile editing — read + edit the user's WebID profile *document* (the card).
  *
@@ -11,11 +12,11 @@
  *
  * What we edit (the WebID subject of the card):
  *   - name        — `vcard:fn` + `foaf:name` (kept in step so both ecosystems read it)
- *   - nickname    — `foaf:nick`
+ *   - nickname    — `vcard:nickname` + `foaf:nick`
  *   - photo       — `vcard:hasPhoto` (IRI)
  *   - role        — `vcard:role`
  *   - organisation— `vcard:organization-name`
- *   - pronouns    — `solid:preferredPronouns` (free-text)
+ *   - pronouns    — Solid subject and object pronouns and the older free text
  *   - description — `vcard:note`
  *   - homepage    — `foaf:homepage` (IRI)
  *
@@ -30,15 +31,9 @@
  * `foaf:knows` (the social graph) is handled in `social.ts`, which shares the
  * same read-modify-write discipline against the card.
  */
-import {
-  LiteralAs,
-  LiteralFrom,
-  NamedNodeAs,
-  NamedNodeFrom,
-  OptionalAs,
-  OptionalFrom,
-  TermWrapper,
-} from "@rdfjs/wrapper";
+import { isStrongEtag } from "@jeswr/pod-connectors/core/pod-writer-policy";
+import type { DatasetCore } from "@rdfjs/types";
+import { SetFrom, TermAs, TermFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
 import { freshRdf } from "./rdf-read.js";
 import { writeResource } from "./pod-data.js";
@@ -73,59 +68,95 @@ export interface EditableProfile {
  * editable fields are exposed; everything else on the subject is left alone.
  */
 export class ProfileCard extends TermWrapper {
+  private terms(predicate: string) {
+    return SetFrom.subjectPredicate(this, predicate, TermAs.term, TermFrom.itself);
+  }
+
+  private displayed(predicate: string, iri = false) {
+    return [...this.terms(predicate)].find((term) =>
+      iri
+        ? term.termType === "NamedNode"
+        : term.termType === "Literal" &&
+          (term.language || term.datatype.value === "http://www.w3.org/2001/XMLSchema#string"),
+    );
+  }
+
+  /** Edit just the displayed value. Other languages and other term kinds stay in the card. */
+  private replace(predicate: string, value: string | undefined, iri = false) {
+    const previous = this.displayed(predicate, iri);
+    if (previous?.value === value) return;
+    const terms = this.terms(predicate);
+    if (previous) terms.delete(previous);
+    if (value !== undefined) {
+      const language = previous?.termType === "Literal" ? previous.language : undefined;
+      terms.add(iri ? DataFactory.namedNode(value) : DataFactory.literal(value, language || undefined));
+    }
+  }
+
   get vcardFn(): string | undefined {
-    return OptionalFrom.subjectPredicate(this, `${VCARD}fn`, LiteralAs.string);
+    return this.displayed(`${VCARD}fn`)?.value;
   }
   set vcardFn(v: string | undefined) {
-    OptionalAs.object(this, `${VCARD}fn`, v, LiteralFrom.string);
+    this.replace(`${VCARD}fn`, v);
   }
   get foafName(): string | undefined {
-    return OptionalFrom.subjectPredicate(this, `${FOAF}name`, LiteralAs.string);
+    return this.displayed(`${FOAF}name`)?.value;
   }
   set foafName(v: string | undefined) {
-    OptionalAs.object(this, `${FOAF}name`, v, LiteralFrom.string);
+    this.replace(`${FOAF}name`, v);
   }
   get nickname(): string | undefined {
-    return OptionalFrom.subjectPredicate(this, `${FOAF}nick`, LiteralAs.string);
+    return this.displayed(`${VCARD}nickname`)?.value ?? this.displayed(`${FOAF}nick`)?.value;
   }
   set nickname(v: string | undefined) {
-    OptionalAs.object(this, `${FOAF}nick`, v, LiteralFrom.string);
+    const old = this.displayed(`${FOAF}nick`)?.value;
+    if (!old || old === this.nickname) this.replace(`${FOAF}nick`, v);
+    this.replace(`${VCARD}nickname`, v);
   }
   get photo(): string | undefined {
-    return OptionalFrom.subjectPredicate(this, `${VCARD}hasPhoto`, NamedNodeAs.string);
+    return this.displayed(`${VCARD}hasPhoto`, true)?.value;
   }
   set photo(v: string | undefined) {
-    OptionalAs.object(this, `${VCARD}hasPhoto`, v, NamedNodeFrom.string);
+    this.replace(`${VCARD}hasPhoto`, v, true);
   }
   get role(): string | undefined {
-    return OptionalFrom.subjectPredicate(this, `${VCARD}role`, LiteralAs.string);
+    return this.displayed(`${VCARD}role`)?.value;
   }
   set role(v: string | undefined) {
-    OptionalAs.object(this, `${VCARD}role`, v, LiteralFrom.string);
+    this.replace(`${VCARD}role`, v);
   }
   get organisation(): string | undefined {
-    return OptionalFrom.subjectPredicate(this, `${VCARD}organization-name`, LiteralAs.string);
+    return this.displayed(`${VCARD}organization-name`)?.value;
   }
   set organisation(v: string | undefined) {
-    OptionalAs.object(this, `${VCARD}organization-name`, v, LiteralFrom.string);
+    this.replace(`${VCARD}organization-name`, v);
   }
   get pronouns(): string | undefined {
-    return OptionalFrom.subjectPredicate(this, `${SOLID}preferredPronouns`, LiteralAs.string);
+    const subject = this.displayed(`${SOLID}preferredSubjectPronoun`)?.value;
+    const object = this.displayed(`${SOLID}preferredObjectPronoun`)?.value;
+    const original = this.displayed(`${SOLID}preferredPronouns`)?.value;
+    if (!subject) return original;
+    const parts = original?.split("/").map(clean);
+    if (parts && parts.length > 2 && parts[0] === subject && parts[1] === object) return original;
+    return object ? `${subject}/${object}` : subject;
   }
   set pronouns(v: string | undefined) {
-    OptionalAs.object(this, `${SOLID}preferredPronouns`, v, LiteralFrom.string);
+    const [subject, object] = v?.split("/").map(clean) ?? [];
+    this.replace(`${SOLID}preferredSubjectPronoun`, subject);
+    this.replace(`${SOLID}preferredObjectPronoun`, object);
+    this.replace(`${SOLID}preferredPronouns`, v);
   }
   get description(): string | undefined {
-    return OptionalFrom.subjectPredicate(this, `${VCARD}note`, LiteralAs.string);
+    return this.displayed(`${VCARD}note`)?.value;
   }
   set description(v: string | undefined) {
-    OptionalAs.object(this, `${VCARD}note`, v, LiteralFrom.string);
+    this.replace(`${VCARD}note`, v);
   }
   get homepage(): string | undefined {
-    return OptionalFrom.subjectPredicate(this, `${FOAF}homepage`, NamedNodeAs.string);
+    return this.displayed(`${FOAF}homepage`, true)?.value;
   }
   set homepage(v: string | undefined) {
-    OptionalAs.object(this, `${FOAF}homepage`, v, NamedNodeFrom.string);
+    this.replace(`${FOAF}homepage`, v, true);
   }
 }
 
@@ -145,7 +176,7 @@ export function profileDocUrl(webId: string): string {
 /** Read the editable fields off an already-parsed profile dataset (pure). */
 export function readEditableProfile(
   webId: string,
-  dataset: import("@rdfjs/types").DatasetCore,
+  dataset: DatasetCore,
 ): EditableProfile {
   const card = new ProfileCard(webId, dataset, DataFactory);
   // Name display follows the read fallback chain (vcard:fn → foaf:name) so the
@@ -164,26 +195,27 @@ export function readEditableProfile(
 
 /**
  * Apply the editable fields onto the WebID subject of a profile dataset,
- * in place. Empty fields clear their triple; name is written to BOTH `vcard:fn`
- * and `foaf:name` so every reader (Solid + FOAF apps) sees it. Pure mutation —
+ * in place. Omitted fields are left as they are. Empty fields clear a value.
+ * Keep matching name aliases together, preserving distinct names. Pure mutation —
  * the caller owns the I/O.
  */
 export function applyEditableProfile(
   webId: string,
-  dataset: import("@rdfjs/types").DatasetCore,
+  dataset: DatasetCore,
   edit: EditableProfile,
 ): void {
   const card = new ProfileCard(webId, dataset, DataFactory);
   const name = clean(edit.name);
-  card.vcardFn = name;
-  card.foafName = name;
-  card.nickname = clean(edit.nickname);
-  card.photo = clean(edit.photo);
-  card.role = clean(edit.role);
-  card.organisation = clean(edit.organisation);
-  card.pronouns = clean(edit.pronouns);
-  card.description = clean(edit.description);
-  card.homepage = clean(edit.homepage);
+  const displayed = card.vcardFn ?? card.foafName;
+  if (name !== clean(displayed)) {
+    if (!card.foafName || card.foafName === displayed) card.foafName = name;
+    card.vcardFn = name;
+  }
+  for (const field of [
+    "nickname", "photo", "role", "organisation", "pronouns", "description", "homepage",
+  ] as const) {
+    if (field in edit && clean(card[field]) !== clean(edit[field])) card[field] = clean(edit[field]);
+  }
 }
 
 /**
@@ -231,13 +263,26 @@ export async function saveProfile(opts: {
   const { webId, edit, fetchImpl } = opts;
   const docUrl = profileDocUrl(webId);
   const { dataset, etag: freshEtag } = await freshRdf(docUrl, fetchImpl);
+  const before = [...dataset];
   applyEditableProfile(webId, dataset, edit);
+  if (before.length === dataset.size && before.every((quad) => dataset.has(quad)))
+    return { etag: freshEtag };
+  return writeProfileCard(docUrl, dataset, opts.etag ?? freshEtag, fetchImpl);
+}
+
+/** A card can also contain other people's data or linked lists. Never flatten a named graph. */
+export function writeProfileCard(
+  docUrl: string,
+  dataset: DatasetCore,
+  etag: string | null,
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<{ etag: string | null }> {
+  if (!isStrongEtag(etag)) throw new Error("The profile has no version. Reload and try again.");
+  if ([...dataset].some((quad) => quad.graph.termType !== "DefaultGraph"))
+    throw new Error("This profile contains named graphs. It cannot be saved as Turtle.");
   return writeResource(docUrl, dataset, {
-    // Prefer the caller's loaded ETag so a change since load triggers a 412;
-    // fall back to the re-read ETag (best-effort) when none was loaded — never
-    // write unconditionally.
-    etag: opts.etag ?? freshEtag,
-    fetchImpl,
+    etag,
+    fetchImpl: (input, init) => fetchImpl(input, { ...init, redirect: "error" }),
     prefixes: PROFILE_PREFIXES,
   });
 }
