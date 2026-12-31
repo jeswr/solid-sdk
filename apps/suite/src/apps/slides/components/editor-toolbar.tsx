@@ -23,6 +23,7 @@ import {
   RadioGroupItem,
   Separator,
 } from "@jeswr/suite-ui";
+import { TextSelection } from "@tiptap/pm/state";
 import { type Editor, useEditorState } from "@tiptap/react";
 import {
   Bold,
@@ -71,6 +72,29 @@ import {
 } from "./slide-choices";
 import { TextColourTool } from "./text-colour";
 import type { ObjectEditing } from "./use-objects";
+
+// Shift+Arrow can be followed by a shortcut or a tap before the browser sends
+// selectionchange. Once focus leaves, the editor ignores that delayed event.
+function rememberSelection(editor: Editor | null) {
+  if (!editor || editor.isDestroyed) return;
+  const { view } = editor;
+  const { selection, doc } = view.state;
+  if (view.composing || !view.hasFocus() || !(selection instanceof TextSelection)) return;
+  const range = view.dom.ownerDocument.getSelection();
+  if (
+    !range?.anchorNode ||
+    !range.focusNode ||
+    !view.dom.contains(range.anchorNode) ||
+    !view.dom.contains(range.focusNode)
+  )
+    return;
+  const anchor = view.posAtDOM(range.anchorNode, range.anchorOffset, 1);
+  const head = view.posAtDOM(range.focusNode, range.focusOffset, 1);
+  if (anchor === selection.anchor && head === selection.head) return;
+  view.dispatch(
+    view.state.tr.setSelection(TextSelection.between(doc.resolve(anchor), doc.resolve(head))),
+  );
+}
 
 /** Pressing a toolbar button leaves the cursor where it is in the text. */
 const keepCursor = (event: { preventDefault: () => void }) => event.preventDefault();
@@ -528,12 +552,8 @@ export function EditorToolbar({
         return;
       if (event.altKey && event.key === "F10" && editor.view.dom.contains(event.target)) {
         event.preventDefault();
-        // Shift and an arrow can change the native selection just before this key.
-        // Give the editor its selectionchange before moving focus out of the field.
-        requestAnimationFrame(() => {
-          if (!editor.isDestroyed && editor.view.hasFocus())
-            row.querySelector<HTMLButtonElement>('[data-sld-ink="textColour"]')?.focus();
-        });
+        rememberSelection(editor);
+        row.querySelector<HTMLButtonElement>('[data-sld-ink="textColour"]')?.focus();
       } else if (event.key === "Escape" && row.contains(event.target)) {
         event.preventDefault();
         editor.view.focus();
@@ -554,7 +574,13 @@ export function EditorToolbar({
     run?.();
   };
   return (
-    <div ref={bar} className="sld-toolbar" role="toolbar" aria-label="Editing">
+    <div
+      ref={bar}
+      className="sld-toolbar"
+      role="toolbar"
+      aria-label="Editing"
+      onPointerDownCapture={() => rememberSelection(editor)}
+    >
       <Tool
         label="Undo"
         keys="Ctrl Z"

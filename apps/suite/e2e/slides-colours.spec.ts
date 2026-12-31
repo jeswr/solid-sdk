@@ -67,6 +67,7 @@ test("a word keeps its colours when the presentation is saved, reopened and show
   await page.keyboard.press("Escape");
   await expect(line).toBeFocused();
   await expect(line.locator("span[data-sld-colour]")).toHaveCount(0);
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("garden");
   await tool(page, "Text colour").click();
   await blue.click();
   await expect(line).toBeFocused();
