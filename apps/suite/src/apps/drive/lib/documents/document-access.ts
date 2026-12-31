@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 /** Change the person in the app that owns the document, including its other files. */
 import { shareRoleRank, sharingGrantPolicy } from "@jeswr/suite-ui/sharing";
 import { appFolderFetch } from "@/lib/app-folder";
 import type { PodSession } from "@/lib/session/pod-session";
 import type { InsideAccess } from "../../../../shell/share/inside-access";
 import type { SharingAdapter, SharingState } from "../../../../shell/share/types";
+import type { DocumentChoice } from "../../../docs/lib/sharing/identity";
 import type { CommentRoles } from "../../../slides/lib/data/comment-access";
 import type { DocumentApp } from "../client/client";
 import { DriveSharingAdapter } from "../sharing/share-adapter";
@@ -15,6 +17,8 @@ export interface FolderDocument {
   readonly url: string;
   readonly name: string;
   readonly app: DocumentApp;
+  /** Absent on older reminders. An address alone cannot authorise a change. */
+  readonly identity?: DocumentChoice;
 }
 
 export interface PersonChange {

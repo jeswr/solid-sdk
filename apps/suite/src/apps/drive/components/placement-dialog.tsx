@@ -27,7 +27,7 @@ import {
 } from "../state/placement-offers";
 import { sharePlacement } from "../state/share-placement";
 import type { PlacementNotice } from "./placement-offers";
-import { DocumentNames, DocumentScope } from "./share-folder";
+import { DocumentNames, DocumentScope, UnconfirmedSelection } from "./share-folder";
 
 function MissedNotice({ offer }: { offer: Placement }) {
   const [copied, setCopied] = useState<boolean>();
@@ -86,7 +86,10 @@ export default function PlacementDialog(props: Props) {
   if (!notice || opened) return <Question {...props} />;
 
   const single = offer.documents.length === 1 ? offer.documents[0] : undefined;
-  const current = single && single.url === notice.documentUrl;
+  const current =
+    single &&
+    single.url === notice.documentUrl &&
+    single.identity?.instanceId === notice.instanceId;
   return (
     <div className="flex items-center justify-center gap-3 bg-muted px-3 py-1 text-sm print:hidden">
       <Folder aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
@@ -186,14 +189,21 @@ function Question({ offer, session, notice }: Props) {
             Couldn't check who can open the folder. Document access hasn't changed.
           </p>
         ) : retry ? (
-          retry.map(({ change, documents }) => (
+          retry.map(({ change, documents, unconfirmed }) => (
             <div key={change.webId}>
-              <p role="alert">
-                Couldn't confirm access for <bdi>{change.webId}</bdi> as{" "}
-                {change.role === "editor" ? "an editor" : "a viewer"}. Check the folder if their
-                role has changed.
-              </p>
-              <DocumentNames documents={documents} />
+              <UnconfirmedSelection documents={documents} unconfirmed={unconfirmed} />
+              {unconfirmed?.length !== documents.length && (
+                <>
+                  <p role="alert">
+                    Couldn't confirm access for <bdi>{change.webId}</bdi> as{" "}
+                    {change.role === "editor" ? "an editor" : "a viewer"}. Check the folder if their
+                    role has changed.
+                  </p>
+                  <DocumentNames
+                    documents={documents.filter(({ url }) => !unconfirmed?.includes(url))}
+                  />
+                </>
+              )}
             </div>
           ))
         ) : (

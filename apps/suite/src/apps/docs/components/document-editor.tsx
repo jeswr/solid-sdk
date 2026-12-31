@@ -364,6 +364,11 @@ function HydratedEditor({
     runtime.online,
     runtime.readOnly,
     runtime.collaboration?.mode === "live",
+    runtime.stored && {
+      instanceId: runtime.stored.data.instanceId,
+      creator: runtime.stored.data.creator,
+      etag: runtime.stored.etag,
+    },
   );
   // What the controls show. An unchanged value leaves them, and this component, alone.
   const [formatting, setFormatting] = useState("");
@@ -1200,6 +1205,7 @@ function HydratedEditor({
           notice={{
             documentUrl: runtime.stored?.url,
             documentTitle: runtime.stored?.data.title,
+            instanceId: runtime.stored?.data.instanceId,
             onReturn: () => {
               if (editor) focusDocument(editor, { scrollIntoView: false });
             },

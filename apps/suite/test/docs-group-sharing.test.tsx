@@ -1,8 +1,11 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
 import { ownerPolicy, writeWac } from "@jeswr/pod-access";
 import { readGrants, readScopedGrants } from "@jeswr/pod-access/roles";
+import { serializeTurtle } from "@jeswr/solid-docs";
+import { buildDocument } from "@jeswr/solid-docs/document";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   cleanup,
@@ -53,6 +56,54 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+it("keeps a selected group with the document shown when Share opened", async () => {
+  const pod = createDemoPod({
+    root: DEMO_ROOT,
+    seed: await buildDemoSeed(Date.now(), { calendar: false }),
+  });
+  const session = { fetch: pod.fetch, storageUrl: DEMO_ROOT, webId: DEMO_WEBID };
+  const group = await (await groupDirectory(session)).create("Readers", []);
+  render(<DocsSharing session={session} />);
+  const share = screen.getByRole("button", { name: "Share" });
+  await waitFor(() => expect(share.getAttribute("aria-disabled")).toBe("false"));
+  fireEvent.click(share);
+  const picker = await screen.findByRole("combobox", { name: "Add people" });
+  await waitFor(() => expect(picker.matches(":disabled")).toBe(false));
+  fireEvent.focus(picker);
+  fireEvent.change(picker, { target: { value: "Readers" } });
+  fireEvent.click(await screen.findByRole("option", { name: /Readers/ }));
+  const replacement = buildDocument(layout.resource, {
+    ...layout,
+    title: "Replacement",
+    instanceId: "other",
+    creator: DEMO_WEBID,
+  });
+  expect(
+    (
+      await pod.fetch(layout.resource, {
+        method: "PUT",
+        headers: { "content-type": "text/turtle" },
+        body: await serializeTurtle(replacement),
+      })
+    ).ok,
+  ).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: "Remove group access" }) ||
+        screen.queryByText(/couldn't be fully saved|same document/i),
+    ).toBeTruthy(),
+  );
+  for (const url of [layout.resource, layout.container]) {
+    const { grants } = await readGrants(url, {
+      fetch: session.fetch,
+      root: DEMO_ROOT,
+      kind: url.endsWith("/") ? "folder" : "resource",
+    });
+    expect(grants.some(({ agent }) => agent.type === "group" && agent.id === group.id)).toBe(false);
+  }
 });
 
 it.each([

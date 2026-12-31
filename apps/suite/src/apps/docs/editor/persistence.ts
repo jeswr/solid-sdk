@@ -1671,7 +1671,7 @@ export class DocumentPersistence {
     writtenTitle: string | undefined,
     sequence: number,
   ) {
-    updatePlacementTitle(this.session, stored.url, stored.data.title);
+    updatePlacementTitle(this.session, stored.url, stored.data.title, stored.data.instanceId);
     this.titleState =
       writtenTitle === stored.data.title
         ? acknowledgeTitle(this.currentTitleState(), stored.data.title, sequence)

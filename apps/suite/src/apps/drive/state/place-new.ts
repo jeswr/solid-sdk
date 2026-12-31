@@ -6,7 +6,9 @@ import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { toast } from "@jeswr/suite-ui";
 import { decodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
+import type { DocumentChoice } from "../../docs/lib/sharing/identity";
 import { createSolidDriveClient } from "../lib/client/client";
+import { captureSelection } from "../lib/documents/folder-selection";
 import { mayAddTo } from "../lib/documents/rules";
 import { isAnswer, placeDocument } from "../lib/documents/shortcuts";
 import { offerPlacement } from "./placement-offers";
@@ -16,7 +18,7 @@ export async function placeNewDocument(
   folderRef: string,
   url: string,
   title?: string,
-  retryDraft?: (pending: boolean) => Promise<void>,
+  draft?: { identity: DocumentChoice; retry(pending: boolean): Promise<void> },
 ): Promise<"added" | "retry" | "unavailable"> {
   const mayFinish = () => (session.canFinishSave ?? session.active)?.() !== false;
   if (!mayFinish()) return "retry";
@@ -39,14 +41,22 @@ export async function placeNewDocument(
       webId,
       fetch: createPodScopedFetch(storageUrl, { fetch: session.fetch }),
     });
+    const { identity } = draft ?? (await captureSelection(client, url, "docs"));
+    if (!mayFinish()) return "retry";
     const made = await placeDocument(client, folder, { url, title });
     // A link and its target have separate access rules. Offering to share the document
     // must never delay or repeat a successful placement.
     // With an outstanding draft, this can be the first confirmation of a
     // successful write whose reply was lost. Its lock and marker make it one offer.
-    if (!made.already || retryDraft)
+    if (!made.already || draft)
       void offerPlacement(session, folder, [
-        { url, shortcut: made.url, name: title || "Untitled document", app: "docs" },
+        {
+          url,
+          shortcut: made.url,
+          name: title || "Untitled document",
+          app: "docs",
+          ...(identity && { identity }),
+        },
       ]);
     return "added";
   } catch (error) {
@@ -66,8 +76,8 @@ export async function placeNewDocument(
           // action once. A further failure offers its own retry.
           if (!pending) spent = true;
           // The draft may have been finished in another tab, or its editor closed.
-          if (retryDraft)
-            return retryDraft(pending).catch(() => {
+          if (draft)
+            return draft.retry(pending).catch(() => {
               if (mayFinish())
                 toast.error("Couldn’t check this draft. Open Drive to check the folder.");
             });

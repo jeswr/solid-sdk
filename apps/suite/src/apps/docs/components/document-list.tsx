@@ -651,6 +651,7 @@ function AccountDocuments({ session }: { session: PodSession }) {
           <ShareDocument
             url={sharing.url}
             title={sharing.title}
+            choice={sharing}
             session={session}
             onClose={() => setSharing(null)}
             onCloseAutoFocus={() => focusFallback()?.focus()}

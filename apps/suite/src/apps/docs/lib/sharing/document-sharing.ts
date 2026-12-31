@@ -1,4 +1,5 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2-Astra
@@ -31,10 +32,16 @@ import {
   validator,
 } from "../../../drive/lib/sharing/verify";
 import { sharedSnapshotLabel } from "../../../drive/lib/view/sharing-summary";
-import { parseDocument } from "../model/document";
 import { docContainerUrls } from "../model/layout";
-import { DOCUMENT_BUDGET, writeRdf } from "../model/rdf-io";
+import { writeRdf } from "../model/rdf-io";
 import { commentGroupPart } from "./comment-role";
+import {
+  forDocument,
+  readForSharing,
+  type SharingIdentity,
+  sameChoice,
+  UnconfirmedDocument,
+} from "./identity";
 
 export const DOCUMENT_PARTS_DIFFER =
   "Some parts of this document are shared differently. Saving will make them match.";
@@ -49,6 +56,7 @@ interface DocumentPart extends SharingSnapshot {
   readonly comments?: ScopedSharingSnapshot;
 }
 export interface DocumentSharingSnapshot extends SharingSnapshot {
+  readonly identity: SharingIdentity;
   readonly annotationAuthors?: ReadonlyMap<string, string>;
   readonly companions: readonly DocumentPart[];
   readonly pins: ReadonlyMap<string, string>;
@@ -232,14 +240,17 @@ export async function checkCompanionLinks(
   resource: string,
   container: string,
 ) {
+  return (await checkDocument(session, resource, container)).hasCompanionLinks;
+}
+
+async function checkDocument(session: SharingSession, resource: string, container: string) {
   let links: (string | undefined)[];
+  let identity: SharingIdentity;
   try {
-    const { dataset } = await fetchRdf(resource, {
-      ...DOCUMENT_BUDGET,
-      fetch: refuseRedirects(session.fetch),
-    });
-    const document = parseDocument(resource, dataset);
-    if (!document) throw new SharingError(NOT_A_COMPANION);
+    const result = await readForSharing(session, resource);
+    if (!result) throw new SharingError(NOT_A_COMPANION);
+    const { data: document } = result;
+    identity = result.identity;
     links = [document.updateLog, document.assets, document.comments];
   } catch (cause) {
     if (cause instanceof SharingError) throw cause;
@@ -252,7 +263,7 @@ export async function checkCompanionLinks(
     (links[2] !== undefined && links[2] !== docContainerUrls(resource).comments)
   )
     throw new SharingError(NOT_A_COMPANION);
-  return links.some((link) => link !== undefined);
+  return { identity, hasCompanionLinks: links.some((link) => link !== undefined) };
 }
 
 function scopePart(scopes: ScopedSharingSnapshot, scope: "folder" | "contents"): SharingSnapshot {
@@ -303,7 +314,7 @@ export async function loadDocumentSharing(
     }
     return part;
   };
-  const hasCompanionLinks = await checkCompanionLinks(listing, resource, layout.container);
+  const { identity, hasCompanionLinks } = await checkDocument(listing, resource, layout.container);
   const main = await load(resource);
   const companions = [await load(layout.container)];
   // Docs creates the companion containers lazily, and a member shared from Drive keeps
@@ -358,9 +369,12 @@ export async function loadDocumentSharing(
       ? [`${DOCUMENT_GROUPS_DIFFER} Shared differently: ${name(groupsDiffer)}.`]
       : []),
   ].join(" ");
+  const groupSession = forDocument(listing, identity);
   return {
     ...main,
-    ...(posters.size > 0 && { groupPart: commentGroupPart(listing, layout.comments) }),
+    identity,
+    groupSession,
+    ...(posters.size > 0 && { groupPart: commentGroupPart(groupSession, layout.comments) }),
     state,
     companions,
     annotationAuthors,
@@ -513,6 +527,15 @@ export async function applyDocumentSharing(
   const document = snapshot as DocumentSharingSnapshot;
   if (!document.canManage)
     throw new SharingError(document.readOnly ?? "Only an owner can change sharing");
+  const { identity } = document;
+  if (
+    !identity ||
+    identity.resource !== document.resource ||
+    identity.owner !== session.webId ||
+    identity.storageUrl !== session.storageUrl
+  )
+    throw new UnconfirmedDocument();
+  const checked = forDocument(session, identity);
   if (document.repairFirst && signature(selection) !== signature(document.state))
     throw new SharingError(REPAIR_FIRST);
   const [container, ...children] = document.companions;
@@ -547,10 +570,11 @@ export async function applyDocumentSharing(
     const url = docContainerUrls(document.resource).comments;
     assertWithinPodScope(session.storageUrl, url);
     await writeRdf(url, new Store(), {
-      fetchImpl: refuseRedirects(session.fetch),
+      fetchImpl: refuseRedirects(checked.fetch),
       createOnly: true,
     });
     const fresh = await loadDocumentSharing(session, document.resource);
+    if (!sameChoice(identity, fresh.identity)) throw new UnconfirmedDocument();
     if (
       !fresh.companions.some((part) => part.comments) ||
       [...document.pins].some(([key, tag]) => fresh.pins.get(key) !== tag)
@@ -561,7 +585,7 @@ export async function applyDocumentSharing(
   // Refreshing a descendant after our parent write must not rebase over somebody else's
   // edits. Pin every access-document GET; only our accepted conditional PUTs advance pins.
   const pins = new Map(document.pins);
-  const pinned = pinFetch(session.fetch, pins);
+  const pinned = pinFetch(checked.fetch, pins);
   // A server may accept a PUT without an ETag (CSS does). The next read of that document
   // is then the adapter's own verified reload, which must match the selection; it sets
   // the pin, and every later read must match it.
@@ -621,6 +645,7 @@ export async function applyDocumentSharing(
     confirmed.push(`document access matches the selection (${main.resource})`);
     active = "final verification of all document parts";
     const fresh = await loadDocumentSharing(applying, main.resource, session);
+    if (!sameChoice(identity, fresh.identity)) throw new UnconfirmedDocument();
     if (signature(fresh.state) !== signature(selection) || fresh.needsSave)
       throw new SharingError("Current document parts do not all match the selected access.");
     return fresh;

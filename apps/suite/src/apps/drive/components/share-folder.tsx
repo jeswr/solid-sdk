@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 
 import { Button, Checkbox } from "@jeswr/suite-ui";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import { bounded, SAVE_RELOAD_TIMEOUT_MS } from "../../../shell/share/bounded";
+import { sameChoice } from "../../docs/lib/sharing/identity";
 import type { DriveClient } from "../lib/client/client";
 import type { FolderDocument } from "../lib/documents/document-access";
 import { appName } from "../lib/documents/documents";
@@ -39,6 +41,27 @@ export function DocumentNames({ documents }: { documents: readonly FolderDocumen
         </li>
       ))}
     </ul>
+  );
+}
+
+export function UnconfirmedSelection({
+  documents,
+  unconfirmed,
+}: {
+  documents: readonly FolderDocument[];
+  unconfirmed: readonly string[] | undefined;
+}) {
+  if (!unconfirmed?.length) return null;
+  return (
+    <div role="alert">
+      <p>
+        {unconfirmed.length === 1
+          ? "We couldn’t confirm this is the same document in the folder. We didn’t share it."
+          : "We couldn’t confirm these are the same documents in the folder. We didn’t share them."}{" "}
+        Open the document to check sharing.
+      </p>
+      <DocumentNames documents={documents.filter(({ url }) => unconfirmed.includes(url))} />
+    </div>
   );
 }
 
@@ -126,7 +149,7 @@ function FolderSharing(props: FolderProps) {
           "Folder access has changed. Check it before trying again.",
         );
       }
-      const { failed, remaining } = await applyToDocuments(
+      const { failed, remaining, unconfirmed } = await applyToDocuments(
         account,
         client,
         url,
@@ -137,6 +160,7 @@ function FolderSharing(props: FolderProps) {
       remember({
         change,
         documents: failed,
+        ...(unconfirmed && { unconfirmed }),
         remaining: [...new Set([...batch.remaining, ...remaining])],
       });
       if (failed.length)
@@ -185,7 +209,12 @@ function FolderSharing(props: FolderProps) {
   const listed = new Map(Array.isArray(list) ? list.map((doc) => [doc.shortcut, doc]) : []);
   const currentTitle = (doc: FolderDocument) => {
     const current = listed.get(doc.shortcut);
-    return current?.url === doc.url ? current : doc;
+    return current?.url === doc.url &&
+      doc.identity &&
+      current.identity &&
+      sameChoice(doc.identity, current.identity)
+      ? current
+      : doc;
   };
   const scope: DriveShareDialogProps["peopleScope"] =
     !count && Array.isArray(list) && !reports.size
@@ -263,7 +292,20 @@ function FolderSharing(props: FolderProps) {
                             : `${batch.change.webId} may still have access to the following documents.`
                           : `Couldn't confirm sharing these documents with ${batch.change.webId} as ${batch.change.role === "editor" ? "an editor" : "a viewer"}.`}
                       </p>
-                      <DocumentNames documents={batch.documents.map(currentTitle)} />
+                      {!batch.change.narrowOnly && (
+                        <UnconfirmedSelection
+                          documents={batch.documents}
+                          unconfirmed={batch.unconfirmed}
+                        />
+                      )}
+                      <DocumentNames
+                        documents={batch.documents
+                          .filter(
+                            ({ url }) =>
+                              batch.change.narrowOnly || !batch.unconfirmed?.includes(url),
+                          )
+                          .map(currentTitle)}
+                      />
                       <div className="flex flex-wrap gap-2">
                         <Button
                           variant="outline"

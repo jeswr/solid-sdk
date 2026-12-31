@@ -72,7 +72,12 @@ export function updatePlacement(offer: Placement, changes: Partial<Placement>) {
 
 /** The save of the full first line can finish after the editor has closed.
  * Refresh only the label of an unanswered question in this account. */
-export function updatePlacementTitle(session: PodSession, url: string, title: string) {
+export function updatePlacementTitle(
+  session: PodSession,
+  url: string,
+  title: string,
+  instanceId?: string,
+) {
   if ((!queue.length && !checking.size) || (session.canFinishSave ?? session.active)?.() === false)
     return;
   const owner = account(session);
@@ -83,7 +88,11 @@ export function updatePlacementTitle(session: PodSession, url: string, title: st
     if (entry.account !== owner || offer.busy || offer.retry || offer.documents.length !== 1)
       continue;
     const [document] = offer.documents;
-    if (document?.url === url && name !== document.name) {
+    if (
+      document?.url === url &&
+      instanceId === document.identity?.instanceId &&
+      name !== document.name
+    ) {
       entry.offer = { ...offer, documents: [{ ...document, name }] };
       if (!checking.has(entry)) changed = true;
     }

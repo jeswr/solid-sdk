@@ -302,17 +302,25 @@ export async function placeDraft(
     const instanceId = original?.data?.instanceId;
     if (original?.url !== url || !instanceId || (retry && retry.instanceId !== instanceId)) return;
     const latest = await store.read(url);
-    if (!latest || !sameIncarnation(original, latest) || !mayFinish(session)) return;
+    if (
+      !latest ||
+      !sameIncarnation(original, latest) ||
+      original.data.creator !== latest.data.creator ||
+      !mayFinish(session)
+    )
+      return;
     const { placeNewDocument } = await import("../../drive/state/place-new");
     if (!mayFinish(session)) return;
     const draft = { name: mirror.name, id };
-    const result = await placeNewDocument(session, folder, url, latest.data.title, (pending) =>
-      finishPlacement(session, store, draft, url, {
-        folder,
-        expected: pending ? saved : "",
-        instanceId,
-      }),
-    );
+    const result = await placeNewDocument(session, folder, url, latest.data.title, {
+      identity: { instanceId, creator: original.data.creator },
+      retry: (pending) =>
+        finishPlacement(session, store, draft, url, {
+          folder,
+          expected: pending ? saved : "",
+          instanceId,
+        }),
+    });
     if (saved && result !== "retry")
       await updateMirrorMetadata(
         mirror,

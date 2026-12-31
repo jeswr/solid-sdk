@@ -10,6 +10,7 @@ import type { SharingSession } from "../../drive/lib/sharing/adapter";
 import { Hint } from "../components/common";
 import { ShareDocument } from "../components/share-document";
 import { checkDocumentSharing } from "../lib/sharing/document-sharing";
+import type { DocumentChoice } from "../lib/sharing/identity";
 import { SHARED_UNKNOWN, sharedWith } from "./use-shared-label";
 
 const OWNER_REASON = "Only the owner can change sharing.";
@@ -35,6 +36,7 @@ export function useDocumentSharing(
   online: boolean,
   readOnly: boolean,
   live = false,
+  choice?: DocumentChoice,
 ) {
   const [access, setAccess] = useState<{
     session: SharingSession;
@@ -141,6 +143,7 @@ export function useDocumentSharing(
         <ShareDocument
           url={resource}
           title={title}
+          choice={choice}
           collabNote={
             live
               ? "Editors can work together. This tab is connected for live editing."

@@ -1,15 +1,17 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 import { isDirectChild } from "@jeswr/suite-sdk/shared";
 import { shareRoleRank } from "@jeswr/suite-ui/sharing";
 import { mapConcurrent } from "@/lib/parallel";
 import type { PodSession } from "@/lib/session/pod-session";
+import { sameChoice, UnconfirmedDocument } from "../../../docs/lib/sharing/identity";
 import type { DriveClient } from "../client/client";
 import { isOwnStorage } from "../client/ownership";
 import { isShortcut } from "../files/paths";
 import { loadSharing, type SharingSnapshot } from "../sharing/adapter";
 import type { SharingSelection } from "../sharing/types";
 import { changeDocumentAccess, type FolderDocument, type PersonChange } from "./document-access";
-import { readDocumentText } from "./documents";
+import { readSelection } from "./folder-selection";
 import { appOfDocument, findPlaced, readShortcut } from "./shortcuts";
 
 /** The app adapters also have reads and writes of their own, including pictures
@@ -53,8 +55,14 @@ export async function folderDocuments(
       signal?.throwIfAborted();
       const app = appOfDocument(item.url, client.storageUrl);
       if (!app) throw new Error("Unknown document.");
-      const title = !item.workbook && (await readDocumentText(client, item)).title;
-      return { shortcut, url: item.url, app, name: title || item.name };
+      const { title, identity } = await readSelection(client, item.url, app);
+      return {
+        shortcut,
+        url: item.url,
+        app,
+        name: title || item.name,
+        ...(identity && { identity }),
+      };
     },
   );
 }
@@ -94,12 +102,15 @@ export function folderPeople(snapshot: SharingSnapshot, self: string): PersonCha
 export interface DocumentBatch {
   readonly change: PersonChange;
   readonly documents: readonly FolderDocument[];
+  readonly unconfirmed?: readonly string[];
 }
 
 export interface DocumentOutcome {
   readonly failed: FolderDocument[];
   readonly added: FolderDocument[];
   readonly remaining: string[];
+  /** No change was sent because the selected item couldn't be identified. */
+  readonly unconfirmed?: readonly string[];
 }
 
 export function stillChosen(snapshot: SharingSnapshot, change: PersonChange): boolean {
@@ -122,12 +133,15 @@ export async function applyToDocuments(
   const failed: FolderDocument[] = [];
   const added: FolderDocument[] = [];
   const remaining: string[] = [];
+  const unconfirmed: string[] = [];
   const account = sharingSession(session, signal);
   await mapConcurrent(
     documents,
     async (document) => {
+      const { shortcut, name, url, app, identity } = document;
+      let attempted = false;
+      let unknown = false;
       try {
-        const { shortcut, name, url } = document;
         if (
           session.active?.() === false ||
           session.storageUrl !== client.storageUrl ||
@@ -138,26 +152,49 @@ export async function applyToDocuments(
           throw new Error("The folder changed.");
         const confirm = async () => {
           signal.throwIfAborted();
-          if (
-            (await readShortcut(client, shortcut)) !== url ||
-            // A folder left behind after a workbook was removed is not a
-            // spreadsheet. A grant there would cover every inheriting file.
-            (document.app === "sheets" && !(await client.stat(url)).workbook) ||
-            !stillChosen(await loadSharing(account, folder), change) ||
-            session.active?.() === false
-          )
+          if (!stillChosen(await loadSharing(account, folder), change))
             throw new Error("The document or folder access changed.");
+          try {
+            if (
+              !identity ||
+              (await readShortcut(client, shortcut)) !== url ||
+              (app === "sheets" && !(await client.stat(url)).workbook)
+            )
+              throw new UnconfirmedDocument();
+            const current = await readSelection(client, url, app);
+            if (!current.identity || !sameChoice(identity, current.identity))
+              throw new UnconfirmedDocument();
+          } catch {
+            unknown = true;
+            throw new UnconfirmedDocument();
+          }
+          if (session.active?.() === false) throw new Error("This account is no longer active.");
+          signal.throwIfAborted();
         };
-        const result = await changeDocumentAccess(account, document, change, signal, confirm, {
+        // An adapter can spend time reading policies and can write several of
+        // them. Recheck the choice on the transport immediately before each.
+        const guarded: PodSession = {
+          ...account,
+          fetch: async (input, init) => {
+            const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+            if (!/^(GET|HEAD|OPTIONS)$/i.test(method)) {
+              await confirm();
+              attempted = true;
+            }
+            return account.fetch(input, init);
+          },
+        };
+        const result = await changeDocumentAccess(guarded, document, change, signal, confirm, {
           inviting,
         });
         if (result.added) added.push(document);
         if (result.remaining) remaining.push(`${name} — ${result.remaining}`);
       } catch {
+        if (!attempted && unknown) unconfirmed.push(url);
         failed.push(document);
       }
     },
     3,
   );
-  return { failed, added, remaining };
+  return { failed, added, remaining, ...(unconfirmed.length && { unconfirmed }) };
 }

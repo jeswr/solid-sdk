@@ -330,6 +330,20 @@ it("holds the offer open, retries failed pairs and sends one notice per person",
   expect(tell).toHaveBeenCalledTimes(2);
   click("Done");
 });
+it("explains when the chosen document could not be confirmed and sends no invitation", async () => {
+  const refused = { added: [], failed: [first], remaining: [], unconfirmed: [first.url] };
+  run.mockResolvedValue(refused);
+  await show([first]);
+  click("Share document");
+  await screen.findByRole("button", { name: "Retry documents" });
+  expect(screen.getByRole("dialog").textContent).toMatch(/couldn’t confirm.*same document/i);
+  expect(screen.getByRole("dialog").textContent).toMatch(/didn’t share/i);
+  for (const person of [viewer, editor])
+    expect(screen.getAllByRole("alert").some(node => node.textContent?.includes(person))).toBe(true);
+  expect(tell).not.toHaveBeenCalled();
+  expect(screen.queryByText("Document access confirmed.")).toBeNull();
+});
+
 it("keeps an unconfirmed batch retryable and respects the notification checkbox on retry", async () => {
   run.mockRejectedValueOnce(new Error("lost"));
   await show();

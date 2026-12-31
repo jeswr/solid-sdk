@@ -15,6 +15,7 @@ import {
 export interface PlacementNotice {
   documentUrl?: string | undefined;
   documentTitle?: string | undefined;
+  instanceId?: string | undefined;
   onReturn?(): void;
 }
 
@@ -36,12 +37,12 @@ export function PlacementOffers({
   );
   // A first line can still be growing when the shortcut is made. Keep the
   // saved title with the question if it will be answered later in Drive.
-  const { documentUrl, documentTitle } = notice ?? {};
+  const { documentUrl, documentTitle, instanceId } = notice ?? {};
   const offerId = offer?.id;
   useEffect(() => {
     if (offerId !== undefined && documentUrl && documentTitle !== undefined)
-      updatePlacementTitle(session, documentUrl, documentTitle);
-  }, [session, offerId, documentUrl, documentTitle]);
+      updatePlacementTitle(session, documentUrl, documentTitle, instanceId);
+  }, [session, offerId, documentUrl, documentTitle, instanceId]);
 
   // Losing the connection while loading this optional question must not unmount
   // the editor. Load before showing the trigger so opening never happens late.

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import type { PodSession } from "@/lib/session/types";
 import { canTell, tellShared } from "@/lib/shared/tell";
@@ -14,7 +15,12 @@ import {
   sharingSession,
 } from "../lib/documents/folder-sharing";
 import { retryEntries } from "./folder-retries";
-import { type Placement, savePlacementRetry, updatePlacement } from "./placement-offers";
+import {
+  currentPlacement,
+  type Placement,
+  savePlacementRetry,
+  updatePlacement,
+} from "./placement-offers";
 
 /** A retry covers only the failed pairs. Each person hears once, after a confirmed grant. */
 export async function sharePlacement(
@@ -23,7 +29,13 @@ export async function sharePlacement(
   selected: ReadonlySet<string>,
   notify: boolean,
 ) {
-  if (offer.busy || !offer.audience) return;
+  if (
+    offer.busy ||
+    !offer.audience ||
+    session.active?.() === false ||
+    currentPlacement(session) !== offer
+  )
+    return;
   const batches =
     offer.retry ??
     offer.audience.people
@@ -80,7 +92,12 @@ export async function sharePlacement(
       remember(index + 1);
       continue;
     }
-    if (result.failed.length) retry.push({ change: batch.change, documents: result.failed });
+    if (result.failed.length)
+      retry.push({
+        change: batch.change,
+        documents: result.failed,
+        ...(result.unconfirmed && { unconfirmed: result.unconfirmed }),
+      });
     const send = role && result.added.length && notify && canTell(session) && !told.has(webId);
     if (send) told.add(webId);
     remember(index + 1);

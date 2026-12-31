@@ -59,6 +59,8 @@ export interface SharingSnapshot {
   readonly notice?: string;
   readonly needsSave?: boolean;
   readonly groupPart?: GroupPart;
+  /** An app may also need to verify the item before a group policy write. */
+  readonly groupSession?: SharingSession;
 }
 
 const CONFLICT_RELOADED =

@@ -52,6 +52,7 @@ import { isCheckedTag } from "../lib/client/server-gaps";
 import { DriveOperationInProgressError, until, whenMade } from "../lib/client/source-operations";
 import type { FolderDocument } from "../lib/documents/document-access";
 import { documentApp, documentHref, documentNoun } from "../lib/documents/documents";
+import { captureSelection } from "../lib/documents/folder-selection";
 import { type ManagedApp, managedBy } from "../lib/documents/rules";
 import {
   appOfDocument,
@@ -1034,6 +1035,14 @@ export function useDriveActions() {
       target: string,
       { undoable, keepBoth, filed }: { undoable: boolean; keepBoth: boolean; filed: () => void },
     ) => {
+      // Bind the choice before the shortcut moves, including a delayed move.
+      const pointers = new Map<string, Omit<FolderDocument, "shortcut">>();
+      await mapConcurrent(items, async ({ target, url, name }) => {
+        const app = target && appOfDocument(target, session.storageUrl);
+        if (!target || !app) return;
+        const { identity, title } = await captureSelection(client, target, app);
+        pointers.set(url, { url: target, app, name: title || name, ...(identity && { identity }) });
+      });
       const transfer = showTransfer(
         items.length === 1 ? `Moving ${items[0]?.name}` : `Moving ${items.length} items`,
       );
@@ -1090,13 +1099,10 @@ export function useDriveActions() {
       const canUndo = undoable && undo.every(({ identity }) => canReverse(identity));
       // A bookmark can enter a shared folder through Move to or drag and drop.
       // Include only completed moves, using the actual destination after Keep both.
-      const pointers = new Map(items.filter((item) => item.target).map((item) => [item.url, item]));
       const added: FolderDocument[] = [];
       for (const { from, to } of result.done) {
         const item = pointers.get(from);
-        if (!item?.target || !isShortcut(to)) continue;
-        const app = appOfDocument(item.target, session.storageUrl);
-        if (app) added.push({ url: item.target, app, name: item.name, shortcut: to });
+        if (item && isShortcut(to)) added.push({ ...item, shortcut: to });
       }
       if (added.length) await offerPlacement(session, target, added, { moved: true });
       const first = result.done[0];
@@ -1262,12 +1268,20 @@ export function useDriveActions() {
       for (const item of items) {
         try {
           const url = item.target ?? item.url;
+          const app = appOfDocument(url, session.storageUrl);
+          const { identity, title } = app && !undo ? await captureSelection(client, url, app) : {};
           const made = await placeDocument(client, folder, { url, title: item.name });
           if (made.already) already += 1;
           else {
             placed.push(made.url);
-            const app = appOfDocument(url, session.storageUrl);
-            if (app) added.push({ url, app, name: item.name, shortcut: made.url });
+            if (app)
+              added.push({
+                url,
+                app,
+                name: title || item.name,
+                shortcut: made.url,
+                ...(identity && { identity }),
+              });
           }
           leavingOf(client).back([made.url]);
           invalidate(made.url);

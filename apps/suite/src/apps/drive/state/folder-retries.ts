@@ -1,8 +1,13 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 import { safeHttpIri } from "@jeswr/rdf-serialize";
 import { isDirectChild } from "@jeswr/suite-sdk/shared";
 import type { PodSession } from "@/lib/session/pod-session";
+import { isStrongEtag } from "@/lib/strong-etag";
+import type { DocumentChoice } from "../../docs/lib/sharing/identity";
+import type { DocumentApp } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
+import { isCheckedTag } from "../lib/client/server-gaps";
 import type { FolderDocument } from "../lib/documents/document-access";
 import type { DocumentBatch } from "../lib/documents/folder-sharing";
 import { mayAddTo } from "../lib/documents/rules";
@@ -17,6 +22,27 @@ type Reports = Map<string, FolderReport>;
 const unfinished = new WeakMap<PodSession, Map<string, Reports>>();
 const key = ({ webId, storageUrl }: PodSession, folder: string) =>
   `suite.drive.share-retry.${JSON.stringify([storageUrl, webId])}.${folder}`;
+
+function recordedIdentity(app: DocumentApp, value: unknown): DocumentChoice | undefined {
+  if (!value || typeof value !== "object") return;
+  if ("instanceId" in value && (app === "docs" || app === "notes")) {
+    const { instanceId } = value;
+    const creator = "creator" in value ? value.creator : undefined;
+    if (
+      typeof instanceId === "string" &&
+      instanceId &&
+      (creator === undefined || (typeof creator === "string" && safeHttpIri(creator) === creator))
+    )
+      return { instanceId, creator };
+  } else if (
+    app !== "docs" &&
+    "etag" in value &&
+    typeof value.etag === "string" &&
+    isStrongEtag(value.etag) &&
+    !isCheckedTag(value.etag)
+  )
+    return { etag: value.etag };
+}
 
 /**
  * A tab can close the dialog or reload after the folder changed and before all
@@ -47,7 +73,7 @@ function read(session: PodSession, folder: string, attempts?: unknown): Reports 
       const documents: FolderDocument[] = [];
       for (const file of files) {
         if (!Array.isArray(file)) continue;
-        const [shortcut, url] = file;
+        const [shortcut, url, choice] = file;
         if (
           typeof shortcut !== "string" ||
           typeof url !== "string" ||
@@ -56,8 +82,16 @@ function read(session: PodSession, folder: string, attempts?: unknown): Reports 
         )
           continue;
         const app = appOfDocument(url, session.storageUrl);
-        if (app)
-          documents.push({ shortcut, url, app, name: shortcutName(shortcut) || nameOf(url) });
+        if (app) {
+          const identity = recordedIdentity(app, choice);
+          documents.push({
+            shortcut,
+            url,
+            app,
+            name: shortcutName(shortcut) || nameOf(url),
+            ...(identity && { identity }),
+          });
+        }
       }
       if (documents.length)
         reports.set(webId, {
@@ -99,13 +133,13 @@ export function pendingReport(session: PodSession, folder: string, batch: Folder
   return () => write(session, folder, reports);
 }
 
-/** Store only the person, role and pair of addresses. No display names or messages. */
+/** Keep the selection's identity with its addresses. No display names or messages. */
 export function retryEntries(batches: readonly DocumentBatch[]) {
   return batches
     .filter(({ documents }) => documents.length)
     .map(({ change, documents }) => ({
       ...change,
-      files: documents.map(({ shortcut, url }) => [shortcut, url]),
+      files: documents.map(({ shortcut, url, identity }) => [shortcut, url, identity] as const),
     }));
 }
 
