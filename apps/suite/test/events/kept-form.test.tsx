@@ -204,3 +204,53 @@ it("Host together saves only a private draft, with no link, guest list, Calendar
     name: "Team supper",
   });
 });
+
+it("closing a pending Host together save cannot lose a second draft or reuse its address", async () => {
+  const { HostedDraft } = await import("../../src/apps/events/components/hosting-workspace");
+  const key = `${ME}\0hosting-new`;
+  type Props = React.ComponentProps<typeof HostedDraft>;
+  let complete: (value: unknown) => void = () => {};
+  const create = vi.fn(
+    () =>
+      new Promise((resolve) => {
+        complete = resolve;
+      }),
+  );
+  const created = vi.fn();
+  const props = {
+    session,
+    account: { repo: { create } } as unknown as Props["account"],
+    source: true as const,
+    close: vi.fn(),
+    created,
+    submitting: new Set<string>(),
+  };
+  const first = await mount(h(HostedDraft, props));
+  await type(input("[name=name]"), "First draft");
+  const one = keptForm(key);
+  expect(one?.template.name).toBe("First draft");
+  await act(async () => {
+    input("form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+  expect(create).toHaveBeenCalledTimes(1);
+  await act(async () =>
+    [...document.querySelectorAll("button")].find((b) => b.textContent === "Close")?.click(),
+  );
+  await first.unmount();
+  await mount(h(HostedDraft, props));
+  expect(input("[name=name]").value).toBe("");
+  await type(input("[name=name]"), "Second draft");
+  const two = keptForm(key);
+  expect(two?.id).not.toEqual(one?.id);
+  const card = {
+    url: "https://host.example/hosted/events/id/index.ttl",
+    log: { event: { name: "First draft", publication: "draft" } },
+  };
+  await act(async () => {
+    complete(card);
+  });
+  expect(created).toHaveBeenCalledWith(card, false);
+  expect(keptForm(key)?.template.name).toEqual("Second draft");
+  expect(input("[name=name]").value).toEqual("Second draft");
+  expect(props.submitting.size).toBe(0);
+});

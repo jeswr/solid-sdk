@@ -475,9 +475,10 @@ function EventsWorkspace() {
           account={work.account}
           source={together}
           close={() => setTogether(undefined)}
-          created={(card) => {
+          submitting={submitting.current}
+          created={(card, open) => {
             work.update(card.url, card);
-            go({ view: "drafts", event: card.url });
+            if (open) go({ view: "drafts", event: card.url });
           }}
         />
       )}

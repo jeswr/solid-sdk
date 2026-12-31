@@ -8,7 +8,7 @@ import {
   hostingId,
   type Invitation,
 } from "@jeswr/solid-events";
-import { Button, toast } from "@jeswr/suite-ui";
+import { Button } from "@jeswr/suite-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useNeedsConnection } from "@/shell/sync/requires-online";
@@ -202,16 +202,18 @@ export function HostedDraft({
   source,
   close,
   created,
+  submitting,
 }: {
   session: PodSession;
   account: HostingAccount;
   source: Invitation | true;
   close(): void;
-  created(view: HostView): void;
+  created(view: HostView, open: boolean): void;
+  submitting: Set<string>;
 }) {
   const key = `${session.webId}\0hosting-new`;
   const [start, setStart] = useState(() => {
-    const kept = source === true ? keptForm(key) : undefined;
+    const kept = source === true ? keptForm(key, (id) => !submitting.has(id)) : undefined;
     return {
       id: kept?.id ?? hostingId(),
       template:
@@ -219,7 +221,6 @@ export function HostedDraft({
       kept,
     };
   });
-  const writing = useRef(false);
   const current = useMemo(() => sessionGuard(session), [session]);
   return (
     <EventForm
@@ -240,21 +241,20 @@ export function HostedDraft({
           : undefined
       }
       onClose={() => {
-        if (!writing.current) forgetForm(key, start.id);
+        if (!submitting.has(start.id)) forgetForm(key, start.id);
         close();
       }}
       onEdit={(form) => keepForm(key, { ...form, id: start.id })}
       onSave={async (data, _, open) => {
-        writing.current = true;
+        submitting.add(start.id);
         try {
           const card = await account.repo.create(data, start.id);
           if (!current()) return;
           forgetForm(key, start.id);
-          if (open()) created(card);
-          else toast("Your private draft is in Drafts.");
+          created(card, open());
           return invitationOf(card);
         } finally {
-          writing.current = false;
+          submitting.delete(start.id);
         }
       }}
     />
