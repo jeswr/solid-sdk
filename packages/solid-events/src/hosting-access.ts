@@ -900,7 +900,12 @@ export function createHostingAccess(
         const result = await setGrants([eventUrl], grants, {
           ...options,
           expected: before,
-          fetch: conditional(io, effect, guard),
+          fetch: conditional(io, effect, async (step) => {
+            // A role version binds policy documents, not the content that will
+            // become readable or the replies that may have arrived meanwhile.
+            if (step.grant) sameAudience(current, await guestRights());
+            await guard(step);
+          }),
         });
         if (result.failed.length) throw result.failed[0]?.error;
       } else await invalidateGrant(view, file, guard);
@@ -1022,21 +1027,37 @@ export function createHostingAccess(
     offers.delete(id);
     sameFile(receipt.brief, expected.brief);
     sameFile(receipt.request, expected.request);
+    function reviewed(
+      phase: "empty" | "request",
+      previous: Awaited<ReturnType<typeof assignmentState>>,
+    ) {
+      return async (step: HostingWrite) => {
+        // The two control PUTs are independent. Verify both files, their
+        // parents and their roles at the last point before recording each one.
+        const current = await assignmentState(id, webId, phase);
+        for (const key of ["brief", "request"] as const) {
+          sameFile(ownFile(previous[key]), ownFile(current[key]));
+          requireAccess(previous[key].version === current[key].version);
+        }
+        await guard(step);
+      };
+    }
     const before = await assignmentState(id, webId, "empty");
     sameFile(receipt.brief, ownFile(before.brief));
     sameFile(receipt.request, ownFile(before.request));
-    await assignmentPolicy(before.request, guard, { webId, role: "editor" });
+    await assignmentPolicy(before.request, reviewed("empty", before), { webId, role: "editor" });
     const after = await assignmentState(id, webId, "request");
     sameFile(receipt.brief, ownFile(after.brief));
     requireAccess(
       receipt.request.policyEtag !== after.request.policyEtag &&
         receipt.request.etag === after.request.etag,
     );
-    await assignmentPolicy(after.brief, guard, { webId, role: "viewer" });
+    await assignmentPolicy(after.brief, reviewed("request", after), { webId, role: "viewer" });
     const granted = await assignmentRights(id, webId);
     requireAccess(
       receipt.brief.policyEtag !== granted.brief.policyEtag &&
         receipt.brief.etag === granted.brief.etag &&
+        receipt.request.etag === granted.request.etag &&
         granted.request.policyEtag === after.request.policyEtag,
     );
     return granted;

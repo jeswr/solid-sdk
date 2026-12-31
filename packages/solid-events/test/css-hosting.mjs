@@ -110,6 +110,36 @@ export async function ok(response) {
   return response;
 }
 
+// Temporary server-side permissions for the inheritance tests. Restore the
+// original bytes conditionally so the following journeys use the original rules.
+export async function withExtraAccess(model, fetch, url, webId, mode, scope, task) {
+  const control = url + (model === "wac" ? ".acl" : ".acr");
+  const write = model === "wac" ? writeWac : writeAcp;
+  const policy = ownerPolicy(owner, url.endsWith("/"));
+  policy.grants.push({
+    ...policy.grants[0],
+    who: [[webId ? { kind: "agent", webId } : { kind: "public" }]],
+    modes: new Set([mode]),
+    appliesTo: scope,
+  });
+  const replace = async (body, etag) =>
+    ok(
+      await fetch(control, {
+        method: "PUT",
+        body,
+        headers: { "content-type": "text/turtle", "if-match": etag },
+      }),
+    );
+  const before = await ok(await fetch(control));
+  await replace(await write(policy, url, control), before.headers.get("etag"));
+  try {
+    await task();
+  } finally {
+    const now = await ok(await fetch(control, { method: "HEAD" }));
+    await replace(await before.text(), now.headers.get("etag"));
+  }
+}
+
 async function seed(model, fetch) {
   const suffix = model === "wac" ? ".acl" : ".acr";
   const write = model === "wac" ? writeWac : writeAcp;
