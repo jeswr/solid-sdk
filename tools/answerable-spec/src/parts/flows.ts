@@ -27,21 +27,33 @@ const part: Part = {
       ...unknown.map((where) => ({ where, what: "is decided before, and is no ans:CheckRule" })),
     );
     let sides = 0;
+    let misfits = 0;
+    let unknownSubjects = 0;
     let unadmitted = 0;
     for (const trace of traces) {
-      unadmitted += observations(trace).unadmitted;
-      for (const { agent, misfit } of replayTrace(model, trace)) {
+      const seen = observations(trace);
+      unadmitted += seen.unadmitted;
+      findings.push(
+        ...seen.unjoined.map(({ seq, agent }) => ({
+          where: `${trace.name}[${seq}] ${agent}`,
+          what: "admits a message that is not one recorded arrival",
+        })),
+      );
+      for (const { agent, misfit, unchecked } of replayTrace(model, trace)) {
         sides++;
-        if (misfit)
-          findings.push({ where: `${trace.name}[${misfit.seq}] ${agent}`, what: misfit.what });
+        unknownSubjects += unchecked;
+        if (!misfit) continue;
+        misfits++;
+        findings.push({ where: `${trace.name}[${misfit.seq}] ${agent}`, what: misfit.what });
       }
     }
     notes.push(
       `${traces.length} traces: ${recorded.messages} messages have the parts and fields of their kind`,
-      `${sides} sides of a conversation: each message that was released or admitted matches one transition`,
+      `${sides} sides of a conversation: ${misfits > 0 ? `${misfits} have a message that does not match one transition` : "each message that was released or admitted matches one transition"}${unknownSubjects > 0 ? `, and ${unknownSubjects} receipts about something else were not checked` : ""}. Who owes a delivery under an agreement is not recorded, and is chosen for each side so that it fits`,
       `the conversation is the phase that one side keeps, not the rule for admitting a message. ${rules.length} rules are decided before it, and only their existence is checked`,
-      `not judged: ${unadmitted} received messages that no gate admitted, and the deadlines of offers, which are not in the recording`,
-      "left out of the conversation: the rules of commitments 0.2 on the final answer and on the state of agreements, a change of an agreement, a request on its own beside an offer or an agreement, and what reports of an outcome add up to",
+      `not judged: ${unadmitted} received messages that no gate admitted, and every deadline. The recordings have the time when a message was made, not when it was admitted, and not the deadline of an offer`,
+      "left out of the conversation: the rules of commitments 0.2 on the final answer and on the state of agreements, a change of an agreement, configuration proposals, standalone requests beside an open offer or an agreement (with challenges to such requests that were not admitted, and the retries), the reply after a failed integrity check, and performance outcomes. Deliveries and receipts are followed",
+      "the flows show structured deliveries only",
     );
 
     for (const flow of graphOf(data).all("Flow")) {
@@ -53,10 +65,11 @@ const part: Part = {
         findings.push({ where: flow.value, what: `there is no trace ${name}` });
         continue;
       }
-      const { findings: different, omitted } = compareWithTrace(data, flow.value, trace);
+      const { findings: different, omitted, unchecked } = compareWithTrace(data, flow.value, trace);
       findings.push(...different);
       notes.push(
         `"${flow.label}" is in ${name}${omitted.length ? `, and leaves out: ${omitted.join(", ")}` : ""}`,
+        ...unchecked.map(({ where, what }) => `not checked in ${name}: ${what} (${where})`),
       );
     }
 

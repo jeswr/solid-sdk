@@ -25,14 +25,23 @@ export interface MessageEvent {
   readonly peer?: string;
   readonly inReplyTo?: string;
   readonly body: Fields;
-  /** When this side released the message, or admitted it. */
-  readonly at: string;
+  /**
+   * When this side released the message, or admitted it. Without it no deadline is judged: the
+   * recordings have only the time when a message was made.
+   */
+  readonly at?: string;
   /** The body is free text beside the fields that identify what it answers. */
   readonly prose?: boolean;
   /** The time until which an offer stands. */
   readonly standsUntil?: string;
   /** For a withdrawal: the signed envelope was valid when it arrived. */
   readonly validAtReceipt?: boolean;
+  /** Whether an offer proposes terms. The model does not follow a proposal of a configuration. */
+  readonly proposes?: "terms" | "configuration";
+  /** What a challenge of a request asks for, as the gate that sent it classified it. */
+  readonly challengeFor?: "mandate-approval" | "action-approval" | "claim";
+  /** The acceptance that a receipt acknowledges, as the profile binds the two. */
+  readonly acknowledges?: { readonly agreement: string; readonly acceptance: string };
   /** The message that a sent reply is about, when this side evaluated it and did not admit it. */
   readonly unadmitted?: { readonly id: string; readonly kind: string; readonly body: Fields };
 }
@@ -42,7 +51,10 @@ export interface Setting {
   readonly sameValue: (a: unknown, b: unknown) => boolean;
   /** Who owes a delivery under an agreement, by operation. */
   readonly deliveryBy?: "offeror" | "acceptor";
-  readonly agreementByDigest?: boolean;
+  /** Messages name an agreement by the identifier in the acceptance, not by the digest of its terms. */
+  readonly agreementById?: boolean;
+  /** An answer to a challenge names the identifier of the needs too, beside the nonce. */
+  readonly requireNeedsId?: boolean;
 }
 
 interface Offer {
@@ -64,16 +76,18 @@ interface Request {
   readonly body?: Fields;
   /** The delivery that answers it. */
   readonly delivery?: string;
-  /** The challenge that asked for another delivery, and until when. */
-  readonly reopenedBy?: { readonly challenge: string; readonly expiresAt?: string };
+  /** The challenge that asked for another delivery. */
+  readonly reopenedBy?: string;
 }
 interface Challenge {
   readonly message: string;
   readonly by: Side;
+  /** The identifier of the request that it is about. */
+  readonly request: unknown;
   readonly id: unknown;
   readonly nonce: unknown;
   readonly expiresAt?: string;
-  /** Whether the answer has to be the same request (document 14, mandate-signed). */
+  /** Whether the answer has to be the same request: a stronger approval of the mandate (document 14). */
   readonly sameRequest: boolean;
   readonly body?: Fields;
 }
@@ -127,9 +141,9 @@ interface Context {
 const object = (value: unknown): Fields =>
   typeof value === "object" && value !== null ? (value as Fields) : {};
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
-/** Whether a time has not come yet. A time that nobody stated has not. */
-const ahead = (time: string | undefined, at: string) =>
-  time === undefined || Date.parse(at) < Date.parse(time);
+/** Whether a time has not come yet, as far as the deadline and the time of the event are known. */
+const ahead = (time: string | undefined, at: string | undefined) =>
+  time === undefined || at === undefined || Date.parse(at) < Date.parse(time);
 
 const invocationOf = (body: Fields) => ({
   operation: body.operation,
@@ -141,10 +155,14 @@ const underAgreement = (basis: unknown) => object(basis).kind === "agreement";
 const governs = (agreement: Agreement | undefined, basis: unknown) =>
   underAgreement(basis) && agreement !== undefined && object(basis).agreement === agreement.name;
 /** The challenge that a message names in its body. */
-const namedChallenge = ({ memory, message, by }: Context) => {
-  const named = object(message.body.challenge);
+const namedChallenge = ({ memory, message, by, setting }: Context) => {
+  const { id, nonce } = object(message.body.challenge);
   return memory.challenges.find(
-    (one) => one.by !== by && one.id === named.id && one.nonce === named.nonce,
+    (one) =>
+      one.by !== by &&
+      nonce !== undefined &&
+      one.nonce === nonce &&
+      (!setting.requireNeedsId || one.id === id),
   );
 };
 /** The invocation that a challenge targets. One sender never gives two messages one identifier. */
@@ -170,10 +188,20 @@ const acknowledges = ({ memory, message }: Context) =>
   memory.state === "acceptance-sent" &&
   message.direction === "received" &&
   memory.acceptance !== undefined &&
-  (message.body.ref === memory.acceptance.message ||
-    (message.body.ref === memory.acceptance.id && message.inReplyTo === memory.acceptance.message));
+  message.acknowledges?.agreement === memory.acceptance.id &&
+  message.acknowledges.acceptance === memory.acceptance.message;
 const replaced = (requests: readonly Request[], next: Request) =>
   requests.map((one) => (one.by === next.by && one.id === next.id ? next : one));
+
+/** Whether a receipt names an agreement or a message that this side knows. */
+export function knowsSubject(memory: Memory, message: MessageEvent): boolean {
+  const { ref } = message.body;
+  const agreements = [memory.agreement, memory.acceptance, memory.acceptance?.message];
+  return (
+    agreements.some((one) => (typeof one === "object" ? one.id : one) === ref) ||
+    memory.messages.some((one) => one.id === ref)
+  );
+}
 
 const guards: Readonly<Record<string, (context: Context) => boolean>> = {
   "same-conversation": ({ memory, message }) => message.conversation === memory.conversation,
@@ -183,6 +211,7 @@ const guards: Readonly<Record<string, (context: Context) => boolean>> = {
     memory.messages.some(
       (one) => one.by !== by && one.kind === "describe" && one.id === message.inReplyTo,
     ),
+  "is-terms-offer": ({ message }) => message.proposes === "terms",
   "opening-round": ({ message }) => message.body.round === 1 && !message.body.counters,
   "counters-open-offer": ({ memory, message, by }) =>
     memory.offer !== undefined &&
@@ -238,29 +267,26 @@ const guards: Readonly<Record<string, (context: Context) => boolean>> = {
   "same-request": (context) => {
     const challenge = namedChallenge(context);
     if (!challenge?.sameRequest) return true;
-    const { memory, message, setting } = context;
+    const { message, setting } = context;
     return (
       challenge.body !== undefined &&
-      !memory.messages.some((one) => one.by === context.by && one.id === message.id) &&
+      message.id !== challenge.request &&
       setting.sameValue(invocationOf(challenge.body), invocationOf(message.body))
     );
   },
   "answers-open-request": (context) => openRequest(context) !== undefined,
   "prose-reply-binding": (context) => {
+    const { message } = context;
+    if (!message.prose) return true;
     const open = openRequest(context);
-    return (
-      !context.message.prose ||
-      context.message.inReplyTo === (open?.reopenedBy?.challenge ?? open?.id)
-    );
+    if (!open) return false;
+    const basis = object(message.body.basis);
+    const sameBasis = underAgreement(open.basis)
+      ? underAgreement(basis) && basis.agreement === open.basis.agreement
+      : basis.kind === "invocation" && basis.invocation === open.id;
+    return sameBasis && message.inReplyTo === (open.reopenedBy ?? open.id);
   },
-  "receipt-reference": ({ memory, message }) => {
-    const { ref } = message.body;
-    const agreements = [memory.agreement, memory.acceptance, memory.acceptance?.message];
-    return (
-      agreements.some((one) => (typeof one === "object" ? one.id : one) === ref) ||
-      memory.messages.some((one) => one.id === ref)
-    );
-  },
+  "receipt-reference": ({ memory, message }) => knowsSubject(memory, message),
   "acknowledges-sent-acceptance": acknowledges,
   "other-receipt": (context) => !acknowledges(context),
 };
@@ -272,7 +298,7 @@ const agreementOf = ({ memory, message, setting }: Context): Agreement | undefin
     ? undefined
     : {
         id,
-        name: setting.agreementByDigest ? String(memory.offer.digest) : id,
+        name: setting.agreementById ? id : String(memory.offer.digest),
         offer: memory.offer,
       };
 };
@@ -329,9 +355,10 @@ const effects: Readonly<Record<string, (context: Context) => Partial<Memory>>> =
     const challenge: Challenge = {
       message: context.message.id,
       by: context.by,
+      request: context.message.body.ref,
       id: needs.id,
       nonce: needs.nonce,
-      sameRequest: "approval" in needs,
+      sameRequest: context.message.challengeFor === "mandate-approval",
       ...(expiresAt && { expiresAt }),
       ...(body && { body }),
     };
@@ -340,9 +367,7 @@ const effects: Readonly<Record<string, (context: Context) => Partial<Memory>>> =
   "reopens-delivery": (context) => {
     const request = challengedDelivery(context);
     if (!request) return {};
-    const expiresAt = text(object(context.message.body.needs).expiresAt);
-    const reopenedBy = { challenge: context.message.id, ...(expiresAt && { expiresAt }) };
-    const next = { ...request, reopenedBy };
+    const next = { ...request, reopenedBy: context.message.id };
     return { requests: replaced(context.memory.requests, next) };
   },
   "records-request": (context) => {

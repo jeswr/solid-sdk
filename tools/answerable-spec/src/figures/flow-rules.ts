@@ -13,8 +13,8 @@ export interface Fault {
 export const MANDATE_CREDENTIAL =
   "https://answerableagents.org/ns/profile/authority/mandate-credential";
 
-/** Proposed, not published: a mandate names the agent by its identifier and not by its key. */
-export const MANDATE_NAMES_AGENT = "https://answerableagents.org/ns/proposal/mandate-names-agent";
+/** Version 0.2 of mandate-signed: a mandate names the agent by its identifier and not by its key. */
+export const MANDATE_NAMES_AGENT = "https://answerableagents.org/ns/later-rule/mandate-names-agent";
 
 const type = (document: Document | undefined) => localName(document?.type ?? "");
 
@@ -100,9 +100,8 @@ export function flowFaults(flow: Flow, rules: Rules): Fault[] {
       else if (entities.get(agent)?.actsFor !== issuer.id)
         fault(`${about} is from ${issuer.label}, for whom ${nameOf(agent)} does not act`, "AU-2");
       const keys = targets("namesKey");
-      if (flow.proposals.includes(MANDATE_NAMES_AGENT)) {
-        if (keys.length)
-          fault(`${about} names a key, although the flow follows the proposal that it names none`);
+      if (flow.laterRules.includes(MANDATE_NAMES_AGENT)) {
+        if (keys.length) fault(`${about} names a key, although version 0.2 names none`, "AU-3");
       } else if (!keys.length) fault(`${about} does not name the key of the agent`, "AU-3");
       else if (agent && !keys.every((key) => holds(agent, key)))
         fault(`${about} names a key that is not one of ${nameOf(agent)}`, "AU-3");

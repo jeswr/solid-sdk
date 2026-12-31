@@ -1,6 +1,7 @@
 # AUTHORED-BY Claude Opus 5.6
 # Flow: An offer is accepted and carried out. The trace mortgage-core--baseline recorded its
-# messages and their order. What each message carries follows the text. DRAFT, NOT PUBLISHED.
+# messages and their order. This excerpt follows the recording, which identifies the agreement by its
+# generated identifier. DRAFT, NOT PUBLISHED.
 @prefix ans: <https://answerableagents.org/ns#> .
 @prefix : <https://answerableagents.org/ns/flow/offer-and-acceptance/> .
 @prefix part: <https://answerableagents.org/ns/message-part/> .
