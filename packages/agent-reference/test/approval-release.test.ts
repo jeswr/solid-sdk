@@ -696,6 +696,7 @@ it.each([
   "added item",
   "omitted delivery evidence",
   "empty delivery evidence",
+  "question without a delivery list",
 ] as const)("checks the evidence of a delivery paired with acceptance (%s)", async (mode) => {
   const { profile, scenario } = loadCase(new URL("../", import.meta.url).pathname, "mortgage-main");
   scenario.stopAfter = "consent";
@@ -729,6 +730,16 @@ it.each([
         ],
       };
     });
+  const { submitApproval } = AgentRuntime.prototype;
+  using _submit = vi.spyOn(AgentRuntime.prototype, "submitApproval").mockImplementation(function (
+    this: AgentRuntime,
+    ...args
+  ) {
+    if (mode === "question without a delivery list")
+      for (const { releaseBinding } of Object.values(this["state"].pending))
+        delete releaseBinding?.deliveryEvidence;
+    return submitApproval.apply(this, args);
+  });
   try {
     const [path] = await runScenario(profile, scenario, { compare: false });
     const events = path!.trace!.events;
@@ -746,7 +757,7 @@ it.each([
           jsonld: packet?.jsonld,
           attachments: packet?.attachments,
         }));
-    if (mode === "unchanged" || mode === "omitted delivery evidence") {
+    if (mode === "unchanged") {
       const recorded = JSON.parse(
         readFileSync(new URL("../traces/mortgage-main--baseline.json", import.meta.url), "utf8"),
       );

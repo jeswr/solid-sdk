@@ -692,7 +692,9 @@ def StatusKeyOf (h : Run D) (m : Mandate) (k : Key) : Prop :=
 /-- For a matching in-force status event and signature, the status key must qualify in the event's prior
 history for this premise to apply, and the stated time is no later than signing. No earlier withdrawal
 signature over that mandate may use its designated status key or any key with which the gate verifies the
-mandate anywhere in the run. Section 5.1 does not state this premise. -/
+mandate anywhere in the run. ASM-16 is weaker: the signer reports a withdrawal once they have learned of
+it. This premise allows no delay, covers withdrawals that were never delivered, and also limits the stated
+time. -/
 def StatusHonest : Prop := ∀ h t m k made exp h' t',
   Occurs run h' ⟨t', .status m k (.inForce m made exp)⟩ → StatusKeyOf h' m k →
   ∀ q, Occurs run h ⟨t, .sign q k (.inForce m made exp)⟩ →

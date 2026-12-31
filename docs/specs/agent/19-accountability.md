@@ -88,6 +88,7 @@ check, in that each verdict becomes an entry.
 Every profile in this layer includes the baseline record. They differ in where the record is
 also kept and in the route to redress.
 
+<!-- generated:profiles-19 from docs/specs/agent/formal by tools/answerable-spec. Do not edit here. -->
 | Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
 |---|---|---|---|---|---|
 | `local-ledger` | Signed ledger on each side | Baseline | Hash-chained signed entries | This work | `https://answerableagents.org/ns/profile/accountability/local-ledger` |
@@ -95,6 +96,7 @@ also kept and in the route to redress.
 | `regulator-claim` | Claim to a regulator | Defined | Sector complaint routes; logging and oversight duties in the EU AI Act | This work | `https://answerableagents.org/ns/profile/accountability/regulator-claim` |
 | `vendor-fault` | Fault passed to the vendor | Sketch | Product liability and contract terms | This work | `https://answerableagents.org/ns/profile/accountability/vendor-fault` |
 | `reputation-post` | Public reputation | Sketch | | Research | `https://answerableagents.org/ns/profile/accountability/reputation-post` |
+<!-- /generated:profiles-19 -->
 
 ### `local-ledger`
 

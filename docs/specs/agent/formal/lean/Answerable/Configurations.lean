@@ -63,7 +63,7 @@ theorem old_answer_breaks (env : Env Action) (_principal : env.principal = 1)
   exact absurd ((g oldAnswer.tail 7 last true noStatusKey 3 1 1 (List.suffix_refl _) rfl rfl
     (statusKeyOk_iff.1 (by decide)) (by decide)).2 4 finalPay (by decide)) (by decide)
 
-/-- **The baseline doesn't give the second half of G-7.** Every assumption holds, the entries are right
+/-- **The baseline doesn't refuse on an older status answer (G-7).** Every assumption holds, the entries are right
 and the agent follows version 0.1, and an action with lasting effect still goes out whose decision
 began after the withdrawal. `22-baseline-threat-model.md` says so in prose (TH-7). -/
 theorem baseline_withdrawal_refuted :
