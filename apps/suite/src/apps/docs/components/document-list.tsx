@@ -39,7 +39,6 @@ import { useAppSearchItems } from "@/shell/search/search-context";
 import { OFFLINE_PAGE } from "@/shell/sync/offline-words";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { type LocalDraft, listLocalDrafts } from "../editor/drafts";
-import { resumeListedPictures } from "../editor/pending-pictures";
 import { useDialogFocus } from "../hooks/use-dialog-focus";
 import { useDocsStore } from "../hooks/use-docs-store";
 import { useListPlace } from "../hooks/use-list-place";
@@ -58,7 +57,6 @@ import { ImportDialog } from "./import-dialog";
 import { ModifiedTime } from "./modified-time";
 import { ShareDocument } from "./share-document";
 import { TemplateRow } from "./template-row";
-import { trashDocumentsWithUndo } from "./trash-actions";
 
 /** "1 person" or "Link", as Drive says it, read once the row is on screen and the list is done. */
 function SharedWith({
@@ -159,7 +157,10 @@ function AccountDocuments({ session }: { session: PodSession }) {
       if (session.active?.() === false || generation !== loadGeneration.current) return;
       keepListed(session, next);
       setEntries(next);
-      void resumeListedPictures(session, store, next);
+      void import("../editor/pending-pictures")
+        .then(({ resumeListedPictures }) => resumeListedPictures(session, store, next))
+        // The pictures stay on this device, and the next visit to the list tries again.
+        .catch(() => {});
       setSettled(true);
     } catch {
       if (generation !== loadGeneration.current) return;
@@ -255,6 +256,7 @@ function AccountDocuments({ session }: { session: PodSession }) {
       const keys = new Set(gone.map(choiceKey));
       setChosen((current) => current.filter((key) => !keys.has(key)));
       try {
+        const { trashDocumentsWithUndo } = await import("./trash-actions");
         const documents = gone.map((entry) => ({ ...entry, etag: entry.etag ?? null }));
         const moved = await trashDocumentsWithUndo(documents, session, async (restored) => {
           for (const url of stars) {

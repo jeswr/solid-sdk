@@ -1,0 +1,572 @@
+# AUTHORED-BY Claude Opus 5.6
+# The threat model of the configuration baseline/0.1. The tables of
+# 22-baseline-threat-model.md are generated from this file.
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix skos: <http://www.w3.org/2004/02/skos/core#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+@prefix dcterms: <http://purl.org/dc/terms/>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+@prefix threat: <https://answerableagents.org/ns/threat/>.
+@prefix adversary: <https://answerableagents.org/ns/adversary/>.
+@prefix asset: <https://answerableagents.org/ns/asset/>.
+@prefix boundary: <https://answerableagents.org/ns/boundary/>.
+@prefix assumption: <https://answerableagents.org/ns/assumption/>.
+@prefix guarantee: <https://answerableagents.org/ns/guarantee/>.
+@prefix answer: <https://answerableagents.org/ns/answer/>.
+@prefix choice: <https://answerableagents.org/ns/choice/>.
+@prefix layer: <https://answerableagents.org/ns/layer/>.
+@prefix c: <https://answerableagents.org/ns/clause/>.
+
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1> a ans:ThreatModel;
+    ans:ofConfiguration <https://answerableagents.org/ns/config/baseline/0.1>;
+    dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/22-baseline-threat-model.md>.
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/trust/pinned-key> a ans:ProfileTrust;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:ofProfile <https://answerableagents.org/ns/profile/identity/pinned-key/0.1>;
+    ans:trusted "Whoever put a key in the principal's own list, and the register that gives a key with its answer";
+    ans:notNeeded "Web servers, domain names and resolvers, for knowing who signed. No key is fetched because a message says so".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/trust/fixed-vocabulary> a ans:ProfileTrust;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:ofProfile <https://answerableagents.org/ns/profile/meaning/fixed-vocabulary/0.1>;
+    ans:trusted "The people who wrote the domain profile";
+    ans:notNeeded "A model's view of what a term means".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/trust/mandate-signed> a ans:ProfileTrust;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:ofProfile <https://answerableagents.org/ns/profile/authority/mandate-signed/0.1>;
+    ans:trusted "The principal's key and the device that holds it. Whoever hosts the status of the mandate, to serve the latest answer. An identity provider, only where a receiver asks for the level `attested`";
+    ans:notNeeded "An authorization server".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/trust/jws> a ans:ProfileTrust;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:ofProfile <https://answerableagents.org/ns/profile/authenticity/jws/0.1>;
+    ans:trusted "EdDSA signatures and SHA-256 digests";
+    ans:notNeeded "Proof systems".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/trust/register-chain> a ans:ProfileTrust;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:ofProfile <https://answerableagents.org/ns/profile/trust/register-chain/0.1>;
+    ans:trusted "The principal's own list, the root the principal accepts, and each register the root leads to, within its scope";
+    ans:notNeeded "Anyone the other party names as its own reference".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/trust/precedence-rules> a ans:ProfileTrust;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:ofProfile <https://answerableagents.org/ns/profile/reliance/precedence-rules/0.1>;
+    ans:trusted "One accepted source for each claim";
+    ans:notNeeded "Confidence figures".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/trust/odrl-rules> a ans:ProfileTrust;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:ofProfile <https://answerableagents.org/ns/profile/usage-control/odrl-rules/0.1>;
+    ans:trusted "Code that evaluates a small set of terms";
+    ans:notNeeded "A model's reading of terms".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/trust/signed-offer-acceptance> a ans:ProfileTrust;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:ofProfile <https://answerableagents.org/ns/profile/commitments/signed-offer-acceptance/0.1>;
+    ans:trusted "Each party's key";
+    ans:notNeeded "A third party to hold the agreement".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/trust/local-ledger> a ans:ProfileTrust;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:ofProfile <https://answerableagents.org/ns/profile/accountability/local-ledger/0.1>;
+    ans:trusted "Each operator, to keep its own record";
+    ans:notNeeded "A shared log or a witness".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/trust/direct-http> a ans:ProfileTrust;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:ofProfile <https://answerableagents.org/ns/profile/transport/direct-http/0.1>;
+    ans:trusted "The web's certificates and domain names, to keep content from everyone but the recipient. Messages are signed and not encrypted to the recipient's key, and version 0.1 does not say how a web address is tied to a party";
+    ans:notNeeded "Transport security, for who sent a message".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/trust/by-value> a ans:ProfileTrust;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:ofProfile <https://answerableagents.org/ns/profile/data-access/by-value/0.1>;
+    ans:trusted "Each receiver, to keep the terms on its copy";
+    ans:notNeeded "A storage host for the exchange".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-2> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-2;
+    rdfs:label "Forged or altered in carriage";
+    ans:answerCases (
+        [
+            ans:answer answer:prevented;
+            ans:holdsWhile assumption:ASM-1, assumption:ASM-2, assumption:ASM-3, assumption:ASM-13, assumption:ASM-14, assumption:ASM-15
+        ]
+    );
+    ans:mechanism "Every message, and every statement carried as evidence, is signed. An algorithm the configuration does not name is refused (AY-2)";
+    ans:remains "A stolen key (TH-34, TH-38)";
+    ans:remainsSee threat:TH-34, threat:TH-38;
+    ans:recordedRuns (
+        [
+            a ans:RecordedRun;
+            ans:traceName "salary-account-change--branch-1"
+        ]
+    );
+    ans:runText "`salary-account-change--branch-1`, an unsigned message. No recorded run shows a bad signature".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-4> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-4;
+    rdfs:label "Passing as someone else";
+    ans:answerCases (
+        [
+            ans:answer answer:prevented;
+            ans:holdsWhile assumption:ASM-1, assumption:ASM-2, assumption:ASM-3, assumption:ASM-7, assumption:ASM-13, assumption:ASM-14, assumption:ASM-15
+        ]
+    );
+    ans:mechanism "The key comes from the principal's list or from a register's answer about the party. A key, or a link to one, in the message is refused";
+    ans:remains "A register that gives the wrong key (TH-6). Where a domain profile lets a person decide about an unknown sender (CORE-IN-19), that person can accept an impostor's key";
+    ans:remainsSee threat:TH-6, c:CORE-IN-19;
+    ans:recordedRuns (
+        [
+            a ans:RecordedRun;
+            ans:traceName "mortgage-unpinned-key--unknown-key"
+        ]
+    ).
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-5> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-5;
+    rdfs:label "A genuine signer with no authority for the claim";
+    ans:answerCases (
+        [
+            ans:answer answer:prevented;
+            ans:holdsWhile assumption:ASM-1, assumption:ASM-2, assumption:ASM-3, assumption:ASM-5, assumption:ASM-7, assumption:ASM-13, assumption:ASM-14, assumption:ASM-15
+        ]
+    );
+    ans:mechanism "The register's answer says what the party is accepted for. The domain profile says which kind of source may state which claim";
+    ans:remains "A domain profile that accepts a weak source";
+    ans:recordedRuns (
+        [
+            a ans:RecordedRun;
+            ans:traceName "master-data-change--branch-2"
+        ]
+    ).
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-6> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-6;
+    rdfs:label "An accepted source or register signs something false";
+    ans:answerCases ([ ans:answer answer:evidenced ]);
+    ans:mechanism "The statement is signed and kept";
+    ans:remains "One accepted source is enough under `precedence-rules`, unless the domain rules ask for a second";
+    ans:remainsSee <https://answerableagents.org/ns/profile/reliance/precedence-rules>.
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-7> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-7;
+    rdfs:label "Something no longer true is used";
+    ans:answerCases ([ ans:answer answer:bounded ]);
+    ans:mechanism "Maximum ages in the domain profile. A mandate's status is checked before an action with lasting effect, and conditions that can change are checked again (CORE-S-2)";
+    ans:remains "An older status answer that has not expired, served by whoever hosts it or carries it. AU-7a rules that out and came after version 0.1. A register's answer is used until it expires, even if the register has since changed its mind";
+    ans:remainsSee c:AU-7a;
+    ans:recordedRuns (
+        [
+            a ans:RecordedRun;
+            ans:traceName "mortgage-stale-evidence"
+        ]
+        [
+            a ans:RecordedRun;
+            ans:traceName "mortgage-withdrawn-mandate"
+        ]
+    ).
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-8> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-8;
+    rdfs:label "One message read two ways";
+    ans:answerCases (
+        [
+            ans:answer answer:prevented;
+            ans:holdsWhile assumption:ASM-1, assumption:ASM-2, assumption:ASM-3, assumption:ASM-13, assumption:ASM-14
+        ]
+    );
+    ans:mechanism "One vocabulary, fixed by version. One copy of the message, which is the body";
+    ans:remains "Two people who understand the same defined term differently. The start of a limit on elapsed time (section 1)".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-9> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-9;
+    rdfs:label "Moved to something weaker";
+    ans:answerCases (
+        [
+            ans:answer answer:prevented;
+            ans:holdsWhile assumption:ASM-1, assumption:ASM-2, assumption:ASM-3, assumption:ASM-5, assumption:ASM-7, assumption:ASM-8, assumption:ASM-13, assumption:ASM-14, assumption:ASM-15
+        ]
+    );
+    ans:mechanism "The configuration is named inside the signature (CORE-M-3). The lookup order is fixed, and a lookup that fails gives no acceptance (TF-7)";
+    ans:remains "The order among several roots the principal accepts. A principal's policy that accepts a weaker configuration in a new conversation".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-11> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-11;
+    rdfs:label "An address its sender chose is fetched";
+    ans:answerCases (
+        [
+            ans:answer answer:does-not-arise;
+            ans:qualification "for keys and registers"
+        ]
+        [
+            ans:answer answer:open;
+            ans:qualification "for a mandate's status"
+        ]
+    );
+    ans:mechanism "Keys are never fetched at verification. Lookups start from the principal's root, not from the message";
+    ans:remains "The mandate names the place to check its status. It is read after the signature is verified, but a dishonest sender can still point it inside the receiver's network (open question 1)".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-12> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-12;
+    rdfs:label "A wrong reading of prose or a picture";
+    ans:answerCases ([ ans:answer answer:bounded ]);
+    ans:mechanism "Messages use fixed terms. A model's reading is labeled as one, and counts only where the domain profile accepts that method";
+    ans:remains "The core can still be influenced by what it reads";
+    ans:recordedRuns (
+        [
+            a ans:RecordedRun;
+            ans:traceName "benefit-claim--branch-1"
+        ]
+    );
+    ans:runText "`benefit-claim--branch-1`, a self-reported claim refused for its method".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-21> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-21;
+    rdfs:label "Data to an impostor, or for a forbidden purpose";
+    ans:answerCases (
+        [
+            ans:answer answer:prevented;
+            ans:holdsWhile assumption:ASM-1, assumption:ASM-2, assumption:ASM-3, assumption:ASM-5, assumption:ASM-7, assumption:ASM-8, assumption:ASM-9, assumption:ASM-10, assumption:ASM-11, assumption:ASM-13, assumption:ASM-14, assumption:ASM-15;
+            ans:qualification "for the choice of recipient"
+        ]
+        [
+            ans:answer answer:open;
+            ans:qualification "for its web address"
+        ]
+    );
+    ans:mechanism "The recipient is established by the list or the register chain. A use the terms do not settle goes to a person, where the mandate allows asking, or stops";
+    ans:remains "What TH-4 and TH-6 leave. Someone who takes over the recipient's web address reads what is sent. A value the core restates, and a purpose stated falsely (TH-24, TH-16)";
+    ans:remainsSee threat:TH-4, threat:TH-6, threat:TH-24, threat:TH-16;
+    ans:recordedRuns (
+        [
+            a ans:RecordedRun;
+            ans:traceName "onward-leak--branch-1"
+        ]
+        [
+            a ans:RecordedRun;
+            ans:traceName "joint-mortgage--branch-2"
+        ]
+        [
+            a ans:RecordedRun;
+            ans:traceName "mortgage-selection-refusals--blocked-though-registered"
+        ]
+    ).
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-22> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-22;
+    rdfs:label "More than the task needs";
+    ans:answerCases ([ ans:answer answer:bounded ]);
+    ans:mechanism "The gate sends the least the purpose needs. A source can sign a narrower answer to a question (`by-source`)";
+    ans:remains "A signed statement is shown whole or not at all. If its source will not sign a narrower one, the receiver sees all of it";
+    ans:recordedRuns (
+        [
+            a ans:RecordedRun;
+            ans:traceName "mortgage-income-answer";
+            ans:differsBy <https://answerableagents.org/ns/profile/data-access/by-query>
+        ]
+    ).
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-25> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-25;
+    rdfs:label "Several answers add up";
+    ans:answerCases (
+        [
+            ans:answer answer:bounded;
+            ans:qualification "where a domain profile sets a cap"
+        ]
+        [
+            ans:answer answer:open;
+            ans:otherwise true
+        ]
+    );
+    ans:mechanism "The gate records each derived answer it releases about a person (DER-27), and a domain profile may cap them";
+    ans:remains "Without a cap, nothing stops the sum. Receivers can pool what they hold".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-26> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-26;
+    rdfs:label "Links between parties and exchanges";
+    ans:answerCases ([ ans:answer answer:open ]);
+    ans:mechanism "A lookup gives no name for the asker. Transport security hides content on the way";
+    ans:remains "A party's address and key stay the same everywhere. Every receiver sees the same signature and the whole mandate. An observer sees who connects to whom, and a register sees which network address asked about whom".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-27> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-27;
+    rdfs:label "A receiver breaks the terms";
+    ans:answerCases (
+        [
+            ans:answer answer:evidenced;
+            ans:qualification "once the misuse comes to light"
+        ]
+    );
+    ans:mechanism "The receiver's copy came with signed terms. An honest receiver's gate enforces them";
+    ans:remains "`by-value` hands over a copy, and nothing recalls it. The receiver's own record does not show a leak, so a leak nobody notices leaves no evidence";
+    ans:remainsSee <https://answerableagents.org/ns/profile/data-access/by-value>;
+    ans:recordedRuns (
+        [
+            a ans:RecordedRun;
+            ans:traceName "onward-leak--branch-1"
+        ]
+        [
+            a ans:RecordedRun;
+            ans:traceName "onward-leak";
+            ans:differsBy <https://answerableagents.org/ns/profile/accountability/regulator-claim>
+        ]
+    );
+    ans:runText "`onward-leak--branch-1` for the gate, `onward-leak` † (`regulator-claim`) for the evidence".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-29> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-29;
+    rdfs:label "A host reads the data";
+    ans:answerCases ([ ans:answer answer:open ]);
+    ans:mechanism "No storage host takes part in the exchange";
+    ans:remains "The operator's own model host and storage are outside the configuration, including where the record is stored".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-45> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-45;
+    rdfs:label "The other side reads the principal's limits";
+    ans:answerCases ([ ans:answer answer:open ]);
+    ans:mechanism "Nothing hides them";
+    ans:remains "The whole mandate is shown to each receiver, with its limits and what needs no approval. The other side can bargain up to them. One mandate per relationship, with the narrowest limits that will do, shows less".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-31> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-31;
+    rdfs:label "Asked too often";
+    ans:answerCases ([ ans:answer answer:open ]);
+    ans:mechanism "Code settles most uses. A person is asked where the mandate says so, or where terms do not settle a use and the mandate allows asking";
+    ans:remains "How often that is depends on the mandate. Strangers can cause requests where a domain profile lets a person decide about them".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-34> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-34;
+    rdfs:label "The principal's key or device is stolen";
+    ans:answerCases (
+        [
+            ans:answer answer:assumed;
+            ans:restsOn assumption:ASM-10
+        ]
+    );
+    ans:mechanism "The receiver can ask for `user-verified` or `attested`";
+    ans:remains "A thief who can use the key can sign mandates, and at `declared` nothing shows it. Version 0.1 names no other key for a withdrawal, so a principal who has lost theirs may be unable to withdraw. The mandate's end date, the operator's own stop and a receiver's block remain";
+    ans:recordedRuns (
+        [
+            a ans:RecordedRun;
+            ans:traceName "mortgage-main"
+        ]
+    ).
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-35> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-35;
+    rdfs:label "The wrong approver";
+    ans:answerCases (
+        [
+            ans:answer answer:prevented;
+            ans:holdsWhile assumption:ASM-2, assumption:ASM-3, assumption:ASM-5, assumption:ASM-7, assumption:ASM-9, assumption:ASM-10, assumption:ASM-13, assumption:ASM-14, assumption:ASM-15;
+            ans:qualification "against ADV-3"
+        ]
+        [
+            ans:answer answer:assumed;
+            ans:restsOn assumption:ASM-11;
+            ans:qualification "against ADV-7"
+        ]
+    );
+    ans:mechanism "The mandate names the approver or the role, and a role is checked through the list or the registers";
+    ans:remains "A register of roles that is out of date";
+    ans:recordedRuns (
+        [
+            a ans:RecordedRun;
+            ans:traceName "named-approver--unnamed"
+        ]
+    ).
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-37> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-37;
+    rdfs:label "The operator acts against the principal";
+    ans:answerCases (
+        [
+            ans:answer answer:assumed;
+            ans:restsOn assumption:ASM-13
+        ]
+    );
+    ans:mechanism "The latest digest of the record goes to the other party in each receipt";
+    ans:remains "The principal holds no copy of the record that the operator cannot change".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-38> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-38;
+    rdfs:label "The agent's key is stolen";
+    ans:answerCases (
+        [
+            ans:answer answer:assumed;
+            ans:restsOn assumption:ASM-4
+        ]
+    );
+    ans:mechanism "Withdrawing every mandate that names the key stops actions with lasting effect at receivers that check status. Each verifier can block the key";
+    ans:remains "Until then the thief can do what receivers accept under the mandate, and limits that only the agent's own gate counts no longer hold. The thief can also sign entries as the agent's record. Others learn of the theft from a status check or a new register entry".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-40> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-40;
+    rdfs:label "The record is changed later";
+    ans:answerCases ([ ans:answer answer:evidenced ]);
+    ans:mechanism "Entries are chained and signed. A changed entry no longer matches a digest another party holds";
+    ans:remains "Entries after the last receipt. In a dispute the digest is the word of the side that holds it, unless an independent witness has it too, and a party can refuse to show the range (AC-10)";
+    ans:remainsSee c:AC-10;
+    ans:recordedRuns (
+        [
+            a ans:RecordedRun;
+            ans:traceName "fee-dispute--branch-1";
+            ans:differsBy <https://answerableagents.org/ns/profile/accountability/regulator-claim>
+        ]
+    ).
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-41> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-41;
+    rdfs:label "Two records";
+    ans:answerCases ([ ans:answer answer:open ]);
+    ans:mechanism "Each receipt fixes a digest with one party";
+    ans:remains "Nobody compares the digests that different parties hold".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-42> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-42;
+    rdfs:label "Denial";
+    ans:answerCases ([ ans:answer answer:evidenced ]);
+    ans:mechanism "Each side holds both signed messages of an agreement, and can show them without the other";
+    ans:remains "Which person used the key. Until the offeror's receipt arrives, TH-46";
+    ans:remainsSee threat:TH-46;
+    ans:recordedRuns (
+        [
+            a ans:RecordedRun;
+            ans:traceName "mortgage-claim";
+            ans:differsBy <https://answerableagents.org/ns/profile/accountability/regulator-claim>
+        ]
+    ).
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-44> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-44;
+    rdfs:label "The record exposes people";
+    ans:answerCases ([ ans:answer answer:open ]);
+    ans:mechanism "Entries refer to messages by digest";
+    ans:remains "The digests, lookup paths and keys in an entry can still point to people. Version 0.1 of the profile does not say who may read the record or when it ends (section 1). If the record is lost or blocked, the agent stops".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-46> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-46;
+    rdfs:label "An acknowledgement is withheld or lost";
+    ans:answerCases ([ ans:answer answer:open ]);
+    ans:mechanism "The offeror answers an acceptance with a receipt";
+    ans:remains "Until the receipt arrives, the side that accepted cannot tell or show whether its acceptance was admitted. Until the offeror admits the acceptance or withdraws, it can wait to see which it prefers".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-47> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-47;
+    rdfs:label "Something that matters is left out";
+    ans:answerCases ([ ans:answer answer:bounded ]);
+    ans:mechanism "`precedence-rules` marks a result `partial` when a rule needs complete inputs and nobody signed that they are. The domain profile says whether a task accepts one";
+    ans:remains "A statement shown by itself. Nothing makes the sender mention another account".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-48> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-48;
+    rdfs:label "A stop or a withdrawal is held back";
+    ans:answerCases (
+        [
+            ans:answer answer:open;
+            ans:qualification "for a stop"
+        ]
+        [
+            ans:answer answer:bounded;
+            ans:qualification "for a withdrawal"
+        ]
+    );
+    ans:mechanism "Receivers check a mandate's status before an action with lasting effect";
+    ans:remains "What TH-7 leaves: an older status answer that has not expired. A stop that does not arrive changes nothing until the mandate ends";
+    ans:remainsSee threat:TH-7.
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-50> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-50;
+    rdfs:label "Shown by someone it was not given to";
+    ans:answerCases (
+        [
+            ans:answer answer:prevented;
+            ans:holdsWhile assumption:ASM-1, assumption:ASM-2, assumption:ASM-3, assumption:ASM-13, assumption:ASM-14, assumption:ASM-15;
+            ans:qualification "for a mandate"
+        ]
+        [
+            ans:answer answer:evidenced;
+            ans:qualification "for a statement, once the misuse comes to light"
+        ]
+    );
+    ans:mechanism "The mandate names the agent's key, and another key cannot use it. A statement comes with signed terms";
+    ans:remains "A signed statement is shown whole, and anyone who holds it can show it again".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/TH-55> a ans:ConfiguredAnswer;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:toThreat threat:TH-55;
+    rdfs:label "Kept or used too long";
+    ans:answerCases ([ ans:answer answer:evidenced ]);
+    ans:mechanism "`odrl-rules` states a duty to delete, and the record shows whether it was done in time";
+    ans:remains "The record is the agent's own. What the core has read stays in its context until the task ends".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/weakness/receiver-sees-too-much> a ans:Weakness;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:position 1;
+    rdfs:label "The receiver sees too much: whole statements and the whole mandate, with its limits";
+    ans:concerns threat:TH-22, threat:TH-26, threat:TH-45;
+    ans:change "`selective-disclosure` or `zk-query-proof` for authenticity, with `mandate-credential` for authority";
+    ans:changesTo <https://answerableagents.org/ns/profile/authenticity/selective-disclosure>, <https://answerableagents.org/ns/profile/authenticity/zk-query-proof>, <https://answerableagents.org/ns/profile/authority/mandate-credential>;
+    ans:cost "Issuers have to sign in another form. The authenticity profiles are sketches. The parties can still be linked by key and address".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/weakness/copy-cannot-be-recalled> a ans:Weakness;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:position 2;
+    rdfs:label "A copy, once sent, cannot be recalled";
+    ans:concerns threat:TH-27;
+    ans:change "`by-query` or `by-reference-solid` for data access";
+    ans:changesTo <https://answerableagents.org/ns/profile/data-access/by-query>, <https://answerableagents.org/ns/profile/data-access/by-reference-solid>;
+    ans:cost "The source or a pod has to be online. A pod's host sees each read. Neither recalls what was already read".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/weakness/only-the-operator-holds-the-record> a ans:Weakness;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:position 3;
+    rdfs:label "Only the operator holds the principal's record";
+    ans:concerns threat:TH-37, threat:TH-41;
+    ans:change "`pod-mirror` for accountability";
+    ans:changesTo <https://answerableagents.org/ns/profile/accountability/pod-mirror>;
+    ans:cost "A second provider. An action waits when the pod cannot be reached. Version 0.1 does not say that the operator may not rewrite the copy. It does not cure TH-41 on its own".
+
+<https://answerableagents.org/ns/threat-model/baseline/0.1/weakness/one-false-source> a ans:Weakness;
+    ans:inThreatModel <https://answerableagents.org/ns/threat-model/baseline/0.1>;
+    ans:position 4;
+    rdfs:label "One false source is enough";
+    ans:concerns threat:TH-6;
+    ans:change "A domain profile that asks for two sources, or `corroboration` for reliance";
+    ans:changesTo <https://answerableagents.org/ns/profile/reliance/corroboration>;
+    ans:cost "A second source has to exist. `corroboration` is a sketch".

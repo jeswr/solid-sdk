@@ -129,7 +129,8 @@ type Link = { digest: string; from?: number; heldFrom?: number };
  */
 type Evidence =
   | { kind: "unsettled" }
-  | { kind: "no-approval" }
+  /** `from`: the question that is open now, because the answers so far were not enough. */
+  | { kind: "no-approval"; from?: number }
   | { kind: "declined" }
   | { kind: "released"; messages: string[] }
   | { kind: "held-again"; from: number; reason?: string }
@@ -590,7 +591,8 @@ export class Adapter {
   private evidence(digest: string, from: number): Evidence {
     const record = this.committed();
     if (!record?.settled) return { kind: "unsettled" };
-    let approval: { id: unknown; decision: unknown } | undefined;
+    let approval: { id: unknown; decision: unknown; named?: true } | undefined;
+    let asked: number | undefined;
     let refusal: string | undefined;
     let asksAgain = false;
     let next: number | undefined;
@@ -599,11 +601,24 @@ export class Adapter {
     for (const { seq, record: row } of record.rows) {
       if (seq <= from) continue;
       if (isHold(row, digest)) {
+        if (approval?.named && asksAgain) {
+          // One more of the named approvers or role holders has to agree. It is the same question.
+          approval = undefined;
+          asked = seq;
+          continue;
+        }
         next = seq;
         break;
       }
-      if (row.type === "approval" && row.actionDigest === digest) {
-        approval = { id: row.id, decision: row.decision };
+      if (
+        (row.type === "approval" || row.type === "organisation-approval") &&
+        row.actionDigest === digest
+      ) {
+        approval = {
+          id: row.id,
+          decision: row.decision,
+          ...(row.type === "organisation-approval" && { named: true }),
+        };
         refusal = undefined;
         asksAgain = false;
         messages.length = 0;
@@ -635,7 +650,7 @@ export class Adapter {
           typeof row.reason === "string" && reasons.has(row.reason) ? row.reason : "not-authorised";
       }
     }
-    if (!approval) return { kind: "no-approval" };
+    if (!approval) return { kind: "no-approval", ...(asked !== undefined && { from: asked }) };
     if (approval.decision !== "approve") return { kind: "declined" };
     if (messages.length > 0) return { kind: "released", messages };
     if (next !== undefined)
@@ -1564,7 +1579,11 @@ export class Adapter {
         if (current === undefined) continue;
         // A status saved without a hold position adopts the current hold only when it is the
         // one hold of that digest on record since its operation started.
-        const from = link.from ?? this.onlyHold(link.digest, link.heldFrom);
+        let from = link.from ?? this.onlyHold(link.digest, link.heldFrom);
+        if (from !== undefined && from !== current) {
+          const evidence = this.evidence(link.digest, from);
+          if (evidence.kind === "no-approval" && evidence.from === current) from = current;
+        }
         if (from === current) {
           // Still this hold: it waits on the principal.
           const held = this.heldOutcome(id, [link.digest]);

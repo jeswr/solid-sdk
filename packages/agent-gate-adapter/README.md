@@ -289,11 +289,15 @@ the new agreement. The engine keeps such a step, and the adapter follows it:
   was read. Otherwise the delivery is `unresolved`. What a reply leads to, such as a further
   message or question, is sent or asked in its own conversation and is not part of the
   proposal's outcome.
-- A send with an uncertain result is `unresolved` and is not repeated. The engine sends the
-  same signed bytes again in two cases only: the process stopped in the middle of the send,
-  or the protocol asks for the repeat (an acceptance without its final answer, until its
-  agreement ends by its own terms, and that answer when the acceptance comes again). The
-  receiving agent drops a second copy. A JSON-RPC error in place of a result is an uncertain send.
+- A send with an uncertain result is `unresolved`. The engine doesn't repeat an ordinary
+  message, unless the process stopped in the middle of the send. Under version 0.2 it does
+  go on with two messages, with the same signed bytes: an acceptance without its final
+  answer, until its agreement ends by its own terms or is recorded as ended, and a final
+  answer that is still owed, when the acceptance comes again. The receiving agent drops a
+  second copy. An answer with a JSON-RPC error, or with neither a result nor an error, is an
+  uncertain send, also when its HTTP status is not 2xx. A gateway that has passed the
+  message on can still answer with one. The adapter then goes on with the other messages of
+  the batch.
 - `unknown` with `outcome-not-recorded` means that neither the engine's state nor its
   verified record shows what became of a message, for example after the record was pruned.
   An outcome that was read from them before stays as it is.
@@ -333,16 +337,17 @@ engine lists it until it is answered, withdrawn or has ended. These offers are n
 - An offer whose first try leaves open whether it arrived, such as a lost connection. Ask the peer
   before you make another.
 
-In a few rare cases the status is less exact than it could be. A proposal with several messages
-can stay `unresolved` after a restart, or when an approval leads to a second question that
-names no message. An exchange stays `unresolved` when the
-process stops between the answer and its note here, when a final refusal names the acceptance
-only in its body, or when it comes just before a repeat. An HTTP error status ends a batch like
-a network failure. An answer that another caller of the runtime took in first can leave the
-delivery `unresolved`, and so can an answer that comes after a refused one under version 0.1.
-A proposal can also stay `unresolved` when its signed reply only comes in a later exchange.
-When an agreement ends by its own terms while its acceptance is being sent, `completed` means
-that the peer answered, and not that the final answer is there.
+In a few rare cases the status is less exact than it could be. A proposal with several
+messages can stay `unresolved` after a restart, or when an approval leads to a second
+question that names no message. An exchange stays `unresolved` when the process stops
+between the answer and its note here, when a final refusal names the acceptance only in its
+body, or when it comes just before a repeat. An HTTP error status whose body is no JSON-RPC
+answer to the call ends a batch like a network failure. An answer that another caller of the
+runtime took in first can leave the delivery `unresolved`, and so can an answer that comes
+after a refused one under version 0.1. A proposal can also stay `unresolved` when its signed
+reply only comes in a later exchange. When an agreement ends by its own terms while its
+acceptance is being sent, `completed` means that the peer answered, and not that the final
+answer is there.
 
 If a message cannot be sent yet, for example because a status lookup failed, the adapter
 tries again when it checks for answers. Each message has its own pause, which grows from 30
