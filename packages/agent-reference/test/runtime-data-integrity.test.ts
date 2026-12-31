@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 import { expect, it } from "vitest";
+import { canonicalJson } from "../src/core/canonical.js";
 import { validateMessage } from "../src/core/schema.js";
 import { SCHEDULE_OP } from "../src/domains/scheduling.js";
 import { loadCase } from "../src/engine/load.js";
@@ -10,7 +11,8 @@ import { MessageNode } from "../src/model/message-nodes.js";
 import { CONFIG_AUTHENTICITY_DI, CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
 import { Cast, craftSigned } from "../src/scenarios/common.js";
-import { writeMessagePacket } from "../src/wire/message-packet.js";
+import { signCompactBytes } from "../src/wire/jws-compact.js";
+import { verifyMessagePacket, writeMessagePacket } from "../src/wire/message-packet.js";
 import { encodeMessageProof, verifyRecordedMessage } from "../src/wire/recorded-message.js";
 
 const decisionsOf = (trace: import("../src/trace/types.js").TraceFile) =>
@@ -78,7 +80,8 @@ async function bothForms(configuration: string) {
   });
   const wire = (form: string) => (form === "compact" ? compact : packet);
   const proof = (form: string) => (form === "compact" ? compact.jws : encodeMessageProof(packet));
-  return { at, cast, id: parsed.message.id, compact, packet, wire, proof };
+  const { message } = parsed;
+  return { at, cast, key, message, id: message.id, compact, packet, wire, proof };
 }
 
 const forms: [string, string, boolean][] = [
@@ -116,4 +119,50 @@ it.each(
     .outboundVerifier()
     .verifyOwnEnvelope(form === "compact" ? f.compact.jws : f.packet);
   expect(verified.ok).toBe(counts);
+});
+
+it.each([
+  [CONFIG_AUTHENTICITY_DI, "data-integrity", true],
+  [CONFIG_AUTHENTICITY_DI, "jws", false],
+  [CONFIG_ED25519, "jws", true],
+] as const)("reads a configuration that is written as a node: %s with %s", async (configuration, suite, counts) => {
+  const f = await bothForms(configuration);
+  const packet = await writeMessagePacket(MessageNode.toNode(f.message), {
+    suite,
+    key: f.key,
+    created: f.at,
+    verificationMethod: `urn:awp:key:${f.key.kid}`,
+  });
+  const { proof, ...document } = JSON.parse(packet.jsonld);
+  document.configuration = { id: configuration };
+  if (suite === "jws") {
+    const { typ } = JSON.parse(Buffer.from(proof.jws.split(".")[0], "base64url").toString());
+    proof.jws = await signCompactBytes(f.key, typ, canonicalJson(document));
+  }
+  const wire = { ...packet, jsonld: JSON.stringify({ ...document, proof }) };
+  const { runtime } = await f.cast.runtime("bob", [], [], [configuration]);
+  expect(await runtime.receive(wire)).toMatchObject({
+    disposition: counts ? "accepted" : "rejected",
+  });
+  const trust = await TrustStore.load(f.cast.trust.get("bob"));
+  const read = await verifyRecordedMessage(encodeMessageProof(wire), trust, f.at);
+  expect(read?.message.id).toBe(counts ? f.id : undefined);
+});
+
+it.each([
+  ["jws", CONFIG_AUTHENTICITY_DI],
+  ["data-integrity", CONFIG_ED25519],
+] as const)("does not verify a %s proof under %s", async (suite, configuration) => {
+  const f = await bothForms(configuration);
+  const options = { suite, resolve: () => f.key };
+  const packet = await writeMessagePacket(MessageNode.toNode(f.message), {
+    ...options,
+    key: f.key,
+    created: f.at,
+    verificationMethod: `urn:awp:key:${f.key.kid}`,
+  });
+  expect(await verifyMessagePacket(packet, options)).toMatchObject({
+    ok: false,
+    reason: "configuration-mismatch",
+  });
 });

@@ -198,6 +198,23 @@ it("does not count repeated signers, missing/expired/withdrawn roles or the requ
   ).toBe("mismatch");
   expect(checkOrganisationApprovals({ ...base, requester: "urn:alice" })).toBe("missing");
   expect(checkOrganisationApprovals({ ...base, at: "2027-01-01T00:00:00.000Z" })).toBe("missing");
+  // The role is held when the answer is signed and when it counts, under one statement or two.
+  const one = { ...base, rule: { ...rule, count: 1 }, at: "2026-11-20T00:00:00.000Z" };
+  expect(checkOrganisationApprovals(one)).toBe("pass");
+  const early = { ...approval, issuedAt: "2026-10-31T00:00:00.000Z" };
+  expect(checkOrganisationApprovals({ ...one, approvals: [early] })).toBe("missing");
+  const earlier = {
+    ...role,
+    id: "urn:role:earlier",
+    statement: {
+      ...role.statement,
+      validFrom: "2026-10-01T00:00:00.000Z",
+      validUntil: role.statement.validFrom,
+    },
+  };
+  memory.enter("urn:task", earlier);
+  memory.facts.set(earlier.id, earlier);
+  expect(checkOrganisationApprovals({ ...one, approvals: [early] })).toBe("pass");
   memory.enter("urn:task", {
     ...role,
     id: "urn:withdrawal",

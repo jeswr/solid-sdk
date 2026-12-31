@@ -195,10 +195,11 @@ export async function verifyMessagePacket(
     await validateRoot(materialized, read.root);
     const node = requireMessageNode(read.root, read.dataset);
     // A JSON-LD projection can express the configuration differently from the routing hint.
+    const named = messageProofOptions(node.configuration, options.local);
     if (
-      options.local &&
-      messageJwsVersion(node.configuration, options.local) !==
-        (options.suite === "jws" ? (options.jwsVersion ?? "0.1") : "0.1")
+      !options.unsigned &&
+      (named.suite !== options.suite ||
+        (named.suite === "jws" && named.jwsVersion !== (options.jwsVersion ?? "0.1")))
     )
       return {
         ok: false,
@@ -273,7 +274,7 @@ export function messageProofReplayDigest(
   if (!usesVersionedJws(local)) return;
   try {
     const { proof, ...unsigned } = readJson(packet.jsonld, limits);
-    if (messageJwsVersion(configurationId(unsigned.configuration, local), local) !== "0.2") return;
+    if (messageJwsVersion(configurationId(unsigned.configuration), local) !== "0.2") return;
     const candidate = proof as { type?: unknown; jws?: unknown } | undefined;
     if (
       candidate?.type !== "JwsProof" ||
@@ -292,24 +293,20 @@ export function messageProofReplayDigest(
   }
 }
 
-function configurationId(reference: unknown, local?: LocalConfigurations): string {
+/** A document can write its configuration as an identifier or as a node with one. */
+function configurationId(reference: unknown): string {
   const node = reference as { id?: unknown; "@id"?: unknown } | null | undefined;
   const configuration = node?.id ?? node?.["@id"];
-  return typeof configuration === "string" && messageJwsVersion(configuration, local) !== "0.1"
-    ? configuration
-    : String(reference ?? "");
+  return typeof configuration === "string" ? configuration : String(reference ?? "");
 }
 
-export function documentConfiguration(
-  packet: MessagePacket,
-  local?: LocalConfigurations,
-): {
+export function documentConfiguration(packet: MessagePacket): {
   configuration: string;
   signed: boolean;
 } {
   const document = readJson(packet.jsonld);
   return {
-    configuration: configurationId(document.configuration, local),
+    configuration: configurationId(document.configuration),
     signed: document.proof !== undefined || document.proofGraph !== undefined,
   };
 }

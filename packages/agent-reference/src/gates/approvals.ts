@@ -108,16 +108,21 @@ export function assessApprovalsForDigest(
     if (rule.people?.includes(approval.signer) && input.personKeyBound?.(approval)) return true;
     if (input.roleKeyBound?.(approval) === false) return false;
     const bound = boundRoles(approval);
-    // A later admitted withdrawal prevails even if an older grant remains unexpired.
-    return (
+    const holdsRole = (at: string) =>
       bound.some(
         ({ statement: s }) =>
           s?.subject === approval.signer &&
           rule.roles?.includes(String(s.role)) &&
           s.status === "active" &&
-          instantAtOrBefore(s.validFrom, input.at) &&
-          instantBefore(input.at, s.validUntil),
-      ) && !bound.some(({ statement }) => statement?.status === "withdrawn")
+          instantAtOrBefore(s.validFrom, at) &&
+          instantBefore(at, s.validUntil),
+      );
+    // The signer holds the role when the answer is signed and when it is counted.
+    // A later admitted withdrawal prevails even if an older grant remains unexpired.
+    return (
+      holdsRole(approval.issuedAt) &&
+      holdsRole(input.at) &&
+      !bound.some(({ statement }) => statement?.status === "withdrawn")
     );
   };
   const allowed = input.approvals.filter(

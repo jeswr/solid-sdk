@@ -5327,7 +5327,7 @@ export class AgentRuntime {
   /** Verify one of this agent's own outbound envelopes (pre-send self-check). */
   async selfCheck(wire: WireMessage): Promise<{ ok: boolean; detail: string }> {
     if (isMessagePacket(wire)) {
-      const declared = documentConfiguration(wire, this.options.gates);
+      const declared = documentConfiguration(wire);
       const checked = await verifyMessagePacket(wire, {
         ...messageProofOptions(declared.configuration, this.options.gates),
         unsigned: !declared.signed,
@@ -5380,7 +5380,7 @@ export class AgentRuntime {
       holdsForAgreement: this.holdsForAgreement,
       verifyOwnEnvelope: async (jws) => {
         if (isMessagePacket(jws)) {
-          const { configuration } = documentConfiguration(jws, this.options.gates);
+          const { configuration } = documentConfiguration(jws);
           const checked = await verifyMessagePacket(jws, {
             ...messageProofOptions(configuration, this.options.gates),
             resolve: (id) =>
@@ -10886,7 +10886,7 @@ export class AgentRuntime {
     const at = this.now();
     try {
       this.carriage = isMessagePacket(wire)
-        ? documentConfiguration(wire, this.options.gates).configuration
+        ? documentConfiguration(wire).configuration
         : peekWire(wire)?.configuration;
     } catch {
       this.carriage = undefined;
