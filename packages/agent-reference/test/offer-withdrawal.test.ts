@@ -7599,6 +7599,118 @@ it.each([
   f.b.close();
 });
 
+it.each([
+  "live",
+  "restarted",
+] as const)("lets a due challenge go after a stop ended the question it waited for (%s)", async (mode) => {
+  const f = await dueChallenge();
+  let runtime = f.a;
+  const phase = () => runtime.conversation(f.conversation)?.phase;
+  const before = phase();
+  const intent = (action: string): ActionIntent => ({
+    action,
+    operation: "urn:test:operation",
+    target: "urn:test:target",
+    parameters: {},
+    conversation: f.conversation,
+    recipient: offeree.party,
+  });
+  const reply = {
+    type: "reply",
+    inReplyTo: "urn:test:incomplete-delivery",
+    reply: { type: "refuse", reason: "not-authorised" },
+  } as const;
+  runtime["park"](f.conversation, intent("urn:test:reply"), reply, [], true);
+  expect(phase()).toBe("awaiting-approval");
+  // Another question in the exchange doesn't decide this one.
+  const other = runtime["park"](f.conversation, intent("urn:test:other"), {
+    type: "invoke",
+    operation: { id: "urn:test:operation", version: "1" },
+    input: {},
+    basis: { kind: "public" },
+  });
+  runtime["cancelQuestion"](
+    required(runtime["state"].pending[other.actionDigest]),
+    f.now().toISOString(),
+  );
+  expect(phase()).toBe("awaiting-approval");
+  const instruction = (action: "stop" | "resume", sequence: number) =>
+    signPrincipalInstruction(f.cast.get(offeror.name).ownerKey, {
+      type: "PrincipalInstruction",
+      actor: offeror.actor,
+      issuer: offeror.party,
+      action,
+      sequence,
+      issuedAt: f.now().toISOString(),
+      validUntil: new Date(f.now().getTime() + 3600000).toISOString(),
+    });
+  await runtime.stop(await instruction("stop", 1));
+  expect(phase()).toBe(before);
+  if (mode === "restarted") {
+    runtime.close();
+    runtime = await f.open(offeror);
+  }
+  await runtime.resume(await instruction("resume", 2));
+  expect(runtime.agreementMessages()).toMatchObject([{ id: f.id, state: "due" }]);
+  const { wire } = required(runtime["state"].outbox[f.id]);
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "test" }));
+  expect(
+    await runtime.transmit(
+      { messageId: f.id, binding: "test", externalId: "test", wireDigest: wireDigest(wire) },
+      { send },
+    ),
+  ).toMatchObject({ status: "sent" });
+  runtime.close();
+  f.b.close();
+});
+
+it("keeps the mark of a newer attempt when an older one answers late", async () => {
+  const f = await dueChallenge();
+  const runtime = f.a;
+  Object.assign(runtime["options"], { effectTimeoutMs: 50 });
+  const step = (type: "approval-pending" | "approval-resolved") =>
+    runtime["apply"](required(runtime.conversation(f.conversation)), {
+      type,
+      at: f.now().toISOString(),
+    });
+  const { wire } = required(runtime["state"].outbox[f.id]);
+  const request = {
+    messageId: f.id,
+    binding: "test",
+    externalId: "test",
+    wireDigest: wireDigest(wire),
+  };
+  let answer = () => {};
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  const first = await runtime.transmit(request, {
+    send: async (_, lastCheck) => {
+      step("approval-pending");
+      expect(lastCheck).toThrow();
+      await answered;
+      throw new Error("no answer");
+    },
+  });
+  expect(first).toMatchObject({ status: "waiting" });
+  expect(runtime["inFlight"].has(f.id)).toBe(false);
+  step("approval-resolved");
+  Object.assign(runtime["options"], { effectTimeoutMs: 60_000 });
+  const second = await runtime.transmit(request, {
+    send: async () => {
+      answer();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await runtime["exclusive"](async () => {});
+      expect(runtime["inFlight"].has(f.id)).toBe(true);
+      return { outcome: "accepted", providerRef: "test" };
+    },
+  });
+  expect(second).toMatchObject({ status: "sent" });
+  expect(runtime["inFlight"].has(f.id)).toBe(false);
+  runtime.close();
+  f.b.close();
+});
+
 it("records one stop when a due challenge ends during its send and in the next round", async () => {
   const f = await dueChallenge();
   const { ledger } = required(f.stores.get(offeror.name));

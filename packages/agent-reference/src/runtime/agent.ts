@@ -3371,8 +3371,11 @@ export class AgentRuntime {
         "conversation-closed",
       );
     delete this.state.pending[pending.actionDigest];
-    if (this.keepsRecordByPolicy()) this.clearUnusedApprovals(pending.actionDigest);
     const cont = pending.continuation as unknown as Continuation;
+    // Only a held reply makes the exchange wait. Ending its question is no activity in it.
+    if (conversation && cont.type === "reply")
+      this.apply(conversation, { type: "approval-resolved", at: conversation.updatedAt });
+    if (this.keepsRecordByPolicy()) this.clearUnusedApprovals(pending.actionDigest);
     if (cont.type !== "effect") return;
     const effect = this.state.effects[cont.plan.key];
     // Recovery must not pick up a plan whose approval was cancelled.
@@ -19592,9 +19595,10 @@ export class AgentRuntime {
   ) {
     this.inside.exit(() => {
       void this.exclusive(async () => {
-        this.inFlight.delete(req.messageId);
-        if (this.closed) return; // the durable record stays unresolved
         const rec = this.state.transmissions[req.messageId];
+        // A newer attempt keeps its own mark.
+        if (!rec || rec.attempts === attempt.number) this.inFlight.delete(req.messageId);
+        if (this.closed) return; // the durable record stays unresolved
         const open = rec && (rec.status === "attempting" || rec.status === "uncertain");
         // Only the latest attempt may move the record; and a late REFUSAL of a resend says
         // nothing about an EARLIER request, which stays unresolved (positive evidence only).
@@ -20468,6 +20472,7 @@ export class AgentRuntime {
     const { message, refusal } = refused;
     if (!message || !refusal) return Promise.resolve();
     return this.exclusive(async () => {
+      if (this.closed) return;
       if (refusal === "stopped") this.outbound.stopForPrincipal(message.id, message.conversation);
       else this.outbound.refuseQueuedRelease(message, refusal);
       this.persist();

@@ -508,6 +508,7 @@ export class AgentHost {
         size = Buffer.byteLength(JSON.stringify(item));
       }
       if (page.length > 0 && used + size > MAX_RESULT_BYTES) break;
+      if (!shows(m)) continue; // it can also end while it is rendered
       page.push(item);
       used += size;
     }

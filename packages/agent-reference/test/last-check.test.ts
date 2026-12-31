@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1 Sol
 // AUTHORED-BY Claude Opus 5.6
 import { expect, it, vi } from "vitest";
+import { DirectHttpBinding, directHttpRequest } from "../src/bindings/direct-http.js";
 import { Admission } from "../src/gates/inbound.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import {
@@ -9,6 +10,7 @@ import {
   wireDigest,
 } from "../src/runtime/transmission.js";
 import type { RuntimeState } from "../src/store/state.js";
+import { carriageBytes } from "../src/wire/carriage.js";
 import {
   controlsFixture,
   operation,
@@ -518,6 +520,61 @@ it.each([
         .filter((row) => row.type === "gate-decision" && row.outcome === "stop"),
     ).toMatchObject(reason ? [{ reason }] : []);
   } finally {
+    rt.close();
+  }
+});
+
+it.each([
+  ["saved", 202],
+  ["not saved", 500],
+  ["left to the next start", 202],
+] as const)("answers without a reply once its refusal is %s", async (refusal, status) => {
+  const f = await controlsFixture();
+  const rt = await f.make();
+  using _incomplete = vi.spyOn(Admission.prototype, "complete").mockResolvedValueOnce({
+    ok: false,
+    reason: "missing-context",
+    detail: "Evidence is incomplete.",
+    askMore: true,
+  });
+  let endTurn = () => {};
+  try {
+    const request = directHttpRequest(carriageBytes(await f.signed(1)));
+    const binding = new DirectHttpBinding(rt);
+    expect((await binding.handle(request)).status).toBe(200);
+    await vi.waitFor(() => expect(rt.transmissions()).toMatchObject([{ status: "sent" }]));
+    const withheld = rt.replyWithheld.bind(rt);
+    const start = f.ledger.entries().length;
+    const stops = () =>
+      f.ledger
+        .entries()
+        .slice(start)
+        .filter(({ record }) => record.type === "gate-decision" && record.outcome === "stop");
+    using _ends = vi.spyOn(rt, "replyWithheld").mockImplementationOnce((id) => {
+      f.advance(3600_000);
+      if (refusal === "not saved")
+        vi.spyOn(f.store, "save").mockImplementationOnce(() => {
+          throw new Error("not saved");
+        });
+      const turn = new Promise<void>((resolve) => {
+        endTurn = resolve;
+      });
+      // Another step has its turn first.
+      void rt["exclusive"](() => turn);
+      setTimeout(() => {
+        if (refusal === "left to the next start") rt.close();
+        endTurn();
+      }, 20);
+      return withheld(id);
+    });
+    const answer = binding.handle(request).then((response) => ({ response, rows: stops() }));
+    const { response, rows } = await answer;
+    expect(response).toMatchObject({ status, body: new Uint8Array() });
+    if (status === 202) expect(rows).toHaveLength(refusal === "saved" ? 1 : 0);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    if (refusal === "left to the next start") expect(stops()).toEqual([]);
+  } finally {
+    endTurn();
     rt.close();
   }
 });

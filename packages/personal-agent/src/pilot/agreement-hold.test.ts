@@ -414,7 +414,7 @@ it("keeps the pause of a failed message that needs no agreement", async () => {
 });
 
 /** The host asks for more evidence, and the peer has asked for that answer twice. */
-async function repeatedChallenge() {
+async function repeatedChallenge(repeats = true) {
   const f = await fixture();
   using _incomplete = vi.spyOn(Admission.prototype, "complete").mockResolvedValueOnce({
     ok: false,
@@ -436,9 +436,11 @@ async function repeatedChallenge() {
   const challenge = required(f.host.undelivered().find(({ kind }) => kind === "challenge"));
   if (challenge.message.kind !== "challenge") throw new Error("Expected challenge");
   const end = Date.parse(challenge.message.body.needs.expiresAt);
-  await f.host.call(() => f.host.ack([challenge.id]));
-  expect(kinds(f.host)).toEqual([]);
-  const repeat = await f.deliver(wire);
+  if (repeats) {
+    await f.host.call(() => f.host.ack([challenge.id]));
+    expect(kinds(f.host)).toEqual([]);
+  }
+  const repeat = repeats ? await f.deliver(wire) : { outbound: [] };
   return {
     ...f,
     challenge,
@@ -477,6 +479,39 @@ it("leaves out a challenge that ends while the page is shown", async () => {
   const listed = await f.list();
   expect(listed).toMatchObject({ outbound: [{ id: other.id }], total: 1 });
   expect(listed).not.toHaveProperty("nextCursor");
+});
+
+it("leaves out a challenge that ends while it is shown itself", async () => {
+  const f = await repeatedChallenge();
+  // Now it is prepared.
+  expect(await f.list()).toMatchObject({ total: 1 });
+  const mayRepeat = f.rt.mayRepeatReply.bind(f.rt);
+  let asking = false;
+  using _asks = vi.spyOn(f.rt, "mayRepeatReply").mockImplementation((id) => {
+    asking = true;
+    try {
+      return mayRepeat(id);
+    } finally {
+      asking = false;
+    }
+  });
+  using ends = vi.spyOn(f.rt, "disclosureHold").mockImplementation((id) => {
+    // Only the page itself takes until the challenge is over.
+    if (!asking && id === f.challenge.id) f.end();
+    return { protected: false, holds: true };
+  });
+  expect(await f.list()).toMatchObject({ outbound: [], total: 0 });
+  expect(ends).toHaveBeenCalled();
+});
+
+it("records the first hand-off of a challenge that is reported after its end", async () => {
+  const f = await repeatedChallenge(false);
+  const { id } = f.challenge;
+  f.end();
+  expect(f.host.undelivered()).toEqual([]);
+  const ack = () => f.host.call(() => f.host.ack([id]));
+  expect(await ack()).toEqual({ acknowledged: [id], unknown: [] });
+  expect(await ack()).toEqual({ acknowledged: [], unknown: [id] });
 });
 
 it("records a hand-off that is reported after the challenge is over", async () => {
