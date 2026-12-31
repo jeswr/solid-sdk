@@ -882,6 +882,7 @@ interface ReleaseStep {
   compactJws?: boolean;
   /** The task that the message was made for. */
   bodyTask?: string;
+  bodyTaskConfigured?: boolean;
 }
 
 type Continuation =
@@ -5132,6 +5133,7 @@ export class AgentRuntime {
           conveyance: {
             bodyClaims: [...checked.bodyClaims],
             task: checked.task,
+            taskConfigured: checked.taskConfigured,
             contentOperation: { ...NAMED_APPROVAL_OPERATION },
             purpose: checked.intent.purpose,
             operation: NAMED_APPROVAL_OPERATION.id,
@@ -19287,6 +19289,7 @@ export class AgentRuntime {
         message,
         message.to,
         entry.conveyance?.task,
+        entry.conveyance?.taskConfigured,
       );
     }
     const refused = this.repeatRefusal(entry, message);
@@ -20679,6 +20682,7 @@ export class AgentRuntime {
           message,
           message.to,
           entry.conveyance?.task,
+          entry.conveyance?.taskConfigured,
         );
       } catch (error) {
         if (!(error instanceof MessageReleaseError)) throw error;
@@ -22342,6 +22346,7 @@ export class AgentRuntime {
                 payload,
                 conv.peer,
                 cont.type === "release-message" ? cont.bodyTask : undefined,
+                cont.type === "release-message" ? cont.bodyTaskConfigured : undefined,
               );
             }
             if (actionDigest(pending.intent) !== pending.actionDigest)
@@ -22956,7 +22961,8 @@ export class AgentRuntime {
           ...(cont.conditions ? { conditions: cont.conditions } : {}),
           ...(cont.replyDigest ? { authoredText: true, replyDigest: cont.replyDigest } : {}),
           ...(cont.compactJws ? { compactJws: true } : {}),
-          ...(cont.bodyTask ? { bodyTask: cont.bodyTask } : {}),
+          bodyTask: cont.bodyTask,
+          bodyTaskConfigured: cont.bodyTaskConfigured,
         };
         if (durable) {
           this.waitForAgreement(message, opts);
@@ -23456,6 +23462,7 @@ export class AgentRuntime {
     challenged?: OperationRef,
     /** The task that a saved message was made for. */
     savedTask?: string,
+    savedTaskConfigured?: boolean,
   ) {
     const { gates } = this.options;
     const task = savedTask ?? gates?.taskId ?? conv.id;
@@ -23481,7 +23488,13 @@ export class AgentRuntime {
     };
     const known = {
       identifiers: this.gateMemory.knownIdentifiers(task, conv.id, {
-        gate: savedTask === undefined ? gates : { ...gates, taskId: savedTask },
+        gate:
+          savedTask === undefined
+            ? gates
+            : {
+                ...gates,
+                taskId: (savedTaskConfigured ?? savedTask !== conv.id) ? savedTask : undefined,
+              },
         content,
       }),
       terms: new Set(this.trust.data.keys.map((key) => key.kid)),
@@ -23502,6 +23515,7 @@ export class AgentRuntime {
     payload: { kind: MessageKind; body: object },
     address?: ConversationState["peer"],
     task?: string,
+    taskConfigured?: boolean,
   ): Promise<ActionIntent | undefined>;
   private async prepareRecipient(
     conv: ConversationState,
@@ -23512,6 +23526,7 @@ export class AgentRuntime {
     address = conv.peer,
     /** The task that a saved message was made for. */
     task?: string,
+    taskConfigured?: boolean,
   ) {
     const roots = this.outboundRoots!;
     const operation = intent?.operation ?? this.operationOf(conv);
@@ -23526,18 +23541,42 @@ export class AgentRuntime {
       (conv.role === "responder" &&
         (!bound || sender.actor !== conv.peer.actor || sender.party !== party)) ||
       (intent && (intent.recipient !== party || intent.conversation !== conv.id));
-    const reason = mismatch
-      ? "sender-key-mismatch"
-      : await roots.prepare(
-          conv.id,
-          address,
-          operation,
-          purpose,
-          evidence ? this.releaseEvidence(evidence) : [],
-          intent?.recipient,
-          "actor",
-          { ...payload, ...this.releaseContent(conv, payload.body, payload.kind, undefined, task) },
-        );
+    if (mismatch)
+      throw new MessageReleaseError(
+        this.result("rejected", { reason: "sender-key-mismatch", outbound: [] }),
+      );
+    const content = this.releaseContent(
+      conv,
+      payload.body,
+      payload.kind,
+      undefined,
+      task,
+      taskConfigured,
+    );
+    const { known, vocabulary } = content;
+    if (
+      task === conv.id &&
+      taskConfigured === undefined &&
+      !known.identifiers.has(task) &&
+      !this.gateMemory.descriptionAddresses.has(task) &&
+      freeStrings(payload.body, vocabulary, {
+        ...known,
+        identifiers: new Set(known.identifiers).add(task),
+      }).length < freeStrings(payload.body, vocabulary, known).length
+    )
+      throw new MessageReleaseError(
+        this.result("rejected", { reason: "missing-context", outbound: [] }),
+      );
+    const reason = await roots.prepare(
+      conv.id,
+      address,
+      operation,
+      purpose,
+      evidence ? this.releaseEvidence(evidence) : [],
+      intent?.recipient,
+      "actor",
+      { ...payload, ...content },
+    );
     if (reason) throw new MessageReleaseError(this.result("rejected", { reason, outbound: [] }));
     if (intent?.recipientKey && !roots.matches(intent)) {
       const refusal = roots.current()?.reason ?? "approval-mismatch";
@@ -23579,6 +23618,7 @@ export class AgentRuntime {
         { kind, body },
         opts.resume?.to,
         opts.again?.conveyance?.task ?? opts.bodyTask,
+        opts.again?.conveyance?.taskConfigured ?? opts.bodyTaskConfigured,
       );
       if (opts.held && !this.outboundRoots.matches(opts.held.intent))
         throw new MessageReleaseError(
@@ -23776,6 +23816,7 @@ export class AgentRuntime {
       again?: OutboxEntry;
       /** The task that a message was made for that was held or that waited. */
       bodyTask?: string;
+      bodyTaskConfigured?: boolean;
       /** This message opens an exchange. If the gate stops it, the conversation ends. */
       opens?: boolean;
       compactJws?: boolean;
@@ -23869,6 +23910,7 @@ export class AgentRuntime {
       kind,
       opts.challengedRequest?.operation,
       opts.again?.conveyance?.task ?? opts.bodyTask,
+      opts.again?.conveyance?.taskConfigured ?? opts.bodyTaskConfigured,
     );
     if (
       (kind === "refuse" || kind === "unsupported" || kind === "indeterminate") &&
@@ -24873,6 +24915,7 @@ export class AgentRuntime {
         : {}),
       ...(opts.again ? { again: true } : {}),
       task: opts.again?.conveyance?.task ?? opts.bodyTask,
+      taskConfigured: opts.again?.conveyance?.taskConfigured ?? opts.bodyTaskConfigured,
       budgetExceeded:
         !opts.again &&
         !opts.intent &&
@@ -24888,6 +24931,7 @@ export class AgentRuntime {
               {
                 type: "release-message",
                 bodyTask: release.task,
+                bodyTaskConfigured: release.taskConfigured,
                 ...(release.undecidedUse ? { undecidedUse: true } : {}),
                 ...(release.heldByRule ? { heldByRule: true } : {}),
                 ...(opts.yesNeeded ? { yesNeeded: opts.yesNeeded } : {}),
@@ -25620,6 +25664,7 @@ export class AgentRuntime {
             ...(release.bodyClaims && {
               bodyClaims: [...release.bodyClaims],
               task: release.task,
+              taskConfigured: release.taskConfigured,
               ...(operation && { contentOperation: copyData(operation) }),
             }),
             purpose: release.intent.purpose,
@@ -26725,6 +26770,10 @@ export class AgentRuntime {
         approved: opts.approved,
         compactJws: opts.compactJws,
         bodyTask: opts.bodyTask ?? this.options.gates?.taskId ?? message.conversation,
+        bodyTaskConfigured:
+          opts.bodyTask === undefined
+            ? this.options.gates?.taskId !== undefined
+            : opts.bodyTaskConfigured,
         replyDigest: opts.replyDigest,
         document: opts.resumePacket,
         after: opts.after,

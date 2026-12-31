@@ -5479,6 +5479,7 @@ export class OutboundGate {
       opening?: ActionIntent;
       /** The task that a saved message was made for. Its items decide about the message. */
       task?: string;
+      taskConfigured?: boolean;
     },
   ): {
     outcome: OutboundOutcome;
@@ -5489,6 +5490,8 @@ export class OutboundGate {
     bodyClaims?: readonly string[];
     /** The task whose items decide about this message. */
     task: string;
+    /** Whether the task was configured. Absent for a legacy task equal to the conversation ID. */
+    taskConfigured?: boolean;
     /** Brief 31 §2.1: held because no mandate rule decides a use of the principal's own data. */
     undecidedUse?: true;
     /** Held because a mandate rule lets a statement that the message carries go only on a yes. */
@@ -5504,11 +5507,14 @@ export class OutboundGate {
     const vocabulary = { ...this.deps.gate.vocabulary, ...opts.content?.vocabulary };
     const purposes = { ...opts.content?.purposes, ...this.deps.gate.purposes };
     const task = opts.task ?? this.deps.gate.taskId ?? envelope.conversationId;
+    const taskConfigured =
+      opts.task === undefined
+        ? this.deps.gate.taskId !== undefined
+        : (opts.taskConfigured ?? (task === envelope.conversationId ? undefined : true));
     const known = {
       identifiers: this.deps.memory.knownIdentifiers(task, envelope.conversationId, {
         ...this.deps.gate,
-        // The agent's present task says nothing about a message that was made for another one.
-        ...(opts.task !== undefined && { taskId: opts.task }),
+        ...(opts.task !== undefined && { taskId: taskConfigured === true ? task : undefined }),
         content: opts.content,
       }),
       terms: opts.knownTerms,
@@ -5578,11 +5584,28 @@ export class OutboundGate {
       digest,
       intent,
       task,
+      taskConfigured,
       ...(bodyClaims && { bodyClaims }),
     });
     if (!released.ok) {
       this.stopPurposeConflict(digest, verdicts);
       return finish("stop", "purpose-not-permitted");
+    }
+    // A legacy task equal to the conversation might have been only a memory key.
+    if (
+      taskConfigured === undefined &&
+      !known.identifiers.has(task) &&
+      !this.deps.memory.descriptionAddresses.has(task) &&
+      freeMessageStrings(message, vocabulary, {
+        ...known,
+        identifiers: new Set(known.identifiers).add(task),
+      }).length < free.length
+    ) {
+      const reason = "missing-context";
+      const detail = "The saved task's origin is needed to classify this message.";
+      this.verdict(verdicts, digest, "disclosure", "indeterminate", detail, { reason });
+      this.decide("stop", detail, reason);
+      return { ...finish("stop", reason), detail };
     }
     const context = this.deps.memory.context(task);
     const engine = this.deps.policyEngine ?? solidOdrlEngine;

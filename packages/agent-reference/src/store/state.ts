@@ -125,6 +125,8 @@ export interface OutboxEntry {
     readonly bodyClaims?: readonly string[];
     /** The task whose items the gate read for these claims. A restart can set another task. */
     readonly task?: string;
+    /** Whether the saved task was configured. Older entries may omit this. */
+    readonly taskConfigured?: boolean;
     readonly contentOperation?: { readonly id: Iri; readonly version: string };
     readonly purpose?: Iri;
     readonly retentionDays?: number;

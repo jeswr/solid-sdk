@@ -3,6 +3,7 @@ import { expect, it, vi } from "vitest";
 import { DirectHttpBinding, directHttpRequest } from "../src/bindings/direct-http.js";
 import type { GateContext, ItemTerms } from "../src/gates/common.js";
 import { signMandate } from "../src/mechanisms/mandate.js";
+import { stateDataset, stateFromRdf } from "../src/model/store/state.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import type { ContentProfile } from "../src/profile/content.js";
 import type { AgentRuntime, OutboundMessage } from "../src/runtime/agent.js";
@@ -93,7 +94,7 @@ async function fixture({ profile = false, gates = {} as Partial<GateContext> } =
       subject: "urn:party:receiver",
       terms,
     });
-  const start = (input: Record<string, unknown> = { score: 7 }) =>
+  const start = (input: Record<string, unknown> = { score: 7 }, conversation?: string) =>
     runtime.startInvocation({
       peer: sender,
       operation,
@@ -103,6 +104,7 @@ async function fixture({ profile = false, gates = {} as Partial<GateContext> } =
       models: [],
       configuration: CONFIG_ED25519,
       discover: false,
+      conversation,
     });
   return {
     ...f,
@@ -112,9 +114,10 @@ async function fixture({ profile = false, gates = {} as Partial<GateContext> } =
     get runtime() {
       return runtime;
     },
-    async restart(words?: ContentProfile["vocabulary"], now?: Partial<GateContext>) {
+    async restart(words?: ContentProfile["vocabulary"], now?: Partial<GateContext>, rdf = false) {
       await runtime.checkpoint();
       runtime.close();
+      if (rdf) f.store.save(stateFromRdf(stateDataset(f.store.load())));
       runtime = await open(words, now);
     },
     ask: async (input?: Record<string, unknown>) => required((await start(input)).outbound[0]),
@@ -261,15 +264,81 @@ const invocation = (f: Fixture) => {
   return craftSigned(f.peer, { ...message, body: { ...message.body, purpose } } as never);
 };
 
-const heldForYes = async (f: Fixture, input: object = { score: 7 }) => {
+const heldForYes = async (f: Fixture, input: object = { score: 7 }, conversationId?: string) => {
   // Nobody has said that the purpose needs the note, so the free text waits for a yes.
   f.enter(allowed, "*", "note");
-  const held = await f.start({ ...input, note: "Fictional words" });
+  const held = await f.start({ ...input, note: "Fictional words" }, conversationId);
   const conversation = required(held.conversation);
   const { actionDigest } = required(held.pendingApproval);
   const approval = await f.cast.approval(principal.name, actionDigest, conversation);
-  return { conversation, approve: () => f.runtime.submitApproval(approval) };
+  return { conversation, actionDigest, approve: () => f.runtime.submitApproval(approval) };
 };
+
+it.each([
+  false,
+  true,
+])("keeps a caller-supplied conversation ID as free text after approval (restart: %s)", async (restart) => {
+  const conversation = "urn:conversation:caller-supplied-reference";
+  const purposes = { [purpose]: [] };
+  const f = await fixture({ gates: { purposes } });
+  const { approve } = await heldForYes(f, { reference: conversation }, conversation);
+  if (restart) await f.restart(undefined, { purposes, taskId: "urn:task:other" }, true);
+
+  const out = required((await approve()).outbound[0]);
+  expect(out.message).toMatchObject({
+    kind: "invoke",
+    conversation,
+    body: { input: { reference: conversation } },
+  });
+  expect(f.runtime["state"].outbox[out.id]?.conveyance).toMatchObject({
+    task: conversation,
+    taskConfigured: false,
+    bodyClaims: [],
+  });
+  expect((await transmit(f.runtime, out)).result).toMatchObject({ status: "sent" });
+});
+
+it.each([
+  "live",
+  "restarted",
+  "purpose narrowed",
+  "legacy equal task",
+] as const)("checks a configured task equal to the conversation ID (%s)", async (mode) => {
+  const conversation = "urn:conversation:configured-reference";
+  const f = await fixture({ gates: { taskId: conversation } });
+  const { actionDigest, approve } = await heldForYes(f, { reference: conversation }, conversation);
+  if (mode === "legacy equal task") {
+    const pending = required(f.runtime["state"].pending[actionDigest]);
+    const continuation = pending.continuation;
+    if (!continuation || typeof continuation !== "object" || Array.isArray(continuation))
+      throw new Error("expected a saved release");
+    delete continuation.bodyTaskConfigured;
+  }
+  if (mode !== "live") {
+    if (mode === "purpose narrowed") f.purposes[purpose] = [];
+    await f.restart(undefined, { taskId: "urn:task:other" }, true);
+  }
+  const before = f.stops().length;
+  const released = await approve();
+  if (mode === "purpose narrowed" || mode === "legacy equal task") {
+    const reason = mode === "purpose narrowed" ? "excessive-scope" : "missing-context";
+    expect(released).toMatchObject({ disposition: "rejected", reason, outbound: [] });
+    expect(f.stops().slice(before)).toContainEqual({
+      check: "disclosure",
+      verdict: "indeterminate",
+      reason,
+    });
+    return;
+  }
+
+  const out = required(released.outbound[0]);
+  expect(f.runtime["state"].outbox[out.id]?.conveyance).toMatchObject({
+    task: conversation,
+    taskConfigured: true,
+    bodyClaims: [score],
+  });
+  expect((await transmit(f.runtime, out)).result).toMatchObject({ status: "sent" });
+});
 
 /** Make a message, open the agent again, and see whether the message leaves. */
 const ways = {
