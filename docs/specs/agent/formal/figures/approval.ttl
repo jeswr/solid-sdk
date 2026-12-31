@@ -1,0 +1,16 @@
+# AUTHORED-BY Claude Opus 5.6
+# Guarantee G-4, exact approval, on the flow that a trace recorded.
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix c: <https://answerableagents.org/ns/clause/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix flow: <https://answerableagents.org/ns/flow/approval-of-one-action/> .
+
+<https://answerableagents.org/ns/figure/approval> a ans:Figure ;
+    rdfs:label "An approval covers one exact action" ;
+    ans:caption "An agent asks before it restarts a worker. The approval that comes back names this one change, so it permits nothing else, and it can be used once." ;
+    ans:drawsFlow <https://answerableagents.org/ns/flow/approval-of-one-action> ;
+    ans:demonstrates c:CORE-E-7, c:CORE-E-14, c:CORE-OUT-7 ;
+    ans:depicts (
+        [ a ans:Depiction ; ans:depictionOf flow:team ; ans:icon "shield-user" ; ans:color "blue" ]
+        [ a ans:Depiction ; ans:depictionOf flow:agent ; ans:color "purple" ; rdfs:label "Its agent" ]
+    ) .

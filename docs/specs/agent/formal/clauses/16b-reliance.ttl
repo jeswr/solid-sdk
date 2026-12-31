@@ -1,0 +1,109 @@
+# AUTHORED-BY Claude Opus 5.6
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix c: <https://answerableagents.org/ns/clause/>.
+@prefix level: <https://answerableagents.org/ns/level/>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix gate: <https://answerableagents.org/ns/checks/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix awp: <https://w3id.org/jeswr/awp#>.
+@prefix reason: <https://w3id.org/jeswr/awp#reason/>.
+@prefix result: <https://w3id.org/jeswr/awp#result/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix assurance: <https://w3id.org/jeswr/awp#assurance/>.
+@prefix method: <https://answerableagents.org/ns/method/>.
+@prefix dcterms: <http://purl.org/dc/terms/>.
+@prefix owl: <http://www.w3.org/2002/07/owl#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+c:RL-1 a ans:Clause;
+    ans:clauseId "RL-1";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/reliance/0.5>;
+    ans:section "What a reliance profile must define";
+    ans:level level:informative;
+    ans:text "Quality information. What a statement says about itself: when it was made, the\n  period it covers, how it was produced (measured, recorded, reported by the subject,\n  estimated, derived, produced by a model), and, if the profile uses it, how sure the source\n  is.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ns:methods, awp:StatementSubjectShape;
+    ans:proseOnlyBecause "The shape allows a method, a time and a period, and the scheme lists the methods. Neither requires them, and the source's confidence has no field in the shape.".
+
+c:RL-2 a ans:Clause;
+    ans:clauseId "RL-2";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/reliance/0.5>;
+    ans:section "What a reliance profile must define";
+    ans:level level:informative;
+    ans:text "Who states it. Which party states each item of quality information. The source\n  states its own method and confidence. The receiver works out age.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Which party states an item of quality information is fixed by the profile, and that the receiver worked out the age itself is not visible in a statement.".
+
+c:RL-3 a ans:Clause;
+    ans:clauseId "RL-3";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/reliance/0.5>;
+    ans:section "What a reliance profile must define";
+    ans:level level:informative;
+    ans:text "Thresholds. How a receiver states what a task needs: maximum age, accepted\n  methods, minimum confidence. These come from a domain profile or from the receiver's own\n  policy.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:confidence, rule:method-accepted-exactly;
+    ans:proseOnlyBecause "The rules cover accepted methods and minimum confidence. The thresholds themselves, and the maximum age, come from a domain profile or the receiver's policy.".
+
+c:RL-4 a ans:Clause;
+    ans:clauseId "RL-4";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/reliance/0.5>;
+    ans:section "What a reliance profile must define";
+    ans:level level:informative;
+    ans:text "Precedence. The rule that decides between conflicting statements about the same\n  thing, and how the outcome is recorded (CORE-IN-14).";
+    dcterms:references c:CORE-IN-14;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:MemoryItemShape;
+    ans:proseOnlyBecause "The shape has the item that replaced a stored one and the revision that did. Which of two statements prevails is defined by each profile.".
+
+c:RL-5 a ans:Clause;
+    ans:clauseId "RL-5";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/reliance/0.5>;
+    ans:section "What a reliance profile must define";
+    ans:level level:informative;
+    ans:text "The principal's own statements. How a principal marks facts they supply\n  themselves, including how sure they are and which kind of source should be believed over\n  them (CORE-IN-15).";
+    dcterms:references c:CORE-IN-15;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "How a principal marks facts of their own, and which source is believed over them, is defined by each profile.".
+
+c:RL-6 a ans:Clause;
+    ans:clauseId "RL-6";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/reliance/0.5>;
+    ans:section "What a reliance profile must define";
+    ans:level level:informative;
+    ans:text "Carrying it onward. How quality information stays with a fact in memory and\n  travels with it when it is sent on, and how a derived fact gets its quality from its\n  inputs (CORE-OUT-11).";
+    dcterms:references c:CORE-OUT-11;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:MemoryItemShape;
+    ans:proseOnlyBecause "The shape keeps the method and the time of a stored fact. How quality is kept when a fact is sent on, and worked out when one is derived, is a relation between runs, which a trace does not carry.".
+
+c:RL-7 a ans:Clause;
+    ans:clauseId "RL-7";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/reliance/0.5>;
+    ans:section "What a reliance profile must define";
+    ans:level level:MUST;
+    ans:text "Honesty about confidence. How a number for confidence was arrived at. A number\n  with no stated method MUST be treated as an opinion, and a model's own estimate of its\n  confidence MUST be marked as uncalibrated unless a method is recorded.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:calibration;
+    ans:proseOnlyBecause "The annotation says whether a source states a calibration, and reads a missing method as uncalibrated. That a confidence with no stated method is treated as an opinion, and that a model's estimate is marked, are not checked. A confidence whose method is stated and not accepted is a different case (RL-3).".
+
+c:RL-8 a ans:Clause;
+    ans:clauseId "RL-8";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/reliance/0.5>;
+    ans:section "What a reliance profile must define";
+    ans:level level:SHOULD-NOT;
+    ans:text "A person may choose to rely. Between people there is often no register and no\n  accepted method: one side can show only what it says about itself. A domain profile MAY name\n  kinds of claim that a person may choose to rely on. Such a statement is still not\n  admitted and never reaches the core. When an action depends on it and the mandate lets\n  someone decide, the outbound mandate check leads to step-up authorization with\n  `method-not-accepted`. The gate shows the approver the mandate authorizes the statement,\n  who made it and that nobody vouches for it (UNS-18, UNS-19). A yes covers that action\n  only. This also holds where one approval covers accepting an offer and delivering what it\n  needs (CORE-E-7). The request then names the statement for each of the two actions that\n  depends on it, and the yes covers only those. A domain profile SHOULD NOT name a kind of\n  claim this way when the action pays or discloses personal data to anyone but the person who\n  made the statement.";
+    dcterms:references c:CORE-E-7, c:UNS-18, c:UNS-19, reason:method-not-accepted;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:dependent-action, rule:reliance-by-choice, rule:support;
+    ans:proseOnlyBecause "The kinds of claim a domain profile names, the mandate's permission and what the approver was shown are not in a trace. The last sentence tells authors of domain profiles not to name a kind this way when the action pays or discloses personal data to anyone but the maker of the statement, which no rule checks.".
+
+c:RL-9 a ans:Clause;
+    ans:clauseId "RL-9";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/reliance/0.5>;
+    ans:section "What a reliance profile must define";
+    ans:level level:MAY;
+    ans:text "Methods are a taxonomy. The methods of RL-1 are a SKOS concept scheme with a\n  version that the configuration fixes. A domain profile, or two agents through the shared\n  meaning profile (SM-7), MAY add a method narrower than a listed one. A list of accepted\n  methods (RL-3) names methods exactly: a method is accepted only when the list names that\n  method itself. A broader method on the list does not accept a narrower one. A statement\n  whose method the receiver does not know therefore never passes a check of accepted\n  methods: the result is `method-not-accepted`. The broader methods of a method are used\n  in one direction only, to refuse: a method is excluded when the receiver's policy\n  excludes it or any of its broader methods. Falling back to a broader method never makes\n  a statement more acceptable than it was.";
+    dcterms:references c:RL-1, c:RL-3, c:SM-7, reason:method-not-accepted;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:ConfigurationShape, ns:methods, rule:method-accepted-exactly;
+    ans:proseOnlyBecause "The scheme is versioned and the shape makes a configuration fix one version. The receiver's lists of accepted and excluded methods are its own policy.".
