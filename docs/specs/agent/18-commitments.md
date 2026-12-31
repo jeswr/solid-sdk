@@ -124,8 +124,10 @@ offeror answers the `accept` with a `receipt` so that the acceptor knows it arri
   applicable limit with `round-limit`. A counter-offer need not be about the same operation,
   unless the domain profile says so.
 - An `accept` whose digest does not match the offer is refused with `terms-digest-mismatch`.
-- An `accept` of an unsettled offer after the offer's time is refused with `expired`. For a
-  settled offer, use the final-answer rule below.
+- For a settled offer, use the final-answer rule below. While a live decision on one acceptance
+  is pending, the competing-acceptance rule below applies to a different acceptance that passes
+  integrity, including after the offer's deadline. Otherwise, an `accept` of an unsettled offer
+  after the offer's deadline is refused with `expired`.
 - An `accept` has one final answer. The offeror answers every verified `accept` of its own offer,
   from the party it made the offer to, with a signed `receipt` when it admits it and with a
   signed `refuse` that names it when it does not, whatever the reason: also when the `accept`
@@ -210,26 +212,26 @@ offeror answers the `accept` with a `receipt` so that the acceptor knows it arri
   void, at the time of that step (CORE-S-2). The answer is never cached across steps. A
   step under an agreement that is not in effect stops with `no-agreement`, or with
   `expired` when its time has passed.
-- A replacement or an early end is **pending** for the acceptor from the time its gate lets
-  the `accept` go until it holds the offeror's verified `receipt` for that `accept`. The
-  acceptor's record states pending, with the digest of the `accept`. The offeror is never
-  pending: its record changes when it admits the `accept`, and it sends the `receipt`. While
-  pending, the acceptor MUST NOT perform a step under the old agreement or under the new one,
-  and MUST NOT take an action with lasting effect that rests on either: such a step waits. On
-  a verified `receipt` that names the digest of the `accept`, the acceptor records the old
-  agreement as replaced or ended and the new one as in effect, from the time the receipt
-  states. The acceptor and offeror follow the retry and final-answer rules above. A verified
-  `receipt` resolves the state whenever it arrives, also after the offer's validity has ended,
-  because it shows the offeror admitted the `accept` in time. A verified `refuse` from the
-  offeror that names that `accept` resolves it the other way: the old agreement is still in
-  effect and the new one was never made. The offeror MUST NOT refuse an `accept` it has
-  admitted, and MUST NOT admit one it has refused. This version defines no other message that
-  resolves it. Until one of the two arrives the state stays pending, nothing is performed
-  under either agreement, and the acceptor's gate tells its principal. The two parties MAY
-  leave the state by a new `propose` and `accept` that names both agreements. An offeror that
-  holds the old agreement as replaced by the new one admits both digests, because it cannot
-  know that its `receipt` was lost. The terms of the new agreement name the old one, so this
-  holds also when the entries about the old one have been removed from its record.
+- A replacement or an early end is **pending** for the acceptor from the time its gate lets the
+  `accept` go until it holds the offeror's verified final `receipt` or `refuse` for that
+  `accept`. The acceptor's record states pending, with the digest of the `accept`. The offeror
+  is never pending: its record changes when it admits the `accept`, and it sends the `receipt`.
+  While pending, the acceptor MUST NOT perform a step under the old agreement or under the new
+  one, and MUST NOT take an action with lasting effect that rests on either: such a step waits.
+  On a verified `receipt` that names the digest of the `accept`, the acceptor records the old
+  agreement as replaced or ended and the new one as in effect, from the time the receipt states.
+  The acceptor and offeror follow the retry and final-answer rules above. A verified `receipt`
+  resolves the state whenever it arrives, also after the offer's validity has ended, because it
+  shows the offeror admitted the `accept` in time. A verified `refuse` from the offeror that
+  names that `accept` resolves it the other way: the old agreement is still in effect and the
+  new one was never made. The offeror MUST NOT refuse an `accept` it has admitted, and MUST NOT
+  admit one it has refused. This version defines no other message that resolves it. Until one of
+  the two arrives the state stays pending, nothing is performed under either agreement, and the
+  acceptor's gate tells its principal. The two parties MAY leave the state by a new `propose`
+  and `accept` that names both agreements. An offeror that holds the old agreement as replaced
+  by the new one admits both digests, because it cannot know that its `receipt` was lost. The
+  terms of the new agreement name the old one, so this holds also when the entries about the old
+  one have been removed from its record.
 - The offeror refuses an `accept` with `no-agreement` when the agreement it would replace
   or end is not in effect in its own record. So where each party has accepted the other's
   replacement of the same agreement, both are refused, and the old agreement stands.

@@ -49,8 +49,8 @@ c:CM-4 a ans:Clause;
     ans:clauseId "CM-4";
     dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/commitments/0.6>;
     ans:section "What a commitments profile must define";
-    ans:level level:informative;
-    ans:text "The acceptance. How acceptance refers to the offer, who can accept, and what\n  authority the acceptance carries with it. Acceptance of terms that differ from the offer\n  in any way is a new offer.";
+    ans:level level:MUST;
+    ans:text "The acceptance. How acceptance refers to the offer, who can accept, and what\n  authority the acceptance carries with it. A party that wants different terms MUST send a new\n  offer.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy awp:AcceptBodyShape;
     ans:proseOnlyBecause "The shape requires the offer and the digest of its terms. Who may accept, and with what authority, depends on the mandate.".
