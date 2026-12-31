@@ -140,6 +140,9 @@ function AccountDocuments({ session }: { session: PodSession }) {
     incomplete: boolean;
   } | null>(null);
   const [draftAttempt, setDraftAttempt] = useState(0);
+  // A new session object for the same account can refresh the list in the
+  // background. Only an explicit recheck may offer a different copy for discard.
+  const offered = useRef(new Map<string, BrokenDraft>());
   const drafts = localDrafts?.session === session ? localDrafts.entries : [];
   const [error, setError] = useState(false);
   /** The pod has answered with the list, so nothing else holds it up. */
@@ -188,7 +191,14 @@ function AccountDocuments({ session }: { session: PodSession }) {
       { session, store },
     ).then(
       (local) => {
-        if (active) setLocalDrafts({ session, entries: local, broken, incomplete });
+        if (!active) return;
+        const choices = broken.map((draft) => {
+          const before = offered.current.get(draft.id);
+          if (before) return before;
+          offered.current.set(draft.id, draft);
+          return draft;
+        });
+        setLocalDrafts({ session, entries: local, broken: choices, incomplete });
       },
       () => {
         if (active)
@@ -425,12 +435,19 @@ function AccountDocuments({ session }: { session: PodSession }) {
                 draft={draft}
                 session={session}
                 refresh={() => {
+                  offered.current.delete(draft.id);
                   refreshRef.current?.focus();
                   setDraftAttempt((attempt) => attempt + 1);
                 }}
               />
             ))}
-            <Button variant="outline" onClick={() => setDraftAttempt((attempt) => attempt + 1)}>
+            <Button
+              variant="outline"
+              onClick={() => {
+                offered.current.clear();
+                setDraftAttempt((attempt) => attempt + 1);
+              }}
+            >
               Check drafts again
             </Button>
           </div>
@@ -684,7 +701,7 @@ function DiscardDraft({
   refresh(): void;
 }) {
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<BrokenDraft>();
   const current = useRef(false);
   useEffect(() => {
     current.current = true;
@@ -693,6 +710,7 @@ function DiscardDraft({
     };
   }, []);
   async function discard() {
+    if (busy) return;
     if (
       !window.confirm(
         `Discard draft “${draft.id}” from this device? Any unsaved changes will be lost. Documents in your pod will stay as they are.`,
@@ -703,7 +721,7 @@ function DiscardDraft({
     const removed = await draft.discard(() => current.current && session.active?.() !== false);
     setBusy(false);
     if (removed) refresh();
-    else setFailed(true);
+    else setFailed(draft);
   }
   return (
     <div>
@@ -712,15 +730,17 @@ function DiscardDraft({
       </p>
       <Button
         variant="outline"
-        disabled={busy}
+        aria-disabled={busy}
+        aria-busy={busy}
         onClick={discard}
         aria-label={`Discard draft ${draft.id} from this device`}
       >
         Discard draft
       </Button>
-      {failed && (
+      {failed === draft && (
         <p role="alert">
-          Couldn’t discard this draft. Close other Docs tabs and check drafts again.
+          Couldn’t discard this draft. It may have changed or be open in another tab. Check drafts
+          again.
         </p>
       )}
     </div>

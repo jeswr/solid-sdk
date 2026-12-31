@@ -204,6 +204,63 @@ it("selects trash records independently when two records describe the same origi
   expect(errors.mock.calls.flat().join(" ")).not.toMatch(/same key|unique.*key/);
   expect(view.host.textContent).toContain("Photos stay here until you delete them forever.");
 });
+it.each([
+  "Delete forever",
+  "Empty trash",
+])("does not confirm %s for a different photo that took the same address while the dialog was open", async (name) => {
+  await setup();
+  const snapshot = state.usePhotos();
+  const purge = vi.fn().mockResolvedValue(true);
+  const selected = {
+    url: `${ROOT}photos/.trash/first.ttl`,
+    photo,
+    etag: '"first"',
+    record: { originalUrl: photo.url },
+  };
+  state.usePhotos.mockReturnValue({ ...snapshot, purge, trash: [selected] });
+  const view = await mount(h(TrashScreen));
+  await click(getByRole(view.host, "button", { name }));
+  const replacement = {
+    ...selected,
+    etag: '"next"',
+    photo: { ...photo, name: "A different photo" },
+  };
+  state.usePhotos.mockReturnValue({ ...snapshot, purge, trash: [replacement] });
+  await view.render(h(TrashScreen));
+  const dialog = document.querySelector('[role="dialog"]') as HTMLElement;
+  await click(getByRole(dialog, "button", { name }));
+  expect(purge).not.toHaveBeenCalled();
+  expect(view.host.textContent).toContain("A different photo");
+  expect(view.host.textContent).toContain("Trash changed");
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+it.each([
+  "purging",
+  "restoring",
+])("offers only the possible next action for a photo already %s", async (step) => {
+  await setup();
+  const snapshot = state.usePhotos();
+  const item = {
+    url: `${ROOT}photos/.trash/first.ttl`,
+    photo,
+    etag: '"first"',
+    record: { originalUrl: photo.url, state: step },
+  };
+  state.usePhotos.mockReturnValue({ ...snapshot, trash: [item] });
+  const view = await mount(h(TrashScreen));
+  const card = view.host.querySelector(".pho-trash-card") as HTMLElement;
+  const can = step === "purging" ? "Delete forever" : "Restore";
+  const cannot = step === "purging" ? "Restore" : "Delete forever";
+  expect(card.textContent).toContain(can);
+  expect(card.textContent).not.toContain(cannot);
+  expect(getByRole(view.host, "button", { name: "Empty trash" }).hasAttribute("disabled")).toBe(
+    step === "restoring",
+  );
+  await click(getByRole(card, "checkbox", { name: "Select Garden" }));
+  const bar = view.host.querySelector(".pho-selection") as HTMLElement;
+  expect(bar.textContent).toContain(can);
+  expect(bar.textContent).not.toContain(cannot);
+});
 it("shows Favourites under its own heading", async () => {
   await setup();
   const view = await mount(h(CollectionScreen, { kind: "favourites" }));

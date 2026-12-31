@@ -76,7 +76,12 @@ import { type UploadFile, type UploadResult, uploadFiles } from "../lib/data/upl
 import { takenAt } from "../lib/library/dates";
 import { type Edit, editedName } from "../lib/library/edit";
 import { quarterTurn } from "../lib/library/turn";
-import { PhotoIoError, PrivateDestinationError, thumbnailPlan } from "../lib/model";
+import {
+  PhotoIoError,
+  PrivateDestinationError,
+  PurgeBlockedError,
+  thumbnailPlan,
+} from "../lib/model";
 import { abandonUpload } from "./abandon-upload";
 import { accessRunner } from "./access-runner";
 import { useOfferUndo } from "./offer-undo";
@@ -432,6 +437,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
           if (statusOf(error) === 412) known.current.clear();
           const reason = saveFailure(error);
           if (onFailure) onFailure(reason);
+          else if (error instanceof PurgeBlockedError) toast.error(error.message);
           else if (statusOf(error) === 412 || error instanceof PrivateDestinationError)
             toast.error(reason);
           else toast.error(`Couldn't save this change. ${reason}`);
@@ -766,30 +772,38 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
   );
   const purge = useCallback(
     (urls: string[]) => {
+      const shown = new Map(snapshot.trash.map(({ url, etag }) => [url, etag]));
+      const selected = new Set(urls);
       const patch: Patch = (s) => ({
         ...s,
-        trash: s.trash.filter((item) => !urls.includes(item.url)),
+        trash: s.trash.filter((item) => !selected.has(item.url)),
       });
       return run(patch, async () => {
-        const { purged, failures } = await purgePhotos(io, urls, counting("Deleting", urls.length));
-        access.dropSealed(
-          baseline.current.trash
-            .filter((item) => purged.includes(item.url))
-            .map(({ record }) => `${record.originalUrl}#it`),
+        const { purged, failures } = await purgePhotos(
+          io,
+          urls,
+          counting("Deleting", urls.length),
+          shown,
         );
-        const items = baseline.current.trash
-          .filter((item) => purged.includes(item.url))
+        const gone = new Set(purged);
+        const items = snapshot.trash
+          .filter((item) => gone.has(item.url))
           .map(({ record }) => record.originalUrl);
+        access.dropSealed(items.map((url) => `${url}#it`));
         if (items.length)
           void import("../lib/data/access-jobs").then(({ forgetPurged }) =>
             forgetPurged({ session, io }, items),
           );
         if (failures.length) throw failures[0]?.error;
-        announce("Photos permanently deleted");
+        announce(
+          purged.length
+            ? `${plural(purged.length, "photo")} permanently deleted`
+            : "The selected photos have already left Trash.",
+        );
         return patch;
       });
     },
-    [io, run, access, counting, session],
+    [io, run, access, counting, session, snapshot.trash],
   );
   const resume = useCallback(
     (urls: string[]) =>
@@ -901,6 +915,12 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
       {
         ...work,
         store,
+        forgetFailed: () => {
+          if (session.active?.() !== false)
+            toast.error(
+              "Photos couldn't clear the saved upload queue on this device. A stopped upload may start again the next time you open Photos.",
+            );
+        },
         // Phones hold a few large pictures in memory at most.
         parallel: window.matchMedia?.("(pointer: coarse)").matches ? 2 : 4,
         uploaded: async (url) => {
@@ -945,11 +965,15 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
   /** Frees the prepared copies kept for retrying these items. */
   const discardTakeout = useCallback(
     (items: readonly TakeoutItem[]) => {
+      const pending: { id: string; name: string }[] = [];
       for (const item of items) {
         const id = takeoutIds.current.get(item);
-        if (id && io.uploads.has(id)) void abandonUpload(session, io, id, item.name);
+        if (id && io.uploads.has(id)) pending.push({ id, name: item.name });
         takeoutIds.current.delete(item);
       }
+      void (async () => {
+        for (const { id, name } of pending) await abandonUpload(session, io, id, name);
+      })();
     },
     [io, session],
   );
@@ -1083,7 +1107,12 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
     [io, run, verifyDestination, confirmWrite],
   );
   /** What was kept to try this copy again is no longer needed. */
-  const forgetCopy = useCallback(({ id }: NewCopy) => void io.uploads.delete(id), [io]);
+  const forgetCopy = useCallback(
+    ({ id, file }: NewCopy) => {
+      if (io.uploads.has(id)) void abandonUpload(session, io, id, file.name);
+    },
+    [io, session],
+  );
   // Progress is shown in the same place, so the message's time starts once that has ended.
   const said = !saving && !accessProgress && announcement;
   useEffect(() => {

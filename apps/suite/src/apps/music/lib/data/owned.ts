@@ -11,6 +11,7 @@ import {
 } from "@jeswr/guarded-fetch";
 import { listContainer } from "@/apps/drive/lib/model/drive";
 import { matchesBinary } from "@/lib/matches-binary";
+import { completeRepresentation } from "@/lib/media-references";
 import { isStrongEtag } from "@/lib/strong-etag";
 import {
   type SongDetails,
@@ -113,6 +114,9 @@ export async function listDriveAudio(
 
 export { matchesBinary as matchesMusicBinary } from "@/lib/matches-binary";
 
+/** An upload may have reached the pod, but we cannot safely take it back. */
+export class UnconfirmedMusicBinary extends MusicWriteError {}
+
 /** Create-only binary writes; an identical completed upload is safe to retry. */
 export async function createMusicBinary(
   fetch: typeof globalThis.fetch,
@@ -130,29 +134,36 @@ export async function createMusicBinary(
     method: "PUT",
     headers: { "Content-Type": type, "If-None-Match": "*" },
     body: bytes,
+  }).catch(() => {
+    throw new UnconfirmedMusicBinary(0, null);
   });
   if (putConfirmed(response.status)) {
     const version = response.headers.get("etag");
     // A later HEAD could name someone else's upload. Bind a missing
     // validator only to a fresh, complete read of these exact bytes.
     if (isStrongEtag(version)) created?.(version);
-    else if (created) {
-      try {
-        const copy = await scoped(url, { cache: "no-store" });
-        const tag = copy.headers.get("etag");
-        if (copy.status === 200 && isStrongEtag(tag) && (await matchesBinary(copy.body, bytes)))
-          created(tag);
-        else await copy.body?.cancel();
-      } catch {
-        // The caller still records the upload, without permission to delete it.
+    else {
+      const copy = await scoped(url, { cache: "no-store" }).catch(() => undefined);
+      if (!copy) throw new UnconfirmedMusicBinary(0, null);
+      const tag = copy.headers.get("etag");
+      if (!completeRepresentation(copy)) {
+        void copy.body?.cancel();
+        throw new UnconfirmedMusicBinary(copy.ok ? 412 : copy.status, tag);
       }
+      if (!(await matchesBinary(copy.body, bytes).catch(() => false)))
+        throw new UnconfirmedMusicBinary(412, tag);
+      if (isStrongEtag(tag)) created?.(tag);
     }
     return true;
   }
   if (response.status === 412) {
-    const existing = await scoped(url);
-    if (existing.status === 200 && (await matchesBinary(existing.body, bytes))) return false;
+    const existing = await scoped(url, { cache: "no-store" });
+    if (completeRepresentation(existing)) {
+      if (await matchesBinary(existing.body, bytes)) return false;
+    } else void existing.body?.cancel();
   }
+  if (response.ok || (response.status >= 500 && response.status !== 507))
+    throw new UnconfirmedMusicBinary(response.status, response.headers.get("etag"));
   throw new MusicWriteError(response.status, response.headers.get("etag"));
 }
 async function open(

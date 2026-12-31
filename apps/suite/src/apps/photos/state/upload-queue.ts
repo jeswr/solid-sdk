@@ -43,11 +43,17 @@ export interface UploadWork {
   /** Whether the library already has this file. */
   duplicate(file: File): Promise<boolean>;
   /**
-   * Whether an upload that was begun did get through and is private to the person; removes its
-   * rest if it did not. `renew`: removes it in any case, because it has to be sent differently.
+   * Whether an upload that was begun did get through and is private to the person.
+   * `renew`: the location choice changed. Only this upload's own versions can be replaced.
    */
-  recover(id: string, renew: boolean): Promise<boolean>;
+  recover(
+    id: string,
+    renew: boolean,
+    queued?: { original: Blob; stripLocation: boolean },
+  ): Promise<boolean>;
+  completed?(id: string): void;
   abandon?(id: string, name: string): Promise<void>;
+  forgetFailed?(): void;
   /** A photo is in the pod: show it. */
   uploaded(url: string): Promise<void>;
   /** Nothing is left to do for now. */
@@ -70,6 +76,8 @@ interface Entry extends QueuedUpload {
   begun?: true;
   /** This visit may have sent part of it. */
   attempted?: true;
+  /** A file already on its way may finish after Stop, but may not restart. */
+  stopped?: true;
   /** It was begun with the other choice about its location, so what is there is replaced. */
   renew?: true;
   /** A copy is on this device. */
@@ -128,6 +136,7 @@ export class UploadQueue {
   private retry: ReturnType<typeof setTimeout> | undefined;
   private showing: ReturnType<typeof setTimeout> | undefined;
   private keeping: Promise<unknown> = Promise.resolve();
+  private cleaning: Promise<unknown> = Promise.resolve();
   private pace = { bytes: 0, ms: 0, since: 0 };
   private screen: WakeLockSentinel | undefined;
   private leave: (() => void) | undefined;
@@ -229,6 +238,16 @@ export class UploadQueue {
   }
   /** Stops what has not begun; a file that is being saved is finished. */
   stop() {
+    // Keep failed files available for an explicit retry on this page, but
+    // don't let this page or a later visit send them again automatically.
+    const finishing = this.entries.filter(
+      ({ status }) => status === "uploading" || status === "failed",
+    );
+    for (const entry of finishing) {
+      entry.stopped = true;
+      delete entry.kept;
+    }
+    this.forget(finishing, this.work.forgetFailed);
     this.drop(["queued", "missing"]);
     this.unpause();
     this.waiting = false;
@@ -246,7 +265,8 @@ export class UploadQueue {
     const changed: Entry[] = [];
     for (const entry of this.entries)
       if (entry.status === "failed") {
-        if (this.choose(entry, stripLocation)) changed.push(entry);
+        if (this.choose(entry, stripLocation) || entry.stopped) changed.push(entry);
+        delete entry.stopped;
         entry.tries = 0;
         this.set(entry, "queued");
       }
@@ -311,23 +331,24 @@ export class UploadQueue {
   }
   private drop(statuses: readonly UploadStatus[]) {
     const gone = this.entries.filter(({ status }) => statuses.includes(status));
-    this.entries = this.entries.filter((entry) => !gone.includes(entry));
+    this.entries = this.entries.filter(({ status }) => !statuses.includes(status));
+    // Closing the page must not leave a stopped file queued for the next visit while
+    // we wait for the pod. Only the device transaction holds up the next page.
+    this.forget(gone, this.work.forgetFailed);
     const abandon = this.work.abandon;
     if (abandon) {
-      for (const entry of gone) {
-        if ((entry.attempted || entry.begun) && entry.status !== "done")
-          this.keeping = this.keeping.then(() => abandon(entry.id, entry.name));
+      for (const { attempted, begun, status, id, name } of gone) {
+        if ((attempted || begun) && status !== "done")
+          this.cleaning = this.cleaning.then(() => abandon(id, name)).catch(() => {});
       }
     }
-    this.forget(gone);
     this.show(true);
   }
-  private forget(entries: readonly Pick<Entry, "id">[]) {
+  private forget(entries: readonly Pick<Entry, "id">[], failed?: () => void) {
     const { store } = this.work;
     if (!store || !entries.length) return;
-    this.keeping = this.keeping
-      .then(() => store.forget(entries.map(({ id }) => id)))
-      .catch(() => {});
+    const ids = entries.map(({ id }) => id);
+    this.keeping = this.keeping.then(() => store.forget(ids)).catch(() => failed?.());
   }
   private keep(entries: readonly Entry[]) {
     const { store } = this.work;
@@ -454,7 +475,15 @@ export class UploadQueue {
   private async send(entry: Entry) {
     const file = entry.file as File;
     try {
-      if (entry.begun && (await this.work.recover(entry.id, Boolean(entry.renew)))) {
+      if (
+        entry.begun &&
+        (await (entry.renew
+          ? this.work.recover(entry.id, true)
+          : this.work.recover(entry.id, false, {
+              original: file,
+              stripLocation: entry.stripLocation,
+            })))
+      ) {
         this.done(entry);
         return;
       }
@@ -489,12 +518,13 @@ export class UploadQueue {
   private done(entry: Entry, reason?: string) {
     // The file is no longer needed: a few hundred would fill a phone's memory.
     delete entry.file;
+    this.work.completed?.(entry.id);
     this.forget([entry]);
     this.set(entry, "done", reason);
   }
   private failed(entry: Entry, error: unknown) {
     const offline = typeof navigator !== "undefined" && navigator.onLine === false;
-    if (offline || (isTransient(error) && entry.tries < TRIES)) {
+    if (!entry.stopped && (offline || (isTransient(error) && entry.tries < TRIES))) {
       if (!offline) entry.tries += 1;
       this.set(entry, "queued");
       this.waiting = true;
@@ -504,7 +534,7 @@ export class UploadQueue {
         this.retry = setTimeout(() => this.online(), RETRY_MS * 2 ** (entry.tries - 1));
       return;
     }
-    if (stopsAll(error)) this.paused = true;
+    if (!entry.stopped && stopsAll(error)) this.paused = true;
     this.set(
       entry,
       "failed",

@@ -4,14 +4,16 @@
 import { buildPhoto, identifier, parseTrash, RestoreReceipt } from "@jeswr/solid-photos";
 import { DataFactory } from "n3";
 import { isomorphic } from "rdf-isomorphic";
+import { mapConcurrent } from "@/lib/parallel";
 import {
   PhotoIoError,
   type PhotoStorage,
   purgePhoto as purge,
+  purgeSelection,
   restorePhoto as restore,
   trashPhoto as trash,
 } from "../model";
-import { children, collect, type Failure, requireEtag, statusOf, WRITES_AT_ONCE } from "./shared";
+import { children, collect, requireEtag, statusOf, WRITES_AT_ONCE } from "./shared";
 
 async function readTrash(io: PhotoStorage, url: string) {
   const { dataset, etag } = await io.read(url);
@@ -74,10 +76,8 @@ export function restorePhoto(io: PhotoStorage, url: string) {
   });
 }
 export function purgePhoto(io: PhotoStorage, url: string) {
-  return result(async () => {
-    await requireTrashed(io, url);
-    return purge(io, url);
-  });
+  // The model checks the tombstone and pins this record in one read.
+  return result(() => purge(io, url));
 }
 /** Check before claiming: a recovery copy must never become a restoring record. */
 async function requireTrashed(io: PhotoStorage, url: string) {
@@ -106,20 +106,20 @@ export async function purgePhotos(
   io: PhotoStorage,
   urls: readonly string[],
   progress: () => void = () => {},
+  shown?: ReadonlyMap<string, string | null>,
 ) {
-  const purged: string[] = [];
-  const failures: Failure[] = [];
-  await collect(
-    urls,
-    async (url) => {
-      const outcome = await purgePhoto(io, url);
-      if (outcome.ok) purged.push(url);
-      else if (statusOf(outcome.error) !== 404 && statusOf(outcome.error) !== 410)
-        failures.push({ url, error: outcome.error });
-      progress();
-      return [];
+  const { purged, failures } = await purgeSelection(io, urls, WRITES_AT_ONCE, progress, shown);
+  // A claim PUT or an unrelated read can also answer 404. Only skip a
+  // missing selection when the selected record itself is confirmed absent.
+  const remaining = await mapConcurrent(
+    failures,
+    async (failure) => {
+      const status = statusOf(failure.error);
+      if (status !== 404 && status !== 410) return [failure];
+      const current = await io.currentVersion(failure.url).catch(() => null);
+      return current === undefined ? [] : [failure];
     },
     WRITES_AT_ONCE,
   );
-  return { purged, failures };
+  return { purged, failures: remaining.flat() };
 }

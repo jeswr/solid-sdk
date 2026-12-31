@@ -5,12 +5,14 @@ import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { isomorphic } from "rdf-isomorphic";
+import { binaryChunks } from "@/lib/matches-binary";
 import { PrivateContainerError, privateContainerCheck } from "@/lib/private-container";
 import { openPodClient } from "@/lib/session/pod-client";
 import type { PodSession } from "@/lib/session/pod-session";
 import { isStrongEtag } from "@/lib/strong-etag";
 import { deleteUnused, restoreTracks } from "../../lib/data/catalog";
 import { documentUrl, musicRoot } from "../../lib/data/library";
+import { usingMusicFiles } from "../../lib/data/media-use";
 import { audioType, createMusicBinary, matchesMusicBinary } from "../../lib/data/owned";
 import { restorePlaylist } from "../../lib/data/playlists";
 import { ShownError } from "../../lib/errors";
@@ -23,6 +25,8 @@ import {
   describe,
   fileName,
   filesRoot,
+  TRASH_ID as ID,
+  MAX_DESCRIPTION,
   readItem,
   type SavedItem,
   type TrashItem,
@@ -31,9 +35,7 @@ import {
 } from "./item";
 
 export const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
-const MAX_DESCRIPTION = 16 * 1024 * 1024;
 const MAX_FILE = 1024 * 1024 * 1024;
-const ID = /^\d{13}-[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/u;
 const when = (id: string) => Number(id.slice(0, 13));
 const absent = (error: unknown) => error instanceof StorageError && error.code === "not-found";
 
@@ -160,7 +162,10 @@ export function musicTrash(
       check(!(await head(storage, url)));
     } catch (error) {
       // If-Match on an already absent file can answer 412 on a retry.
-      if (absent(error)) return;
+      if (absent(error)) {
+        check(!(await head(storage, url)));
+        return;
+      }
       if (!(error instanceof StorageError && error.status === 412) || (await head(storage, url)))
         throw error;
     }
@@ -397,14 +402,19 @@ export function musicTrash(
     versions: Readonly<Record<string, string>>,
     warn: (urls: string[]) => void,
   ) {
-    const pinned = { ...versions };
+    // Even a saved validator cannot prove the backup still exists. Always
+    // recheck the record and its own copy before removing the last original.
+    const pinned: Record<string, string> = ID.test(id) ? {} : { ...versions };
     const missing = urls.filter((url) => !pinned[url]);
     const targets = new Set(urls);
     const kept = new Set<string>();
+    let recorded: TrashItem | undefined;
     if (missing.length) {
       try {
         const storage = await client();
-        const receipt = ID.test(id) ? (await read(storage, id)).data : undefined;
+        const saved = ID.test(id) ? await read(storage, id) : undefined;
+        const receipt = saved?.data;
+        recorded = saved?.item;
         for (const url of missing) {
           try {
             const name = fileName(storageUrl, url);
@@ -413,23 +423,19 @@ export function musicTrash(
             if (receipt || !isStrongEtag(current.etag)) await current.body?.cancel();
             const version = tag(current.etag);
             if (receipt) {
-              check(
-                !receipt.restored &&
-                  receipt.copies.some((copy) => copy.name === name && copy.original === version),
+              check(!receipt.restored && (!versions[url] || versions[url] === version));
+              const index = receipt.copies.findIndex(
+                (copy) => copy.name === name && copy.original === version,
               );
+              const copy = receipt.copies[index];
+              check(copy);
+              const backup = binary(id, index);
+              await prove(storage, backup, true);
+              check((await head(storage, backup))?.etag === copy.etag);
             } else {
               const hash = sha256.create();
-              const reader = current.body?.getReader();
-              check(reader);
-              try {
-                for (;;) {
-                  const part = await reader.read();
-                  if (part.done) break;
-                  hash.update(part.value);
-                }
-              } finally {
-                reader.releaseLock();
-              }
+              check(current.body);
+              for await (const bytes of binaryChunks(current.body)) hash.update(bytes);
               check(bytesToHex(hash.digest()).slice(0, 32) === name.slice(0, 32));
             }
             pinned[url] = version;
@@ -442,12 +448,22 @@ export function musicTrash(
       }
     }
     active();
-    const left = await deleteUnused(fetch, storageUrl, [...targets], pinned, (url) =>
-      kept.add(url),
+    const left = await deleteUnused(
+      fetch,
+      storageUrl,
+      [...targets],
+      pinned,
+      (url) => kept.add(url),
+      { webId, ...(recorded && { receipt: recorded }) },
     );
     for (const url of left) kept.add(url);
     if (kept.size) warn([...kept]);
     return left;
   }
-  return { save, restore, list, finishPending };
+  return {
+    save: (deletion: Deletion) => usingMusicFiles(storageUrl, () => save(deletion)),
+    restore: (item: TrashItem) => usingMusicFiles(storageUrl, () => restore(item)),
+    list,
+    finishPending,
+  };
 }

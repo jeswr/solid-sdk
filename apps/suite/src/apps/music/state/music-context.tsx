@@ -272,10 +272,15 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
     const files = deletedFiles(session, {
       finishPending: (id, urls, versions) =>
         archive.finishPending(id, urls, versions, (kept) => {
-          if (session.active?.() !== false)
-            toast.error(
-              `Music couldn’t safely remove these files. Check music/files in your pod. ${kept.map((url) => url.split("/").at(-1)).join(", ")}`,
-            );
+          if (session.active?.() === false) return;
+          const names = kept
+            .slice(0, 3)
+            .map((url) => url.split("/").at(-1))
+            .join(", ");
+          const more = kept.length > 3 ? ` and ${kept.length - 3} more` : "";
+          toast.error(
+            `Music couldn’t safely remove these files. Check music/files in your pod. ${names}${more}`,
+          );
         }),
     });
     const archive = musicTrash({ ...session, fetch: lastingFetch }, files.needed);

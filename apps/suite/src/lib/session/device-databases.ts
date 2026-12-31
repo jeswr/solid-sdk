@@ -8,7 +8,9 @@
  * deleted; one with edits that did not, or that cannot be read to tell, is kept and counted.
  */
 import { outboxStoreLock } from "@jeswr/solid-offline/outbox";
-import { draftOwner, InvalidDraftAddress, recordedOwner } from "@/apps/docs/editor/draft-owner";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
+import { draftOwner, mayDiscardDraft } from "@/apps/docs/editor/draft-owner";
 import {
   NOTES_COPIES_PREFIX,
   NOTES_PICTURES_PREFIX,
@@ -379,6 +381,7 @@ async function identifyDraft(factory: Factory, name: string, of: Named) {
  * metadata. An IndexedDB read failure is never evidence of a bad address.
  * Keep this separate from account cleanup, which cannot assign it to a pod. */
 export async function unreadableDraft(webId: string, id: string, storage: string) {
+  if (!webId || !id || !storage) return;
   const name = `suite.docs.draft:${JSON.stringify([webId, id])}`;
   const snapshot = (db: IDBDatabase, previous?: string, active?: () => boolean) =>
     new Promise<string>((resolve, reject) => {
@@ -387,23 +390,38 @@ export async function unreadableDraft(webId: string, id: string, storage: string
       const edits = tx.objectStore("updates");
       const keys = fields.getAllKeys();
       const values = fields.getAll();
-      // Yjs appends a new key for every edit, including compaction.
-      const last = edits.openKeyCursor(null, "prev");
+      // A recreated database can have the same version, keys and title. Compare
+      // the actual updates, one at a time, without replaying the document.
+      const hash = sha256.create();
+      const updates = edits.openCursor();
       let state = "";
       tx.onabort = () => reject(tx.error);
       tx.oncomplete = () => resolve(state);
-      last.onsuccess = () => {
-        const field = (key: string) => values.result[keys.result.indexOf(key)];
+      updates.onsuccess = () => {
         try {
-          recordedOwner(field("promoted"), field("creating"), field("draftStorage"));
-          return;
-        } catch (error) {
-          if (!(error instanceof InvalidDraftAddress)) return;
-        }
-        const start = field("startStorage");
-        if (start !== undefined && start !== storage) return;
-        try {
-          state = JSON.stringify([keys.result, values.result, last.result?.key]);
+          const cursor = updates.result;
+          if (cursor) {
+            const value = cursor.value;
+            const data = ArrayBuffer.isView(value)
+              ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+              : bytes(value);
+            if (!data || typeof cursor.key !== "number") return;
+            hash.update(new TextEncoder().encode(JSON.stringify([cursor.key, data.length])));
+            hash.update(data);
+            cursor.continue();
+            return;
+          }
+          const field = (key: string) => values.result[keys.result.indexOf(key)];
+          if (!mayDiscardDraft(webId, storage, field)) return;
+          // JSON alone treats all ArrayBuffers (including "confirmed") as {}.
+          const metadata = values.result.map((value: unknown) => {
+            const buffer = bytes(value);
+            if (buffer) return { digest: bytesToHex(sha256(buffer)) };
+            if (typeof value === "string" || Number.isFinite(value)) return value;
+            throw new Error("Unknown draft metadata");
+          });
+          if (keys.result.some((key) => typeof key !== "string")) return;
+          state = JSON.stringify([keys.result, metadata, bytesToHex(hash.digest())]);
           if (previous === state && active?.()) {
             // Compare and clear together. A blocked deleteDatabase could
             // otherwise run later and take a newer draft with it.

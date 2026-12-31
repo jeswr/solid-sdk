@@ -187,6 +187,7 @@ export function AddMusicProvider({ children }: { children: ReactNode }) {
     const show = { action: { label: "Details", onClick: details } };
     if (result.failed.length || result.unsupported.length || result.retained?.length)
       toast.error(addedSummary(result), show);
+    else if (result.left.length) toast(addedSummary(result), show);
     else toast.success(addedSummary(result));
   }
   /** Files from elsewhere than the dialog, or why not now. */
@@ -343,18 +344,7 @@ function Course({ add, again }: AddChosen & { again: ReactNode }) {
   return (
     <div className="mus-form">
       <p role="status">{addedSummary(added)}</p>
-      {added.retained && (
-        <div role="alert">
-          Check these files in music/files before removing them. Another song may use them.
-          <ul>
-            {added.retained.map((url) => (
-              <li className="break-all" key={url}>
-                {url.split("/").at(-1)}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      {added.retained && <RetainedFiles urls={added.retained} />}
       <Problems added={added} />
       <DialogFooter>
         {retry.length > 0 && (
@@ -389,6 +379,39 @@ const REASONS: Record<ImportProblem | "unsupported", string> = {
 };
 const RETRY: ReadonlySet<ImportProblem> = new Set(["offline", "denied", "full", "failed"]);
 const fileName = (path: string) => path.split("/").at(-1) as string;
+/** Keep the announcement brief even when a whole folder needs checking. */
+function RetainedFiles({ urls }: { urls: readonly string[] }) {
+  const [expanded, setExpanded] = useState(false);
+  const name = (url: string) => (
+    <li className="break-all" key={url}>
+      {fileName(url)}
+    </li>
+  );
+  const remaining = urls.length - 3;
+  return (
+    <section aria-label="Files to check in music/files">
+      <div role="alert">
+        Check these files in music/files before removing them. Another song may use them.
+        <ul>{urls.slice(0, 3).map(name)}</ul>
+      </div>
+      {remaining > 0 && (
+        <Button variant="outline" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? "Show fewer files" : `Show ${counted(remaining, "more file")}`}
+        </Button>
+      )}
+      {expanded && (
+        <section
+          className="mus-problems"
+          aria-label="More files to check"
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: The keyboard has to be able to scroll it.
+          tabIndex={0}
+        >
+          <ul>{urls.slice(3).map(name)}</ul>
+        </section>
+      )}
+    </section>
+  );
+}
 function Problems({ added }: { added: Added }) {
   const groups = Map.groupBy(
     [

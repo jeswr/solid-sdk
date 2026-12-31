@@ -36,14 +36,32 @@ export async function draftMirrorName(
   const names = await indexedDB.databases?.().catch(() => undefined);
   if (names && !names.some(({ name }) => name === old)) return scoped;
   // Never load the old Y.Doc into the editor before checking the destination.
-  return withDraftLock(old, () =>
-    withDraftMirror(old, async (mirror) => {
-      const waiting = (await mirror.get("pending")) || (await unconfirmed(mirror));
-      const owner = await draftOwner(await mirror._db, claim && waiting ? namespace : undefined);
-      if (!owner && waiting) throw new UnassignedDraftError();
-      return owner === namespace ? old : scoped;
-    }),
-  );
+  return withDraftLock(old, async () => {
+    try {
+      // A corrupt or foreign legacy mirror cannot take precedence over an
+      // existing scoped one. Inspect the address before replaying any updates.
+      if (names?.some(({ name }) => name === scoped)) {
+        const [promoted, creating, assigned] = await mirrorFields(old, [
+          "promoted",
+          "creating",
+          "draftStorage",
+        ]);
+        const owner = recordedOwner(promoted, creating, assigned);
+        if (owner && owner !== namespace) return scoped;
+      }
+      return await withDraftMirror(old, async (mirror) => {
+        const waiting = (await mirror.get("pending")) || (await unconfirmed(mirror));
+        const owner = await draftOwner(await mirror._db, claim && waiting ? namespace : undefined);
+        if (!owner && waiting) throw new UnassignedDraftError();
+        return owner === namespace ? old : scoped;
+      });
+    } catch (error) {
+      // The list can offer a working pod copy alongside a damaged older one.
+      if (error instanceof InvalidDraftAddress && names?.some(({ name }) => name === scoped))
+        return scoped;
+      throw error;
+    }
+  });
 }
 
 export class DraftStorageError extends Error {

@@ -167,6 +167,77 @@ it("names a stopped file with an unconfirmed cleanup and lets the person finish 
   await said("Added 1 song.");
   expect((await loadLibrary(pod.fetch, root)).tracks[0]?.contentUrl).toBe(audio);
 });
+it("announces a short warning for many leftover files and can show every name", async () => {
+  const { ui } = await open(
+    (fetch) => async (input, init) =>
+      String(input).endsWith(".wav") && init?.method === "PUT"
+        ? new Response(null, { status: 202 })
+        : fetch(input, init),
+  );
+  await click(ui.host.querySelector("button") as HTMLButtonElement);
+  await choose(
+    Array.from(
+      { length: 8 },
+      (_, i) => new File([wav(i + 1)], `Song ${i + 1}.wav`, { type: "audio/wav" }),
+    ),
+  );
+  await said("Couldn’t add 8 files. Music couldn’t safely remove 8 files from your pod.");
+  const alert = dialog().querySelector('[role="alert"]');
+  expect(alert?.querySelectorAll("li")).toHaveLength(3);
+  const more = [...dialog().querySelectorAll("button")].find(
+    (button) => button.textContent === "Show 5 more files",
+  );
+  expect(more).toBeDefined();
+  await click(more as HTMLButtonElement);
+  expect(dialog().querySelectorAll('[aria-label="Files to check in music/files"] li')).toHaveLength(
+    8,
+  );
+  expect(dialog().querySelector('[role="status"]')?.textContent).toContain("8 files");
+});
+
+it("still offers the rest when the dialog closed while stopping", async () => {
+  const sending = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const { ui } = await open((fetch) => async (input, init) => {
+    const response = await fetch(input, init);
+    if (String(input).endsWith(".wav") && init?.method === "PUT") {
+      sending.resolve();
+      await finish.promise;
+    }
+    return response;
+  });
+  await click(ui.host.querySelector("button") as HTMLButtonElement);
+  await choose([new File([wav(3)], "Tune.wav", { type: "audio/wav" })]);
+  await sending.promise;
+  await click(
+    [...dialog().querySelectorAll("button")].find(
+      (b) => b.textContent === "Stop",
+    ) as HTMLButtonElement,
+  );
+  await click(
+    dialog().querySelector(
+      'button[aria-label="Close"], [data-slot="dialog-close"]',
+    ) as HTMLButtonElement,
+  );
+  finish.resolve();
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(music.added).toBeDefined();
+  });
+  expect(toasts.success).not.toHaveBeenCalled();
+  expect(toasts).toHaveBeenCalledWith("Stopped before 1 song.", {
+    action: { label: "Details", onClick: expect.any(Function) },
+  });
+  const options = toasts.mock.calls.at(-1)?.[1] as { action: { onClick(): void } };
+  await act(() => options.action.onClick());
+  await click(
+    [...dialog().querySelectorAll("button")].find(
+      (b) => b.textContent === "Add the rest",
+    ) as HTMLButtonElement,
+  );
+  await said("Added 1 song.");
+});
+
 it("goes on with its window closed, and then says how it went", async () => {
   let arrive = () => {};
   const closed = new Promise<void>((resolve) => {

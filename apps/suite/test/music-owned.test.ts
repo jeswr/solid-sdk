@@ -16,6 +16,7 @@ import {
   createMusicBinary,
   linkOwnedSongs,
   listDriveAudio,
+  matchesMusicBinary,
   OwnedRecordingConflictError,
   SongIndex,
 } from "../src/apps/music/lib/data/owned";
@@ -1000,6 +1001,186 @@ it("keeps binaries another tab linked after a 412-identical upload when our link
   }
 });
 
+it("doesn't take back audio a second import has already matched but not yet linked", async () => {
+  const pod = createDemoPod({ root });
+  const handoff = Promise.withResolvers<void>();
+  const saving = Promise.withResolvers<void>();
+  const stop = new AbortController();
+  const bytes = sampleWav();
+  const selected = { path: "In use.wav", type: "audio/wav", read: async () => bytes };
+  let other!: ReturnType<typeof importMusic>;
+  let audio = "";
+  let reads = 0;
+  const send: typeof fetch = async (input, init) => {
+    const response = await pod.fetch(input, init);
+    if (init?.method === "PUT" && String(input).endsWith(".wav")) {
+      audio = String(input);
+      other = importMusic(
+        [
+          {
+            ...selected,
+            read: async () => {
+              if (++reads > 2) throw new Error("Local file closed");
+              return bytes;
+            },
+          },
+        ],
+        {
+          storage: root,
+          owner,
+          fetch: pod.fetch,
+          commit: async (save) => {
+            handoff.resolve();
+            await saving.promise;
+            await save();
+          },
+        },
+      );
+      await handoff.promise;
+      stop.abort();
+    }
+    return response;
+  };
+  const first = await importMusic([selected], {
+    storage: root,
+    owner,
+    fetch: send,
+    signal: stop.signal,
+  });
+  const held = pod.has(audio);
+  saving.resolve();
+  const second = await other;
+  expect(held).toBe(true);
+  expect(first.left).toEqual([selected]);
+  expect(first.retained).toEqual([audio]);
+  expect(second.added).toHaveLength(1);
+  expect((await loadLibrary(pod.fetch, root)).tracks[0]?.contentUrl).toBe(audio);
+  expect(pod.has(audio)).toBe(true);
+});
+
+it.each([
+  "wrong bytes",
+  "not stored",
+  "partial",
+  "read refused",
+  "offline",
+  "interrupted",
+])("does not publish a song after an unversioned audio PUT cannot be verified (%s)", async (reason) => {
+  const pod = createDemoPod({ root });
+  const bytes = sampleWav();
+  let audio = "";
+  const send: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (!url.endsWith(".wav")) return pod.fetch(input, init);
+    if (init?.method === "PUT") {
+      audio = url;
+      if (reason !== "not stored")
+        await pod.fetch(url, { ...init, body: reason === "wrong bytes" ? "replacement" : bytes });
+      return new Response(null, { status: 201 });
+    }
+    if (reason === "offline") throw new TypeError("No reply");
+    if (reason === "interrupted")
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.error(new Error("Lost connection"));
+          },
+        }),
+      );
+    if (reason === "read refused") return new Response(null, { status: 403 });
+    if (reason === "partial")
+      return new Response(bytes, { headers: { "content-range": "bytes 0-1/3", etag: '"other"' } });
+    return pod.fetch(input, init);
+  };
+  const selected = { path: "Unknown.wav", type: "audio/wav", read: async () => bytes };
+  const result = await importMusic([selected], { fetch: send, storage: root, owner });
+  expect(result.added).toEqual([]);
+  expect(result.failed).toHaveLength(1);
+  if (reason === "offline") expect(result.failed[0]?.problem).toBe("offline");
+  expect((await loadLibrary(pod.fetch, root)).tracks).toEqual([]);
+  expect(pod.has(audio)).toBe(reason !== "not stored");
+  if (reason !== "not stored") expect(result.retained).toEqual([audio]);
+});
+
+it.each([
+  "unavailable",
+  "denied",
+])("accounts for a stopped upload with Web Locks %s", async (mode) => {
+  const pod = createDemoPod({ root });
+  const stop = new AbortController();
+  const locks = navigator.locks;
+  let audio = "";
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const response = await pod.fetch(input, init);
+    if (String(input).endsWith(".wav") && init?.method === "PUT") {
+      audio = String(input);
+      stop.abort();
+      if (mode === "denied")
+        vi.spyOn(locks, "request").mockRejectedValueOnce(new DOMException("Access denied"));
+    }
+    return response;
+  };
+  const selected = { path: "Song.wav", type: "audio/wav", read: async () => sampleWav() };
+  if (mode === "unavailable")
+    Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
+  try {
+    const result = await importMusic([selected], {
+      fetch,
+      owner,
+      storage: root,
+      signal: stop.signal,
+    });
+    expect(result.left).toEqual([selected]);
+    expect(pod.has(audio)).toBe(mode === "denied");
+    expect(result.retained).toEqual(mode === "denied" ? [audio] : undefined);
+  } finally {
+    vi.restoreAllMocks();
+    Object.defineProperty(navigator, "locks", { configurable: true, value: locks });
+  }
+});
+
+it.each([
+  "lost reply",
+  "server error",
+  "accepted",
+])("accounts for an audio PUT that may have succeeded without confirming creation (%s)", async (condition) => {
+  const pod = createDemoPod({ root });
+  let audio = "";
+  const removed: string[] = [];
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    if (init?.method === "DELETE") removed.push(String(input));
+    const response = await pod.fetch(input, init);
+    if (String(input).endsWith(".wav") && init?.method === "PUT") {
+      audio = String(input);
+      if (condition === "lost reply") throw new TypeError("Connection lost");
+      return new Response(null, { status: condition === "accepted" ? 202 : 503 });
+    }
+    return response;
+  };
+  const selected = { path: "Song.wav", type: "audio/wav", read: async () => sampleWav() };
+  const result = await importMusic([selected], { fetch, owner, storage: root });
+  expect(result.failed).toMatchObject([
+    { problem: condition === "lost reply" ? "offline" : "failed" },
+  ]);
+  expect(result.added).toEqual([]);
+  expect(removed).toEqual([]);
+  expect(pod.has(audio)).toBe(true);
+  expect(result.retained).toEqual([audio]);
+});
+
+it("does not reuse a cached collision reply when comparing an existing file", async () => {
+  const pod = createDemoPod({ root });
+  const url = `${base}files/old.wav`;
+  await pod.fetch(url, { method: "PUT", body: "replacement" });
+  const stale: typeof fetch = async (input, init) =>
+    (init?.method ?? "GET") === "GET" && init?.cache !== "no-store"
+      ? new Response("mine")
+      : pod.fetch(input, init);
+  await expect(
+    createMusicBinary(stale, root, url, new Blob(["mine"]), "audio/wav"),
+  ).rejects.toMatchObject({ status: 412 });
+});
+
 it("checks binary sizes before comparing SHA-256 digests on a 412", async () => {
   const pod = createDemoPod({ root });
   const url = `${base}files/digest.wav`;
@@ -1292,6 +1473,60 @@ it("keeps the words in the song's own tags, and adds the song without them when 
   };
   expect(await add("[00:01.00]La la")).toBe("[00:01.00]La la");
   expect(await add("La ".repeat(LYRICS_LIMITS.maxCodeUnits))).toBeUndefined();
+});
+
+it.each([
+  "answered",
+  "lost",
+])("cancels a stalled verification even if all the expected bytes arrived (cancel reply %s)", async (reply) => {
+  vi.useFakeTimers();
+  const cancel = vi.fn();
+  if (reply === "lost") cancel.mockRejectedValueOnce(new Error("Connection already closed"));
+  let source!: ReadableStreamDefaultController<Uint8Array>;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      source = controller;
+    },
+    cancel,
+  });
+  try {
+    const result = matchesMusicBinary(stream, new ArrayBuffer(0)).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(30_001);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(await result).toBeInstanceOf(TypeError);
+    expect(stream.locked).toBe(false);
+  } finally {
+    if (!cancel.mock.calls.length) source.close();
+    vi.useRealTimers();
+  }
+});
+
+it("allows empty chunks without confusing them with the end of the stream", async () => {
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array());
+      controller.enqueue(new Uint8Array([1]));
+      controller.close();
+    },
+  });
+  expect(await matchesMusicBinary(body, new Uint8Array([1]).buffer)).toBe(true);
+  expect(body.locked).toBe(false);
+});
+
+it("keeps comparisons bounded when a response arrives as one large chunk", async () => {
+  const bytes = new Uint8Array(3 * 1024 * 1024 + 1);
+  const digest = vi.spyOn(crypto.subtle, "digest");
+  try {
+    expect(await matchesMusicBinary(new Response(bytes).body, new Blob([bytes]))).toBe(true);
+    for (const [, chunk] of digest.mock.calls)
+      expect(chunk.byteLength).toBeLessThanOrEqual(1024 * 1024);
+    bytes[bytes.length - 1] = 1;
+    expect(await matchesMusicBinary(new Response(bytes).body, new ArrayBuffer(bytes.length))).toBe(
+      false,
+    );
+  } finally {
+    digest.mockRestore();
+  }
 });
 
 it("stops reading a conflicting binary as soon as it exceeds the upload size", async () => {

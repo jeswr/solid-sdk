@@ -5,8 +5,10 @@ import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch, normalizePodBase, podScopedUrl } from "@jeswr/guarded-fetch";
 import type { Term } from "@rdfjs/types";
 import { isomorphic } from "rdf-isomorphic";
+import { mediaReferences } from "@/lib/media-references";
 import { mapConcurrent } from "@/lib/parallel";
 import { isStrongEtag } from "@/lib/strong-etag";
+import { isMusicFile, neededInTrash, type TrashCheck } from "../../state/trash/item";
 import { ShownError } from "../errors";
 import { VARIOUS_ARTISTS } from "../library";
 import {
@@ -32,6 +34,7 @@ import {
   musicRoot,
   requireEtag,
 } from "./library";
+import { removingMusicFiles } from "./media-use";
 import { createMusicBinary } from "./owned";
 import { editedTracks, listPlaylists } from "./playlists";
 import { fingerprint } from "./scrobbles";
@@ -317,9 +320,16 @@ async function readWhole(
   shown: Library | undefined,
   done: "changed" | "deleted",
   why: string,
+  inspect?: (dataset: Store) => void,
 ): Promise<Library> {
   const unread: string[] = [];
-  const library = await loadLibrary(fetch, storage, ({ url }) => unread.push(url)).catch(() => {
+  const library = await loadLibrary(
+    fetch,
+    storage,
+    ({ url }) => unread.push(url),
+    undefined,
+    inspect,
+  ).catch(() => {
     throw new ShownError(
       `Your music library couldn’t be read, so nothing was ${done}. Try again in a moment.`,
     );
@@ -517,7 +527,7 @@ const ownFiles = (storage: string, urls: readonly (string | undefined)[]): strin
   return [
     ...new Set(
       urls.filter((url): url is string =>
-        Boolean(url && podScopedUrl(own, url, { allowRoot: false })),
+        Boolean(url && podScopedUrl(own, url, { allowRoot: false }) && isMusicFile(storage, url)),
       ),
     ),
   ];
@@ -532,7 +542,7 @@ async function fileVersions(
   const { scoped } = workspace(fetch, storage);
   const versions: Record<string, string> = {};
   await mapConcurrent(files, async (url) => {
-    const reply = await scoped(url, { method: "HEAD", cache: "no-cache" }).catch(() => undefined);
+    const reply = await scoped(url, { method: "HEAD", cache: "no-store" }).catch(() => undefined);
     const tag = reply?.status === 200 ? reply.headers.get("etag") : null;
     if (isStrongEtag(tag)) versions[url] = tag;
   });
@@ -551,54 +561,68 @@ export async function deleteUnused(
   versions?: Readonly<Record<string, string>>,
   /** A pending deletion or an import must account for every retained file. */
   kept?: (url: string) => void,
+  account?: TrashCheck,
 ): Promise<string[]> {
-  const unused = new Set(ownFiles(storage, urls));
-  if (!unused.size) return [];
-  const pinned = versions ?? (await fileVersions(fetch, storage, [...unused]));
-  // Asked again after the save. A file left behind is only wasted space, so any doubt keeps it.
-  const now = await readWhole(
-    (input, init) => fetch(input, { ...init, cache: "no-store" }),
+  const files = ownFiles(storage, urls);
+  if (!files.length) return [];
+  return removingMusicFiles(
     storage,
-    undefined,
-    "deleted",
-    "may still need these files",
-  ).catch(() => undefined);
-  if (!now) return [...unused];
-  const used = (url: string | undefined) => {
-    if (url && unused.delete(url)) kept?.(url);
-  };
-  for (const track of now.models.tracks)
-    for (const url of [track.contentUrl, track.lyricsUrl, track.imageUrl]) used(url);
-  for (const album of now.models.albums) used(album.imageUrl);
-  const { scoped } = workspace(fetch, storage);
-  const left: string[] = [];
-  await mapConcurrent([...unused], async (url) => {
-    const etag = pinned[url] ?? null;
-    if (!isStrongEtag(etag)) {
-      if (kept) left.push(url);
-      return;
-    }
-    const status = await scoped(url, {
-      method: "DELETE",
-      headers: { "If-Match": etag },
-    }).then(
-      (response) => response.status,
-      () => 0,
-    );
-    if (status === 412) {
-      kept?.(url);
-      return;
-    }
-    if (status === 404 || status === 410) return;
-    if (!deletionConfirmed(status)) {
-      left.push(url);
-      return;
-    }
-    // A server may acknowledge a delete before it takes effect.
-    if (kept) {
-      const after = await scoped(url, { method: "HEAD", cache: "no-store" }).catch(() => undefined);
-      if (after?.status !== 404 && after?.status !== 410) left.push(url);
-    }
-  });
-  return left;
+    async () => {
+      const pinned = versions ?? (await fileVersions(fetch, storage, files));
+      const { scoped } = workspace(fetch, storage);
+      const protectedFiles = await neededInTrash(scoped, storage, account, files, pinned).catch(
+        () => undefined,
+      );
+      // Read the live library last. While checking copies a new playlist
+      // or album could have started using one of these files.
+      const used = mediaReferences(files);
+      const now = await readWhole(
+        (input, init) => fetch(input, { ...init, cache: "no-store" }),
+        storage,
+        undefined,
+        "deleted",
+        "may still need these files",
+        used.add,
+      ).catch(() => undefined);
+      if (!now || !protectedFiles) return files;
+      const left: string[] = [];
+      await mapConcurrent(files, async (url) => {
+        if (used.has(url)) {
+          kept?.(url);
+          return;
+        }
+        const etag = pinned[url] ?? null;
+        if (!isStrongEtag(etag)) {
+          if (kept) left.push(url);
+          return;
+        }
+        if (protectedFiles.has(url)) {
+          left.push(url);
+          return;
+        }
+        const status = await scoped(url, {
+          method: "DELETE",
+          headers: { "If-Match": etag },
+        }).then(
+          (response) => response.status,
+          () => 0,
+        );
+        if (status === 412) {
+          kept?.(url);
+          return;
+        }
+        if (!deletionConfirmed(status) && status !== 404 && status !== 410) {
+          left.push(url);
+          return;
+        }
+        // A server may acknowledge a delete before it takes effect.
+        const after = await scoped(url, { method: "HEAD", cache: "no-store" }).catch(
+          () => undefined,
+        );
+        if (after?.status !== 404 && after?.status !== 410) left.push(url);
+      });
+      return left;
+    },
+    files,
+  );
 }

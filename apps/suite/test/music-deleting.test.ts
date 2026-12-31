@@ -338,6 +338,62 @@ describe("the files of deleted songs", () => {
     expect(remove).toHaveBeenCalledExactlyOnceWith(["picture"], pinned);
     expect(localStorage.length).toBe(0);
   });
+  it("doesn't recreate a signed-out account's queue when a cleanup finishes late", async () => {
+    const started = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const files = deletedFiles(account, async (urls) => {
+      started.resolve();
+      await resume.promise;
+      return urls;
+    });
+    const pending = files.discard(["old"]);
+    await started.promise;
+    localStorage.clear();
+    resume.resolve();
+    await pending;
+    expect(localStorage.length).toBe(0);
+  });
+  it("preserves another tab's offer when this tab can write its queue again", async () => {
+    const first = deletedFiles(account, async () => []);
+    const second = deletedFiles(account, async () => []);
+    vi.spyOn(Object.getPrototypeOf(localStorage) as Storage, "setItem").mockImplementationOnce(
+      () => {
+        throw new DOMException("Full", "QuotaExceededError");
+      },
+    );
+    const a = first.keep(["a"]);
+    const b = second.keep(["b"]);
+    const c = first.keep(["c"]);
+    expect(await second.take(b)).toEqual(["b"]);
+    expect(await first.take(a)).toEqual(["a"]);
+    expect(await first.take(c)).toEqual(["c"]);
+    expect(localStorage.length).toBe(0);
+  });
+  it("serializes a new use with a cleanup in the same page without Web Locks", async () => {
+    const started = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const order: string[] = [];
+    const files = deletedFiles(account, async (urls) => {
+      started.resolve();
+      await resume.promise;
+      order.push("removed");
+      return urls;
+    });
+    const locks = navigator.locks;
+    Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
+    try {
+      const pending = files.discard(["cover"]);
+      await started.promise;
+      const needed = files.needed(["cover"]).then(() => order.push("needed"));
+      await Promise.resolve();
+      resume.resolve();
+      await Promise.all([needed, pending]);
+      expect(order).toEqual(["removed", "needed"]);
+      expect(localStorage.length).toBe(0);
+    } finally {
+      Object.defineProperty(navigator, "locks", { configurable: true, value: locks });
+    }
+  });
   it("remembers failed picture cleanups and waits for another tab's Undo before removing a shared picture", async () => {
     const remove = vi
       .fn(async (_files: readonly string[]) => [] as string[])
@@ -417,6 +473,20 @@ describe("in Music", () => {
   };
   type Said = [string, { action: { label: string; onClick(): void } }];
   const offered = () => mocks.toast.mock.calls.at(-1) as Said;
+
+  it("keeps a long cleanup warning short enough to hear and check on a phone", async () => {
+    const { pod } = await pods();
+    const files = Array.from({ length: 23 }, (_, i) => `${musicRoot(root)}files/song-${i}.lrc`);
+    const key = `music:deleted-files:1:${JSON.stringify([webId, root])}`;
+    localStorage.setItem(key, JSON.stringify([{ id: "old", at: 0, files }]));
+    await open(null, pod.fetch);
+    await until(() => expect(mocks.toast.error).toHaveBeenCalled());
+    const message = String(mocks.toast.error.mock.calls.at(-1)?.[0]);
+    expect(message).toContain("song-0.lrc");
+    expect(message).toContain("and 20 more");
+    expect(message).not.toContain("song-22.lrc");
+    expect(JSON.parse(localStorage.getItem(key) ?? "[]")).toEqual([{ id: "old", at: 0, files }]);
+  });
 
   it("finishes a versionless deletion on opening Music and names a changed file that it kept", async () => {
     const { pod } = await pods();

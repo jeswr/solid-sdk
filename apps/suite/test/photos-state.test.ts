@@ -4,7 +4,9 @@ import { toast } from "@jeswr/suite-ui";
 import { expect, it, vi } from "vitest";
 import { browserEncoder } from "../src/apps/photos/lib/browser/encoder";
 import { photoDataStorage } from "../src/apps/photos/lib/data/storage";
+import { restorePhoto } from "../src/apps/photos/lib/data/trash";
 import { uploadFiles } from "../src/apps/photos/lib/data/upload";
+import { buildTrash } from "../src/apps/photos/lib/model";
 import { PhotosProvider, usePhotos } from "../src/apps/photos/state/photos-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
@@ -272,6 +274,60 @@ it("retains a trash operation ID after a failed tombstone, so retry leaves one u
   });
   expect(s.state.photos).toHaveLength(1);
   expect(s.state.trash).toHaveLength(0);
+});
+it("explains why a file still used by another photo stayed in Trash", async () => {
+  const s = await setup();
+  const [original] = s.state.photos;
+  if (!original) throw new Error("Missing fixture");
+  await s.io.savePhoto(`${s.io.root}items/other.ttl`, original, { create: true });
+  await act(async () => {
+    expect(await s.state.moveToTrash([original])).toBe(true);
+  });
+  const [chosen] = s.state.trash;
+  if (!chosen) throw new Error("Missing fixture");
+  await act(async () => {
+    expect(await s.state.purge([chosen.url])).toBe(false);
+  });
+  expect(messages.error).toHaveBeenCalledWith(
+    expect.stringContaining("Another photo, album or Trash record"),
+  );
+  expect(s.pod.has(original.contentUrl)).toBe(true);
+  expect(s.pod.has(chosen.url)).toBe(true);
+});
+it("never purges a different photo now occupying the selected Trash address", async () => {
+  const s = await setup(2);
+  await act(async () => {
+    expect(await s.state.moveToTrash(s.state.photos)).toBe(true);
+  });
+  const [chosen, other] = s.state.trash;
+  if (!chosen?.etag || !other?.etag) throw new Error("Missing fixture");
+  // Another client moved the second photo's record to the address we saw.
+  await s.io.write(chosen.url, buildTrash(chosen.url, other.photo, other.record), {
+    etag: chosen.etag,
+  });
+  await s.io.remove(other.url, other.etag);
+  await act(async () => {
+    expect(await s.state.purge([chosen.url])).toBe(false);
+  });
+  expect(s.pod.has(other.photo.contentUrl)).toBe(true);
+  expect(s.pod.has(chosen.url)).toBe(true);
+  expect(messages.error).toHaveBeenCalledWith(expect.stringContaining("changed elsewhere"));
+  expect(s.state.trash[0]?.record.originalUrl).toBe(other.record.originalUrl);
+});
+it("does not announce permanent deletion when the selection had already been restored", async () => {
+  const s = await setup();
+  await act(async () => {
+    expect(await s.state.moveToTrash(s.state.photos)).toBe(true);
+  });
+  const [chosen] = s.state.trash;
+  if (!chosen) throw new Error("Missing fixture");
+  expect((await restorePhoto(s.io, chosen.url)).ok).toBe(true);
+  await act(async () => {
+    expect(await s.state.purge([chosen.url])).toBe(true);
+  });
+  expect(s.state.announcement).toContain("already left Trash");
+  expect(s.state.photos).toHaveLength(1);
+  expect(s.pod.has(chosen.photo.contentUrl)).toBe(true);
 });
 it("keeps recovery copies when emptying trash and can still retry from the live library", async () => {
   const s = await setup(2);

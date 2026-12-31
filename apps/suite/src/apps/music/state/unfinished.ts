@@ -4,6 +4,7 @@
  * What the person asked for and this device has not finished, kept for the next time Music opens:
  * the sharing that has to end, and the files of deleted songs. It belongs to one account.
  */
+import { withBrowserLock } from "@/lib/browser-lock";
 import { isStrongEtag } from "@/lib/strong-etag";
 
 type Account = { readonly webId: string; readonly storageUrl: string };
@@ -11,27 +12,55 @@ const keyOf = (prefix: string, { webId, storageUrl }: Account) =>
   `${prefix}${JSON.stringify([webId, storageUrl])}`;
 
 /** The entries of one kind. Where a browser keeps nothing, they last as long as the page. */
-export function kept<T>(prefix: string, account: Account, valid: (value: unknown) => value is T) {
+export function kept<T>(
+  prefix: string,
+  account: Account,
+  valid: (value: unknown) => value is T,
+  id: (entry: T) => string = (entry) => JSON.stringify(entry),
+) {
   const key = keyOf(prefix, account);
   let here: readonly T[] = [];
-  /** The browser didn't take the last change, so what it holds is out of date. */
+  let seen: readonly T[] = [];
+  let readable = false;
   let refused = false;
   const load = (): readonly T[] => {
-    if (refused) return here;
     try {
       const stored: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
-      return Array.isArray(stored) ? stored.filter(valid) : [];
+      const latest = Array.isArray(stored) ? stored.filter(valid) : [];
+      readable = true;
+      if (refused) {
+        // A tab that ran out of space still has its own Undo. Preserve
+        // additions, changes and removals another tab made in the meantime.
+        const before = new Map(seen.map((entry) => [id(entry), JSON.stringify(entry)]));
+        const current = new Set(latest.map(id));
+        const changed = latest.filter((entry) => before.get(id(entry)) !== JSON.stringify(entry));
+        const changedIds = new Set(changed.map(id));
+        here = [
+          ...here.filter((entry) => {
+            const key = id(entry);
+            return !changedIds.has(key) && (!before.has(key) || current.has(key));
+          }),
+          ...changed,
+        ];
+      } else here = latest;
+      seen = latest;
     } catch {
-      return here;
+      readable = false;
     }
+    return here;
   };
   return {
     load,
     change(next: (now: readonly T[]) => readonly T[]): void {
       here = next(load());
+      if (!readable) {
+        refused = true;
+        return;
+      }
       try {
         if (here.length) localStorage.setItem(key, JSON.stringify(here));
         else localStorage.removeItem(key);
+        seen = here;
         refused = false;
       } catch {
         refused = true;
@@ -99,18 +128,18 @@ export function deletedFiles(
         ) => Promise<readonly string[]>;
       },
 ) {
-  const store = kept(FILES_PREFIX, account, isDeletedFiles);
+  const store = kept(FILES_PREFIX, account, isDeletedFiles, (entry) => entry.id);
   const find = (id: string) => store.load().find((entry) => entry.id === id && entry.at > 0);
   const others = (id: string) => (entry: DeletedFiles) => entry.id !== id;
   /** One at a time in all tabs, so that Undo never meets a deletion half way. */
-  const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
-    const { locks } = navigator;
-    const name = `music-deleted-files:${account.storageUrl}`;
-    return locks ? (locks.request(name, work) as Promise<T>) : work();
-  };
+  const inTurn = <T>(work: () => Promise<T>): Promise<T> =>
+    withBrowserLock(`music-deleted-files:${account.storageUrl}`, work);
   const finish = (due: (entry: DeletedFiles) => boolean) =>
     inTurn(async () => {
-      for (const entry of store.load().filter(due)) {
+      for (const { id } of store.load().filter(due)) {
+        // An earlier network request can outlive the account or the offer.
+        const entry = store.load().find((one) => one.id === id && due(one));
+        if (!entry) continue;
         store.change((now) => now.map((one) => (one.id === entry.id ? { ...one, at: 0 } : one)));
         // A file that another deletion needs for its Undo is deleted with that one.
         const offered = new Set(
@@ -123,10 +152,14 @@ export function deletedFiles(
             ? remove(unneeded, entry.versions)
             : remove(unneeded)
         ).catch(() => unneeded);
-        store.change((now) => [
-          ...now.filter(others(entry.id)),
-          ...(files.length ? [{ ...entry, at: 0, files }] : []),
-        ]);
+        const remaining = new Set(files);
+        store.change((now) =>
+          now.flatMap((one) => {
+            if (one.id !== entry.id || one.at !== 0) return [one];
+            const left = one.files.filter((file) => remaining.has(file));
+            return left.length ? [{ ...one, files: left }] : [];
+          }),
+        );
       }
     });
   return {

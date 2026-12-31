@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { objectTerms } from "@jeswr/rdf-serialize/wrapper";
@@ -20,6 +21,9 @@ import {
 import type { DatasetCore } from "@rdfjs/types";
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
+import { isomorphic } from "rdf-isomorphic";
+import { isStrongEtag } from "@/lib/strong-etag";
+import { photoReferences } from "./references.js";
 import {
   type ImageEncoder,
   isThumbnailType,
@@ -71,6 +75,8 @@ export type VerifyDestination = (
 ) => Promise<boolean>;
 /** After-write check: the stored version (bound to `etag` when given) and its container are owner-only. */
 export type ConfirmPrivateWrite = (url: string, version: { etag?: string }) => Promise<boolean>;
+type WrittenResource = readonly [string, string | null];
+type WrittenPhoto = readonly [WrittenResource, WrittenResource, WrittenResource];
 /**
  * Before-write check of a document that does not exist yet: any access document already set up
  * for it is absent or owner-only. Resolves true only when it is; false or a throw refuses.
@@ -89,7 +95,7 @@ export interface PhotoStorageOptions {
   verifyNewDocument?: VerifyNewDocument;
 }
 function strongEtag(etag: string | null): string | undefined {
-  return etag !== null && /^"[^"\r\n]*"$/.test(etag) ? etag : undefined;
+  return isStrongEtag(etag) ? etag : undefined;
 }
 export type Precondition = { create: true } | { etag: string };
 function condition(value: Precondition): Record<string, string> {
@@ -103,6 +109,8 @@ export function photoStorage(
   fetch: typeof globalThis.fetch,
   storage: string,
   options: PhotoStorageOptions,
+  /** A retry adapter can reuse existing files. Those are never eligible for rollback. */
+  created?: (url: string, etag: string | null) => boolean,
 ) {
   // Fail closed: a caller that bypasses types and omits the check gets no writer.
   if (typeof options?.verifyDestination !== "function")
@@ -112,6 +120,8 @@ export function photoStorage(
     throw new TypeError("Expected a storage container URL");
   const root = new URL("photos/", base).href;
   const scoped = createPodScopedFetch(root, { fetch });
+  const references = (urls: readonly string[], except?: string | ReadonlyMap<string, string>) =>
+    photoReferences(fetch, storage, urls, except);
   /** Containers this client created and has not yet verified (owner-only access may be set up). */
   const fresh = new Set<string>();
   async function verified(check: VerifyDestination, container: string) {
@@ -153,7 +163,8 @@ export function photoStorage(
       headers: { "content-type": contentType, ...condition(precondition) },
       body,
     });
-    if (!response.ok) throw new PhotoIoError(url, response.status);
+    if (![200, 201, 204, 205].includes(response.status))
+      throw new PhotoIoError(url, response.status);
     return { etag: response.headers.get("etag") };
   }
   async function write(url: string, dataset: DatasetCore, precondition: Precondition) {
@@ -167,16 +178,19 @@ export function photoStorage(
       redirect: "error",
       headers: condition({ etag }),
     });
-    if (!response.ok && response.status !== 404 && response.status !== 410)
+    if (![200, 204, 205, 404, 410].includes(response.status))
       throw new PhotoIoError(url, response.status);
+    const after = await scoped(documentUrl(url), { method: "HEAD", cache: "no-store" });
+    if (after.status !== 404 && after.status !== 410)
+      throw new PhotoIoError(url, after.ok ? 409 : after.status);
   }
-  async function removeBinary(url: string) {
-    const response = await scoped(documentUrl(url), { method: "HEAD" });
+  async function currentVersion(url: string) {
+    const response = await scoped(documentUrl(url), { method: "HEAD", cache: "no-store" });
     if (response.status === 404 || response.status === 410) return;
-    if (!response.ok) throw new PhotoIoError(url, response.status);
+    if (response.status !== 200) throw new PhotoIoError(url, response.status);
     const etag = response.headers.get("etag");
-    if (!etag) throw new TypeError("Binary deletion requires an ETag");
-    await remove(url, etag);
+    if (!isStrongEtag(etag)) throw new TypeError("Deletion requires a strong ETag");
+    return etag;
   }
   async function ensureContainers(paths: readonly string[]) {
     for (const path of paths) {
@@ -217,10 +231,11 @@ export function photoStorage(
   }
   return {
     root,
+    references,
     read,
     write,
     remove,
-    removeBinary,
+    currentVersion,
     ensureContainers,
     async loadPhoto(url: string) {
       const { dataset, etag } = await read(url);
@@ -358,11 +373,15 @@ export function photoStorage(
         create,
       );
       // After-write confirmation: each stored version and its container are still owner-only.
-      await confirmUploaded(confirmWrite, [
-        [prepared.itemUrl, result.etag],
-        [contentUrl, original.etag],
-        [thumbnailUrl as string, thumbnail.etag],
-      ]);
+      await confirmUploaded(
+        confirmWrite,
+        [
+          [prepared.itemUrl, result.etag],
+          [contentUrl, original.etag],
+          [thumbnailUrl as string, thumbnail.etag],
+        ],
+        prepared,
+      );
       uploaded.push({ ...prepared, ...result });
     }
     return uploaded;
@@ -373,7 +392,8 @@ export function photoStorage(
    */
   async function confirmUploaded(
     confirmWrite: ConfirmPrivateWrite,
-    written: readonly (readonly [string, string | null])[],
+    written: WrittenPhoto,
+    prepared?: PreparedPhoto,
   ) {
     for (const [url, etag] of written) {
       const bound = strongEtag(etag);
@@ -384,18 +404,41 @@ export function photoStorage(
         /* An unreadable policy is a refusal. */
       }
       if (ok) continue;
-      let removed = true;
-      for (const [target, version] of written) {
-        const match = strongEtag(version);
-        try {
-          if (match === undefined) throw new TypeError("No strong ETag to delete against");
-          await remove(target, match);
-        } catch {
-          removed = false;
-        }
-      }
-      throw new PrivateWriteUnconfirmedError(removed);
+      throw new PrivateWriteUnconfirmedError(await rollback(written, prepared).catch(() => false));
     }
+  }
+  async function rollback(written: WrittenPhoto, prepared?: PreparedPhoto) {
+    const [[item, version], ...files] = written;
+    if (created && !created(item, version)) return false;
+    if ((await references([item], item)).has(item)) return false;
+    let removed = isStrongEtag(version);
+    if (isStrongEtag(version)) await remove(item, version);
+    else {
+      // If the item's PUT lacked a validator, keep it. Only take back private
+      // bytes when the description is still exactly the one we just wrote.
+      if (
+        !prepared ||
+        !isomorphic([...(await read(item)).dataset], [...buildPhoto(item, prepared.photo)])
+      )
+        return false;
+    }
+    for (const [target, match] of files) {
+      if (!isStrongEtag(match) || (created && !created(target, match))) {
+        removed = false;
+        continue;
+      }
+      try {
+        const used = await references([item, target], isStrongEtag(version) ? undefined : item);
+        if (used.has(item) || used.has(target)) {
+          removed = false;
+          continue;
+        }
+        await remove(target, match);
+      } catch {
+        removed = false;
+      }
+    }
+    return removed;
   }
 }
 function requireChecks(verify: unknown, confirm: unknown) {

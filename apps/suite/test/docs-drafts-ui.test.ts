@@ -673,3 +673,197 @@ it("rolls back the metadata clear if clearing the draft text fails", async () =>
   expect(saved.getText().toString()).toBe("Keep this");
   await again.destroy();
 });
+
+async function brokenMirror(account: PodSession, words: string) {
+  const doc = new Doc();
+  doc.getText().insert(0, words);
+  const draft = new IndexeddbPersistence(
+    `suite.docs.draft:${JSON.stringify([account.webId, "unplaced"])}`,
+    doc,
+  );
+  await draft.whenSynced;
+  await draft.set("pending", 1);
+  await draft.set("creating", "{");
+  return draft;
+}
+
+it("does not silently retarget a discard on a background session refresh", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const account = await session();
+  const old = await brokenMirror(account, "Words");
+  await old.destroy();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const discard = () =>
+    host.querySelector<HTMLButtonElement>('[aria-label="Discard draft unplaced from this device"]');
+  const show = async (session: PodSession) => {
+    await act(async () =>
+      root.render(createElement(TooltipProvider, null, createElement(DocumentList, { session }))),
+    );
+    await vi.waitFor(() => expect(discard()).toBeTruthy());
+  };
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  const { mirrorFields } = await import("../src/lib/session/device-databases");
+  try {
+    await show(account);
+    const changed = new IndexeddbPersistence(old.name, new Doc());
+    await changed.whenSynced;
+    await changed.set("title", "New title");
+    await changed.destroy();
+    await show({ ...account });
+    await act(async () => discard()?.click());
+    await vi.waitFor(() => expect(host.textContent).toContain("Couldn’t discard this draft"));
+    expect(await mirrorFields(old.name, ["title", "pending"])).toEqual(["New title", 1]);
+    const check = [...host.querySelectorAll("button")].find(
+      (b) => b.textContent === "Check drafts again",
+    );
+    await act(async () => check?.click());
+    await vi.waitFor(() => expect(host.textContent).not.toContain("Couldn’t discard this draft"));
+    await act(async () => discard()?.click());
+    await vi.waitFor(() => expect(discard()).toBeNull());
+    expect(await mirrorFields(old.name, ["title", "pending"])).toEqual([undefined, undefined]);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it.each([
+  "draftStorage",
+  "promoted",
+  "creating",
+  "allocatedUrl",
+  "stored",
+  "startFolder",
+])("does not offer a discard when another address is broken but %s identifies a different pod or account", async (field) => {
+  const account = await session();
+  const other = "https://elsewhere.test/";
+  const { editNamespace } = await import("../src/lib/session/edit-scope");
+  const draft = await brokenMirror(account, "Private");
+  const url = `${other}docs/private.ttl`;
+  const values: Record<string, string> = {
+    draftStorage: editNamespace(other),
+    promoted: url,
+    creating: JSON.stringify({ url }),
+    allocatedUrl: JSON.stringify(url),
+    stored: JSON.stringify({ webId: "https://another.example/#me", document: { url } }),
+    startFolder: encodeRef(`${other}drive/Private/`),
+  };
+  if (field === "creating") await draft.set("promoted", "bad");
+  await draft.set(field, values[field] as string);
+  await draft.destroy();
+  const offered: string[] = [];
+  await listLocalDrafts(account.webId, account.storageUrl, (choice) => {
+    if (choice) offered.push(choice.id);
+  });
+  expect(offered).toEqual([]);
+  const { unreadableDraft } = await import("../src/lib/session/device-databases");
+  expect(await unreadableDraft(account.webId, "unplaced", account.storageUrl)).toBeUndefined();
+});
+
+it("keeps a recreated draft with new text under the same name, metadata and update keys", async () => {
+  const account = await session();
+  const first = await brokenMirror(account, "First");
+  await first.destroy();
+  const { unreadableDraft, deleteDatabase } = await import("../src/lib/session/device-databases");
+  const choice = await unreadableDraft(account.webId, "unplaced", account.storageUrl);
+  expect(choice).toBeDefined();
+  expect(await deleteDatabase(first.name)).toBe(true);
+  const next = await brokenMirror(account, "Different");
+  await next.destroy();
+  expect(await choice?.discard(() => true)).toBe(false);
+  const saved = new IndexeddbPersistence(first.name, new Doc());
+  await saved.whenSynced;
+  expect(saved.doc.getText().toString()).toBe("Different");
+  await saved.destroy();
+});
+
+it("can resume a healthy pod-scoped draft even if a broken legacy draft has the same id", async () => {
+  const account = await session();
+  const healthy = new DocumentPersistence(account, "unplaced");
+  healthy.online = false;
+  await healthy.open();
+  healthy.rename("Keep my words");
+  await healthy.flush();
+  await healthy.destroy();
+  const old = await brokenMirror(account, "Different");
+  await old.destroy();
+  const resumed = new DocumentPersistence(account, "unplaced");
+  resumed.online = false;
+  try {
+    await resumed.open();
+    expect(resumed.title).toBe("Keep my words");
+  } finally {
+    await resumed.destroy();
+  }
+});
+
+it("does not guess which of two conflicting pod addresses owns a draft", async () => {
+  const account = await session();
+  const other = "https://elsewhere.test/";
+  const { editNamespace } = await import("../src/lib/session/edit-scope");
+  const draft = await brokenMirror(account, "Unsaved");
+  await draft.set("creating", JSON.stringify({ url: `${other}docs/doc.ttl` }));
+  await draft.set("draftStorage", editNamespace(account.storageUrl));
+  await draft.destroy();
+  const { unreadableDraft } = await import("../src/lib/session/device-databases");
+  expect(await unreadableDraft(account.webId, "unplaced", other)).toBeUndefined();
+  expect(await unreadableDraft(account.webId, "unplaced", account.storageUrl)).toBeUndefined();
+});
+
+it.each([
+  "promoted",
+  "creating",
+])("does not discard a malformed %s URL on a different pod", async (field) => {
+  const account = await session();
+  const draft = await brokenMirror(account, "Private");
+  const url = "https://elsewhere.test/docs/broken.ttl#fragment";
+  await draft.set(field, field === "creating" ? JSON.stringify({ url }) : url);
+  await draft.destroy();
+  const { unreadableDraft } = await import("../src/lib/session/device-databases");
+  expect(await unreadableDraft(account.webId, "unplaced", account.storageUrl)).toBeUndefined();
+});
+
+it.each([
+  "confirmed",
+  "session",
+  "metadata",
+])("preserves both stores when %s changes or fails during discard", async (step) => {
+  const account = await session();
+  const draft = await brokenMirror(account, "Unsaved");
+  await draft.set("confirmed", new Uint8Array([0, 0]).buffer);
+  const broken: import("../src/apps/docs/editor/drafts").BrokenDraft[] = [];
+  await listLocalDrafts(account.webId, account.storageUrl, (choice) => {
+    if (choice) broken.push(choice);
+  });
+  expect(broken).toHaveLength(1);
+  if (step === "confirmed") await draft.set("confirmed", new Uint8Array([1, 0]).buffer);
+  if (step === "metadata") {
+    const db = await draft._db;
+    const prototype = Object.getPrototypeOf(
+      db.transaction("custom").objectStore("custom"),
+    ) as IDBObjectStore;
+    vi.spyOn(prototype, "clear").mockImplementationOnce(() => {
+      throw new Error("Disk error");
+    });
+  }
+  await draft.destroy();
+  const active = vi
+    .fn()
+    .mockReturnValueOnce(true)
+    .mockReturnValue(step !== "session");
+  expect(await broken[0]?.discard(active)).toBe(false);
+  if (step === "session") expect(active).toHaveBeenCalledTimes(2);
+  const saved = new IndexeddbPersistence(draft.name, new Doc());
+  await saved.whenSynced;
+  expect(saved.doc.getText().toString()).toBe("Unsaved");
+  expect(await saved.get("pending")).toBe(1);
+  await saved.destroy();
+});

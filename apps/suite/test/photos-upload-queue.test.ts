@@ -144,6 +144,33 @@ it("pauses after the file on its way, goes on, and stops", async () => {
   expect(s.order).not.toContain("d");
 });
 
+it.each([
+  "before",
+  "after",
+])("does not restart a file that failed %s Stop until the person chooses Try again", async (when) => {
+  const s = setup();
+  s.queue.add([file("a"), file("b")], true);
+  s.queue.start();
+  await vi.waitFor(() => expect(s.order).toEqual(["a"]));
+  await vi.waitFor(async () => expect((await stored()).kept).toHaveLength(2));
+  if (when === "before") {
+    await s.answer("a", status(507));
+    await vi.waitFor(() => expect(s.statuses()).toEqual(["failed", "queued"]));
+  }
+  s.queue.stop();
+  if (when === "after") await s.answer("a", status(503));
+  await vi.waitFor(() => expect(s.statuses()).toEqual(["failed"]));
+  expect(s.queue.snapshot().waiting).toBe(false);
+  await vi.waitFor(async () => expect((await stored()).kept).toEqual([]));
+  window.dispatchEvent(new Event("online"));
+  expect(s.order).toEqual(["a"]);
+  s.queue.tryAgain(true);
+  await vi.waitFor(async () => expect((await stored()).kept).toHaveLength(1));
+  await s.answer("a");
+  await vi.waitFor(() => expect(s.statuses()).toEqual(["done"]));
+  expect(s.order).toEqual(["a", "a"]);
+});
+
 it("leaves out what the library has and what was chosen twice, and uploads it when asked", async () => {
   const s = setup({ duplicate: async ({ name }) => name === "old" });
   s.queue.start();
@@ -519,4 +546,46 @@ it.each(["stop", "dismiss"])("cleans only an unfinished attempt on %s", async (c
   if (choice === "stop") s.queue.stop();
   else s.queue.dismiss();
   await vi.waitFor(() => expect(abandon).toHaveBeenCalledExactlyOnceWith(first?.id, "one"));
+});
+
+it.each([
+  "stop",
+  "dismiss",
+])("prevents automatic restart after %s even if the pod never answers cleanup", async (choice) => {
+  const blocked = Promise.withResolvers<void>();
+  const abandon = vi.fn(() => blocked.promise);
+  const s = setup({ abandon });
+  s.queue.add([file("one")], false);
+  s.queue.start();
+  await s.answer("one", status(choice === "stop" ? 503 : 507));
+  await vi.waitFor(async () => expect((await stored()).kept).toHaveLength(1));
+  await vi.waitFor(() =>
+    expect(s.queue.snapshot().waiting || s.queue.snapshot().paused).toBe(true),
+  );
+  if (choice === "stop") s.queue.stop();
+  else s.queue.dismiss();
+  try {
+    await vi.waitFor(() => expect(abandon).toHaveBeenCalledOnce());
+    await vi.waitFor(async () => expect((await stored()).kept).toEqual([]));
+  } finally {
+    blocked.resolve();
+  }
+});
+
+it("reports a failed device removal and keeps cleaning after a rejected cleanup", async () => {
+  const store = uploadStore(ME, POD);
+  const forgetFailed = vi.fn();
+  const abandon = vi.fn(async () => {
+    throw new Error("Offline");
+  });
+  const s = setup({ store, forgetFailed, abandon });
+  s.queue.add([file("one"), file("two")], false);
+  s.queue.start();
+  await s.answer("one", status(413));
+  await s.answer("two", status(413));
+  await vi.waitFor(() => expect(s.statuses()).toEqual(["failed", "failed"]));
+  vi.spyOn(store, "forget").mockRejectedValueOnce(new Error("Could not write"));
+  s.queue.dismiss();
+  await vi.waitFor(() => expect(forgetFailed).toHaveBeenCalledOnce());
+  expect(abandon).toHaveBeenCalledTimes(2);
 });

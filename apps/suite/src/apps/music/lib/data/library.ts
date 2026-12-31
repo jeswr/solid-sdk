@@ -10,6 +10,7 @@ import {
 } from "@jeswr/guarded-fetch";
 import { parseContainerMembers } from "@jeswr/ldp-container";
 import { containerExists } from "@/lib/existing-container";
+import { completeRepresentation } from "@/lib/media-references";
 import { createConcurrentMapper } from "@/lib/parallel";
 import { type ContainerOwner, privateContainerCheck } from "@/lib/private-container";
 import { isStrongEtag } from "@/lib/strong-etag";
@@ -145,6 +146,7 @@ export async function loadLibrary(
   storage: string,
   report?: ReportMusicFailure,
   retained?: ReadonlyMap<string, MusicDocument>,
+  inspect?: (dataset: Store) => void,
 ): Promise<Library> {
   const root = normalizePodBase(storage);
   const scoped = createPodScopedFetch(root, { fetch, maxRedirects: 0 });
@@ -182,11 +184,17 @@ export async function loadLibrary(
     const response = await scoped(url, {
       headers: { Accept: "text/turtle, application/ld+json;q=0.9" },
     });
+    if (inspect && response.ok && !completeRepresentation(response)) {
+      void response.body?.cancel();
+      throw new Error("Only part of the music library was returned.");
+    }
     if (
       response.ok &&
       !rdfMediaTypes.has(extractMediaType(response.headers.get("content-type")) ?? "text/turtle")
     ) {
       await response.body?.cancel();
+      if (inspect && (url.endsWith("/") || url.endsWith(".ttl")))
+        throw new Error("Music couldn't read a library document.");
       return undefined;
     }
     // Reuse the response; the model still owns parsing and blank-node scoping.
@@ -198,7 +206,12 @@ export async function loadLibrary(
     try {
       [doc] = await limited([url], read);
     } catch (error) {
-      if (error instanceof RdfFetchError && error.status === 404 && (depth === 0 || !report))
+      if (
+        error instanceof RdfFetchError &&
+        error.status === 404 &&
+        (depth === 0 || !report) &&
+        !(inspect && url === base)
+      )
         return undefined;
       throw error;
     }
@@ -253,6 +266,7 @@ export async function loadLibrary(
     report({ url: integration, error, area: "library" });
     retain(integration);
   }
+  inspect?.(dataset);
   const models = readLibrary(dataset);
   const { tracks, albums, artists } = normalizeLibrary(models, musicRoot(root));
   return { tracks, models, documents, albums, artists };

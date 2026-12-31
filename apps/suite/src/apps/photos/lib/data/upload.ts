@@ -3,6 +3,7 @@
 
 import { buildPhoto } from "@jeswr/solid-photos";
 import { isomorphic } from "rdf-isomorphic";
+import { withBrowserLock } from "@/lib/browser-lock";
 import {
   type CaptureMetadata,
   type ConfirmPrivateWrite,
@@ -33,6 +34,8 @@ export interface UploadOptions {
   /** After-write owner-only confirmation of each stored resource; required as well. */
   confirmWrite: ConfirmPrivateWrite;
   onProgress?: (index: number, progress: number) => void;
+  /** Create-only versions, while the queue still owns this attempt. */
+  onCreated?: (versions: ReadonlyMap<string, string>) => void;
 }
 export type UploadResult =
   | { ok: true; url: string; id: string; leftOut?: readonly LeftOut[] }
@@ -43,6 +46,7 @@ const uploaded = ({ itemUrl, leftOut }: PreparedPhoto, id: string): UploadResult
   id,
   ...(leftOut ? { leftOut } : {}),
 });
+export const uploadLock = (root: string, id: string) => `photos-upload:${root}:${id}`;
 /** Each file is a separate model batch. Clean up unpublished partial writes before retry. */
 export async function uploadFiles(
   io: PhotoDataStorage,
@@ -55,98 +59,105 @@ export async function uploadFiles(
   const results: UploadResult[] = [];
   for (const [index, file] of files.entries()) {
     const id = options.id();
-    let prepared: PreparedPhoto | undefined;
-    try {
-      options.onProgress?.(index, 0);
-      const input = { ...file, id, stripLocation: options.stripLocation };
-      const retry = io.uploads.get(id);
-      if (
-        retry &&
-        (retry.input.original !== file.original ||
-          retry.input.name !== file.name ||
-          retry.input.metadata !== file.metadata ||
-          retry.input.stripLocation !== options.stripLocation)
-      )
-        throw new TypeError("Retry must use the same upload input");
-      prepared =
-        retry?.prepared ??
-        (await preparePhoto(new URL("../", io.root).href, input, options.encoder, options.now));
-      const now = retry?.now ?? options.now;
-      io.uploads.set(id, { input, prepared, now });
-      options.onProgress?.(index, 30);
-      // Preparation is cached; the model writes the prepared bytes without reading the file
-      // again. Every file re-checks its destinations (the caller may cache briefly) and
-      // confirms what it wrote.
-      await io.uploadPrepared([prepared], options.verifyDestination, options.confirmWrite);
-      options.onProgress?.(index, 100);
-      io.forgetBinary(prepared.photo.contentUrl);
-      io.forgetBinary(prepared.photo.thumbnailUrl as string);
-      io.uploads.delete(id);
-      results.push(uploaded(prepared, id));
-    } catch (error) {
-      // Never delete a create-only collision. Metadata may have reached the pod even
-      // when its response was lost; in that case keep both binaries for reconciliation.
-      // An owner-only refusal is never reconciled into a success: the model has already
-      // removed what it wrote where it could.
-      let failure = error;
-      if (prepared && !(error instanceof PrivateDestinationError)) {
-        try {
-          const existing = await io.read(prepared.itemUrl).catch((failure: unknown) => {
-            if (statusOf(failure) === 404) return null;
-            throw failure;
-          });
-          const original = existing && (await io.ownedBinary(prepared.photo.contentUrl));
-          const thumbnail =
-            original && (await io.ownedBinary(prepared.photo.thumbnailUrl as string));
-          if (
-            existing &&
-            original &&
-            thumbnail &&
-            isomorphic([...existing.dataset], [...buildPhoto(prepared.itemUrl, prepared.photo)])
-          ) {
-            // A reconciled upload (a lost response, or a retry after an earlier refusal whose
-            // cleanup failed) is confirmed owner-only like a fresh one before it counts.
-            try {
-              await io.confirmUploaded(options.confirmWrite, [
-                // Each binary at the version just verified as this upload's own.
-                [prepared.itemUrl, existing.etag],
-                [prepared.photo.contentUrl, original],
-                [prepared.photo.thumbnailUrl as string, thumbnail],
-              ]);
-            } catch (refusal) {
-              if (!(refusal instanceof PrivateWriteUnconfirmedError)) throw refusal;
-              if (refusal.removed) {
-                io.forgetBinary(prepared.photo.contentUrl);
-                io.forgetBinary(prepared.photo.thumbnailUrl as string);
-                io.uploads.delete(id);
-              }
-              failure = refusal;
-              throw refusal;
-            }
-            io.forgetBinary(prepared.photo.contentUrl);
-            io.forgetBinary(prepared.photo.thumbnailUrl as string);
-            io.uploads.delete(id);
-            options.onProgress?.(index, 100);
-            results.push(uploaded(prepared, id));
-            continue;
-          }
-          if (!existing && statusOf(error) !== 412) {
-            for (const url of [prepared.photo.contentUrl, prepared.photo.thumbnailUrl as string]) {
-              const etag = io.createdBinaries.get(url);
-              // A retry can reuse an identical pre-existing file. Only a confirmed
-              // create, never a match after a collision, authorizes cleanup.
-              if (etag && io.confirmedCreates.has(url)) {
-                await io.remove(url, etag);
-                io.forgetBinary(url);
-              }
-            }
-          }
-        } catch {
-          /* Preserve recoverable binaries when storage is unavailable. */
-        }
-      }
-      results.push({ ok: false, error: failure, id });
-    }
+    results.push(
+      await withBrowserLock(uploadLock(io.root, id), () =>
+        uploadOne(io, file, options, id, index),
+      ).catch((error: unknown): UploadResult => ({ ok: false, error, id })),
+    );
   }
   return results;
+}
+
+async function uploadOne(
+  io: PhotoDataStorage,
+  file: UploadFile,
+  options: UploadOptions,
+  id: string,
+  index: number,
+): Promise<UploadResult> {
+  let prepared: PreparedPhoto | undefined;
+  try {
+    options.onProgress?.(index, 0);
+    const input = { ...file, id, stripLocation: options.stripLocation };
+    const retry = io.uploads.get(id);
+    if (
+      retry &&
+      (retry.input.original !== file.original ||
+        retry.input.name !== file.name ||
+        retry.input.metadata !== file.metadata ||
+        retry.input.stripLocation !== options.stripLocation)
+    )
+      throw new TypeError("Retry must use the same upload input");
+    prepared =
+      retry?.prepared ??
+      (await preparePhoto(new URL("../", io.root).href, input, options.encoder, options.now));
+    const now = retry?.now ?? options.now;
+    io.uploads.set(id, retry ?? { input, prepared, now });
+    options.onProgress?.(index, 30);
+    // Preparation is cached; the model writes the prepared bytes without reading the file
+    // again. Every file re-checks its destinations (the caller may cache briefly) and
+    // confirms what it wrote.
+    await io.uploadPrepared([prepared], options.verifyDestination, options.confirmWrite);
+    options.onCreated?.(io.versions(prepared));
+    options.onProgress?.(index, 100);
+    io.forgetBinary(prepared.photo.contentUrl);
+    io.forgetBinary(prepared.photo.thumbnailUrl as string);
+    io.uploads.delete(id);
+    return uploaded(prepared, id);
+  } catch (error) {
+    // Never delete a create-only collision. Metadata may have reached the pod even
+    // when its response was lost; in that case keep both binaries for reconciliation.
+    // An owner-only refusal is never reconciled into a success: the model has already
+    // removed what it wrote where it could.
+    let failure = error;
+    if (prepared && !(error instanceof PrivateDestinationError)) {
+      try {
+        const existing = await io.read(prepared.itemUrl).catch((failure: unknown) => {
+          if (statusOf(failure) === 404) return null;
+          throw failure;
+        });
+        const original = existing && (await io.ownedBinary(prepared.photo.contentUrl));
+        const thumbnail = original && (await io.ownedBinary(prepared.photo.thumbnailUrl as string));
+        if (
+          existing &&
+          original &&
+          thumbnail &&
+          isomorphic([...existing.dataset], [...buildPhoto(prepared.itemUrl, prepared.photo)])
+        ) {
+          // A reconciled upload (a lost response, or a retry after an earlier refusal whose
+          // cleanup failed) is confirmed owner-only like a fresh one before it counts.
+          try {
+            await io.confirmUploaded(options.confirmWrite, [
+              // Each binary at the version just verified as this upload's own.
+              [prepared.itemUrl, existing.etag],
+              [prepared.photo.contentUrl, original],
+              [prepared.photo.thumbnailUrl as string, thumbnail],
+            ]);
+          } catch (refusal) {
+            if (!(refusal instanceof PrivateWriteUnconfirmedError)) throw refusal;
+            if (refusal.removed) {
+              io.forgetBinary(prepared.photo.contentUrl);
+              io.forgetBinary(prepared.photo.thumbnailUrl as string);
+              io.uploads.delete(id);
+            }
+            failure = refusal;
+            throw refusal;
+          }
+          io.forgetBinary(prepared.photo.contentUrl);
+          io.forgetBinary(prepared.photo.thumbnailUrl as string);
+          io.uploads.delete(id);
+          options.onProgress?.(index, 100);
+          return uploaded(prepared, id);
+        }
+        if (!existing && statusOf(error) !== 412) {
+          const versions = io.versions(prepared);
+          versions.delete(prepared.itemUrl);
+          await io.removeUnused(prepared.itemUrl, versions);
+        }
+      } catch {
+        /* Preserve recoverable binaries when storage is unavailable. */
+      }
+    }
+    return { ok: false, error: failure, id };
+  }
 }

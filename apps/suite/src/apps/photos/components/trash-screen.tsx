@@ -17,16 +17,30 @@ export function TrashScreen() {
   const state = usePhotos();
   const { selected, setSelected, clear } = useSelection("trash");
   const [confirmation, setConfirmation] = useState<"empty" | "purge" | null>(null);
-  const [purgeUrls, setPurgeUrls] = useState<string[]>([]);
+  const [versions, setVersions] = useState<ReadonlyMap<string, string | null>>(new Map());
+  const [changed, setChanged] = useState(false);
+  const confirm = (
+    kind: "empty" | "purge",
+    targets: readonly { url: string; etag: string | null }[],
+  ) => {
+    setChanged(false);
+    setVersions(new Map(targets.map(({ url, etag }) => [url, etag])));
+    setConfirmation(kind);
+  };
   const chosen = state.trash.filter((item) => selected.has(item.url));
   const unfinished = state.trash.filter((item) => item.status === "needs-recovery").length;
   // Someone who has just tried to get a photo back doesn't mean it when emptying the trash.
-  const wanted = state.trash.filter(({ url }) => state.unrestored.has(url));
+  const wanted = state.trash.filter(
+    ({ url, record }) => record.state !== "purging" && state.unrestored.has(url),
+  );
   const emptied = state.trash.filter(
-    ({ url, status }) => status !== "needs-recovery" && !state.unrestored.has(url),
+    ({ url, status, record }) =>
+      status !== "needs-recovery" && record.state !== "restoring" && !state.unrestored.has(url),
   );
   const resumable = chosen.filter((item) => item.status === "needs-recovery").map((x) => x.url);
-  const complete = chosen.filter((item) => item.status !== "needs-recovery").map((x) => x.url);
+  const complete = chosen.filter((item) => item.status !== "needs-recovery");
+  const restorable = complete.filter(({ record }) => record.state !== "purging");
+  const deletable = complete.filter(({ record }) => record.state !== "restoring");
   const thenClear = (ok: boolean) => {
     if (ok) clear();
   };
@@ -48,14 +62,18 @@ export function TrashScreen() {
             disabled={!emptied.length}
             onClick={() => {
               // Only what is listed now: not a photo that is just being restored.
-              setPurgeUrls(emptied.map((x) => x.url));
-              setConfirmation("empty");
+              confirm("empty", emptied);
             }}
           >
             Empty trash
           </Button>
         )}
       </header>
+      {changed && (
+        <p className="pho-warning" role="alert">
+          Trash changed. Check the photos and choose again.
+        </p>
+      )}
       {unfinished > 0 && (
         <div className="pho-warning" role="status">
           {unfinished === 1
@@ -93,22 +111,24 @@ export function TrashScreen() {
                   },
                 ]
               : []),
-            ...(complete.length
+            ...(restorable.length
               ? [
                   {
                     id: "restore",
                     label: "Restore",
                     icon: <RotateCcw size={18} />,
-                    onSelect: () => void state.restore(complete).then(thenClear),
+                    onSelect: () =>
+                      void state.restore(restorable.map((item) => item.url)).then(thenClear),
                   },
+                ]
+              : []),
+            ...(deletable.length
+              ? [
                   {
                     id: "purge",
                     label: "Delete forever",
                     icon: <Trash2 size={18} />,
-                    onSelect: () => {
-                      setPurgeUrls(complete);
-                      setConfirmation("purge");
-                    },
+                    onSelect: () => confirm("purge", deletable),
                   },
                 ]
               : []),
@@ -129,7 +149,7 @@ export function TrashScreen() {
           />
         ) : (
           <ul className="pho-trash">
-            {state.trash.map(({ url, photo, status }) => (
+            {state.trash.map(({ url, etag, photo, status, record }) => (
               <li key={url} className="pho-trash-card" data-selected={selected.has(url)}>
                 <label className="pho-trash-image">
                   <PhotoImage
@@ -164,23 +184,24 @@ export function TrashScreen() {
                     </>
                   ) : (
                     <>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => void state.restore([url])}
-                      >
-                        Restore
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => {
-                          setPurgeUrls([url]);
-                          setConfirmation("purge");
-                        }}
-                      >
-                        Delete forever
-                      </Button>
+                      {record.state !== "purging" && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => void state.restore([url])}
+                        >
+                          Restore
+                        </Button>
+                      )}
+                      {record.state !== "restoring" && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => confirm("purge", [{ url, etag }])}
+                        >
+                          Delete forever
+                        </Button>
+                      )}
                     </>
                   )}
                 </div>
@@ -200,7 +221,23 @@ export function TrashScreen() {
         }
         action={confirmation === "empty" ? "Empty trash" : "Delete forever"}
         onConfirm={async () => {
-          const ok = await state.purge(purgeUrls);
+          const current = new Map(state.trash.map((item) => [item.url, item]));
+          for (const [url, version] of versions) {
+            const item = current.get(url);
+            if (
+              !item ||
+              item.etag !== version ||
+              item.status === "needs-recovery" ||
+              item.record.state === "restoring" ||
+              (confirmation === "empty" && state.unrestored.has(url))
+            ) {
+              clear();
+              setChanged(true);
+              setConfirmation(null);
+              return false;
+            }
+          }
+          const ok = await state.purge([...versions.keys()]);
           thenClear(ok);
           return ok;
         }}

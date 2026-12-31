@@ -1,6 +1,9 @@
 // AUTHORED-BY Codex GPT-6
 /** Only documents that belong to the music library can be put back from Trash. */
-import { normalizePodBase, podScopedUrl } from "@jeswr/guarded-fetch";
+import { normalizePodBase, podScopedUrl, readBoundedText } from "@jeswr/guarded-fetch";
+import { readContainerMembers } from "@jeswr/ldp-container";
+import { completeRepresentation, matchMediaFiles } from "@/lib/media-references";
+import { mapConcurrent } from "@/lib/parallel";
 import { isStrongEtag } from "@/lib/strong-etag";
 import type { RemovedTracks } from "../../lib/data/catalog";
 import { documentUrl, musicRoot } from "../../lib/data/library";
@@ -56,16 +59,23 @@ export function tag(etag: string | null): string {
 }
 
 export const filesRoot = (storage: string) => `${musicRoot(storage)}files/`;
-export function fileName(storage: string, url: string) {
+export const TRASH_ID = /^\d{13}-[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/u;
+export const MAX_DESCRIPTION = 16 * 1024 * 1024;
+/** A stored work list may name a folder, a metadata file or a different app's
+ * file. Apply the same rule before deleting as before copying to Trash. */
+export function isMusicFile(storage: string, url: string) {
   const folder = filesRoot(storage);
   const name = url.slice(folder.length);
-  check(
+  return (
     url === folder + name &&
-      /^[\w-]+(?:\.[\w-]+)*\.(?:mp3|m4a|mp4|flac|ogg|oga|opus|wav|webm|aac|jpg|jpeg|png|webp|lrc|txt)$/iu.test(
-        name,
-      ),
+    /^[\w-]+(?:\.[\w-]+)*\.(?:mp3|m4a|mp4|flac|ogg|oga|opus|wav|webm|aac|jpg|jpeg|png|webp|lrc|txt)$/iu.test(
+      name,
+    )
   );
-  return name;
+}
+export function fileName(storage: string, url: string) {
+  check(isMusicFile(storage, url));
+  return url.slice(filesRoot(storage).length);
 }
 
 function libraryDocument(storage: string, url: string) {
@@ -129,6 +139,80 @@ function validate(storage: string, owner: string, id: string, data: SavedItem) {
 
 export function readItem(storage: string, owner: string, id: string, body: string): SavedItem {
   return validate(storage, owner, id, JSON.parse(body));
+}
+
+export interface TrashCheck {
+  readonly webId: string;
+  readonly receipt?: Pick<TrashItem, "id" | "etag">;
+}
+
+/** A playlist can still need its artwork after deletion. A deleted song only
+ * has an independent copy when its recorded version is still in Trash. */
+export async function neededInTrash(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  account: TrashCheck | undefined,
+  files: readonly string[],
+  pinned: Readonly<Record<string, string>>,
+) {
+  const folder = `${musicRoot(storage)}trash/`;
+  const signal = AbortSignal.timeout(60_000);
+  const fresh: typeof fetch = async (input, init) => {
+    signal.throwIfAborted();
+    const response = await fetch(input, { ...init, cache: "no-store", signal });
+    if (response.ok && !completeRepresentation(response)) {
+      void response.body?.cancel();
+      check(false);
+    }
+    return response;
+  };
+  const members = await readContainerMembers(fresh, folder, { scope: folder, signal });
+  const held = new Set<string>();
+  const records = (members ?? []).filter(
+    ({ url }) => url.endsWith(".json") && TRASH_ID.test(url.slice(folder.length, -5)),
+  );
+  check(records.length <= 1_000);
+  const receipt = account?.receipt;
+  if (receipt) check(records.some(({ url }) => url === `${folder}${receipt.id}.json`));
+  const targets = new Set(files);
+  const matches = matchMediaFiles(files);
+  let budget = 64 * 1024 * 1024;
+  await mapConcurrent(
+    records,
+    async ({ url }) => {
+      const id = url.slice(folder.length, -5);
+      const response = await fresh(url);
+      check(response.ok);
+      const body = await readBoundedText(response, MAX_DESCRIPTION, signal);
+      budget -= new TextEncoder().encode(body).length;
+      check(budget >= 0);
+      const raw: SavedItem = JSON.parse(body);
+      check(typeof raw?.owner === "string");
+      const saved = validate(storage, account?.webId ?? raw.owner, id, raw);
+      if (receipt?.id === id)
+        check(!saved.restored && response.headers.get("etag") === receipt.etag);
+      if (saved.restored) return;
+      const references = new Set<string>();
+      for (const doc of saved.documents ?? []) {
+        signal.throwIfAborted();
+        for (const file of matches(await parseMusic(doc.data, doc.url))) references.add(file);
+      }
+      const copies = new Map(
+        saved.copies.map((copy, index) => [filesRoot(storage) + copy.name, { copy, index }]),
+      );
+      for (const file of copies.keys()) if (targets.has(file)) references.add(file);
+      for (const file of references) {
+        const entry = copies.get(file);
+        if (entry && entry.copy.original === pinned[file]) {
+          const backup = await fresh(`${folder}${id}-${entry.index}.bin`, { method: "HEAD" });
+          if (backup.ok && backup.headers.get("etag") === entry.copy.etag) continue;
+        }
+        held.add(file);
+      }
+    },
+    4,
+  );
+  return held;
 }
 
 export async function describe(

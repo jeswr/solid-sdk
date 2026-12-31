@@ -377,6 +377,28 @@ describe("Photos trash adapter", () => {
       { create: true },
     );
     await io.write(`${io.root}.trash/malformed.ttl`, new Store(), { create: true });
+    // The imported record above also needs one.png. Even "Empty Trash" must
+    // preserve that file and leave the managed record available for restore.
+    const blocked = await purgePhotos(io, await io.list(`${io.root}.trash/`));
+    expect(blocked.purged).toEqual([]);
+    expect(blocked.failures).toHaveLength(3);
+    expect(await io.list(`${io.root}originals/`)).toEqual([photo.contentUrl]);
+    expect((await io.read(`${io.root}.trash/trash-again.ttl`)).etag).toBeTruthy();
+    // Once the import points to its own file, only the two invalid records
+    // should fail. The album still names the tombstoned item as before.
+    await io.write(
+      other,
+      buildTrash(
+        other,
+        { ...photo, contentUrl: `${ROOT}imports/canal.png` },
+        {
+          originalUrl: `${ROOT}photos/imported.ttl`,
+          actor: `${ROOT}profile/card#me`,
+          trashedAt: NOW,
+        },
+      ),
+      { etag: requireEtag((await io.read(other)).etag) },
+    );
     const emptied = await purgePhotos(io, await io.list(`${io.root}.trash/`));
     expect(emptied.purged).toHaveLength(1);
     expect(emptied.failures).toHaveLength(2);

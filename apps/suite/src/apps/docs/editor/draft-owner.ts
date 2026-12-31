@@ -1,8 +1,17 @@
 // AUTHORED-BY Codex GPT-6
+import { podScopedUrl } from "@jeswr/guarded-fetch";
 import { DOCS_SLUG, isDirectChild } from "@jeswr/solid-docs/layout";
+import { decodeRef } from "@/lib/refs";
 import { editNamespace } from "@/lib/session/edit-scope";
 
-export class InvalidDraftAddress extends Error {}
+export class InvalidDraftAddress extends Error {
+  constructor(
+    readonly destinations: ReadonlySet<string>,
+    readonly unknownPod: boolean,
+  ) {
+    super("Couldn't confirm the pod for this draft.");
+  }
+}
 
 function destination(url: unknown) {
   if (typeof url === "string") {
@@ -43,18 +52,56 @@ export function draftOwner(database: IDBDatabase, claim?: string): Promise<strin
 }
 
 export function recordedOwner(promoted: unknown, creating: unknown, assigned: unknown) {
-  try {
-    const choices = new Set<string>();
-    if (promoted != null) choices.add(destination(promoted));
-    if (creating != null) choices.add(destination(JSON.parse(String(creating)).url));
-    if (assigned != null) {
-      if (typeof assigned !== "string" || !/^edits-[a-f0-9]{56}$/.test(assigned))
-        throw new Error("Unknown draft storage");
-      choices.add(assigned);
+  // Even when one field is broken, another can still identify a different pod.
+  const choices = new Set<string>();
+  let invalid = false;
+  let unknownPod = false;
+  const address = (read: () => unknown) => {
+    let url: unknown;
+    try {
+      url = read();
+      choices.add(destination(url));
+    } catch {
+      invalid = true;
+      // A real address outside the recognised Docs layout may belong
+      // to another storage, even if it is unusable as a document URL.
+      if (typeof url === "string" && URL.canParse(url)) unknownPod = true;
     }
-    if (choices.size > 1) throw new Error("Conflicting addresses");
-    return [...choices][0];
-  } catch (cause) {
-    throw new InvalidDraftAddress("Couldn't confirm the pod for this draft.", { cause });
+  };
+  if (promoted != null) address(() => promoted);
+  if (creating != null) address(() => JSON.parse(String(creating)).url);
+  if (assigned != null) {
+    if (typeof assigned === "string" && /^edits-[a-f0-9]{56}$/.test(assigned))
+      choices.add(assigned);
+    else invalid = true;
+  }
+  if (invalid || choices.size > 1) throw new InvalidDraftAddress(choices, unknownPod);
+  return [...choices][0];
+}
+
+/** A damaged address is not permission to discard another account's or pod's work. */
+export function mayDiscardDraft(webId: string, storage: string, field: (key: string) => unknown) {
+  const start = field("startStorage");
+  if (start !== undefined && start !== storage) return false;
+  const namespace = editNamespace(storage);
+  const assigned = field("draftStorage");
+  try {
+    const folder = field("startFolder");
+    if (folder && (typeof folder !== "string" || !podScopedUrl(storage, decodeRef(folder))))
+      return false;
+    const stored = field("stored");
+    if (stored !== undefined) {
+      const copy = JSON.parse(String(stored));
+      if (copy.webId !== webId || destination(copy.document.url) !== namespace) return false;
+    }
+    const reserved = field("allocatedUrl");
+    if (reserved !== undefined && destination(JSON.parse(String(reserved))) !== namespace)
+      return false;
+    recordedOwner(field("promoted"), field("creating"), assigned);
+    return false;
+  } catch (error) {
+    if (!(error instanceof InvalidDraftAddress) || error.unknownPod || error.destinations.size > 1)
+      return false;
+    return !error.destinations.size || error.destinations.has(namespace);
   }
 }

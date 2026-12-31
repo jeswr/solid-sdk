@@ -18,6 +18,7 @@ import {
 import { MusicWriteError } from "../model";
 import { deleteUnused } from "./catalog";
 import { loadLibrary, type MusicOwner, musicRoot, provision } from "./library";
+import { usingMusicFiles } from "./media-use";
 import {
   createMusicBinary,
   formats,
@@ -26,6 +27,7 @@ import {
   type OwnedSong,
   ownedId,
   SongIndex,
+  UnconfirmedMusicBinary,
 } from "./owned";
 
 /** A song to add. Its bytes are only read when its turn comes. */
@@ -104,6 +106,7 @@ export function importProblem(error: unknown): ImportProblem {
   // What a browser's fetch throws when there is no answer at all.
   if (error instanceof TypeError) return "offline";
   if (error instanceof MusicWriteError) {
+    if (error.status === 0) return "offline";
     if (error.status === 401 || error.status === 403) return "denied";
     // Some servers answer a pod that has reached its limit as if the file were too large.
     if (error.status === 507 || error.status === 413) return "full";
@@ -158,6 +161,33 @@ interface Uploaded {
 
 export async function importMusic(
   files: readonly MusicFile[],
+  options: ImportOptions,
+): Promise<ImportOutcome> {
+  const discard = new Map<string, string>();
+  const retained = new Set<string>();
+  const { storage, fetch } = options;
+  const outcome = await usingMusicFiles(storage, () =>
+    importSongs(files, options, discard, retained),
+  );
+  // One fresh read for the entire batch, after every successful song has
+  // been published and our own reservation has been released.
+  if (discard.size) {
+    const files = [...discard.keys()];
+    const remaining = await deleteUnused(
+      fetch,
+      storage,
+      files,
+      Object.fromEntries(discard),
+      (url) => retained.add(url),
+      options.owner,
+    ).catch(() => files);
+    for (const url of remaining) retained.add(url);
+  }
+  return { ...outcome, ...(retained.size && { retained: [...retained] }) };
+}
+
+async function importSongs(
+  files: readonly MusicFile[],
   {
     fetch,
     storage,
@@ -167,6 +197,8 @@ export async function importMusic(
     commit = (save) => save(),
     needed = async () => {},
   }: ImportOptions,
+  discarded: Map<string, string>,
+  retained: Set<string>,
 ): Promise<ImportOutcome> {
   const index = new SongIndex(await loadLibrary(fetch, storage));
   const now = new Date();
@@ -174,15 +206,9 @@ export async function importMusic(
   const existing: string[] = [];
   const failed: ImportFailure[] = [];
   const left: MusicFile[] = [];
-  const retained = new Set<string>();
   const cancelled = new Error("Import stopped");
-  const removeUnused = async (written: readonly [string, string][]) => {
-    if (!written.length) return;
-    const versions = Object.fromEntries(written);
-    const remaining = await deleteUnused(fetch, storage, Object.keys(versions), versions, (url) =>
-      retained.add(url),
-    );
-    for (const url of remaining) retained.add(url);
+  const removeUnused = (written: readonly [string, string][]) => {
+    for (const [url, version] of written) discarded.set(url, version);
   };
   /** Songs of this import by identity, and their doubles, which end the way the song does. */
   const claims = new Map<string, PromiseWithResolvers<string>>();
@@ -198,7 +224,7 @@ export async function importMusic(
   async function storeAgain(found: readonly FoundFile[], justVerified: boolean) {
     let repaired = false;
     for (const { url, type, read } of found) {
-      const reply = await scoped(url, { method: "HEAD", cache: "no-cache" }).catch(
+      const reply = await scoped(url, { method: "HEAD", cache: "no-store" }).catch(
         (error: unknown) => {
           // A byte-for-byte match was just seen. A lost HEAD reply alone doesn't undo that.
           if (justVerified) return undefined;
@@ -276,9 +302,9 @@ export async function importMusic(
             song.claim.reject(result);
           }
         }
-        await discard(refused);
+        discard(refused);
       } catch (error) {
-        await discard(songs);
+        discard(songs);
         for (const { file, claim } of songs) {
           fail(file, error);
           claim.reject(error);
@@ -374,6 +400,12 @@ export async function importMusic(
         let version = "";
         const created = await createMusicBinary(fetch, storage, url, body, type, needed, (etag) => {
           version = etag;
+        }).catch((error: unknown) => {
+          if (error instanceof UnconfirmedMusicBinary) {
+            retained.add(url);
+            if (signal?.aborted) throw cancelled;
+          }
+          throw error;
         });
         if (created) written.push([url, version]);
         else found.push({ url, type, read });
@@ -400,7 +432,7 @@ export async function importMusic(
         }
       } catch (error) {
         if (wanted) covered.delete(album);
-        await removeUnused(written);
+        removeUnused(written);
         throw error;
       }
       return {
@@ -456,7 +488,7 @@ export async function importMusic(
   await Promise.all(doubles);
   // Concurrent reads and repairs can finish in either order. Retry in the order chosen.
   failed.sort(asChosen);
-  return { added, existing, failed, left, ...(retained.size && { retained: [...retained] }) };
+  return { added, existing, failed, left };
 }
 
 /** The folder of an album, whose discs can have folders of their own. */
