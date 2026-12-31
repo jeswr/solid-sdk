@@ -177,9 +177,22 @@ async function signOutWithOneMessage(page: Page) {
   await expect(page.getByText(/1 unsent Chat message is still waiting/)).toBeVisible();
 }
 
-async function waitingPoll(page: Page, writer: Page) {
+function pollLock(page: Page) {
   const room = decodeRef(new URL(page.url()).pathname.split("/").at(-1) as string);
-  const lock = `solid-suite:chat:v1:draft:${JSON.stringify([DEMO_WEBID, `${room}#poll`])}`;
+  return `solid-suite:chat:v1:draft:${JSON.stringify([DEMO_WEBID, `${room}#poll`])}`;
+}
+
+const newDrafts = (page: Page, lock: string) =>
+  page.evaluate(
+    (name) =>
+      Object.keys(localStorage)
+        .filter((key) => key.startsWith(`${name.slice(0, -1)},null,`))
+        .map((key) => localStorage.getItem(key)),
+    lock,
+  );
+
+async function waitingPoll(page: Page, writer: Page) {
+  const lock = pollLock(page);
   const markers = () =>
     page.evaluate(
       (name) => Object.keys(localStorage).filter((key) => key.startsWith(`${name.slice(0, -1)},`)),
@@ -223,6 +236,23 @@ test("closing a tab waiting to save a poll leaves only the real message at sign-
   );
 });
 
+test("the sign-out notice goes away when a closed tab's poll lock clears", async ({
+  page,
+  context,
+}) => {
+  const writer = await context.newPage();
+  const { lock, markers, draft } = await waitingPoll(page, writer);
+  await writer.close();
+  await page.bringToFront();
+  await signOutWithOneMessage(page);
+  await expect.poll(markers).toHaveLength(1);
+  await releasePoll(page, lock);
+  await expect.poll(markers).toHaveLength(0);
+  expect(await draft()).toBeNull();
+  await expect(page.getByText(/unsent Chat message/)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Discard", exact: true })).toHaveCount(0);
+});
+
 test("Discard in another tab cancels the first poll edit and keeps a new draft after sign-in", async ({
   page,
   context,
@@ -244,7 +274,10 @@ test("Discard in another tab cancels the first poll edit and keeps a new draft a
   await open.click();
   await expect(question).toHaveValue("");
   await question.fill("A new question");
-  await expect.poll(draft).toContain("A new question");
+  await expect
+    .poll(() => newDrafts(page, lock))
+    .toEqual([expect.stringContaining("A new question")]);
+  expect(await draft()).toBeNull();
   await page.reload();
   await open.click();
   await expect(question).toHaveValue("A new question");
@@ -280,6 +313,136 @@ test("Discard at sign-out also removes a poll edit still waiting for its lock", 
   await signBackIn(page, room);
   await open.click();
   await expect(question).toHaveValue("");
+});
+
+async function fillPoll(page: Page) {
+  await page.getByRole("button", { name: "Create poll", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Create poll", exact: true });
+  await dialog.getByLabel("Question", { exact: true }).fill("Private question?");
+  await dialog.getByLabel("Answer 1", { exact: true }).fill("Yes");
+  await dialog.getByLabel("Answer 2", { exact: true }).fill("No");
+  return dialog;
+}
+
+// Model a suspended editor that misses storage events while another tab signs
+// out and back in. The account menu, storage, locks and demo pod are real.
+async function discardWhileAway(editor: Page, other: Page) {
+  const address = editor.url();
+  await editor.evaluate(() => {
+    const away = new AbortController();
+    window.addEventListener("storage", (event) => event.stopImmediatePropagation(), {
+      capture: true,
+      signal: away.signal,
+    });
+    window.addEventListener("pageshow", () => away.abort(), { once: true });
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+  });
+  await other.goto(address);
+  await expect(other.getByRole("button", { name: "Create poll", exact: true })).toBeVisible();
+  await signOutWithOneMessage(other);
+  await other.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect
+    .poll(() =>
+      other.evaluate(
+        (name) => Object.keys(localStorage).filter((key) => key.startsWith(name.slice(0, -1))),
+        pollLock(editor),
+      ),
+    )
+    .toEqual([]);
+  await signBackIn(other, address);
+}
+
+async function restoreEditor(page: Page) {
+  await page.bringToFront();
+  await page.evaluate(() =>
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })),
+  );
+}
+
+test("Discard stops a waiting Create even after the account signs back in", async ({
+  page,
+  context,
+}) => {
+  const lock = pollLock(page);
+  const editor = await fillPoll(page);
+  const other = await context.newPage();
+  await holdPoll(page, lock);
+  try {
+    await editor.getByRole("button", { name: "Create", exact: true }).click();
+    await expect(editor.getByRole("button", { name: "Creating…" })).toBeDisabled();
+    await expectWaiting(page, lock);
+    await discardWhileAway(page, other);
+    await restoreEditor(page);
+  } finally {
+    await releasePoll(page, lock);
+    await other.close();
+  }
+  await expect(editor.getByRole("button", { name: "Create", exact: true })).toBeEnabled();
+  await expect(editor.getByLabel("Question", { exact: true })).toHaveValue("");
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Create poll", exact: true })).toBeVisible();
+  await expect(page.getByRole("log", { name: "Messages", exact: true })).toBeVisible();
+  await expect(poll(page, "Private question?")).toHaveCount(0);
+});
+
+test("a restored editor loads the new poll before changing an answer", async ({
+  page,
+  context,
+}) => {
+  const lock = pollLock(page);
+  const editor = await fillPoll(page);
+  const other = await context.newPage();
+  try {
+    await discardWhileAway(page, other);
+    await other.getByRole("button", { name: "Create poll", exact: true }).click();
+    await other.getByLabel("Question", { exact: true }).fill("Where next?");
+    await other.getByLabel("Answer 1", { exact: true }).fill("Leeds");
+    await expect.poll(() => newDrafts(other, lock)).toEqual([expect.stringContaining("Leeds")]);
+    await restoreEditor(page);
+    await expect(editor.getByLabel("Question", { exact: true })).toHaveValue("Where next?");
+    await expect(editor.getByLabel("Answer 2", { exact: true })).toHaveValue("");
+    await editor.getByLabel("Answer 2", { exact: true }).fill("York");
+    await expect.poll(() => newDrafts(page, lock)).toEqual([expect.stringContaining("York")]);
+    await other.reload();
+    await other.getByRole("button", { name: "Create poll", exact: true }).click();
+    await expect(other.getByLabel("Question", { exact: true })).toHaveValue("Where next?");
+    await expect(other.getByLabel("Answer 1", { exact: true })).toHaveValue("Leeds");
+    await expect(other.getByLabel("Answer 2", { exact: true })).toHaveValue("York");
+  } finally {
+    await other.close();
+  }
+});
+
+test("a full device keeps the answers and waits to save before posting", async ({ page }) => {
+  await page.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith("solid-suite:chat:v1:draft:"))
+        throw new DOMException("Full", "QuotaExceededError");
+      set.call(this, key, value);
+    };
+    window.addEventListener(
+      "free-space",
+      () => {
+        Storage.prototype.setItem = set;
+      },
+      { once: true },
+    );
+  });
+  const dialog = await fillPoll(page);
+  const create = dialog.getByRole("button", { name: "Create", exact: true });
+  await expect(dialog.getByRole("alert")).toContainText("Couldn't save this poll");
+  await create.click();
+  await expect(create).toBeEnabled();
+  await expect(dialog.getByRole("alert")).toContainText("Couldn't save this poll");
+  await expect(dialog.getByLabel("Answer 2", { exact: true })).toHaveValue("No");
+  await expect(poll(page, "Private question?")).toHaveCount(0);
+  await page.evaluate(() => window.dispatchEvent(new Event("free-space")));
+  await create.click();
+  await expect(dialog).toBeHidden();
+  await expect(poll(page, "Private question?")).toBeVisible();
+  await page.reload();
+  await expect(poll(page, "Private question?")).toHaveCount(1);
 });
 
 test("sending a poll leaves a newer draft in a second tab after reload", async ({

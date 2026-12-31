@@ -16,8 +16,8 @@ import {
   sendMessage,
 } from "../src/apps/chat/lib/model";
 import type { ChatSession } from "../src/apps/chat/state/chat-context";
-import { countLocalUnsentChat } from "../src/apps/chat/state/discard-unsent";
-import { ChatLocalState } from "../src/apps/chat/state/local-state";
+import { countLocalUnsentChat, discardUnsentChat } from "../src/apps/chat/state/discard-unsent";
+import { ChatLocalState, pollDraftKey } from "../src/apps/chat/state/local-state";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
 
@@ -152,6 +152,230 @@ async function writePoll() {
   await type("Answer 1", "Pizza");
   await type("Answer 2", "Soup");
 }
+
+const account = { webId: ME, storageUrl: ROOT };
+const pollKey = () => pollDraftKey(room.url);
+const draftLock = () => `solid-suite:chat:v1:draft:${JSON.stringify([ME, pollKey()])}`;
+const storedPoll = () => new ChatLocalState(ME).draft(pollKey());
+
+it("never posts a poll discarded in another tab while Create waits for the draft", async () => {
+  await mount(app());
+  await settle();
+  await writePoll();
+  const gate = deferred<void>();
+  const held = navigator.locks.request(draftLock(), () => gate.promise);
+  const send = vi.spyOn(ChatClient.prototype, "send");
+  try {
+    await submit();
+    expect(button("Creating…", dialog())).toBeDefined();
+    expect(send).not.toHaveBeenCalled();
+    // The editor missed the sign-out and the same account is active again on return.
+    await act(() => discardUnsentChat(account));
+    expect(storedPoll()).toBe("");
+  } finally {
+    await act(async () => {
+      gate.resolve();
+      await held;
+      await navigator.locks.request(draftLock(), () => {});
+    });
+  }
+  await settle();
+  expect(send).not.toHaveBeenCalled();
+  expect((await me.messages(room.url)).messages).toEqual([]);
+  expect(storedPoll()).toBe("");
+  expect(button("Create", dialog()).disabled).toBe(false);
+  expect(input("Question").value).toBe("");
+});
+
+it.each([
+  "pageshow",
+  "pageshow after the storage event",
+  "storage",
+  "edit",
+  "submit",
+])("replaces a cached poll discarded while the tab was away before %s", async (event) => {
+  await mount(app());
+  await settle();
+  await writePoll();
+  const send = vi.spyOn(ChatClient.prototype, "send");
+  const replacement = JSON.stringify({
+    question: "Dinner?",
+    rows: [
+      { key: 0, text: "Pasta" },
+      { key: 1, text: "Rice" },
+    ],
+    multiple: true,
+  });
+  // The document can miss all storage events, or just the new draft itself.
+  await act(() =>
+    window.dispatchEvent(new window.PageTransitionEvent("pagehide", { persisted: true })),
+  );
+  await discardUnsentChat(account);
+  const announceDiscard = async () => {
+    const key = Object.keys(localStorage).find((name) =>
+      name.startsWith("solid-suite:chat:v1:discard:"),
+    );
+    if (!key) throw new Error("Missing discard version");
+    expect(key).not.toContain(ME);
+    await act(() => window.dispatchEvent(new window.StorageEvent("storage", { key })));
+  };
+  if (event === "pageshow after the storage event") {
+    await announceDiscard();
+    expect(input("Question").value).toBe("");
+  }
+  await new ChatLocalState(ME).savePollDraft(pollKey(), replacement);
+  if (event === "storage") await announceDiscard();
+  if (event.startsWith("pageshow"))
+    await act(() =>
+      window.dispatchEvent(new window.PageTransitionEvent("pageshow", { persisted: true })),
+    );
+  if (event === "edit") await type("Answer 2", "Soup!");
+  if (event === "submit") await submit();
+  expect(send).not.toHaveBeenCalled();
+  expect(input("Question").value).toBe("Dinner?");
+  expect(input("Answer 1").value).toBe("Pasta");
+  expect(input("Answer 2").value).toBe("Rice");
+  expect(storedPoll()).toBe(replacement);
+  await type("Answer 2", "Bread");
+  expect(JSON.parse(storedPoll())).toMatchObject({
+    question: "Dinner?",
+    rows: [{ text: "Pasta" }, { text: "Bread" }],
+  });
+});
+
+it("cancels a waiting edit even if this tab cannot replace an earlier discard version", async () => {
+  await discardUnsentChat(account);
+  const editor = new ChatLocalState(ME);
+  const previous = editor.draftEntry(pollKey()).version;
+  expect(previous).toBeTruthy();
+  const gate = deferred<void>();
+  const held = navigator.locks.request(draftLock(), () => gate.promise);
+  const save = editor.savePollDraft(pollKey(), "Private changes");
+  const blocked = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("Writes disabled", "SecurityError");
+  });
+  try {
+    await discardUnsentChat(account);
+  } finally {
+    blocked.mockRestore();
+    gate.resolve();
+    await held;
+  }
+  expect(await save).toBeFalsy();
+  expect(storedPoll()).toBe("");
+  expect(Object.values(localStorage).join("")).not.toContain("Private changes");
+  const next = new ChatLocalState(ME);
+  const version = next.draftEntry(pollKey()).version;
+  expect(version).not.toBe(previous);
+  await next.savePollDraft(pollKey(), "New draft");
+  expect(Object.values(localStorage)).toContain(version);
+  expect(storedPoll()).toBe("New draft");
+});
+
+it("can still discard a private poll when there is no room left for a discard version", async () => {
+  const editor = new ChatLocalState(ME);
+  await editor.savePollDraft(pollKey(), "Private poll");
+  const gate = deferred<void>();
+  const held = navigator.locks.request(draftLock(), () => gate.promise);
+  const save = editor.savePollDraft(pollKey(), "Private changes");
+  const used = Object.keys(localStorage).reduce(
+    (sum, key) => sum + key.length + (localStorage.getItem(key)?.length ?? 0),
+    0,
+  );
+  const filler = "other-app";
+  localStorage.setItem(filler, "a".repeat(5_000_000 - used - filler.length));
+  try {
+    await discardUnsentChat(account);
+    expect(localStorage.getItem(draftLock())).toBeNull();
+    expect(localStorage.getItem(filler)?.length).toBe(5_000_000 - used - filler.length);
+  } finally {
+    gate.resolve();
+    await held;
+    localStorage.removeItem(filler);
+  }
+  expect(await save).toBeFalsy();
+  expect(storedPoll()).toBe("");
+  expect(editor.draft(pollKey())).toBe("");
+  expect(Object.values(localStorage).join("")).not.toContain("Private");
+});
+
+it("saves the retry ID when only the poll fits, then reuses it after a lost reply and reload", async () => {
+  const view = await mount(app());
+  await settle();
+  await writePoll();
+  const used = Object.keys(localStorage).reduce(
+    (sum, key) => sum + key.length + (localStorage.getItem(key)?.length ?? 0),
+    0,
+  );
+  // JSDOM's 5 million character limit leaves space for either the retry details or a
+  // pending marker, but not both. The already saved draft must remain until replaced.
+  const filler = "other-app";
+  const available = draftLock().length + 48;
+  localStorage.setItem(filler, "x".repeat(5_000_000 - used - filler.length - available));
+  const send = ChatClient.prototype.send;
+  const attempts = vi
+    .spyOn(ChatClient.prototype, "send")
+    .mockImplementationOnce(async (...args) => {
+      await send.apply(me, args);
+      throw new TypeError("Failed to fetch");
+    });
+  await submit();
+  expect(alert()).toContain("Couldn't create the poll");
+  const first = attempts.mock.calls[0]?.[2];
+  expect(first?.id).toBeTruthy();
+  expect(JSON.parse(storedPoll()).attempt).toEqual({ id: first?.id, at: first?.at?.toISOString() });
+  localStorage.removeItem(filler);
+  await view.unmount();
+  await mount(app());
+  await settle();
+  await click(button("Create poll"));
+  await submit();
+  expect(dialog()).toBeNull();
+  expect(attempts.mock.calls[1]?.[2]).toEqual(first);
+  expect((await me.messages(room.url)).messages).toHaveLength(1);
+});
+
+it.each([
+  "first save",
+  "later edit",
+])("keeps the words and warns if a poll will not fit, sending only after it can save (%s)", async (when) => {
+  await mount(app());
+  await settle();
+  if (when === "later edit") {
+    await writePoll();
+    await type("Answer 2", "Rice");
+  }
+  const write = window.Storage.prototype.setItem;
+  const denied = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(function (
+    this: Storage,
+    key,
+    value,
+  ) {
+    if (key.startsWith("solid-suite:chat:v1:draft:"))
+      throw new DOMException("Full", "QuotaExceededError");
+    write.call(this, key, value);
+  });
+  const send = vi.spyOn(ChatClient.prototype, "send");
+  if (when === "first save") await writePoll();
+  else {
+    await type("Answer 2", "Soup");
+    expect(storedPoll()).toContain("Rice");
+  }
+  expect(alert()).toContain("Couldn't save");
+  await submit();
+  expect(send).not.toHaveBeenCalled();
+  expect(alert()).toContain("Couldn't save");
+  expect(input("Question").value).toBe("Lunch?");
+  expect(input("Answer 2").value).toBe("Soup");
+  expect(button("Create", dialog()).disabled).toBe(false);
+  denied.mockRestore();
+  await submit();
+  expect(dialog()).toBeNull();
+  expect(send).toHaveBeenCalledOnce();
+  expect((await read(me)).poll.question).toBe("Lunch?");
+  expect(storedPoll()).toBe("");
+  expect(countLocalUnsentChat(ME)).toBe(0);
+});
 
 it("brings each whole answer into view when focus moves inside a shortened phone dialog", async () => {
   await mount(app());
