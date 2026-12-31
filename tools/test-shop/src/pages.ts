@@ -253,10 +253,10 @@ export function notFoundPage(ctx: PageContext): string {
 }
 
 // AUTHORED-BY Codex GPT-6.1-Sol
-export function addressPage(address: string, ctx: PageContext): string {
+export function addressPage(address: string, ctx: PageContext, saved = false): string {
   return layout(
     "Delivery address",
-    `<h1>Delivery address</h1>
+    `<h1>Delivery address</h1>${saved ? '\n<p role="status">Address saved</p>' : ""}
 <form method="post" action="/account/address" aria-label="Delivery address">
   <input type="hidden" name="csrf_token" value="${esc(ctx.csrf ?? "")}">
   <label for="streetAddress">Street address</label>

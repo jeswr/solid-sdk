@@ -84,6 +84,8 @@ interface Session {
   sid: string;
   email: string;
   csrf: string;
+  /** The next address page says once that the address was saved. */
+  addressSaved?: boolean;
 }
 
 interface AccessToken {
@@ -372,7 +374,10 @@ export async function startShop(options: ShopOptions = {}): Promise<RunningShop>
       }
       if (path === "/account/address") {
         const s = requirePage();
-        if (s) html(200, addressPage(state.addresses.get(s.email) ?? "", ctx));
+        if (s) {
+          html(200, addressPage(state.addresses.get(s.email) ?? "", ctx, s.addressSaved));
+          s.addressSaved = false;
+        }
         return true;
       }
       if (path === "/account") {
@@ -498,6 +503,7 @@ export async function startShop(options: ShopOptions = {}): Promise<RunningShop>
         return true;
       }
       state.addresses.set(s.email, address);
+      s.addressSaved = true;
       redirect(303, "/account/address");
       return true;
     }

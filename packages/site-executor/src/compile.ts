@@ -101,7 +101,8 @@ export interface CompileOptions {
 const SENTINEL = "\u0000sab-var:";
 const BARE_PLACEHOLDER = /^\{([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)\}/;
 const WHOLE_PLACEHOLDER = /^\{([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)\}$/;
-const INNER_PLACEHOLDER = /\{([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)\}/g;
+/** A slot inside a longer text, such as the name of a form field. */
+export const INNER_PLACEHOLDER = /\{([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)\}/g;
 
 /** Replace bare (unquoted) `{var}` placeholders with sentinel strings so the template parses as JSON. */
 function protectBarePlaceholders(template: string): string {
@@ -523,10 +524,21 @@ export function requestFingerprint(compiled: CompiledRequest): string {
     ak < bk ? -1 : ak > bk ? 1 : av < bv ? -1 : av > bv ? 1 : 0,
   );
   url.search = new URLSearchParams(query).toString();
+  // A template and a browser encode the same path differently.
+  url.pathname = url.pathname
+    .split("/")
+    .map((segment) => {
+      try {
+        return encodeURIComponent(decodeURIComponent(segment));
+      } catch {
+        return segment;
+      }
+    })
+    .join("/");
   const body =
     compiled.body?.kind === "json"
       ? { kind: "json", value: compiled.body.value }
-      : compiled.body
+      : compiled.body?.fields.length
         ? {
             kind: compiled.body.kind,
             fields: [...compiled.body.fields].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),

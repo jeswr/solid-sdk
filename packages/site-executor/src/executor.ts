@@ -1549,7 +1549,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
         },
       );
     if (res.status >= 400) {
-      throw new HttpError(`${operation.label}: ${describeUrl(res.url)} answered ${res.status}`);
+      throw new HttpError(`${operation.id}: ${describeUrl(res.url)} answered ${res.status}`);
     }
     const last = judge({ ...res, url: res.url.href });
     if (
@@ -2888,7 +2888,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
             i--;
             continue;
           }
-          return await fail(error, flow ? `step ${i} (${op.label}) failed: ` : "");
+          return await fail(error, flow ? `step ${i} (${op.id}) failed: ` : "");
         }
       }
       return await finish({ status: "done" });

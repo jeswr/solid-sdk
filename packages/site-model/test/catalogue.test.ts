@@ -8,12 +8,12 @@ describe("renderCatalogue", () => {
 
   it("lists flows, then operations, one line each, in model order", () => {
     expect(catalogue.split("\n")).toEqual([
-      'buy  BuyAction  payment  inputs: object/sku(schema:Product, required) object/orderQuantity(xsd:integer) priceSpecification/maxPrice(xsd:decimal, required)  "Buy a product"',
-      'search  SearchAction  read  inputs: query(xsd:string, required) object/additionalProperty(xsd:string, one of "relevance"|"price-asc"|"price-desc")  "Search products"',
-      'view-product  ViewAction  read  inputs: object/identifier(schema:Product, required)  "View a product"',
-      'add-to-cart  AddToCartAction  reversible-write  inputs: object/sku(xsd:string, required) object/orderQuantity(xsd:integer)  "Add to cart"',
-      'checkout  PayAction  payment  inputs: price(xsd:decimal)  "Place order"',
-      'sign-in  LoginAction  reversible-write  inputs: agent/email(xsd:string, required)  "Sign in"',
+      'buy  BuyAction  payment  inputs: object/sku(schema:Product, required) object/orderQuantity(xsd:integer) priceSpecification/maxPrice(xsd:decimal, required)  untrusted("Buy a product")',
+      'search  SearchAction  read  inputs: query(xsd:string, required) object/additionalProperty(xsd:string, one of untrusted("relevance"|"price-asc"|"price-desc"))  untrusted("Search products")',
+      'view-product  ViewAction  read  inputs: object/identifier(schema:Product, required)  untrusted("View a product")',
+      'add-to-cart  AddToCartAction  reversible-write  inputs: object/sku(xsd:string, required) object/orderQuantity(xsd:integer)  untrusted("Add to cart")',
+      'checkout  PayAction  payment  inputs: price(xsd:decimal)  untrusted("Place order")',
+      'sign-in  LoginAction  reversible-write  inputs: agent/email(xsd:string, required)  untrusted("Sign in")',
     ]);
   });
 
@@ -52,8 +52,8 @@ describe("renderCatalogue", () => {
       ],
     };
     expect(renderCatalogue(odd).split("\n")).toEqual([
-      'find  FindAction  read  inputs: colour/query(Colour)  "Search products"',
-      'none  SearchAction  read  inputs: none  "Search products"',
+      'find  FindAction  read  inputs: colour/query(Colour)  untrusted("Search products")',
+      'none  SearchAction  read  inputs: none  untrusted("Search products")',
     ]);
   });
 });

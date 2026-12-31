@@ -499,7 +499,7 @@ describe("flows", () => {
     const r = await executor.execute(buy("Nonexistent"));
     expect(r.status).toBe("error");
     expect(r.errorKind).toBe("binding");
-    expect(r.error).toContain("step 1 (Add to cart) failed");
+    expect(r.error).toContain("step 1 (urn:op:add-to-cart) failed");
     expect(r.observations).toHaveLength(2);
     expect(r.outcome).toMatchObject({ status: "failed", effect: "payment" });
     expect(shop.requests).toHaveLength(1);
