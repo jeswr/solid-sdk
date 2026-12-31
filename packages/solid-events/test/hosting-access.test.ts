@@ -1740,6 +1740,24 @@ describe.each(models)("%s hosted deletion", (model) => {
     await assertDeleted(pod);
   }, 30000);
 
+  it("removes a reachable legacy private registration without creating an unused index", async () => {
+    const pod = await readyToDelete(model);
+    const { access, paths, plan, guard } = pod;
+    const custom = `${settings}legacy.ttl`;
+    pod.put(profile, await profileCard([SOLID.privateTypeIndex, custom]));
+    pod.remove(indexes.index);
+    pod.remove(indexes.prefs);
+    for (const instance of [paths.eventUrl, otherEvent])
+      await typeIndex(pod).register(entities.Event.typeIri, { instance }, { index: "private" });
+    pod.reset();
+    await access.deleteHostedEvent(plan, guard);
+    expect(pod.files.has(indexes.index)).toBe(false);
+    expect(pod.writes.filter((write) => write.method === "PUT").map((w) => w.url)).toEqual([
+      custom,
+    ]);
+    await assertDeleted(pod);
+  }, 30000);
+
   it("keeps the log when unregister is refused and finishes without the invitation", async () => {
     const pod = await readyToDelete(model);
     const { access, paths, plan, guard } = pod;

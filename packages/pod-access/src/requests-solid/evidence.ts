@@ -35,6 +35,31 @@ function checkResponse(url: string, response: Response) {
   );
 }
 
+// A complete Turtle prefix can hide another owner or another rule. Preserve the
+// existing streaming limits while checking the exact unencoded length. Fetch
+// decodes compressed bodies before exposing them, so those lengths differ.
+function turtleResponse(response: Response) {
+  const { headers, body } = response;
+  requireEvidence(/^text\/turtle\s*(;|$)/i.test(headers.get("content-type") ?? ""));
+  const declared = headers.get("content-length");
+  if (declared === null || (headers.get("content-encoding") ?? "identity") !== "identity")
+    return response;
+  requireEvidence(body);
+  let length = 0;
+  const checked = body.pipeThrough(
+    new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
+      transform(chunk, controller) {
+        length += chunk.byteLength;
+        controller.enqueue(chunk);
+      },
+      flush() {
+        requireEvidence(String(length) === declared);
+      },
+    }),
+  );
+  return new Response(checked, { headers });
+}
+
 function links(response: Response, url: string) {
   const entries = parseLinkHeaders(response.headers.get("link"), url, {
     onMalformed: "throw",
@@ -72,9 +97,7 @@ function discovery(publicFetch: typeof fetch, signal?: AbortSignal) {
       );
       requireEvidence(matches.length <= 1);
       if (matches[0]) descriptions.set(url, matches[0].target);
-    } else if (response.ok) {
-      requireEvidence(/^text\/turtle\s*(;|$)/i.test(response.headers.get("content-type") ?? ""));
-    }
+    } else if (response.ok) return turtleResponse(response);
     return response;
   }, signal);
   const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -221,8 +244,7 @@ function checkedWalk({ fetch, model, signal }: PolicyEvidenceOptions): typeof gl
     });
     checkResponse(url, response);
     if (head) control = controlFor(response, url, model);
-    else if (response.ok)
-      requireEvidence(/^text\/turtle\s*(;|$)/i.test(response.headers.get("content-type") ?? ""));
+    else if (response.ok) return turtleResponse(response);
     return response;
   };
 }

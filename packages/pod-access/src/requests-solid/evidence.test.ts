@@ -207,6 +207,22 @@ describe("public storage owner evidence", () => {
       expect(await pod.verify(address)).toBeUndefined();
     expect(pod.calls).toEqual([]);
   });
+  it("does not infer the owner from a truncated but parseable description or profile", async () => {
+    for (const url of [descriptionUrl, "https://alice.example/"]) {
+      const pod = publicPod();
+      const text = await turtle(url === descriptionUrl ? pod.description : pod.profile);
+      const complete = new TextEncoder().encode(text).length;
+      function described(length: number) {
+        return new Response(text, {
+          headers: { "content-type": "text/turtle", "content-length": String(length) },
+        });
+      }
+      pod.override.set(url, described(complete));
+      expect(await pod.verify()).toEqual({ storageRoot, owner });
+      pod.override.set(url, described(complete + 1));
+      expect(await pod.verify()).toBeUndefined();
+    }
+  });
   it("does not accept a partial storage description served with status 200", async () => {
     const pod = publicPod();
     const response = await pod.publicFetch(descriptionUrl, {
@@ -252,6 +268,28 @@ async function evidenceFixture(model: "wac" | "acp") {
 }
 
 describe.each(["wac", "acp"] as const)("%s policy evidence", (model) => {
+  it("requires the complete declared bytes of a policy even if the prefix parses", async () => {
+    const pod = await evidenceFixture(model);
+    const control = file + pod.suffix;
+    const text = required(pod.docs.get(control)).body;
+    const length = new TextEncoder().encode(text).length;
+    for (const size of [length, length + 100, length - 1]) {
+      const headers = {
+        "content-type": "text/turtle",
+        "content-length": String(size),
+        etag: '"1"',
+      };
+      pod.intercept((url) => (url === control ? new Response(text, { headers }) : undefined));
+      if (size === length) expect((await pod.read()).control).toBe(control);
+      else await expect(pod.read()).rejects.toThrow();
+      pod.intercept((url) =>
+        url === control
+          ? new Response(text, { headers: { ...headers, "content-encoding": "gzip" } })
+          : undefined,
+      );
+      expect((await pod.read()).control).toBe(control);
+    }
+  });
   it("refuses an incomplete access document even with a strong validator and a valid subset", async () => {
     const pod = await evidenceFixture(model);
     const control = file + pod.suffix;
