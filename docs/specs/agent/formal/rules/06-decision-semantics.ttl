@@ -26,9 +26,12 @@ under:decisions-before-28-december a ans:Applicability; rdfs:label "Decision Sem
 under:outline-17-december a ans:Applicability; rdfs:label "Conformance, draft 0.5, as revised on 17 December 2026";
     dcterms:conformsTo <https://answerableagents.org/ns/spec/conformance/0.5>;
     rdfs:comment "A comparison with an expected outline under the text of that revision or a later one. The committed outlines follow it.".
-under:decisions-14-december a ans:Applicability; rdfs:label "Decision Semantics, draft 0.1, as revised on 14 and 17 December 2026";
+under:decisions-14-december a ans:Applicability; rdfs:label "Decision Semantics, draft 0.1, as revised on 14 December 2026 or later";
     dcterms:conformsTo <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
-    rdfs:comment "An engine that claims draft 0.1 as revised on those dates. The document does not say whether a configuration published before them is bound, so for such a configuration this is unknown.".
+    rdfs:comment "An engine claiming draft 0.1 as revised on 14 December 2026 or later. Where the claim or configuration identifies only draft 0.1 and the applicable edition cannot otherwise be established, applicability is unknown.".
+under:decisions-17-december a ans:Applicability; rdfs:label "Decision Semantics, draft 0.1, as revised on 17 December 2026 or later";
+    dcterms:conformsTo <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    rdfs:comment "An engine claiming the 17 December 2026 edition of draft 0.1 or a later edition. Applicability is unknown if the edition cannot be established.".
 under:decisions-28-december a ans:Applicability; rdfs:label "Decision Semantics, draft 0.1, as revised on 28 December 2026";
     dcterms:conformsTo <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
     ans:excludesVersion <https://answerableagents.org/ns/config/baseline/0.1>, <https://answerableagents.org/ns/config/public-read/0.1>, <https://answerableagents.org/ns/config/entry-email/0.1>;
@@ -93,7 +96,7 @@ rule:conflicting-reuse a ans:CheckRule; vs:term_status "unstable"; ans:appliesUn
     ans:verdictReason r:replay-conflict;
     ans:outcome o:refuse;
     rdfs:comment "The message has passed the applicable reading stages in “Reading a document,” including the root shape check. The proof verifies, or the message is a public request that meets CORE-M-13 and the conditions of CORE-E-1a that come before replay. The audience and the time window hold, the replay key has been seen, and the digest differs. The first message, its outcome and its reply stand.".
-rule:single-use-value a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-IN-2a;
+rule:single-use-value a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-IN-2a;
     ans:givesVerdict v:fail;
     ans:verdictReason r:replay-conflict;
     rdfs:comment "A value that a profile issues for one use is presented for a second use, such as a challenge nonce. For a payment-order key, apply rule:payment-once, including its CM-15 exception. A message identifier is governed by the delivery replay rules. An identical retry that receives no new evaluation does not use the value again. The profile identifies the check for the value.".
@@ -137,46 +140,45 @@ rule:approval-of-choices a ans:CheckRule; vs:term_status "unstable"; ans:applies
 # rule:support says the same in one comment. Branch 3 has a rule of its own here, because
 # rule:reliance-by-choice holds for the versions of the reliance profile and these for the engine.
 # Every link of precedence is about one and the same claim.
-rule:support-branches a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-OUT-15;
+rule:support-branches a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-17-december; ans:clause c:CORE-OUT-15;
     ans:orderedCases ( rule:support-admitted rule:support-approved rule:support-eligible rule:support-unstructured rule:support-failed rule:support-absent );
     rdfs:comment "For each claim that the action depends on, the first of these branches that applies. The branches turn on what the gates admitted and on approvals, and a trace does not say which claims an action depends on.".
-rule:support-admitted a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-OUT-15;
+rule:support-admitted a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-17-december; ans:clause c:CORE-OUT-15;
     ans:givesVerdict v:pass;
     rdfs:comment "Branch 1. The claim is admitted and still fit. The gate may leave this verdict out of the record, and the clause names no check for it.".
-rule:support-approved a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-OUT-15;
+rule:support-approved a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-17-december; ans:clause c:CORE-OUT-15;
     ans:givesWayTo rule:support-admitted;
     ans:atCheck check:limits-approval;
     ans:givesVerdict v:pass;
     ans:verdictReason ok:approval-given;
     rdfs:comment "Branch 2. The claim is not admitted, and an approval that CORE-OUT-7 accepts covers this exact action and names the statement. The statement stays unadmitted and covers no other action.".
-rule:support-eligible a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-OUT-15;
+rule:support-eligible a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-17-december; ans:clause c:CORE-OUT-15;
     ans:atCheck check:limits-approval;
     ans:givesWayTo rule:support-admitted, rule:support-approved;
     ans:givesVerdict v:ask-principal;
     ans:verdictReason r:method-not-accepted;
     ans:outcome o:ask-principal;
     rdfs:comment "Branch 3. The claim is not admitted, a statement of it arrived, the domain profile names its kind as one a person may choose to rely on, the mandate names someone who decides, and this question has not been refused or left unanswered. What the approver is shown and what a yes covers is in RL-8 (rule:reliance-by-choice). After a yes the action is evaluated in a new gate run, and rule:support-approved applies. After a no, or no answer, the action is stopped. The outcome is the one that this verdict gives alone: a stop from another verdict of the run comes first (CORE-C-3a).".
-rule:support-unstructured a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-OUT-15;
+rule:support-unstructured a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-17-december; ans:clause c:CORE-OUT-15;
     ans:givesWayTo rule:support-admitted, rule:support-approved, rule:support-eligible;
     ans:atCheck check:fitness;
     ans:givesVerdict v:ask-more;
     ans:verdictReason r:structured-form-required;
     ans:outcome o:ask-more;
     rdfs:comment "Branch 4. Branches 1 to 3 do not apply, a statement of the claim arrived only as unstructured content from a source accepted for it, and the action needs it in structured form (UNS-5). The action is not taken, and the gate names the kind of claim and the party to ask. The request to that party is a new action. The outcome is the one that this verdict gives alone: a stop from another verdict of the run comes first (CORE-C-3a).".
-rule:support-failed a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-OUT-15, c:CORE-IN-20;
+rule:support-failed a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-17-december; ans:clause c:CORE-OUT-15, c:CORE-IN-20;
     ans:givesWayTo rule:support-admitted, rule:support-approved, rule:support-eligible, rule:support-unstructured;
     ans:atCheck check:fitness;
     ans:givesVerdict v:fail;
     ans:outcome o:stop;
     rdfs:comment "Branch 5. A statement of the claim arrived and was not admitted, and none of branches 1 to 4 applies. The reason is the one that the claim failed for.".
-rule:support-absent a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-OUT-15;
+rule:support-absent a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:decisions-17-december; ans:clause c:CORE-OUT-15;
     ans:atCheck check:fitness;
     ans:givesVerdict v:fail;
     ans:verdictReason r:evidence-missing;
     ans:outcome o:stop;
     rdfs:comment "Branch 6. The claim is not admitted, and no statement of it arrived at all. RL-8 does not apply, because there is nothing for a person to rely on.".
-# The older rules on a dependent action and on the mandate do not decide these cases.
-rule:dependent-action ans:givesWayTo rule:support-eligible, rule:support-unstructured.
+# The older rule on the mandate does not decide this case.
 rule:mandate ans:givesWayTo rule:end-own-access.
 
 # ---- Rules that the first review found missing ----
