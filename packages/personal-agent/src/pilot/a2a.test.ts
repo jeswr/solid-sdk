@@ -46,9 +46,9 @@ import {
   startA2aServer,
   validateAck,
 } from "./bindings/a2a.js";
-import { main, openAgent } from "./cli.js";
+import { confirmDelivered, main, openAgent } from "./cli.js";
 import { NORTH } from "./fixtures/mortgage.js";
-import { AgentHost, type Json } from "./host.js";
+import { AgentHost, type Json, showReport } from "./host.js";
 import { FileLedger } from "./store/ledger.js";
 
 const NOW = "2026-10-19T08:00:00Z";
@@ -178,6 +178,7 @@ interface Running {
   /** POST requests that reached this agent's listener (counted before any check). */
   posts: { n: number };
   logs: string[];
+  stop: () => Promise<void>;
 }
 
 async function host(
@@ -219,7 +220,7 @@ async function host(
       : undefined;
   if (dispatcher && (opts.auto ?? true)) h.onOutbound(() => dispatcher.kick());
   let closed = false;
-  cleanups.push(async () => {
+  const stop = async () => {
     if (closed) return;
     closed = true;
     h.stopAccepting();
@@ -227,8 +228,9 @@ async function host(
     await dispatcher?.idle();
     await h.drain();
     a.close();
-  });
-  return { a, h, listener, dispatcher, posts, logs };
+  };
+  cleanups.push(stop);
+  return { a, h, listener, dispatcher, posts, logs, stop };
 }
 
 async function until(check: () => boolean, ms = 25_000) {
@@ -411,6 +413,151 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
       failed: [],
     });
   }, 120_000);
+
+  it("sends no work after a duplicate that does not say the receipt was admitted", async (ctx) => {
+    await needs("listen")(ctx);
+    const env = await setup();
+    let lose = false;
+    const alice = await host(env, "alice", {
+      commitments: "0.2",
+      auto: false,
+      fetch: async (...args) => {
+        const reply = await fetch(...args);
+        if (lose) throw new Error("reply lost");
+        return reply;
+      },
+    });
+    const bob = await host(env, "bob", { commitments: "0.2" });
+    await queuedPropose(alice);
+    await alice.dispatcher?.dispatch();
+    await until(() => alice.h.undelivered().some((m) => m.kind === "receipt"));
+    await bob.dispatcher?.idle();
+    const listed = () => alice.h.undelivered().map(({ id }) => id);
+    const before = listed();
+    const [receipt, work] = before as [string, string];
+    const deliver = vi.spyOn(bob.h, "deliver").mockResolvedValueOnce({
+      step: { disposition: "duplicate", messageId: receipt },
+      outbound: [],
+    } as unknown as Awaited<ReturnType<AgentHost["deliver"]>>);
+    expect(await alice.dispatcher?.dispatch()).toMatchObject({
+      delivered: [],
+      failed: [{ id: receipt, status: "not-sent" }, { status: "held" }],
+    });
+    // Bob admits it now, and his reply is lost.
+    lose = true;
+    expect(await alice.dispatcher?.dispatch()).toMatchObject({
+      failed: [{ id: receipt, status: "uncertain" }, { status: "held" }],
+    });
+    lose = false;
+    // The same receipt again is a duplicate for Bob, and he says that he has admitted it.
+    expect(await alice.dispatcher?.dispatch()).toMatchObject({
+      delivered: [{ id: receipt, peerDisposition: "accepted" }, { id: work }],
+      failed: [],
+    });
+    expect(deliver).toHaveBeenCalledTimes(4);
+  }, 120_000);
+
+  it("keeps a repeated receipt that the peer refuses for another try", async (ctx) => {
+    await needs("listen")(ctx);
+    const env = await setup();
+    const alice = await host(env, "alice", { commitments: "0.2", auto: false });
+    const bob = await host(env, "bob", { commitments: "0.2" });
+    await queuedPropose(alice);
+    await alice.dispatcher?.dispatch();
+    await until(() => alice.h.undelivered().some((m) => m.kind === "receipt"));
+    await bob.dispatcher?.idle();
+    const accept = bob.h.undelivered().find((m) => m.kind === "accept");
+    const receipt = alice.h.undelivered().find((m) => m.kind === "receipt")?.id;
+    // She takes it for sent, and Bob asks again.
+    await alice.dispatcher?.dispatch();
+    expect(record(alice, receipt as string)?.status).toBe("sent");
+    await alice.h.call(() =>
+      alice.h.deliver({ format: "envelope", data: JSON.stringify(accept?.wire), carrier: "test" }),
+    );
+    const listed = () => alice.h.undelivered().map(({ id }) => id);
+    expect(listed()).toEqual([receipt]);
+    const refused = vi.spyOn(bob.h, "deliver").mockResolvedValueOnce({
+      step: { disposition: "rejected", reason: "bounds-exceeded" },
+      outbound: [],
+    } as unknown as Awaited<ReturnType<AgentHost["deliver"]>>);
+    expect(await alice.dispatcher?.dispatch()).toMatchObject({
+      delivered: [],
+      failed: [{ id: receipt }],
+    });
+    expect(refused).toHaveBeenCalledTimes(1);
+    expect(listed()).toEqual([receipt]);
+    expect(await alice.dispatcher?.dispatch()).toMatchObject({
+      delivered: [{ id: receipt }],
+      failed: [],
+    });
+    expect(listed()).toEqual([]);
+  }, 120_000);
+
+  it("delivers a receipt before the work that is listed first", async (ctx) => {
+    await needs("listen")(ctx);
+    const env = await setup();
+    const alice = await host(env, "alice", { commitments: "0.2", auto: false });
+    const bob = await host(env, "bob", { commitments: "0.2" });
+    await queuedPropose(alice);
+    await alice.dispatcher?.dispatch();
+    await until(() => alice.h.undelivered().some((m) => m.kind === "receipt"));
+    await bob.dispatcher?.idle();
+    const [receipt, work] = alice.h.undelivered().map(({ id }) => id);
+    expect(alice.a.rt.owedCommitments().map(({ id }) => id)).toEqual([receipt]);
+    // As when the receipt could only be made after the work.
+    const { undelivered } = alice.h;
+    vi.spyOn(alice.h, "undelivered").mockImplementation((...args) =>
+      undelivered.apply(alice.h, args).reverse(),
+    );
+    expect(alice.h.undelivered().map(({ id }) => id)).toEqual([work, receipt]);
+    expect(await alice.dispatcher?.dispatch()).toMatchObject({
+      delivered: [{ id: receipt }, { id: work }],
+      failed: [],
+    });
+    const admitted = new FileLedger(join(bob.a.dir, "ledger.jsonl"))
+      .entries()
+      .map(({ record }) => record as Record<string, unknown>)
+      .filter(({ type }) => type === "message-in")
+      .map(({ id }) => id);
+    expect(admitted.slice(-2)).toEqual([receipt, work]);
+  }, 120_000);
+
+  it("confirms a receipt that was sent before a crash with the peer's report, after a restart", async (ctx) => {
+    await needs("listen")(ctx);
+    const env = await setup();
+    const alice = await host(env, "alice", { commitments: "0.2", auto: false });
+    const bob = await host(env, "bob", { commitments: "0.2" });
+    await queuedPropose(alice);
+    await alice.dispatcher?.dispatch();
+    await until(() => alice.h.undelivered().some((m) => m.kind === "receipt"));
+    await bob.dispatcher?.idle();
+    const receipt = alice.h.undelivered().find((m) => m.kind === "receipt");
+    if (!receipt) throw new Error("no receipt queued");
+    vi.spyOn(alice.h, "ack").mockRejectedValue(new Error("crash"));
+    await expect(alice.dispatcher?.dispatch()).rejects.toThrow("crash");
+    expect(record(alice, receipt.id)?.status).toBe("sent");
+    await alice.stop();
+    const again = await host(env, "alice", { commitments: "0.2", auto: false });
+    const listed = () => again.h.undelivered().map(({ id }) => id);
+    expect(listed()).toContain(receipt.id);
+    const report = await bob.h.call(() =>
+      bob.h.deliver({
+        format: "envelope",
+        data: JSON.stringify(receipt.wire),
+        carrier: "mcp-tool/0.1",
+      }),
+    );
+    const file = join(env.root, "report.json");
+    writeFileSync(file, JSON.stringify(showReport(report)));
+    expect(await confirmDelivered(again.a, file)).toBe(receipt.id);
+    expect(listed()).not.toContain(receipt.id);
+  }, 120_000);
+
+  it("does not start with an unknown version of the agreement rules", async (ctx) => {
+    await needs("listen")(ctx);
+    const env = await setup();
+    await expect(host(env, "alice", { commitments: "0.3" })).rejects.toThrow(/unknown version/);
+  });
 
   it("services run without owner private material: separate custody leaves no owner key in any service directory", async (ctx) => {
     await needs("listen")(ctx);

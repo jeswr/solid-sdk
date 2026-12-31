@@ -1,0 +1,99 @@
+# AUTHORED-BY Claude Opus 5.6
+# Generated from ../../13-shared-meaning.md:
+# pnpm --filter @jeswr/answerable-spec write
+# Only the formalisation status, its links and its reason are kept by hand.
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix c: <https://answerableagents.org/ns/clause/>.
+@prefix level: <https://answerableagents.org/ns/level/>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix gate: <https://answerableagents.org/ns/checks/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix awp: <https://w3id.org/jeswr/awp#>.
+@prefix reason: <https://w3id.org/jeswr/awp#reason/>.
+@prefix result: <https://w3id.org/jeswr/awp#result/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix assurance: <https://w3id.org/jeswr/awp#assurance/>.
+@prefix method: <https://answerableagents.org/ns/method/>.
+@prefix dcterms: <http://purl.org/dc/terms/>.
+@prefix owl: <http://www.w3.org/2002/07/owl#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+c:SM-1 a ans:Clause;
+    ans:clauseId "SM-1";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/meaning/0.5>;
+    ans:section "What a shared meaning profile must define";
+    ans:level level:MUST-NOT;
+    ans:text "Where terms are defined. Who publishes the definitions, where, and under what\n  change process. Published versions MUST NOT change; a change in meaning is a new version.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:VocabularyVersionShape;
+    ans:proseOnlyBecause "The shape requires a version to link to its text. That the link holds one commit, the publisher and the process of change are only in the text.".
+
+c:SM-2 a ans:Clause;
+    ans:clauseId "SM-2";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/meaning/0.5>;
+    ans:section "What a shared meaning profile must define";
+    ans:level level:informative;
+    ans:text "Declaring understanding. How an agent states which vocabularies and versions it\n  implements. Recognizing an identifier is not understanding it: a declaration covers the\n  terms whose behavior the agent actually implements.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:AgentDescriptionShape;
+    ans:proseOnlyBecause "The shape requires a description to name its configurations, which fix the vocabularies. That the agent implements their behaviour needs evidence.".
+
+c:SM-3 a ans:Clause;
+    ans:clauseId "SM-3";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/meaning/0.5>;
+    ans:section "What a shared meaning profile must define";
+    ans:level level:MUST-NOT;
+    ans:text "Unknown terms. What a receiver does with a term it does not understand. A term\n  that matters to a decision MUST NOT be ignored. The verdict is `indeterminate`\n  (`unsupported-term`), which leads to a request for clarification or a refusal.";
+    dcterms:references reason:unsupported-term;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:unknown-term;
+    ans:proseOnlyBecause "The rule gives indeterminate at the conditions of use check. Its reason, unsupported-term, and whether a term matters to a decision, are only in the text.".
+
+c:SM-4 a ans:Clause;
+    ans:clauseId "SM-4";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/meaning/0.5>;
+    ans:section "What a shared meaning profile must define";
+    ans:level level:MUST-NOT;
+    ans:text "Mappings. How a mapping between two vocabularies is stated: its direction, its\n  scope, and what is lost. A mapping MUST NOT silently drop information that matters to a\n  decision, and a value that was mapped or converted says so in its provenance.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "What a mapping loses is a judgement about the two vocabularies.".
+
+c:SM-5 a ans:Clause;
+    ans:clauseId "SM-5";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/meaning/0.5>;
+    ans:section "What a shared meaning profile must define";
+    ans:level level:MUST;
+    ans:text "Units and qualifiers. For quantities: unit, currency, period and whose value it\n  is MUST be explicit in the data, not assumed from context.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Whether a quantity has its unit, currency, period and subject depends on the domain profile's vocabulary.".
+
+c:SM-6 a ans:Clause;
+    ans:clauseId "SM-6";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/meaning/0.5>;
+    ans:section "What a shared meaning profile must define";
+    ans:level level:informative;
+    ans:text "Who approves new terms. When terms can be added during an exchange, who approves\n  them and how that approval is recorded.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Who approves a new term is in the profile's text.".
+
+c:SM-7 a ans:Clause;
+    ans:clauseId "SM-7";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/meaning/0.5>;
+    ans:section "What a shared meaning profile must define";
+    ans:level level:MUST;
+    ans:text "Control vocabularies. SM-1 to SM-6 apply to the family's own lists that are open\n  to additions: reason codes (CORE-X-2), purposes (UC-11), actions in terms of use (UC-10)\n  and methods of production (RL-9). Each list is a SKOS concept scheme (MW-5a). A term is\n  added as a concept that is `skos:broader` a concept already in the scheme, with a label\n  and a definition, in a scheme whose publisher is known. A profile MUST treat such an\n  addition as it treats a new term for content: `fixed-vocabulary` takes it only from a\n  version the configuration lists, `registry-lookup` takes it as a signed mapping from an\n  accepted publisher, and `negotiated` takes it once the approver each side's mandate\n  authorizes has approved it. A receiver that does not know an added term reads it through\n  its broader concepts only where the list's own rule says so, and only to refuse, to\n  prohibit or to ask. A broader concept never makes an unknown term permit, pass or\n  establish anything. A term with several broader concepts is read through all of them,\n  and when the receiver cannot establish them all the result is not decided. Otherwise\n  SM-3 applies.";
+    dcterms:references c:CORE-X-2, c:MW-5a, c:RL-9, c:SM-1, c:SM-2, c:SM-3, c:SM-4, c:SM-5, c:SM-6, c:UC-10, c:UC-11;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:ReasonShape, rule:unknown-code;
+    ans:proseOnlyBecause "The graph has the structure of a reason code and part of how an unknown one is read. The label, definition and publisher of an addition, how each profile takes one, a broader concept that can't be established, and the rules for purposes, uses and methods are only in the text.".
+
+c:SM-8 a ans:Clause;
+    ans:clauseId "SM-8";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/meaning/0.5>;
+    ans:section "What a shared meaning profile must define";
+    ans:level level:MUST;
+    ans:text "Domain vocabularies. A scheme that a domain profile adds, such as its purposes\n  (UC-11), is a vocabulary with versions of its own. It is fixed the way every vocabulary\n  is fixed: by the configuration (CORE-L-16). A configuration under which a domain\n  profile's terms are used MUST list one version of each scheme that domain profile adds,\n  beside the version of the common scheme those terms are narrower than. Naming a domain\n  profile, or holding the file that defines its scheme, selects nothing. A term from a\n  scheme version the configuration does not list is outside the configuration, and the\n  check that meets it gives `indeterminate` (`unsupported-term`, SM-3). A domain profile\n  MUST name the configurations that fix its schemes, or state how one is made from a\n  published configuration. A configuration that differs from another only in the\n  vocabulary versions it adds is still a different configuration (CORE-L-17).";
+    dcterms:references c:CORE-L-16, c:CORE-L-17, c:SM-3, c:UC-11, reason:unsupported-term;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:ConfigurationShape, ans:VocabularyVersionShape, rule:scheme-version-unlisted;
+    ans:proseOnlyBecause "The shapes require a configuration to name the versions of its vocabularies, and the rule has the verdict on a version it doesn't list. That it lists one version of each scheme a domain profile adds, beside the common scheme, that the domain profile names such configurations or states how one is made, and that a change of versions makes another configuration, are only in the text.".

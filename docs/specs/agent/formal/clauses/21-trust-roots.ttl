@@ -1,0 +1,233 @@
+# AUTHORED-BY Claude Opus 5.6
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix c: <https://answerableagents.org/ns/clause/>.
+@prefix level: <https://answerableagents.org/ns/level/>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix gate: <https://answerableagents.org/ns/checks/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix awp: <https://w3id.org/jeswr/awp#>.
+@prefix reason: <https://w3id.org/jeswr/awp#reason/>.
+@prefix result: <https://w3id.org/jeswr/awp#result/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix assurance: <https://w3id.org/jeswr/awp#assurance/>.
+@prefix method: <https://answerableagents.org/ns/method/>.
+@prefix dcterms: <http://purl.org/dc/terms/>.
+@prefix owl: <http://www.w3.org/2002/07/owl#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+<https://answerableagents.org/ns/spec/trust-roots> a dcterms:Standard;
+    rdfs:label "Trust roots";
+    dcterms:hasVersion <https://answerableagents.org/ns/spec/trust-roots/0.1>.
+
+<https://answerableagents.org/ns/spec/trust-roots/0.1> a dcterms:Standard;
+    rdfs:label "Trust roots, draft 0.1";
+    dcterms:isVersionOf <https://answerableagents.org/ns/spec/trust-roots>;
+    owl:versionInfo "0.1";
+    rdfs:seeAlso <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/21-trust-roots.md>.
+
+c:TA-1 a ans:Clause;
+    ans:clauseId "TA-1";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/trust-roots/0.1>;
+    ans:section "3. Resolution at check time";
+    ans:level level:MUST;
+    ans:text "Starting a resolution. For a fresh decision, the gate MUST start from the\n  principal's current accepted roots and apply the profiles and domain profile in force. TA-11 permits\n  a provisional root only for the exact retry. TA-13 governs re-checking a recorded item.\n  The profile MUST bound retrieval, including the number of hops, time and response size, and\n  define permitted endpoints and redirects. For the delegations of a register lookup the\n  bound is the profile's own: `register-chain` version 0.2 caps a lookup at three signed\n  replies, counted from the root's delegation to the answer about the party, and a\n  configuration cannot change that cap. A lookup that would need a fourth reply gives\n  `indeterminate` with `lookup-failed`, never acceptance (TF-7). Roots, including provisional roots, resolution\n  caches, pending holds and first-contact approvals MUST be isolated between principals.";
+    dcterms:references c:TA-11, c:TA-13, c:TF-7, reason:lookup-failed;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:register-chain-cap, rule:resolution-unavailable, awp:RootStoreShape;
+    ans:proseOnlyBecause "The store of a principal's roots has a shape, and the rules give the verdict when a bound is reached. The cap of register-chain 0.2 is in the comment of its rule. The other bounds, which each profile sets, and the isolation between principals are only in the text.".
+
+c:TA-2 a ans:Clause;
+    ans:clauseId "TA-2";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/trust-roots/0.1>;
+    ans:section "3. Resolution at check time";
+    ans:level level:MUST;
+    ans:text "Authenticating the root. A profile MUST state how it\n  authenticates each supported kind of root. For WebID or `did:web`, it MUST authenticate the\n  configured HTTPS origin and verify the binding to the expected identifier under the profile's\n  retrieval rules. For other explicitly supported DID methods it MUST follow the method's own\n  verification rules. A register already authenticated and accepted for that binding MAY bind\n  a party to a verification method or serve that method from an authenticated resource. A root\n  entry MAY also name the exact key that authenticates the root. That is a further restriction:\n  the gate then requires that key as well as everything above. A root that shows another key is\n  not authenticated, and the check gives `fail` with `sender-key-mismatch`. When the root changes\n  its key, the entry stays unusable until the principal changes it.";
+    dcterms:references reason:sender-key-mismatch;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:resolution-key-mismatch, awp:AcceptedRootShape;
+    ans:proseOnlyBecause "The shape allows a root to name its only key, and the rule gives the verdict on another one. How each kind of root is authenticated is defined by the profile.".
+
+c:TA-3 a ans:Clause;
+    ans:clauseId "TA-3";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/trust-roots/0.1>;
+    ans:section "3. Resolution at check time";
+    ans:level level:MUST;
+    ans:text "Authenticating each hop. The gate MUST authenticate every delegation and answer\n  under the profile before following it or using it as evidence. Each delegation MUST bind the\n  next identifier to its task and keep its scope within the scope it received. A signed register\n  answer MUST name the party, scope, status and validity and authenticate any verification-method\n  binding it supplies. A presented federation chain MUST reach a root authenticated under the\n  same profile rules.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Authenticating a hop, and keeping its scope within the scope it received, need the signed delegations.".
+
+c:TA-4 a ans:Clause;
+    ans:clauseId "TA-4";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/trust-roots/0.1>;
+    ans:section "3. Resolution at check time";
+    ans:level level:MUST;
+    ans:text "Resolving the verification method. Before checking a proof, the gate MUST resolve\n  the method authorized for the expected identifier and role. It MUST check the role, controller,\n  key fingerprint, allowed algorithm and validity of the binding and method. A declared identifier\n  and a `kid` MAY serve only as bounded lookup hints. A `kid` selects a method within the\n  authenticated identity binding. The gate MUST take the method and any retrieval address from the\n  authenticated path and disregard any key or key URL offered by the message itself. This applies\n  to message proofs, carried evidence and proofs from mandate issuers.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "That the method came from the authenticated path and not from the message needs the path and the message compared.".
+
+c:TA-5 a ans:Clause;
+    ans:clauseId "TA-5";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/trust-roots/0.1>;
+    ans:section "3. Resolution at check time";
+    ans:level level:MUST;
+    ans:text "Deciding scoped authority. The gate MUST decide authority separately from identity.\n  It MUST apply the authenticated scope, status and current policy to the actual operation, kind\n  of claim, subject and purpose as applicable. It MUST apply those checks to the actual outbound\n  recipient, including any registration for the data to be released. A direct party's acceptance\n  extends only to its recorded scope. The domain profile's requirements for regulated authority still\n  apply.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:SourceAuthorityAssessmentShape;
+    ans:proseOnlyBecause "The shape describes an assessment of authority: a source, a kind of claim, the subject if there is one, and the result. That the gate decides authority apart from identity, applies the authenticated scope, status and policy to the actual operation, kind of claim, subject and purpose, checks the registration of the actual recipient, and still asks for regulated authority where the domain needs it stay in prose.".
+
+c:TA-18 a ans:Clause;
+    ans:clauseId "TA-18";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/trust-roots/0.1>;
+    ans:section "3. Resolution at check time";
+    ans:level level:MUST;
+    ans:text "A key that changes. The gate MUST keep a continuity record for each party it has\n  verified. For an agent's message-signing keys, the last paragraph governs both what establishes\n  the change and what the inbound gate does if the change cannot be established. When resolution gives a method for a\n  known party and role that the record does not hold, the gate MUST look for authenticated evidence\n  of the change: a statement signed with an earlier method of that party that the gate had\n  verified, that is not blocked, and that was still valid when the gate received the statement, or a\n  current signed answer, from a register that an accepted root covers, that binds the party to\n  the new method. With such evidence the gate uses the new method and updates the record.\n  Without it, control of the address is all that has been shown, and a person who took over the\n  address would show the same. The gate MUST NOT admit content or act on the new method alone.\n  Where the mandate or the domain profile lets the principal decide, the trust framework check\n  on a message, or the recipient check on an action, gives `ask-principal` with\n  `source-unknown`. For a message, TA-11 applies. For an action, step-up authorization applies\n  (CORE-OUT-7). The question MUST say that the key of a known party changed and that nothing\n  signed explains it, and MUST show both fingerprints and when the earlier one was last\n  verified. After a yes, the new method enters the continuity record when the renewed evaluation\n  passes, and not before. Where nobody may decide, the check gives `fail` with\n  `source-unknown`. A profile MUST say how long the continuity record is kept. When it no\n  longer holds a party, the party is a first contact again.\n\n  *An agent's keys.* For a known agent and a method for signing messages that the record does not\n  hold, the gate MUST establish the change under the identity profile (ID-4) before integrity passes,\n  also when the message carries no mandate. A statement signed with an earlier key of the agent does\n  not establish it. If the profile needs a local update, the principal MUST authorize the exact\n  identifier, signing role and key, apart from the held message, before the message can pass when it\n  is tried again. A TA-11 approval of the held message alone is not enough. If the change cannot be\n  established under ID-4, the gate MUST give the applicable integrity verdict under TA-9. An inbound\n  hold under TA-11 is available only after integrity passes and CORE-IN-19 permits it.";
+    dcterms:references c:CORE-IN-19, c:CORE-OUT-7, c:ID-4, c:TA-11, c:TA-9, reason:source-unknown;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:key-change, rule:key-change-asked, rule:key-change-refused, rule:key-change-shown;
+    ans:proseOnlyBecause "The verdicts are in the graph, with the check for a message and for an action. The continuity record, how long it is kept, the evidence of a change and what the question showed are not in a trace.".
+
+c:TA-19 a ans:Clause;
+    ans:clauseId "TA-19";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/trust-roots/0.1>;
+    ans:section "3. Resolution at check time";
+    ans:level level:MUST;
+    ans:text "Fetching for a sender who is not yet verified. Until integrity passes, an address\n  taken from a message was chosen by someone unknown. The limits of CORE-IN-18 MUST be applied\n  before anything is fetched. The gate MUST fetch over HTTPS, and only from public addresses. It\n  MUST check the address it is about to connect to, after name resolution and after every\n  redirect. A deployment for a closed network MAY list further addresses it allows. The request\n  MUST carry no credentials and nothing about the message beyond the identifier being resolved.\n  The profile MUST bound the number of fetches for one sender and to one host in a stated\n  period. The sender is not verified yet, so someone else can use up that bound in a sender's\n  name. Reaching it MUST NOT stop the gate from using a method it already holds for that party.\n  A lookup that a bound or an address rule prevents is one that could not be made:\n  `indeterminate` with `lookup-failed`. The profile MUST say what the host that is asked learns\n  (TF-9), which includes that a message naming the identifier arrived.";
+    dcterms:references c:CORE-IN-18, c:TF-9, reason:lookup-failed;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:resolution-unavailable;
+    ans:proseOnlyBecause "The rule gives the verdict on a lookup that a bound or an address rule prevents. The rules for fetching are about network requests, which the graph does not describe.".
+
+c:TA-6 a ans:Clause;
+    ans:clauseId "TA-6";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/trust-roots/0.1>;
+    ans:section "4. The resolution cache";
+    ans:level level:MUST;
+    ans:text "Cache binding. The gate MAY reuse verified public methods and signed lookup evidence\n  through the resolution cache. An entry MUST be bound to the principal, profile and its version,\n  root and policy versions, route and evidence digests, requested identity, role and key, and\n  applicable scope. Reuse MUST match all of those bindings. A cached pin has the same limits as\n  any other cached method.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The bindings of a cache entry are internal state of the gate.".
+
+c:TA-7 a ans:Clause;
+    ans:clauseId "TA-7";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/trust-roots/0.1>;
+    ans:section "4. The resolution cache";
+    ans:level level:MUST;
+    ans:text "Lifetime and invalidation. Reuse MUST end by the earliest expiry of the root, any hop,\n  status assertion or verification method on the path, or the local freshness limit. The gate MUST\n  apply current vetoes on every use and invalidate affected entries on a known change to the root,\n  scope, key or status. Authenticated supersession of any path element MUST invalidate the\n  affected entries. For example, a root may replace its delegation to a register. A profile MUST\n  state, for each kind of evidence it lets a gate reuse, the longest time the gate may reuse it,\n  whatever expiry the evidence carries or lacks. It MUST also state what follows from that: the\n  longest time a key or an acceptance can still be honoured after it was withdrawn, reuse\n  during an outage included (TA-8). A configuration or a domain profile MAY shorten these\n  times and MUST NOT lengthen them. The gate\n  MUST NOT reuse a superseded route, even during an outage. It MUST recheck mutable conditions\n  before an action with lasting effect under CORE-S-2. Historical receipt evidence MUST be kept\n  apart from evidence eligible for a fresh decision.";
+    dcterms:references c:CORE-S-2, c:TA-8;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:resolution-veto;
+    ans:proseOnlyBecause "The rule covers a current veto. The end of reuse is computed from every expiry on a path, and the longest times are stated by each profile.".
+
+c:TA-8 a ans:Clause;
+    ans:clauseId "TA-8";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/trust-roots/0.1>;
+    ans:section "4. The resolution cache";
+    ans:level level:MUST;
+    ans:text "Reuse during an outage. When a lookup is unavailable,\n  the gate MAY reuse a still-current verified entry only if the domain profile permits it and TA-6 and\n  TA-7 are satisfied. Current denials, withdrawals and unresolved conflicts MUST take precedence\n  over cached positive answers, even during an outage. Their verdicts follow TA-9 and TA-10.\n  The domain profile MAY set tighter freshness limits or require an online check, for example for\n  regulated disclosure or payment. If an unavailable lookup still prevents a decision and no\n  entry qualifies for reuse, the gate MUST give `indeterminate` with `lookup-failed`.";
+    dcterms:references c:TA-10, c:TA-6, c:TA-7, c:TA-9, reason:lookup-failed;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:resolution, rule:resolution-conflict, rule:resolution-denied, rule:resolution-unavailable;
+    ans:proseOnlyBecause "The rules give the verdicts, and a comment says that denials, withdrawals and unresolved conflicts take precedence over cached positive answers and what an outage gives. Whether the domain profile permits reuse, and whether an entry is still current, are not in a trace.".
+
+c:TA-9 a ans:Clause;
+    ans:clauseId "TA-9";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/trust-roots/0.1>;
+    ans:section "5. Failure";
+    ans:level level:MUST;
+    ans:text "Resolution verdicts. The gate MUST distinguish the following outcomes and record\n  the reason on the check that needed the resolution.\n\n  | Outcome | Verdict and reason |\n  |---|---|\n  | The gate establishes that no route from an accepted root covers the party and scope, and the domain profile does not let the principal decide. | `fail` with `source-unknown`. The inbound rules govern a request for replacement evidence. |\n  | The gate establishes that no route from an accepted root covers the sender, and the domain profile lets the principal decide (CORE-IN-19). | `ask-principal` with `source-unknown` on the trust framework check. The run ends in a hold under CORE-C-7, and TA-11 applies. |\n  | A required lookup is unavailable and the gate has no usable current evidence. | `indeterminate` with `lookup-failed`. |\n  | The identity path cannot establish the requested key, or the fetched binding is invalid. | `fail` with `unknown-key` for an unestablished key, or `sender-key-mismatch` when the authenticated identity binding contradicts the claimed signer. Use `evidence-invalid` for invalid delegation or authority evidence. |\n  | An authenticated answer denies the requested authority or shows it was withdrawn. | `fail` with `source-not-authoritative` for a denial, or for a register answer whose status is not the accepted one (TF-5). `fail` with `status-withdrawn` where a delegation or a credential was withdrawn. Apply `prohibited` for a current policy veto. |";
+    dcterms:references c:CORE-C-7, c:CORE-IN-19, c:TA-11, c:TF-5, reason:evidence-invalid, reason:lookup-failed, reason:prohibited, reason:sender-key-mismatch, reason:source-not-authoritative, reason:source-unknown, reason:status-withdrawn, reason:unknown-key;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:resolution, rule:resolution-binding-invalid, rule:resolution-denied, rule:resolution-evidence-invalid, rule:resolution-first-contact, rule:resolution-key, rule:resolution-key-mismatch, rule:resolution-no-route, rule:resolution-unavailable, rule:resolution-veto;
+    ans:proseOnlyBecause "Each row of the table is a rule with its verdict and reasons. The condition of a row, that the reason is recorded on the check that needed the resolution, and when replacement evidence is asked for are stated in comments.".
+
+c:TA-10 a ans:Clause;
+    ans:clauseId "TA-10";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/trust-roots/0.1>;
+    ans:section "5. Failure";
+    ans:level level:MUST;
+    ans:text "Conflict and the gate boundary. A profile MUST define the order of routes and how to\n  handle conflicting answers. A route that cannot be reached is not a route that does not\n  exist. When a route cannot be reached, the gate MUST NOT accept a party, a key or a scope on\n  the answer of a route that comes after it in that order. A denial, a block or a withdrawal\n  from a later route still counts (TA-8). Otherwise the check gives `indeterminate` with\n  `lookup-failed`, unless TA-8 allows the gate to reuse a current entry from the route that is\n  down. If conflicting authenticated answers remain unresolved under those rules, the check\n  MUST give `indeterminate` with `indeterminate-policy`. When required resolution fails or is\n  indeterminate, the gate MUST withhold the affected content from the core and memory and\n  prevent admission or release that depends on it. Inbound integrity must pass for later checks\n  to run (CORE-C-1 in Decision Semantics).";
+    dcterms:references c:CORE-C-1, c:TA-8, reason:indeterminate-policy, reason:lookup-failed;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy gate:inbound, rule:resolution-conflict, rule:resolution-denied, rule:resolution-unavailable;
+    ans:proseOnlyBecause "The verdicts are in the graph, and that integrity comes first. The order of the routes is defined by the profile. That affected content was kept from the core, from memory, from admission and from release needs the dependencies between items.".
+
+c:TA-20 a ans:Clause;
+    ans:clauseId "TA-20";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/trust-roots/0.1>;
+    ans:section "5. Failure";
+    ans:level level:MUST-NOT;
+    ans:text "A lookup that failed at integrity. When integrity gives `indeterminate` with\n  `lookup-failed`, no sender has been established, so the message has no replay key\n  (CORE-IN-2a). The gate MUST NOT record one. The same message sent again inside its time window\n  is a first delivery and is evaluated. The gate MAY keep the digest of the message, to count\n  attempts against the bounds of TA-19 and for nothing else.";
+    dcterms:references c:CORE-IN-2a, c:TA-19, reason:lookup-failed;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:resolution-unavailable;
+    ans:proseOnlyBecause "The rule gives the verdict, also at integrity. That no replay key was recorded, that the same message sent again counts as a first delivery, and that a digest is kept only to count attempts are not visible in a trace.".
+
+c:TA-11 a ans:Clause;
+    ans:clauseId "TA-11";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/trust-roots/0.1>;
+    ans:section "6. First contact";
+    ans:level level:MUST;
+    ans:text "First-contact approval. First contact is the hold\n  of CORE-IN-19, and the hold rules of CORE-C-7 in\n  [Decision Semantics](06-decision-semantics.md) and CORE-E-14 in [Core](01-core.md) apply to\n  it unchanged: the message is held and reaches neither the core nor memory, the gate builds\n  the question, the hold ends when no answer arrives in the time allowed with the same\n  result as a no, and the retry judges everything as it stands when it starts, so a held\n  message whose time window has closed is refused with `expired`. This clause adds only the\n  following. The gate MAY offer first-contact review only if the gate can establish control\n  of the identifier independently of the held message, and MUST verify the held message's\n  proof using that independently established method. The question shows the principal the\n  identifier, the verified fingerprint, the expiry, and the scope the principal is asked to\n  accept. The question MUST say in plain words that a yes lets the gate check this message again\n  and, only if it then passes, record acceptance of the sender under that identifier for the\n  scope and until the expiry shown. It MUST also say that anyone who later controls the\n  identifier still needs a key the gate verifies as authorized for it, and that the gate checks a\n  later change of key under TA-18 and asks the principal again only after integrity passes and\n  TA-18 and CORE-IN-19 permit a hold. Where the scope or any description of the sender comes from\n  the held message, the question shows it as what the sender says\n  (CORE-C-7). The record MUST name `source-unknown` and the question put to the principal.\n\n  The gate MUST authenticate the approval as coming from the receiving principal. The approval\n  MUST bind that principal, the sender's actor and party, the held message digest, the verified\n  fingerprint, the expiry and the exact scope shown in the prompt. That scope MUST name the\n  purposes and kinds of claim or action. The approval permits a provisional direct-party root\n  with that scope and expiry for the exact retry only. The fingerprint is evidence only for\n  that approval and retry.\n\n  On retry, in a new gate run (CORE-C-7), the gate MUST resolve the method afresh under the\n  current rules, confirm all approval bindings, check that the approval is unexpired and rerun\n  every check from the start. The gate MUST commit the successful retry, consume the approval\n  and publish the root to the receiving principal's store in one atomic operation. A failed\n  retry consumes nothing and adds no root. A refusal by the principal, or no answer in the\n  time allowed, ends the hold with a refusal and `approval-denied`, as CORE-C-7 says. Where the domain profile requires regulated authority, the\n  gate MUST still establish it through the applicable framework.";
+    dcterms:references c:CORE-C-7, c:CORE-E-14, c:CORE-IN-19, c:TA-18, reason:approval-denied, reason:expired, reason:source-unknown;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:first-contact-approval, rule:first-contact-denied, rule:first-contact-expired, rule:hold-sender, rule:resolution-first-contact;
+    ans:proseOnlyBecause "The hold and its reasons are in the graph. What the question showed and that it named what the sender says as the sender's words, what the approval binds, how control of the identifier was established, and that the record names the question and source-unknown are not checked.".
+
+c:TA-12 a ans:Clause;
+    ans:clauseId "TA-12";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/trust-roots/0.1>;
+    ans:section "6. First contact";
+    ans:level level:MUST;
+    ans:text "Evidence issuers. A prompt about an unknown evidence issuer MUST be separate from\n  sender enrollment. It MUST identify the issuer and the claim at issue. Permission to rely on\n  a particular statement under RL-8 covers its one action.";
+    dcterms:references c:RL-8;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:reliance-by-choice;
+    ans:proseOnlyBecause "The rule covers relying on one statement for one action. That the prompt about an issuer is separate from the enrollment of a sender, and that it names the issuer and the claim at issue, are not in a trace.".
+
+c:TA-13 a ans:Clause;
+    ans:clauseId "TA-13";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/trust-roots/0.1>;
+    ans:section "7. Historical evidence";
+    ans:level level:MUST;
+    ans:text "Checking the exact recorded item. The receipt record\n  MUST bind the item's digest and local first receipt or recording time to the principal, the\n  configuration in force and the authenticated path. The record MUST retain the principal's root\n  acceptance in effect at that time, the public verification method and its validity, and the\n  delegations and supporting path evidence needed to re-check the item after ordinary rotation.\n  The verifier MUST match the item to the exact recorded digest and verify the recorded path\n  under the recorded configuration. It MUST check validity at the locally recorded time,\n  including the scope and validity of the principal's root acceptance. A root accepted only\n  after that time cannot validate the item. The verifier MUST apply current compromise blocks\n  to the key and path. A fresh decision, including a new action, MUST use current evidence\n  under TA-1.";
+    dcterms:references c:TA-1;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Checking a recorded item again needs the recorded path, keys and acceptance.".
+
+c:TA-14 a ans:Clause;
+    ans:clauseId "TA-14";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/trust-roots/0.1>;
+    ans:section "8. Designated approvers";
+    ans:level level:MUST;
+    ans:text "Resolving the approver. When a mandate names an organization's role, the gate MUST\n  resolve the role holder at approval time from the organization's records through the applicable\n  trust framework, starting from an accepted root. When a mandate names a person, the gate MUST\n  resolve that person from an accepted root under the profile in force. In either case the gate MUST\n  check the approval signature against the resolved person's verification method for that role.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Resolving an approver needs the organization's records and the approval's signature.".
+
+c:TA-15 a ans:Clause;
+    ans:clauseId "TA-15";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/trust-roots/0.1>;
+    ans:section "9. Configuration versions";
+    ans:level level:MUST;
+    ans:text "Adoption and migration. Adoption MUST publish a new\n  baseline configuration version and a new direct-contact configuration version, with conformance\n  claims for each. The direct-contact configuration uses the `direct-contact` trust framework\n  profile in place of `pinned-list`. It resolves the methods of parties the principal has accepted\n  directly. Existing configuration and profile ids remain available for existing negotiations and\n  recordings. A deployment MUST migrate legacy bindings explicitly, after reviewing the identifier,\n  scope, expiry and approval provenance for each direct party it adds.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:ConfigurationShape;
+    ans:proseOnlyBecause "The shape gives every configuration version its own identifier and description. Publishing the new versions and migrating a deployment are acts.".
+
+c:TA-16 a ans:Clause;
+    ans:clauseId "TA-16";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/trust-roots/0.1>;
+    ans:section "11. Trace evidence";
+    ans:level level:MUST;
+    ans:text "Resolution on a check. When a check depends on resolution, its `resolution` field\n  MUST state the identity and authority questions and their separate results where applicable.\n  It MUST show each path from its root, including the hop identifiers, what each answered,\n  evidence references or digests, when the evidence was verified and when it expires. It MUST\n  show whether cached evidence was reused, when reuse ends and the verification method,\n  fingerprint and algorithm used. A failed or incomplete lookup MUST show the path as far as\n  it was established and where it stopped. Lookup hops SHOULD be fields on existing checks where\n  possible. Existing check ids are kept.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The resolution field of a check is not in the published trace shapes.".
+
+c:TA-17 a ans:Clause;
+    ans:clauseId "TA-17";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/trust-roots/0.1>;
+    ans:section "11. Trace evidence";
+    ans:level level:MUST;
+    ans:text "Reproducible traces. Conformance runs MUST use deterministic fixture dereferencing\n  and an injected clock. The new configurations MUST have their own expected outlines and\n  evidence, including an outage without a usable cache. That outline MUST require\n  `indeterminate` with `lookup-failed` on the affected check and show that no dependent content\n  was stored and no dependent action released.";
+    dcterms:references reason:lookup-failed;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:resolution-unavailable;
+    ans:proseOnlyBecause "The rule gives the verdict that the outline of an outage requires. That a run used fixtures and an injected clock, that the new configurations have outlines of their own, and that nothing dependent was stored or released are properties of the run.".

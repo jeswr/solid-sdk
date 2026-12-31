@@ -14,7 +14,8 @@
  * new call is accepted (atomically), at most MAX_QUEUED_CALLS may wait, and `drain()` waits for
  * the accepted ones.
  */
-import { afterReceipts } from "@jeswr/agent-reference/runtime/agreement-retries";
+import { afterReceipts, waitsForReceipt } from "@jeswr/agent-reference/runtime/agreement-retries";
+import { wireDigest } from "@jeswr/agent-reference/runtime/transmission";
 import { MAX_DOCUMENT_CARRIAGE_BYTES } from "./bindings/message-packet.js";
 import type { OpenAgent } from "./cli.js";
 import { PILOT_PROFILE_VERSION } from "./profile/vocabulary.js";
@@ -172,7 +173,10 @@ export class AgentHost {
       return;
     }
     const before = this.#offered;
-    this.#offered = new Set(retries.sendable(this.undelivered()).map(({ id }) => id));
+    // Work behind an open receipt is announced once that receipt has arrived.
+    const waits = waitsForReceipt(rt);
+    const ready = retries.sendable(this.undelivered()).filter((message) => !waits(message));
+    this.#offered = new Set(ready.map(({ id }) => id));
     // Each message is announced once per try, so a poll does not repeat the carriers' other work.
     if ([...this.#offered].some((id) => !before.has(id))) this.#notify();
   }
@@ -361,6 +365,7 @@ export class AgentHost {
               .filter(({ state }) => state !== "due")
               .slice(0, MAX_LIST)
               .map(({ id, conversation }) => ({ id, conversation })),
+            openReceipts: a.retries.openReceipts().slice(0, MAX_LIST),
           }
         : {}),
       transmissions: a.rt.transmissions().slice(-MAX_LIST),
@@ -443,7 +448,7 @@ export class AgentHost {
 
   /** Byte-aware page of undelivered outbound items (see `list_outbound`). */
   async listOutbound(args: { cursor?: string; limit?: number }): Promise<Json> {
-    const all = afterReceipts(this.agent.rt, this.undelivered());
+    const all = afterReceipts(this.agent.rt, this.undelivered(), this.now());
     let start = 0;
     if (args.cursor) {
       const at = all.findIndex((m) => m.id === args.cursor);
@@ -481,6 +486,9 @@ export class AgentHost {
       if (hold.protected && !hold.holds)
         prepared = { ...prepared, status: "blocked", withheld: hold.reason ?? "condition fails" };
       let [item] = showOutbound([prepared]) as [Json];
+      // The peer's report about a receipt names this digest.
+      if (this.agent.rt.commitment(m.id)?.kind === "receipt")
+        item = { ...item, wireDigest: wireDigest(m.wire) };
       let size = Buffer.byteLength(JSON.stringify(item));
       if (page.length === 0 && used + size > MAX_RESULT_BYTES) {
         const { email: _dropped, ...rest } = item;
@@ -501,19 +509,43 @@ export class AgentHost {
     };
   }
 
-  /** Record that these outbound messages were handed to a carrier. */
-  async ack(ids: readonly string[]): Promise<{ acknowledged: string[]; unknown: string[] }> {
-    const pending = new Set(this.undelivered().map((m) => m.id));
-    const known = ids.filter((id) => pending.has(id));
-    if (known.length > 0) await this.agent.rt.markHandedOff(known);
+  /**
+   * Record that these outbound messages were handed to a carrier. The receipt that settles an
+   * agreement stays listed until the peer has accepted it (`delivered`), because the work after it
+   * depends on that. Work that waits for such a receipt can't be handed over yet.
+   */
+  async ack(
+    ids: readonly string[],
+    delivered = false,
+  ): Promise<{ acknowledged: string[]; unknown: string[]; waiting?: string[] }> {
+    const { rt, retries } = this.agent;
+    const pending = new Map(this.undelivered().map((m) => [m.id, m]));
+    const waits = waitsForReceipt(rt);
+    const known: string[] = [];
+    const waiting: string[] = [];
+    for (const id of ids) {
+      const message = pending.get(id);
+      if (!message) continue;
+      if (waits(message)) waiting.push(id);
+      else if (!delivered && rt.commitment(id)?.kind === "receipt") {
+        waiting.push(id);
+        retries.attempted(id);
+        this.#offered.delete(id);
+      } else known.push(id);
+    }
+    if (known.length > 0) await rt.markHandedOff(known);
     for (const id of known) {
       this.#prepared.delete(id);
       this.#repeats.delete(id);
       this.#offered.delete(id);
       // An acceptance stays listed until its final answer comes, and goes again after a pause.
-      this.agent.retries.attempted(id);
+      retries.attempted(id);
     }
     this.#prune();
-    return { acknowledged: known, unknown: ids.filter((id) => !pending.has(id)) };
+    return {
+      acknowledged: known,
+      unknown: ids.filter((id) => !pending.has(id)),
+      ...(waiting.length > 0 && { waiting }),
+    };
   }
 }

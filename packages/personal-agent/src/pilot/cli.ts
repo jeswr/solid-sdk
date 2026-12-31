@@ -11,11 +11,17 @@
  * Runtime state (including synthetic private keys) lives under `--dir` (default
  * `.awp-runtime/`, git-ignored).
  */
+import { randomUUID } from "node:crypto";
 import {
+  closeSync,
+  constants,
   existsSync,
+  fstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
+  readSync,
   realpathSync,
   renameSync,
   statSync,
@@ -25,10 +31,11 @@ import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { AgreementRetries, afterReceipts } from "@jeswr/agent-reference/runtime/agreement-retries";
+import { profileVersion } from "@jeswr/agent-reference/suites/registry";
 import type { JWK } from "jose";
 import { AVAILABILITY_FILE, readAvailabilityOverlay } from "./availability.js";
 import { rawFromGmailMessage } from "./bindings/email.js";
-import { digestOf, newUrn } from "./core/canonical.js";
+import { digestBytes, digestOf, newUrn } from "./core/canonical.js";
 import { SlotsClient, validateApiBase } from "./domains/conventional/adapter.js";
 import { AssociationStore, associationDigest } from "./domains/conventional/associations.js";
 import { REGISTRY } from "./domains/conventional/registry.js";
@@ -66,6 +73,7 @@ import { CONFIG_ED25519, CONFIG_P256 } from "./profile/configurations.js";
 import { type RoleInstance, roleById } from "./roles/index.js";
 import { AgentRuntime, type AgentRuntimeOptions, type OutboundMessage } from "./runtime/agent.js";
 import type { EffectAdapter } from "./runtime/operations.js";
+import { wireDigest } from "./runtime/transmission.js";
 import {
   type InputFormat,
   NOT_SENT_NOTICE,
@@ -153,6 +161,10 @@ Operation (writes reviewed outbound files to --out; sends nothing):
                                               sign (owner key) and submit in one local process
   reconcile --name N --out DIR                (alias: recover) settle uncertain effects,
                                               re-emit outbound items not yet handed off
+  confirm-delivered --name N --file FILE --out DIR
+                                              FILE is the peer's report that it accepted a receipt;
+                                              writes the work that waited for it (agreement
+                                              rules 0.2)
   revoke-mandate --name N                     persisted; survives restart
   status    --name N
   verify-ledger --name N
@@ -198,6 +210,9 @@ function need(o: Opts, key: string): string {
   if (!v) throw new Error(`missing --${key}`);
   return v;
 }
+
+/** The versions of `signed-offer-acceptance` that the engine has. */
+const AGREEMENT_RULES: ReadonlySet<string | undefined> = new Set(["0.1", "0.2"]);
 
 function defaultCalendar(timeZone: string): CalendarData {
   return {
@@ -302,6 +317,10 @@ export async function openAgent(
     gates?: Pick<NonNullable<AgentRuntimeOptions["gates"]>, "configuration" | "configurations">;
   } = {},
 ): Promise<OpenAgent> {
+  const { configuration, configurations } = options.gates ?? {};
+  for (const own of [configuration, ...Object.values(configurations ?? {})])
+    if (own && !AGREEMENT_RULES.has(profileVersion(own, "commitments")))
+      throw new Error("the configuration names an unknown version of the agreement rules");
   const stored = await readAgent(root, name);
   const identity = stored.identity as typeof stored.identity & {
     timeZone?: string;
@@ -540,8 +559,14 @@ async function writeAndHandOff(
 ): Promise<string[]> {
   const files = writeOutbound(outDir, items);
   if (items.length === 0) return files;
-  await a.rt.markHandedOff(items.filter((i) => i.status !== "blocked").map((i) => i.id));
-  // An acceptance stays open until its final answer comes, and is written again after a pause.
+  // The work after a receipt needs that receipt first, and a written file does not show that it
+  // arrived. So such a receipt stays open until the supervisor confirms it.
+  const written = items.filter(
+    (i) => i.status !== "blocked" && a.rt.commitment(i.id)?.kind !== "receipt",
+  );
+  await a.rt.markHandedOff(written.map((i) => i.id));
+  // What stays open is written again after a pause: an acceptance until its final answer comes,
+  // and the receipt for one until it is confirmed.
   for (const { id } of items) a.retries.attempted(id);
   a.retries.prune();
   return files;
@@ -558,8 +583,152 @@ export async function writeReleased(
 ): Promise<string[]> {
   if (!a.rt.holdsForAgreement) return [];
   await a.retries.release();
-  const ready = afterReceipts(a.rt, a.retries.sendable(a.rt.undeliveredOutbound()));
+  const ready = afterReceipts(a.rt, a.retries.sendable(a.rt.undeliveredOutbound()), now());
   return writePending(a, outDir, ready, now);
+}
+
+const MAX_CONFIRMATION_BYTES = 1024 * 1024;
+
+/** The file was read, or can't be a report. Any other error says nothing about the report. */
+class WrongReport extends Error {}
+
+/** Read a regular file of at most this size, and no link or device. */
+function readRegularFile(path: string, limit: number): Buffer {
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    // A link gives ELOOP, and a socket gives ENXIO.
+    if (["ELOOP", "ENXIO"].includes((error as NodeJS.ErrnoException).code ?? ""))
+      throw new WrongReport("not a regular file");
+    throw error;
+  }
+  try {
+    if (!fstatSync(fd).isFile()) throw new WrongReport("not a regular file");
+    const buffer = Buffer.alloc(limit + 1);
+    let size = 0;
+    for (let read = -1; read !== 0 && size <= limit; size += read)
+      read = readSync(fd, buffer, size, buffer.length - size, null);
+    if (size > limit) throw new WrongReport("file too large");
+    return buffer.subarray(0, size);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * The receipt that this report of the peer is about. The report has to say that the peer admitted
+ * the very envelope that is in the outbox here.
+ */
+function admittedReceipt(a: OpenAgent, path: string): string {
+  const text = readRegularFile(path, MAX_CONFIRMATION_BYTES).toString("utf8");
+  let report: {
+    input?: { wireDigest?: unknown };
+    step?: { messageId?: unknown; disposition?: unknown; repeatsAdmittedAnswer?: unknown };
+  } | null;
+  try {
+    report = JSON.parse(text);
+  } catch (error) {
+    throw new WrongReport((error as Error).message);
+  }
+  const { messageId: id, disposition, repeatsAdmittedAnswer } = report?.step ?? {};
+  if (typeof id !== "string")
+    throw new WrongReport("this is not the peer's report about a message");
+  if (
+    disposition !== "accepted" &&
+    !(disposition === "duplicate" && repeatsAdmittedAnswer === true)
+  )
+    throw new WrongReport("the peer did not accept this message");
+  const receipt = a.rt.commitment(id);
+  if (receipt?.kind !== "receipt") throw new WrongReport("this agent has no such receipt");
+  if (wireDigest(receipt.wire) !== report?.input?.wireDigest)
+    throw new WrongReport("the report is about another envelope");
+  return id;
+}
+
+/** The work after this receipt can go. */
+async function receiptArrived(a: OpenAgent, id: string): Promise<void> {
+  await a.rt.markHandedOff([id]);
+  a.retries.prune();
+}
+
+/** Take the peer's report as the proof that a receipt arrived. */
+export async function confirmDelivered(a: OpenAgent, path: string): Promise<string> {
+  const id = admittedReceipt(a, path);
+  await receiptArrived(a, id);
+  return id;
+}
+
+/**
+ * The name under which this file is kept. It starts with the digest of the content, if that can be
+ * read as a report. The random part after it makes the name new, so nothing is ever replaced.
+ */
+function archiveName(path: string): string {
+  let mark = "unread";
+  try {
+    const digest = digestBytes(readRegularFile(path, MAX_CONFIRMATION_BYTES));
+    mark = digest.slice(digest.indexOf(":") + 1).slice(0, 16);
+  } catch (error) {
+    if (!(error instanceof WrongReport)) throw error;
+  }
+  // A file name has at most 255 bytes, and its end says more than its start.
+  const letters = [...basename(path)];
+  while (Buffer.byteLength(letters.join("")) > 200) letters.shift();
+  return `${mark}-${randomUUID()}-${letters.join("")}`;
+}
+
+/** Take the peer's reports that the supervisor put in `delivered/`, one for each receipt. */
+async function takeConfirmations(
+  a: OpenAgent,
+  spool: string,
+  problem: (file: string, error: unknown) => void,
+): Promise<void> {
+  const from = join(spool, "delivered");
+  const files = readdirSync(from).filter((file) => file.endsWith(".json"));
+  for (const file of files.sort()) {
+    const move = (to: "done" | "rejected") => {
+      mkdirSync(join(from, to), { recursive: true });
+      renameSync(join(from, file), join(from, to, archiveName(join(from, file))));
+    };
+    try {
+      try {
+        await receiptArrived(a, admittedReceipt(a, join(from, file)));
+      } catch (error) {
+        if (!(error instanceof WrongReport)) throw error;
+        problem(file, error);
+        move("rejected");
+        continue;
+      }
+      move("done");
+    } catch (error) {
+      // The file stays and is looked at again in the next round. The other files still count.
+      problem(file, error);
+    }
+  }
+}
+
+/** What `serve` does in each round after the files that came in. */
+export async function releaseRound(
+  a: OpenAgent,
+  spool: string,
+  now: () => Date,
+  print: (line: Record<string, unknown>) => void,
+): Promise<void> {
+  if (!a.rt.holdsForAgreement) return;
+  try {
+    await takeConfirmations(a, spool, (file, error) =>
+      print({ file, error: (error as Error).message }),
+    );
+  } catch (error) {
+    print({ error: (error as Error).message });
+  }
+  try {
+    const released = await writeReleased(a, join(spool, "out", `released-${Date.now()}`), now);
+    if (released.length > 0) print({ released: released.length });
+  } catch (error) {
+    // The engine keeps the messages, so the next round tries them again.
+    print({ error: (error as Error).message });
+  }
 }
 
 /** Finish interrupted work and re-emit anything never handed off (crash recovery). */
@@ -662,6 +831,7 @@ async function runCommand(
       duration: { type: "string" },
       title: { type: "string" },
       input: { type: "string" },
+      file: { type: "string" },
       format: { type: "string" },
       out: { type: "string" },
       "lenient-parity": { type: "boolean" },
@@ -951,6 +1121,7 @@ async function runCommand(
           effects: a.rt
             .effectStates()
             .map((e) => ({ key: e.key, status: e.status, conclusion: e.conclusion })),
+          ...(a.rt.holdsForAgreement ? { openReceipts: a.retries.openReceipts() } : {}),
           role: a.role,
           ...(a.role === "personal" ? { holds: a.calendar.data.holds } : {}),
           ...(a.domain.status ? { domain: a.domain.status() } : {}),
@@ -1438,6 +1609,17 @@ async function runCommand(
       }
       return 0;
     }
+    case "confirm-delivered": {
+      const a = await openAgent(root, need(o, "name"), now);
+      try {
+        const confirmed = await confirmDelivered(a, resolve(need(o, "file")));
+        const files = await writeReleased(a, need(o, "out"), now);
+        print({ confirmed, files, notice: NOT_SENT_NOTICE });
+        return 0;
+      } finally {
+        a.close();
+      }
+    }
     case "configure-service": {
       // Local, reviewed operator configuration: the ONLY place a service endpoint comes from.
       const stored = await readAgent(root, need(o, "name"));
@@ -1625,6 +1807,7 @@ async function serve(
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
   try {
+    if (a.rt.holdsForAgreement) mkdirSync(join(spool, "delivered"), { recursive: true });
     const recovered = await flushPending(a, join(spool, "out", `recovered-${Date.now()}`), now);
     // Readiness line for supervised startup (one JSON object per line).
     io.stdout(
@@ -1676,13 +1859,7 @@ async function serve(
         );
         if (stopping) break;
       }
-      try {
-        const released = await writeReleased(a, join(spool, "out", `released-${Date.now()}`), now);
-        if (released.length > 0) io.stdout(`${JSON.stringify({ released: released.length })}\n`);
-      } catch (error) {
-        // The engine keeps the messages, so the next round tries them again.
-        io.stdout(`${JSON.stringify({ error: (error as Error).message })}\n`);
-      }
+      await releaseRound(a, spool, now, (line) => io.stdout(`${JSON.stringify(line)}\n`));
       if (!once && !stopping) {
         await new Promise<void>((r) => {
           const timer = setTimeout(r, Math.max(100, intervalMs));

@@ -19,12 +19,12 @@ import {
   type TypedViewData,
   toast,
 } from "@jeswr/suite-ui";
+import { DEMO_CONNECTOR } from "@jeswr/suite-vocab";
 import { MoreHorizontal } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ComponentProps, createContext, useContext, useMemo } from "react";
 import { createPreviewImageResolver } from "../../drive/lib/preview/image-resolver";
-import { DEMO_CONNECTOR } from "../lib/connect/catalogue";
 import type { Connections } from "../lib/connect/connection-state";
 import { isDemoImport } from "../lib/connect/demo";
 import type { DomainItem } from "../lib/model/discovery";

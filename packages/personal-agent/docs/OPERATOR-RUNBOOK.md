@@ -262,11 +262,33 @@ and `process` and `approve` write it to `released/` in their output folder. An a
 written again after a growing pause (30 seconds at first, one hour at most) until its final answer
 comes. Carry it again: the receiver drops a second copy. `get_status` lists the messages that
 still wait under `waitingForAgreement`. Work is left out of every output until the receipt that
-it follows has gone, because a peer without that receipt refuses it. A written file
-counts as gone, so carry the folders in the order in which they were written, and the files of a
-folder in the order of their numbers. The Gmail sender (§8) refuses
-an agent with this version, because it never sends a message twice. And `list_outbound` keeps an acceptance until its final
-answer, also after `ack_outbound`.
+it follows has arrived, because a peer without that receipt refuses it. A written file does not show
+that. The proof is the peer's own report about the receipt, which says `"disposition": "accepted"`,
+or `"repeatsAdmittedAnswer": true` for a second copy. A copy in the peer's `in/` or `done/` folder
+isn't enough. The peer's `serve` writes the report to `out/<input file>/report.json` in its own spool,
+its `process` prints it, and its `deliver_inbound` returns it. Carry it back unchanged, the same way
+as you carry the envelopes. With `serve`, put it in the `delivered/` folder of this agent's spool,
+under a name of its own that ends in `.json`, because every report has the same name at first. Write
+it under a name with another ending, and rename it on the same file system once it is complete, so
+that half a file is never read. A report that was taken goes to `delivered/done/`, and one that doesn't
+fit goes to `delivered/rejected/`. The start of the digest of its content and a random part come before
+its name there, so no report replaces another, not even an equal one. Without a running service, use `awp confirm-delivered --name N --file FILE --out DIR`. For
+`delivered/` and `awp confirm-delivered`, this agent checks that the report is about the very envelope
+that it wrote. `ack_outbound` gets no report and can't check that. So before you call it with
+`delivered`, compare the report with the entry of the receipt under `openReceipts` yourself, or in
+`list_outbound` for every receipt that isn't there: `step.messageId` is `id`, `input.wireDigest` is
+`wireDigest`, and the report came over your connection to the peer that `toActor` names. It counts
+only with `"disposition": "accepted"`, or with `"disposition": "duplicate"` together with
+`"repeatsAdmittedAnswer": true`. With two open receipts, a mix-up confirms the wrong one. A report that you
+save from `deliver_inbound` is the value of `structuredContent`, not the whole answer of the tool. The
+report isn't signed, so whoever carries it is trusted to bring the right one.
+Until then the receipt is written again after the same pauses, and by each `process` and `recover`,
+and the work after it can expire. `get_status` and `awp status` show each such receipt under
+`openReceipts`, with the work that waits for it and when that expires. `tries` there counts from the
+start of the program, and starts again when the peer repeats its acceptance. Both sides need a
+version of this program that has these rules. Carry the files of a folder in the order of their
+numbers. The Gmail sender (§8) refuses an agent with this version, because it never sends a message
+twice. And `list_outbound` keeps an acceptance until its final answer, also after `ack_outbound`.
 
 ## 7a. Durable SYNTHETIC mortgage actors (consumer, lender intake, underwriter)
 
