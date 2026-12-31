@@ -89,16 +89,16 @@ g:is-terms-offer a ans:Guard ; rdfs:label "is-terms-offer" ;
 g:opening-round a ans:Guard ; rdfs:label "opening-round" ;
     rdfs:comment "An offer that answers no other has round 1 and counters nothing." ;
     rdfs:seeAlso awp:round, awp:counters ;
-    ans:engineOnly "The wire vocabulary says that rounds are one-based. No text says what starts a new sequence of rounds." .
+    ans:engineOnly "The wire vocabulary says that rounds are one-based. The published text does not say what starts a new sequence of rounds. Later configurations have the rule of the 30 December 2026 revision, in signed-offer-acceptance 0.2." .
 g:counters-open-offer a ans:Guard ; rdfs:label "counters-open-offer" ;
     rdfs:comment "The counter names the current open proposal of the opposite side." ;
     ans:statedBy c:CORE-M-7, c:CM-4 ;
     ans:statedIn "06-decision-semantics.md: 5.2 Inbound checks" ;
-    ans:engineOnly "The engine permits a counter only against the currently open proposal of the opposite side. The text states that changed terms are a new offer and that references must resolve." .
+    ans:engineOnly "The engine permits a counter only against the currently open proposal of the opposite side. The published text states that references must resolve. Later configurations have the rule of the 30 December 2026 revision, in signed-offer-acceptance 0.2." .
 g:next-round a ans:Guard ; rdfs:label "next-round" ;
     rdfs:comment "The round of a counter-offer is one more than that of the offer it counters." ;
     rdfs:seeAlso awp:round ;
-    ans:engineOnly "The wire vocabulary says rounds are one-based. It does not specify the increment along a counter chain or which event starts a new chain." .
+    ans:engineOnly "The wire vocabulary says rounds are one-based. It does not specify the increment along a counter chain or which event starts a new chain. Later configurations have the rule of the 30 December 2026 revision, in signed-offer-acceptance 0.2." .
 g:names-open-offer a ans:Guard ; rdfs:label "names-open-offer" ;
     rdfs:comment "The acceptance names the open offer." ;
     ans:statedBy c:CM-4 .
@@ -121,7 +121,7 @@ g:request-without-agreement a ans:Guard ; rdfs:label "request-without-agreement"
 g:challenge-open a ans:Guard ; rdfs:label "challenge-open" ;
     rdfs:comment "The needs deadline of the identified challenge has not passed." ;
     rdfs:seeAlso awp:ChallengeNeedsShape ;
-    ans:engineOnly "The shape states the needs expiry. No text says which reason a stale answer inside a fresh envelope gets." .
+    ans:engineOnly "The shape states the needs expiry. The published text does not say which reason a stale answer inside a fresh envelope gets. Later configurations have the rule of the 30 December 2026 revision, in CORE-M-15." .
 g:asks-to-replace-delivery a ans:Guard ; rdfs:label "asks-to-replace-delivery" ;
     rdfs:comment "The resolved target is the other side's delivery, identified by sender and message identifier. The challenge reopens its answered request under the applicable rule, or asks for a corrected delivery after an intact candidate failed admission and the request stayed open." ;
     ans:statedBy c:CORE-M-11, c:CORE-E-9 .
@@ -141,7 +141,7 @@ g:names-message-of-recipient a ans:Guard ; rdfs:label "names-message-of-recipien
     rdfs:comment "The notice names a message that its recipient sent in this conversation." ;
     ans:statedBy c:CORE-M-12 .
 g:answers-refused-message a ans:Guard ; rdfs:label "answers-refused-message" ;
-    rdfs:comment "This locally constructed reply refers to the intact, evaluated message from this peer that was not admitted, and its reason is supported by that evaluation." ;
+    rdfs:comment "This locally constructed reply refers to the intact, evaluated message from this peer that was not admitted. Whether that evaluation supports its reason is for the gate to check." ;
     ans:statedBy c:CORE-E-9, c:CORE-M-12 .
 g:under-agreement a ans:Guard ; rdfs:label "under-agreement" ;
     rdfs:comment "The request is made under an agreement." ;
@@ -159,7 +159,7 @@ g:answers-challenge a ans:Guard ; rdfs:label "answers-challenge" ;
     rdfs:comment "The response echoes the nonce of the peer's applicable challenge. Single use and fresh inbound evaluation are separate checks." ;
     rdfs:seeAlso awp:nonce, awp:InvokeBodyChallengeShape ;
     ans:statedBy c:CORE-IN-2a ;
-    ans:engineOnly "The published shape asks for the nonce. That the identifier of the needs is repeated too is a convention of the recordings, which the tool checks only there." .
+    ans:engineOnly "The published shape asks for the nonce. That the identifier of the needs is repeated too is a convention of the recordings, which the tool checks only there. Later configurations have the rule of the 30 December 2026 revision, in CORE-M-15." .
 g:same-request a ans:Guard ; rdfs:label "same-request" ;
     rdfs:comment "Where the gate that sent the challenge asked for a stronger approval of the mandate, the request has the same content as the challenged one and a new message identifier. Added approval material is allowed. The needs in the challenge do not say whether the mandate or the action needs the approval. Without that classification, and for every other challenge, nothing is compared here." ;
     ans:statedIn "14-delegated-authority.md: mandate-signed" .
@@ -167,7 +167,7 @@ g:answers-open-request a ans:Guard ; rdfs:label "answers-open-request" ;
     rdfs:comment "The delivery names a request that the other side made and that has no delivery, or whose delivery a challenge asked to replace. For a structured delivery the applicable profile or the recording supplies this association." ;
     rdfs:seeAlso c:CORE-M-11 .
 g:prose-reply-binding a ans:Guard ; rdfs:label "prose-reply-binding" ;
-    rdfs:comment "For a prose delivery the operation permits prose. The body identifies the outstanding request and basis in this conversation. The header names the admitted peer request for a first answer and the exact peer challenge for a replacement. A structured delivery is not judged by this guard." ;
+    rdfs:comment "For a prose delivery, the body identifies the outstanding request and basis in this conversation. The header names the admitted peer request for a first answer and the exact peer challenge for a replacement. Whether the operation permits prose is for the gate to check. A structured delivery is not judged by this guard." ;
     ans:statedBy c:CORE-M-11, c:UNS-13a .
 g:receipt-reference a ans:Guard ; rdfs:label "receipt-reference" ;
     rdfs:comment "The receipt names one subject that is known in this conversation: an agreement or a message. Core section 4.2 says what a receipt is for, and leaves the lookup of its subject and of who may report on it to the rule that applies." ;
@@ -235,27 +235,27 @@ t:describe-sent a ans:Transition ; rdfs:label "describe-sent" ;
     ans:from s:open ;
     ans:to s:discovering ;
     ans:statedIn "01-core.md: 4.2 Kinds of message" ;
-    ans:engineOnly "The engine restricts describe to its open phase. Core defines its purpose and requires the ability to describe." .
+    ans:engineOnly "The engine restricts describe to its open phase. Core defines its purpose and requires the ability to describe. Later configurations have the rule of the 30 December 2026 revision, in CORE-M-14." .
 t:describe-received a ans:Transition ; rdfs:label "describe-received" ;
     ans:onKind kind:describe ; ans:direction ans:Received ;
     ans:from s:open ;
     ans:to s:described ;
     ans:statedIn "01-core.md: 4.2 Kinds of message" ;
-    ans:engineOnly "The engine restricts describe to its open phase. Core defines its purpose and requires the ability to describe." .
+    ans:engineOnly "The engine restricts describe to its open phase. Core defines its purpose and requires the ability to describe. Later configurations have the rule of the 30 December 2026 revision, in CORE-M-14." .
 t:description-sent a ans:Transition ; rdfs:label "description-sent" ;
     ans:onKind kind:description ; ans:direction ans:Sent ;
     ans:from s:described ;
     ans:to s:described ;
     ans:guard g:answers-describe ;
     ans:statedIn "01-core.md: 4.2 Kinds of message" ;
-    ans:engineOnly "The engine imposes these exact discovery phases. Core specifies the request and answer relationship." .
+    ans:engineOnly "The engine imposes these exact discovery phases. Core specifies the request and answer relationship. Later configurations have the rule of the 30 December 2026 revision, in CORE-M-14." .
 t:description-received a ans:Transition ; rdfs:label "description-received" ;
     ans:onKind kind:description ; ans:direction ans:Received ;
     ans:from s:discovering ;
     ans:to s:described ;
     ans:guard g:answers-describe ;
     ans:statedIn "01-core.md: 4.2 Kinds of message" ;
-    ans:engineOnly "The engine imposes these exact discovery phases. Core specifies the request and answer relationship." .
+    ans:engineOnly "The engine imposes these exact discovery phases. Core specifies the request and answer relationship. Later configurations have the rule of the 30 December 2026 revision, in CORE-M-14." .
 t:propose-first a ans:Transition ; rdfs:label "propose-first" ;
     ans:onKind kind:propose ; ans:direction ans:Sent, ans:Received ;
     ans:from s:open, s:discovering, s:described, s:challenged ;

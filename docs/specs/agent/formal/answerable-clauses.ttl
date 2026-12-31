@@ -125,7 +125,7 @@ c:CORE-M-2 a ans:Clause;
     dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
     ans:section "4.1 Shape";
     ans:level level:MUST;
-    ans:text "The header MUST carry a message identifier that is unique for the sender, the\n  time the message was made, the time after which it MUST NOT be accepted, and the intended\n  recipient. A message meant for anyone, such as a public product record, states that it has\n  no intended recipient.";
+    ans:text "The header MUST carry a message identifier that is unique for the sender, the\n  time the message was made, its expiry time, after which it MUST NOT be accepted except as\n  CORE-E-1 permits, and the intended recipient. A message meant for anyone, such as a public\n  product record, states that it has no intended recipient.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy awp:MessageShape;
     ans:proseOnlyBecause "The message shape cannot establish sender history or enforce expiry at receipt.".
@@ -209,7 +209,7 @@ c:CORE-M-11 a ans:Clause;
     dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
     ans:section "4.3 How content can travel";
     ans:level level:MUST;
-    ans:text "A prose `deliver` (UNS-13a) MUST name the admitted peer message it answers in\n  `inReplyTo` and identify the outstanding request and its basis in the body. The message and\n  request MUST belong to the same conversation as the delivery. An answered request can receive\n  a replacement only after a peer challenge reopens it, in which case `inReplyTo` MUST name that\n  challenge. Binding structured deliveries is tracked in sst-ans.119.";
+    ans:text "A prose `deliver` (UNS-13a) MUST name the admitted peer message it answers in\n  `inReplyTo` and identify the outstanding request and its basis in the body. The message and\n  request MUST belong to the same conversation as the delivery. An answered request can receive\n  a replacement only after a peer challenge reopens it, in which case `inReplyTo` MUST name that\n  challenge. A structured `deliver` that answers a request MUST name the outstanding request in\n  `ref` and match its recorded operation and basis under the applicable profile. A delivery due\n  without a request MUST name the agreement in `ref` and identify the duty as the terms or\n  profile requires. Unless it is a correction, `inReplyTo` MUST name the request or the offer\n  that made the delivery due. A structured correction MUST identify the same request or duty and\n  match its recorded operation and basis. Its `inReplyTo` MUST name the peer's outstanding\n  challenge that declined the delivery or reopened the answered request. The correction uses\n  that challenge's nonce for CORE-IN-2a. Each message reference MUST name the intended message\n  in the same conversation.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy awp:DeliverBodyShape;
     ans:proseOnlyBecause "Checking the outstanding request and reopening requires conversation state.".
@@ -219,7 +219,7 @@ c:CORE-M-12 a ans:Clause;
     dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
     ans:section "4.3 How content can travel";
     ans:level level:MUST;
-    ans:text "A `refuse`, `unsupported` or `indeterminate` MUST name in `ref` a message the\n  recipient sent in the same conversation. That message can be the recipient's own `describe`:\n  a `refuse` that names it is valid. If it passes the inbound checks, the recipient MUST accept\n  it, and it closes the conversation. An offeror's signed `refuse` carrying the matching terms\n  digest may instead name its own offer as permitted by CM-7. If the reference fails this\n  check, the recipient MUST reject the notice as `protocol-violation` and leave the\n  conversation unchanged.";
+    ans:text "A `refuse`, `unsupported` or `indeterminate` MUST name in `ref` a message the\n  recipient sent in the same conversation. That message can be the recipient's own `describe`: a\n  `refuse` that names it is valid. If it passes the inbound checks, the recipient MUST accept\n  it. An offeror's signed `refuse` carrying the matching terms digest may instead name its own\n  offer as permitted by CM-7. If the reference fails this check, the recipient MUST reject the\n  notice as `protocol-violation` and leave the conversation unchanged. An admitted notice closes\n  the conversation unless the commitments profile gives it another effect. A notice naming a\n  `describe` already answered has no effect. A notice answering a later `describe` ends only\n  that question. A notice refusing an answer to a challenge ends only that attempt unless the\n  commitments profile gives the notice another effect. A party MUST NOT send both a\n  `description` and a notice in answer to the same `describe`.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy awp:IndeterminateBodyShape, awp:RefuseBodyShape, awp:UnsupportedBodyShape;
     ans:proseOnlyBecause "The sender and offer exception require the conversation history.".
@@ -233,12 +233,39 @@ c:CORE-M-13 a ans:Clause;
     ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "What a configuration lists and what an unsigned message carries are not in a trace.".
 
+c:CORE-M-14 a ans:Clause;
+    ans:clauseId "CORE-M-14";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "4.3 How content can travel";
+    ans:level level:MUST;
+    ans:text "Opening a conversation. A `describe`, a `propose` or an `invoke` under a new\n  conversation identifier opens a conversation, subject to the inbound checks. Either party MAY\n  send a `describe` for as long as the conversation is open. A `description` MUST name the\n  `describe` that it answers in `inReplyTo`. If first terms offers cross in the same\n  negotiation, the opener's offer stands only if the sender of the same opening message is\n  verified and each offer either is that message or links to it through signed `inReplyTo`\n  fields. Otherwise neither offer can be accepted, and either party MAY make a new offer in a\n  new conversation. An offer that does not stand has no effect and needs no reply. Its sender\n  MAY counter the one that stands.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Which message opened a conversation and which offers cross requires the messages of both parties.".
+
+c:CORE-M-15 a ans:Clause;
+    ans:clauseId "CORE-M-15";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "4.3 How content can travel";
+    ans:level level:MUST;
+    ans:text "Answering a challenge. An `invoke` answering a challenge MUST copy `needs.id`\n  and `needs.nonce` into `body.challenge` from the receiver's outstanding challenge to that\n  invocation in the same conversation. Apart from these, its operation, purpose, basis and input\n  MUST stay the same, except for what the challenge asks to change. A challenge that asks for a\n  stronger approval asks for new approval evidence and for no other change. The answer is a new\n  message with its own identifier and time window. Once CORE-IN-2a has been applied, the\n  receiver MUST evaluate the answer before the time that the `needs` state, on its own clock,\n  and check that time again when it resumes after a hold. At or after that time it MUST refuse\n  the answer with `expired`. The same holds for a `deliver` that corrects another after a\n  challenge.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Whether a challenge is outstanding and what it asks to change requires conversation state.".
+
+c:CORE-M-16 a ans:Clause;
+    ans:clauseId "CORE-M-16";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "4.3 How content can travel";
+    ans:level level:MUST;
+    ans:text "What a receipt reports. A `receipt` MUST identify one subject as its profile\n  defines. It acknowledges an `accept` only if it is admitted as the verified offeror's answer\n  to that exact `accept` under the commitments profile. A receipt for performance alone never\n  acknowledges an `accept`.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "What the subject of a receipt is follows from the profiles in force.".
+
 c:CORE-E-1 a ans:Clause;
     ans:clauseId "CORE-E-1";
     dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
     ans:section "5.1 Before content is admitted";
     ans:level level:MUST-NOT;
-    ans:text "An agent MUST NOT admit content from a message unless all of the following\n  are established. *Integrity:* the message is intact, is inside its time window, is meant\n  for this agent or for anyone, and is not a changed copy of a message already seen, and the\n  key that signed it was found through the identity profile in force and not taken from the\n  message alone. *Source:* for each claim the agent will rely on, the source is accepted as\n  an authority for that kind of claim, about that subject, for the current purpose.\n  *Representation and authority:* where the sender acts for a principal, its authority\n  traces back to that principal, covers the requested action, purpose and recipient, and has\n  not expired or been withdrawn. One kind of message needs no authority: a notice that only\n  ends the exchange, which is a `refuse`, `unsupported` or `indeterminate` that carries no\n  claim and no data and withdraws no offer. It ends the conversation it belongs to and has no\n  other effect. A mandate that comes with it gives no authority, and the agent MUST NOT keep it\n  as one. *Terms:* the agent can keep every prohibition and every duty in the terms attached to\n  the content, and those terms allow the use it intends. *Fitness:* each item is good enough\n  for the task, which means fresh enough, produced in an acceptable way, sure enough and\n  complete enough.";
+    ans:text "An agent MUST NOT admit content from a message unless all of the following are\n  established. *Integrity:* the message is intact, is inside its time window, is meant for this\n  agent or for anyone, and is not a changed copy of a message already seen, and the key that\n  signed it was found through the identity profile in force and not taken from the message\n  alone. The time window does not bar an otherwise admissible final answer from the verified\n  offeror to the exact recorded `accept`, where the commitments profile allows late admission.\n  *Source:* for each claim the agent will rely on, the source is accepted as an authority for\n  that kind of claim, about that subject, for the current purpose. *Representation and\n  authority:* where the sender acts for a principal, its authority traces back to that\n  principal, covers the requested action, purpose and recipient, and has not expired or been\n  withdrawn. A `refuse`, `unsupported` or `indeterminate` that carries no claim or data and\n  withdraws no offer needs no authority and has only the effect CORE-M-12 allows. A mandate that\n  comes with it gives no authority, and the agent MUST NOT keep it as one. *Terms:* the agent\n  can keep every prohibition and every duty in the terms attached to the content, and those\n  terms allow the use it intends. *Fitness:* each item is good enough for the task, which means\n  fresh enough, produced in an acceptable way, sure enough and complete enough.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy gate:inbound;
     ans:proseOnlyBecause "Whether the inputs establish each answer depends on the profiles and the task.".
@@ -407,6 +434,15 @@ c:CORE-S-3 a ans:Clause;
     ans:text "An agent can pass on only authority it holds, and only as narrow as or\n  narrower than it holds it. A chain of delegation MUST name each link, so that a receiver\n  can see who acted for whom. An agent MUST NOT act as its principal; it acts for them.";
     ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "The scope of delegation requires the complete chain and policy semantics.".
+
+c:CORE-S-4 a ans:Clause;
+    ans:clauseId "CORE-S-4";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
+    ans:section "5.4 Status and freshness";
+    ans:level level:MUST;
+    ans:text "Silence alone ends no conversation, offer, request or agreement. An agent MAY\n  discard the state of a conversation that it can recover from its record or no longer needs.\n  It MUST stay able to decide on a valid later message. So it keeps what it needs for open\n  requests, challenges and offers, for holds and how they closed, for replies it owes, for an\n  `accept` with no final answer and a withdrawal that can cross it, and for duties that\n  remain. CORE-IN-2a and CORE-R-6 still apply.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "What an agent keeps and what it can recover are not in the outline.".
 
 c:CORE-K-1 a ans:Clause;
     ans:clauseId "CORE-K-1";

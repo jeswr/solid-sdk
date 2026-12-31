@@ -11,8 +11,8 @@
 <!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
 # Answerable Core
 
-Draft 0.7, 2 December 2026, revised 14, 17, 28, 29 and 30 December 2026. Normative unless a section says
-otherwise. The revisions are listed at the end.
+Draft 0.7, 2 December 2026, revised 14, 17, 28, 29 and 30 December 2026. Normative unless
+a section says otherwise. The revisions are listed at the end.
 
 Answerable Core is the companion specification that ties the drafted specifications to
 existing standards, with "Core" used as in DID Core.
@@ -147,9 +147,9 @@ gives the mapping.
 - **CORE-M-1.** The proof MUST cover the header and every other signed part that is present,
   so that no part can be swapped for another or removed without detection.
 - **CORE-M-2.** The header MUST carry a message identifier that is unique for the sender, the
-  time the message was made, the time after which it MUST NOT be accepted, and the intended
-  recipient. A message meant for anyone, such as a public product record, states that it has
-  no intended recipient.
+  time the message was made, its expiry time, after which it MUST NOT be accepted except as
+  CORE-E-1 permits, and the intended recipient. A message meant for anyone, such as a public
+  product record, states that it has no intended recipient.
 - **CORE-M-3.** The header MUST name the configuration the message was made under. A receiver
   MUST check that the mechanisms actually used are the ones that configuration names.
 - **CORE-M-4.** A part that is not needed MAY be absent. A receiver MUST treat an absent part
@@ -217,14 +217,26 @@ treats them.
   `inReplyTo` and identify the outstanding request and its basis in the body. The message and
   request MUST belong to the same conversation as the delivery. An answered request can receive
   a replacement only after a peer challenge reopens it, in which case `inReplyTo` MUST name that
-  challenge. Binding structured deliveries is tracked in sst-ans.119.
+  challenge. A structured `deliver` that answers a request MUST name the outstanding request in
+  `ref` and match its recorded operation and basis under the applicable profile. A delivery due
+  without a request MUST name the agreement in `ref` and identify the duty as the terms or
+  profile requires. Unless it is a correction, `inReplyTo` MUST name the request or the offer
+  that made the delivery due. A structured correction MUST identify the same request or duty and
+  match its recorded operation and basis. Its `inReplyTo` MUST name the peer's outstanding
+  challenge that declined the delivery or reopened the answered request. The correction uses
+  that challenge's nonce for CORE-IN-2a. Each message reference MUST name the intended message
+  in the same conversation.
 - **CORE-M-12.** A `refuse`, `unsupported` or `indeterminate` MUST name in `ref` a message the
-  recipient sent in the same conversation. That message can be the recipient's own `describe`:
-  a `refuse` that names it is valid. If it passes the inbound checks, the recipient MUST accept
-  it, and it closes the conversation. An offeror's signed `refuse` carrying the matching terms
-  digest may instead name its own offer as permitted by CM-7. If the reference fails this
-  check, the recipient MUST reject the notice as `protocol-violation` and leave the
-  conversation unchanged.
+  recipient sent in the same conversation. That message can be the recipient's own `describe`: a
+  `refuse` that names it is valid. If it passes the inbound checks, the recipient MUST accept
+  it. An offeror's signed `refuse` carrying the matching terms digest may instead name its own
+  offer as permitted by CM-7. If the reference fails this check, the recipient MUST reject the
+  notice as `protocol-violation` and leave the conversation unchanged. An admitted notice closes
+  the conversation unless the commitments profile gives it another effect. A notice naming a
+  `describe` already answered has no effect. A notice answering a later `describe` ends only
+  that question. A notice refusing an answer to a challenge ends only that attempt unless the
+  commitments profile gives the notice another effect. A party MUST NOT send both a
+  `description` and a notice in answer to the same `describe`.
 - **CORE-M-13. A public request.** A configuration MAY name kinds of request that may be
   sent without a proof. A message of such a kind, sent without a proof under such a
   configuration, is a **public request**. It MUST carry the header fields of CORE-M-2 and
@@ -232,6 +244,29 @@ treats them.
   authority part or evidence, or anything of a principal's. It asks only for what the
   receiver offers to everyone. No other message travels without a proof. A message of a
   listed kind that does carry a proof is an ordinary message, and CORE-M-1 applies to it.
+- **CORE-M-14. Opening a conversation.** A `describe`, a `propose` or an `invoke` under a new
+  conversation identifier opens a conversation, subject to the inbound checks. Either party MAY
+  send a `describe` for as long as the conversation is open. A `description` MUST name the
+  `describe` that it answers in `inReplyTo`. If first terms offers cross in the same
+  negotiation, the opener's offer stands only if the sender of the same opening message is
+  verified and each offer either is that message or links to it through signed `inReplyTo`
+  fields. Otherwise neither offer can be accepted, and either party MAY make a new offer in a
+  new conversation. An offer that does not stand has no effect and needs no reply. Its sender
+  MAY counter the one that stands.
+- **CORE-M-15. Answering a challenge.** An `invoke` answering a challenge MUST copy `needs.id`
+  and `needs.nonce` into `body.challenge` from the receiver's outstanding challenge to that
+  invocation in the same conversation. Apart from these, its operation, purpose, basis and input
+  MUST stay the same, except for what the challenge asks to change. A challenge that asks for a
+  stronger approval asks for new approval evidence and for no other change. The answer is a new
+  message with its own identifier and time window. Once CORE-IN-2a has been applied, the
+  receiver MUST evaluate the answer before the time that the `needs` state, on its own clock,
+  and check that time again when it resumes after a hold. At or after that time it MUST refuse
+  the answer with `expired`. The same holds for a `deliver` that corrects another after a
+  challenge.
+- **CORE-M-16. What a receipt reports.** A `receipt` MUST identify one subject as its profile
+  defines. It acknowledges an `accept` only if it is admitted as the verified offeror's answer
+  to that exact `accept` under the commitments profile. A receipt for performance alone never
+  acknowledges an `accept`.
 
 ## 5. What an agent must establish
 
@@ -250,22 +285,22 @@ building an agent around such an engine. It is not normative.
 To **admit** content is to let it be used: to inform a decision, to be kept, or to be passed
 on.
 
-- **CORE-E-1.** An agent MUST NOT admit content from a message unless all of the following
-  are established. *Integrity:* the message is intact, is inside its time window, is meant
-  for this agent or for anyone, and is not a changed copy of a message already seen, and the
-  key that signed it was found through the identity profile in force and not taken from the
-  message alone. *Source:* for each claim the agent will rely on, the source is accepted as
-  an authority for that kind of claim, about that subject, for the current purpose.
-  *Representation and authority:* where the sender acts for a principal, its authority
-  traces back to that principal, covers the requested action, purpose and recipient, and has
-  not expired or been withdrawn. One kind of message needs no authority: a notice that only
-  ends the exchange, which is a `refuse`, `unsupported` or `indeterminate` that carries no
-  claim and no data and withdraws no offer. It ends the conversation it belongs to and has no
-  other effect. A mandate that comes with it gives no authority, and the agent MUST NOT keep it
-  as one. *Terms:* the agent can keep every prohibition and every duty in the terms attached to
-  the content, and those terms allow the use it intends. *Fitness:* each item is good enough
-  for the task, which means fresh enough, produced in an acceptable way, sure enough and
-  complete enough.
+- **CORE-E-1.** An agent MUST NOT admit content from a message unless all of the following are
+  established. *Integrity:* the message is intact, is inside its time window, is meant for this
+  agent or for anyone, and is not a changed copy of a message already seen, and the key that
+  signed it was found through the identity profile in force and not taken from the message
+  alone. The time window does not bar an otherwise admissible final answer from the verified
+  offeror to the exact recorded `accept`, where the commitments profile allows late admission.
+  *Source:* for each claim the agent will rely on, the source is accepted as an authority for
+  that kind of claim, about that subject, for the current purpose. *Representation and
+  authority:* where the sender acts for a principal, its authority traces back to that
+  principal, covers the requested action, purpose and recipient, and has not expired or been
+  withdrawn. A `refuse`, `unsupported` or `indeterminate` that carries no claim or data and
+  withdraws no offer needs no authority and has only the effect CORE-M-12 allows. A mandate that
+  comes with it gives no authority, and the agent MUST NOT keep it as one. *Terms:* the agent
+  can keep every prohibition and every duty in the terms attached to the content, and those
+  terms allow the use it intends. *Fitness:* each item is good enough for the task, which means
+  fresh enough, produced in an acceptable way, sure enough and complete enough.
 - **CORE-E-1a. Public requests.** A public request (CORE-M-13) is the one case in which an
   agent admits content from a message that has no proof. Before it does, it MUST establish
   that the configuration the header names allows a request of this kind without a proof,
@@ -476,6 +511,12 @@ outcome for the action: the action ends in go or in stop (CORE-E-14).
 - **CORE-S-3.** An agent can pass on only authority it holds, and only as narrow as or
   narrower than it holds it. A chain of delegation MUST name each link, so that a receiver
   can see who acted for whom. An agent MUST NOT act as its principal; it acts for them.
+- **CORE-S-4.** Silence alone ends no conversation, offer, request or agreement. An agent MAY
+  discard the state of a conversation that it can recover from its record or no longer needs.
+  It MUST stay able to decide on a valid later message. So it keeps what it needs for open
+  requests, challenges and offers, for holds and how they closed, for replies it owes, for an
+  `accept` with no final answer and a withdrawal that can cross it, and for duties that
+  remain. CORE-IN-2a and CORE-R-6 still apply.
 
 ## 6. The principal's own list, lookups and separation
 
@@ -948,3 +989,14 @@ configuration versions keep their prior Core rules (CORE-L-15).
 
 - Section 9 adds the pass code `fits-conversation`, for the inbound check `conversation` of
   Answerable Decision Semantics. It is in version 0.2 of the reason codes.
+- CORE-M-14 is new. It says what opens a conversation, that a party can ask for a description
+  later, and what happens when two first offers cross.
+- CORE-M-15 is new. It says how an `invoke` answers a challenge and sets the deadline for that
+  answer and for a `deliver` correcting an earlier delivery after a challenge.
+- CORE-M-16 is new. It says that a receipt reports on one thing, and when it acknowledges an
+  `accept`.
+- CORE-M-2 points to CORE-E-1 for a message that still counts after its time. CORE-M-11 says
+  what a structured `deliver` names.
+- CORE-M-12 says which notices do not close the conversation. CORE-E-1 points to it, and says
+  when a final answer to an `accept` still counts after its time window.
+- CORE-S-4 is new. It says what an agent keeps of a conversation that has gone quiet.

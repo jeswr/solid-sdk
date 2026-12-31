@@ -75,6 +75,11 @@ within its time, and the digest of the exact terms. Nothing in this folder prove
   stronger approval of the mandate, the answers of the approvers, and the digests and approvals of
   the actions that were approved, in the run of the gate that released them.
 
+Where a recording does not settle a question, the tool says "not checked", which is no fault and no
+match: what a challenge asks for when more than one check asked for more, whether a receipt
+acknowledges an acceptance when the recording does not say it, a receipt about something that the
+tool does not know, and which action was the second one of an approval.
+
 It does not judge the messages that a gate refused. It judges no deadline in a recorded run: the
 recordings have the time when a message was made, not when it was admitted, and not the deadline of
 an offer. A flow has no clock, and its messages arrive and are admitted at once. The five flows show
@@ -98,3 +103,8 @@ The words of the guards and effects are in RDF. Their meaning is code, in
 
 `ans:engineOnly` marks what the reference engine does and no document states. The tool prints each
 one with the reason. They are questions for the specification, not requirements.
+
+The revision of 30 December 2026 answers some of them, in CORE-M-11, CORE-M-12, CORE-M-14 to
+CORE-M-16, CORE-S-4 and the rounds rule of `signed-offer-acceptance` 0.2. It applies only to
+configurations that identify it. The recorded configurations came before it, and the model still
+follows the text that they select.
