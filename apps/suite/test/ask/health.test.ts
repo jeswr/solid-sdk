@@ -165,6 +165,54 @@ describe("records that the demo has none of", () => {
     });
     expect(ended.schedule ?? []).toEqual([]);
   });
+  it("chooses the first real dose including a prescription starting tomorrow in Auckland", async () => {
+    const session = await sessionOver();
+    const store = createHealthDataStore(session.fetch, session.storageUrl, session.webId);
+    const ahead = {
+      ...draft,
+      name: "Zinc",
+      frequency: "days" as const,
+      interval: 2,
+      date: "2026-12-24",
+      times: ["07:00"],
+      timeZone: "Pacific/Auckland",
+    };
+    const local = { ...draft, name: "Iron", date: "2026-12-27", frequency: "monthly" as const };
+    await saveRecord(store, DEMO_WEBID, "medications", "zinc", ahead, { create: true }, now);
+    await saveRecord(store, DEMO_WEBID, "medications", "iron", local, { create: true }, now);
+    const items = await itemsOf(session);
+    const ask = (q: string) => answerQuestion(q, items, { now, timeZone, owner: "Alice" }).text;
+    expect.soft(ask("What's my next dose?")).toMatch(/^Your next dose is Zinc, today, .* at 18:00/);
+    expect.soft(ask("What tablets are due today?")).toContain("Zinc at 18:00");
+    expect(ask("When is my next Zinc dose?")).toContain("18:00");
+  });
+  it("does not suggest a sparse future dose already taken before the short forecast ends", async () => {
+    const session = await sessionOver();
+    const store = createHealthDataStore(session.fetch, session.storageUrl, session.webId);
+    const planned = { ...draft, name: "Zinc", frequency: "weeks" as const, interval: 6 };
+    const statement = await saveRecord(
+      store,
+      DEMO_WEBID,
+      "medications",
+      "zinc",
+      planned,
+      { create: true },
+      now,
+    );
+    await logDoses(store, DEMO_WEBID, [
+      {
+        id: "marked",
+        statement,
+        scheduledAt: new Date("2027-01-12T08:00Z"),
+        at: now,
+        outcome: "taken",
+      },
+    ]);
+    const [item] = await itemsOf(session);
+    expect(item?.schedule?.find((slot) => slot.state === "later")?.at).toBe(
+      "2027-02-23T08:00:00.000Z",
+    );
+  });
   it("names the day of a weekly medicine, and says as needed", async () => {
     // 1 December 2026 is a Tuesday.
     expect(facts(await saved("medications", { frequency: "weekly" }))).toMatchObject({

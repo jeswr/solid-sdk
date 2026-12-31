@@ -331,6 +331,8 @@ function dueOn(
     return `${nameOf(entry)} at ${clockText(moment.time as string)}${notes ? ` (${notes})` : ""}`;
   });
   const own = chosen.filter(ownSchedule);
+  if (!lines.length && own.length)
+    return result("fact", unscheduled(chosen).trim(), chosen, understood);
   return result(
     "list",
     `${
@@ -393,7 +395,26 @@ export const medicines: Answerer = (asked) => {
   const about = called.length ? called : noted;
   if (terms.length && !about.length) return unknown(context, all, terms);
   const current = all.filter((entry) => !ended(entry) && !future(entry));
-  const chosen = about.length ? about : current;
+  // The bounds on a prescription are dates in its own time zone. A
+  // scheduled instant or a log can fall on the adjacent reader date.
+  const relevant = (at: string) => {
+    if (!period) return false;
+    const moment = calendar.read(at);
+    return moment && inPeriod(moment, period);
+  };
+  const upcoming = !period && /\b(?:next|due)\b/u.test(full);
+  const chosen = about.length
+    ? about
+    : all.filter((entry) => {
+        if (current.includes(entry)) return true;
+        if (!period && !upcoming) return false;
+        const { schedule, doses } = entry.item;
+        return (
+          schedule?.some(({ at, state }) =>
+            upcoming ? state === "later" || state === "due" : relevant(at),
+          ) || doses?.some(({ at, due }) => relevant(due ?? at))
+        );
+      });
   claims.says(MEDICINE);
   claims.says(
     /\b(?:tak(?:e|es|en|ing)|took|had|have|having|each|every|day|daily|regularly|currently|already|still|now|yet|need)\b/gu,
@@ -495,18 +516,30 @@ export const medicines: Answerer = (asked) => {
     period.from === period.to &&
     period.from >= today &&
     period.from <= addDays(today, 7);
-  if (soon && slots.length) {
+  // "On Sundays" asks for the upcoming date. "Every Sunday" asks which
+  // prescriptions recur on that weekday, including selected weekday lists.
+  if (
+    soon &&
+    !/\bevery \p{L}+day\b/u.test(full) &&
+    chosen.some(({ item }) => item.schedule !== undefined)
+  ) {
     claims.period();
     claims.says(/\b(?:due|when|times?)\b/gu);
     return dueOn(context, chosen, slots, period, understood);
   }
   if (weekday) {
     const name = weekday.replace(/s$/u, "");
+    claims.period();
     claims.says(new RegExp(`\\b(?:on |every )?${weekday}\\b`, "gu"));
     then = ` for a ${capital(name)}`;
     due = chosen.filter(({ item }) => {
       const repeats = fact(item, "repeats")?.value.toLowerCase() ?? "";
-      return repeats.startsWith("every day") || repeats.startsWith(`every ${name}`);
+      const days = repeats.split(" at ")[0] as string;
+      return (
+        days === "every day" ||
+        days === `every ${name}` ||
+        days.split(/[ ,]+/u).includes(name.slice(0, 3))
+      );
     });
   }
   if (part) {
@@ -523,14 +556,34 @@ export const medicines: Answerer = (asked) => {
         chosen,
         understood,
       );
-  } else if (!period && /\bnext\b|\bdue\b/u.test(full)) {
+  } else if (upcoming) {
     const next = slots
       .filter(({ state }) => state === "later")
       .sort((a, b) => a.moment.at - b.moment.at);
     const [first] = next;
-    if (first && claims.says(/\bnext\b|\bdue\b/gu)) {
-      const same = next.filter(({ moment }) => moment.at === first.moment.at);
+    if (
+      chosen.some(({ item }) => item.schedule !== undefined) &&
+      claims.says(/\b(?:next|due)\b/gu)
+    ) {
       const open = slots.filter(({ state }) => state === "due");
+      const pending = open.length
+        ? ` Not marked yet today: ${listed(
+            open.map(
+              ({ entry, moment }) => `${nameOf(entry)} at ${clockText(moment.time as string)}`,
+            ),
+            6,
+          )}.`
+        : "";
+      if (!first) {
+        const unknown = unscheduled(chosen);
+        return result(
+          "fact",
+          `${unknown.trim() || "Health has no later dose scheduled."}${pending}`,
+          chosen,
+          understood,
+        );
+      }
+      const same = next.filter(({ moment }) => moment.at === first.moment.at);
       return result(
         "fact",
         `Your next dose is ${join(
@@ -538,16 +591,7 @@ export const medicines: Answerer = (asked) => {
             const dose = clean(fact(entry.item, "dose")?.value ?? "", 60);
             return `${nameOf(entry)}${dose ? ` (${dose})` : ""}`;
           }),
-        )}, ${onDay(first.moment.day, today)} at ${clockText(first.moment.time as string)}.${
-          open.length
-            ? ` Not marked yet today: ${listed(
-                open.map(
-                  ({ entry, moment }) => `${nameOf(entry)} at ${clockText(moment.time as string)}`,
-                ),
-                6,
-              )}.`
-            : ""
-        }${unscheduled(chosen)}`,
+        )}, ${onDay(first.moment.day, today)} at ${clockText(first.moment.time as string)}.${pending}${unscheduled(chosen)}`,
         [...new Set([...same, ...open].map(({ entry }) => entry))],
         understood,
       );
@@ -1043,11 +1087,12 @@ export const readings: Answerer = (context) => {
   const number = (found: PodAnswer, value: number) =>
     measured(found, { amount: series.unit === "s" ? value / 3600 : value, exact: true });
   const latest = `The latest is ${put(series, last)}, ${dated(entry, last)}.`;
-  if (!inside.length) {
+  const requested = overnight ? "last night" : period?.label;
+  if (requested && !inside.length) {
     claims.says(/\b(?:averages?|highest|lowest|most|least|longest|shortest)\b/gu);
     return answer(
       "fact",
-      `Health has no ${title === "steps" ? "steps" : `${title} reading`} for ${(overnight ? "last night" : (period?.label ?? "")).replace(/^(?:in|on|for) /u, "")}. ${latest}`,
+      `Health has no ${title === "steps" ? "steps" : `${title} reading`} for ${requested.replace(/^(?:in|on|for) /u, "")}. ${latest}`,
     );
   }
   const final = inside.at(-1) as Value;
@@ -1193,7 +1238,9 @@ export const workouts: Answerer = (context) => {
   const { corpus, reading, claims } = context;
   const { full, period } = reading;
   const { today, now } = corpus.calendar;
-  const every = ofType(context, "workout").filter(({ date }) => date && date.at <= now.at);
+  const every = ofType(context, "workout").filter(
+    (entry): entry is Entry & { date: Moment } => !!entry.date && entry.date.at <= now.at,
+  );
   if (
     !every.length ||
     ELSEWHERE.test(full) ||
@@ -1222,7 +1269,7 @@ export const workouts: Answerer = (context) => {
   const all = every
     .filter(({ item }) => !activity || item.group?.toLowerCase() === activity[0])
     .filter((entry) => corpus.relevance(entry, terms).all)
-    .sort((a, b) => (b.date?.at ?? 0) - (a.date?.at ?? 0));
+    .sort((a, b) => b.date.at - a.date.at);
   if (!all.length) return undefined;
   // "My long run" is one of them by name, and no other run is an answer about it.
   if (
@@ -1259,11 +1306,11 @@ export const workouts: Answerer = (context) => {
       .join(" ");
     return `${quote(nameOf({ item } as Entry), 80)}${size ? `, ${size}` : ""}, ${onDay(date?.day as string, today)}`;
   };
-  const [latest] = found;
-  if (!latest)
+  const latest = found[0] as Entry;
+  if (period && !latest)
     return result(
       "fact",
-      `Health has no ${noun} ${period?.label ?? ""}. The latest was ${describe(all[0] as Entry)}.`,
+      `Health has no ${noun} ${period.label}. The latest was ${describe(all[0] as Entry)}.`,
       [all[0] as Entry],
       understood,
     );
@@ -1302,12 +1349,16 @@ export const workouts: Answerer = (context) => {
   const total = claims.says(
     /\b(?:how (?:far|long|much)|how many (?:km|miles|kilomet(?:er|re)s)|km|distance|total)\b/gu,
   );
-  if (
-    (found.length === 1 && !!period) ||
-    only ||
-    (!counts && !total && !period) ||
-    (/\bwhen\b/u.test(full) && !counts)
-  )
+  const when = /\bwhen\b/u.test(full) && !counts;
+  if (!only && when && period && found.length > 1) {
+    return result(
+      "list",
+      `Health has ${amountOf(found.length, noun)} ${period.label}. ${listed(found.map(describe), 12)}.`,
+      found,
+      understood,
+    );
+  }
+  if ((found.length === 1 && !!period) || only || (!counts && !total && !period) || when)
     return result(
       "fact",
       only || !period

@@ -9,12 +9,13 @@ import { NS } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
 import { allergyIn, allergySummary, currentAllergies } from "@/apps/health/lib/data/allergies";
 import { packageDataset } from "@/apps/health/lib/data/diary";
-import { scheduledDoses } from "@/apps/health/lib/data/doses";
+import { doseWindow, trackingStart } from "@/apps/health/lib/data/doses";
 import { CATALOGUE, type MetricId, oneSourceADay, valueIn } from "@/apps/health/lib/data/metrics";
 import {
   type ClinicalKind,
   type ClinicalRecord,
   clinicalRecord,
+  followsSchedule,
   nextDose,
 } from "@/apps/health/lib/data/records";
 import { unitsIn } from "@/apps/health/lib/data/unit-settings";
@@ -60,7 +61,8 @@ const dated = (label: string, value: string | undefined) =>
 function repeats(record: ClinicalRecord, timeZone: string): PodFact[] {
   const { frequency, date, times } = record;
   if (frequency === "none") return fact("repeats", "as needed");
-  if (frequency === "other") return fact("repeats", "on a schedule of its own");
+  if (frequency === "other" || !followsSchedule(record))
+    return fact("repeats", "on a schedule of its own");
   const weekday =
     frequency === "weekly" && DAY.test(date)
       ? new Date(`${date}T12:00:00Z`).toLocaleDateString("en-GB", {
@@ -87,31 +89,17 @@ const AHEAD = 9;
  */
 function dueTimes(record: ClinicalRecord, logged: readonly DoseRecord[], now: Date): PodDue[] {
   const today = shift(now, 0);
-  const first = logged.reduce(
-    (day, { scheduledAt, at }) => Math.min(day, (scheduledAt ?? at).getTime()),
-    today.getTime(),
-  );
-  const start = Math.max(
-    shift(new Date(first), 0).getTime(),
-    !record.past && record.scheduleChanged ? shift(record.scheduleChanged, 0).getTime() : 0,
-    shift(now, -BACK).getTime(),
-  );
-  const from = new Date(Math.min(start, today.getTime()));
-  const result: PodDue[] = [];
+  const first = trackingStart(record, logged, now)?.tracked ?? today;
+  const from = new Date(Math.min(+today, Math.max(+first, +shift(now, -BACK))));
   const end = shift(now, AHEAD);
-  for (let at = from; at < end; at = shift(at, 28)) {
-    const until = shift(at, 28);
-    for (const { scheduledAt, state } of scheduledDoses(
-      record,
-      logged,
-      at,
-      until < end ? until : end,
-      now,
-    ))
-      result.push({ at: scheduledAt.toISOString(), state });
-  }
-  if (ruleText(record) && !result.some((d) => d.state === "later")) {
-    const next = nextDose(record, end);
+  const result: PodDue[] = doseWindow(record, logged, from, end, now).scheduled.map(
+    ({ scheduledAt, state }) => ({
+      at: scheduledAt.toISOString(),
+      state,
+    }),
+  );
+  if (!result.some((d) => d.state === "later")) {
+    const next = nextDose(record, end, logged);
     if (next) result.push({ at: next.toISOString(), state: "later" });
   }
   return result;
@@ -149,7 +137,7 @@ export function health(source: PodSource): PodItem[] {
           const record = clinicalRecord(value, document, kind);
           const medication = kind === "medications";
           const logged = taken.get(value) ?? [];
-          return item({
+          const result = item({
             url: value,
             kind: "health",
             app: "health",
@@ -175,9 +163,12 @@ export function health(source: PodSource): PodItem[] {
                 taken: outcome === "taken",
                 ...(scheduledAt ? { due: scheduledAt.toISOString() } : {}),
               })),
-            ...(medication ? { schedule: dueTimes(record, logged, now) } : {}),
             modified,
           });
+          if (!medication || (record.frequency === "none" && !record.past?.length)) return result;
+          // Empty means a known calendar with no doses in the forecast.
+          // Omission means timing wasn't available.
+          return { ...result, schedule: dueTimes(record, logged, now) };
         }),
     ),
   );

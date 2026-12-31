@@ -555,6 +555,83 @@ describe("what has not happened yet, and what nobody marked", () => {
       "Marked as taken this week (Monday 21 to Sunday 27 December): Zinc, 1 of 3 doses due. Not marked: Zinc on Monday 21 December at 20:00 and Zinc yesterday, Tuesday 22 December at 08:00.",
     );
   });
+  it("uses actual instants for next and dated doses that cross a prescription midnight", () => {
+    const eastern = medicine(
+      "Zinc",
+      {
+        schedule: [
+          { at: "2026-12-23T19:00:00Z", state: "later" },
+          { at: "2026-12-25T19:00:00Z", state: "later" },
+        ],
+      },
+      { repeats: "Every 2 days at 08:00 (Pacific/Auckland time)", started: "2026-12-24" },
+    );
+    const western = medicine(
+      "Copper",
+      { schedule: [{ at: "2026-12-23T06:00:00Z", state: "due" }] },
+      { repeats: "every day at 22:00 (America/Los_Angeles time)", ends: "2026-12-22" },
+    );
+    const items = [...medications, western, eastern];
+    const next = ask("What's my next dose?", items);
+    expect.soft(next.text).toMatch(/^Your next dose is Zinc, today, .* at 19:00/);
+    expect.soft(next.text).toContain("Copper at 06:00");
+    const due = ask("What tablets are due today?", items);
+    expect.soft(due.text).toContain("Zinc at 19:00");
+    expect(due.text).toContain("Copper at 06:00");
+    expect(ask("Which tablets are due tomorrow?", [eastern, ...medications]).text).not.toContain(
+      "Zinc",
+    );
+  });
+  it("includes a final logged dose and an as-needed mark across a date change", () => {
+    const ended = medicine(
+      "Zinc",
+      {
+        schedule: [{ at: "2026-12-23T06:00:00Z", state: "taken" }],
+        doses: [{ at: "2026-12-23T06:12:00Z", taken: true, due: "2026-12-23T06:00:00Z" }],
+      },
+      { ends: "2026-12-22" },
+    );
+    const prn = medicine(
+      "Drops",
+      { doses: [{ at: "2026-12-23T07:00:00Z", taken: true }] },
+      { ends: "2026-12-22", repeats: "as needed" },
+    );
+    const text = ask("Did I take my tablets today?", [ended, prn, ...medications]).text;
+    expect.soft(text).toContain("Zinc at 06:12");
+    expect(text).toContain("Drops at 07:00");
+  });
+  it("reports a known empty schedule for the day, without giving a daily time", () => {
+    const course = medicine(
+      "Course",
+      { schedule: [] },
+      { repeats: "Every 2 days", times: "08:00" },
+    );
+    expect(ask("What tablets are due today?", [course]).text).toMatch(
+      /no dose of Course due today/,
+    );
+  });
+  it("never calls an unreadable calendar an empty day", () => {
+    const unknown = medicine("Drops", { schedule: [] }, { repeats: "on a schedule of its own" });
+    const text = ask("What tablets are due today?", [unknown]).text;
+    expect.soft(text).toContain("can't say when Drops is due");
+    expect(text).not.toMatch(/no dose|no medication/);
+  });
+  it("answers a request for the next dose after the last scheduled time", () => {
+    const last = medicine(
+      "Drops",
+      { schedule: [{ at: "2026-12-23T06:00:00Z", state: "taken" }] },
+      { ends: "2026-12-23" },
+    );
+    const answer = ask("What's my next dose?", [last]);
+    expect.soft(answer.text).toMatch(/no later dose/i);
+    expect(answer.unchecked).toBeUndefined();
+    const open = medicine(
+      "Copper",
+      { schedule: [{ at: "2026-12-23T17:00:00Z", state: "due" }] },
+      { ends: "2026-12-23" },
+    );
+    expect(ask("What's my next dose?", [last, open]).text).toContain("Copper at 17:00");
+  });
   it("offers the next dose that is still open, not one taken early", () => {
     const zinc = medicine("Zinc", {
       schedule: [
