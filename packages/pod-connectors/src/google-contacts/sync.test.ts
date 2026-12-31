@@ -1,10 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import { readFileSync } from "node:fs";
+import { serialize } from "@jeswr/rdf-serialize";
 import type { Term } from "@rdfjs/types";
 import { SetFrom, TermAs, TermFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory, Store, Writer } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import { runImport } from "../core/import-runner.js";
 import { createFetchPodWriter } from "../core/pod-writer.js";
+import { Provenance } from "../core/provenance.js";
 import {
   createMemoryPod,
   fixtureFetch,
@@ -17,7 +20,7 @@ import type { ConnectorState, FixtureRoute } from "../core/types.js";
 import { googleContactsAdapter } from "./adapter.js";
 import { CONNECTIONS, PEOPLE, PEOPLE_API } from "./fixtures.js";
 import { personSlug } from "./mapping.js";
-import { Contact, VCARD } from "./vocab-map.js";
+import { AddressBook, Contact, ImportedFile, VCARD } from "./vocab-map.js";
 
 const ROOT = `${TEST_POD_ROOT}integrations/google-contacts/`;
 const INDEX = `${ROOT}contacts/people.ttl`;
@@ -86,6 +89,153 @@ function setup() {
 }
 
 describe("Google Contacts synchronization", () => {
+  it.each([
+    "full",
+    "delete",
+    "collision",
+  ])("keeps a SolidOS card in the same Person folder on %s", async (change) => {
+    const { run, pod, fn } = setup();
+    const initial = await run([route(CONNECTIONS)]).result;
+    const local = "5c777398-0e19-481a-92de-ee06751dedbc";
+    const url = ROOT + personSlug(local);
+    const card = readFileSync(
+      new URL(
+        "../../../solid-task-model/test/fixtures/contacts-pane-4.1.0/person.ttl",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    await pod.fetch(url, { method: "PUT", body: card });
+    const names = pod.dataset(INDEX);
+    const entry = new Contact(`${url}#this`, names, DataFactory);
+    entry.fn = "Mira Dale";
+    entry.inAddressBook = `${ROOT}contacts/index.ttl#this`;
+    entry.description = "Keep the local index note";
+    const origin = "https://elsewhere.test/activity";
+    new Provenance(`${url}#this`, names, DataFactory).generatedBy.add(origin);
+    await pod.fetch(INDEX, { method: "PUT", body: await serialize([...names]) });
+    const bookUrl = `${ROOT}contacts/index.ttl`;
+    const book = pod.dataset(bookUrl);
+    new Contact(`${bookUrl}#this`, book, DataFactory).description = "Local book description";
+    await pod.fetch(bookUrl, { method: "PUT", body: await serialize([...book]) });
+    const connections =
+      change === "full"
+        ? []
+        : [
+            {
+              resourceName: `people/${local}`,
+              metadata: { deleted: change === "delete" },
+              names: [{ displayName: "Unrelated record" }],
+            },
+          ];
+    await run(
+      [route({ connections, nextSyncToken: "done" })],
+      change === "full" ? undefined : initial.state,
+    ).result;
+    expect(pod.get(url)).toBe(card);
+    expect(fn(local, true)).toBe("Mira Dale");
+    expect(new Contact(`${url}#this`, pod.dataset(INDEX), DataFactory).description).toBe(
+      "Keep the local index note",
+    );
+    expect([...new Provenance(`${url}#this`, pod.dataset(INDEX), DataFactory).generatedBy]).toEqual(
+      [origin],
+    );
+    expect(new Contact(`${bookUrl}#this`, pod.dataset(bookUrl), DataFactory).description).toBe(
+      "Local book description",
+    );
+  });
+
+  it.each([
+    true,
+    false,
+  ])("retains edits made to an imported contact on another device (deleted %s)", async (deleted) => {
+    const { pod, run, fn } = setup();
+    const initial = await run([route(CONNECTIONS)]).result;
+    const url = ROOT + personSlug("c101");
+    const graph = pod.dataset(url);
+    const contact = new Contact(`${url}#this`, graph, DataFactory);
+    contact.fn = "Edited in SolidOS";
+    if (!deleted) contact.description = "Private note";
+    const body = await serialize([...graph]);
+    await pod.fetch(url, { method: "PUT", body });
+    await run(
+      [route({ connections: [{ ...PEOPLE[0], metadata: { deleted } }], nextSyncToken: "done" })],
+      initial.state,
+    ).result;
+    expect(pod.get(url)).toBe(body);
+    expect(fn("c101", true)).toBe("Edited in SolidOS");
+  });
+
+  it("refuses an address book linked to a different people list before modifying contacts", async () => {
+    const { pod, run } = setup();
+    await run([route(CONNECTIONS)]).result;
+    const url = `${ROOT}contacts/index.ttl`;
+    const data = pod.dataset(url);
+    new AddressBook(`${url}#this`, data, DataFactory).nameEmailIndex = `${ROOT}custom.ttl`;
+    await pod.fetch(url, { method: "PUT", body: await serialize([...data]) });
+    const before = pod.get(INDEX);
+    await expect(run([route({ nextSyncToken: "empty" })]).result).rejects.toThrow("different list");
+    expect(pod.get(INDEX)).toBe(before);
+  });
+
+  it("does not send an unconditional delete for an absent person", async () => {
+    const { podFetch, run } = setup();
+    await run([
+      route({
+        connections: [{ resourceName: "people/never", metadata: { deleted: true } }],
+        nextSyncToken: "done",
+      }),
+    ]).result;
+    expect(podFetch.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
+  });
+
+  it("does not list a local file after an unindexed name collision", async () => {
+    const { pod, run, fn } = setup();
+    const url = ROOT + personSlug("c101");
+    const data = new Store();
+    new Contact(`${url}#this`, data, DataFactory).description = "Other file";
+    const body = await serialize([...data]);
+    await pod.fetch(url, { method: "PUT", body });
+    const result = await run([route(CONNECTIONS)]).result;
+    expect(pod.get(url)).toBe(body);
+    expect(fn("c101", true)).toBeUndefined();
+    expect(result.warnings).toContain("Kept contacts added or edited on your pod.");
+  });
+
+  it("keeps a local name and a card also used in a second address book", async () => {
+    const { pod, run, fn } = setup();
+    await run([route(CONNECTIONS)]).result;
+    const first = ROOT + personSlug("c101");
+    const data = pod.dataset(first);
+    new Contact(`${first}#this`, data, DataFactory).fn = undefined;
+    await pod.fetch(first, { method: "PUT", body: await serialize([...data]) });
+    const second = ROOT + personSlug("c102");
+    const people = pod.dataset(INDEX);
+    new Contact(`${second}#this`, people, DataFactory).books.add(`${ROOT}other.ttl#this`);
+    await pod.fetch(INDEX, { method: "PUT", body: await serialize([...people]) });
+    const before = pod.get(second);
+    await run([route({ nextSyncToken: "fresh" })]).result;
+    expect(fn("c101", true)).toBe("Dr Alex Morgan Example Jr");
+    expect(pod.get(second)).toBe(before);
+    expect(new Contact(`${second}#this`, pod.dataset(INDEX), DataFactory).books.size).toBe(2);
+  });
+
+  it("carries an older, identical import forward only when it matches its source", async () => {
+    const { pod, run } = setup();
+    await run([route(CONNECTIONS)]).result;
+    const [first, second] = ["c101", "c102"].map((id) => ROOT + personSlug(id)) as [string, string];
+    for (const url of [first, second]) {
+      const data = pod.dataset(url);
+      new ImportedFile(url, data, DataFactory).digest = undefined;
+      if (url === second) new Provenance(url, data, DataFactory).derivedFrom.clear();
+      await pod.fetch(url, { method: "PUT", body: await serialize([...data]) });
+    }
+    const untouched = pod.get(second);
+    await run([route(CONNECTIONS)]).result;
+    expect(new ImportedFile(first, pod.dataset(first), DataFactory).digest).toBeDefined();
+    expect(pod.get(second)).toBe(untouched);
+  });
+
   it("paginates full and incremental syncs with unchanged parameters and final-page cursors", async () => {
     const { run, fn, podFetch } = setup();
     const first = run([

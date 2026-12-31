@@ -9,6 +9,8 @@ import {
   OptionalFrom,
   SetFrom,
 } from "@rdfjs/wrapper";
+import { DataFactory } from "n3";
+import type { NormalisedDoc } from "../core/types.js";
 import { PodThing, safeIri } from "../core/vocab.js";
 import { createVocabMap } from "../core/vocab-map.js";
 import type { GoogleAddress, GoogleName, GoogleOrganization } from "./fixtures.js";
@@ -22,8 +24,14 @@ export function text(value: unknown): string | undefined {
 }
 
 export class AddressBook extends PodThing {
+  get title(): string | undefined {
+    return OptionalFrom.subjectPredicate(this, "http://purl.org/dc/terms/title", LiteralAs.string);
+  }
   set title(value: string) {
     OptionalAs.object(this, "http://purl.org/dc/terms/title", value, LiteralFrom.string);
+  }
+  get nameEmailIndex(): string | undefined {
+    return OptionalFrom.subjectPredicate(this, `${VCARD}nameEmailIndex`, NamedNodeAs.string);
   }
   set nameEmailIndex(value: string) {
     OptionalAs.object(this, `${VCARD}nameEmailIndex`, value, NamedNodeFrom.string);
@@ -32,6 +40,14 @@ export class AddressBook extends PodThing {
 
 /** The same named subject appears in people.ttl and its own person document. */
 export class Contact extends PodThing {
+  get books(): Set<string> {
+    return SetFrom.subjectPredicate(
+      this,
+      `${VCARD}inAddressBook`,
+      NamedNodeAs.string,
+      NamedNodeFrom.string,
+    );
+  }
   get fn(): string | undefined {
     return OptionalFrom.subjectPredicate(this, `${VCARD}fn`, LiteralAs.string);
   }
@@ -135,6 +151,28 @@ export class ContactAddress extends ContactValue {
   }
 }
 
-// core/federation-vocab.ts has no contacts constants yet. V10 retains vCard as the write
-// model; keep the alignment seam without inventing sector class IRIs.
-export const vocabMap = createVocabMap({});
+const CONTENT_HASH = "https://schema.org/sha256";
+
+/** The digest is about the imported file, not its subject or the person's identity. */
+export class ImportedFile extends PodThing {
+  get digest(): string | undefined {
+    return OptionalFrom.subjectPredicate(this, CONTENT_HASH, LiteralAs.string);
+  }
+  set digest(value: string | undefined) {
+    OptionalAs.object(this, CONTENT_HASH, value, LiteralFrom.string);
+  }
+}
+
+// V10 retains vCard as the write model.
+const map = createVocabMap({});
+
+/** Attach the version of the source fields alongside the runner's file provenance. */
+export function vocabMap(
+  doc: NormalisedDoc & { contactVersion?: { url: string; digest: string } },
+): NormalisedDoc {
+  const mapped = map(doc);
+  if (doc.contactVersion)
+    new ImportedFile(doc.contactVersion.url, mapped.dataset, DataFactory).digest =
+      doc.contactVersion.digest;
+  return mapped;
+}

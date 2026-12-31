@@ -1900,13 +1900,13 @@ Each person document derives from its Google Contacts page. The Type Index regis
 only `vcard:AddressBook` for `contacts/`. No contacts sector constant exists in the current
 federation bridge, so its `vocabMap` preserves vCard without adding an alignment type.
 
-Incremental deletions and validated `metadata.previousResourceNames` remove former person
-documents through conditional `ctx.remove` calls. Full resyncs list canonical person documents
-under `contacts/Person/` and remove those absent from the snapshot, recovering unindexed writes
-left by a failed run. Unchanged people survive
-increments, and `people.ttl` is replaced once per successful run. A missing local membership
-index forces a full sync. Synthetic fixtures, memory Pods and the sorted Turtle mapping
-snapshot exercise these paths without contacting Google.
+Full and incremental syncs check a card's Google source and a digest of its imported RDF before
+replacing or deleting it, including on a change of Google resource name. This also covers
+unindexed cards left by a failed run. A card made in SolidOS, edited locally or listed in a
+second book stays in place. The import reports this without naming the person. Older imports
+without a digest can resume syncing when the card still matches the incoming data.
+The importer merges changes into both indexes under their existing revisions. A missing people
+list forces a full sync. Tests use synthetic examples and a card captured from contacts-pane 4.1.0.
 
 ## Incremental imports and provenance
 
