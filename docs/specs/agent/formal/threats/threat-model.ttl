@@ -207,6 +207,12 @@ assumption:ASM-15 a ans:Assumption;
     ans:statement "Each key that the identity profile gives for a party is that party's, and only that party can use it until it is blocked. Where keys are resolved from the web, this covers domain names, certificates and web servers. Where a mandate names the agent and not its key (AU-3), it covers every key the agent has, from when a message that can still be accepted could have been signed, and whoever may change those keys";
     ans:waysToHold "Pinned keys (`pinned-key`). Checking a new key by another route before accepting it. A way to block a key (ID-4)".
 
+assumption:ASM-16 a ans:Assumption;
+    ans:id "ASM-16";
+    rdfs:label "Status signer";
+    ans:statement "Whoever signs status answers for a mandate learns of a withdrawal and reports it from then on";
+    ans:waysToHold "Section 5.2. The principal also hands the signed withdrawal to the agent and to its receivers".
+
 guarantee:G-1 a ans:Guarantee;
     ans:id "G-1";
     rdfs:label "Authorized actions only";
@@ -234,7 +240,7 @@ guarantee:G-3 a ans:Guarantee;
 guarantee:G-4 a ans:Guarantee;
     ans:id "G-4";
     rdfs:label "Exact approval";
-    ans:statement "An approval of an action permits the one action the approver was shown, once, until it expires. The gate builds what is shown from the action, and the core writes none of it except where the action is to send the core's own text. Accepting a new sender's key (CORE-IN-19) is a different question, and its answer lasts until the entry expires";
+    ans:statement "An approval permits the exact action the approver was shown, once, until it expires. Where one approval covers accepting an offer and delivering what it needs (CORE-E-7), it permits each of the two once, the delivery only after the acceptance, and it can lapse sooner. The gate builds what is shown from the action, and the core writes none of it except where the action is to send the core's own text. Accepting a new sender's key (CORE-IN-19) is a different question, and its answer lasts until the entry expires";
     ans:reliesOnClause c:CORE-E-7, c:CORE-E-14, c:CORE-OUT-7, c:UNS-19;
     ans:restsOn assumption:ASM-2, assumption:ASM-3, assumption:ASM-5, assumption:ASM-7, assumption:ASM-8, assumption:ASM-9, assumption:ASM-10, assumption:ASM-11, assumption:ASM-13, assumption:ASM-14, assumption:ASM-15;
     ans:testedBy "Method A, property 5".
@@ -262,17 +268,17 @@ guarantee:G-5 a ans:Guarantee;
 guarantee:G-6 a ans:Guarantee;
     ans:id "G-6";
     rdfs:label "Attribution";
-    ans:statement "A party that accepted a signed message can show later what was sent, which key signed it and which mandate it relied on. The sender cannot change it afterwards, and a relay does not become its author";
+    ans:statement "A party that accepted a signed message can show later what was sent, which key signed it and which mandate it relied on. The sender cannot change it afterwards, and a relay does not become its author. That the key belongs to a named party also needs ASM-15";
     ans:reliesOnClause c:CORE-M-1, c:CORE-M-6, c:CORE-M-7, c:CORE-E-1, c:ID-5, c:CM-4;
-    ans:restsOn assumption:ASM-2, assumption:ASM-3, assumption:ASM-4, assumption:ASM-9, assumption:ASM-12, assumption:ASM-13, assumption:ASM-14;
+    ans:restsOn assumption:ASM-2, assumption:ASM-3, assumption:ASM-4, assumption:ASM-9, assumption:ASM-12, assumption:ASM-13, assumption:ASM-14, assumption:ASM-15;
     ans:testedBy "Method C".
 
 guarantee:G-7 a ans:Guarantee;
     ans:id "G-7";
     rdfs:label "Stop and withdrawal";
-    ans:statement "After a stop reaches the gate, no action goes out, except that the agent may still end access it gave itself. That only takes access away, and no other party can cause it by asking. After a mandate is withdrawn, an action with lasting effect fails at the agent's own gate and at any receiver that checks a fresh status";
+    ans:statement "After a stop reaches the gate, no action goes out, except that the agent may still end access it gave itself. That only takes access away, and no other party can cause it by asking. Once a checker has verified a withdrawal, it refuses at once. Before that, an action with lasting effect whose decision begins or resumes after the withdrawal fails at the agent's own gate and at any receiver, where the authority profile asks for a fresh status and the answer reports the withdrawal (ASM-16)";
     ans:reliesOnClause c:CORE-E-11, c:CORE-S-1, c:CORE-S-2, c:CORE-OUT-10, c:AU-7, c:AU-7a;
-    ans:restsOn assumption:ASM-1, assumption:ASM-2, assumption:ASM-3, assumption:ASM-5, assumption:ASM-7, assumption:ASM-8, assumption:ASM-9, assumption:ASM-10, assumption:ASM-13, assumption:ASM-14, assumption:ASM-15;
+    ans:restsOn assumption:ASM-1, assumption:ASM-2, assumption:ASM-3, assumption:ASM-5, assumption:ASM-7, assumption:ASM-8, assumption:ASM-9, assumption:ASM-10, assumption:ASM-13, assumption:ASM-14, assumption:ASM-15, assumption:ASM-16;
     ans:testedBy "Scenarios `mortgage-stopped` and `mortgage-withdrawn-mandate`".
 
 answer:prevented a ans:Answer;
@@ -344,7 +350,7 @@ choice:reliance a ans:LayerChoice;
     rdfs:label "Reliance";
     ans:ofLayer layer:reliance;
     ans:position 6;
-    ans:choiceDecides "How old a claim may be, and whether one source is enough";
+    ans:choiceDecides "How old a claim may be, whether one source is enough, and whether a partial result counts";
     ans:profilesDiffer "`precedence-rules` takes the best accepted source. `corroboration` needs two".
 
 choice:usage-control a ans:LayerChoice;
@@ -821,7 +827,8 @@ threat:TH-20 a ans:Threat;
     ans:answerCases ([ ans:answer answer:bounded ]);
     ans:reliesOnClause c:CORE-K-5, c:CORE-X-1, c:CORE-IN-3;
     ans:printedOrder (c:CORE-K-5 c:CORE-X-1 c:CORE-IN-3);
-    ans:remains "Nothing is meant to depend on a secret rule. A refusal still says something about the principal's choices";
+    ans:remains "Nothing is meant to depend on a secret rule. A refusal still says something about the principal's choices. An agent's own description also says what it runs (CORE-L-9, CORE-L-13)";
+    ans:remainsSee c:CORE-L-9, c:CORE-L-13;
     ans:listedAs <https://answerableagents.org/ns/threat-list/stride/information-disclosure>.
 
 threat:TH-21 a ans:Threat;
@@ -951,7 +958,7 @@ threat:TH-29 a ans:Threat;
     ans:threatens asset:data;
     ans:answerCases ([ ans:answer answer:open ]);
     ans:variesWith choice:accountability, choice:data-access, choice:deployment;
-    ans:remains "The family has no rule for terms at a host (open question 4)";
+    ans:remains "The family has no rule for terms at a host (open question 4). Whoever receives logs, crash reports or analytics is such a host (section 9)";
     ans:listedAs <https://answerableagents.org/ns/threat-list/stride/information-disclosure>.
 
 threat:TH-45 a ans:Threat;
@@ -1034,7 +1041,8 @@ threat:TH-34 a ans:Threat;
     );
     ans:variesWith choice:authority;
     ans:reliesOnClause c:AU-4, c:AU-5, c:ID-4;
-    ans:remains "Section 5.2. A lost key also takes away the stop";
+    ans:remains "Section 5.2. A lost key also takes away the stop. Someone at an open device, or in a chat that others can use, can instruct the agent and be told what the principal can: no clause asks for a signed instruction, although MW-25 has a form for one";
+    ans:remainsSee c:MW-25;
     ans:listedAs <https://answerableagents.org/ns/threat-list/stride/spoofing>.
 
 threat:TH-35 a ans:Threat;
@@ -1057,7 +1065,7 @@ threat:TH-35 a ans:Threat;
     );
     ans:variesWith choice:authority, choice:trust;
     ans:reliesOnClause c:CORE-E-7, c:CORE-OUT-7;
-    ans:remains "An organization's own records that are out of date";
+    ans:remains "An organization's own records that are out of date. A genuine approver who acts against the principal";
     ans:listedAs <https://answerableagents.org/ns/threat-list/stride/spoofing>.
 
 threat:TH-36 a ans:Threat;
@@ -1200,13 +1208,159 @@ threat:TH-44 a ans:Threat;
 
 threat:TH-46 a ans:Threat;
     ans:id "TH-46";
-    rdfs:label "A counterparty withholds an acknowledgement, or the network loses it, and the counterparty later chooses whether the agreement stands";
+    rdfs:label "A counterparty withholds an acknowledgement, or the network loses it, or the counterparty delays its answer to an acceptance until it knows which outcome it prefers";
     ans:byAdversary adversary:ADV-2, adversary:ADV-3;
     ans:crosses boundary:B6;
     ans:threatens asset:evidence;
     ans:answerCases ([ ans:answer answer:open ]);
     ans:variesWith choice:commitments;
     ans:reliesOnClause c:CM-6, c:CM-7;
-    ans:remains "The party that accepted cannot show that its acceptance arrived. Under `signed-offer-acceptance` the offeror can still withdraw until it has acknowledged";
-    ans:remainsSee <https://answerableagents.org/ns/profile/commitments/signed-offer-acceptance>;
+    ans:remains "The party that accepted cannot tell or show whether its acceptance was admitted until signed evidence arrives. Under `signed-offer-acceptance` the agreement binds when the offeror admits the acceptance, so until then the offeror can still choose, and can withdraw. The answer to any other action can be lost too. CORE-D-5 keeps the agent from reporting it as done, and CM-13 keeps a payment from being made twice. No clause says so for other actions";
+    ans:remainsSee c:CORE-D-5, c:CM-13, <https://answerableagents.org/ns/profile/commitments/signed-offer-acceptance>;
     ans:listedAs <https://answerableagents.org/ns/threat-list/stride/repudiation>.
+
+threat:TH-47 a ans:Threat;
+    ans:id "TH-47";
+    rdfs:label "A true statement leaves out something that matters, such as a loan account beside three genuine bank statements";
+    ans:byAdversary adversary:ADV-3;
+    ans:crosses boundary:B1;
+    ans:threatens asset:basis;
+    ans:answerCases ([ ans:answer answer:bounded ]);
+    ans:variesWith choice:reliance, choice:domain-profile;
+    ans:reliesOnClause c:CORE-E-1, c:DER-20, c:DER-24, c:DER-25;
+    ans:printedOrder (c:CORE-E-1 c:DER-20 c:DER-24 c:DER-25);
+    ans:remains "A domain profile that accepts a partial result. Whoever signs that a list is complete can only speak for what they know";
+    ans:listedAs <https://answerableagents.org/ns/threat-list/stride/tampering>.
+
+threat:TH-48 a ans:Threat;
+    ans:id "TH-48";
+    rdfs:label "A stop or a withdrawal is held back on its way";
+    ans:byAdversary adversary:ADV-2;
+    ans:crosses boundary:B4;
+    ans:threatens asset:control;
+    ans:answerCases (
+        [
+            ans:answer answer:open;
+            ans:qualification "for a stop"
+        ]
+        [
+            ans:answer answer:bounded;
+            ans:qualification "for a withdrawal"
+        ]
+    );
+    ans:variesWith choice:authority;
+    ans:reliesOnClause c:CORE-E-11, c:CORE-S-2, c:AU-7a;
+    ans:printedOrder (c:CORE-E-11 c:CORE-S-2 c:AU-7a);
+    ans:remains "A stop works from the moment it reaches the gate. Until then the mandate's limits and end date hold. No clause says what an agent does when its principal cannot reach it";
+    ans:listedAs <https://answerableagents.org/ns/threat-list/stride/tampering>, <https://answerableagents.org/ns/threat-list/stride/denial-of-service>.
+
+threat:TH-49 a ans:Threat;
+    ans:id "TH-49";
+    rdfs:label "A request that the gate did not make gets a person to sign an approval";
+    ans:byAdversary adversary:ADV-1, adversary:ADV-3;
+    ans:crosses boundary:B4;
+    ans:threatens asset:authority;
+    ans:answerCases ([ ans:answer answer:open ]);
+    ans:reliesOnClause c:CORE-E-7, c:CORE-OUT-7;
+    ans:printedOrder (c:CORE-E-7 c:CORE-OUT-7);
+    ans:remains "The approval still covers one exact action, once. No clause says how a person recognizes a request from their gate, or that an approval counts only as the answer to a question the gate asked";
+    ans:listedAs <https://answerableagents.org/ns/threat-list/stride/spoofing>, <https://answerableagents.org/ns/threat-list/owasp-agentic-2026/ASI09>.
+
+threat:TH-50 a ans:Threat;
+    ans:id "TH-50";
+    rdfs:label "A mandate or a statement is shown by someone it was not given to";
+    ans:byAdversary adversary:ADV-3;
+    ans:crosses boundary:B1;
+    ans:threatens asset:authority, asset:data;
+    ans:answerCases (
+        [
+            ans:answer answer:prevented;
+            ans:holdsWhile assumption:ASM-1, assumption:ASM-2, assumption:ASM-3, assumption:ASM-13, assumption:ASM-14, assumption:ASM-15;
+            ans:qualification "for a mandate"
+        ]
+        [
+            ans:answer answer:evidenced;
+            ans:qualification "for a statement, once the misuse comes to light"
+        ]
+    );
+    ans:variesWith choice:authority, choice:authenticity;
+    ans:reliesOnClause c:AU-3, c:CORE-E-6;
+    ans:printedOrder (c:AU-3 c:CORE-E-6);
+    ans:remains "A signature shows who made a statement and not who may show it. Its terms and its subject are what the receiver can check";
+    ans:listedAs <https://answerableagents.org/ns/threat-list/stride/spoofing>, <https://answerableagents.org/ns/threat-list/owasp-agentic-2026/ASI03>.
+
+threat:TH-51 a ans:Threat;
+    ans:id "TH-51";
+    rdfs:label "The gate's clock is wrong, or someone moves it";
+    ans:byAdversary adversary:ADV-2, adversary:ADV-6;
+    ans:crosses boundary:B5;
+    ans:threatens asset:authority, asset:basis, asset:control;
+    ans:answerCases (
+        [
+            ans:answer answer:assumed;
+            ans:restsOn assumption:ASM-9
+        ]
+    );
+    ans:variesWith choice:deployment;
+    ans:remains "With a clock set back, a mandate, an approval or a statement that has expired counts again. No clause asks for an authenticated time source";
+    ans:listedAs <https://answerableagents.org/ns/threat-list/stride/tampering>.
+
+threat:TH-52 a ans:Threat;
+    ans:id "TH-52";
+    rdfs:label "An earlier state of the agent comes back, from a backup or a storage host";
+    ans:byAdversary adversary:ADV-5, adversary:ADV-6;
+    ans:crosses boundary:B5;
+    ans:threatens asset:authority, asset:control;
+    ans:answerCases (
+        [
+            ans:answer answer:assumed;
+            ans:restsOn assumption:ASM-8
+        ]
+    );
+    ans:variesWith choice:deployment;
+    ans:remains "Used approvals, counted limits and a stop can be forgotten. Only something kept outside the store, such as a counter that never goes back, shows it";
+    ans:listedAs <https://answerableagents.org/ns/threat-list/stride/tampering>.
+
+threat:TH-53 a ans:Threat;
+    ans:id "TH-53";
+    rdfs:label "The rules are replaced: a changed domain profile, agreement or rule of the principal";
+    ans:byAdversary adversary:ADV-6;
+    ans:crosses boundary:B5;
+    ans:threatens asset:authority, asset:basis;
+    ans:answerCases (
+        [
+            ans:answer answer:assumed;
+            ans:restsOn assumption:ASM-5
+        ]
+    );
+    ans:variesWith choice:domain-profile, choice:deployment;
+    ans:reliesOnClause c:CORE-L-15, c:CORE-L-16;
+    ans:printedOrder (c:CORE-L-15 c:CORE-L-16);
+    ans:remains "A pinned version shows a change to a published profile. The principal's own rules have no such pin unless they are signed";
+    ans:listedAs <https://answerableagents.org/ns/threat-list/stride/tampering>, <https://answerableagents.org/ns/threat-list/owasp-agentic-2026/ASI04>.
+
+threat:TH-54 a ans:Threat;
+    ans:id "TH-54";
+    rdfs:label "A question to an approver shows data that its terms do not let them see";
+    ans:byAdversary adversary:ADV-1;
+    ans:crosses boundary:B4;
+    ans:threatens asset:data;
+    ans:answerCases ([ ans:answer answer:open ]);
+    ans:variesWith choice:mandate;
+    ans:reliesOnClause c:CORE-E-6, c:CORE-OUT-7;
+    ans:printedOrder (c:CORE-E-6 c:CORE-OUT-7);
+    ans:remains "An approver can be someone other than the principal. No clause says whether the terms on the data decide what the question may show";
+    ans:listedAs <https://answerableagents.org/ns/threat-list/stride/information-disclosure>.
+
+threat:TH-55 a ans:Threat;
+    ans:id "TH-55";
+    rdfs:label "The agent keeps or uses data longer than its terms allow";
+    ans:byAdversary adversary:ADV-1, adversary:ADV-6;
+    ans:crosses boundary:B2;
+    ans:threatens asset:data;
+    ans:answerCases ([ ans:answer answer:evidenced ]);
+    ans:variesWith choice:usage-control;
+    ans:reliesOnClause c:UC-7, c:UC-7a;
+    ans:printedOrder (c:UC-7 c:UC-7a);
+    ans:remains "The record shows a duty that was missed. A receipt for deletion is the holder's word. What the core has read stays in its context until the task ends";
+    ans:listedAs <https://answerableagents.org/ns/threat-list/stride/information-disclosure>.
