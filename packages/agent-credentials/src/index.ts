@@ -21,7 +21,13 @@ export type {
   TokenFileProvider,
 } from "./store.js";
 /** Open an owner-only store, compute its platform path, or handle typed failures. */
-export { CredentialStore, defaultStoreDir, HelperError, tokenFileProviders } from "./store.js";
+export {
+  CredentialStore,
+  defaultStoreDir,
+  HelperError,
+  MAX_PRIVATE_RECORD,
+  tokenFileProviders,
+} from "./store.js";
 /** Structural read/send token seam consumed by channel bindings. */
 export type { TokenProvider } from "./token-provider.js";
 /** Supply credentials for exactly one provider/account/resource/purpose. */
