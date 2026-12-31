@@ -725,6 +725,15 @@ const sameDelivery = (
 ): boolean =>
   seen.digest === digest && (!seen.documentDigest || seen.documentDigest === documentDigest);
 
+/**
+ * The digest of the bytes that a compact JWS signs, without its header and signature. Two documents
+ * can decode to the same message, and CORE-IN-2a compares the document.
+ */
+const compactPayloadDigest = (jws?: string): string | undefined => {
+  const payload = jws?.split(".")[1];
+  return payload ? digestBytes(Buffer.from(payload, "base64url")) : undefined;
+};
+
 const mandateIdentity = ({ digest, mandate: { id, version, validUntil } }: LoadedMandate) => ({
   digest,
   id,
@@ -10903,7 +10912,8 @@ export class AgentRuntime {
       return this.result("rejected", { reason: "not-authorised", outbound: [] });
     };
     const ownOffer = checked.ok && signedBy && msg.kind === "accept" && this.ownOffer(msg);
-    if ((seen || ownOffer) && senderBlocked) {
+    const repeatsAnswer = checked.ok && this.repeatedAnswer(msg);
+    if ((seen || ownOffer || repeatsAnswer) && senderBlocked) {
       if (ownOffer) {
         for (const [id, hold] of Object.entries(this.state.trustHolds))
           if (hold.message.id === msg.id)
@@ -10932,7 +10942,7 @@ export class AgentRuntime {
           outbound: [],
         });
     }
-    if (checked.ok && this.repeatedAnswer(msg)) {
+    if (repeatsAnswer) {
       const admitted = this.state.recordMessages[msg.id];
       const envelope = this.signedEnvelope(wire);
       // CORE-IN-2a compares the sender and the document, and not the proof or its key. Another
@@ -10941,7 +10951,8 @@ export class AgentRuntime {
         !!signedBy &&
         (admitted?.answerActor
           ? admitted.answerActor === msg.from.actor &&
-            admitted.answerDocument === (admittedDocumentDigest ?? msgDigest)
+            admitted.answerDocument ===
+              (admittedDocumentDigest ?? compactPayloadDigest(envelope?.jws))
           : // An older record doesn't name the sender. Then only the very same envelope counts.
             !!envelope &&
             admitted?.direction === "in" &&
@@ -26676,11 +26687,11 @@ export class AgentRuntime {
     if (!record) return;
     const { senderKid, documentDigest } = this.state.seen[message.id] ?? {};
     const { actor } = message.from;
+    const answerDocument = documentDigest ?? compactPayloadDigest(record.jws);
     this.state.recordMessages[message.id] = {
       ...record,
       acceptanceReceipt: true,
-      ...(senderKid &&
-        actor && { answerActor: actor, answerDocument: documentDigest ?? digestOf(message) }),
+      ...(senderKid && actor && answerDocument && { answerActor: actor, answerDocument }),
     };
   }
 
