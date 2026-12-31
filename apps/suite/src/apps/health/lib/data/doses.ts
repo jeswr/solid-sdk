@@ -474,7 +474,8 @@ export interface Adherence {
 }
 /**
  * How many of the last `days` days' doses were taken. Counting starts on the first day a dose was
- * logged. A legacy schedule change with no earlier version starts a new count.
+ * logged. As before, switching between daily and weekly starts a fresh
+ * progress count. The appointment and history still include both versions.
  */
 export function adherence(
   record: ClinicalRecord,
@@ -484,7 +485,16 @@ export function adherence(
 ): Adherence | null {
   const tracking = trackingStart(record, logged, now);
   if (!tracking) return null;
-  const { began, changed, tracked } = tracking;
+  const { began } = tracking;
+  const previous = record.past?.findLast((version) => version.frequency !== record.frequency);
+  const reset =
+    previous &&
+    ((record.frequency === "daily" && previous.frequency === "weekly") ||
+      (record.frequency === "weekly" && previous.frequency === "daily"))
+      ? shift(previous.until, 0)
+      : null;
+  const changed = reset && reset > tracking.changed ? reset : tracking.changed;
+  const tracked = changed > began ? changed : began;
   const closed = (start: Date, end: Date) =>
     doseWindow(record, logged, tracked > start ? tracked : start, end, now).scheduled;
   const today = closed(shift(now, 0), shift(now, 1));

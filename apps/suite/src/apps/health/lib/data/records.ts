@@ -137,17 +137,20 @@ export interface ClinicalRecord extends CalendarRule {
 /** The treatment may predate its current directions. Only an unchanged
  * rule with a corrected end may extend back across a version boundary. */
 export function currentScheduleStart(record: ClinicalRecord) {
-  const from = record.past?.findLast(
-    (version) =>
-      version.date !== record.date ||
-      version.frequency !== record.frequency ||
-      version.timeZone !== record.timeZone ||
-      ruleText(version) !== ruleText(record) ||
-      version.times.join() !== record.times.join() ||
-      (version.endDate && version.endDate !== record.endDate),
-  )?.until;
-  if (!from && !record.scheduleChanged) return record.date;
   try {
+    const from = record.past?.findLast(
+      (version) =>
+        version.date !== record.date ||
+        version.frequency !== record.frequency ||
+        version.timeZone !== record.timeZone ||
+        ruleText(version) !== ruleText(record) ||
+        version.times.join() !== record.times.join() ||
+        (version.endDate &&
+          version.endDate !== record.endDate &&
+          version.endDate <
+            wallAt(Math.floor((+version.until - 1) / 1000) * 1000, version.timeZone).slice(0, 10)),
+    )?.until;
+    if (!from && !record.scheduleChanged) return record.date;
     return effectiveStart(
       scheduleFor(record.iri, record),
       record.timeZone,
@@ -477,7 +480,6 @@ export function scheduleHistory(
   const history = [...(prior.past ?? [])];
   if (
     input.frequency === "other" ||
-    !(ruleText(input) || ruleText(prior) || history.length) ||
     !prior.date ||
     !prior.timeZone ||
     prior.frequency === "other" ||
@@ -494,6 +496,24 @@ export function scheduleHistory(
     return history;
   const day = wallAt(Math.floor(+now / 1000) * 1000, prior.timeZone).slice(0, 10);
   const until = new Date(new DoseConversions(prior.timeZone).dueAt(day, "00:00"));
+  // Keep the compact format for a first-day correction to an ordinary
+  // daily or weekly plan. A previous trigger is evidence of an earlier day.
+  // Travel, restarts and changed anchors also require a boundary.
+  const restart =
+    prior.endDate && prior.endDate < day && (!input.endDate || input.endDate > prior.endDate);
+  const newAnchor =
+    prior.frequency === "weekly" && input.frequency === "weekly" && input.date !== prior.date;
+  if (
+    !history.length &&
+    !ruleText(input) &&
+    !ruleText(prior) &&
+    !restart &&
+    !newAnchor &&
+    prior.timeZone === input.timeZone &&
+    prior.frequency !== "none" &&
+    !prior.reminders.some((at) => at < until)
+  )
+    return history;
   if ((history.at(-1)?.until.getTime() ?? -Infinity) < +until) {
     history.push({
       frequency: prior.frequency,

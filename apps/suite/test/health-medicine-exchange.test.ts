@@ -307,6 +307,10 @@ describe("a downloaded statement describes only the current plan", () => {
     expect.soft(one(json).dosage[0].timing).toBeUndefined();
     expect(restored).toMatchObject({ frequency: "other", endDate: "2026-12-05", reminders: [] });
   });
+  it("does not move a continuous course forward when the last day is extended", async () => {
+    const { restored } = await changed({ endDate: "2027-06-12" });
+    expect(restored.date).toBe(initial.date);
+  });
   it("keeps the original phase of a stopped schedule if only its end was corrected", async () => {
     const { restored } = await changed({ endDate: "2026-12-08" });
     expect(restored).toMatchObject({

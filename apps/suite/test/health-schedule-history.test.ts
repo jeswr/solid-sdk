@@ -573,3 +573,72 @@ it("never treats an inclusive day with a dose after the reader's midnight as sto
   });
   expect(stopDay(await p.read(), new Date("2026-11-02T17:00Z"))).toBeNull();
 });
+
+describe("switches between basic schedules", () => {
+  const once = { ...daily, times: ["08:00"] };
+  it("retains the closed days when a daily medicine stops and restarts", async () => {
+    const p = await medicine(once);
+    await p.edit({ endDate: "2026-11-02" }, "2026-11-02T12:00Z");
+    const r = await p.edit({ endDate: "" }, "2026-11-05T06:00Z");
+    expect(dates(r, "2026-11-01", "2026-11-07")).toEqual([
+      "2026-11-01T08:00",
+      "2026-11-02T08:00",
+      "2026-11-05T08:00",
+      "2026-11-06T08:00",
+    ]);
+  });
+  it("keeps earlier misses distinct from an as-needed course and never backfills its final morning", async () => {
+    const p = await medicine(once);
+    const prn = await p.edit({ frequency: "none" }, "2026-11-04T06:00Z");
+    const logged = taken(p.iri, "2026-11-01T08:00Z", "2026-11-04T16:00Z");
+    (logged[1] as DoseRecord).scheduledAt = null;
+    expect
+      .soft(counts(prn, logged, "2026-11-01", "2026-11-06"))
+      .toMatchObject({ taken: 1, expected: 3, more: { taken: 1 } });
+    const r = await p.edit({ frequency: "daily", times: ["08:00", "18:00"] }, "2026-11-05T12:00Z");
+    const active = dosesToday([r], logged, new Date("2026-11-05T12:00Z"));
+    expect.soft(active.map((row) => iso(row.scheduledAt))).toEqual(["2026-11-05T18:00"]);
+    expect(counts(r, logged, "2026-11-01", "2026-11-06")).toMatchObject({
+      taken: 1,
+      expected: 4,
+      more: { taken: 1 },
+    });
+  });
+  it("does not treat last night's New York daily dose as the next UTC evening", async () => {
+    const p = await medicine({ ...once, timeZone: ny.timeZone, times: ["23:00"] });
+    const logged = taken(p.iri, "2026-11-02T04:00Z");
+    const r = await p.edit({ timeZone: "UTC" }, monday);
+    expect(
+      dosesToday([r], logged, new Date(monday)).map((row) => [iso(row.scheduledAt), row.state]),
+    ).toEqual([
+      ["2026-11-02T04:00", "taken"],
+      ["2026-11-02T23:00", "later"],
+    ]);
+  });
+  it("keeps closed history but starts the weekly progress counter at the switch from daily", async () => {
+    const p = await medicine(once);
+    const logged = taken(p.iri, "2026-11-01T08:00Z", "2026-11-08T08:00Z");
+    const r = await p.edit({ frequency: "weekly" }, "2026-11-04T06:00Z");
+    expect(dates(r, "2026-11-01", "2026-11-10")).toEqual([
+      "2026-11-01T08:00",
+      "2026-11-02T08:00",
+      "2026-11-03T08:00",
+      "2026-11-08T08:00",
+    ]);
+    expect(counts(r, logged, "2026-11-01", "2026-11-10")).toMatchObject({ taken: 2, expected: 4 });
+    const counter = (record: ClinicalRecord) =>
+      adherence(record, logged, new Date("2026-11-10T12:00Z"), 30);
+    expect.soft(counter(r)).toMatchObject({ taken: 1, expected: 1, since: new Date("2026-11-04") });
+    const extended = await p.edit({ endDate: "2026-12-02" }, "2026-11-10T06:00Z");
+    expect(counter(extended)).toEqual(counter(r));
+  });
+  it("retains prior Sundays after changing the weekly start to a different weekday", async () => {
+    const p = await medicine({ ...once, frequency: "weekly" });
+    const r = await p.edit({ date: "2026-11-02" }, "2026-11-09T06:00Z");
+    expect(dates(r, "2026-11-01", "2026-11-12")).toEqual([
+      "2026-11-01T08:00",
+      "2026-11-08T08:00",
+      "2026-11-09T08:00",
+    ]);
+  });
+});
