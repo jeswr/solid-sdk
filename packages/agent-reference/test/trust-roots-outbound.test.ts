@@ -513,6 +513,47 @@ describe("outbound trust roots", () => {
     }),
   });
 
+  it("asks for the claims of a held message under the task that it was made for", async () => {
+    const f = await fixture(false, 16, undefined, false, false, true);
+    const reference = "urn:test:known-reference";
+    const describe = (agent: typeof f.runtime, taskId?: string) =>
+      Object.assign(required(agent["options"].gates), {
+        ...(taskId && { taskId }),
+        vocabulary: { "input.reference": { type: "identifier", claimType: CLAIM } },
+      });
+    describe(f.runtime);
+    const memory = f.runtime["gateMemory"];
+    memory.identifiers["urn:task:registration"] = [reference];
+    // Nobody has said that the purpose needs the note, so the free text waits for a yes.
+    memory.enter("urn:task:registration", {
+      id: "urn:test:note",
+      digest: "sha-256:test",
+      kind: "memory",
+      accepted: true,
+      label: "Fictional note",
+      claimType: "note",
+      source: principal.party,
+      subject: principal.party,
+      terms: {
+        policy: {
+          id: "urn:test:terms",
+          permissions: [{ type: "permission", action: "distribute" }],
+        },
+      },
+    });
+    const held = await f.start(bank, { reference, note: "Fictional words" });
+    expect(held).toMatchObject({ disposition: "pending-approval", outbound: [] });
+    await f.runtime.checkpoint();
+    f.runtime.close();
+    const agent = await f.make();
+    describe(agent, "urn:task:other");
+    const prepare = vi.spyOn(required(agent["outboundRoots"]), "prepare");
+    expect((await f.approve(agent)).outbound).toHaveLength(1);
+    expect(prepare).toHaveBeenCalled();
+    for (const [, , , , , , , payload] of prepare.mock.calls)
+      expect(payload?.known.identifiers).toContain(reference);
+  });
+
   it("redelivers a saved reply under its narrower recipient scope", async () => {
     const f = await fixture();
     const narrow = { ...direct, claimTypes: ["lender.balance"] };
