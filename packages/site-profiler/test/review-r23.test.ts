@@ -263,7 +263,7 @@ describe("the site's origin", () => {
     expect(outside).toEqual([]);
   });
 
-  it("connects no WebSocket from a worker, and lets the worker use the site", async () => {
+  it("connects no WebSocket from an ordinary page's workers, and lets the worker use the site", async () => {
     const sockets: string[] = [];
     site.on("upgrade", (req, socket) => {
       sockets.push(req.url ?? "");
@@ -298,6 +298,20 @@ describe("the site's origin", () => {
     expect(recorder.workers).toBeGreaterThanOrEqual(6);
     // The site's page is the one that the site made.
     expect(await page.locator("meta[http-equiv]").count()).toBe(0);
+  });
+
+  it("runs a worker whose answer has an unusual status", async () => {
+    pages.set("/worker.js", (_req, res) => {
+      res.writeHead(299, "", { "content-type": "text/javascript" });
+      res.end('fetch("/data?odd").catch(() => {})');
+    });
+    pages.set("/data", html("ok"));
+    pages.set("/", html('<script>new Worker("/worker.js")</script>'));
+    const { page, recorder } = await recording();
+    await page.goto(`${origin}/`);
+    await settled(recorder);
+    expect(hits.map((hit) => hit.url)).toContain("/data?odd");
+    expect(recorder.incomplete).toBeFalsy();
   });
 
   it("gives no document WebRTC or WebTransport", async () => {

@@ -322,7 +322,7 @@ export class Recorder {
   get popups(): number {
     return this.site?.popups ?? 0;
   }
-  /** How many workers the site's pages started. */
+  /** How many dedicated workers were seen on the recorded pages, also ones that failed to start. */
   get workers(): number {
     return this.site?.workers ?? 0;
   }

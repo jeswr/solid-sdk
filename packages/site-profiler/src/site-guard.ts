@@ -3,8 +3,8 @@
 // only, so each page also gets a guard on response headers that checks each redirect like a first
 // request before it is followed. Only pages that a script opens with `context.newPage()` have that
 // guard from the start. A page that the site opens itself is closed, and its requests are stopped.
-// Nothing tells which frame opens a WebSocket, so every one is closed before it connects. Workers
-// can't open one, and pages have no WebRTC.
+// Nothing tells which frame opens a WebSocket, so every one is closed before it connects. The
+// workers of a page get a policy against them, but not every worker can be checked.
 
 import type { BrowserContext, Frame, Page, Request } from "playwright";
 
@@ -29,13 +29,13 @@ export interface SitePolicy {
   redirected(url: string): void;
 }
 
-/** Lets scripts load over HTTP, where every request is checked, and open no WebSocket. */
+/** Allows requests over HTTP, and no WebSocket. */
 const HTTP_ONLY = "connect-src http: https: blob: data:";
 
 /**
- * Runs in every document before its own scripts. Without WebRTC and WebTransport a page can only
- * use requests and WebSockets. The policy is for its workers: those from a `blob:` or `data:`
- * address take it over, and Playwright sees no WebSocket of a worker.
+ * Runs in every document before its own scripts. It takes WebRTC and WebTransport away from the
+ * page. The policy is for its workers, because Playwright sees no WebSocket of a worker: those
+ * from a `blob:` or `data:` address that start once it is in place take it over.
  */
 function closeOtherChannels(policy: string): void {
   // A shared worker belongs to no page, so nothing here would see its requests.
@@ -85,7 +85,7 @@ export class SiteGuard {
   readonly refusedRedirects = new Set<string>();
   /** How many pages the site opened itself. */
   popups = 0;
-  /** How many workers the site's pages started. */
+  /** How many dedicated workers were seen, also ones that failed to start. */
   workers = 0;
   private readonly navigations = new WeakMap<Page, string>();
   private readonly guarded = new WeakSet<Page>();
@@ -291,23 +291,29 @@ export class SiteGuard {
             this.navigations.set(page, hop.url);
         }
       } finally {
-        // A worker's script brings its own policy. Nothing sees what a worker in a worker does.
+        // A worker's script from the network brings its own policy. An icon is "Other" too.
         const worker = event.resourceType === "Other" && status >= 200 && status < 300;
         const policy = {
           name: "Content-Security-Policy",
           value: `${HTTP_ONLY}; worker-src 'none'`,
         };
-        // A page that closed meanwhile has nothing left to continue.
         (stop
           ? session.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" })
           : worker
             ? session.send("Fetch.continueResponse", {
                 requestId,
                 responseCode: status,
+                // Chromium refuses a status that it has no phrase for.
+                responsePhrase: event.responseStatusText || "OK",
                 responseHeaders: [...responseHeaders, policy],
               })
             : session.send("Fetch.continueRequest", { requestId })
-        ).catch(() => undefined);
+        )
+          // Without its policy the answer isn't used, and the request must not wait for ever.
+          .catch(() =>
+            session.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }),
+          )
+          .catch(() => undefined);
       }
     });
     const patterns = [{ urlPattern: "*", requestStage: "Response" as const }];

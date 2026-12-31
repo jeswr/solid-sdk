@@ -360,7 +360,7 @@ export async function profileSite(options: ProfileOptions): Promise<ProfileResul
       );
     if (recorder.workers)
       warnings.push(
-        `guard: the site started ${recorder.workers} background ${recorder.workers === 1 ? "worker" : "workers"}; a worker can't open a WebSocket or another worker`,
+        `guard: saw ${recorder.workers} dedicated ${recorder.workers === 1 ? "worker" : "workers"} on the recorded pages; the guard limits their connections but can't check all of them`,
       );
     if (recorder.incomplete)
       warnings.push("recording is incomplete: some requests were still open when the wait ended");
