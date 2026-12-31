@@ -18,6 +18,7 @@ import {
   readGrants,
   sealAccess,
   setGrants,
+  unsealAccess,
 } from "@jeswr/pod-access/roles";
 import { createTypeIndex } from "@jeswr/pod-type-index";
 import { createSolidBackend } from "@jeswr/storage-client/solid";
@@ -822,6 +823,26 @@ export function createHostingAccess(
     return guestView(await inspect());
   }
 
+  // An old conditional grant may still land even when the right is absent.
+  // Write back the exact checked policy, keeping other guests and seals intact.
+  // In either caller a retained ETag fails the subsequent readback.
+  async function invalidateGrant(view: Observation, file: HostedFile, guard: HostingGuard) {
+    const { url, control, policyEtag } = file;
+    const response = await view.fetch(control);
+    requireAccess(response.headers.get("etag") === policyEtag);
+    await changeFile(
+      io,
+      guard,
+      {
+        method: "PUT",
+        target: url,
+        url: control,
+        ifMatch: policyEtag,
+      },
+      await turtleBody(response, 1_048_576),
+    );
+  }
+
   async function setGuestRights(
     webId: string,
     role: GuestRole | null,
@@ -882,14 +903,7 @@ export function createHostingAccess(
           fetch: conditional(io, effect, guard),
         });
         if (result.failed.length) throw result.failed[0]?.error;
-      } else {
-        // An old conditional grant is still possible even though absent now.
-        // Replace only this policy, preserving the verified graph verbatim.
-        // A server retaining its ETag cannot confirm withdrawal.
-        const response = await view.fetch(file.control);
-        requireAccess(response.headers.get("etag") === file.policyEtag);
-        await changeFile(io, guard, effect, await turtleBody(response, 1_048_576));
-      }
+      } else await invalidateGrant(view, file, guard);
 
       view = await inspect();
       const actual = await guestView(view);
@@ -1058,16 +1072,49 @@ export function createHostingAccess(
       strong(proof.policyEtag);
     } else await view.privateResource(proof.url);
   }
-  async function revoke(url: string, guard: HostingGuard) {
-    const { view, proof } = await closing(url);
-    if (!proof) return;
-    if (!proof.sealed && !proof.securing) {
+  async function revoke(url: string, guard: HostingGuard, pending: readonly HostingWrite[]) {
+    const versions: (string | null)[] = [];
+    const initial = await closing(url);
+    const first = initial.proof;
+    if (!first) return versions;
+    let view = initial.view;
+    let proof = first;
+    if (first.sealed && first.resource.length > 1) {
+      // The observed permissions contradict the seal. Remove only this invalid
+      // marker before restarting securing, otherwise both markers would coexist.
+      // This changes no rights. An interruption leaves an ordinary withdrawal.
+      const prior = ownFile(first);
+      const write: HostingWrite = {
+        method: "PUT",
+        target: url,
+        url: prior.control,
+        ifMatch: prior.policyEtag,
+      };
+      await unsealAccess(url, {
+        ...roleOptions(first.model),
+        fetch: conditional(io, write, guard),
+      });
+      versions.push(prior.policyEtag);
+      const latest = await closing(url);
+      requireAccess(
+        latest.proof && !latest.proof.sealed && latest.proof.policyEtag !== prior.policyEtag,
+      );
+      view = latest.view;
+      proof = latest.proof;
+    }
+    if ((!proof.sealed && !proof.securing) || proof.resource.length > 1) {
       await assignmentPolicy(proof, guard);
-      return proof.policyEtag;
+      versions.push(proof.policyEtag);
+      return versions;
     }
     // A previous attempt already narrowed the policy. A mark by itself proves
     // nothing. Verify before proceeding even if that attempt lost its response.
     await privateAssignment(view, proof);
+    if (proof.sealed && outstanding(pending, url, proof.control).has(strong(proof.policyEtag))) {
+      await invalidateGrant(view, ownFile(proof), guard);
+      versions.push(proof.policyEtag);
+    }
+    return versions;
   }
   async function clearAndSeal(
     url: string,
@@ -1133,8 +1180,7 @@ export function createHostingAccess(
     const narrowed = new Map<string, (string | null)[]>();
     for (const url of [brief, request]) {
       try {
-        const replaced = await revoke(url, guard);
-        narrowed.set(url, replaced === undefined ? [] : [replaced]);
+        narrowed.set(url, await revoke(url, guard, saved));
       } catch (cause) {
         failures.set(url, cause);
       }
