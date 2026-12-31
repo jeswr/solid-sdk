@@ -207,6 +207,17 @@ describe("public storage owner evidence", () => {
       expect(await pod.verify(address)).toBeUndefined();
     expect(pod.calls).toEqual([]);
   });
+  it("does not accept a partial storage description served with status 200", async () => {
+    const pod = publicPod();
+    const response = await pod.publicFetch(descriptionUrl, {
+      cache: "no-store",
+      redirect: "error",
+      credentials: "omit",
+    });
+    response.headers.set("content-range", "bytes 0-12/512");
+    pod.override.set(descriptionUrl, response);
+    expect(await pod.verify()).toBeUndefined();
+  });
 });
 
 async function evidenceFixture(model: "wac" | "acp") {
@@ -241,6 +252,23 @@ async function evidenceFixture(model: "wac" | "acp") {
 }
 
 describe.each(["wac", "acp"] as const)("%s policy evidence", (model) => {
+  it("refuses an incomplete access document even with a strong validator and a valid subset", async () => {
+    const pod = await evidenceFixture(model);
+    const control = file + pod.suffix;
+    const body = required(pod.docs.get(control)).body;
+    pod.intercept((url) =>
+      url === control
+        ? new Response(body, {
+            headers: {
+              "content-type": "text/turtle",
+              "content-range": "bytes 0-511/8000",
+              etag: '"1"',
+            },
+          })
+        : undefined,
+    );
+    await expect(pod.read()).rejects.toThrow();
+  });
   it("binds the raw modes, control URL, strong ETags and role version to one read-only walk", async () => {
     const pod = await evidenceFixture(model);
     const evidence = await pod.read();

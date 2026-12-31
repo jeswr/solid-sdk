@@ -30,6 +30,7 @@ function checkResponse(url: string, response: Response) {
     !response.redirected &&
       (!response.url || response.url === url) &&
       !response.headers.has("location") &&
+      !response.headers.has("content-range") &&
       (!response.ok || response.status === 200),
   );
 }

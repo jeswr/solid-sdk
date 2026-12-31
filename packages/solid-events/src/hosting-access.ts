@@ -392,10 +392,14 @@ function deletionLayout(paths: HostingPaths, plan: HostedDeletion) {
   return { logEtag, invitationEtag, helpers, children, order, folders };
 }
 
+function requestMethod(init?: RequestInit) {
+  return init?.method ?? "GET";
+}
+
 // The only reads permitted above storage are the exact CSS ancestor walk. Access
 // documents must have been advertised before they can be used to grant any rights.
 function transport({ storageRoot, fetch }: EventsRepositoryOptions): typeof globalThis.fetch {
-  const origin = new URL(storageRoot).origin + "/";
+  const origin = `${new URL(storageRoot).origin}/`;
   const send = createPodScopedFetch(origin, { fetch, maxRedirects: 0 });
   const above = new Set<string>();
   for (let folder = storageRoot; folder !== origin; ) {
@@ -405,7 +409,7 @@ function transport({ storageRoot, fetch }: EventsRepositoryOptions): typeof glob
   }
   return async (input, init = {}) => {
     const url = String(input);
-    const method = init.method ?? "GET";
+    const method = requestMethod(init);
     const reading = method === "HEAD" || method === "GET";
     if (!reading || !above.has(url)) requireAccess(assertWithinPodScope(storageRoot, url) === url);
     const headers = new Headers(init.headers);
@@ -430,6 +434,7 @@ function transport({ storageRoot, fetch }: EventsRepositoryOptions): typeof glob
         (location === null || (method === "PUT" && location === url)),
       "Unexpected response address",
     );
+    requireAccess(!response.headers.has("content-range"), "Incomplete hosted file");
     if (response.ok)
       requireAccess(
         reading ? response.status === 200 : [200, 201, 204, 205].includes(response.status),
@@ -445,15 +450,29 @@ async function turtleBody(response: Response, limit: number) {
     response.status === 200 &&
       /^text\/turtle\s*(;|$)/i.test(response.headers.get("content-type") ?? ""),
   );
+  // Fetch decodes compressed bodies. A length on the unencoded response must
+  // describe all bytes observed, including for an otherwise empty document.
+  const declared = response.headers.get("content-length");
+  const complete = (length: number) =>
+    requireAccess(
+      declared === null || response.headers.has("content-encoding") || String(length) === declared,
+      "Incomplete hosted file",
+    );
   const reader = response.body?.getReader();
-  if (!reader) return "";
+  if (!reader) {
+    complete(0);
+    return "";
+  }
   let length = 0;
   let text = "";
   const decoder = new TextDecoder("utf-8", { fatal: true });
   try {
     for (;;) {
       const { done, value } = await reader.read();
-      if (done) return text + decoder.decode();
+      if (done) {
+        complete(length);
+        return text + decoder.decode();
+      }
       length += value.byteLength;
       requireAccess(length <= limit, "Hosted file is too large");
       text += decoder.decode(value, { stream: true });
@@ -496,9 +515,8 @@ function pointers(graph: Awaited<ReturnType<typeof checkedGraph>>, owner: string
 async function list(io: typeof fetch, url: string, allowed: ReadonlySet<string>) {
   const response = await io(url);
   const etag = strong(response.headers.get("etag"));
-  requireAccess(
-    !response.headers.has("content-range") && !/\bnext\b/i.test(response.headers.get("link") ?? ""),
-  );
+  const parameters = (response.headers.get("link") ?? "").replace(/<[^<>]*>/g, "");
+  requireAccess(!/\bnext\b/i.test(parameters));
   const raw = await turtleBody(response, 2 * 1024 * 1024);
   const dataset = await parseRdf(raw, "text/turtle", { baseIRI: url, maxQuads: 50_000 });
   const members = containedResources(dataset, url);
@@ -525,7 +543,7 @@ async function list(io: typeof fetch, url: string, allowed: ReadonlySet<string>)
 function readSet(io: typeof fetch): typeof fetch {
   const answers = new Map<string, Promise<Response>>();
   return async (input, init) => {
-    const key = `${init?.method ?? "GET"} ${String(input)}`;
+    const key = `${requestMethod(init)} ${String(input)}`;
     let answer = answers.get(key);
     if (!answer) {
       answer = io(input, init).then(async (response) => {
@@ -543,7 +561,7 @@ function readSet(io: typeof fetch): typeof fetch {
 function conditional(io: typeof fetch, write: HostingWrite, guard: HostingGuard): typeof fetch {
   let sent = false;
   return async (input, init = {}) => {
-    const method = init.method ?? "GET";
+    const method = requestMethod(init);
     if (method === "HEAD" || method === "GET") return io(input, init);
     const headers = new Headers(init.headers);
     requireAccess(
@@ -693,7 +711,7 @@ export function createHostingAccess(
   }
   const roleOptions = (model: Model) => ({
     model,
-    root: model === "acp" ? new URL(storageRoot).origin + "/" : storageRoot,
+    root: model === "acp" ? `${new URL(storageRoot).origin}/` : storageRoot,
     webId: owner,
     implementation: "css" as const,
   });
@@ -1222,7 +1240,7 @@ export function createHostingAccess(
     const head = new Set([storageRoot, storageRoot + suffixFor(model), parent(profile)]);
     const fetch: typeof globalThis.fetch = async (input, init = {}) => {
       const url = String(input);
-      const method = init.method ?? "GET";
+      const method = requestMethod(init);
       if (method === "HEAD" && head.has(url)) return io(input, init);
       requireAccess(versions.has(url));
       if (method === "GET" || method === "HEAD") return io(input, init);
