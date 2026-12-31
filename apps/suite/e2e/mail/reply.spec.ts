@@ -5,7 +5,13 @@ import { messageSlug } from "@jeswr/pod-connectors/mail";
 import { parseMailbox, serialiseToTurtle } from "@jeswr/solid-mail";
 import { expect, type Page, test } from "@playwright/test";
 import { editSavedPod, savedPod } from "../demo-storage";
-import { importSampleMailbox, openThread, resetMailDemo } from "./helpers";
+import {
+  allowMailFaults,
+  importSampleMailbox,
+  mailFault,
+  openThread,
+  resetMailDemo,
+} from "./helpers";
 
 // Reply and forward from an imported message (sst-usc2).
 test.use({ locale: "en" });
@@ -20,6 +26,58 @@ const answer = (page: Page, action: string) =>
     .getByRole("link", { name: action, exact: true });
 
 const invoice = "Bicycle service invoice 2026-031";
+
+test("Retry checks a legacy reply address and Reply keeps the address shown", async ({ page }) => {
+  const pod = await savedPod(page);
+  const url = new URL(messageSlug("imported", "<dinner@example.org>"), pod.root).href;
+  const response = await pod.fetch(url);
+  const mailbox = await parseMailbox(await response.text(), url);
+  const message = mailbox.message(`${url}#it`);
+  expect(message.replyTo.size).toBe(0);
+  const original = message.encoding;
+  if (!original) throw new Error("The sample has no original message");
+  // Keep the message version stable while it is opened.
+  message.setRead(true, new Date());
+  expect(
+    (
+      await pod.fetch(url, {
+        method: "PUT",
+        headers: {
+          "content-type": "text/turtle",
+          "if-match": response.headers.get("etag") as string,
+        },
+        body: serialiseToTurtle(mailbox),
+      })
+    ).ok,
+  ).toBe(true);
+  const raw = await pod.fetch(original);
+  expect(
+    (
+      await pod.fetch(original, {
+        method: "PUT",
+        headers: {
+          "content-type": "message/rfc822",
+          "if-match": raw.headers.get("etag") as string,
+        },
+        body: `Reply-To: desk@example.org\r\n${await raw.text()}`,
+      })
+    ).ok,
+  ).toBe(true);
+  await editSavedPod(page, () => pod.snapshot());
+  await allowMailFaults(page);
+  await page.reload();
+  await mailFault(page, "original");
+  await openThread(page, "Dinner on Friday?");
+  const notice = page.locator(".mail-reply-destination");
+  await expect(notice).toContainText("Couldn't check the reply address");
+  await mailFault(page, "");
+  await notice.getByRole("button", { name: "Retry" }).click();
+  await expect(notice).toHaveText("Reply to: desk@example.org");
+  await mailFault(page, "original");
+  await answer(page, "Reply").click();
+  await expect(page.getByLabel("To", { exact: true })).toHaveValue("desk@example.org");
+  await expect(notice).toContainText("desk@example.org");
+});
 
 test("Reply and Reply all use the saved reply address when the original file is missing", async ({
   page,

@@ -556,21 +556,35 @@ async function createOnce(
 export async function persistImportedMail(store: MailStore, item: ImportedMail): Promise<void> {
   const url = documentOf(item.message);
   const message = item.mailbox.message(item.message);
+  // A legacy record may still point at a missing original. Installing this export's
+  // file there would change where replies go, even if the metadata write failed.
+  const existing = await store.load(url, true);
+  if (existing.exists) {
+    const stored = existing.mailbox.findMessage(item.message);
+    if (!stored || !sameMessage(stored, existing.mailbox, item)) throw new OtherMessageError();
+    const folders = item.folders.filter(({ iri }) => stored.folderIris.has(iri));
+    await listImported(store, item, stored.partOfThread, folders);
+    throw new AlreadyImportedError();
+  }
   const raw = new Blob([item.raw as Uint8Array<ArrayBuffer>]);
   if (!(await createOnce(store, String(message.encoding), raw, "message/rfc822"))) {
-    const { mailbox } = await store.recall(url, true);
-    const stored = mailbox.findMessage(item.message);
-    if (stored) {
-      if (!sameMessage(stored, mailbox, item)) throw new OtherMessageError();
-      const folders = item.folders.filter(({ iri }) => stored.folderIris.has(iri));
-      await listImported(store, item, stored.partOfThread, folders);
-      throw new AlreadyImportedError();
-    }
     // A file alone is what an interrupted import left, of this message or of another one.
     const response = await store.fetch(String(message.encoding));
     if (!response.ok) throw new MailError("http", response.status);
     const left = await item.reread(new Uint8Array(await response.arrayBuffer()));
     if ((await left.contentName()) !== (await item.contentName())) throw new OtherMessageError();
+    // Reply-To is deliberately outside the import identity. Keep the addresses
+    // and names from the file we actually retained, even when it had none.
+    const original = left.mailbox.message(left.message);
+    const contacts = new Set([...message.replyTo, ...original.replyTo]);
+    message.replyTo.clear();
+    for (const iri of original.replyTo) message.replyTo.add(iri);
+    for (const iri of contacts)
+      new MailContact(iri, item.mailbox, DataFactory).name = new MailContact(
+        iri,
+        left.mailbox,
+        DataFactory,
+      ).name;
   }
   for (const a of item.attachments) await createOnce(store, a.url, a.content, a.contentType);
   await store.save({ mailbox: item.mailbox, url, etag: null, exists: false });

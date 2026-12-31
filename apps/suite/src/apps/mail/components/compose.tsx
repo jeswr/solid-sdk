@@ -164,6 +164,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   const [needsCopy, setNeedsCopy] = useState(false);
   const [redirected, setRedirected] = useState<string[]>();
   const [answeredDraft, setAnsweredDraft] = useState<string>();
+  const [headerError, setHeaderError] = useState<string>();
   /** A reply is saved in the answered message's account; it joins that conversation. */
   const [target, setTarget] = useState<{ account: string; inReplyTo?: string } | null>(null);
   /** A forward not saved yet: the message whose files the first save copies onto the draft. */
@@ -304,11 +305,16 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   useEffect(() => {
     // A renewed connection replaces the client in an open form. Reply details
     // seed it only once, before the person can type or change recipients.
-    if (ready || !answering || !isReplyMode(mode)) return;
+    if (status !== "loading" || !answering || !isReplyMode(mode)) return;
     let live = true;
     void replyPrefill(client, answering, mode).then(
       (prefill) => {
         if (!live) return;
+        if (prefill.replyError) {
+          setLoadError(prefill.replyError);
+          setStatus("failed");
+          return;
+        }
         setRedirected(prefill.replyTo);
         setTarget({
           account: prefill.account,
@@ -347,7 +353,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
     return () => {
       live = false;
     };
-  }, [client, answering, mode, ready]);
+  }, [client, answering, mode, status]);
   useEffect(() => {
     if (ready || !editing) return;
     let live = true;
@@ -387,18 +393,20 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
   // The original may have gone since this reply was saved. Its header is a notice
   // only. Opening the draft never waits for it or replaces the saved recipients.
   useEffect(() => {
-    if (!answeredDraft) return;
+    if (!answeredDraft || headerError) return;
     let live = true;
     void replyPrefill(client, answeredDraft, "reply").then(
       (original) => {
-        if (live) setRedirected(original.replyTo);
+        if (!live) return;
+        setHeaderError(original.replyError);
+        setRedirected(original.replyTo);
       },
       () => {},
     );
     return () => {
       live = false;
     };
-  }, [answeredDraft, client]);
+  }, [answeredDraft, client, headerError]);
   // A late signature is part of the initial form, never a new edit. A reply must first know
   // which account it is in. Keep the exact quote even when the person has unfolded it.
   useLayoutEffect(() => {
@@ -835,6 +843,7 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
         <p className="mail-error" role="alert">
           {loadError}
         </p>
+        {answering && <Button onClick={() => setStatus("loading")}>Retry</Button>}
         <a className="mail-action-link" href="/mail/compose">
           Start a new message
         </a>
@@ -898,6 +907,19 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
             }
           }}
         >
+          {headerError && (
+            <div className="mail-reply-destination" role="alert">
+              {headerError}{" "}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setHeaderError(undefined)}
+              >
+                Retry
+              </Button>
+            </div>
+          )}
           {redirected && (
             <p className="mail-reply-destination">
               Reply to: <bdi dir="ltr">{redirected.join(", ")}</bdi>. The sender asked for replies

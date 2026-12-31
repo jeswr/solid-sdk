@@ -270,6 +270,21 @@ it("offers all four times from the row and the b key, with no change to read sta
     vi.useRealTimers();
   }
 });
+it("keeps the selected Inbox messages while new mail updates the list under the chooser", async () => {
+  rows = rows.map((row) => ({ ...row, inboxMessages: [`${row.iri}/first`] }));
+  const selected = rows.slice(0, 2);
+  const view = await mount(list());
+  for (const name of ["A", "B"]) await click(rowOf(view.host, name).querySelector("input")!);
+  await click(button(view.host, "Snooze")!);
+  rows = rows.map((row) => ({
+    ...row,
+    count: 2,
+    inboxMessages: [`${row.iri}/first`, `${row.iri}/reply`],
+  }));
+  await view.render(list());
+  await click(pick("Tomorrow"));
+  expect(mocks.actions.snooze).toHaveBeenCalledExactlyOnceWith(selected, expect.any(Date));
+});
 it("offers a selection via right click, with a way to remove its return time", async () => {
   for (const row of rows) row.snoozedUntil = new Date(Date.now() + 3600000);
   const { host } = await mount(list("snoozed", "Snoozed"));

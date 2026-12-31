@@ -146,13 +146,17 @@ stored signature must be left alone.
 Reply-To as for To and Cc. Keep Reply-To outside both `identity` and `contentName`.
 A second export may change that header. It must find the existing message, including
 one that lacked a Message-ID, and must never redirect future replies to it. An old
-import can still supply the header from its own original file.
+import can still supply the header from its own original file. Check the record before
+creating an original. If an earlier attempt left only the file, recover the reply
+addresses and names from that file after checking the content identity.
 
 ## Inbox membership
 
 Use `snooze.ts` for the physical Inbox check, the conversation's return time and
-the clock comparison. `sleepingMessages` groups document-only snapshots for search,
-address suggestions and Ask. With a thread index use `returnTime` on the row.
+the clock comparison. `snoozeGroups` identifies mixed times in snapshots for search,
+address suggestions and Ask. `sleepingMessages` checks those groups against available
+thread documents. Missing threads leave each message on its own, as in the Inbox.
+With a thread index use `returnTime` on the row.
 Only a common future time on every Inbox member hides the conversation. This lets a
 new reply wake it even when its Date header is old. It also keeps an incompletely
 snoozed conversation visible. Ignore Spam and Trash and leave drafts untouched.

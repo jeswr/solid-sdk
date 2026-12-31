@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /** Reads the owner's pod for Ask: bounded, several files at a time, the apps' own data first. */
 import type { PodItem } from "@jeswr/pod-ask";
 import {
@@ -11,6 +12,8 @@ import { inLeftOutApp } from "@/lib/left-out-apps";
 import type { PodSession } from "@/lib/session/pod-session";
 import { inInbox, profileInboxes } from "./inbox";
 import { type PodDocument, podItems } from "./items";
+import { mailSnoozes } from "./items/people";
+import { documentOf } from "./items/source";
 import { registeredFolders } from "./registered";
 import { askSearchCapabilities } from "./storage-description";
 
@@ -42,7 +45,7 @@ const FIRST = [
 const SKIPPED = new Set(["settings", "agent", "private", "apps", "templates", "public"]);
 /** Parts of apps that repeat what another file says, or hold no words or what was deleted. */
 const SKIPPED_PATHS =
-  /^(?:(?:.*\/)?\.trash(?:\/|$)|mail\/attachments\/|mail\/[^/]+\/threads\/|photos\/(?:originals|thumbs|trash)\/|wallet\/(?:credentials|files)\/|places\/journeys\/)/;
+  /^(?:(?:.*\/)?\.trash(?:\/|$)|mail\/attachments\/|photos\/(?:originals|thumbs|trash)\/|wallet\/(?:credentials|files)\/|places\/journeys\/)/;
 const CONCURRENCY = 12;
 const MAX_REQUESTS = 1200;
 /** No single app may use up the reading of the others. */
@@ -129,11 +132,14 @@ async function readDocuments(
   inboxes: readonly string[],
   signal: AbortSignal,
   onProgress: ReadPodOptions["onProgress"],
+  now: Date,
 ): Promise<{ documents: PodDocument[]; limited: boolean }> {
   const documents: PodDocument[] = [];
   const queues: Job[][] = [...FIRST, "the rest"].map(() => []);
   const perFolder = new Map<number, number>();
   const seen = new Set([storage.root]);
+  const threadFolders = new Map<string, () => void>();
+  const needed = new Set<string>();
   let requests = 0;
   let limited = false;
   const progress = { read: 0, found: 1 };
@@ -147,8 +153,15 @@ async function readDocuments(
   };
   const open = (entry: Entry, parent: Job) => {
     if (!storage.isWithinStorage(entry.url) || seen.has(entry.url)) return;
-    seen.add(entry.url);
     const path = entry.url.slice(storage.root.length);
+    // Read the actual messages first. Only a mixed snooze needs its thread
+    // checked. Keep both passes within the same limits and listed entries.
+    if (/^mail\/[^/]+\/threads\//.test(path) && !needed.has(entry.url)) {
+      if (entry.kind === "container" && path.endsWith("/threads/"))
+        threadFolders.set(entry.url, () => open(entry, parent));
+      return;
+    }
+    seen.add(entry.url);
     const folder = path.split("/", 1).join();
     if (inLeftOutApp(path) || (SKIPPED.has(folder) && path !== folder)) return;
     if (SKIPPED_PATHS.test(path) || inInbox(entry.url, inboxes)) return;
@@ -195,7 +208,7 @@ async function readDocuments(
   requests++;
   await run({ url: storage.root, kind: "container", depth: 0, rank: 0 });
   progress.read++;
-  await new Promise<void>((resolve) => {
+  const drain = (resolve: () => void) => {
     let active = 0;
     const take = () => {
       if (signal.aborted) return undefined;
@@ -221,8 +234,21 @@ async function readDocuments(
       if (!active) resolve();
     };
     next();
-  });
+  };
+  await new Promise<void>(drain);
   signal.throwIfAborted();
+  if (threadFolders.size) {
+    const mail = documents.filter(({ url }) => url.startsWith(`${storage.root}mail/`));
+    for (const iri of mailSnoozes(mail, now).mixed.keys()) {
+      const url = documentOf(iri);
+      const folder = new URL(".", url).href;
+      needed.add(url);
+      needed.add(folder);
+      threadFolders.get(folder)?.();
+    }
+    await new Promise<void>(drain);
+    signal.throwIfAborted();
+  }
   return { documents, limited };
 }
 
@@ -242,7 +268,7 @@ export async function readPodItems(
     profileInboxes(session, signal),
   ]);
   const [{ documents, limited }, registered] = await Promise.all([
-    readDocuments(storage, inboxes.urls, signal, onProgress),
+    readDocuments(storage, inboxes.urls, signal, onProgress, now),
     registeredFolders(session, storage.root, signal),
   ]);
   const items = await podItems(

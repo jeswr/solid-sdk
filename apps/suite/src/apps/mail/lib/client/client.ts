@@ -29,12 +29,14 @@ import {
   documentOf,
   editOwnerAddresses,
   importMbox,
+  inboxMember,
   introduction,
   isAppDraft,
   isUnsentDraft,
   loadConversations,
   loadFiled,
   loadFolders,
+  loadSnoozes,
   loadThread,
   loadThreads,
   MAX_DRAFT_ATTACHMENT_BYTES,
@@ -57,7 +59,6 @@ import {
   type SavedDraft,
   type SentDemoDraft,
   sendDemoDraft,
-  sleepingMessages,
   snapshotPresent,
   snoozed,
   systemFolder,
@@ -74,8 +75,8 @@ import { type QuotedText, QuoteError, splitQuotedText } from "../quotes";
 import { asksForPutAway, evaluateQuery, excerpt, parseQuery, wantedWords } from "../search";
 import { isMissing } from "./errors";
 import { folderIriFromKey, folderKey, SYSTEM_KEYS } from "./keys";
-import { OwnerTally } from "./owner";
-import { storedReplyTo } from "./reply";
+import { address, isOwn, type Own, OwnerTally } from "./owner";
+import { senderEmail, storedReplyTo } from "./reply";
 import type {
   BatchResult,
   FiledMessage,
@@ -90,19 +91,6 @@ import type {
   ThreadView,
 } from "./types";
 
-function address(iri: string): string {
-  const value = iri.replace(/^mailto:/i, "");
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    // Keep a malformed address visible. Reply validation still rejects it.
-    return value;
-  }
-}
-/** The reader's own addresses, lower case: the WebID and the account's recorded addresses. */
-type Own = ReadonlySet<string>;
-const isOwn = (iri: string | undefined, owner: Own) =>
-  iri !== undefined && owner.has(address(iri).toLowerCase());
 function displayAddress(message: Message, iri: string, owner: Own): string {
   if (isOwn(iri, owner)) return "me";
   const name = mailAddressName(message, iri)?.trim();
@@ -180,6 +168,8 @@ function shownKeys(messages: readonly Message[]): string[] {
     ),
   ];
 }
+const inboxMessages = (messages: readonly Message[]) =>
+  messages.filter((message) => inboxMember(message.folderIris)).map((message) => message.value);
 function row(iri: string, messages: Message[], owner: Own): ThreadRow {
   const until = returnTime(messages);
   const newest = [...messages].sort(newestFirst);
@@ -192,6 +182,7 @@ function row(iri: string, messages: Message[], owner: Own): ThreadRow {
     latest: latest?.dateSent ?? new Date(0),
     ...(latest?.dateSent ? {} : { undated: true as const }),
     count: messages.length,
+    inboxMessages: inboxMessages(messages),
     unread: messages.some((m) => !m.isRead),
     starred: messages.some((m) => keysOf(m).includes("starred")),
     hasAttachment: messages.some((m) => m.attachments.size > 0),
@@ -388,15 +379,15 @@ export class MailClient {
         isAppDraft(this.rootOf(message.value), message.value) &&
         [...message.folderIris].some((f) => folderKey(f) === "drafts");
       const attachments: MessageView["attachments"] = attachmentViews(message);
+      const etag = versions.get(documentOf(message.value)) ?? null;
       if (draft) {
-        const version = {
-          iri: message.value,
-          etag: versions.get(documentOf(message.value)) ?? null,
-        };
+        const version = { iri: message.value, etag };
         for (const file of attachments) file.draft = version;
       }
       views.push({
         iri: message.value,
+        etag,
+        senderEmail: senderEmail(message),
         from: message.sender ? headerAddress(message, message.sender, own) : "Unknown sender",
         fromMe: isOwn(message.sender, own),
         replyTo: storedReplyTo(message),
@@ -425,6 +416,7 @@ export class MailClient {
     }
     return {
       ownAddresses: own,
+      inboxMessages: inboxMessages(messages),
       snoozedUntil: returnTime(messages),
       iri: threadIri,
       subject: views[0]?.subject ?? "(No subject)",
@@ -713,8 +705,8 @@ export class MailClient {
     return result;
   }
   /**
-   * At most `cap` messages from the given folders, in folder order, newest first. Only those
-   * documents are read; members that no longer exist are skipped. Folder membership has no
+   * At most `cap` messages from the given folders, in folder order, newest first. Mixed return
+   * times also need the thread index. Missing members are skipped. Folder membership has no
    * date order, so this is a bounded sample rather than the newest mail.
    */
   async folderSample(account: string, keys: readonly string[], cap: number): Promise<Message[]> {
@@ -738,7 +730,7 @@ export class MailClient {
       for (const document of loaded)
         messages.push(...[...document.mailbox.messages].filter((message) => !putAway(message)));
     }
-    const hidden = sleepingMessages(messages);
+    const { sleeping: hidden } = await loadSnoozes(this.store, messages);
     return messages.filter((message) => !hidden.has(message.value)).sort(newestFirst);
   }
   /**
@@ -755,7 +747,7 @@ export class MailClient {
     ]);
     const titles = new Map([...folders.folders].map((f) => [f.value, f.title]));
     const everywhere = asksForPutAway(ast);
-    const sleeping = sleepingMessages(messages.messages);
+    const snoozes = await loadSnoozes(this.store, messages.messages);
     const matches = [...messages.messages]
       .sort(newestFirst)
       .slice(0, SEARCHED_MESSAGES)
@@ -771,7 +763,7 @@ export class MailClient {
               ...keysOf(m),
               ...[...m.folderIris].flatMap((iri) => titles.get(iri) ?? []),
             ].map((name) =>
-              sleeping.has(m.value) && name.toLowerCase() === "inbox" ? "snoozed" : name,
+              snoozes.sleeping.has(m.value) && name.toLowerCase() === "inbox" ? "snoozed" : name,
             ),
             hasAttachment: m.attachments.size > 0,
             unread: !m.isRead,
@@ -779,7 +771,7 @@ export class MailClient {
             dateSent: m.dateSent?.getTime() ?? 0,
           }),
       );
-    const conversations = await loadConversations(this.store, messages, matches);
+    const conversations = await loadConversations(this.store, messages, matches, snoozes);
     const words = wantedWords(ast);
     const rows = new Map<string, ThreadRow>();
     for (const message of matches) {

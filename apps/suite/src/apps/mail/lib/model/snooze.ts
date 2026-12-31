@@ -35,8 +35,8 @@ export function snoozed(date: Date | undefined, now = Date.now()): date is Date 
   return date !== undefined && date.getTime() > now;
 }
 
-/** Search, samples and Ask have message documents, without the thread index. */
-export function sleepingMessages(messages: Iterable<Message>, now = Date.now()) {
+/** Only a disagreement between Inbox members needs a thread lookup. */
+export function snoozeGroups(messages: Iterable<Message>, now = Date.now()) {
   const groups = new Map<string, Message[]>();
   for (const message of messages) {
     if (!inboxMember(message.folderIris)) continue;
@@ -46,8 +46,26 @@ export function sleepingMessages(messages: Iterable<Message>, now = Date.now()) 
     else groups.set(key, [message]);
   }
   const sleeping = new Set<string>();
-  for (const group of groups.values()) {
-    if (snoozed(returnTime(group), now)) for (const message of group) sleeping.add(message.value);
+  const mixed = new Map<string, string[]>();
+  for (const [iri, group] of groups) {
+    if (snoozed(returnTime(group), now)) {
+      for (const message of group) sleeping.add(message.value);
+    } else {
+      const timed = group.filter((m) => snoozed(m.snoozedUntil, now)).map((m) => m.value);
+      if (timed.length) mixed.set(iri, timed);
+    }
+  }
+  return { sleeping, mixed };
+}
+
+/** As in Inbox, a missing thread leaves independent single-message rows. */
+export function sleepingMessages(
+  groups: ReturnType<typeof snoozeGroups>,
+  hasThread: (iri: string) => boolean,
+) {
+  const sleeping = new Set(groups.sleeping);
+  for (const [iri, timed] of groups.mixed) {
+    if (!hasThread(iri)) for (const message of timed) sleeping.add(message);
   }
   return sleeping;
 }

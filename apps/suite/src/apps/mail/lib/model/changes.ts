@@ -40,6 +40,7 @@ export interface ChangeResult {
 }
 export const systemFolder = (root: string, key: string) => `${systemFolderDocument(root, key)}#it`;
 const conflicted = (error: unknown) => error instanceof MailError && error.code === "conflict";
+const uncertain = (error: unknown) => !(error instanceof MailError) || error.code === "http";
 /** Filed under the account's Drafts: written, not sent. */
 export const isUnsentDraft = (root: string, message: Message) =>
   message.folderIris.has(systemFolder(root, "drafts"));
@@ -79,6 +80,7 @@ export async function changeDocument(
   url: string,
   change: (loaded: LoadedMail) => boolean | Promise<boolean>,
   create = false,
+  confirmWrite?: (stored: LoadedMail) => boolean,
 ): Promise<void> {
   let loaded = await store.recall(url, create);
   for (let attempt = 1; ; attempt++) {
@@ -89,6 +91,16 @@ export async function changeDocument(
         await store.save(loaded);
         return;
       } catch (error) {
+        // A missing response can mean the write succeeded. Check the pod
+        // directly, never a kept document or a partial offline copy.
+        if (confirmWrite && uncertain(error)) {
+          // Retry a broken read once. Never repeat the write on that evidence.
+          const current = await store.load(url).catch((failure: unknown) => {
+            if (!uncertain(failure)) throw failure;
+            return store.load(url);
+          });
+          if (!current.spare && confirmWrite(current)) return;
+        }
         if (!conflicted(error) || attempt === ATTEMPTS) throw error;
       }
     }
@@ -211,6 +223,13 @@ export async function changeMessages(
     PLACES.every(
       (place) => message.folderIris.has(systemFolder(root, place)) === places.includes(place),
     );
+  // Undo may reverse a move only while both its placement and return time
+  // still hold. Use the same check before listing and on every save attempt.
+  const stillMoved = (message: Message, { ifPlaces, ifSnoozedUntil }: MessageChange) =>
+    !ifPlaces ||
+    (matches(message, ifPlaces) &&
+      (ifSnoozedUntil === undefined ||
+        message.snoozedUntil?.getTime() === ifSnoozedUntil?.getTime()));
   const planned = (iri: string) => plans.get(iri) as Plan;
   const find = ({ mailbox }: LoadedMail, iri: string): Message => {
     const message = mailbox.findMessage(iri);
@@ -223,9 +242,9 @@ export async function changeMessages(
       // Check before joining a folder, even if the other device didn't notify this tab.
       if (change.ifPlaces) store.changed(documentOf(iri));
       const message = find(await store.recall(documentOf(iri)), iri);
-      if (!change.ifPlaces || matches(message, change.ifPlaces)) {
+      if (stillMoved(message, change)) {
         plans.set(iri, planFor(root, message, change));
-      } else if (change.places && matches(message, change.places)) {
+      } else if (change.ifPlaces && change.places && matches(message, change.places)) {
         // The original move may have added a listing but failed to save the message.
         // Keep its placement and tidy only a stray listing left by that move.
         plans.set(iri, planFor(root, message, {}));
@@ -240,30 +259,39 @@ export async function changeMessages(
   );
   await each(waiting(), (iri) =>
     failures.during([iri], async () => {
-      const { on, off, read } = planned(iri);
-      if (!on.size && !off.size && read === undefined && planned(iri).snoozedUntil === undefined)
-        return;
+      const { on, off, read, snoozedUntil } = planned(iri);
+      const timeOnly = !on.size && !off.size && read === undefined;
+      if (timeOnly && snoozedUntil === undefined) return;
       const from = left.get(iri) as Set<string>;
-      const { ifPlaces } = changes.get(iri) as MessageChange;
-      await changeDocument(store, documentOf(iri), (loaded) => {
+      const change = changes.get(iri) as MessageChange;
+      const confirmTime = (stored: LoadedMail) => {
+        const current = find(stored, iri);
+        return (
+          inboxMember(current.folderIris) &&
+          current.snoozedUntil?.getTime() === snoozedUntil?.getTime()
+        );
+      };
+      const edit = (loaded: LoadedMail) => {
         const message = find(loaded, iri);
         from.clear();
-        if (ifPlaces && !matches(message, ifPlaces)) {
+        if (!stillMoved(message, change)) {
           // Another writer won the conditional save. Only take back our provisional
           // listings, and leave any folder the new message actually uses alone.
           plans.set(iri, planFor(root, message, {}));
           for (const folder of on) if (!message.folderIris.has(folder)) from.add(folder);
           return false;
         }
-        const { ifSnoozedUntil } = changes.get(iri) as MessageChange;
+        const { ifSnoozedUntil } = change;
         if (
+          !change.ifPlaces &&
           ifSnoozedUntil !== undefined &&
           (message.snoozedUntil?.getTime() !== ifSnoozedUntil?.getTime() ||
             !inboxMember(message.folderIris))
         )
           throw new MailError("conflict", 412);
         return apply(message, planned(iri), at, from);
-      });
+      };
+      await changeDocument(store, documentOf(iri), edit, false, timeOnly ? confirmTime : undefined);
     }),
   );
   // A later move can win while the folder itself is being saved. Recheck its membership
