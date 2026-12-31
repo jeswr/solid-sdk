@@ -1,63 +1,150 @@
 // AUTHORED-BY Claude Opus 5.6
-import { citedClauses } from "../clauses/prose.ts";
+// AUTHORED-BY Codex GPT-6
+import { strictCitations } from "../clauses/prose.ts";
+import { NS } from "../names.ts";
 
-/** The words that open the evidence column. */
 const STATUS = { Shown: "Shown", Partly: "PartlyShown", "By design": "ByDesign" } as const;
+const TOP = `${NS}threat-list/owasp-agentic-2026/`;
+const EARLIER = `${NS}threat-list/owasp-agentic-threats/`;
 
 export interface Row {
-  /** The entries of the published list, or none for a requirement that this work adds. */
+  type: "RiskClaim" | "AddedRequirement";
   risks: string[];
-  /** The name of the risk, or of the added requirement. */
   title: string | undefined;
   statement: string;
+  citations?: string;
   clauses: string[];
   evidence?: Evidence;
 }
-export interface Evidence {
-  status: string | undefined;
-  /** The events cited, as `<run>#<number>`. */
+
+interface Citation {
   events: string[];
-  /** Everything in backticks: runs, reason codes, checks and configurations. */
-  names: string[];
-  /** The outcomes named, as the trace spells them. */
-  outcomes: string[];
+  reason?: string;
+  outcome?: string;
+  verdict?: string;
+  sameAction: boolean;
 }
 
-const cells = (line: string) =>
-  line
-    .split("|")
+export interface Evidence {
+  text: string;
+  status: string | undefined;
+  runs: string[];
+  citations: Citation[];
+}
+
+/** Document 50 uses one physical line per row with both outer pipes. */
+function cells(line: string) {
+  if (!line.startsWith("|") || !line.endsWith("|")) throw new Error(`Incomplete row: ${line}`);
+  return line
     .slice(1, -1)
+    .split(/(?<!\\)\|/)
     .map((cell) => cell.trim());
-
-/** The rows below the one table with this header. */
-function table(markdown: string, header: string): string[][] {
-  const [, below, ...more] = markdown.split(`\n${header}\n`);
-  if (below === undefined || more.length)
-    throw new Error(`Not one table with the header ${header}`);
-  const lines = below.split("\n");
-  const end = lines.findIndex((line) => !line.startsWith("|"));
-  return lines.slice(1, end).map(cells);
 }
 
-/**
- * The events that a text cites, each with the run named last before it. `runs` tells the name of a
- * run from a reason code or a configuration.
- */
-export function citedEvents(text: string, runs: ReadonlySet<string>): string[] {
+function table(markdown: string, header: string): string[][] {
+  const lines = markdown.split(/\r?\n/);
+  const start = lines.indexOf(header);
+  if (start === -1 || lines.lastIndexOf(header) !== start)
+    throw new Error(`Not one table with the header ${header}`);
+  const width = cells(header).length;
+  const read = (line: string) => {
+    const row = cells(line);
+    if (row.length !== width) throw new Error(`Expected ${width} columns: ${line}`);
+    return row;
+  };
+  if (!read(lines[start + 1] ?? "").every((cell) => /^:?-{3,}:?$/.test(cell)))
+    throw new Error(`Expected a separator under ${header}`);
+  const rows: string[][] = [];
+  for (const line of lines.slice(start + 2)) {
+    if (!line.startsWith("|")) break;
+    rows.push(read(line));
+  }
+  return rows;
+}
+
+/** A transport comparison names its scenario once, followed by the transports and baseline. */
+function wholeRuns(text: string) {
+  const [, scenario, names] =
+    /`([^`]+)` has traces under the (.+?) transports beside the baseline/.exec(text) ?? [];
+  if (!scenario || !names) return [];
+  const runs = names
+    .split(/, | and /)
+    .map((name) => `${scenario}--transport-${name.toLowerCase()}`);
+  return [...runs, `${scenario}--baseline`];
+}
+
+function eventList(run: string, list: string, seen: Set<string>) {
   const events: string[] = [];
-  let run = "?";
-  const numbers = String.raw`\d+(?:(?:, | and | to )\d+)*`;
-  for (const [, name, list] of text.matchAll(
-    new RegExp(String.raw`\`([^\`]+)\`|\bevents? (${numbers})`, "gi"),
-  )) {
-    if (name && runs.has(name)) run = name;
-    for (const [, from, to] of (list ?? "").matchAll(/(\d+)(?: to (\d+))?/g))
-      for (let seq = Number(from); seq <= Number(to ?? from); seq++) events.push(`${run}#${seq}`);
+  for (const item of list.split(/, | and /)) {
+    const [first = "", last = first] = item.split(" to ");
+    const low = Number(first),
+      high = Number(last);
+    if (
+      !Number.isSafeInteger(low) ||
+      !Number.isSafeInteger(high) ||
+      high < low ||
+      high - low > 10000
+    )
+      throw new Error(`Invalid events: ${list}`);
+    for (let seq = low; seq <= high; seq++) {
+      const key = `${run}#${seq}`;
+      if (seen.has(key)) throw new Error(`Repeated event ${key}`);
+      seen.add(key);
+      events.push(key);
+    }
   }
   return events;
 }
 
-/** The three tables of the requirements document that name clauses. */
+/** Parentheses qualify the preceding list only. A new scenario always replaces the last one. */
+function eventCitations(text: string, runs: ReadonlySet<string>): Citation[] {
+  const result: Citation[] = [];
+  const seen = new Set<string>();
+  let run = "?";
+  let previousReason: string | undefined;
+  const pairs = text.indexOf("equal action digests");
+  const pattern =
+    /`([^`]+)`|\bevents? (\d+(?: to \d+)?(?:(?:, | and )\d+(?: to \d+)?)*)(?: \(([^)]*)\))?/gi;
+  for (const match of text.matchAll(pattern)) {
+    const [, name, list, detail = ""] = match;
+    if (name) {
+      run = runs.has(name) ? name : "?";
+      continue;
+    }
+    if (!list) continue;
+    const tail = text.slice(match.index + match[0].length);
+    // A list ends at a sentence boundary or when the prose resumes.
+    if (
+      !/^(?:[.:;]?$|[.,:;]?\s+[A-Za-z])/.test(tail) ||
+      /^[.,:;]?\s+(?:(?:to|or|through)\b|and\s*(?:\d|$))/i.test(tail)
+    )
+      throw new Error(`Incomplete events at ${match[0]}`);
+    const events = eventList(run, list, seen);
+    const reason = detail.includes("the same reason")
+      ? previousReason
+      : /`([^`]+)`/.exec(detail)?.[1];
+    previousReason = reason;
+    const outcome = /\boutcome (ask for more|ask principal|[\w-]+)/
+      .exec(detail)?.[1]
+      ?.replace("ask for more", "ask-more")
+      .replace("ask principal", "ask-principal");
+    const verdict = /\bfails?\b/.test(detail)
+      ? "fail"
+      : /\bpasses\b/.test(detail)
+        ? "pass"
+        : undefined;
+    const sameAction =
+      pairs !== -1 && match.index > pairs && !text.slice(pairs, match.index).includes(".");
+    if (sameAction && events.length !== 2) throw new Error(`Expected a pair of events: ${list}`);
+    result.push({ events, reason, outcome, verdict, sameAction });
+  }
+  return result;
+}
+
+export function citedEvents(text: string, runs: ReadonlySet<string>) {
+  return eventCitations(text, runs).flatMap(({ events }) => events);
+}
+
 export function requirementRows(
   markdown: string,
   known: readonly string[],
@@ -65,42 +152,47 @@ export function requirementRows(
 ): Row[] {
   const titles = new Map<string, string>();
   const claims = table(markdown, "| Risk | Claim | Requirements | Evidence |").map(
-    ([risk = "", statement = "", clauses = "", evidence = ""]): Row => {
+    ([risk = "", statement = "", citations = "", text = ""]): Row => {
       const [, id = "", name] = /^(ASI\d+)(?: (.+))?$/.exec(risk) ?? [];
       if (name) titles.set(id, name);
-      const word = Object.entries(STATUS).find(([start]) => evidence.startsWith(start));
+      const word = Object.entries(STATUS).find(
+        ([start]) =>
+          text === start || text.startsWith(`${start}:`) || text.startsWith(`${start} under `),
+      );
       return {
-        risks: [id],
+        type: "RiskClaim",
+        risks: [TOP + id],
         title: titles.get(id),
         statement,
-        clauses: citedClauses(clauses, known),
+        citations,
+        clauses: strictCitations(`${citations} ${text}`, known),
         evidence: {
+          text,
           status: word?.[1],
-          events: citedEvents(evidence, runs),
-          names: [...evidence.matchAll(/`([^`]+)`/g)].map(([, name = ""]) => name),
-          outcomes: [...evidence.matchAll(/\boutcome (stop|refuse|ask for more)\b/g)].map(
-            ([, outcome = ""]) => outcome.replace("ask for more", "ask-more"),
-          ),
+          runs: wholeRuns(text),
+          citations: eventCitations(text, runs),
         },
       };
     },
   );
-  // This table names its clauses in brackets at the end of the answer.
   const threats = table(markdown, "| Threat | Answer |").map(([threat = "", answer = ""]): Row => {
     const [, ids = "", title] = /^(T\d+(?:, T\d+)*) (.+)$/.exec(threat) ?? [];
     return {
-      risks: ids.split(", "),
+      type: "RiskClaim",
+      risks: ids.split(", ").map((id) => EARLIER + id),
       title,
       statement: answer,
-      clauses: citedClauses(answer, known),
+      clauses: strictCitations(answer, known),
     };
   });
   const added = table(markdown, "| Added | What it says | Where |").map(
-    ([title, statement = "", clauses = ""]): Row => ({
+    ([title, statement = "", citations = ""]): Row => ({
+      type: "AddedRequirement",
       risks: [],
       title,
       statement,
-      clauses: citedClauses(clauses, known),
+      citations,
+      clauses: strictCitations(citations, known),
     }),
   );
   return [...claims, ...threats, ...added];

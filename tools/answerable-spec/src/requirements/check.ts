@@ -1,170 +1,162 @@
 // AUTHORED-BY Claude Opus 5.6
-import { DataFactory, type Store } from "n3";
+// AUTHORED-BY Codex GPT-6
+import type { Store } from "n3";
 import type { Context, Finding } from "../model.ts";
-import { ANS, NS, RDF, RDFS, SKOS } from "../names.ts";
+import { ANS, NS, RDF, RDFS } from "../names.ts";
+import { eventCode, fields } from "./graph.ts";
 import { type Row, requirementRows } from "./table.ts";
+import { eventInventory } from "./traces.ts";
 
-const { namedNode } = DataFactory;
-const TRACES = "packages/agent-reference/traces";
-const BASELINE = "--baseline";
+export { compareTraces, hasTraces } from "./traces.ts";
 
-interface TraceEvent {
-  seq: number;
-  kind: string;
-  check?: string;
-  verdict?: string;
-  reason?: string;
-  outcome?: string;
-  actionDigest?: string;
+const key = ({
+  type,
+  risks,
+  title,
+  statement,
+}: Pick<Row, "type" | "risks" | "title" | "statement">) =>
+  JSON.stringify([type, risks.toSorted(), title, statement]);
+
+function recordedEvents(data: Store, findings: Finding[]) {
+  const events = new Map<
+    string,
+    {
+      key: string;
+      kind?: string;
+      reason?: string;
+      verdict?: string;
+      outcome?: string;
+      same: string[];
+    }
+  >();
+  for (const iri of eventInventory(data, findings)) {
+    const read = fields(data, iri, findings);
+    const file = read.text(`${ANS}traceFile`) ?? "";
+    const run = file.replace(/--baseline$/, "");
+    const seq = read.integer("eventNumber");
+    if (!file.endsWith("--baseline") || iri !== `${NS}recorded-event/${run}_${seq}`)
+      findings.push({
+        where: iri,
+        what: "events must identify their scenario and baseline sequence",
+      });
+    const kind = read.text(`${ANS}eventKind`);
+    if (!kind || !/^[0-9a-f]{64}$/.test(read.text(`${ANS}eventIdentity`) ?? ""))
+      findings.push({ where: iri, what: "expected an event kind and identity" });
+    const code = (property: string) => eventCode(data, iri, property, findings);
+    code("eventCheck");
+    events.set(iri, {
+      key: `${run}#${seq}`,
+      kind,
+      reason: code("eventReason"),
+      verdict: code("eventVerdict"),
+      outcome: code("eventOutcome"),
+      same: read.iris("sameActionAs"),
+    });
+  }
+  return events;
 }
 
-/** What a recorded event has to state for each property, by the name the trace uses. */
-const FIELDS = {
-  eventCheck: "check",
-  eventVerdict: "verdict",
-  eventReason: "reason",
-  eventOutcome: "outcome",
-} as const;
-
-const values = (data: Store, subject: string, property: string) =>
-  data.getObjects(subject, property, null).map((term) => term.value);
-const all = (data: Store, type: string) =>
-  data.getSubjects(`${RDF}type`, ANS + type, null).map((term) => term.value);
-const list = (items: Iterable<string>) => [...new Set(items)].sort().join(", ") || "none";
-const local = (iri: string) => iri.slice(iri.lastIndexOf("/") + 1).replace(ANS, "");
-
-/** A code of a closed list, as a trace and the text print it. */
-const notation = (data: Store, code: string) => values(data, code, `${SKOS}notation`)[0] ?? code;
-
-const eventKey = (data: Store, event: string) =>
-  `${(values(data, event, `${ANS}traceFile`)[0] ?? "").replace(BASELINE, "")}#${values(data, event, `${ANS}eventNumber`)[0]}`;
-
-/** An entry of the RDF in the same form as a row of the text, and what its events say. */
-function entry(data: Store, iri: string): Row & { codes: string[]; outcomes: string[] } {
-  const risks = values(data, iri, `${ANS}answersRisk`);
-  const events = values(data, iri, `${ANS}evidenceEvent`);
-  const codes = (property: string) =>
-    events.flatMap((event) =>
-      values(data, event, ANS + property).map((code) => notation(data, code)),
-    );
-  const status = values(data, iri, `${ANS}evidenceStatus`)[0];
-  return {
-    risks: risks.map(local),
-    title: values(data, risks[0] ?? iri, `${RDFS}label`)[0],
-    statement: values(data, iri, `${ANS}statement`)[0] ?? "",
-    clauses: values(data, iri, `${ANS}reliesOnClause`).map(local),
-    ...(status && {
-      evidence: {
-        status: status.slice(ANS.length),
-        events: events.map((event) => eventKey(data, event)),
-        names: [],
-        outcomes: [],
-      },
-    }),
-    codes: codes("eventReason"),
-    outcomes: codes("eventOutcome"),
+function compareRow(
+  data: Store,
+  iri: string,
+  row: Row,
+  events: ReturnType<typeof recordedEvents>,
+  findings: Finding[],
+) {
+  const where = iri.slice(NS.length);
+  const given = fields(data, iri, findings);
+  const fail = (what: string) => findings.push({ where, what });
+  const compare = (what: string, text: string[], rdf: string[]) => {
+    if (JSON.stringify(text.toSorted()) !== JSON.stringify(rdf.toSorted()))
+      fail(`${what}: the text has ${text.join(", ")}, the RDF ${rdf.join(", ")}`);
   };
+  compare(
+    "clauses",
+    row.clauses.map((id) => `${NS}clause/${id}`),
+    given.iris("reliesOnClause"),
+  );
+  if (row.citations !== given.text(`${ANS}citationText`, true))
+    fail("the clauses and their qualifications differ");
+  const evidence = row.evidence;
+  if (evidence?.text !== given.text(`${ANS}evidenceText`, true))
+    fail(`evidence differs from the text: ${evidence?.text}`);
+  if ((evidence && ANS + evidence.status) !== given.iri("evidenceStatus"))
+    fail("the evidence status differs");
+  compare("whole runs", evidence?.runs ?? [], given.literals("traceFile"));
+  const links = given.iris("evidenceEvent");
+  const cited = new Map(links.map((link) => [events.get(link)?.key, link]));
+  compare(
+    "events",
+    evidence?.citations.flatMap(({ events }) => events) ?? [],
+    links.map((link) => events.get(link)?.key ?? "?"),
+  );
+  for (const citation of evidence?.citations ?? []) {
+    const group = citation.events.map((key) => events.get(cited.get(key) ?? ""));
+    const { reason, verdict, outcome } = citation;
+    const at = citation.events.join(", ");
+    if (verdict) {
+      const check = group.find((event) => event?.kind === "check");
+      if (check?.verdict !== verdict || (reason && check.reason !== reason))
+        fail(`expected verdict ${verdict} with reason ${reason} at ${at}`);
+    } else if (reason && !group.some((event) => event?.reason === reason)) {
+      fail(`expected reason ${reason} at ${at}`);
+    }
+    if (outcome) {
+      const decision = group.find((event) => event?.kind === "decision");
+      if (decision?.outcome !== outcome || (reason && decision.reason !== reason))
+        fail(`expected outcome ${outcome} with reason ${reason} at ${at}`);
+    }
+    if (citation.sameAction && !group[0]?.same.includes(cited.get(citation.events[1]) ?? ""))
+      fail(`expected sameActionAs for ${citation.events.join(", ")}`);
+  }
 }
 
-const key = ({ risks, title, statement }: Row) => `${list(risks)} | ${title} | ${statement}`;
-
-/** The entries of the RDF and the rows of the text say the same. */
+/** Every entry has one row in the right table and vice versa. */
 export function compareRows(context: Context, markdown: string, known: readonly string[]) {
   const { data } = context;
   const findings: Finding[] = [];
-  const files = [...data.match(null, namedNode(`${ANS}traceFile`), null)].map(
-    ({ object }) => object.value,
-  );
-  const runs = new Set(files.map((file) => file.replace(BASELINE, "")));
-  const reasons = new Set(
-    data
-      .getSubjects(`${SKOS}inScheme`, `${NS}reason-codes`, null)
-      .map(({ value }) => notation(data, value)),
-  );
-  const rows = requirementRows(markdown, known, runs);
+  const events = recordedEvents(data, findings);
+  const runs = new Set([...events.values()].map(({ key }) => key.slice(0, key.lastIndexOf("#"))));
+  let rows: Row[];
+  try {
+    rows = requirementRows(markdown, known, runs);
+  } catch (error) {
+    return {
+      findings: [...findings, { where: "tables", what: (error as Error).message }],
+      rows: 0,
+    };
+  }
   const open = new Map(rows.map((row) => [key(row), row]));
   if (open.size !== rows.length) findings.push({ where: "tables", what: "print a row twice" });
-  for (const iri of [...all(data, "RiskClaim"), ...all(data, "AddedRequirement")]) {
-    const given = entry(data, iri);
-    const row = open.get(key(given));
-    const where = iri.slice(NS.length);
-    if (!row) {
-      findings.push({ where, what: `no row prints: ${key(given)}` });
-      continue;
+  const subjects = new Set<string>();
+  for (const type of ["RiskClaim", "AddedRequirement"] as const) {
+    for (const term of data.getSubjects(`${RDF}type`, ANS + type, null)) {
+      const iri = term.value;
+      const where = iri.slice(NS.length);
+      const prefix = type === "RiskClaim" ? "risk-claim/" : "added-requirement/";
+      if (term.termType !== "NamedNode" || !iri.startsWith(NS + prefix) || subjects.has(iri))
+        findings.push({ where, what: "expected one entry in the corresponding table" });
+      subjects.add(iri);
+      const given = fields(data, iri, findings);
+      const risks = given.iris("answersRisk");
+      const labels = (risks.length ? risks : [iri]).map((subject) =>
+        fields(data, subject, findings).text(`${RDFS}label`),
+      );
+      const id = key({
+        type,
+        risks,
+        title: labels[0],
+        statement: given.text(`${ANS}statement`) ?? "",
+      });
+      const row = open.get(id);
+      if (!row || labels.some((title) => title !== row.title)) {
+        findings.push({ where, what: `no row prints: ${id}` });
+        continue;
+      }
+      open.delete(id);
+      compareRow(data, iri, row, events, findings);
     }
-    open.delete(key(given));
-    const compare = (what: string, text: Iterable<string>, rdf: Iterable<string>) => {
-      if (list(text) !== list(rdf))
-        findings.push({ where, what: `${what}: the text has ${list(text)}, the RDF ${list(rdf)}` });
-    };
-    compare("clauses", row.clauses, given.clauses);
-    if (!row.evidence && !given.evidence) continue;
-    compare("status", [row.evidence?.status ?? "?"], [given.evidence?.status ?? "?"]);
-    compare("events", row.evidence?.events ?? [], given.evidence?.events ?? []);
-    for (const name of row.evidence?.names ?? [])
-      if (reasons.has(name) && !given.codes.includes(name))
-        findings.push({ where, what: `no event of the RDF has the reason ${name}` });
-    for (const outcome of row.evidence?.outcomes ?? [])
-      if (!given.outcomes.includes(outcome))
-        findings.push({ where, what: `no event of the RDF has the outcome ${outcome}` });
   }
   for (const row of open.keys()) findings.push({ where: "text", what: `not in the RDF: ${row}` });
   return { findings, rows: rows.length };
 }
-
-/** Each recorded event says what the committed trace holds at its number. */
-export function compareTraces(context: Context) {
-  const { data } = context;
-  const findings: Finding[] = [];
-  const traces = new Map<string, Map<number, TraceEvent>>();
-  const open = (name: string) => {
-    let events = traces.get(name);
-    if (!events) {
-      const { events: recorded } = JSON.parse(context.read(`${TRACES}/${name}.json`)) as {
-        events: TraceEvent[];
-      };
-      events = new Map(recorded.map((event) => [event.seq, event]));
-      traces.set(name, events);
-    }
-    return events;
-  };
-  const recorded = (event: string) => {
-    const [name = "", number] = [
-      ...values(data, event, `${ANS}traceFile`),
-      ...values(data, event, `${ANS}eventNumber`),
-    ];
-    return open(name).get(Number(number));
-  };
-  for (const { object } of data.match(null, namedNode(`${ANS}traceFile`), null))
-    if (!context.exists(`${TRACES}/${object.value}.json`))
-      findings.push({ where: object.value, what: "is not a committed trace" });
-  if (findings.length) return { findings, events: 0 };
-
-  const events = all(data, "RecordedEvent");
-  for (const event of events) {
-    const where = local(event);
-    const found = recorded(event);
-    if (!found) {
-      findings.push({ where, what: "the trace has no event with this number" });
-      continue;
-    }
-    const differ = (what: string, trace: string | undefined, rdf: string | undefined) => {
-      if (trace !== rdf)
-        findings.push({ where, what: `${what}: the trace has ${trace}, the RDF ${rdf}` });
-    };
-    differ("kind", found.kind, values(data, event, `${ANS}eventKind`)[0]);
-    for (const [property, field] of Object.entries(FIELDS)) {
-      // A decision repeats the verdict of the check that decided it. The RDF has its outcome.
-      if (field === "verdict" && found.kind !== "check") continue;
-      const [code] = values(data, event, ANS + property);
-      differ(field, found[field], code && notation(data, code));
-    }
-    for (const other of values(data, event, `${ANS}sameActionAs`))
-      if (!found.actionDigest || recorded(other)?.actionDigest !== found.actionDigest)
-        findings.push({ where, what: `does not carry the action digest of ${local(other)}` });
-  }
-  return { findings, events: events.length };
-}
-
-/** False where the recorded runs were not checked out, as in some jobs of CI. */
-export const hasTraces = (context: Context) => context.list(`${TRACES}/*.json`).length > 0;

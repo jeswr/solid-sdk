@@ -1,29 +1,31 @@
 // AUTHORED-BY Claude Opus 5.6
-import { citedClauses, split } from "../clauses/prose.ts";
+// AUTHORED-BY Codex GPT-6
+import { strictCitations } from "../clauses/prose.ts";
 import { printedClauses } from "../ids.ts";
 import type { Finding, Part } from "../model.ts";
 import { SPECS } from "../names.ts";
 
-/**
- * Every clause that any sentence of any document names is printed somewhere. This is all there is
- * to check in the documents that explain and set no requirement, because they have no clauses.
- */
+// Threat model entries, external identifiers and bibliographic references also carry numbers.
+const otherIdentifier = /^(?:(?:ADV|ASM|G|TH|CAIP|EIP|GPT|SHA|UTF)-\d+|(?:ESD-TR|JCS)-\d+-\d+)$/;
+
+/** Check clause identifiers and ranges in the documents, including those with no clauses. */
 const part: Part = {
   name: "citations",
   run(context) {
     const known = [...printedClauses(context)];
-    const printed = new Set(known);
-    const families = new Set(known.map((id) => split(id).prefix));
     const findings: Finding[] = [];
     let count = 0;
     const files = context.list(`${SPECS}/*.md`);
-    for (const file of files)
-      for (const id of citedClauses(context.read(file), known)) {
-        if (!families.has(split(id).prefix)) continue;
-        count += 1;
-        if (!printed.has(id))
-          findings.push({ where: file, what: `names ${id}, which no document prints` });
-      }
+    for (const file of files) {
+      const messages = new Set<string>();
+      const ids = strictCitations(context.read(file), known, {
+        other: (id) =>
+          otherIdentifier.test(id) || (file.endsWith("/21-trust-roots.md") && /^K-[1-4]$/.test(id)),
+        report: (message) => messages.add(message),
+      });
+      count += ids.length;
+      for (const what of messages) findings.push({ where: file, what });
+    }
     return { findings, notes: [`${count} clauses named in ${files.length} documents`] };
   },
 };

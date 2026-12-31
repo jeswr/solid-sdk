@@ -1,4 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
+import { byNumber } from "../ids.ts";
 
 export interface ProseClause {
   id: string;
@@ -66,6 +68,62 @@ export function citedClauses(text: string, known: readonly string[]): string[] {
     for (const item of known) {
       const { prefix, number } = split(item);
       if (prefix === low.prefix && number >= low.number && number <= high.number) cited.add(item);
+    }
+  }
+  return [...cited];
+}
+
+/**
+ * Check explicit citations against the printed inventory. A table cell needs an answer or an
+ * error. For a whole document the caller also identifies other numbering schemes and collects
+ * all the findings. Keep this separate from the projection used to generate clause graphs.
+ */
+export function strictCitations(
+  text: string,
+  known: readonly string[],
+  prose?: { other(id: string): boolean; report(message: string): void },
+): string[] {
+  const printed = new Set(known);
+  const cited = new Set<string>();
+  const report = (message: string) => {
+    if (!prose) throw new Error(message);
+    prose.report(message);
+  };
+  const plain = text.replaceAll("`", "");
+  for (const match of plain.matchAll(/\b[A-Z]+(?:-[A-Z]+)*-\d[\w-]*/g)) {
+    const from = match[0];
+    if (!printed.has(from)) {
+      if (!prose?.other(from)) report(`names ${from}, which no document prints`);
+      continue;
+    }
+    cited.add(from);
+    const rest = plain.slice(match.index + from.length);
+    const alternative = /^\s*(?:through\b|[-–—…]|\.\.)\s*(?:[A-Z]+(?:-[A-Z]+)*-)?\d+[a-z]?/.exec(
+      rest,
+    );
+    if (alternative) report(`invalid clause range ${from}${alternative[0]}`);
+    const to = /^\s+to\b\s*([\w-]*)/.exec(rest)?.[1];
+    // "Apply TA-11 to it" is prose.
+    if (to === undefined || /^[a-z]/.test(to)) continue;
+    const low = split(from);
+    const high = split(to);
+    if (!printed.has(to) || low.prefix !== high.prefix || byNumber(from, to) >= 0) {
+      report(`invalid clause range ${from} to ${to}`);
+      continue;
+    }
+    // Integer labels are consecutive. Lettered additions follow the printed inventory.
+    const members = known.filter(
+      (id) => split(id).prefix === low.prefix && byNumber(from, id) < 0 && byNumber(id, to) <= 0,
+    );
+    let previous = low.number;
+    for (const id of members.sort(byNumber)) {
+      const { number } = split(id);
+      if (number > previous && id !== `${low.prefix}-${previous + 1}`)
+        report(
+          `range ${from} to ${to} names ${low.prefix}-${previous + 1}, which no document prints`,
+        );
+      previous = number;
+      cited.add(id);
     }
   }
   return [...cited];

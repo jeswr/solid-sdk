@@ -53,3 +53,36 @@ ans:eventOutcome a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Event 
 ans:sameActionAs a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Same action as" ;
     rdfs:comment "Another event of the same trace that has to carry the same action digest." ;
     rdfs:domain ans:RecordedEvent ; rdfs:range ans:RecordedEvent .
+
+ans:citationText a rdf:Property;
+    vs:term_status "unstable";
+    rdfs:label "Citation text";
+    rdfs:comment "The complete text of a Requirements or Where cell in document 50, including qualifications.";
+    rdfs:range xsd:string.
+
+ans:evidenceText a rdf:Property;
+    vs:term_status "unstable";
+    rdfs:label "Evidence text";
+    rdfs:comment "The complete text of an Evidence cell in document 50, including qualifications.";
+    rdfs:domain ans:RiskClaim;
+    rdfs:range xsd:string.
+
+ans:eventIdentity a rdf:Property;
+    vs:term_status "unstable";
+    rdfs:label "Recorded event identity";
+    rdfs:comment "Lowercase SHA-256 hex of the event as JSON with object keys sorted recursively, using the specification tool's JSON serialization.";
+    rdfs:domain ans:RecordedEvent;
+    rdfs:range xsd:string.
+
+ans:eventCheck rdfs:range <http://www.w3.org/2004/02/skos/core#Concept>;
+    rdfs:seeAlso <https://answerableagents.org/ns/checks>.
+
+ans:eventVerdict rdfs:range <http://www.w3.org/2004/02/skos/core#Concept>;
+    rdfs:seeAlso <https://answerableagents.org/ns/verdicts>.
+
+ans:eventReason rdfs:range <http://www.w3.org/2004/02/skos/core#Concept>;
+    rdfs:seeAlso <https://answerableagents.org/ns/reason-codes>.
+
+ans:eventOutcome rdfs:range <http://www.w3.org/2004/02/skos/core#Concept>;
+    rdfs:seeAlso <https://answerableagents.org/ns/outcomes>;
+    rdfs:subPropertyOf ans:outcome.
