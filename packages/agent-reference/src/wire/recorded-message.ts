@@ -58,6 +58,11 @@ function decodeRecordedProof(
   }
 }
 
+/** The recorded packet as it was received, for a comparison that needs no new verification. */
+export function recordedPacket(proof: string): MessagePacket | undefined {
+  return decodeRecordedProof(proof)?.packet;
+}
+
 async function verifyDecodedProof(
   proof: string,
   packet: MessagePacket | undefined,

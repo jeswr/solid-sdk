@@ -3677,11 +3677,14 @@ describe("inbound trust roots", () => {
       "replyWithheld",
       "mayAcknowledge",
       "agreementMessages",
+      "collectKept",
       "answeredMessage",
       "holdsForAgreementUnder",
       "messageProgress",
       "owedCommitments",
       "waitingAnswers",
+      "commitment",
+      "conversationsWithoutReceipt",
     ] as const;
     const unsupported = [
       "reloadMandate",
@@ -3825,8 +3828,13 @@ describe("inbound trust roots", () => {
     expect(runtime.holdsForAgreement).toBe(false);
     expect(runtime.holdsForAgreementUnder(CONFIG_WEBID)).toBe(false);
     expect(runtime.agreementMessages()).toEqual([]);
+    const kept = new Set<string>();
+    expect(await runtime.collectKept(kept, async () => "done")).toBe("done");
+    expect([...kept]).toEqual([]);
     expect(runtime.owedCommitments()).toEqual([]);
     expect(runtime.waitingAnswers()).toEqual([]);
+    expect(runtime.conversationsWithoutReceipt()).toEqual([]);
+    expect(runtime.commitment(f.message().id)).toBeUndefined();
     expect(runtime.answeredMessage(f.message().id)).toBeUndefined();
     expect(runtime.messageProgress(f.message().id)).toEqual({ state: "absent" });
   });

@@ -10,6 +10,7 @@ import type { AgentRuntime, OutboundMessage, StepResult } from "../runtime/agent
 import { respondWithReplies, type TransmitResult, wireDigest } from "../runtime/transmission.js";
 import { carriageBytes, DOCUMENT_MEDIA_TYPE, LEGACY_MEDIA_TYPE } from "../wire/carriage.js";
 import type { ByteMessage } from "./bytes.js";
+import { declinesReceipt } from "./receipt.js";
 
 type IncomingMessage = import("../platform/index.js").IncomingMessage;
 type ServerResponse = import("../platform/index.js").ServerResponse;
@@ -136,7 +137,9 @@ function requestFrame(head: RequestHead, maxBytes: number) {
 type DirectHttpRuntime = Pick<
   AgentRuntime,
   "receive" | "endpointsFor" | "replyWithheld" | "transmit"
->;
+> &
+  /** Needed under version 0.2 of the agreement rules, to see that a peer did not take a receipt. */
+  Partial<Pick<AgentRuntime, "commitment">>;
 
 export interface DirectHttpOptions {
   readonly maxEnvelopeBytes?: number;
@@ -327,9 +330,16 @@ export class DirectHttpBinding {
                   lastCheck();
                   attempted = true;
                 });
-              this.responseMediaType(received);
+              const mediaType = this.responseMediaType(received);
               if (received.status === 200 || received.status === 202) {
                 response = received;
+                const { body } = received;
+                if (
+                  mediaType &&
+                  body.byteLength > 0 &&
+                  (await declinesReceipt(this.runtime, out.id, () => ({ bytes: body, mediaType })))
+                )
+                  return { outcome: "rejected", detail: "The peer did not take the receipt" };
                 return { outcome: "accepted", providerRef: `direct-http:${received.status}` };
               }
               if ((received.status >= 300 && received.status < 500) || received.status === 503) {
