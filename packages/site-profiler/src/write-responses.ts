@@ -156,29 +156,30 @@ export function learnWriteResponses(
       // A script-only landing can use a learned, witnessed identity read instead.
       let readBack: WriteResponsePolicy["readBack"];
       if (!read && !reads.length && identity) {
-        outer: for (const candidate of learnedOperations) {
-          const ex = candidate.extraction;
+        // The first answer that shows the item decides, not the place of an operation in the list.
+        outer: for (const follow of trace) {
           if (
-            candidate.effect !== "read" ||
-            candidate.request.method !== "GET" ||
-            !ex ||
-            ex.itemType !== createdObjectType(op)
+            follow.seq <= current.seq ||
+            follow.blocked ||
+            follow.bodyTruncated ||
+            follow.status === undefined ||
+            follow.status < 200 ||
+            follow.status >= 300 ||
+            !follow.bodySample ||
+            failedPage(follow) ||
+            !(
+              follow.phase === "crawl" ||
+              (follow.phase === "demonstration" && follow.demonstration === write.demonstration)
+            )
           )
             continue;
-          for (const follow of trace) {
+          for (const candidate of learnedOperations) {
+            const ex = candidate.extraction;
             if (
-              follow.seq <= current.seq ||
-              follow.blocked ||
-              follow.bodyTruncated ||
-              follow.status === undefined ||
-              follow.status < 200 ||
-              follow.status >= 300 ||
-              !follow.bodySample ||
-              failedPage(follow) ||
-              !(
-                follow.phase === "crawl" ||
-                (follow.phase === "demonstration" && follow.demonstration === write.demonstration)
-              )
+              candidate.effect !== "read" ||
+              candidate.request.method !== "GET" ||
+              !ex ||
+              ex.itemType !== createdObjectType(op)
             )
               continue;
             const values = matchRequest(candidate.request, follow);

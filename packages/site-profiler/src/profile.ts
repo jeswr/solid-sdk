@@ -29,7 +29,7 @@ import { learnIdentityLinks } from "./identity-links.js";
 import { heuristicLabeller, isLoginCandidate } from "./labeller.js";
 import { type LoginObservation, performLogin, probeCandidates, refreshInfo } from "./login.js";
 import { addNavigationInputs } from "./navigation-inputs.js";
-import { buildOperation } from "./operations.js";
+import { buildOperation, distinguishIds } from "./operations.js";
 import { Recorder } from "./recorder.js";
 import { analyseScripts } from "./scripts.js";
 import { learnFilterSelections } from "./selection.js";
@@ -576,6 +576,12 @@ export async function profileSite(options: ProfileOptions): Promise<ProfileResul
           }
         }
       }
+    }
+
+    for (const [old, id] of distinguishIds(modelId, operations, usedIds)) {
+      const candidate = opCandidate.get(old);
+      opCandidate.delete(old);
+      if (candidate) opCandidate.set(id, candidate);
     }
 
     learnIdentityLinks(operations, recorder.trace, origin);

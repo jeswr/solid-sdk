@@ -307,7 +307,8 @@ and warning echoes are in `test/review-r9.test.ts`.
 
 The profiler puts what it learned about a write's answer into the operation, as `writeResponse`.
 The model's RDF keeps it, so `createExecutor({ model, sessions })` needs nothing else. The result's
-`writeResponses` holds the same policies by operation ID. Policies never enter the planner catalogue.
+`writeResponses` holds the policies by operation ID too, also one that the model's checks refused
+and that the model therefore leaves out. Policies never enter the planner catalogue.
 
 Created-identity policies are learned only from demonstration writes with a complete, witnessed redirect chain.
 The recorder links each redirect request to its actual parent; a later GET of the same URL is

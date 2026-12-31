@@ -4,6 +4,7 @@
 // Turns a labelled endpoint candidate into a contract Operation: parameters mapped onto property
 // paths of the RDF action node, the request template, CSRF rules, extraction and provenance.
 
+import { createHash } from "node:crypto";
 import {
   type Extraction,
   endpointItemType,
@@ -231,12 +232,44 @@ export interface OperationContext {
   sessionCookies: string[];
 }
 
-export function operationId(modelId: string, label: string, used: Set<string>): string {
-  const base = `${modelId}#${slug(label)}`;
+export function operationId(
+  modelId: string,
+  label: string,
+  used: Set<string>,
+  mark?: string,
+): string {
+  const base = `${modelId}#${slug(label)}${mark ? `-${mark}` : ""}`;
   let id = base;
   for (let n = 2; used.has(id); n++) id = `${base}-${n}`;
   used.add(id);
   return id;
+}
+
+/**
+ * Operations with the same label get an ID that names their endpoint and not their place in a list.
+ * A saved ID then finds the endpoint it was made for, or nothing. Returns each new ID by its old one.
+ */
+export function distinguishIds(
+  modelId: string,
+  operations: Operation[],
+  used: Set<string>,
+): Map<string, string> {
+  const renamed = new Map<string, string>();
+  const groups = new Map<string, Operation[]>();
+  for (const op of operations)
+    groups.set(slug(op.label), [...(groups.get(slug(op.label)) ?? []), op]);
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    for (const op of group) {
+      const { method, urlTemplate, contentType } = op.request;
+      const endpoint = [method, urlTemplate, contentType, op.actionType, op.extraction?.itemType];
+      const mark = createHash("sha256").update(JSON.stringify(endpoint)).digest("hex").slice(0, 8);
+      const old = op.id;
+      op.id = operationId(modelId, op.label, used, mark);
+      renamed.set(old, op.id);
+    }
+  }
+  return renamed;
 }
 
 /** Build an Operation for a labelled candidate. */

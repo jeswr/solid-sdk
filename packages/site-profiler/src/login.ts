@@ -311,13 +311,15 @@ export function probeCandidates(
 
 /**
  * Bearer token refresh info from candidates: an endpoint taking refresh_token. Pointers default to
- * the RFC 6749 names, or follow a sampled response's keys when there is one.
+ * the RFC 6749 names, or follow a sampled response's keys when there is one. A token must not go
+ * to an endpoint that only looks right, so two of them give no refresh.
  */
 export function refreshInfo(candidates: EndpointCandidate[]): LoginRoute["refresh"] | undefined {
-  const c = candidates.find(
+  const found = candidates.filter(
     (x) => x.method === "POST" && x.params.some((p) => /^refresh_?token$/i.test(p.name)),
   );
-  if (!c) return undefined;
+  const c = found.find((x) => x.samples.some((s) => s.bodySample)) ?? found[0];
+  if (!c || found.some((x) => x.urlTemplate !== c.urlTemplate)) return undefined;
   let tokenPointer = "/access_token";
   let expiresInPointer = "/expires_in";
   const sample = c.samples.find((s) => s.bodySample)?.bodySample;

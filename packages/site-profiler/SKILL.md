@@ -111,9 +111,9 @@ Learn response policies (`Operation.writeResponse`) only from exact recorder-lin
 chains; never infer a hop from URL coincidence. Reject off-origin, missing, incomplete and
 conflicting witnesses. Creation rejects alert/validation regions; existing-item policies
 require runtime effect verification. Slot only response identity and declared whole path inputs.
-Return the witnessed redirect count, final status and successful landing extraction next to the
-model. Hosts must carry this separate artifact through RDF round trips; persistence into sab:
-requires a future generated-contract change. A landing collection proves no created identity.
+Store the witnessed redirect count, final status and successful landing extraction in the model,
+which keeps them through RDF round trips. The `writeResponses` map of the result repeats them for
+older hosts, and also holds a policy that the model's own checks refused. A landing collection proves no created identity.
 
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 Check full witnessed HTML/JSON for error/validation pages before truncating recorder samples.
