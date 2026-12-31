@@ -4,7 +4,17 @@ import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
 import { MAX_SOLIDOS_VERSIONS, solidOsVersions } from "./messages";
 import { roomContainer, roomIndex } from "./paths";
-import { ChatNode, consistentAuthor, NS, propertyCount, readRefs, singleRef } from "./rdf";
+import {
+  ChatNode,
+  consistentAuthor,
+  NS,
+  propertyCount,
+  RDF_TYPE,
+  readRefs,
+  readText,
+  singleRef,
+} from "./rdf";
+import { isReactionEmoji, type Reaction } from "./reactions";
 import { ChatModelError, httpIri, text } from "./validation";
 
 const MESSAGE = `${NS.WF}message`;
@@ -103,4 +113,99 @@ export function solidOsThread(
   for (const store of [root, message])
     new ChatNode(thread, store, DataFactory).refs(`${NS.SIOC}has_member`).add(id);
   return new Store([...root].filter((quad) => !dataset.has(quad)));
+}
+
+// solid-ui 5.1.0 chat/messageTools.js:41–70,90–117,224–261. Its vocabulary
+// uses HTTP. The shared accessors also accept HTTPS on read.
+const SCHEMA = "http://schema.org/";
+const ACTIONS = new Map([
+  ["AgreeAction", "👍"],
+  ["DisagreeAction", "👎"],
+  ["EndorseAction", "⭐️"],
+  ["LikeAction", "❤️"],
+]);
+const CONTENT = `${NS.SIOC}content`;
+
+/** Attach actions on any version to the visible original. Never follow an action out of the day. */
+function* actions(dataset: DatasetCore, subject: string, versions: string[]) {
+  const doc = subject.split("#")[0];
+  for (const version of versions)
+    for (const edge of dataset.match(
+      null,
+      null,
+      DataFactory.namedNode(version),
+      DataFactory.defaultGraph(),
+    )) {
+      if (
+        (edge.predicate.value !== `${SCHEMA}target` &&
+          edge.predicate.value !== `${NS.SCHEMA}target`) ||
+        edge.subject.termType !== "NamedNode" ||
+        !edge.subject.value.startsWith(`${doc}#`)
+      )
+        continue;
+      const id = edge.subject.value;
+      const actorId = singleRef(dataset, id, `${NS.SCHEMA}agent`);
+      const type = singleRef(dataset, id, RDF_TYPE);
+      if (
+        !actorId ||
+        !type?.startsWith(NS.SCHEMA) ||
+        propertyCount(dataset, id, `${NS.SCHEMA}target`) !== 1
+      )
+        continue;
+      const kind = type.slice(NS.SCHEMA.length);
+      if (!ACTIONS.has(kind) && kind !== "ReactAction") continue;
+      const emoji = readText(dataset, id, CONTENT) ?? ACTIONS.get(kind);
+      if (emoji && isReactionEmoji(emoji)) yield { edge, reaction: { id, actorId, emoji } };
+    }
+}
+
+/** Preserve any earlier ActivityStreams reactions on mixed days. */
+export function addSolidOsReactions(
+  { dataset, url }: { dataset: DatasetCore; url: string },
+  room: string,
+  known: Set<string>,
+  source: Map<string, Reaction[]>,
+): void {
+  const linked = new Set(readRefs(dataset, `${roomIndex(room)}#this`, MESSAGE));
+  for (const subject of linked) {
+    if (!subject.startsWith(`${url}#`) || !known.has(subject)) continue;
+    const versions = [subject, ...solidOsVersions(dataset, subject, linked)];
+    for (const { reaction } of actions(dataset, subject, versions)) {
+      const list = source.get(subject) ?? [];
+      list.push(reaction);
+      source.set(subject, list);
+    }
+  }
+}
+
+/** SolidOS treats thumbs up and down as mutually exclusive. Only disconnect our
+ * own matching target. Leave all other fields, links and annotations alone. */
+export function solidOsReaction(
+  dataset: DatasetCore,
+  room: string,
+  subject: string,
+  actor: string,
+  emoji: string,
+) {
+  if (!isReactionEmoji(emoji)) throw new ChatModelError("invalid-input");
+  const { versions } = solidOsTarget(dataset, room, subject);
+  const remove = new Store();
+  const delta = new Store();
+  const opposite = emoji === "👍" ? "👎" : emoji === "👎" ? "👍" : undefined;
+  let found = false;
+  for (const { edge, reaction } of actions(dataset, subject, versions)) {
+    if (reaction.actorId !== actor) continue;
+    if (reaction.emoji === emoji) found = true;
+    if (reaction.emoji === emoji || reaction.emoji === opposite) remove.add(edge);
+  }
+  if (!found) {
+    const id = `${solidOsResource(room, subject)}#id${crypto.randomUUID()}`;
+    const action = new ChatNode(id, delta, DataFactory);
+    const kind = [...ACTIONS].find(([, token]) => token === emoji)?.[0];
+    action.types.add(`${SCHEMA}${kind ?? "ReactAction"}`);
+    if (!kind) action.setText(CONTENT, emoji);
+    action.setIri(`${SCHEMA}agent`, httpIri(actor));
+    action.setIri(`${SCHEMA}target`, subject);
+  }
+  return { remove, delta };
 }

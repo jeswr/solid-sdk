@@ -59,6 +59,7 @@ import {
   type RoomAboutInput,
   react,
   reactionDocument,
+  reactToSolidOsMessage,
   readMessages,
   readReactions,
   type readRoom,
@@ -89,7 +90,7 @@ import {
   type VoteRecord,
 } from "../model";
 import { copyMessageTask, loadProfile, loadRoomFiles, type PersonProfile } from "../model/extras";
-import { solidOsResource } from "../model/long-chat";
+import { addSolidOsReactions, solidOsResource } from "../model/long-chat";
 import {
   evaluateQuery,
   MAX_MESSAGE_FIELD_LENGTH,
@@ -888,6 +889,7 @@ export class ChatClient {
     for (const document of page.documents) {
       marks.note(document.url, document.etag, document.dataset.size === 0);
       const source = readReactions(document.dataset, document.url, known, page.memberContainers);
+      if (document.url.endsWith("/chat.ttl")) addSolidOsReactions(document, url, known, source);
       this.rememberSource(document.url, source);
       votes.push(...readVotes(document.dataset, document.url, polls, page.memberContainers));
       for (const [message, found] of source)
@@ -1210,6 +1212,25 @@ export class ChatClient {
   }
   async react(room: string, subject: string, emoji: string): Promise<void> {
     const { fetch } = this.at(room);
+    if (subject.includes("/chat.ttl#")) {
+      await this.confirmJoined(room);
+      const day = await reactToSolidOsMessage(
+        fetch,
+        room,
+        subject,
+        this.webId,
+        emoji,
+        this.mode === "demo",
+      );
+      const messages = readMessages(day.dataset, { solidOs: true });
+      const known = new Set(messages.map((message) => message.id));
+      const source = readReactions(day.dataset, day.url, known);
+      addSolidOsReactions(day, room, known, source);
+      this.hear(room, messages, [...source.values()].flat());
+      this.rememberSource(day.url, source);
+      this.remember(messages, source);
+      return;
+    }
     messageResource(room, subject);
     let resolved: Awaited<ReturnType<typeof reactionDocument>>;
     try {

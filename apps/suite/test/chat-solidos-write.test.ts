@@ -319,3 +319,106 @@ it("never follows a thread link to another document or mixes room layouts", asyn
   ).rejects.toThrow();
   expect(writes).toEqual([]);
 });
+
+const SOLID_ACTION = `${DAY}#id1798672562098`;
+const SCHEMA = "http://schema.org/";
+const BOB = "https://bob.example/profile#me";
+const mentioned = `@prefix schema: <${SCHEMA}>.
+<#fromBob> a schema:DisagreeAction; schema:agent <${BOB}>; schema:target <#Msg1798672589448>.
+<#id1798672562098> <https://example.org/annotation> "keep".`;
+
+it("shows SolidOS reactions on the original and on later versions, including a blocked person's filter", async () => {
+  const { client, page } = await setup(`${mentioned}
+    <../../../index.ttl#this> <${NS.WF}message> <#noText>, <./other.ttl#root>.
+    <#noText> a <${NS.AS}Like>.
+    <#noType> schema:target <#Msg1798672589448>; schema:agent <${ME}>.
+    [] a schema:AgreeAction; schema:agent <${BOB}>; schema:target <#Msg1798672589448>.
+    <#star> a schema:EndorseAction; schema:agent <${ME}>; schema:target <#Msg1798672589448>.
+    <#heart> a <https://schema.org/LikeAction>; schema:agent <${ME}>; schema:target <#Msg1798672589448>.
+    <#laugh> a schema:ReactAction; schema:agent <${BOB}>; schema:target <#Msg1798672589448>; <${NS.SIOC}content> "😂".
+    <#conflict> a schema:AgreeAction; schema:agent <${ME}>, <${BOB}>; schema:target <#Msg1798672589448>.
+    <#two> a schema:AgreeAction; schema:agent <${BOB}>; schema:target <#Msg1798672589448>, <#Msg1798672553096>.
+    <#text> a schema:ReactAction; schema:agent <${BOB}>; schema:target <#Msg1798672589448>; <${NS.SIOC}content> "👍999".
+    <#other> a schema:UnknownAction; schema:agent <${BOB}>; schema:target <#Msg1798672589448>.
+    <./elsewhere#act> a schema:AgreeAction; schema:agent <${BOB}>; schema:target <#Msg1798672589448>.`);
+  const reactions = async () => (await page()).find((message) => message.id === FIRST)?.reactions;
+  expect(await reactions()).toEqual(
+    expect.arrayContaining([
+      { emoji: "👍", reactedByMe: true, count: 1, people: [ME] },
+      { emoji: "👎", reactedByMe: false, count: 1, people: [BOB] },
+      { emoji: "⭐️", reactedByMe: true, count: 1, people: [ME] },
+      { emoji: "❤️", reactedByMe: true, count: 1, people: [ME] },
+      { emoji: "😂", reactedByMe: false, count: 1, people: [BOB] },
+    ]),
+  );
+  expect(await reactions()).toHaveLength(5);
+  client.setBlocked(new Set([BOB]));
+  expect(await reactions()).toHaveLength(3);
+});
+
+it("adds SolidOS actions in place and refuses to toggle on a preview, deletion or text", async () => {
+  const { client, graph, page, writes } = await setup(mentioned);
+  await expect(client.react(ROOM, FIRST, "❤️")).rejects.toMatchObject({ code: "read-only" });
+  await client.join(ROOM);
+  writes.length = 0;
+  await expect(client.react(ROOM, FIRST, "no")).rejects.toMatchObject({ code: "invalid-input" });
+  await expect(client.react(ROOM, DELETED, "👍")).rejects.toMatchObject({ code: "deleted" });
+  expect(writes).toEqual([]);
+  const before = await graph();
+  await client.react(ROOM, FIRST, "❤️");
+  await client.react(ROOM, FIRST, "🌻");
+  expect(writes.map((w) => [w.method, w.url])).toEqual([
+    ["PATCH", DAY],
+    ["PATCH", DAY],
+  ]);
+  for (const { headers, body } of writes) {
+    expect(headers.get("if-match")).toMatch(/^"/);
+    expect(body).toContain(`<${SCHEMA}agent> <${ME}>`);
+    expect(body).toContain(`<${SCHEMA}target> <${FIRST}>`);
+    expect(body).not.toContain("DELETE");
+  }
+  expect(writes[0]?.body).toContain(`<${SCHEMA}LikeAction>`);
+  expect(writes[1]?.body).toContain(`<${NS.SIOC}content> "\\U0001f33b"`);
+  const after = await graph();
+  const custom = [...after].find((q) => q.object.value === `${SCHEMA}ReactAction`);
+  expect(readText(after, custom?.subject.value as string, `${NS.SIOC}content`)).toBe("🌻");
+  for (const quad of before) expect(after.has(quad)).toBe(true);
+  expect((await page())[0]?.reactions.map((r) => r.emoji).sort()).toEqual(
+    ["👍", "👎", "❤️", "🌻"].sort(),
+  );
+});
+
+it("takes back only our own action's target, keeping annotations and other people's reactions", async () => {
+  const { fetch, client, graph, writes } = await setup(mentioned);
+  await client.join(ROOM);
+  writes.length = 0;
+  // Demo pods only accept INSERT DATA. Check the exact conditional request sent to a Solid server.
+  for (const emoji of ["👍", "👎"]) {
+    const change = client.react(ROOM, FIRST, emoji);
+    await expect(change).rejects.toMatchObject({ status: 422 });
+    const request = writes.at(-1);
+    expect(request?.method).toBe("PATCH");
+    expect(request?.headers.get("if-match")).toMatch(/^"/);
+    const body = String(request?.body);
+    expect(body).toContain(`DELETE DATA {\n<${SOLID_ACTION}> <${SCHEMA}target> <${FIRST}> .\n\n}`);
+    expect(body).not.toContain("annotation");
+    expect(body).not.toContain("fromBob");
+    expect(body.includes(`<${SCHEMA}DisagreeAction>`)).toBe(emoji === "👎");
+  }
+  const demo = new ChatClient(fetch, ROOT, ME, fetch, undefined, false, undefined, "demo");
+  const before = await graph();
+  await demo.react(ROOM, FIRST, "👎");
+  const after = await graph();
+  for (const quad of before) {
+    const takenBack =
+      quad.subject.value === SOLID_ACTION && quad.predicate.value === `${SCHEMA}target`;
+    expect(after.has(quad)).toBe(!takenBack);
+  }
+  const reactions = async () =>
+    (await demo.messages(ROOM, { days: 1, before: AT })).messages[0]?.reactions;
+  expect(await reactions()).toEqual([
+    { emoji: "👎", reactedByMe: true, count: 2, people: [ME, BOB] },
+  ]);
+  await demo.react(ROOM, FIRST, "👎");
+  expect(await reactions()).toEqual([{ emoji: "👎", reactedByMe: false, count: 1, people: [BOB] }]);
+});

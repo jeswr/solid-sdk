@@ -33,7 +33,7 @@ import {
   unlistMembers,
 } from "./layout";
 import { aclLink } from "./links";
-import { solidOsResource, solidOsRevision, solidOsThread } from "./long-chat";
+import { solidOsReaction, solidOsResource, solidOsRevision, solidOsThread } from "./long-chat";
 import {
   appendMessage,
   editMessage,
@@ -498,7 +498,7 @@ export async function sendMessage(
     await ensureDayParents(fetch, base, url);
     return { url, dataset, etag: await saveChat(fetch, base, url, dataset, condition) };
   }
-  const etag = await insertData(fetch, base, url, delta, condition);
+  const etag = await patchDay(fetch, base, url, delta, condition);
   return { url, dataset, etag };
 }
 async function sendSolidOs(
@@ -536,9 +536,9 @@ async function sendSolidOs(
     await ensureContainer(fetch, base, new URL("./", url).href);
     document.etag = await saveChat(fetch, base, url, delta, condition);
   } else {
-    document.etag = await insertData(fetch, base, url, delta, condition);
+    document.etag = await patchDay(fetch, base, url, delta, condition);
   }
-  if (earlier?.delta.size) await insertData(fetch, base, earlier.url, earlier.delta, earlier);
+  if (earlier?.delta.size) await patchDay(fetch, base, earlier.url, earlier.delta, earlier);
   return { ...document, dataset: new Store([...document.dataset, ...delta]) };
 }
 async function solidOsDocument(fetch: typeof globalThis.fetch, room: string, subject: string) {
@@ -556,27 +556,55 @@ export async function reviseSolidOsMessage(
 ): Promise<ChatDocument> {
   const document = await solidOsDocument(fetch, room, subject);
   const delta = solidOsRevision(document.dataset, room, subject, actor, content);
-  const etag = await insertData(fetch, room, document.url, delta, {
+  const etag = await patchDay(fetch, room, document.url, delta, {
     ifMatch: strongEtag(document.etag),
   });
   return { url: document.url, dataset: new Store([...document.dataset, ...delta]), etag };
 }
+/** Change one reaction without overwriting the day or altering its access. */
+export async function reactToSolidOsMessage(
+  fetch: typeof globalThis.fetch,
+  room: string,
+  subject: string,
+  actor: string,
+  emoji: string,
+  demo: boolean,
+): Promise<ChatDocument> {
+  const { url, dataset, etag } = await solidOsDocument(fetch, room, subject);
+  const condition = { ifMatch: strongEtag(etag) };
+  const { delta, remove } = solidOsReaction(dataset, room, subject, actor, emoji);
+  for (const edge of remove) dataset.delete(edge);
+  dataset.addQuads([...delta]);
+  // The local demo pod understands INSERT DATA only. Its owner can replace the
+  // exact version just read. Real servers always decide access to the patch.
+  const next =
+    demo && remove.size
+      ? await saveChat(fetch, room, url, dataset, condition)
+      : await patchDay(fetch, room, url, delta, condition, remove);
+  return { url, dataset, etag: next };
+}
 /**
- * The one append-only write: PATCH INSERT DATA of `delta` under a strong If-Match.
+ * Append under a strong If-Match. Only taking back a SolidOS reaction removes a link.
  * Moving this onto StorageClient.patch is bead sst-c4xg.
  */
-async function insertData(
+async function patchDay(
   fetch: typeof globalThis.fetch,
   base: string,
   url: string,
   delta: Store,
   condition: { ifMatch: string },
+  remove?: Store,
 ): Promise<string | null> {
+  const updates = [];
+  if (remove?.size)
+    updates.push(`DELETE DATA {\n${await serializeChat(remove, "application/n-triples")}\n}`);
+  if (delta.size)
+    updates.push(`INSERT DATA {\n${await serializeChat(delta, "application/n-triples")}\n}`);
   const response = checked(
     await scoped(fetch, base)(url, {
       method: "PATCH",
       headers: { "content-type": "application/sparql-update", ...conditions(condition) },
-      body: `INSERT DATA {\n${await serializeChat(delta, "application/n-triples")}\n}`,
+      body: updates.join(";\n"),
     }),
   );
   return response.headers.get("etag");
@@ -668,7 +696,7 @@ async function appendEvent(
       await ensureDayParents(fetch, base, url);
       return { url, dataset: delta, etag: await saveChat(fetch, base, url, delta, condition) };
     }
-    const etag = await insertData(fetch, base, url, delta, { ifMatch: strongEtag(document.etag) });
+    const etag = await patchDay(fetch, base, url, delta, { ifMatch: strongEtag(document.etag) });
     return { url, dataset: new Store([...document.dataset, ...delta]), etag };
   });
 }
