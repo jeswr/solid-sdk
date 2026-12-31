@@ -131,6 +131,17 @@ export function profileVersion(
   return configuration?.versions?.[layer] ?? "0.1";
 }
 
+/** Whether the engine has this version of a suite without an adapter that the host installs. */
+export function implementsVersion(layer: string, suite: SuiteId, version: string): boolean {
+  if (version === "0.1") return true;
+  return (
+    version === "0.2" &&
+    ((layer === "usage-control" && suite === "odrl-rules") ||
+      (layer === "commitments" && suite === "signed-offer-acceptance") ||
+      (layer === "authenticity" && suite === "jws"))
+  );
+}
+
 export type ConfigurationProblem =
   | { readonly layer: LayerId; readonly problem: "missing" }
   | { readonly layer: LayerId; readonly problem: "unknown-suite"; readonly suite: SuiteId }
@@ -192,15 +203,7 @@ export class SuiteRegistry {
       }
       if (this.suites.has(`${layer}/${id}`)) {
         const version = profileVersion(config, layer);
-        if (
-          version !== "0.1" &&
-          !(
-            version === "0.2" &&
-            ((layer === "usage-control" && id === "odrl-rules") ||
-              (layer === "commitments" && id === "signed-offer-acceptance") ||
-              (layer === "authenticity" && id === "jws"))
-          )
-        )
+        if (!implementsVersion(layer, id, version))
           problems.push({
             layer,
             problem: "constraint",
