@@ -10,14 +10,19 @@ import {
   type HostView,
   type Invitation,
   type Review,
+  repliesOn,
 } from "@jeswr/solid-events";
 import { Badge, Button, toast } from "@jeswr/suite-ui";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
+import { dateOn, dayText, firstDate, onlyOn } from "../lib/invitations";
 import { sessionGuard } from "../lib/reply-session";
 import { useContacts } from "../state/contacts";
 import type { HostingAccount } from "../state/hosting";
+import { useReplies } from "../state/replies";
+import { ownEventFetch } from "../state/transport";
+import { EventDates } from "./event-dates";
 import { HostGuests, HostTeam } from "./host-team";
 import {
   Confirmation,
@@ -29,10 +34,17 @@ import {
 } from "./hosting-controls";
 import { type HostingWorkspace, invitationOf } from "./hosting-workspace";
 import { Proposals } from "./proposals";
+import { RepliesPanel } from "./replies-panel";
 import { RequestReview } from "./request-review";
 
 function recovery(plan: HostingPlan) {
   const op = plan.decision.operation;
+  if (op === "refresh")
+    return {
+      label: "Finish clearing answers",
+      detail:
+        "Earlier answers may still be visible to co-hosts. Clear them before refreshing again.",
+    };
   if (plan.phase === "deleting")
     return {
       label: "Finish deletion",
@@ -120,6 +132,11 @@ export function HostDetail({
   const live = !draft && scheduled;
   const blocked = !!busy || work.offline;
   const problem = ongoing && recovery(ongoing);
+  const replies = useReplies(ownEventFetch(session), url, !draft && !ongoing && !work.offline);
+  const [picked, pick] = useState<string>();
+  const date = picked ? (dateOn(event, picked) ?? firstDate(event)) : firstDate(event);
+  const team = !!event.coHosts?.length;
+  const visited = useRef(false);
   const turn = `host-${log.revision}`;
   const changes = reviews.filter((r) => r.card.etag === card.etag);
   const waiting = reviews.length > 0 && !changes.length;
@@ -134,6 +151,45 @@ export function HostDetail({
     if (reviews.length) review.current?.focus();
   }, [reviews]);
 
+  async function refreshAnswers() {
+    if (locked.current || blocked || !current() || ongoing) return;
+    replies.reload();
+    if (!team) return;
+    locked.current = true;
+    setBusy("Checking shared answers…");
+    setError("");
+    setStatus("");
+    try {
+      const fresh = await repo.refresh(card);
+      if (!current()) return;
+      work.update(url, fresh.card);
+      setStatus(
+        fresh.complete
+          ? "Shared answers updated"
+          : "Shared answers cleared. Some replies couldn’t be checked.",
+      );
+    } catch {
+      if (!current()) return;
+      const fresh = await repo.open(url).catch(() => undefined);
+      if (!current()) return;
+      if (fresh) work.update(url, fresh);
+      setError("Couldn’t check all shared answers. Earlier answers may still be visible.");
+    } finally {
+      locked.current = false;
+      setBusy("");
+    }
+  }
+  // Refresh once on entering an active event. A reload after a host
+  // decision must not replace the result or invalidate a new review.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-entering or reconnecting starts a visit
+  useEffect(() => {
+    if (work.offline) {
+      visited.current = false;
+      return;
+    }
+    if (!visited.current && !ongoing && team) void refreshAnswers();
+    visited.current = true;
+  }, [work.offline]);
   async function run(message: string, job: () => Promise<HostView | undefined>) {
     if (!current() || locked.current || blocked) return false;
     locked.current = true;
@@ -156,6 +212,10 @@ export function HostDetail({
             },
           },
         });
+        return true;
+      }
+      if (ongoing?.decision.operation === "refresh" && !next.log.pending) {
+        setStatus("Shared answers cleared. Refresh replies to check again.");
         return true;
       }
       const last = next.log.history.at(-1);
@@ -349,6 +409,41 @@ export function HostDetail({
       <div className="ev-detail-grid ev-host-grid">
         <div className="ev-column">
           {!ongoing && <HostGuests {...controls} />}
+          {!ongoing && !draft && (
+            <>
+              {date && <EventDates event={event} day={date.day} onPick={pick} />}
+              <RepliesPanel
+                event={date ? onlyOn(event, date) : event}
+                organiser
+                date={date && dayText(date.start)}
+                replies={{
+                  ...replies,
+                  state: { ...replies.state, replies: repliesOn(replies.state.replies, date?.day) },
+                }}
+                invitees={log.guests.map((g) => ({
+                  ...g.data,
+                  displayName: nameOf(contacts, g.data.webId),
+                }))}
+                actions={
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={blocked || !!changes.length}
+                    onClick={() => void refreshAnswers()}
+                  >
+                    Refresh replies
+                  </Button>
+                }
+              >
+                {team && (
+                  <p className="ev-muted">
+                    Only answers shared with this team reach co-hosts. Names and answers are
+                    unverified. Notes and extra guests stay private.
+                  </p>
+                )}
+              </RepliesPanel>
+            </>
+          )}
           {!ongoing && scheduled && (
             <Proposals
               host

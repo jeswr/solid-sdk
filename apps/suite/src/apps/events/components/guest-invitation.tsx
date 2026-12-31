@@ -20,6 +20,7 @@ import { AddToCalendar, downloadCalendar } from "@/apps/calendar/components/add-
 import { eventDateRange } from "@/apps/calendar/state/view";
 import { OpenWithAccount } from "@/components/open-with-account";
 import { isDemoAddress } from "@/lib/demo-pod/constants";
+import { shortWebId } from "@/lib/profile/display-name";
 import { useDisplayNames } from "@/lib/profile/use-display-names";
 import type { PodSession } from "@/lib/session/pod-session";
 import { calendarDate, calendarEntry } from "../lib/calendar";
@@ -37,6 +38,7 @@ import {
 import { calendarFileName } from "../lib/links";
 import { sessionGuard } from "../lib/reply-session";
 import { useSeenList } from "../state/guest-list";
+import { guestSource } from "../state/guest-source";
 import { invitedCalendar, type TimeReview } from "../state/own-calendar";
 import { useReplies } from "../state/replies";
 import { invitationFetch } from "../state/transport";
@@ -45,6 +47,7 @@ import { EventHeader } from "./event-view";
 import { SeenGuests } from "./guest-list";
 import { RepliesPanel } from "./replies-panel";
 import { RsvpPanel } from "./rsvp-panel";
+import { TeamDescription } from "./team-consent";
 
 type State =
   | { step: "loading" }
@@ -77,14 +80,18 @@ export function GuestInvitation({
 }) {
   const fetch = useMemo(() => invitationFetch(session, url), [session, url]);
   const active = useMemo(() => sessionGuard(session), [session]);
+  const source = useMemo(() => guestSource(session, url, fetch), [session, url, fetch]);
+  useEffect(() => () => source?.release(), [source]);
   const [state, setState] = useState<State>({ step: "loading" });
   const read = useCallback(
     async () =>
-      readInvitation(
-        (input, init) => fetch(input, { ...init, cache: "no-store" }),
-        eventDocumentUrl(url),
-      ),
-    [fetch, url],
+      source
+        ? source.read()
+        : readInvitation(
+            (input, init) => fetch(input, { ...init, cache: "no-store" }),
+            eventDocumentUrl(url),
+          ),
+    [source, fetch, url],
   );
   const show = useCallback(
     (event: Invitation) => {
@@ -167,11 +174,16 @@ export function GuestInvitation({
       <OpenWithAccount
         url={addresses}
         kind="invitation"
+        lasts={source ? "page" : "session"}
         open={async () => {
-          // Both grants start in the click; the browser's user activation covers them together.
-          await Promise.all(addresses.map((address) => grant(address)));
-          if (!active()) return;
           try {
+            if (source) {
+              show(await source.open());
+              return;
+            }
+            // Open ordinary invitations with their original session grants.
+            await Promise.all(addresses.map((address) => grant(address)));
+            if (!active()) return;
             show(await read());
           } catch (error) {
             if (!active()) return;
@@ -213,7 +225,8 @@ function ReadyInvitation({
   const seen = useSeenList(fetch, event.url, summary);
   // Only then is the profile read for a name: elsewhere it would tell a third party that the
   // invitation was opened, and lend a stranger's event that person's name.
-  const vouched = inOrganisersPod(event);
+  const hosted = event.url.includes("/hosted/events/");
+  const vouched = !hosted && inOrganisersPod(event);
   const names = useDisplayNames(vouched && session ? [event.organizer] : [], session);
   const own = session?.webId === event.organizer;
   // Publishing already keeps the person's own events there.
@@ -279,9 +292,13 @@ function ReadyInvitation({
         picked={date}
         focus={focus}
         host={
-          vouched
-            ? `Hosted by ${own ? "you" : names(event.organizer)}`
-            : `From ${hostOf(event.url)}. Says the host is at ${hostOf(event.organizer)}.`
+          hosted
+            ? event.coHosts?.length
+              ? `Hosted by ${own ? "you" : shortWebId(event.organizer)} with ${event.coHosts.map((c) => shortWebId(c)).join(", ")}`
+              : `Hosted by ${own ? "you" : shortWebId(event.organizer)}`
+            : vouched
+              ? `Hosted by ${own ? "you" : names(event.organizer)}`
+              : `From ${hostOf(event.url)}. Says the host is at ${hostOf(event.organizer)}.`
         }
         actions={
           entry.unavailable ? null : session ? (
@@ -299,6 +316,7 @@ function ReadyInvitation({
       />
       <div className="ev-detail-grid" data-guest>
         <div className="ev-column">
+          {hosted && session && <TeamDescription event={event} session={session} />}
           {event.description && (
             <section className="ev-panel" aria-label="About this event">
               <p dir="auto" className="ev-description">
