@@ -34,6 +34,35 @@ import { decodeJws } from "../src/wire/inspect.js";
 import { writeMessagePacket } from "../src/wire/message-packet.js";
 import { controlsFixture, principal, required } from "./helpers/runtime-controls.js";
 
+it.each([
+  { limits: { maxOpenConversations: 1 }, reason: "capacity" },
+  { limits: { maxMessagesPerConversation: 1 }, reason: "protocol-violation" },
+])("records one gate refusal for $limits", async ({ limits, reason }) => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ limits });
+  const opening = required((await f.start(runtime)).outbound[0]);
+  const message = f.message(1);
+  const wire =
+    reason === "capacity"
+      ? await f.signed(1)
+      : await compact(f.peer.actorKey, {
+          ...message,
+          conversation: opening.conversation,
+          kind: "indeterminate",
+          body: { ref: opening.id, reason: "missing-context" },
+        });
+  expect(await runtime.receive(wire)).toMatchObject({ disposition: "rejected", reason });
+  const rows = f.ledger
+    .entries()
+    .map(({ record }) => record)
+    .filter((row) => row.messageId === message.id && row.reason === reason);
+  expect(rows).toEqual([
+    expect.objectContaining({ type: "gate-check", check: "conversation", verdict: "fail" }),
+    expect.objectContaining({ type: "gate-decision", outcome: "refuse" }),
+  ]);
+  runtime.close();
+});
+
 it("distinguishes a rate refusal from a permanent size limit", async () => {
   const f = await controlsFixture();
   const runtime = await f.make({ limits: { maxMessagesPerSenderWindow: 1 } });

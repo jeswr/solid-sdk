@@ -7,14 +7,17 @@ import {
   DirectHttpTransportError,
   directHttpRequest,
 } from "../src/bindings/direct-http.js";
+import { ScenarioDirectHttp } from "../src/engine/carriage.js";
 import { MessageNode } from "../src/model/message-nodes.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import type { StepResult } from "../src/runtime/agent.js";
 import type { OperationHandler } from "../src/runtime/operations.js";
+import { wireDigest } from "../src/runtime/transmission.js";
 import { Cast, mandateOf } from "../src/scenarios/common.js";
 import { carriageBytes, LEGACY_MEDIA_TYPE } from "../src/wire/carriage.js";
 import { alterDocumentForTest } from "../src/wire/document-faults.js";
 import { writeMessagePacket } from "../src/wire/message-packet.js";
+import { controlsFixture, required } from "./helpers/runtime-controls.js";
 
 const at = "2026-11-13T09:00:00.000Z";
 const caller = { name: "caller", actor: "urn:test:caller", party: "urn:test:owner" };
@@ -23,7 +26,7 @@ const endpoint = `https://lender.example${DIRECT_HTTP_PATH}`;
 const callerEndpoint = `https://caller.example${DIRECT_HTTP_PATH}`;
 const operation = { id: "urn:test:allocate-ticket", version: "1" };
 
-async function fixture(refuse = false) {
+async function fixture(refuse = false, http?: ScenarioDirectHttp) {
   const cast = new Cast(() => new Date(at));
   for (const [identity, url] of [
     [caller, callerEndpoint],
@@ -34,7 +37,10 @@ async function fixture(refuse = false) {
       mandateOf(identity.name, [{ type: "permission", action: "use", target: operation.id }]),
       [operation.id],
     );
-    cast.agents.set(identity.name, { ...agent, card: { ...agent.card, endpoints: [url] } });
+    cast.agents.set(identity.name, {
+      ...agent,
+      card: { ...agent.card, endpoints: [http?.endpoint(identity.name) ?? url] },
+    });
   }
   cast.introduce(caller.name, lender.name);
   const effect = vi.fn();
@@ -112,7 +118,8 @@ describe("request framing", () => {
     {
       receive,
       endpointsFor: () => [],
-      disclosureHold: () => ({ protected: false, holds: true }),
+      mayRepeatReply: () => true,
+      transmit: vi.fn(),
     },
     { maxEnvelopeBytes: 16 },
   );
@@ -164,7 +171,8 @@ describe("request framing", () => {
         {
           receive,
           endpointsFor: () => [],
-          disclosureHold: () => ({ protected: false, holds: true }),
+          mayRepeatReply: () => true,
+          transmit: vi.fn(),
         },
         { maxInProgress: 1, deadlineMs: 20 },
       );
@@ -191,7 +199,8 @@ describe("request framing", () => {
       {
         receive,
         endpointsFor: () => [],
-        disclosureHold: () => ({ protected: false, holds: true }),
+        mayRepeatReply: () => true,
+        transmit: vi.fn(),
       },
       { maxInProgress: 1, deadlineMs: 20 },
     );
@@ -259,7 +268,7 @@ it("gives malformed carriage an empty 400 and a signed refusal an HTTP 200", asy
 });
 
 it("retries a lost response with the same bytes and leaves exactly one durable effect", async () => {
-  const { sender, server, invoke, observed, effect, sign } = await fixture();
+  const { sender, receiver, server, invoke, observed, effect, sign } = await fixture();
   const out = await invoke();
   const exchange = vi.fn(async (_url: URL, request: ReturnType<typeof directHttpRequest>) => {
     const response = await server.handle(request);
@@ -276,6 +285,14 @@ it("retries a lost response with the same bytes and leaves exactly one durable e
   expect(exchange).toHaveBeenCalledTimes(2);
   expect(exchange.mock.calls[0]).toEqual(exchange.mock.calls[1]);
   expect(exchange.mock.calls[0]?.[0].href).toBe(endpoint);
+  expect(sender.transmissions()).toEqual([
+    expect.objectContaining({ messageId: out.id, status: "sent", attempts: 2 }),
+  ]);
+  expect(receiver.transmissions()).toEqual([
+    expect.objectContaining({ status: "sent", attempts: 1 }),
+  ]);
+  await expect(client.send(out)).rejects.toMatchObject({ status: "duplicate" });
+  expect(exchange).toHaveBeenCalledTimes(2);
   const [first, retry] = observed.mock.calls.map(([result]) => result);
   expect(retry).toMatchObject({ disposition: "duplicate", messageId: out.id });
   expect(retry?.outbound[0]?.wire).toEqual(first?.outbound[0]?.wire);
@@ -298,15 +315,266 @@ it("retries a lost response with the same bytes and leaves exactly one durable e
   expect(effect.mock.calls).toEqual([[1]]);
 });
 
-it.each([200, 500])("uses the signed reply on HTTP %s", async (status) => {
+it.each([200, 500])("records the signed reply's HTTP %s outcome", async (status) => {
   const { sender, server, invoke } = await fixture();
+  const out = await invoke();
   const exchange = vi.fn(async (_url, request) => ({ ...(await server.handle(request)), status }));
   const client = new DirectHttpBinding(sender, { exchange });
-  expect(await client.send(await invoke())).toMatchObject({
-    response: { status },
-    reply: { admitted: true, kind: "deliver" },
-  });
+  if (status === 500) {
+    const receive = vi.spyOn(sender, "receive");
+    await expect(client.send(out)).rejects.toThrow("HTTP 500");
+    expect(receive).not.toHaveBeenCalled();
+  } else
+    expect(await client.send(out)).toMatchObject({
+      response: { status },
+      reply: { admitted: true, kind: "deliver" },
+    });
+  expect(sender.transmissions()).toEqual([
+    expect.objectContaining({
+      messageId: out.id,
+      status: status === 200 ? "sent" : "uncertain",
+      attempts: 1,
+    }),
+  ]);
   expect(exchange).toHaveBeenCalledTimes(1);
+});
+
+it("returns a complete rejection of a retry while the earlier delivery remains unresolved", async () => {
+  const { sender, invoke } = await fixture();
+  const out = await invoke();
+  const response = { status: 503, headers: { "content-length": "0" }, body: new Uint8Array() };
+  const exchange = vi.fn(async () => {
+    if (exchange.mock.calls.length === 1) throw new DirectHttpTransportError();
+    return response;
+  });
+  expect(await new DirectHttpBinding(sender, { exchange }).send(out)).toEqual({ response });
+  expect(sender.transmissions()).toEqual([
+    expect.objectContaining({ messageId: out.id, status: "uncertain", attempts: 2 }),
+  ]);
+  expect(exchange).toHaveBeenCalledTimes(2);
+});
+
+it("returns an identical synchronous reply again while disclosure holds and records it once", async () => {
+  const { receiver, server, invoke, effect } = await fixture();
+  const request = directHttpRequest(carriageBytes((await invoke()).wire));
+  const response = await server.handle(request);
+  expect(response.status).toBe(200);
+  expect(await server.handle(request)).toEqual(response);
+  expect(receiver.transmissions()).toEqual([
+    expect.objectContaining({ status: "sent", attempts: 1 }),
+  ]);
+  vi.spyOn(receiver, "disclosureHold").mockReturnValue({ protected: true, holds: false });
+  expect(await server.handle(request)).toMatchObject({ status: 202, body: new Uint8Array() });
+  expect(receiver.transmissions()).toHaveLength(1);
+  expect(effect).toHaveBeenCalledOnce();
+});
+
+it("recovers an interrupted synchronous reply across a runtime restart", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  const transmit = runtime.transmit.bind(runtime);
+  let replyBytes: Uint8Array | undefined;
+  let closed = false;
+  const interrupt = vi.spyOn(runtime, "transmit").mockImplementation((request, io) =>
+    transmit(request, {
+      ...io,
+      send: async (outbound, lastCheck) => {
+        replyBytes = carriageBytes(outbound.wire).bytes;
+        const sent = await io.send(outbound, lastCheck);
+        runtime.close();
+        closed = true;
+        return sent;
+      },
+    }),
+  );
+  const request = directHttpRequest(carriageBytes(await f.signed(1)));
+  expect(await new DirectHttpBinding(runtime).handle(request)).toMatchObject({ status: 200 });
+  await vi.waitFor(() => expect(closed).toBe(true));
+  expect(Object.values(f.store.load().transmissions)).toMatchObject([
+    { status: "attempting", attempts: 1 },
+  ]);
+  interrupt.mockRestore();
+  const restarted = await f.make();
+  try {
+    const response = await new DirectHttpBinding(restarted).handle(request);
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual(required(replyBytes));
+    await vi.waitFor(() =>
+      expect(restarted.transmissions()).toMatchObject([{ status: "sent", attempts: 2 }]),
+    );
+    expect(f.onInvoke).toHaveBeenCalledOnce();
+  } finally {
+    restarted.close();
+  }
+});
+
+it("replays injected packets through the network and transmits the genuine packet in either order", async () => {
+  for (const injectedFirst of [true, false]) {
+    await using http = new ScenarioDirectHttp();
+    let f: Awaited<ReturnType<typeof fixture>>;
+    await http.host(caller.name, () => f.sender, false);
+    await http.host(lender.name, () => f.receiver, false);
+    f = await fixture(false, http);
+    try {
+      const out = await f.invoke();
+      if (out.wire.format !== "awp-jsonld/0.1") throw new Error("Expected a document");
+      const injected = { ...out.wire, jsonld: `${out.wire.jsonld}\n` };
+      const transmit = vi.spyOn(f.sender, "transmit");
+      const receive = vi.spyOn(f.receiver, "receive");
+      if (!injectedFirst) await http.deliver(caller.name, lender.name, out);
+      await http.deliver(caller.name, lender.name, out, injected);
+      await http.deliver(caller.name, lender.name, { ...out, wire: injected }, injected, true);
+      expect(transmit).toHaveBeenCalledTimes(injectedFirst ? 0 : 1);
+      if (injectedFirst) await http.deliver(caller.name, lender.name, out);
+      expect(receive).toHaveBeenCalledTimes(3);
+      expect(transmit).toHaveBeenCalledOnce();
+      expect(f.sender.transmissions()).toMatchObject([
+        { messageId: out.id, wireDigest: wireDigest(out.wire), status: "sent", attempts: 1 },
+      ]);
+      expect(f.effect).toHaveBeenCalledOnce();
+    } finally {
+      f.sender.close();
+      f.receiver.close();
+    }
+  }
+});
+
+it("stops retrying unresolved deliveries at the runtime's attempt limit", async () => {
+  const { sender, invoke } = await fixture();
+  const out = await invoke();
+  const exchange = vi.fn(async () => {
+    throw new DirectHttpTransportError();
+  });
+  const binding = new DirectHttpBinding(sender, { exchange });
+  await expect(binding.send(out)).rejects.toBeInstanceOf(DirectHttpTransportError);
+  await expect(binding.send(out)).rejects.toMatchObject({
+    status: "refused",
+    reason: "attempt-limit",
+  });
+  expect(exchange).toHaveBeenCalledTimes(3);
+  expect(sender.transmissions()).toEqual([
+    expect.objectContaining({ messageId: out.id, status: "uncertain", attempts: 3 }),
+  ]);
+});
+
+it("sends after an endpoint is pinned without ever recording the local refusal as uncertain", async () => {
+  const f = await controlsFixture();
+  let runtime = await f.make();
+  try {
+    const out = required((await f.start(runtime)).outbound[0]);
+    const response = { status: 202, headers: { "content-length": "0" }, body: new Uint8Array() };
+    const exchange = vi.fn(async (url: URL) => {
+      expect(url.href).toBe(endpoint);
+      return response;
+    });
+    expect(runtime.endpointsFor(f.peer.identity.actor)).toEqual([]);
+    await expect(new DirectHttpBinding(runtime, { exchange }).send(out)).rejects.toThrow(
+      "No direct HTTP endpoint pinned for this peer",
+    );
+    expect(exchange).not.toHaveBeenCalled();
+    expect(runtime.transmissions()).toEqual([
+      expect.objectContaining({ messageId: out.id, status: "not-sent", attempts: 1 }),
+    ]);
+    runtime.close();
+    f.cast.agents.set(f.peer.identity.name, {
+      ...f.peer,
+      card: { ...f.peer.card, endpoints: [endpoint] },
+    });
+    f.cast.pin(f.receiver.identity.name, f.peer.identity.name);
+    runtime = await f.make();
+    expect(await new DirectHttpBinding(runtime, { exchange }).send(out)).toEqual({ response });
+    expect(exchange).toHaveBeenCalledOnce();
+    expect(runtime.transmissions()).toEqual([
+      expect.objectContaining({ messageId: out.id, status: "sent", attempts: 2 }),
+    ]);
+    expect(
+      f.ledger
+        .entries()
+        .filter(({ record }) => record.type === "transmission" && record.message === out.id)
+        .map(({ record }) => record.status),
+    ).toEqual(["attempting", "not-sent", "attempting", "sent"]);
+  } finally {
+    runtime.close();
+  }
+});
+
+it.each([
+  202, 302, 400, 408, 413, 429, 503,
+])("records the complete HTTP %s outcome", async (status) => {
+  const { sender, invoke } = await fixture();
+  const out = await invoke();
+  const response = { status, headers: { "content-length": "0" }, body: new Uint8Array() };
+  const exchange = vi.fn(async () => response);
+  expect(await new DirectHttpBinding(sender, { exchange }).send(out)).toEqual({ response });
+  expect(sender.transmissions()).toEqual([
+    expect.objectContaining({
+      messageId: out.id,
+      status: status === 202 ? "sent" : "not-sent",
+      attempts: 1,
+    }),
+  ]);
+  expect(exchange).toHaveBeenCalledOnce();
+});
+
+it.each([
+  "HTTP 500",
+  "malformed response",
+])("leaves %s unresolved without retrying", async (fault) => {
+  const { sender, invoke } = await fixture();
+  const out = await invoke();
+  const exchange = vi.fn(async () => ({
+    status: fault === "HTTP 500" ? 500 : 200,
+    headers: { "content-length": fault === "HTTP 500" ? "0" : "1" },
+    body: new Uint8Array(),
+  }));
+  await expect(new DirectHttpBinding(sender, { exchange }).send(out)).rejects.toThrow();
+  expect(sender.transmissions()).toEqual([
+    expect.objectContaining({ messageId: out.id, status: "uncertain", attempts: 1 }),
+  ]);
+  expect(exchange).toHaveBeenCalledOnce();
+});
+
+it("records delivery before processing a reply that fails to read", async () => {
+  const { sender, server, invoke } = await fixture();
+  const out = await invoke();
+  vi.spyOn(sender, "receive").mockRejectedValueOnce(new Error("reply reader failed"));
+  const exchange = vi.fn((_url: URL, request: ReturnType<typeof directHttpRequest>) =>
+    server.handle(request),
+  );
+  const client = new DirectHttpBinding(sender, { exchange });
+  await expect(client.send(out)).rejects.toThrow("reply reader failed");
+  expect(sender.transmissions()).toEqual([
+    expect.objectContaining({ messageId: out.id, status: "sent", attempts: 1 }),
+  ]);
+  await expect(client.send(out)).rejects.toMatchObject({ status: "duplicate" });
+  expect(exchange).toHaveBeenCalledOnce();
+});
+
+it.each([
+  "expired",
+  "stopped-by-principal",
+])("refuses %s before any HTTP request", async (reason) => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  const out = required((await f.start(runtime)).outbound[0]);
+  if (reason === "expired") f.advance(Date.parse(out.message.expiresAt) - f.now().getTime());
+  else await runtime.stop(await f.instruction("stop", 1));
+  const exchange = vi.fn();
+  const binding = new DirectHttpBinding(
+    {
+      receive: runtime.receive.bind(runtime),
+      endpointsFor: () => [endpoint],
+      mayRepeatReply: runtime.mayRepeatReply.bind(runtime),
+      transmit: runtime.transmit.bind(runtime),
+    },
+    { exchange },
+  );
+  await expect(binding.send(out)).rejects.toMatchObject({
+    status: "refused",
+    reason,
+    detail: expect.any(String),
+  });
+  expect(exchange).not.toHaveBeenCalled();
 });
 
 it("never follows a redirect answer or retries an HTTP status", async () => {
@@ -346,8 +614,22 @@ it.each([
       outbound: [],
     },
   });
+  expect(sender.transmissions()).toEqual([
+    expect.objectContaining({ messageId: out.id, status: "sent", attempts: 1 }),
+  ]);
+  const again = vi.fn(async () => response);
+  await expect(new DirectHttpBinding(sender, { exchange: again }).send(out)).rejects.toMatchObject({
+    status: "duplicate",
+  });
+  expect(again).not.toHaveBeenCalled();
   expect(
-    (await new DirectHttpBinding(sender, { exchange: async () => response }).send(out)).reply,
+    await sender.receive(
+      { bytes: response.body, mediaType: response.headers["content-type"] },
+      {
+        binding: "direct-http/0.1",
+        directHttp: { replyTo: out.id },
+      },
+    ),
   ).toMatchObject({ admitted: true, kind: "deliver" });
 });
 

@@ -100,7 +100,7 @@ function termsOf(m: AnyMessage): JsonObject | undefined {
   return undefined;
 }
 
-function termsSummary(t: JsonObject | undefined, name: Namer): string {
+export function offerTermsSummary(t: JsonObject | undefined, name: Namer): string {
   if (!t) return "No terms travel with this message.";
   if (t.kind === "agreement") return "Sent under the recorded agreement; its terms bind the data.";
   if ("termsDigest" in t && Object.keys(t).length === 1)
@@ -128,6 +128,7 @@ export function packetView(
     vocabulary?: ContentVocabulary;
     known?: KnownContent;
     inbound?: true;
+    trustRoots?: true;
     jointPolicy?: Parameters<typeof jointLogView>[1];
   },
 ): PacketView {
@@ -135,7 +136,8 @@ export function packetView(
   const signed =
     wire?.format === "awp-jws-compact/0.1" ||
     (isMessagePacket(wire) && documentConfiguration(wire).signed);
-  const nativeProof = isMessagePacket(wire) ? packetProofInfo(wire) : undefined;
+  const actorKey = opts.trustRoots ? "resolved actor key" : "pinned actor key";
+  const nativeProof = isMessagePacket(wire) ? packetProofInfo(wire, actorKey) : undefined;
   const jwsHeader =
     wire?.format === "awp-jws-compact/0.1" ? decodeJws(wire.jws).header : nativeProof?.raw;
   const reps = evidenceOf(message, "representation");
@@ -153,7 +155,7 @@ export function packetView(
     present: true,
     summary: `From ${name(message.from.actor)} to ${name(message.to?.actor)}; ${message.kind}; ${
       nativeProof?.summary ??
-      (signed ? `signed (JWS ${str(jwsHeader?.alg)}, pinned actor key)` : "unsigned")
+      (signed ? `signed (JWS ${str(jwsHeader?.alg)}, ${actorKey})` : "unsigned")
     }; valid ${message.createdAt} to ${message.expiresAt}; a unique message identifier prevents replay.`,
     raw: {
       profile: message.profile,
@@ -205,8 +207,13 @@ export function packetView(
         }
       : { present: false, summary: "No third-party statements." };
   const termsView: PacketLayerView = terms
-    ? { present: true, summary: termsSummary(terms, name), raw: terms, digest: digestOf(terms) }
-    : { present: false, summary: termsSummary(undefined, name) };
+    ? {
+        present: true,
+        summary: offerTermsSummary(terms, name),
+        raw: terms,
+        digest: digestOf(terms),
+      }
+    : { present: false, summary: offerTermsSummary(undefined, name) };
   const asOf = creds.map((c) => str(c.asOf) ?? str(c.issuedAt)).filter(Boolean);
   const provenance: PacketLayerView = {
     present: Boolean(message.inReplyTo) || creds.length > 0,

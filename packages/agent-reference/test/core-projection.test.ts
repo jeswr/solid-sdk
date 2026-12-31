@@ -116,6 +116,24 @@ describe("projectCore", () => {
     expect(gaps).toEqual([{ gap: "unnamed-key", subject: "key-2" }]);
   });
 
+  it.each([
+    "stopped-by-principal",
+    "status-withdrawn",
+  ])("projects a closed question with %s and ignores a late yes", (reason) => {
+    const { reasons, approvals } = project([
+      { ...hold, gateRun: 1, reason: "approval-required" },
+      { ...hold, gateRun: 2, outcome: "stop", reason },
+      {
+        agent: "ada",
+        part: "principal",
+        kind: "principal-reply",
+        actionDigest: "sha-256:x",
+        approvalDecision: "approve",
+      },
+    ]);
+    expect(reasons.at(-1)).toMatchObject({ code: reason, notEstablished: [reason] });
+    expect(approvals.some((a) => a.reply === "approve")).toBe(false);
+  });
   it("gives a held action two outcomes and one approval", () => {
     const { outcomes, approvals, reasons, actions } = project([
       {
@@ -1139,7 +1157,9 @@ describe("scripts/check-core.mjs", () => {
   it("passes only when every reviewed recording is there and is the run it names", () => {
     const whole = run((text) => text);
     // Two refusals explain an action the trace does not link them to. They are listed as failing.
-    expect(whole.stdout).toContain("8 of 10 reviewed recordings");
+    expect(whole.stdout, whole.stderr || whole.error?.message).toContain(
+      "8 of 10 reviewed recordings",
+    );
     expect(
       whole.stdout.match(/^ {2}\S+: sams-agent#sent-3 reply \S+: not-shown\. Th.+$/gm),
     ).toHaveLength(2);

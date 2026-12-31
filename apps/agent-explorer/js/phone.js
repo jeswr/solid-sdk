@@ -31,6 +31,8 @@
     });
     if (trace.useCase === 'mortgage-in-principle') {
       s = s.replace(/pass them on only to the unlabelled resource/g, 'pass them on only to the underwriter')
+        .replace(/passed on only to recipient https:\/\/underwriter\.example\/#org/g, 'passed on only to the underwriter')
+        .replace(/ \((?:deposit|income)\.[a-z.-]+\)/g, '')
         .replace(/never for the unlabelled resource/g, 'never for marketing')
         .replace(/The fictional lender or the unlabelled resource/g, 'The fictional lender or the other lender named in the mandate')
         .replace(/distribute the unlabelled resource for Credit Assessment/g, 'share the mortgage evidence for credit assessment')
@@ -143,6 +145,14 @@
     if ((m = s.match(/^May I accept (.+?) from (.+?) for (\d[\d.,]* [A-Z]{3})\?/))) {
       return { kind: 'accept', title: 'Accept ' + m[1], primary: 'Approve', amount: m[3],
         facts: [['From', m[2]], ['Fee', m[3], 'total']] };
+    }
+    // One question for the acceptance and for what the agent hands over under it.
+    if ((m = s.match(/^May I accept the offer from (.+?)\? Terms are (.+?)\. I would then deliver (.+?) to (.+?) for (.+?)\. /))) {
+      var kept = m[2].match(/kept (at most .+?),/);
+      var onward = m[2].match(/passed on only to (.+?),/);
+      return { kind: 'share', title: 'Accept the offer and share', primary: 'Approve both',
+        facts: [['With', m[4]], ['What', m[3]], ['Used for', m[5]]]
+          .concat(kept ? [['Kept', kept[1]]] : [], onward ? [['Passed on to', onward[1]]] : []) };
     }
     if ((m = s.match(/^(.+?) asks for (\w+) of your statements: (.+?)\. They would use them for (.+?), keep them for (.+?) and pass them on only to (.+?)\.(?: .+?\.)? May I share them\?/))) {
       return { kind: 'share', title: 'Share ' + m[2] + ' statements', primary: 'Approve sharing',

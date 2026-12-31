@@ -85,7 +85,7 @@ export const MORTGAGE_CONSUMER_ROLE: RoleDefinition = {
   identity: { party: SAM.party, actor: SAM.actor, operator: SAM.operator },
   mandate: samMortgageMandate,
   representationOperations: [PREQUAL_OP.id],
-  async init({ trust, now, options }) {
+  async init({ trust, now, options, defaultLifetimeDays }) {
     if (!options.wallet)
       throw new Error("mortgage-consumer init needs --wallet FILE (synthetic issuance)");
     const wallet = walletFile.parse(JSON.parse(readFileSync(options.wallet, "utf8")));
@@ -95,7 +95,10 @@ export const MORTGAGE_CONSUMER_ROLE: RoleDefinition = {
       throw new Error(
         "mortgage-consumer init needs --issuers FILE (reviewed public issuer anchors)",
       );
-    let next = pinIssuersFromFiles(trust, options.issuers, "consumer-reviewed wallet issuers");
+    let next = pinIssuersFromFiles(trust, options.issuers, "consumer-reviewed wallet issuers", {
+      now: () => now,
+      defaultLifetimeDays,
+    });
     for (const rule of lenderSourceRules(sourceRuleHorizon(now))) next = addSourceRule(next, rule);
     return { trust: next, files: { [WALLET_FILE]: wallet } };
   },
@@ -207,7 +210,7 @@ export const MORTGAGE_LENDER_ROLE: RoleDefinition = {
   identity: { party: NORTH.party, actor: NORTH.actor, operator: NORTH.operator },
   mandate: lenderMandate,
   representationOperations: [PREQUAL_OP.id, UNDERWRITING_OP.id],
-  async init({ trust, now, options }) {
+  async init({ trust, now, options, defaultLifetimeDays }) {
     if (!options.issuers)
       throw new Error("mortgage-lender init needs --issuers FILE (synthetic issuer public keys)");
     // Local source-authority anchors: issuer keys pinned HERE, by the lender's own onboarding,
@@ -216,6 +219,7 @@ export const MORTGAGE_LENDER_ROLE: RoleDefinition = {
       trust,
       options.issuers,
       "synthetic issuer pinned at the lender's provisioning",
+      { now: () => now, defaultLifetimeDays },
     );
     for (const rule of lenderSourceRules(sourceRuleHorizon(now))) next = addSourceRule(next, rule);
     return { trust: next };

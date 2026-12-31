@@ -186,7 +186,7 @@ const received = async (name) =>
   );
 
 async function provision(name, initArgs) {
-  const r = await cli(["init", "--name", name, ...initArgs]);
+  const r = await cli(["init", "--default-lifetime-days=365", "--name", name, ...initArgs]);
   if (r.code !== 0) throw new Error(`init ${name}: ${r.stderr}`);
   writeFileSync(join(work, `${name}.card.json`), (await cli(["card", "--name", name])).stdout);
   const port = await freePort();
@@ -212,6 +212,7 @@ async function pin(ids, who, peer, { a2aPin = true } = {}) {
     join(work, `${peer}.card.json`),
     `--party-kid=${ids[peer].partyKid}`,
     `--actor-kid=${ids[peer].actorKid}`,
+    "--default-lifetime-days=365",
   ]);
   if (p.code !== 0) throw new Error(`pin ${who}→${peer}: ${p.stderr}`);
   if (a2aPin) {

@@ -69,9 +69,15 @@ export class EvidencePod {
     return this.items.get(id);
   }
 
-  async store(item: AccessPointer["item"], bytes: string, record: RecordAccess): Promise<void> {
+  async store(
+    item: AccessPointer["item"],
+    bytes: string,
+    record: RecordAccess,
+    check?: () => void,
+  ): Promise<void> {
     const resource = this.folder + encodeURIComponent(item.id.slice(item.id.lastIndexOf(":") + 1));
     const client = this.storage.client(this.actor, this.key);
+    check?.();
     const put = await client(resource, {
       method: "PUT",
       headers: { "content-type": "application/jose", "if-none-match": "*" },
@@ -89,14 +95,21 @@ export class EvidencePod {
     record({ type: "pod-store", ...stored, receipt: receipt(put) });
   }
 
-  private async acl(resource: string) {
+  private async acl(resource: string, check?: () => void) {
+    check?.();
     const response = await this.storage.client(this.actor, this.key)(`${resource}.acl`);
     const etag = response.headers.get("etag");
     if (!response.ok || !etag) throw new Error("The access document is unavailable");
     return { body: await response.text(), etag, response };
   }
 
-  private async writeAcl(resource: string, etag: string, body: string): Promise<Response> {
+  private async writeAcl(
+    resource: string,
+    etag: string,
+    body: string,
+    check?: () => void,
+  ): Promise<Response> {
+    check?.();
     return this.storage.client(this.actor, this.key)(`${resource}.acl`, {
       method: "PUT",
       headers: { "content-type": "text/turtle", "if-match": etag },
@@ -109,10 +122,11 @@ export class EvidencePod {
     reason: WithdrawalReason,
     record: RecordAccess,
     attempt?: PodGrantAttempt,
+    check?: () => void,
   ): Promise<void> {
     const { pointer: p, fragment } = grant;
     if (attempt && !attempt.beforeEtag) throw new Error("The original ACL validator is missing");
-    const acl = await this.acl(p.resource);
+    const acl = await this.acl(p.resource, check);
     const url = `${p.resource}.acl`;
     let response = acl.response;
     const present = await hasAccessRule(acl.body, url, fragment);
@@ -124,9 +138,9 @@ export class EvidencePod {
         : attempt && acl.body === attempt.after
           ? attempt.before
           : await accessDocument(url, [], acl.body, fragment);
-      response = await this.writeAcl(p.resource, acl.etag, removed);
+      response = await this.writeAcl(p.resource, acl.etag, removed, check);
       if (!response.ok) throw new Error("Withdrawal could not be confirmed");
-      const confirmed = await this.acl(p.resource);
+      const confirmed = await this.acl(p.resource, check);
       if (
         confirmed.etag === attempt?.beforeEtag ||
         (await hasAccessRule(confirmed.body, url, fragment))
@@ -151,8 +165,10 @@ export class EvidencePod {
     journal?: {
       prepare: (attempt: PodGrantAttempt) => void;
       clear: (pointer: string) => void;
+      check?: () => void;
     },
   ): Promise<T> {
+    const check = journal?.check;
     const attempted: PodGrantAttempt[] = [];
     const records: Parameters<RecordAccess>[0][] = [];
     const pointers = new Map<string, EvidenceItem>();
@@ -169,7 +185,7 @@ export class EvidencePod {
           actionDigest,
         });
         const url = `${p.resource}.acl`;
-        const before = await this.acl(p.resource);
+        const before = await this.acl(p.resource, check);
         const rule: AccessRule = {
           fragment,
           agent: p.reader.actor,
@@ -187,13 +203,13 @@ export class EvidencePod {
         };
         journal?.prepare(attempt);
         attempted.push(attempt);
-        const response = await this.writeAcl(p.resource, before.etag, after);
+        const response = await this.writeAcl(p.resource, before.etag, after, check);
         if (response.status === 412) {
           attempted.pop();
           journal?.clear(p.id);
         }
         if (!response.ok) throw new Error("The access grant could not be written");
-        const confirmed = await this.acl(p.resource);
+        const confirmed = await this.acl(p.resource, check);
         const modes = await accessModes(confirmed.body, url, p.resource, p.reader.actor, false);
         if (confirmed.body !== after || modes.size !== 1 || !modes.has("Read"))
           throw new Error("The access grant could not be confirmed");
@@ -230,7 +246,7 @@ export class EvidencePod {
       for (const attempt of attempted.reverse()) {
         const { grant } = attempt;
         try {
-          await this.withdraw(grant, "release-failed", record, attempt);
+          await this.withdraw(grant, "release-failed", record, attempt, check);
           journal?.clear(grant.pointer.id);
         } catch {
           rollbackIncomplete = true;

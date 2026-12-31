@@ -1,0 +1,11 @@
+# AUTHORED-BY Claude Opus 5.6
+name = "answerable"
+defaultTargets = ["Answerable"]
+
+[leanOptions]
+weak.linter.unusedSectionVars = false
+
+[[lean_lib]]
+name = "Answerable"
+# Every file under Answerable/ is built, so a new one needs no entry anywhere.
+globs = ["Answerable.+"]

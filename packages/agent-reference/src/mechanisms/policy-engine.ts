@@ -14,10 +14,14 @@
  * Engines are explicitly selected and never fall back to one another.
  */
 import {
+  classifyPolicyTimes,
+  constraintSatisfied,
+  couldApply,
   evaluate,
   matchingPermissions,
   type OdrlPolicy,
   type OdrlRule,
+  policyInstantMilliseconds,
   type RequestContext,
 } from "@jeswr/solid-odrl";
 import type { Iri } from "../core/types.js";
@@ -38,15 +42,15 @@ export interface EngineRequest {
 
 /** A policy can change at a date comparison boundary or at the next millisecond. */
 export function policyInstants(policy: OdrlPolicy, at: string, until: string): string[] {
-  const start = Date.parse(at);
-  const end = Date.parse(until);
+  const start = policyInstantMilliseconds(at);
+  const end = policyInstantMilliseconds(until);
   if (!(end > start)) return [];
   const instants = new Set([start]);
   for (const rule of [...(policy.permissions ?? []), ...(policy.prohibitions ?? [])])
     for (const { leftOperand, rightOperand } of rule.constraints ?? []) {
       if (leftOperand !== "dateTime") continue;
       for (const value of Array.isArray(rightOperand) ? rightOperand : [rightOperand]) {
-        const bound = Date.parse(String(value));
+        const bound = policyInstantMilliseconds(value);
         for (const time of [bound, bound + 1]) if (time > start && time < end) instants.add(time);
       }
     }
@@ -92,6 +96,48 @@ export interface EngineVerdict {
   readonly evaluator?: string;
 }
 
+export const UNREADABLE_POLICY_TIME = "unreadable policy time";
+
+// UC-4a first, then the remaining reasons for failures of equal rank.
+const reasonOrder = [
+  "prohibited",
+  "unsupported-term",
+  "missing-context",
+  "indeterminate-policy",
+  "terms-not-acceptable",
+  "purpose-not-permitted",
+  "not-authorised",
+];
+
+export function termsPriority(reason?: string): number {
+  const index = reasonOrder.indexOf(reason ?? "");
+  return index < 0 ? 0 : reasonOrder.length - index;
+}
+
+export function policyReason(reason: string) {
+  if (reason.startsWith("unsupported-term")) return "unsupported-term";
+  if (reason.startsWith("missing-context")) return "missing-context";
+  return "indeterminate-policy";
+}
+
+/** Keep the diagnostics of all undecided policies at the highest priority. */
+export function undecidedPolicy(verdicts: readonly EngineVerdict[]): EngineVerdict | undefined {
+  let result: EngineVerdict | undefined;
+  let priority = 0;
+  const reasons = new Set<string>();
+  for (const verdict of verdicts) {
+    if (verdict.effect !== "indeterminate") continue;
+    const rank = termsPriority(policyReason(verdict.reason));
+    if (rank > priority) {
+      result = verdict;
+      priority = rank;
+      reasons.clear();
+    }
+    if (rank === priority) reasons.add(verdict.reason);
+  }
+  return result && { ...result, reason: [...reasons].sort().join("; ") };
+}
+
 /**
  * The implementation that evaluates the shared policy profile — shareable metadata only
  * (never a local path or digest). Peers need not run the same evaluator to interoperate.
@@ -125,27 +171,85 @@ export const SOLID_ODRL_MODULE: PolicyModuleInfo = {
   interface: "evaluate() via awp pilot-subset adapter 0.1 (in-process)",
 };
 
-function requestContext(r: EngineRequest) {
+export function requestContext(r: EngineRequest) {
   const attributes: Record<string, string> = { dateTime: r.at };
   if (r.purpose) attributes.purpose = r.purpose;
   if (r.recipient) attributes.recipient = r.recipient;
-  return { agent: r.agent, action: r.action as OdrlRule["action"], target: r.target, attributes };
+  return {
+    agent: r.agent,
+    action: r.action as RequestContext["action"],
+    target: r.target,
+    attributes,
+  };
+}
+
+/** Keep unreadable boundaries out of both evaluators. */
+export function screenPolicy(
+  policy: OdrlPolicy,
+  request: EngineRequest,
+  blockedPayeeRule = false,
+): { policy: OdrlPolicy } | { verdict: EngineVerdict } {
+  if (!Number.isFinite(policyInstantMilliseconds(request.at)))
+    return { verdict: { effect: "indeterminate", reason: UNREADABLE_POLICY_TIME } };
+  // CORE-OUT-2a: only an explicit grant can authorize an outside effect.
+  // A general use prohibition still covers it, including transfer and pay.
+  if (OUTSIDE_EFFECT_ACTIONS.includes(request.action))
+    policy = {
+      ...policy,
+      permissions: (policy.permissions ?? []).filter((r) => String(r.action) === request.action),
+      prohibitions: (policy.prohibitions ?? []).map((r) =>
+        r.action === "use" ? { ...r, action: request.action as OdrlRule["action"] } : r,
+      ),
+    };
+  const context = requestContext(request);
+  const now = new Date(request.at);
+  const times = classifyPolicyTimes(policy, (rule, side) =>
+    couldApply(rule, policy, context, side, { now }),
+  );
+  const readable = { ...policy, permissions: times.permissions, prohibitions: times.prohibitions };
+  const blocked = blockedPayeeRule || times.blockedDuty || times.blockedProhibition;
+  // UC-4a: a possible match alone is not enough. Check every constraint before
+  // letting a prohibition decide ahead of an unreadable time or missing context.
+  // Dropped permissions cannot grant anything. A blocked prohibition can still
+  // need a missing operand, including on the very rule with the unreadable time.
+  const missing = missingContext({ ...readable, prohibitions: policy.prohibitions }, request);
+  if (blocked || missing.length) {
+    const confirmed = times.prohibitions.some(
+      (rule) =>
+        couldApply(rule, policy, context, "prohibition", { now }) &&
+        (rule.constraints ?? []).every((c) => constraintSatisfied(c, context, now)),
+    );
+    if (confirmed)
+      return { verdict: { effect: "prohibited", reason: "A prohibition matches the request." } };
+  }
+  if (missing.length)
+    return {
+      verdict: { effect: "indeterminate", reason: `missing-context: ${missing.join(", ")}` },
+    };
+  if (blocked) return { verdict: { effect: "indeterminate", reason: UNREADABLE_POLICY_TIME } };
+  return { policy: readable };
+}
+
+export function readablePolicy(policy: OdrlPolicy, request: EngineRequest): OdrlPolicy | undefined {
+  const screened = screenPolicy(policy, request);
+  return "policy" in screened ? screened.policy : undefined;
 }
 
 /** Operands constrained by rules that would otherwise apply, but absent from the request. */
 export function missingContext(p: OdrlPolicy, r: EngineRequest): string[] {
   const ctx = requestContext(r);
   const missing = new Set<string>();
-  for (const rule of [...(p.permissions ?? []), ...(p.prohibitions ?? [])]) {
-    const assignee = rule.assignee ?? p.assignee;
-    if (rule.target && rule.target !== ctx.target) continue;
-    if (assignee && assignee !== r.agent) continue;
-    if (rule.action !== ctx.action && rule.action !== "use") continue;
-    for (const c of rule.constraints ?? []) {
-      if (!(c.leftOperand in ctx.attributes)) missing.add(c.leftOperand);
+  const now = new Date(r.at);
+  for (const side of ["permission", "prohibition"] as const) {
+    const rules = side === "permission" ? p.permissions : p.prohibitions;
+    for (const rule of rules ?? []) {
+      if (!couldApply(rule, p, ctx, side, { now })) continue;
+      for (const c of rule.constraints ?? []) {
+        if (!(c.leftOperand in ctx.attributes)) missing.add(c.leftOperand);
+      }
     }
   }
-  return [...missing];
+  return [...missing].sort();
 }
 
 /**
@@ -158,42 +262,27 @@ export const solidOdrlEngine: PolicyEngine = {
   module: SOLID_ODRL_MODULE,
   availability: () => ({ status: "ready" }),
   evaluate(policy, request) {
-    // Apply this before missing-context detection: an irrelevant general permission
-    // neither grants an outside effect nor makes its evaluation indeterminate.
-    if (OUTSIDE_EFFECT_ACTIONS.includes(request.action))
-      policy = {
-        ...policy,
-        permissions: (policy.permissions ?? []).filter((r) => String(r.action) === request.action),
-        // solid-odrl treats ownership transfer as top-level. The pilot's broad `use`
-        // prohibition must still prohibit every outside effect (CORE-OUT-2a).
-        prohibitions: (policy.prohibitions ?? []).map((r) =>
-          r.action === "use" ? { ...r, action: request.action as OdrlRule["action"] } : r,
-        ),
-      };
     // The payment extension is an exact mandate action. The ODRL library has compensate,
     // so normalize only explicit pay rules; a generic use/transfer grant never creates it.
     const payment = request.action === "pay";
+    const screened = screenPolicy(policy, request);
+    if ("verdict" in screened) return screened.verdict;
+    policy = screened.policy;
     if (payment) {
+      // Screen the original action before translating it. readablePolicy has
+      // already extended a general use prohibition to pay.
+      const context = requestContext(request);
+      const now = new Date(request.at);
+      const compensate = (rule: OdrlRule): OdrlRule => ({ ...rule, action: "compensate" });
       policy = {
         ...policy,
-        permissions: (policy.permissions ?? [])
-          .filter((r) => String(r.action) === "pay")
-          .map((r) => ({ ...r, action: "compensate" })),
-        prohibitions: (policy.prohibitions ?? [])
-          .filter((r) => String(r.action) === "pay" || r.action === "use")
-          .map((r) => (String(r.action) === "pay" ? { ...r, action: "compensate" } : r)),
+        permissions: policy.permissions?.map(compensate),
+        prohibitions: policy.prohibitions
+          ?.filter((rule) => couldApply(rule, policy, context, "prohibition", { now }))
+          .map(compensate),
       };
       request = { ...request, action: "compensate" };
-    } else {
-      policy = {
-        ...policy,
-        permissions: (policy.permissions ?? []).filter((r) => String(r.action) !== "pay"),
-        prohibitions: (policy.prohibitions ?? []).filter((r) => String(r.action) !== "pay"),
-      };
     }
-    const missing = missingContext(policy, request);
-    if (missing.length > 0)
-      return { effect: "indeterminate", reason: `missing-context: ${missing.join(", ")}` };
     const context = requestContext(request);
     const now = new Date(request.at);
     const r = evaluate(policy, context, {
@@ -202,7 +291,7 @@ export const solidOdrlEngine: PolicyEngine = {
     });
     const matchedRule = r.matchedPermissions[0]?.id;
     if (r.decision === "permit") {
-      const permission = matchingPermissions(policy, context as RequestContext, { now })[0];
+      const permission = matchingPermissions(policy, context, { now })[0];
       const matchedPermission =
         payment && permission ? { ...permission, action: "pay" as OdrlRule["action"] } : permission;
       return { effect: "permit", reason: r.reason, matchedRule, matchedPermission };

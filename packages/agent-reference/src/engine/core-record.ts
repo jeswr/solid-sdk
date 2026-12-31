@@ -31,7 +31,7 @@
  *    statements (CORE-E-2), so a question about source, terms, fitness or evidence that says it is
  *    about one statement does not stop `admit`. The record cannot show whether the message could do
  *    without that statement. Any other question is about the whole message.
- * 4. After a no or a timeout the next decision stands alone, with `approval-denied` (CORE-C-7).
+ * 4. After a no, timeout, principal stop or offer withdrawal, the closing decision stands alone (CORE-C-7).
  *    An action needs a `go` that no later outcome of another kind has replaced.
  * 5. Each question, request, answer, action and result is used once, and an approval is used once
  *    in the whole record (CORE-E-7).
@@ -61,6 +61,7 @@
 import { digestOf } from "../core/canonical.js";
 import { CORE_REASON_CODES, REASON_CODES } from "../core/types.js";
 import { NOT_APPLICABLE, PASS_CODE } from "../gates/common.js";
+import { closesHold } from "../gates/ruled-out.js";
 import { CONFIGURATION_NONE_SELECTED, CONFIGURATIONS } from "../profile/configurations.js";
 import { type LedgerEntry, type LedgerHead, verifyLedgerAtHead } from "../store/ledger.js";
 
@@ -153,10 +154,27 @@ export type UnjudgedEntry = Omit<RecordFinding, "problem">;
  * and that an entry says too little about, is `cannot-be-judged`. */
 export type ClauseResult = "holds" | "fails" | "cannot-be-judged" | "not-exercised";
 
+export interface SubjectPair {
+  readonly id: string;
+  readonly digest: string;
+}
+
+/** What a finding about a decision to send belongs to. It names the pairs of the sending that the
+ * check matched to that `go`. It clears nothing, proves no approval or question and changes no
+ * clause, so a caller still counts the finding. */
+export interface ReleaseContext {
+  /** The place of the finding in `findings`, from 0. */
+  readonly findingIndex: number;
+  readonly message: SubjectPair;
+  readonly action: SubjectPair;
+}
+
 export interface RecordReport {
   /** Entries of each kind CORE-R-1 names. */
   readonly counts: Readonly<Record<EntryKind, number>>;
   readonly findings: readonly RecordFinding[];
+  /** For each `run-shared` and `question-elsewhere` on a `go` whose sending names an action. */
+  readonly releaseContexts?: readonly ReleaseContext[];
   readonly unjudged: readonly UnjudgedEntry[];
   readonly clauses: Readonly<Record<RecordClause, ClauseResult>>;
 }
@@ -178,6 +196,9 @@ export interface CoreRecordEntry {
   /** The message or action the entry is about. An entry that gives two names neither. `of` says
    * what the digest is of, for a writer that takes more than one digest of a thing. */
   readonly subject?: { readonly id?: string; readonly digest?: string; readonly of?: string };
+  /** For the start of a sending, whose subject is the message, the action that the message carries
+   * out (CORE-R-2). */
+  readonly carriesOut?: SubjectPair;
   /** Set when the digest stands in for one the writer did not have. */
   readonly placeholder?: string;
   /** For a question about one statement of the message, what identifies that statement. It counts
@@ -310,12 +331,17 @@ function subjectsOf(record: LedgerEntry["record"]) {
   const basis = text("digestBasis");
   // The digest of the action a person was asked about, beside the message that is held for it.
   const beside = text("messageId") && text("messageDigest") && !text("actionId");
+  // A message release also names the action it carries out. Its basis identifies the subject.
+  const sent = record.type === "activity" && record.activityType === "message-release";
+  const aboutAction = sent && basis === "action-intent";
   return [
     ...(record.type === "message-out"
       ? [{ id: text("id"), digest: text("digest"), of: "message-object" }]
       : []),
-    { id: text("messageId"), digest: text("messageDigest"), of: basis },
-    { id: text("actionId"), digest: beside ? undefined : text("actionDigest"), of: basis },
+    ...(aboutAction ? [] : [{ id: text("messageId"), digest: text("messageDigest"), of: basis }]),
+    ...(sent && !aboutAction && text("messageId")
+      ? []
+      : [{ id: text("actionId"), digest: beside ? undefined : text("actionDigest"), of: basis }]),
   ].filter(({ id, digest }) => id || digest);
 }
 
@@ -433,6 +459,9 @@ function readEntry(entry: LedgerEntry, activities: Activities): CoreRecordEntry 
   const names = kind === "outcome" && Array.isArray(record.checks) ? record.checks.map(String) : [];
   const activity = text("activity");
   const run = runIn(record, "gateRun");
+  const subject = subjects.length === 1 ? subjects[0] : undefined;
+  const action = { id: text("actionId"), digest: text("actionDigest") };
+  const sending = record.type === "activity" && record.activityType === "message-release";
   return {
     position: seq,
     kind,
@@ -440,7 +469,16 @@ function readEntry(entry: LedgerEntry, activities: Activities): CoreRecordEntry 
     ...(record.type === "approval" && record.late === true ? { late: true } : {}),
     id: kind === "question" ? digestOf(record) : text("id"),
     time: text("at") ?? text("startedAt") ?? at,
-    ...(subjects.length === 1 ? { subject: subjects[0] } : {}),
+    ...(subject ? { subject } : {}),
+    ...(sending &&
+    record.status === "started" &&
+    subject?.id &&
+    subject.digest &&
+    action.id &&
+    action.digest &&
+    (subject.id !== action.id || subject.digest !== action.digest)
+      ? { carriesOut: { id: action.id, digest: action.digest } }
+      : {}),
     ...(basis && PLACEHOLDERS.has(basis) ? { placeholder: basis } : {}),
     ...(kind === "question" && text("statementDigest") ? { part: text("statementDigest") } : {}),
     question: text("check"),
@@ -547,6 +585,8 @@ export function checkCoreRecord(
   { decisionSemantics = false }: RecordCheckOptions = {},
 ): RecordReport {
   const findings: RecordFinding[] = [];
+  /** The entry that each finding is about. */
+  const foundAt = new Map<RecordFinding, CoreRecordEntry>();
   const unjudged: UnjudgedEntry[] = [];
   const unsure = (clause: RecordClause, detail: string, entry: CoreRecordEntry) =>
     unjudged.push({ clause, seq: entry.position, type: entry.label, detail });
@@ -563,12 +603,14 @@ export function checkCoreRecord(
     detail: string,
     entry?: CoreRecordEntry,
   ) => {
-    findings.push({
+    const finding = {
       clause,
       problem,
       ...(entry ? { seq: entry.position, type: entry.label } : {}),
       detail,
-    });
+    };
+    findings.push(finding);
+    if (entry) foundAt.set(finding, entry);
   };
 
   if (!integrity.ok || invalidPrefix)
@@ -731,22 +773,31 @@ export function checkCoreRecord(
     if (turnsDown) about.turnedDown++;
     const answer = hold?.reply;
     const denied = answer !== undefined && answer.result !== "approve";
+    const closed =
+      !!hold?.request &&
+      !answer &&
+      closesHold(reason) &&
+      (outcome.run?.gate === undefined
+        ? DENIED.has(result)
+        : result === (outcome.run.gate === INBOUND ? "refuse" : "stop"));
     const follows =
-      denied &&
+      (denied || closed) &&
       !names.length &&
       !evaluation.length &&
-      reason === "approval-denied" &&
+      (closed || reason === "approval-denied") &&
       DENIED.has(result);
     if (denied && !follows) find("CORE-R-1", "denial-not-followed", `${result} ${reason}`, outcome);
     const couldBeRemoved = canLose && (names.length > 0 || !!outcome.question);
     const rests =
-      denied && !names.length ? evaluation : restsOn(outcome, evaluation, couldBeRemoved);
+      (denied || closed) && !names.length
+        ? evaluation
+        : restsOn(outcome, evaluation, couldBeRemoved);
     const missingEarlier =
       couldBeRemoved &&
       (!names.length || names.some((name) => !evaluation.some((q) => q.id === name)));
     // A question about another subject is reported as that, and says nothing about this one.
     const own = rests.filter((q) => same(q, outcome) && runOf(q) === runOf(outcome));
-    if (!denied) {
+    if (!denied && !follows) {
       const claimed = [outcome, ...own].some(({ reason }) => reason === "approval-given");
       if (hold ? !answer : claimed && ahead) {
         const missing = about.hasOutcome ? find : predecessor;
@@ -784,7 +835,8 @@ export function checkCoreRecord(
         unsure(clause, `${unknown.question} ${unknown.result} ${unknown.reason}`, outcome);
       else if (missingEarlier) unsure(clause, "Earlier questions were removed", outcome);
     }
-    if (hold && !answer) unanswered(hold);
+    if (hold && !answer && !follows) unanswered(hold);
+    if (closed && follows) about.endedWithoutAnswer = true;
     about.hasOutcome = true;
     about.hold = result === HOLD ? { entry: outcome } : undefined;
     if (about.hold) about.endedWithoutAnswer = false;
@@ -944,6 +996,20 @@ export function checkCoreRecord(
   }
   findings.sort((a, b) => (a.seq ?? -1) - (b.seq ?? -1));
 
+  const sendingOf = new Map(
+    [...subjects.values()].flatMap(({ released }) =>
+      released.map(({ go, action }) => [go, action] as const),
+    ),
+  );
+  const releaseContexts = findings.flatMap((finding, findingIndex): ReleaseContext[] => {
+    if (finding.problem !== "run-shared" && finding.problem !== "question-elsewhere") return [];
+    const entry = foundAt.get(finding);
+    const sending = entry && sendingOf.get(entry);
+    const { id, digest } = sending?.subject ?? {};
+    if (!sending?.carriesOut || !id || !digest) return [];
+    return [{ findingIndex, message: { id, digest }, action: sending.carriesOut }];
+  });
+
   const counts = Object.fromEntries(
     ENTRY_KINDS.map((kind) => [kind, record.filter((entry) => entry.kind === kind).length]),
   ) as Record<EntryKind, number>;
@@ -973,5 +1039,11 @@ export function checkCoreRecord(
             : "not-exercised",
     ]),
   ) as Record<RecordClause, ClauseResult>;
-  return { counts, findings, unjudged, clauses };
+  return {
+    counts,
+    findings,
+    ...(releaseContexts.length ? { releaseContexts } : {}),
+    unjudged,
+    clauses,
+  };
 }

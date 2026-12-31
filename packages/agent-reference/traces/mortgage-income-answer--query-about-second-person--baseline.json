@@ -68,7 +68,7 @@
     }
   ],
   "generated": {
-    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "profile": {
       "id": "mortgage",
@@ -421,7 +421,7 @@
       "caption": "The action goes: take the next step in Ask for annual income from payroll with The fictional payroll provider.",
       "gateRun": 1,
       "linked": [
-        "sha-256:97f548f0c4fc673c724d196d605228689924b85f98429378e01cdd2f6532e286"
+        "sha-256:dc39e65f4cfe1eb3c400c535d01fa410c5b989ee9daa611b5220816f83128eda"
       ]
     },
     {

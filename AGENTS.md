@@ -17,7 +17,7 @@ design + inventory + phasing lives in:
 [`decisions/0001-monorepo-architecture.md`](decisions/0001-monorepo-architecture.md)
 (imported from `prod-solid-server/decisions/0022`, the ADR of record).
 
-**Current state:** 120 workspace packages and 24 applications are present. The original
+**Current state:** 124 workspace packages and 24 applications are present. The original
 forty packages and thirteen applications were imported with full history; later workspace
 additions are inventoried in `suite.json`. Maintainer-directed packages include
 `@jeswr/synthetic-rdf`, `@jeswr/solid-seed`, and the shared security-critical LDP listing
@@ -41,8 +41,9 @@ not import further packages outside the phased package plan or explicit maintain
    (`pnpm-lock.yaml`); workspace guards reject app-local locks, non-private apps, naming drift,
    non-workspace SDK edges, `git+ssh://` and scp-style GitHub lockfile entries.
    `check:app-workspace` compares `suite.json` with manifest names and paths in both
-   directions. The package inventory also includes the concord-models, storage-conformance and
-   fetch-rdf-engine-tests tools. The counts above exclude tools and nested web projects.
+   directions. The package inventory also includes the concord-models, answerable-spec,
+   storage-conformance, test-shop, webarena-bench and fetch-rdf-engine-tests tools. The counts above
+   exclude tools and nested web projects.
 2. **`dist/` is never committed here.** It is gitignored and built fresh. The committed-dist
    convention lives in the **mirrors** (rule 3). Biome, Vitest, and Turbo come from the root.
 3. **Mirror publishing keeps every `github:jeswr/<pkg>#<sha>` pin working.**
@@ -66,6 +67,8 @@ not import further packages outside the phased package plan or explicit maintain
    because dist is not committed and workspace `.d.ts` resolution needs built output. CI has two
    workflows. `checks.yml` runs on a pull request: only what the change can break, nearest first, on
    a fixed number of machines (`scripts/check-plan.mjs`; its summary says what it left out).
+   A lock file that only gives projects in `tools/` that nothing else uses some dependencies that the
+   workspace already has counts as a change to those tools. Any other change to it reaches everything.
    `gate.yml` runs everything each night and by hand. A push to `main` runs only deployments and the
    golden-data check, so a red nightly run is fixed before other work. In `gate.yml` each heavy test
    suite has its own runner and `rest` takes every other package; a package moved into a heavy shard must be
@@ -128,6 +131,12 @@ generated file byte-for-byte. Fixture tests are in `test/check-codegen.test.mjs`
 build). It is not part of the gate: run it after changing a package's `exports`, `files` or build
 output, and before mirror publishing. Exceptions live in the script with a reason, and one that is
 no longer needed fails the run. Fixture tests are in `test/check-publish.test.mjs`.
+
+A change to `docs/specs/agent/` or to the vocabulary of `packages/agent-reference` can make the
+text, the figures or the Lean data that `tools/answerable-spec` generates out of date.
+`pnpm --filter @jeswr/answerable-spec check` says so, and `write` updates them
+(`tools/answerable-spec/README.md`). `.github/workflows/answerable-spec.yml` runs the check and
+builds the proofs.
 
 **Code-quality gates.** `pnpm run check:rdf-discipline` and `pnpm run check:app-duplication`
 run in `lint:root`. They ratchet hand-built RDF in app source and normalized logic copied

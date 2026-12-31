@@ -78,6 +78,7 @@ async function pair() {
       join(root, `${peer}.card.json`),
       `--party-kid=${String(init[peer]?.partyKid)}`,
       `--actor-kid=${String(init[peer]?.actorKid)}`,
+      "--default-lifetime-days=365",
       ...common,
     ]);
   return { root, ids, init };
@@ -161,6 +162,7 @@ describe("local MCP server (official SDK, in-process streams)", () => {
         join(root, "bob.card.json"),
         `--party-kid=${String(init.bob?.partyKid)}`,
         `--actor-kid=${String(init.bob?.actorKid)}`,
+        "--default-lifetime-days=365",
         "--dir",
         root,
         "--now",

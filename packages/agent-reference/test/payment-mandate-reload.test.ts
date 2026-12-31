@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43g)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43f)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
@@ -29,10 +30,20 @@ import {
 } from "../src/mechanisms/mandate.js";
 import { signStatement, TYP } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
+import { PaymentAgreementNode, PaymentFacts, paymentOnceKey } from "../src/model/payment.js";
 import { readStateSnapshot, SnapshotMemo } from "../src/model/store/state.js";
 import { testKey } from "../src/reference/keys.js";
+import { craftSigned } from "../src/scenarios/common.js";
 import { FileLedger, LEDGER_GENESIS, MemoryLedger } from "../src/store/ledger.js";
-import { MemoryStateStore } from "../src/store/state.js";
+import { MemoryStateStore, SnapshotNotSyncedError } from "../src/store/state.js";
+import {
+  liftPaymentObjects,
+  paymentDocument,
+  readPaymentObjects,
+  readPaymentOffer,
+  verifyPaymentProofs,
+} from "../src/wire/payment.js";
+import { verifyRecordedMessage } from "../src/wire/recorded-message.js";
 import { descriptionUrl, op, paymentFixture, purpose, task } from "./helpers/payment.js";
 import {
   controlsFixture,
@@ -41,6 +52,55 @@ import {
   required,
   sender,
 } from "./helpers/runtime-controls.js";
+
+it("refuses payment proofs when the offer names a different recipient party", async () => {
+  const f = await paymentFixture();
+  onTestFinished(() => f.rt.close());
+  await f.pay(f.rt, "addressed-offer");
+  const agreement = required(f.rt.agreements()[0]);
+  const held = required(f.rt.heldPaymentAgreement(agreement.termsDigest));
+  const payer = f.payer.identity.party;
+  f.cast.pin("payer", "payer");
+  const trust = await TrustStore.load(f.cast.trust.get("payer"));
+  const now = agreement.formedAt;
+  const offer = required(
+    await verifyRecordedMessage(required(held.offerProof), trust, now),
+  ).message;
+  const offerNode = await readPaymentOffer(agreement.terms, payer);
+  expect(offerNode.payer).toBe(payer);
+
+  const verifyOrder = async (party: string) => {
+    const { jws } = await craftSigned(f.cast.get("payee"), {
+      ...offer,
+      to: { ...required(offer.to), party },
+    });
+    const proofs = required(
+      PaymentAgreementNode.fromRecord(agreement, {
+        offer: jws,
+        acceptance: required(held.acceptanceProof),
+        offerNode,
+      }),
+    );
+    const order = PaymentFacts.create({
+      id: "urn:order:addressed-offer",
+      agreement: agreement.termsDigest,
+      payer,
+      payee: "urn:payee",
+      account: "urn:account:payee",
+      amount: "500",
+      currency: "GBP",
+      invoice: required(agreement.terms.invoice as string),
+      instalment: 1,
+      onceKey: paymentOnceKey(agreement.termsDigest, 1),
+      validUntil: "2026-12-31T09:00:00Z",
+    });
+    order.attachAgreement(proofs);
+    const facts = liftPaymentObjects(await readPaymentObjects(await paymentDocument(order)));
+    return verifyPaymentProofs(facts, trust, now);
+  };
+  expect(await verifyOrder(payer)).toBe(true);
+  expect(await verifyOrder("urn:other-party")).toBe(false);
+});
 
 it("rechecks the retained account registry at P4 independently of the bank", async () => {
   const registry = "urn:account-registry";
@@ -113,6 +173,55 @@ it("releases the payment reservation if a block lands during the final effect fl
   const retried = await f.pay(f.rt, "retry-after-block", 500, "blocked-at-flush");
   expect(retried.effect?.conclusion).toBe("completed");
   expect(f.effects()).toBe(1);
+});
+
+it("stops an exactly approved over-cap payment when its exception ends during the attempt save", async () => {
+  const f = await paymentFixture("pay", true);
+  onTestFinished(() => f.rt.close());
+  const expiresAt = "2026-11-13T09:00:00.001Z";
+  const original = decodeMandate(f.payer.mandateJws);
+  const exception = required(original.withApproval.permissions?.[0]);
+  const mandate = await signMandate(f.payer.ownerKey, {
+    ...original,
+    version: original.version + 1,
+    withApproval: {
+      ...original.withApproval,
+      permissions: [
+        {
+          ...exception,
+          constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand: expiresAt }],
+        },
+      ],
+    },
+  });
+  expect(await f.rt.reloadMandate(mandate)).toMatchObject({ ok: true });
+  const held = await f.pay(f.rt, "exception-save", 501);
+  const { actionDigest, conversation } = required(f.rt.pendingApprovals()[0]);
+  expect(held.pendingApproval).toBe(actionDigest);
+  const approval = await f.cast.approval(
+    "payer",
+    actionDigest,
+    conversation,
+    "approve",
+    "",
+    required(f.rt.paymentApprovalBinding(actionDigest)),
+  );
+  const key = "urn:effect:exception-save";
+  const save = f.store.save.bind(f.store);
+  let crossed = false;
+  using _saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+    save(state);
+    if (!crossed && state.effects[key]?.status === "attempting") {
+      crossed = true;
+      f.advance(expiresAt);
+    }
+  });
+  await f.rt.submitApproval(approval);
+  expect(crossed).toBe(true);
+  expect(f.effects()).toBe(0);
+  expect(f.rt.effectStates()).toContainEqual(
+    expect.objectContaining({ key, conclusion: "not-executed" }),
+  );
 });
 
 it.each([
@@ -241,6 +350,11 @@ it.each([
     expect(after.taskBudgets?.["configured:" + task]?.actions).toHaveLength(beforeActions + 1);
     const rows = f.ledger.entries().map(({ record }) => record);
     const go = rows.findLastIndex((r) => r.type === "gate-decision" && r.effectRelease);
+    // The record names the rule that let the payment go, not the one it was planned under.
+    expect(rows.slice(0, go).findLast((r) => r.type === "authorisation-decision")).toMatchObject({
+      actionDigest: pending.actionDigest,
+      matchedRule: "urn:rule:current",
+    });
     expect(rows.slice(go + 1)).toContainEqual(
       expect.objectContaining({
         type: "outcome",
@@ -1295,6 +1409,43 @@ it("installs a mandate whose version and rows are durable even if the closing sa
   const behind = await f.make();
   expect(behind.activeMandateDigest()).toBeUndefined();
   expect(await behind.reloadMandate(revised)).toMatchObject({ ok: true });
+});
+
+it("rejects mandate reload when its closing save cannot be synced", async () => {
+  const f = await paymentFixture();
+  const current = decodeMandate(f.payer.mandateJws);
+  const revised = await signMandate(f.payer.ownerKey, { ...current, version: 2 });
+  const digest = f.rt.activeMandateDigest();
+  const failure = new SnapshotNotSyncedError(new Error("Directory sync failed"));
+  const save = f.store.save.bind(f.store);
+  using saving = vi
+    .spyOn(f.store, "save")
+    .mockImplementationOnce(save)
+    .mockImplementationOnce((state) => {
+      save(state);
+      throw new Error("Closing save failed", { cause: failure });
+    });
+  await expect(f.rt.reloadMandate(revised)).rejects.toBe(failure);
+  expect(saving).toHaveBeenCalledTimes(2);
+  expect(f.rt.activeMandateDigest()).toBe(digest);
+});
+
+it("fences settlement ingress before it can refuse an oversized wire", async () => {
+  const f = await paymentFixture();
+  onTestFinished(() => f.rt.close());
+  const failure = new SnapshotNotSyncedError(new Error("Directory sync failed"));
+  const save = f.store.save.bind(f.store);
+  using bounds = vi.spyOn(InboundGate.prototype, "wireBounds");
+  using _saving = vi.spyOn(f.store, "save").mockImplementationOnce((state) => {
+    save(state);
+    throw failure;
+  });
+  await expect(f.rt.checkpoint()).rejects.toBe(failure);
+  const jws = "x".repeat(DEFAULT_LIMITS.maxEnvelopeBytes + 1);
+  await expect(f.rt.admitSettlementMessage({ format: "awp-jws-compact/0.1", jws })).rejects.toBe(
+    failure,
+  );
+  expect(bounds).not.toHaveBeenCalled();
 });
 
 it("refuses an older mandate that comes back under another id", async () => {
