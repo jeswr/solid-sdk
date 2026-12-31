@@ -3906,7 +3906,7 @@ export class AgentRuntime {
             offer.conversation,
             "refuse",
             { ref: accept, reason: contextReasonOf(offer.refusalReason) },
-            { inReplyTo: accept, force: true },
+            { inReplyTo: accept, force: true, reasonOnly: true },
           ),
         ];
       const agreement = Object.values(this.state.agreements).find((a) => a.acceptance === accept);
@@ -10854,7 +10854,9 @@ export class AgentRuntime {
           conversation.history.some(
             (entry) =>
               entry.id === msg.inReplyTo && entry.direction === "out" && entry.released === true,
-          ));
+          )) ||
+        // Compaction leaves only the record of a settled offer.
+        (msg.kind === "accept" && msg.inReplyTo === msg.body.proposal && this.ownOffer(msg));
       if (
         (expected !== undefined && msg.inReplyTo !== expected) ||
         (msg.inReplyTo !== undefined && !answersOurs)
@@ -23158,20 +23160,21 @@ export class AgentRuntime {
   private async prepareRecipient(
     conv: ConversationState,
     intent: ActionIntent,
-    evidence: readonly EvidenceItem[] | undefined,
+    evidence: readonly EvidenceItem[] | false | undefined,
     payload: { kind: MessageKind; body: object },
   ): Promise<ActionIntent>;
   private async prepareRecipient(
     conv: ConversationState,
     intent: ActionIntent | undefined,
-    evidence: readonly EvidenceItem[] | undefined,
+    evidence: readonly EvidenceItem[] | false | undefined,
     payload: { kind: MessageKind; body: object },
     address?: ConversationState["peer"],
   ): Promise<ActionIntent | undefined>;
   private async prepareRecipient(
     conv: ConversationState,
     intent: ActionIntent | undefined,
-    evidence: readonly EvidenceItem[] = [],
+    /** `false` when the message may carry none. */
+    evidence: readonly EvidenceItem[] | false = [],
     payload: { kind: MessageKind; body: object },
     address = conv.peer,
   ) {
@@ -23195,7 +23198,7 @@ export class AgentRuntime {
           address,
           operation,
           purpose,
-          this.releaseEvidence(evidence),
+          evidence ? this.releaseEvidence(evidence) : [],
           intent?.recipient,
           "actor",
           { ...payload, ...this.releaseContent(conv, payload.body, payload.kind) },
@@ -23234,7 +23237,13 @@ export class AgentRuntime {
         opts.intent?.action === "pay"
       )
         throw new MessageReleaseError(this.unsupportedRoots());
-      await this.prepareRecipient(conv, opts.intent, evidence, { kind, body }, opts.resume?.to);
+      await this.prepareRecipient(
+        conv,
+        opts.intent,
+        opts.reasonOnly ? false : evidence,
+        { kind, body },
+        opts.resume?.to,
+      );
       if (opts.held && !this.outboundRoots.matches(opts.held.intent))
         throw new MessageReleaseError(
           this.result("rejected", { reason: "approval-mismatch", outbound: [] }),
@@ -23390,6 +23399,8 @@ export class AgentRuntime {
       challengedRequest?: ChallengedRequest;
       /** A closing reply can answer an authenticated message that was refused at admission. */
       refusedInbound?: Iri;
+      /** The message carries no evidence of any kind (CORE-E-9). */
+      reasonOnly?: true;
       /** An acceptance receipt states the time of admission, including after recovery. */
       admittedAt?: string;
       evidence?: readonly EvidenceItem[];
@@ -23718,12 +23729,14 @@ export class AgentRuntime {
       classify(document, "input");
     }
     const proposedEvidence = opts.evidence ?? [];
-    const supplementaryEvidence = [
-      // Under 0.2 a delivery is taken only when the mandate behind it is shown.
-      ...(this.statusAnswers && kind === "deliver" ? this.ownEvidence(operation?.id) : []),
-      ...proposedEvidence,
-      ...(this.options.gates?.supplementaryEvidence ?? []),
-    ];
+    const supplementaryEvidence = opts.reasonOnly
+      ? []
+      : [
+          // Under 0.2 a delivery is taken only when the mandate behind it is shown.
+          ...(this.statusAnswers && kind === "deliver" ? this.ownEvidence(operation?.id) : []),
+          ...proposedEvidence,
+          ...(this.options.gates?.supplementaryEvidence ?? []),
+        ];
     const assembledEvidence =
       !opts.resume &&
       profileVersion(activeConfiguration(this.options.gates), "usage-control") === "0.2"
@@ -24122,7 +24135,12 @@ export class AgentRuntime {
         );
     }
     let credentialMessage: MessageNode | undefined;
-    if (!this.stopped && !opts.resumePacket && this.options.gates?.agreementCredential) {
+    if (
+      !this.stopped &&
+      !opts.resumePacket &&
+      !opts.reasonOnly &&
+      this.options.gates?.agreementCredential
+    ) {
       const credentialKey = this.keysByAlg.get("EdDSA");
       if (!credentialKey) throw new Error("The agreement credential needs an Ed25519 actor key.");
       credentialMessage = agreementMessageNode(message)!;
