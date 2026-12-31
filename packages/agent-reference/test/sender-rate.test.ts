@@ -48,8 +48,8 @@ it.each([
       : await compact(f.peer.actorKey, {
           ...message,
           conversation: opening.conversation,
-          kind: "refuse",
-          body: { ref: opening.id, reason: "not-authorised" },
+          kind: "indeterminate",
+          body: { ref: opening.id, reason: "missing-context" },
         });
   expect(await runtime.receive(wire)).toMatchObject({ disposition: "rejected", reason });
   const rows = f.ledger
