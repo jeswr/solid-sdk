@@ -74,12 +74,14 @@ conveyed.
 
 ## Profiles
 
+<!-- generated:profiles-11 from docs/specs/agent/formal by tools/answerable-spec. Do not edit here. -->
 | Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
 |---|---|---|---|---|---|
 | `by-value` | By value | Baseline | | This work | `https://answerableagents.org/ns/profile/data-access/by-value` |
 | `by-reference-solid` | By reference on Solid | Defined | Solid access grants, Linked Web Storage | Community draft, working draft | `https://answerableagents.org/ns/profile/data-access/by-reference-solid` |
 | `by-query` | By query | Defined | SPARQL, DCAT catalog records | Standard | `https://answerableagents.org/ns/profile/data-access/by-query` |
 | `aggregate-mpc` | Joint computation | Defined | Additive secret sharing, signed input attestations | Research | `https://answerableagents.org/ns/profile/data-access/aggregate-mpc` |
+<!-- /generated:profiles-11 -->
 
 ### `by-value`
 

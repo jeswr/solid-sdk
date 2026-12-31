@@ -116,12 +116,14 @@ claim and that a derived or self-reported claim is not presented as first-hand.
 
 ## Profiles
 
+<!-- generated:profiles-16b from docs/specs/agent/formal by tools/answerable-spec. Do not edit here. -->
 | Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
 |---|---|---|---|---|---|
 | `precedence-rules` | Precedence and freshness rules | Baseline | PROV-O for sources; ranked statements | This work | `https://answerableagents.org/ns/profile/reliance/precedence-rules` |
 | `stated-confidence` | Stated confidence | Sketch | Data Quality Vocabulary; RDF 1.2 annotations | Draft | `https://answerableagents.org/ns/profile/reliance/stated-confidence` |
 | `corroboration` | Two sources must agree | Sketch | | This work | `https://answerableagents.org/ns/profile/reliance/corroboration` |
 | `quality-certificate` | Certified quality | Sketch | Data Quality Vocabulary certificates and policies | Draft | `https://answerableagents.org/ns/profile/reliance/quality-certificate` |
+<!-- /generated:profiles-16b -->
 
 ### `precedence-rules`
 

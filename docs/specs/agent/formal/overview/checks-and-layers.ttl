@@ -24,3 +24,16 @@ check:recipient ans:drawsOn ( layer:identity layer:trust ) .
 check:disclosure ans:drawsOn ( layer:authenticity layer:usage-control layer:data-access ) .
 check:data-terms ans:drawsOn ( layer:usage-control ) .
 check:evidence ans:drawsOn ( layer:authenticity layer:reliance layer:accountability ) .
+
+# The order of the table of section 8.1 of ../../01-core.md.
+layer:identity ans:position 1 .
+layer:meaning ans:position 2 .
+layer:authority ans:position 3 .
+layer:authenticity ans:position 4 .
+layer:trust ans:position 5 .
+layer:reliance ans:position 6 .
+layer:usage-control ans:position 7 .
+layer:commitments ans:position 8 .
+layer:accountability ans:position 9 .
+layer:transport ans:position 10 .
+layer:data-access ans:position 11 .
