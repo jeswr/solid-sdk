@@ -14,7 +14,7 @@ import { isIsoInstant } from "../../core/schema.js";
 import type { Agreement, Json } from "../../core/types.js";
 import { entities } from "../../generated/model.js";
 import { AWP } from "../../profile/vocabulary.js";
-import type { RuntimeState } from "../../store/state.js";
+import type { ConfigurationHold, RuntimeState } from "../../store/state.js";
 import {
   assertCanonicalSnapshotBlock,
   assertLocalSnapshotSize,
@@ -179,7 +179,8 @@ storeModel("TrustHold", {
   verifiedKey: trustActorKey,
   question: text("trustQuestion", true),
   resolution: field("open", "trustResolution", true),
-});
+  createdAt: instant("questionOpenedAt", true),
+} satisfies Record<keyof RuntimeState["trustHolds"][string], unknown>);
 storeModel("TrustRefusal", { value: field("boolean", "trustRefused") });
 storeModel("RememberedConfiguration", {
   configuration: iri("rememberedConfiguration"),
@@ -195,7 +196,9 @@ storeModel("ConfigurationHold", {
   settlementReplay: field("open", "configurationHoldReplay", true),
   messageId: iri("configurationHoldMessage"),
   expiresAt: instant("effectiveUntil"),
-});
+  createdAt: instant("questionOpenedAt", true),
+  prompt: text("configurationHoldPrompt", true),
+} satisfies Record<keyof ConfigurationHold, unknown>);
 storeModel("ConfigurationRefusal", { value: instant("effectiveUntil") });
 storeModel("ApprovalGrant", {
   id: iri("recordIdentifier"),
