@@ -109,6 +109,8 @@ export interface ProcessReport {
   readonly input?: {
     readonly format: InputFormat;
     readonly digest: string;
+    /** Digest of the envelope in this input. Its sender computes the same from its own message. */
+    readonly wireDigest?: string;
     readonly binding: string;
     /** Transport that carried an email-format input (e.g. the local MCP interface). */
     readonly carrier?: string;
@@ -123,6 +125,8 @@ export interface ProcessReport {
     readonly reason?: string;
     readonly detail?: string;
     readonly messageId?: Iri;
+    /** This side admitted the same final answer before, so its sender can count it as delivered. */
+    readonly repeatsAdmittedAnswer?: true;
     readonly kind?: string;
     readonly conversation?: Iri;
     readonly phase?: string;
@@ -147,6 +151,7 @@ export function summariseStep(step: StepResult): NonNullable<ProcessReport["step
     ...(step.reason ? { reason: step.reason } : {}),
     ...(step.detail ? { detail: step.detail } : {}),
     ...(step.messageId ? { messageId: step.messageId } : {}),
+    ...(step.repeatsAdmittedAnswer ? { repeatsAdmittedAnswer: true } : {}),
     ...(step.kind ? { kind: step.kind } : {}),
     ...(step.conversation ? { conversation: step.conversation } : {}),
     ...(step.phase ? { phase: step.phase } : {}),
@@ -181,7 +186,7 @@ export async function prepareOutbound(
   const items: ProcessedOutbound[] = [];
   const agentDescription = rt.emailDescriptionAddress();
   // Whoever takes these may deliver only some of them, so work waits here for its receipt.
-  for (const out of afterReceipts(rt, outbound)) {
+  for (const out of afterReceipts(rt, outbound, now)) {
     const checks: OutboundCheck[] = [];
     const sig = await rt.selfCheck(out.wire);
     checks.push({ check: "own-signature-verifies", ok: sig.ok, detail: sig.detail });
@@ -383,6 +388,7 @@ export async function processInput(
   const inputSummary = {
     format: input.format,
     digest,
+    ...(wire ? { wireDigest: wireDigest(wire) } : {}),
     binding,
     ...(input.carrier && input.carrier !== binding ? { carrier: input.carrier } : {}),
     bindingOutcome,
