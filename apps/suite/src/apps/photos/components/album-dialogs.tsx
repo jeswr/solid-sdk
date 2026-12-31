@@ -16,13 +16,18 @@ import {
 import { Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useDiscardQuestion } from "@/components/discard-question";
+import { useSharedAddition } from "@/components/shared-addition";
 import { encodeRef } from "@/lib/refs";
-import { changeMembers, type StoredAlbum } from "../lib/data/albums";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
+import { sharedWith } from "../lib/data/access";
+import type { StoredAlbum } from "../lib/data/albums";
 import { albumPhotos, countItems, recentAlbums } from "../lib/data/collections";
 import { usePhotos } from "../state/photos-context";
 import { AlbumCover } from "./albums-screen";
 import { useDialogFocus } from "./dialog-focus";
 import { PhotoGrid } from "./photo-grid";
+import { SharedMark, sharedText } from "./share-photos";
 
 const items = (count: number) => (count === 1 ? "1 item" : `${count} items`);
 
@@ -50,6 +55,37 @@ function useAlbumSave() {
   return { busy, error, setError, submit };
 }
 
+function useAlbumAddition(open: boolean) {
+  const photos = usePhotos();
+  const saving = useAlbumSave();
+  const review = useSharedAddition(open);
+  const add = (album: StoredAlbum, refs: string[], message: string, done: () => void) => {
+    saving.setError(undefined);
+    void review.choose({
+      name: album.name,
+      kind: "album",
+      prepare: async () => {
+        const who = await sharedWith(photos.session, album.url, "addition");
+        const only = who.length === 1 ? who[0] : undefined;
+        const audience = only?.type === "webid" ? `Shared with ${only.id}` : sharedText(who);
+        return {
+          warning: audience
+            ? `${audience}. Everyone who can open the album can view and download the new photos and videos at full size, including any location saved in the files.`
+            : undefined,
+          add: () => {
+            void saving
+              .submit((failed) => photos.addToAlbum(album.url, refs, who, message, failed))
+              .then((ok) => {
+                if (ok) done();
+              });
+          },
+        };
+      },
+    });
+  };
+  return { ...saving, add, busy: saving.busy || review.checking, notice: review.notice };
+}
+
 /** Put photos in an album, or make an album for them. `onDone` gets the album's address. */
 export function AlbumDialog({
   refs,
@@ -73,7 +109,19 @@ export function AlbumDialog({
   const field = useRef<HTMLInputElement>(null);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
-  const { busy, error, setError, submit } = useAlbumSave();
+  const { busy, error, setError, submit, add, notice } = useAlbumAddition(open);
+  // The creator in Albums stays mounted. Keep its draft when dismissing with Escape
+  // or Back so the opener can take the person straight back to it.
+  const standalone = createOnly && !sharing;
+  const dirty = name !== (sharing ?? "");
+  useEffect(
+    () => (dirty && (open || standalone) ? warnBeforeLeaving() : undefined),
+    [dirty, open, standalone],
+  );
+  const { close, question } = useDiscardQuestion(open && dirty, "Discard this album name?", () => {
+    setName("");
+    onClose();
+  });
   const albums = useMemo(
     () =>
       (open && !createOnly ? recentAlbums(photos.albums, photos.photos) : []).filter(
@@ -87,19 +135,18 @@ export function AlbumDialog({
       return;
     }
     setCreating(false);
-    setName("");
+    if (!standalone) setName("");
     setError(undefined);
-  }, [open, sharing, setError]);
+  }, [open, sharing, setError, standalone]);
   const naming = createOnly || creating || !albums.length;
   // The button that was pressed is gone, so the only field takes its place.
   useLayoutEffect(() => {
     if (creating || error) field.current?.focus();
   }, [creating, error]);
-  async function save(work: AlbumWrite<string | undefined>, saved: string) {
-    const url = await submit(work);
-    if (!url) return;
+  function saved(url: string, message: string) {
+    setName("");
     if (!createOnly)
-      toast(saved, {
+      toast(message, {
         action: { label: "Open", onClick: () => router.push(`/photos/a/${encodeRef(url)}`) },
       });
     onClose();
@@ -108,8 +155,13 @@ export function AlbumDialog({
   return (
     <Dialog
       open={open}
+      backLayer
       onOpenChange={(value) => {
-        if (!value && !busy) onClose();
+        if (value || busy) return;
+        if (standalone) {
+          if (dirty) toast("Choose New album to finish naming this album.");
+          onClose();
+        } else close();
       }}
     >
       <DialogContent
@@ -134,15 +186,16 @@ export function AlbumDialog({
                 : "Name the album"}
           </DialogDescription>
         </DialogHeader>
+        {notice}
+        {question}
         {naming ? (
           <form
             onSubmit={(event) => {
               event.preventDefault();
               if (busy) return;
-              void save(
-                (failed) => photos.newAlbum(name.trim(), refs, failed),
-                `Added to ${name.trim()}`,
-              );
+              void submit((failed) => photos.newAlbum(name.trim(), refs, failed)).then((url) => {
+                if (url) saved(url, `Added to ${name.trim()}`);
+              });
             }}
           >
             <label className="pho-field" htmlFor="pho-album-name">
@@ -161,7 +214,7 @@ export function AlbumDialog({
             </label>
             {error && <p role="alert">Couldn't save the album. {error}</p>}
             <DialogFooter>
-              <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
+              <Button type="button" variant="outline" disabled={busy} onClick={close}>
                 Cancel
               </Button>
               <Button type="submit" disabled={busy || !name.trim()}>
@@ -189,25 +242,15 @@ export function AlbumDialog({
                     <button
                       type="button"
                       disabled={busy || has}
-                      onClick={() => {
-                        void save(
-                          async (failed) =>
-                            (await photos.editAlbum(
-                              album.url,
-                              (value) => changeMembers(value, refs, true),
-                              "",
-                              failed,
-                            ))
-                              ? album.url
-                              : undefined,
-                          `Added to ${album.name}`,
-                        );
-                      }}
+                      onClick={() =>
+                        add(album, refs, "", () => saved(album.url, `Added to ${album.name}`))
+                      }
                     >
                       <AlbumCover album={album} photos={held} />
                       <span>
                         {album.name}
                         <small>{has ? "Already in this album" : countItems(held)}</small>
+                        <SharedMark url={album.url} />
                       </span>
                     </button>
                   </li>
@@ -293,11 +336,14 @@ export function AlbumDetailsDialog({
   const [description, setDescription] = useState(album.description ?? "");
   const [conflict, setConflict] = useState<StoredAlbum>();
   const { busy, error, submit } = useAlbumSave();
+  // The album can refresh while the dialog is open. Apply only the fields
+  // edited here, and compare those with the values the person actually saw.
+  const rename = name !== opened.name;
+  const describe = description !== (opened.description ?? "");
+  const dirty = rename || describe;
+  useEffect(() => (dirty ? warnBeforeLeaving() : undefined), [dirty]);
+  const { close, question } = useDiscardQuestion(dirty, "Discard your changes?", onClose);
   const save = async (seen: StoredAlbum) => {
-    // The album can refresh while the dialog is open. Apply only the fields
-    // edited here, and compare those with the values the person actually saw.
-    const rename = name !== opened.name;
-    const describe = description !== (opened.description ?? "");
     const saved = await submit((failed) =>
       photos.editAlbum(
         opened.url,
@@ -329,12 +375,13 @@ export function AlbumDetailsDialog({
     if (saved) onClose();
   };
   return (
-    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
+    <Dialog open backLayer onOpenChange={(open) => !open && !busy && close()}>
       <DialogContent className="pho-dialog" {...focus}>
         <DialogHeader>
           <DialogTitle>Edit album</DialogTitle>
           <DialogDescription className="sr-only">Its name and description</DialogDescription>
         </DialogHeader>
+        {question}
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -379,7 +426,7 @@ export function AlbumDetailsDialog({
             </div>
           )}
           <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
+            <Button type="button" variant="outline" disabled={busy} onClick={close}>
               Cancel
             </Button>
             {conflict ? (
@@ -413,10 +460,13 @@ export function PickPhotosDialog({
   const state = usePhotos();
   const focus = useDialogFocus();
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [busy, setBusy] = useState(false);
+  const { busy, error, setError, add, notice } = useAlbumAddition(open);
   useEffect(() => {
-    if (open) setPicked(new Set());
-  }, [open]);
+    if (open) {
+      setPicked(new Set());
+      setError(undefined);
+    }
+  }, [open, setError]);
   const others = useMemo(() => {
     const members = new Set(album.members);
     return open ? state.photos.filter(({ ref }) => !members.has(ref)) : [];
@@ -430,7 +480,7 @@ export function PickPhotosDialog({
             Choose photos and videos from your library
           </DialogDescription>
         </DialogHeader>
-        <div className="pho-picker-body">
+        <div className="pho-picker-body" inert={busy}>
           {others.length ? (
             <PhotoGrid
               photos={others}
@@ -444,25 +494,17 @@ export function PickPhotosDialog({
             <p>Every photo in your library is already in this album.</p>
           )}
         </div>
+        {notice}
+        {error && <p role="alert">Couldn't save the album. {error}</p>}
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={onClose}>
             Cancel
           </Button>
           <Button
             disabled={!picked.size || busy}
-            onClick={() => {
-              setBusy(true);
-              void state
-                .editAlbum(
-                  album.url,
-                  (value) => changeMembers(value, [...picked], true),
-                  `${items(picked.size)} added to ${album.name}`,
-                )
-                .then((ok) => {
-                  setBusy(false);
-                  if (ok) onClose();
-                });
-            }}
+            onClick={() =>
+              add(album, [...picked], `${items(picked.size)} added to ${album.name}`, onClose)
+            }
           >
             {busy ? "Adding…" : picked.size ? `Add ${items(picked.size)}` : "Add"}
           </Button>

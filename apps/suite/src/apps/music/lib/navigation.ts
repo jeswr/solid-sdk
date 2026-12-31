@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6
-import { encodeRef } from "../../../lib/refs";
+import { encodeIdentifierRef, encodeRef } from "../../../lib/refs";
 import { sharedHref } from "./shared/address";
 
 const routes = {
@@ -22,8 +22,25 @@ export function musicHref(kind: keyof typeof routes, id: string): string {
 }
 
 /** Where a song belongs: on its album, or in the list that someone shared. */
-export const songHref = ({ albumId, shared }: { albumId: string; shared?: string | undefined }) =>
-  shared ? sharedHref(shared) : albumHref(albumId);
+export function songHref({
+  id,
+  albumId,
+  shared,
+}: {
+  id?: string;
+  albumId: string;
+  shared?: string | undefined;
+}) {
+  if (shared) return sharedHref(shared);
+  const album = albumHref(albumId);
+  if (!id || album === "/music/albums") return album;
+  try {
+    return `${album}?song=${encodeIdentifierRef(id)}`;
+  } catch {
+    // Some imported songs have no HTTP identifier. Their albums still open.
+    return album;
+  }
+}
 export const albumHref = (id: string) => musicHref("album", id);
 export const artistHref = (id: string) => musicHref("artist", id);
 export const playlistHref = (id: string) => musicHref("playlist", id);

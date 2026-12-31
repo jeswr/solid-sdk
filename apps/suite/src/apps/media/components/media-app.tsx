@@ -30,6 +30,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type AppShortcut, AppShortcuts } from "@/apps/bookmarks/components/app-shortcuts";
+import { folderAudience } from "@/components/shared-addition";
 import { lendFirstLoad } from "@/lib/lend-first-load";
 import { changeTouches, foldersOf, groupReloads } from "@/lib/pod-reloads";
 import { privateContainerCheck } from "@/lib/private-container";
@@ -275,7 +276,7 @@ function Tracker({ session }: { session: PodSession }) {
   );
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const connection = useConnectionState();
-  const offline = connection !== "online" && session.mode !== "demo";
+  const offline = connection !== "online";
   const pathname = useRoutePathname();
   const params = useSearchParams();
   const router = useRouter();
@@ -518,22 +519,15 @@ function Tracker({ session }: { session: PodSession }) {
   /** The same entry as it is now: a change can give one from an import an address of its own. */
   const latest = (record: MediaRecord) =>
     store.getSnapshot().records.find(({ id }) => id === record.id) ?? record;
-  const addedTo = (list: MediaList, record: MediaRecord, quiet = false) => {
+  const addedTo = async (list: MediaList, record: MediaRecord, quiet = false) => {
     if (session.active?.() === false) return;
     const { title } = record.data;
-    void onLists.add(list, [latest(record)]).then(
-      (count) => {
-        if (quiet || !here()) return;
-        toast.success(
-          count
-            ? `Added ${title} to '${list.data.title}'`
-            : `${title} is on '${list.data.title}' already`,
-        );
-      },
-      () => {
-        if (here())
-          toast.error(`${title} is on your shelf, but couldn't be put on '${list.data.title}'.`);
-      },
+    const count = await onLists.add(list, [latest(record)]);
+    if (quiet || !here()) return;
+    toast.success(
+      count
+        ? `Added ${title} to '${list.data.title}'`
+        : `${title} is on '${list.data.title}' already`,
     );
   };
   const shown = page === "item" ? itemFor(state.records, ref) : undefined;
@@ -626,7 +620,8 @@ function Tracker({ session }: { session: PodSession }) {
       name: "add",
       ...(page === "shelf" && filters.query ? { title: filters.query } : {}),
     });
-  const canAdd = !state.loading && !offline;
+  const accessRefused = state.failure === "forbidden" || state.failure === "reauth";
+  const canAdd = !state.loading && !offline && !accessRefused;
   const shelf = {
     records: state.records,
     ready: canAdd && !state.error && !state.incomplete && !state.importJob?.running,
@@ -686,6 +681,12 @@ function Tracker({ session }: { session: PodSession }) {
     addForList: (list, title) => setDialog({ name: "add", title, list }),
     shared: sharing.shared,
     checkSharing: (list) => sharing.store.checkBeforeDelete(list.url),
+    additionAudience: async (list) => {
+      if (!(await sharing.store.checkBeforeDelete(list.url))) return undefined;
+      const shared = sharing.store.getSnapshot()[list.url];
+      if (shared?.state !== "shared") throw new Error("Sharing is changing");
+      return folderAudience(session, shared.folder);
+    },
     share,
     stopSharing,
     shelfAddress: shelfAddress.current,
@@ -755,7 +756,7 @@ function Tracker({ session }: { session: PodSession }) {
         <div className="media-page" data-page={page}>
           {offline && (
             <p className="media-notice" role="status">
-              You're offline. You can look around; changes need a connection.
+              You're offline. You can still look around. Reconnect to save changes.
             </p>
           )}
           <UnsavedReviews drafts={drafts} offline={offline} except={shown} />
@@ -812,12 +813,22 @@ function Tracker({ session }: { session: PodSession }) {
           ) : (
             <>
               {state.error && (
-                <ErrorState error="unreachable" actions={{ retry }}>
+                <ErrorState error={state.failure ?? "unreachable"} actions={{ retry }}>
                   <p>
-                    {state.records.length
-                      ? "Couldn't refresh your shelf. This is how it looked last time."
-                      : "Couldn't load your shelf. Check your connection and try again."}
+                    {state.failure === "forbidden"
+                      ? "Check that you’re using the right account to open this shelf."
+                      : state.failure === "reauth"
+                        ? "Sign in again to open your Media folder."
+                        : state.records.length
+                          ? "Couldn't refresh your shelf. This is how it looked last time."
+                          : "Couldn't load your shelf. Check your connection and try again."}
                   </p>
+                  {state.failure &&
+                    !["offline", "unreachable", "quota"].includes(state.failure) && (
+                      <Button variant="outline" onClick={retry}>
+                        Retry
+                      </Button>
+                    )}
                 </ErrorState>
               )}
               {page === "item" &&
@@ -965,10 +976,10 @@ function Tracker({ session }: { session: PodSession }) {
           initialTitle={dialog.title ?? ""}
           onClose={() => setDialog(null)}
           onSave={(entry, token) => store.save(entry, undefined, token)}
-          listTitle={dialog.list?.data.title}
+          list={dialog.list}
           onSaved={(record, how, more) => {
             // What was on the shelf already goes on the list as well.
-            if (dialog.list) addedTo(dialog.list, record, more);
+            if (dialog.list) return addedTo(dialog.list, record, more);
             // A change says so itself, with its Undo, and the open form says the rest.
             else if (how !== "updated" && !more) added(record, how);
           }}

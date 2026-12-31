@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // biome-ignore-all assist/source/organizeImports: Establish the DOM before Radix imports.
@@ -219,7 +220,13 @@ it.each([
   expect(ui.host.textContent).toContain("Couldn’t read your music library");
   expect(ui.host.textContent).not.toContain("secret transport details");
   expect(ui.host.textContent).not.toContain("No songs yet");
-  if (failure === 401 || failure === 403) expect(button(ui.host, "Sign in")).toBeDefined();
+  if (failure === 401 || failure === 403) {
+    expect(button(ui.host, "Sign in")).toBeDefined();
+    expect(ui.host.querySelector("[data-category]")?.getAttribute("data-category")).toBe(
+      failure === 401 ? "reauth" : "forbidden",
+    );
+    expect(ui.host.textContent).not.toContain("Can't reach your storage");
+  }
   const before = reads;
   await click(button(ui.host, "Retry"));
   expect(reads).toBeGreaterThan(before);

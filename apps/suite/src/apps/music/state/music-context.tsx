@@ -169,6 +169,7 @@ interface MusicContextValue extends State {
   removeTracks(ids: readonly string[]): Promise<DeletedSongs | undefined>;
   /** The pod storage root Music reads and writes. */
   storage: string;
+  webId: string;
   /** Saves imported listens, then reloads Music so they appear. */
   importListens(
     plan: ScrobblePlan,
@@ -647,7 +648,10 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
                 : subject.act === "delete" || subject.act === "put back"
                   ? trashProblem(error)
                   : "Couldn’t save your change. Please try again.";
-          if (playlistId) {
+          if (
+            playlistId &&
+            patches.current.some((patch) => patch.id !== id && patch.positionalFor === playlistId)
+          ) {
             patches.current = patches.current.filter((patch) => patch.positionalFor !== playlistId);
             message +=
               " Your other moves and removals in this playlist were not made; please try them again.";
@@ -1086,6 +1090,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
     },
     readDrive: (url) => readDriveAudio(lastingFetch, session.storageUrl, url),
     storage: session.storageUrl,
+    webId: session.webId,
     async importListens(plan, onProgress) {
       try {
         return await uninterrupted(async () => {

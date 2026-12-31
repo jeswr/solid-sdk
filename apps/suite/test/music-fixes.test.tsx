@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // biome-ignore-all assist/source/organizeImports: Establish the DOM before Radix imports.
 import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
@@ -438,11 +439,14 @@ it("lets go of songs that left the library, those still on their way included", 
 // The message used to appear before the save, and also when the save failed.
 it.each([true, false])("says that songs were added only once they are (saved: %s)", async (ok) => {
   const save = deferred<void>();
+  const close = vi.fn();
+  const added = vi.fn();
   await open(
     h(AddToPlaylist, {
       trackIds: [`${musicRoot(root)}tracks/a.ttl#0`],
       open: true,
-      onOpenChange() {},
+      onOpenChange: close,
+      onAdded: added,
     }),
     {
       wrap: (fetch) => async (input, init) => {
@@ -454,13 +458,26 @@ it.each([true, false])("says that songs were added only once they are (saved: %s
   );
   const choice = [...document.querySelectorAll<HTMLElement>(".mus-playlist-picker button")][0];
   await click(choice as HTMLElement);
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(music.saving).toBe(true);
+  });
+  expect(close).not.toHaveBeenCalled();
+  expect(added).not.toHaveBeenCalled();
   expect(mocks.toast.success).not.toHaveBeenCalled();
   await act(async () => save.resolve());
   await settled();
-  if (ok) expect(mocks.toast.success).toHaveBeenCalledWith("Added to Mix");
-  else {
+  if (ok) {
+    expect(mocks.toast.success).toHaveBeenCalledWith("Added to Mix");
+    expect(close).toHaveBeenCalledWith(false);
+    expect(added).toHaveBeenCalledOnce();
+  } else {
     expect(mocks.toast.success).not.toHaveBeenCalled();
     expect(mocks.toast.error).toHaveBeenCalled();
+    expect(music.notice).not.toContain("other moves and removals");
+    expect(close).not.toHaveBeenCalled();
+    expect(added).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain("add");
   }
 });
 
@@ -914,6 +931,50 @@ it("asks before the page closes on a name that has not been saved", async () => 
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
   expect(leavingNeedsWarning()).toBe(true);
+  await key(input, "Escape");
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("Discard");
+  await click(named("Keep editing"));
+  expect(input.isConnected).toBe(true);
+  expect(input.value).toBe("Other");
   await click(named("Cancel"));
+  expect(leavingNeedsWarning()).toBe(true);
+  await click(named("Discard"));
   expect(leavingNeedsWarning()).toBe(false);
+});
+
+it("keeps the active song through a reversible range and Select all", async () => {
+  const { view } = await open(h(MusicScreen, { view: "tracks" }), { songs: 6 });
+  const row = (n: number) =>
+    view.host.querySelector<HTMLElement>(`[data-row="${n}"]`) as HTMLElement;
+  const more = (n: number) => row(n).querySelector<HTMLElement>(".mus-more") as HTMLElement;
+  const press = (value: string, shift = false, ctrl = false) =>
+    key(document.activeElement as HTMLElement, value, shift, ctrl);
+  const selected = () =>
+    [...view.host.querySelectorAll(".mus-row[data-selected]")].map((el) =>
+      el.getAttribute("data-row"),
+    );
+  await act(async () => more(2).focus());
+  await press("End");
+  expect(document.activeElement).toBe(more(5));
+  await press("Home");
+  expect(document.activeElement).toBe(more(0));
+  await act(async () => more(2).focus());
+  await press("ArrowDown", true);
+  expect(selected()).toEqual(["2", "3"]);
+  await press("ArrowDown", true);
+  expect(selected()).toEqual(["2", "3", "4"]);
+  await press("ArrowUp", true);
+  expect(selected()).toEqual(["2", "3"]);
+  await press("Home", true);
+  expect(selected()).toEqual(["0", "1", "2"]);
+  expect(document.activeElement).toBe(row(0).querySelector('[role="checkbox"]'));
+  await press("Escape");
+  expect(document.activeElement).toBe(row(0).querySelector('[data-cell="play"]'));
+  await press("a", false, true);
+  expect(selected()).toHaveLength(6);
+  expect(document.activeElement).toBe(row(0).querySelector('[role="checkbox"]'));
+  await press("Escape");
+  await press("End");
+  await press("ArrowUp", true);
+  expect(selected()).toEqual(["4", "5"]);
 });

@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { MusicApp } from "../src/apps/music/components/music-app";
 import { albumHref, artistHref, playlistHref, songHref } from "../src/apps/music/lib/navigation";
-import { encodeRef } from "../src/lib/refs";
+import { encodeIdentifierRef, encodeRef } from "../src/lib/refs";
 
 vi.mock("@/components/interim-shell/suite-frame", () => ({
   SuiteFrame: ({ sidebar, children }: { sidebar: ReactNode; children: ReactNode }) =>
@@ -69,4 +69,15 @@ it("leads from a song to its album, or to the list that someone shared it in", (
   const shared = "https://friend.test/music/shared/0123456789abcdef/";
   expect(songHref({ albumId })).toBe(albumHref(albumId));
   expect(songHref({ albumId, shared })).toBe(`/music/shared/${encodeRef(shared)}`);
+});
+
+it("keeps the song identity on an album link without following foreign identifiers", () => {
+  const albumId = "https://pod.test/music/albums/a.ttl#it";
+  const id = "https://pod.test/music/tracks/songs.ttl#café";
+  const shared = "https://friend.test/music/shared/0123456789abcdef/";
+  expect(songHref({ albumId, id })).toBe(`${albumHref(albumId)}?song=${encodeIdentifierRef(id)}`);
+  expect(songHref({ albumId, shared, id })).toBe(`/music/shared/${encodeRef(shared)}`);
+  expect(songHref({ albumId: "urn:album", id })).toBe("/music/albums");
+  for (const invalid of ["urn:song", "https://user:password@pod.test/music/", "mailto:a@pod.test"])
+    expect(songHref({ albumId, id: invalid })).toBe(albumHref(albumId));
 });

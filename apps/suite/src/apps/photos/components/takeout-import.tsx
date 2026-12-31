@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 import { Button } from "@jeswr/suite-ui";
@@ -210,6 +211,12 @@ export function TakeoutImport() {
                 <dd>{phase.plan.albums.length.toLocaleString("en")}</dd>
               </div>
             </dl>
+            {phase.plan.albums.length > 0 && (
+              <p>
+                Photos adds to private albums with the same name. If an album is shared or its
+                access can't be checked, Photos makes a separate album.
+              </p>
+            )}
             {(phase.plan.videos > 0 ||
               phase.plan.duplicates > 0 ||
               phase.plan.unsupported > 0 ||

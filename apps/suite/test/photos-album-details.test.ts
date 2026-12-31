@@ -4,7 +4,7 @@ import { createAlbum, type StoredAlbum } from "../src/apps/photos/lib/data/album
 import { photoDataStorage } from "../src/apps/photos/lib/data/storage";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/types";
-import { act, click, h, mount } from "./drive-ui-dom";
+import { act, click, h, key, mount } from "./drive-ui-dom";
 
 vi.mock("../src/apps/photos/demo/sample", () => ({ ensureSample: async () => {} }));
 vi.mock("next/navigation", () => ({
@@ -128,4 +128,21 @@ it.each([
   await f.press("Save my changes instead");
   expect((await f.load()).album?.[field]).toBe("My draft");
   expect(f.onClose).toHaveBeenCalledOnce();
+});
+
+it("keeps both album fields when Escape or Cancel was a mistake", async () => {
+  const f = await fixture();
+  await f.type("pho-edit-album", "Walking home");
+  await f.type("pho-edit-description", "In the rain");
+  await key(f.field("pho-edit-description"), "Escape");
+  expect(f.onClose).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("Discard");
+  await f.press("Keep editing");
+  expect(f.field("pho-edit-album").value).toBe("Walking home");
+  expect(f.field("pho-edit-description").value).toBe("In the rain");
+  await f.press("Cancel");
+  expect(f.onClose).not.toHaveBeenCalled();
+  await f.press("Discard");
+  expect(f.onClose).toHaveBeenCalledOnce();
+  expect((await f.load()).album?.name).toBe("Trip");
 });

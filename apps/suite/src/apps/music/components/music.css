@@ -240,6 +240,7 @@
 }
 .mus-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   border-radius: var(--radius-md);
   text-decoration: none;
@@ -263,9 +264,7 @@
   font-size: var(--text-sm);
 }
 .mus-card :is(strong, .mus-muted) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .mus-card-item[data-round] .mus-card {
   text-align: center;
@@ -608,6 +607,9 @@
 .mus-rows[data-selecting] .mus-row-lead button {
   opacity: 1;
 }
+.mus-rows[data-selecting] .mus-row {
+  scroll-margin-block-end: max(64px, 3rem);
+}
 .mus-rows[data-selecting] .mus-row > :is(.mus-like, .mus-more, .mus-handle) {
   visibility: hidden;
 }
@@ -616,6 +618,7 @@
   z-index: 5;
   inset-block-end: 0;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);
   width: fit-content;
@@ -631,7 +634,7 @@
   padding-inline: var(--space-1) var(--space-3);
   font-size: var(--text-sm);
   font-weight: 600;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .mus-list-tools > .mus-arrange {
   display: none;
@@ -1224,7 +1227,12 @@ form.mus-new-list > div {
   text-align: end;
 }
 .mus-seek > span:not([data-slot]) {
+  flex: none;
   min-width: 32px;
+}
+.mus-seek > [data-slot="slider"] {
+  flex: 1;
+  min-width: 0;
 }
 /* A small dot that really is where the song is, in a target of the full size around it. */
 :is(.mus-player, .mus-now) [data-slot="slider-thumb"] {
@@ -1392,6 +1400,7 @@ form.mus-new-list > div {
 /* The whole screen for one song */
 .mus-now {
   height: 100dvh;
+  overflow-y: auto;
   gap: var(--space-3);
   padding: var(--space-4) var(--space-6) calc(var(--space-4) + env(safe-area-inset-bottom));
   align-items: center;
@@ -1436,6 +1445,11 @@ form.mus-new-list > div {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
+}
+.mus-now-song :is(.mus-player-title, .mus-player-artist) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.2;
 }
 .mus-now-song .mus-player-title {
   font-size: var(--text-xl);

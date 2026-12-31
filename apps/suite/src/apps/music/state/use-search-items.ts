@@ -1,10 +1,11 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { useMemo } from "react";
 import { usePodSessionState } from "@/lib/session/pod-session";
 import { useAppSearchItems } from "@/shell/search/search-context";
 import { smartLists } from "../lib/collections";
-import { albumHref, artistHref, playlistHref } from "../lib/navigation";
+import { albumHref, artistHref, playlistHref, songHref } from "../lib/navigation";
 import { facts } from "../lib/words";
 import { useMusic } from "./music-context";
 
@@ -45,7 +46,7 @@ export function useMusicSearchItems() {
         title,
         body: `${artist} ${albumTitle}`,
         parent: facts("Song", artist),
-        href: albumHref(albumId),
+        href: songHref({ id, albumId }),
       })),
     ];
   }, [snapshot, storage]);

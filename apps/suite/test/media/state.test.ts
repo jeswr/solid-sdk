@@ -229,7 +229,14 @@ it.each([
     new StorageError(code, { url: "https://pod.example/media/", method: "GET" }),
   );
   await store.load();
-  expect(store.getSnapshot()).toMatchObject({ records: [], error: true });
+  expect(store.getSnapshot()).toMatchObject({
+    records: [],
+    error: true,
+    failure: code === "forbidden" ? "forbidden" : "reauth",
+  });
+  await store.load();
+  expect(store.getSnapshot()).toMatchObject({ records: [original], error: false });
+  expect(store.getSnapshot().failure).toBeUndefined();
 });
 it("ignores a late successful write after its account store is disposed", async () => {
   const { repo, store } = await ready();

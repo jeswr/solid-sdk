@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import {
   Button,
@@ -55,6 +56,20 @@ export interface SelectionAction {
   extra?: boolean;
   onSelect: () => void;
 }
+/** Large labels can put the actions on a second line above the sticky month. */
+function measureSelection(bar: HTMLDivElement | null) {
+  const page = bar?.closest<HTMLElement>(".pho-page");
+  if (!bar || !page || typeof ResizeObserver === "undefined") return;
+  const measure = () => page.style.setProperty("--pho-selection-height", `${bar.offsetHeight}px`);
+  measure();
+  const observer = new ResizeObserver(measure);
+  observer.observe(bar);
+  return () => {
+    observer.disconnect();
+    page.style.removeProperty("--pho-selection-height");
+  };
+}
+
 export function SelectionBar({
   count,
   actions,
@@ -66,7 +81,12 @@ export function SelectionBar({
 }) {
   const extra = actions.filter((action) => action.extra);
   return (
-    <div className="pho-selection" role="toolbar" aria-label="Selected photos">
+    <div
+      ref={measureSelection}
+      className="pho-selection"
+      role="toolbar"
+      aria-label="Selected photos"
+    >
       <IconButton label="Clear selection" variant="ghost" onClick={onClear}>
         <X size={20} />
       </IconButton>

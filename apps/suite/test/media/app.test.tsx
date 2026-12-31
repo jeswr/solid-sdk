@@ -84,9 +84,11 @@ vi.mock("@/shell/app-frame", () => ({
 
 import { MediaApp } from "../../src/apps/media/components/media-app";
 import { itemHref } from "../../src/apps/media/lib/links";
+import { createDemoPod } from "../../src/lib/demo-pod/pod";
 import { address } from "./address";
 
 beforeEach(() => {
+  mocks.session.mode = "solid";
   mocks.session.fetch = vi.fn();
   mocks.load.mockReset().mockResolvedValue({ records: [], incomplete: false, skipped: [] });
   mocks.save.mockReset();
@@ -111,6 +113,60 @@ it("describes a first-load failure without claiming that any items are already a
     await screen.findByText("Couldn't load your shelf. Check your connection and try again."),
   ).toBeTruthy();
   expect(screen.queryByText(/how it looked last time/)).toBeNull();
+});
+it.each([
+  "forbidden",
+  "unauthenticated",
+] as const)("explains %s on the whole shelf and offers Retry", async (code) => {
+  mocks.load.mockRejectedValueOnce(
+    new StorageError(code, { url: "https://pod.example/media/", method: "GET" }),
+  );
+  render(<MediaApp />);
+  const warning = await screen.findByRole("alert");
+  expect(warning.getAttribute("data-category")).toBe(code === "forbidden" ? "forbidden" : "reauth");
+  expect(warning.textContent).not.toContain("Check your connection");
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  await waitFor(() => expect(mocks.load).toHaveBeenCalledTimes(2));
+});
+it("also keeps a demo draft until the device is back online", async () => {
+  mocks.session.mode = "demo";
+  vi.stubGlobal("matchMedia", () => ({
+    matches: true,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  mocks.load.mockResolvedValue({
+    records: [
+      {
+        id: "one",
+        url: "https://pod.example/media/one",
+        etag: '"1"',
+        data: { kind: "film", title: "Glacier", status: "want", source: "Demo" },
+      },
+    ],
+    skipped: [],
+    incomplete: false,
+  });
+  const pod = createDemoPod({ root: mocks.session.storageUrl });
+  mocks.session.fetch = vi.fn(pod.fetch);
+  const ui = render(<MediaApp />);
+  await screen.findAllByText("Glacier");
+  const add = screen.getAllByRole("button", { name: "Add item" })[0] as HTMLElement;
+  fireEvent.click(add);
+  const name = await screen.findByLabelText("Title");
+  fireEvent.change(name, { target: { value: "Seaside" } });
+  mocks.connection = "offline";
+  ui.rerender(<MediaApp />);
+  expect(await screen.findByText("You're offline. Reconnect to save this.")).toBeTruthy();
+  const submit = screen.getByRole("button", { name: "Add" });
+  expect(submit.hasAttribute("disabled")).toBe(true);
+  fireEvent.click(submit);
+  expect(mocks.save).not.toHaveBeenCalled();
+  mocks.connection = "online";
+  ui.rerender(<MediaApp />);
+  await waitFor(() => expect(submit.hasAttribute("disabled")).toBe(false));
+  expect((name as HTMLInputElement).value).toBe("Seaside");
 });
 it("shows a quiet unreadable-items notice while keeping the readable library", async () => {
   mocks.load.mockResolvedValue({
@@ -483,7 +539,11 @@ describe("adding from a list", () => {
     }));
     for (const name of ["load", "save", "remove"] as const)
       mocks[name].mockImplementation(repo[name] as never);
-    mocks.lists = { createList: repo.createList, editList: repo.editList };
+    const editList = vi.fn(repo.editList);
+    mocks.lists = { createList: repo.createList, editList };
+    // The repository holds the shelf. The live check reads the list's sharing folder separately.
+    const pod = createDemoPod({ root: mocks.session.storageUrl });
+    mocks.session.fetch.mockImplementation(pod.fetch);
     address.current = `/media/list?${new URLSearchParams({ ref: url })}`;
     render(<MediaApp />);
     await screen.findByRole("heading", { name: "Flight" });
@@ -495,8 +555,97 @@ describe("adding from a list", () => {
       fireEvent.change(box, { target: { value: title } });
       fireEvent.click(screen.getByRole("option", { name: /^Add “/ }));
     };
-    return { repo, records, listed, begin };
+    return { repo, records, listed, begin, pod, editList };
   }
+  it("keeps the typed title without saving to either place until sharing can be checked", async () => {
+    const { listed, begin, pod } = await openList([]);
+    mocks.session.fetch.mockImplementation(async (input, init) =>
+      String(input).includes("/media/shared/")
+        ? new Response(null, { status: 403 })
+        : pod.fetch(input, init),
+    );
+    begin("Slow tide");
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await screen.findByText(/Couldn't check who can open/);
+    expect(mocks.save).not.toHaveBeenCalled();
+    expect(await listed()).toEqual([]);
+    expect(screen.getByLabelText<HTMLInputElement>("Title").value).toBe("Slow tide");
+    mocks.session.fetch.mockImplementation(pod.fetch);
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await waitFor(async () => expect(await listed()).toHaveLength(1));
+    expect(mocks.save).toHaveBeenCalledOnce();
+  });
+  it.each([
+    "Add",
+    "Add another",
+  ])("can retry just the list after %s already saved the title to the shelf", async (submit) => {
+    const { repo, listed, begin, editList, pod } = await openList([]);
+    editList.mockRejectedValueOnce(new Error("403"));
+    begin("Late train");
+    fireEvent.click(screen.getByRole("button", { name: submit }));
+    await screen.findByRole("dialog", { name: "Saved to your shelf" });
+    const tryAgain = () => fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.getByText(/Late train.*Flight/)).toBeTruthy();
+    expect((await repo.load()).records).toHaveLength(1);
+    expect(await listed()).toEqual([]);
+    mocks.session.fetch.mockImplementation(async (input, init) =>
+      String(input).includes("/media/shared/")
+        ? new Response(null, { status: 403 })
+        : pod.fetch(input, init),
+    );
+    tryAgain();
+    await screen.findByText(/Couldn't check who can open/);
+    expect(editList).toHaveBeenCalledOnce();
+    mocks.session.fetch.mockImplementation(pod.fetch);
+    editList.mockRejectedValueOnce(new Error("Still refused"));
+    tryAgain();
+    await screen.findByText(/Couldn't save/);
+    expect(await listed()).toEqual([]);
+    tryAgain();
+    await waitFor(async () => expect(await listed()).toHaveLength(1));
+    expect(mocks.save).toHaveBeenCalledOnce();
+    expect((await repo.load()).records).toHaveLength(1);
+    if (submit === "Add another") {
+      expect((await screen.findByLabelText<HTMLInputElement>("Title")).value).toBe("");
+      fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Early train" } });
+      fireEvent.click(screen.getByRole("button", { name: "Add" }));
+      await waitFor(async () => expect(await listed()).toHaveLength(2));
+      expect(mocks.save).toHaveBeenCalledTimes(2);
+    }
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+  it("checks again between the shelf save and publishing a title", async () => {
+    const { repo, pod, begin, listed, editList } = await openList([]);
+    mocks.save.mockImplementationOnce(async (entry: MediaEntry) => {
+      const saved = await repo.save(entry);
+      mocks.session.fetch.mockImplementation(async (input, init) =>
+        String(input).includes("/media/shared/")
+          ? new Response(null, { status: 403 })
+          : pod.fetch(input, init),
+      );
+      return saved;
+    });
+    begin("Last tide");
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await screen.findByRole("dialog", { name: "Saved to your shelf" });
+    expect(editList).not.toHaveBeenCalled();
+    expect(await listed()).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect((await repo.load()).records[0]?.data.title).toBe("Last tide");
+    expect(mocks.save).toHaveBeenCalledOnce();
+  });
+  it("keeps an existing item ready for a retry when only the list could not be changed", async () => {
+    const { begin, listed, editList, records } = await openList([
+      { title: "Emma", kind: "film", status: "finished" },
+    ]);
+    editList.mockRejectedValueOnce(new Error("403"));
+    begin("Emma");
+    fireEvent.click(screen.getByRole("button", { name: "Put that one on the list" }));
+    await screen.findByRole("dialog", { name: "Saved to your shelf" });
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(async () => expect(await listed()).toEqual([records[0]?.url]));
+    expect(mocks.save).not.toHaveBeenCalled();
+  });
   // It was looked up by its name, and the other book of that name went on the list.
   it("puts the entry that was saved on the list, not another work of its name", async () => {
     const { repo, records, listed, begin } = await openList([

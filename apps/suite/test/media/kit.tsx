@@ -63,6 +63,7 @@ export function mediaContext(value: Partial<MediaContextValue> = {}): MediaConte
     finish: vi.fn(),
     shared: {},
     checkSharing: vi.fn(async () => false),
+    additionAudience: vi.fn(async () => undefined),
     share: vi.fn(async () => {}),
     stopSharing: vi.fn(async () => true),
     shelfAddress: "/media",

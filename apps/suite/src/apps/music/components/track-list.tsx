@@ -54,7 +54,7 @@ import { AddMusicFiles } from "./add-files";
 import { Artwork } from "./artwork";
 import { useDeleteSongs, useOfferUndo } from "./deleting";
 import { DownloadMark, useSongDownload } from "./downloads";
-import { useDrawn } from "./drawn";
+import { useSongWindow } from "./drawn";
 import { Like } from "./like";
 import { PlayTrack } from "./player";
 import { AddToPlaylist } from "./playlist-dialogs";
@@ -387,12 +387,18 @@ function useRowDialogs() {
 function useSelection(keys: readonly string[], refocus: () => void) {
   const [chosen, setChosen] = useState<ReadonlySet<string>>();
   const last = useRef<string | undefined>(undefined);
+  // Keep the picks outside the keyboard range when it changes direction.
+  const range = useRef<{ anchor: number; before: ReadonlySet<string> | undefined } | undefined>(
+    undefined,
+  );
   const selected = chosen && keys.flatMap((key, index) => (chosen.has(key) ? [index] : []));
   const choosing = chosen !== undefined;
   /** Whether the keyboard was somewhere when the selection ended. */
   const placed = useRef(false);
   const clear = useCallback(() => {
     placed.current = document.activeElement !== document.body;
+    range.current = undefined;
+    last.current = undefined;
     setChosen(undefined);
   }, []);
   // The checkboxes and the toolbar go with the selection, and would take the focus with them.
@@ -420,6 +426,7 @@ function useSelection(keys: readonly string[], refocus: () => void) {
     selected,
     has: (index: number) => chosen?.has(keys[index] as string),
     select(index: number, upTo: boolean) {
+      range.current = undefined;
       const key = keys[index];
       if (key === undefined) return;
       const next = new Set(chosen);
@@ -431,7 +438,23 @@ function useSelection(keys: readonly string[], refocus: () => void) {
       last.current = key;
       setChosen(next);
     },
-    all: () => setChosen(new Set(keys)),
+    move(from: number, to: number, extend: boolean) {
+      if (!extend) {
+        range.current = undefined;
+        return;
+      }
+      range.current ??= { anchor: from, before: chosen };
+      const { anchor, before } = range.current;
+      const next = new Set(before);
+      for (const key of keys.slice(Math.min(anchor, to), Math.max(anchor, to) + 1)) next.add(key);
+      last.current = keys[anchor];
+      setChosen(next);
+    },
+    all: () => {
+      range.current = undefined;
+      last.current = undefined;
+      setChosen(new Set(keys));
+    },
     clear,
   };
 }
@@ -523,6 +546,35 @@ function SelectionBar({
 
 /** Compact is for a narrow column on Home. */
 type Variant = "library" | "album" | "compact";
+// The same control in the next row, falling back to an available button for
+// songs without a file or an artist. Hidden controls cannot receive focus.
+const columns = [
+  '[role="checkbox"]',
+  '[data-cell="play"]',
+  '[data-cell="artist"]',
+  '[data-cell="album"]',
+  ".mus-like",
+  ".mus-more",
+  ".mus-handle",
+];
+function focusSong(
+  row: Element | null | undefined,
+  column: string | undefined,
+  block: ScrollLogicalPosition,
+) {
+  if (!row) return;
+  for (const selector of [column, '[role="checkbox"]', '[data-cell="play"]', ".mus-more"]) {
+    if (!selector) continue;
+    const cell = row.querySelector<HTMLElement>(selector);
+    if (!cell) continue;
+    cell.focus({ preventScroll: true });
+    if (document.activeElement === cell) {
+      row.scrollIntoView?.({ block });
+      return;
+    }
+  }
+}
+
 function Rows({
   tracks,
   label,
@@ -532,6 +584,7 @@ function Rows({
   remove,
   arranging = false,
   currentIndex,
+  songId,
   positions,
   listRef,
 }: {
@@ -545,6 +598,7 @@ function Rows({
   remove?: (positions: readonly number[]) => void;
   arranging?: boolean;
   currentIndex?: number;
+  songId?: string | undefined;
   /** The songs' places in their playlist, where a song can be more than once. */
   positions?: readonly number[];
   listRef?: RefObject<HTMLOListElement | null>;
@@ -558,13 +612,21 @@ function Rows({
   const deleteSongs = (songs: readonly MusicTrack[], from: number) => {
     void deleteAll(songs);
     setTimeout(() => {
-      const count = list.current?.querySelectorAll("[data-row]").length ?? 0;
+      const count = Number(
+        list.current?.querySelector("[data-row]")?.getAttribute("aria-setsize") ?? 0,
+      );
       const row = list.current?.querySelector(`[data-row="${Math.min(from, count - 1)}"]`);
       const next = row?.querySelector<HTMLElement>(".mus-more") ?? document.querySelector("h1");
       next?.focus({ preventScroll: true });
     }, 0);
   };
-  const [focused, setFocused] = useState(0);
+  // A song link opens the matching row once. A later metadata refresh shouldn't
+  // move the keyboard or start playback.
+  const [startAt] = useState(() =>
+    songId ? tracks.findIndex((track) => track.id === songId) : -1,
+  );
+  const [focused, setFocused] = useState(Math.max(0, startAt));
+  const focusAfterMove = useRef<{ column: string | undefined } | undefined>(undefined);
   const reorder = Boolean(move);
   const { landing, start } = useReorder(list, (from, to) => move?.(from, to));
   // A song can appear twice in a playlist, where its place is its identity.
@@ -581,7 +643,25 @@ function Rows({
     }
   });
   const { selected } = selection;
-  const [drawn, end] = useDrawn(tracks.length);
+  const discs = numbered && new Set(tracks.map((track) => track.discNumber ?? 1)).size > 1;
+  const { indices, gap, end } = useSongWindow(list, tracks.length, active, !discs && !positions);
+  useEffect(() => {
+    if (startAt < 0) return;
+    const frame = requestAnimationFrame(() => {
+      focusSong(list.current?.querySelector(`[data-row="${startAt}"]`), undefined, "center");
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [startAt, list]);
+  useLayoutEffect(() => {
+    const target = focusAfterMove.current;
+    if (!target) return;
+    focusAfterMove.current = undefined;
+    focusSong(list.current?.querySelector(`[data-row="${active}"]`), target.column, "nearest");
+  });
+  const goTo = (index: number, column?: string) => {
+    focusAfterMove.current = { column };
+    setFocused(index);
+  };
   const actions = useStable<RowActions>({
     play: (index) => player.playTracks(tracks, { from: index }),
     toggle: player.toggle,
@@ -602,14 +682,23 @@ function Rows({
     ...(move ? { move } : {}),
     ...(remove ? { removeAt: (index: number) => remove([index]) } : {}),
   });
-  const discs = numbered && new Set(tracks.map((track) => track.discNumber ?? 1)).size > 1;
   const credited = variant !== "album" || new Set(tracks.map((track) => track.artistId)).size > 1;
   const rowOf = (target: EventTarget) => {
     const row = (target as Element).closest<HTMLElement>("[data-row]");
     return row ? Number(row.dataset.row) : undefined;
   };
-  const rows = [];
-  for (const [index, track] of tracks.slice(0, drawn).entries()) {
+  const rows: ReactNode[] = [];
+  let next = 0;
+  function spaceBefore(index: number) {
+    if (gap && index > next)
+      rows.push(
+        <li key={`space-${next}`} aria-hidden="true" style={{ height: (index - next) * gap }} />,
+      );
+  }
+  for (const index of indices) {
+    spaceBefore(index);
+    next = index + 1;
+    const track = tracks[index] as MusicTrack;
     const disc = track.discNumber ?? 1;
     if (discs && (index === 0 || disc !== (tracks[index - 1]?.discNumber ?? 1)))
       rows.push(
@@ -637,6 +726,7 @@ function Rows({
       />,
     );
   }
+  spaceBefore(tracks.length);
   return (
     <>
       <ol
@@ -651,43 +741,39 @@ function Rows({
           const row = rowOf(event.target);
           if (row !== undefined) setFocused(row);
         }}
-        onKeyDown={(event) => {
-          if (
-            (event.ctrlKey || event.metaKey) &&
-            event.key.toLowerCase() === "a" &&
-            event.currentTarget.contains(event.target as Node)
-          ) {
+        onKeyDownCapture={(event) => {
+          const from = rowOf(event.target);
+          // A menu rendered outside the row handles its own keys.
+          if (from === undefined || !event.currentTarget.contains(event.target as Node)) return;
+          if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") {
             event.preventDefault();
             selection.all();
+            goTo(from);
             return;
           }
+          if (event.metaKey || event.ctrlKey) return;
           const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
-          const from = rowOf(event.target);
-          // Arrows inside an open menu belong to the menu.
-          if (!step || from === undefined || !event.currentTarget.contains(event.target as Node))
-            return;
-          const to = from + step;
+          const to =
+            event.key === "End" ? tracks.length - 1 : event.key === "Home" ? 0 : from + step;
+          if (to === from || to < 0 || to >= tracks.length) return;
           if (event.altKey) {
-            if (!move || to < 0 || to >= tracks.length) return;
+            if (!move || !step) return;
             event.preventDefault();
             move(from, to);
             return;
           }
-          if (event.shiftKey || event.metaKey || event.ctrlKey) return;
-          const cells = (row: number) => [
-            ...(list.current?.querySelectorAll<HTMLElement>(`[data-row="${row}"] :is(a, button)`) ??
-              []),
-          ];
-          const column = cells(from).indexOf(event.target as HTMLElement);
-          const next = cells(to);
-          const target = next[column] ?? next[0];
-          if (!target) return;
+          const column = columns.find((selector) =>
+            (event.target as HTMLElement).matches(selector),
+          );
+          // Down on a menu button opens its menu.
+          if (column === ".mus-more" && step === 1 && !event.shiftKey) return;
           event.preventDefault();
-          target.focus();
+          selection.move(from, to, event.shiftKey);
+          goTo(to, event.shiftKey ? undefined : column);
         }}
       >
         {rows}
-        {drawn < tracks.length && <li ref={end} className="mus-rows-end" aria-hidden="true" />}
+        {end && <li ref={end} className="mus-rows-end" aria-hidden="true" />}
       </ol>
       {selected && (
         <SelectionBar
@@ -727,12 +813,14 @@ export function TrackList({
   label = "Songs",
   sortable = true,
   variant = "library",
+  songId,
   children,
 }: {
   tracks: readonly MusicTrack[];
   label?: string;
   sortable?: boolean;
   variant?: Variant;
+  songId?: string | undefined;
   /** Shown on the line above the list, before the sort order. */
   children?: ReactNode;
 }) {
@@ -775,7 +863,8 @@ export function TrackList({
         </div>
       )}
       <Rows
-        key={sort}
+        key={songId ?? sort}
+        songId={songId}
         tracks={items}
         label={label}
         variant={variant}

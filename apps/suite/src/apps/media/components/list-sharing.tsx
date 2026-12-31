@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 /** What a list's own page says about its sharing, and what can be done about it there. */
@@ -14,7 +15,8 @@ import {
 } from "@jeswr/suite-ui";
 import { Share2 } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { useSharedAddition } from "@/components/shared-addition";
 import { sharedHref } from "../lib/shared/address";
 import { useMediaApp } from "../state/media-context";
 import type { SharedListState } from "../state/sharing-store";
@@ -70,6 +72,42 @@ export function Confirm({
 /** Others can open it, or that isn't certain, so changes to it concern them. */
 export const isOpenToOthers = (shared: SharedListState | undefined) =>
   !!shared && (shared.audience !== null || shared.state === "stuck");
+
+/** Check the list's folder even if the background sharing check hasn't run yet. */
+export function useListAddition() {
+  const { additionAudience } = useMediaApp();
+  const review = useSharedAddition();
+  const approved = useRef<string | undefined>(undefined);
+  const choose = (list: MediaList, add: () => void) =>
+    review.choose({
+      kind: "list",
+      name: list.data.title,
+      prepare: async () => {
+        const readers = await additionAudience(list);
+        return {
+          approval: readers?.approval,
+          warning: readers
+            ? `${readers.audience}. Everyone who can open this list will see the titles you add and any notes you put on the list. Your ratings, reviews and private notes stay private.`
+            : undefined,
+          add: () => {
+            approved.current = readers?.approval;
+            add();
+          },
+        };
+      },
+    });
+  // Saving to the shelf can take some time. A new reader might have joined meanwhile.
+  const recheck = async (list: MediaList) => {
+    try {
+      const now = await additionAudience(list);
+      if (now?.approval !== approved.current) return "Sharing changed while you were saving.";
+    } catch {
+      return "Couldn't check who can open the list.";
+    }
+    return undefined;
+  };
+  return { ...review, choose, recheck };
+}
 
 export function SharingPanel({ list }: { list: MediaList }) {
   const { shared, share, stopSharing, offline } = useMediaApp();

@@ -46,6 +46,10 @@ export interface MediaContextValue {
   shared: SharingSnapshot;
   /** Check for sharing before deletion, including on the first visit to this page. */
   checkSharing: (list: MediaList) => Promise<boolean>;
+  /** Read the folder and its recipients at the point of adding a title. */
+  additionAudience: (
+    list: MediaList,
+  ) => Promise<{ audience: string; approval: string } | undefined>;
   /** Choose who can open a list. Resolves once that can be chosen, or has said why it can't. */
   share: (list: MediaList) => Promise<void>;
   /** Close a list to everyone else. Resolves to whether that is done; if not, says so. */

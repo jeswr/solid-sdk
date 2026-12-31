@@ -21,11 +21,15 @@ import {
 import { Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type ReactNode, type Ref, useId, useState } from "react";
+import { folderAudience, useSharedAddition } from "@/components/shared-addition";
 import { type MusicTrack, matcher } from "../lib/data/library";
 import type { MusicPlaylist } from "../lib/data/playlists";
 import { playlistHref } from "../lib/navigation";
+import { sharedFolder } from "../lib/shared/address";
+import { sharingStore } from "../lib/shared/links";
 import { songs } from "../lib/words";
 import { useMusic } from "../state/music-context";
+import { useSharing } from "../state/sharing-context";
 import { AddMusicFiles } from "./add-files";
 import { useDrawn } from "./drawn";
 import { type ControlledDialog, returnTo } from "./track-dialogs";
@@ -64,15 +68,21 @@ export function NewPlaylist({
   const [description, setDescription] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  useUnsaved(open && Boolean(name.trim() || description.trim()));
+  const { close, question } = useUnsaved(open && Boolean(name || description), () => {
+    setName("");
+    setDescription("");
+    setOpen(false);
+  });
   return (
     <Dialog
       open={open}
+      backLayer
       onOpenChange={(next) => {
-        if (!busy) {
-          setOpen(next);
+        if (busy) return;
+        if (next) {
           setError("");
-        }
+          setOpen(true);
+        } else close();
       }}
     >
       {children}
@@ -84,6 +94,7 @@ export function NewPlaylist({
         <form
           onSubmit={async (event) => {
             event.preventDefault();
+            if (busy) return;
             if (!name.trim()) {
               setError("Enter a playlist name.");
               return;
@@ -104,6 +115,7 @@ export function NewPlaylist({
           <Input
             id={`${id}-name`}
             value={name}
+            readOnly={busy}
             onChange={(e) => setName(e.target.value)}
             maxLength={200}
             aria-invalid={Boolean(error)}
@@ -114,6 +126,7 @@ export function NewPlaylist({
           <Textarea
             id={`${id}-description`}
             value={description}
+            readOnly={busy}
             onChange={(e) => setDescription(e.target.value)}
             maxLength={2000}
           />
@@ -123,7 +136,7 @@ export function NewPlaylist({
             </p>
           )}
           <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={() => setOpen(false)}>
+            <Button type="button" variant="outline" disabled={busy} onClick={close}>
               Cancel
             </Button>
             <Button type="submit" disabled={busy}>
@@ -131,6 +144,7 @@ export function NewPlaylist({
             </Button>
           </DialogFooter>
         </form>
+        {question}
       </DialogContent>
     </Dialog>
   );
@@ -150,9 +164,12 @@ export function EditPlaylistDetails({
   const [opening] = useState(playlist);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  useUnsaved(name.trim() !== opening.name || description.trim() !== opening.description);
+  const { close, question } = useUnsaved(
+    open && (name !== opening.name || description !== opening.description),
+    () => setOpen(false),
+  );
   return (
-    <Dialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
+    <Dialog open={open} backLayer onOpenChange={(next) => !next && !busy && close()}>
       <DialogContent className="mus-dialog" onCloseAutoFocus={returnTo(returnFocus)}>
         <DialogHeader>
           <DialogTitle>Edit playlist details</DialogTitle>
@@ -162,6 +179,7 @@ export function EditPlaylistDetails({
           className="mus-form"
           onSubmit={async (event) => {
             event.preventDefault();
+            if (busy) return;
             if (!name.trim()) {
               setError("Enter a playlist name.");
               return;
@@ -182,6 +200,7 @@ export function EditPlaylistDetails({
           <Input
             id={`${id}-name`}
             value={name}
+            readOnly={busy}
             onChange={(event) => setName(event.target.value)}
             maxLength={200}
             aria-invalid={Boolean(error)}
@@ -191,6 +210,7 @@ export function EditPlaylistDetails({
           <Textarea
             id={`${id}-description`}
             value={description}
+            readOnly={busy}
             onChange={(event) => setDescription(event.target.value)}
             maxLength={2000}
           />
@@ -200,7 +220,7 @@ export function EditPlaylistDetails({
             </p>
           )}
           <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={() => setOpen(false)}>
+            <Button type="button" variant="outline" disabled={busy} onClick={close}>
               Cancel
             </Button>
             <Button type="submit" disabled={busy}>
@@ -208,6 +228,7 @@ export function EditPlaylistDetails({
             </Button>
           </DialogFooter>
         </form>
+        {question}
       </DialogContent>
     </Dialog>
   );
@@ -286,6 +307,63 @@ function PickerRows({
     </ul>
   );
 }
+/** Both ways of filling a playlist keep their choice until the pod accepts the edit. */
+function usePlaylistAddition(open: boolean, saved: (playlist: MusicPlaylist) => void) {
+  const music = useMusic();
+  const review = useSharedAddition(open);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const busy = saving || review.checking;
+  const add = (playlist: MusicPlaylist, tracks: readonly string[]) => {
+    if (busy) return;
+    setFailed(false);
+    void review.choose({
+      kind: "playlist",
+      name: playlist.name,
+      prepare: async () => {
+        // The background keeper may not have started, or another device may have shared it.
+        const { lists } = await sharingStore(music.lastingFetch, music.storage).load();
+        const link = lists[playlist.id];
+        const readers = link
+          ? await folderAudience(
+              { webId: music.webId, storageUrl: music.storage, fetch: music.lastingFetch },
+              sharedFolder(music.storage, link.folder),
+            )
+          : undefined;
+        return {
+          approval: readers?.approval,
+          warning: readers
+            ? `${readers.audience}. Everyone who can open this playlist will get copies of the songs you add. They can keep the files even if you stop sharing.`
+            : undefined,
+          add: async () => {
+            setSaving(true);
+            try {
+              if (await music.edit(playlist, { kind: "add", tracks: [...tracks] })) saved(playlist);
+              else setFailed(true);
+            } finally {
+              setSaving(false);
+            }
+          },
+        };
+      },
+    });
+  };
+  return {
+    add,
+    busy,
+    reset: () => setFailed(false),
+    notice: (
+      <>
+        {review.notice}
+        {saving && <p role="status">Adding songs…</p>}
+        {failed && (
+          <p role="alert">Couldn’t add the songs. Your selection is still here. Try again.</p>
+        )}
+      </>
+    ),
+  };
+}
+
 export function AddSongs({
   playlist,
   triggerRef,
@@ -293,15 +371,21 @@ export function AddSongs({
   playlist: MusicPlaylist;
   triggerRef?: Ref<HTMLButtonElement>;
 }) {
-  const music = useMusic();
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
+  const close = () => {
+    setOpen(false);
+    setSelected([]);
+  };
+  const { add, busy, reset, notice } = usePlaylistAddition(open, close);
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        setOpen(next);
-        if (!next) setSelected([]);
+        if (busy) return;
+        reset();
+        if (next) setOpen(true);
+        else close();
       }}
     >
       <DialogTrigger asChild>
@@ -317,20 +401,16 @@ export function AddSongs({
             Choose songs for {playlist.name}. Songs can appear more than once.
           </DialogDescription>
         </DialogHeader>
-        <SongPicker selected={selected} onChange={setSelected} />
+        <fieldset disabled={busy} style={{ display: "contents" }}>
+          <SongPicker selected={selected} onChange={setSelected} />
+        </fieldset>
+        {notice}
         <p role="status">{songs(selected.length)} selected</p>
         <DialogFooter>
-          <Button variant="outline" onClick={() => setOpen(false)}>
+          <Button variant="outline" disabled={busy} onClick={close}>
             Cancel
           </Button>
-          <Button
-            disabled={selected.length === 0}
-            onClick={() => {
-              void music.edit(playlist, { kind: "add", tracks: selected });
-              setOpen(false);
-              setSelected([]);
-            }}
-          >
+          <Button disabled={busy || selected.length === 0} onClick={() => add(playlist, selected)}>
             Add selected songs
           </Button>
         </DialogFooter>
@@ -349,7 +429,7 @@ export function AddToPlaylist({
   onAdded,
 }: ControlledDialog & {
   trackIds: readonly string[];
-  /** The songs are on their way into a playlist. */
+  /** The songs were added to a playlist. */
   onAdded?: () => void;
 }) {
   const music = useMusic();
@@ -359,26 +439,32 @@ export function AddToPlaylist({
   const [naming, setNaming] = useState(!playlists.length);
   const [name, setName] = useState("");
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { sharing } = useSharing();
+  const [creating, setCreating] = useState(false);
   /** A playlist that has some of these songs, until it is clear what to do about it. */
   const [asking, setAsking] = useState<MusicPlaylist>();
   const again = asking ? doubled(asking, trackIds) : 0;
-  async function add(playlist: MusicPlaylist, tracks: readonly string[]) {
+  const addition = usePlaylistAddition(open, (playlist) => {
     setOpen(false);
     onAdded?.();
-    // A failure has a message of its own.
-    if (await music.edit(playlist, { kind: "add", tracks: [...tracks] }))
-      toast.success(`Added to ${playlist.name}`);
-  }
+    toast.success(`Added to ${playlist.name}`);
+  });
+  const { add } = addition;
+  const busy = creating || addition.busy;
+  const { close, question } = useUnsaved(open && naming && Boolean(name), () => {
+    setName("");
+    setOpen(false);
+  });
   async function create() {
+    if (busy) return;
     const called = name.trim();
     if (!called) {
       setError("Enter a playlist name.");
       return;
     }
-    setBusy(true);
+    setCreating(true);
     const created = await music.create(called, "", trackIds);
-    setBusy(false);
+    setCreating(false);
     if (!created) {
       setError("Couldn’t create your playlist. Try again.");
       return;
@@ -388,7 +474,7 @@ export function AddToPlaylist({
     toast.success(`Added to ${called}`);
   }
   return (
-    <Dialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
+    <Dialog open={open} backLayer onOpenChange={(next) => !next && !busy && close()}>
       <DialogContent className="mus-dialog" onCloseAutoFocus={returnTo(returnFocus)}>
         {asking ? (
           <>
@@ -403,17 +489,26 @@ export function AddToPlaylist({
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>
-              <Button variant="outline" onClick={() => setAsking(undefined)}>
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => {
+                  setAsking(undefined);
+                  addition.reset();
+                }}
+              >
                 Back
               </Button>
               <Button
                 variant={again < trackIds.length ? "outline" : "default"}
+                disabled={busy}
                 onClick={() => add(asking, trackIds)}
               >
                 Add again
               </Button>
               {again < trackIds.length && (
                 <Button
+                  disabled={busy}
                   onClick={() =>
                     add(
                       asking,
@@ -448,6 +543,7 @@ export function AddToPlaylist({
                   <Input
                     id={`${id}-name`}
                     value={name}
+                    readOnly={busy}
                     onChange={(event) => setName(event.target.value)}
                     maxLength={200}
                     placeholder="Name"
@@ -457,7 +553,7 @@ export function AddToPlaylist({
                     aria-describedby={error ? `${id}-error` : undefined}
                   />
                   <Button type="submit" disabled={busy}>
-                    {busy ? "Creating…" : "Create"}
+                    {creating ? "Creating…" : "Create"}
                   </Button>
                 </div>
                 {error && (
@@ -467,7 +563,12 @@ export function AddToPlaylist({
                 )}
               </form>
             ) : (
-              <Button variant="outline" className="mus-new-list" onClick={() => setNaming(true)}>
+              <Button
+                variant="outline"
+                disabled={busy}
+                className="mus-new-list"
+                onClick={() => setNaming(true)}
+              >
                 <Plus size={16} aria-hidden="true" />
                 New playlist
               </Button>
@@ -477,19 +578,24 @@ export function AddToPlaylist({
                 <Button
                   variant="ghost"
                   key={playlist.id}
-                  disabled={busy}
+                  disabled={busy || (naming && Boolean(name))}
                   onClick={() => {
                     if (doubled(playlist, trackIds)) setAsking(playlist);
                     else void add(playlist, trackIds);
                   }}
                 >
                   <span className="mus-truncate">{playlist.name}</span>
-                  <span className="mus-muted">{songs(playlist.tracks.length)}</span>
+                  <span className="mus-muted">
+                    {sharing?.lists[playlist.id] && "Shared · "}
+                    {songs(playlist.tracks.length)}
+                  </span>
                 </Button>
               ))}
             </div>
           </>
         )}
+        {addition.notice}
+        {question}
       </DialogContent>
     </Dialog>
   );

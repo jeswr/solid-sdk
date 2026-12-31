@@ -1,7 +1,9 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 import { LoadingSkeleton } from "@jeswr/suite-ui";
 import { useSearchParams } from "next/navigation";
+import { decodeIdentifierRef } from "@/lib/refs";
 import { usePageRouteParams } from "@/lib/route-params";
 import { MusicScreen } from "./music-screen";
 import { SharedListScreen } from "./shared-list";
@@ -15,8 +17,17 @@ const PATTERNS = {
 /** Read the ref on the client, so the native export's placeholder page works too. */
 export function MusicRefRoute({ view }: { view: keyof typeof PATTERNS }) {
   const params = usePageRouteParams<{ ref: string }>(PATTERNS[view]);
+  const song = useSearchParams().get("song");
   if (!params) return <LoadingSkeleton preset="grid" />;
-  return <MusicScreen view={view} reference={params.ref} />;
+  let songId: string | undefined;
+  if (song && view === "album") {
+    try {
+      songId = decodeIdentifierRef(song);
+    } catch {
+      // A broken song link must still open the album.
+    }
+  }
+  return <MusicScreen view={view} reference={params.ref} songId={songId} />;
 }
 
 /** A list that someone else shared, at its own address. */

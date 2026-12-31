@@ -122,7 +122,10 @@ export function PhotoGrid({
       (page ? 0 : parent.getBoundingClientRect().top) +
       parent.scrollTop;
     const height = parent.clientHeight;
-    const above = SECTION_HEADER + DAY_HEADER;
+    const bar = selecting
+      ? root.current.closest(".pho-page")?.querySelector<HTMLElement>(".pho-selection")
+      : null;
+    const above = SECTION_HEADER + DAY_HEADER + (bar?.offsetHeight ?? 0);
     const top = origin + box.top;
     if (align === "center") parent.scrollTop = top - (height - box.height) / 2;
     else if (top - above < parent.scrollTop) parent.scrollTop = top - above;
@@ -191,6 +194,8 @@ export function PhotoGrid({
       `a[data-photo-ref="${CSS.escape(claim.current)}"]`,
     );
     if (!node) return;
+    // Shift+Home and Shift+arrows can open the bar after the initial scroll.
+    if (selecting) scrollTo(tabStop, "nearest");
     claim.current = undefined;
     node.focus({ preventScroll: true });
   });

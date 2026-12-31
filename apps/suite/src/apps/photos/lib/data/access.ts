@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { type AgentRef, readGrants, removeGrant } from "@jeswr/pod-access/roles";
 import type { PodSession } from "@/lib/session/pod-session";
@@ -40,11 +41,21 @@ async function outsideWac(session: AccessSession, url: string): Promise<boolean>
 /**
  * Everyone but the owner who can open a file now. A file that
  * is gone, or on a server without rules to read, is shared with nobody from here. An answer
- * that couldn't be read is an error, never "nobody".
+ * that couldn't be read is an error, never "nobody". For additions, even
+ * missing rules or an audience Photos cannot represent must stop the write.
  */
-export async function sharedWith(session: AccessSession, url: string): Promise<Principal[]> {
+export async function sharedWith(
+  session: AccessSession,
+  url: string,
+  intent?: "addition",
+): Promise<Principal[]> {
   try {
     const { grants } = await readGrants(url, options(session));
+    if (
+      intent === "addition" &&
+      grants.some(({ agent }) => agent.type === "authenticated" || agent.type === "app")
+    )
+      throw new Error("Cannot check everyone with access to the album");
     return union(
       grants.flatMap(({ agent }): Principal[] =>
         agent.type === "group" ||
@@ -55,7 +66,7 @@ export async function sharedWith(session: AccessSession, url: string): Promise<P
       ),
     );
   } catch (error) {
-    if (await outsideWac(session, url)) return [];
+    if (intent !== "addition" && (await outsideWac(session, url))) return [];
     throw error;
   }
 }

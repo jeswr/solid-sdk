@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import { BackLayerProvider, type OpenBackLayer } from "@jeswr/suite-ui";
@@ -105,4 +106,30 @@ it("asks anew about the next list, once the one it asked about is saved", async 
   await waitFor(() => expect(name().value).toBe(""));
   fireEvent.change(name(), { target: { value: "R" } });
   expect(screen.queryByText("Discard what you entered?")).toBeNull();
+});
+
+it("keeps a list name through a slow failed creation and doesn't accept edits it would lose", async () => {
+  const context = mediaContext();
+  const close = vi.fn();
+  const first = Promise.withResolvers<never>();
+  vi.mocked(context.listActions.create)
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValueOnce({
+      data: { title: "Evenings" },
+    } as never);
+  render(within(context, <AddToListDialog chosen={[record()]} onClose={close} />));
+  const name = screen.getByLabelText<HTMLInputElement>("Name of the new list");
+  fireEvent.change(name, { target: { value: "Evenings" } });
+  fireEvent.click(screen.getByRole("button", { name: "Create" }));
+  expect(name.readOnly).toBe(true);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Done" }).disabled).toBe(true);
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(close).not.toHaveBeenCalled();
+  await act(async () => first.reject(new Error("Refused")));
+  expect(screen.getByRole("alert").textContent).toContain("save");
+  expect(name.readOnly).toBe(false);
+  expect(name.value).toBe("Evenings");
+  fireEvent.click(screen.getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(name.value).toBe(""));
+  expect(context.listActions.create).toHaveBeenCalledTimes(2);
 });

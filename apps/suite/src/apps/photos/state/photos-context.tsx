@@ -23,7 +23,7 @@ import { signedOutAccounts } from "@/shell/session/signed-out";
 import { editedCopy } from "../lib/browser/edited-copy";
 import { browserEncoder, LocationStripError } from "../lib/browser/encoder";
 import { clearMediaCaches, mediaCache } from "../lib/browser/media-cache";
-import { sharedFromHere } from "../lib/data/access";
+import { has, type Principal, sharedFromHere, sharedWith } from "../lib/data/access";
 import {
   AlbumAddressConflict,
   changeMembers,
@@ -94,7 +94,11 @@ interface Snapshot {
 type Patch = (state: Snapshot) => Snapshot;
 type SaveFailure = (reason: string) => void;
 
+class AlbumAudienceChanged extends Error {}
+
 function saveFailure(error: unknown) {
+  if (error instanceof AlbumAudienceChanged)
+    return "Who can open this album has changed. Check the album and try again.";
   if (error instanceof AlbumAddressConflict)
     return "Your storage didn't accept a new address for the album. Try again.";
   if (statusOf(error) === 412)
@@ -456,6 +460,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
       message = "Album saved",
       onFailure?: SaveFailure,
       accepts?: (current: StoredAlbum) => boolean,
+      approved?: readonly Principal[],
     ) => {
       const patch: Patch = (state) => ({
         ...state,
@@ -470,6 +475,12 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
         const shown = baseline.current.albums.find((album) => album.url === url);
         const kept = new Set(shown && transform(shown).members);
         const leaving = shown?.members.filter((member) => !kept.has(member)) ?? [];
+        // Another device can share the album while the picker is open or the edit is queued.
+        const adding =
+          approved !== undefined || (shown && kept.size > shown.members.length - leaving.length);
+        const viewers = adding ? await sharedWith(session, url, "addition") : [];
+        if (approved && viewers.some((one) => !has(approved, one)))
+          throw new AlbumAudienceChanged();
         const who = leaving.length ? await sharedFromHere(session, url) : [];
         const closing = who.length
           ? access.prepare({ op: "close", target: url, refs: leaving, who })
@@ -485,8 +496,9 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
         } finally {
           void closing?.run();
         }
-        // The people and groups who can open the album can open the photos added to it.
-        if (added.length) void access.add({ op: "open", target: url, refs: added });
+        // The worker checks again for removals. Never add someone new to the approved audience.
+        if (added.length && viewers.length)
+          void access.add({ op: "open", target: url, refs: added, who: viewers });
         announce(message);
         return (state) => ({
           ...state,
@@ -496,6 +508,24 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
       return run(patch, save, onFailure);
     },
     [writeAlbum, run, access, session],
+  );
+  const addToAlbum = useCallback(
+    (
+      url: string,
+      refs: string[],
+      viewers: readonly Principal[],
+      message: string,
+      failed?: SaveFailure,
+    ) =>
+      editAlbum(
+        url,
+        (album) => changeMembers(album, refs, true),
+        message,
+        failed,
+        undefined,
+        viewers,
+      ),
+    [editAlbum],
   );
   /** Resolves with the new album's address, or undefined when it wasn't saved. */
   const newAlbum = useCallback(
@@ -941,6 +971,8 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
   }, [uploadQueue, status]);
   /** Takeout upload IDs per item, so a retry reuses the prepared upload. */
   const takeoutIds = useRef(new WeakMap<TakeoutItem, string>());
+  // A retry can belong to a newly created album whose name differs from the folder's.
+  const takeoutAlbums = useRef(new WeakMap<TakeoutPlan, Map<string, string>>());
   /** Frees the prepared copies kept for retrying these items. */
   const discardTakeout = useCallback(
     (items: readonly TakeoutItem[]) => {
@@ -965,7 +997,8 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
     ): Promise<TakeoutImportResult> => {
       importing.current += 1;
       try {
-        return await importTakeoutPlan(plan, {
+        const destinations = takeoutAlbums.current.get(plan) ?? new Map<string, string>();
+        const result = await importTakeoutPlan(plan, {
           upload: async (items) => {
             let results: UploadResult[] = [];
             // uploadFiles asks for one ID per file, in order.
@@ -1012,22 +1045,34 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
                 : takeoutFailure(result.error, item.file.type, stripLocation);
             });
           },
-          findAlbum: (title) => baseline.current.albums.find((album) => album.name === title)?.url,
-          addToAlbum: (url, title, refs) =>
-            editAlbum(
-              url,
-              (current) => changeMembers(current, refs, true),
-              `Added photos to ${title}`,
-            ),
+          findAlbum: (title) =>
+            destinations.get(title) ??
+            baseline.current.albums.find((album) => album.name === title)?.url,
+          addToAlbum: async (url, title, refs) => {
+            // A folder name is never permission to share. Keep private matches together, but
+            // import separately if the album is shared or its access rules cannot be read.
+            const viewers = await sharedWith(session, url, "addition").catch(() => undefined);
+            if (!viewers || viewers.length) {
+              const taken = new Set(baseline.current.albums.map(({ name }) => name));
+              let name = `${title} (imported)`;
+              for (let i = 2; taken.has(name); i++) name = `${title} (imported ${i})`;
+              const separate = await newAlbum(name, refs);
+              if (separate) destinations.set(title, separate);
+              return Boolean(separate);
+            }
+            return addToAlbum(url, refs, [], `Added photos to ${title}`);
+          },
           createAlbum: async (title, refs) => Boolean(await newAlbum(title, refs)),
           ...progress,
         });
+        if (result.retry) takeoutAlbums.current.set(result.retry, destinations);
+        return result;
       } finally {
         importing.current -= 1;
         if (alive.current) await refresh();
       }
     },
-    [io, run, editAlbum, newAlbum, refresh, verifyDestination, confirmWrite],
+    [io, run, addToAlbum, newAlbum, refresh, verifyDestination, confirmWrite, session],
   );
   /** An edited photo as a new file, with what the library knows about the original. */
   const makeCopy = useCallback(
@@ -1102,6 +1147,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
     io,
     refresh,
     newAlbum,
+    addToAlbum,
     editAlbum,
     removeAlbum,
     restoreAlbum,

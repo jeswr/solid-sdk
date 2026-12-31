@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 # Groups and family
 
@@ -166,6 +167,9 @@ added photo's document, original and thumbnail), with the same target checks as 
 notification. `within` is the application folder (e.g. the Photos library); the source and every
 resource must be canonical URLs strictly inside it. Callers pass only the resources the OWNER
 added in this action, never members read back from a collection others can edit.
+Pass `onlyGroups` alongside `within` when the owner confirmed a set of group IDs. Only groups in
+that set which still have access to the collection can receive the added resources. An empty
+array grants nothing. Omitting the option retains the default of all current shareable groups.
 The access it gives is recorded in the private settings (`extended`, at most `FOLLOWED_LIMIT`
 resources); access a group already had is the owner's own and is not recorded, and `share` on a
 recorded resource makes it the owner's own too.

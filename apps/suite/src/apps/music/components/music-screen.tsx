@@ -540,7 +540,11 @@ interface Detail {
   share?: ShareTarget;
   content: ReactNode;
 }
-function albumDetail(snapshot: MusicSnapshot, album: LibraryAlbum): Detail {
+function albumDetail(
+  snapshot: MusicSnapshot,
+  album: LibraryAlbum,
+  songId: string | undefined,
+): Detail {
   const tracks = album.tracks as MusicTrack[];
   const described = snapshot.library.models.albums.some((node) => node.value === album.id);
   const artist = snapshot.library.artists.find((artist) => artist.name === album.artist);
@@ -563,6 +567,7 @@ function albumDetail(snapshot: MusicSnapshot, album: LibraryAlbum): Detail {
         tracks={tracks}
         sortable={false}
         variant="album"
+        songId={songId}
         label={`Songs on ${album.title}`}
       />
     ),
@@ -701,22 +706,18 @@ function PlaylistContent({ playlist }: { playlist: MusicPlaylist }) {
   return (
     <>
       <PlaylistTracks playlist={playlist} emptyFocus={add} />
-      {playlist.tracks.length ? (
-        <div className="mus-list-end">
-          <AddSongs playlist={playlist} triggerRef={add} />
-        </div>
-      ) : (
+      {!playlist.tracks.length && (
         <EmptyState
           title="This playlist is empty"
           body="Choose its first songs from your library."
-          primaryAction={
-            snapshot?.library.tracks.length ? (
-              <AddSongs playlist={playlist} triggerRef={add} />
-            ) : (
-              <AddMusicFiles />
-            )
-          }
+          primaryAction={!snapshot?.library.tracks.length ? <AddMusicFiles /> : undefined}
         />
+      )}
+      {/* The first optimistic addition must not unmount the picker before the write finishes. */}
+      {(playlist.tracks.length > 0 || !!snapshot?.library.tracks.length) && (
+        <div className="mus-list-end">
+          <AddSongs playlist={playlist} triggerRef={add} />
+        </div>
       )}
     </>
   );
@@ -773,10 +774,11 @@ function detailOf(
   id: string | undefined,
   snapshot: MusicSnapshot,
   storage: string,
+  songId: string | undefined,
 ): Detail | undefined {
   if (view === "album") {
     const album = snapshot.library.albums.find((album) => album.id === id);
-    return album && albumDetail(snapshot, album);
+    return album && albumDetail(snapshot, album, songId);
   }
   if (view === "artist") {
     const artist = snapshot.library.artists.find((artist) => artist.id === id);
@@ -903,10 +905,12 @@ function pageLine(view: MusicView, snapshot: MusicSnapshot | undefined): string 
 export function MusicScreen({
   view,
   reference,
+  songId,
   query = "",
 }: {
   view: MusicView;
   reference?: string;
+  songId?: string | undefined;
   query?: string;
 }) {
   const music = useMusic();
@@ -914,12 +918,12 @@ export function MusicScreen({
   const detail = useMemo(() => {
     if (!snapshot || !reference) return undefined;
     try {
-      return detailOf(view, decodeRef(reference), snapshot, storage);
+      return detailOf(view, decodeRef(reference), snapshot, storage, songId);
     } catch {
       // Render an unavailable item without following the reference.
       return undefined;
     }
-  }, [view, reference, snapshot, storage]);
+  }, [view, reference, snapshot, storage, songId]);
   const hasData = Boolean(
     snapshot &&
       (view === "history"

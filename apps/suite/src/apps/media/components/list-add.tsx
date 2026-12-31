@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import type { MediaList, MediaRecord } from "@jeswr/solid-media-log";
@@ -9,6 +10,7 @@ import { KIND_LABELS, onePerWork } from "../lib/view";
 import { useMediaApp } from "../state/media-context";
 import { MediaCover } from "./cover";
 import { listError } from "./list-actions";
+import { useListAddition } from "./list-sharing";
 
 /** Fills a list by typing: what is on the shelf is found, and anything else can be added to both. */
 export function AddByTyping({ list }: { list: MediaList }) {
@@ -17,19 +19,30 @@ export function AddByTyping({ list }: { list: MediaList }) {
   const [open, setOpen] = useState(false);
   const [said, setSaid] = useState("");
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const review = useListAddition();
+  const busy = saving || review.checking;
   const area = useRef<HTMLDivElement>(null);
   const works = useMemo(() => onePerWork(records), [records]);
   const typed = query.trim();
   const found = useMemo(() => suggestTitles(works, typed), [works, typed]);
-  const shown = open && !!typed;
+  const shown = open && !!typed && !busy;
   const add = (record: MediaRecord) => {
+    if (busy || offline) return;
     const { title } = record.data;
-    setQuery("");
     setError("");
-    void listActions.add(list, [record]).then(
-      (added) => setSaid(added ? `Added ${title}` : `${title} is already on this list`),
-      (cause: unknown) => setError(listError(cause, `Couldn't add ${title}. Try again.`)),
-    );
+    void review.choose(list, async () => {
+      setSaving(true);
+      try {
+        const added = await listActions.add(list, [record]);
+        setQuery("");
+        setSaid(added ? `Added ${title}` : `${title} is already on this list`);
+      } catch (cause) {
+        setError(listError(cause, `Couldn't add ${title}. Try again.`));
+      } finally {
+        setSaving(false);
+      }
+    });
   };
   return (
     <div ref={area} className="media-list-add">
@@ -44,7 +57,7 @@ export function AddByTyping({ list }: { list: MediaList }) {
         onKeyDown={(event) => {
           if (event.key !== "Escape" || !query) return;
           event.stopPropagation();
-          setQuery("");
+          if (!busy) setQuery("");
         }}
       >
         <CommandInput
@@ -53,8 +66,10 @@ export function AddByTyping({ list }: { list: MediaList }) {
             setQuery(value);
             setOpen(true);
             setSaid("");
+            setError("");
           }}
           disabled={offline}
+          readOnly={busy}
           placeholder="Add a title"
           aria-label="Add a title to this list"
           enterKeyHint="done"
@@ -107,8 +122,9 @@ export function AddByTyping({ list }: { list: MediaList }) {
           )}
         </CommandList>
       </Command>
+      {review.notice}
       <p role="status" className="media-small">
-        {said}
+        {saving ? "Adding…" : said}
       </p>
       {error && (
         <p role="alert" className="media-form-error">

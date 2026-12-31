@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // Real WAC documents through the real pod-access roles layer: no mocked grants. ACL bodies are
 // serialised with pod-access writeWac (n3.Writer) and parsed back with fetch-rdf.
@@ -652,6 +653,32 @@ describe("access that followed a collection is taken back with it", () => {
     const records = async () => JSON.parse(await (await storage.read(settings)).text()).extended;
     return { ...env, family, team, album, second, photo, other, follow, roles, records };
   }
+  it("limits later grants to approved groups that can still open the album", async () => {
+    const { directory, family, team, album, photo, other, roles, puts, fetch } = await albums();
+    await directory.share(family.id, album, "viewer");
+    const onlyGroups = [family.id];
+    await directory.share(team.id, album, "viewer");
+    const within = `${root}photos/`;
+    const before = puts.length;
+    expect(await directory.extend(album, [photo], { within, onlyGroups: [] })).toEqual([]);
+    expect(puts.slice(before)).toEqual([]);
+    expect(await roles(photo)).toEqual({});
+    const granting = directory.extend(album, [photo], { within, onlyGroups });
+    // A later change to the caller's selection can't widen an operation already in flight.
+    onlyGroups.push(team.id);
+    expect(await granting).toEqual([family.id]);
+    expect(await roles(photo)).toEqual({ [family.id]: "viewer" });
+    await removeGrant(
+      [album],
+      { type: "group", id: family.id },
+      { fetch, root, webId: owner, model: "wac", kind: "resource" },
+    );
+    expect(await directory.extend(album, [other], { within, onlyGroups: [family.id] })).toEqual([]);
+    expect(await roles(other)).toEqual({});
+    await directory.retract(album);
+    expect(await roles(photo)).toEqual({});
+  });
+
   it("works on several resources at once, and one at a time for groups that share one", async () => {
     const { directory, family, team, album, second, photo, other, follow, roles } = await albums();
     for (const group of [family, team]) await directory.share(group.id, album, "viewer");

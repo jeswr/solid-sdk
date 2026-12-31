@@ -1,5 +1,7 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
+import { classifyError } from "@jeswr/suite-sdk/errors";
 import { Button, ErrorState, IconButton, LoadingSkeleton } from "@jeswr/suite-ui";
 import { X } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
@@ -9,12 +11,8 @@ import type { MusicReadFailure } from "../lib/data/library";
 import { useMusic } from "../state/music-context";
 
 function denied(error: unknown) {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "status" in error &&
-    (error.status === 401 || error.status === 403)
-  );
+  const category = classifyError(error);
+  return category === "forbidden" || category === "reauth";
 }
 
 /** Retain the page heading and put keyboard focus there when recovery replaces a control. */
@@ -39,6 +37,7 @@ export function MusicSurface({
   const relevant = failures?.filter((failure) => area === "all" || failure.area === area) ?? [];
   const count = new Set(failures?.map((failure) => failure.url)).size;
   const wholeError = music.error || (relevant.length > 0 && !hasData);
+  const category = classifyError(music.error ?? relevant[0]?.error);
   const failedArea = music.error ? "library" : relevant[0]?.area;
   const failedResource =
     failedArea === "history"
@@ -83,8 +82,20 @@ export function MusicSurface({
       ) : (
         <>
           {wholeError ? (
-            <ErrorState error="unreachable" actions={{ retry: () => void recover() }}>
-              <p>Couldn’t read your {failedResource}. Try again to load it from your pod.</p>
+            <ErrorState error={category} actions={{ retry: () => void recover() }}>
+              <p>
+                Couldn’t read your {failedResource}.{" "}
+                {category === "forbidden"
+                  ? "Check that you’re using the right account."
+                  : category === "reauth"
+                    ? "Sign in again and retry."
+                    : "Try again to load it from your pod."}
+              </p>
+              {!["offline", "unreachable", "quota"].includes(category) && (
+                <Button variant="outline" disabled={busy} onClick={() => void recover()}>
+                  Retry
+                </Button>
+              )}
               {hasData && <p>The music already loaded is still shown below.</p>}
               {accessError && canSignIn && (
                 <Button variant="outline" disabled={busy} onClick={() => void recover(true)}>

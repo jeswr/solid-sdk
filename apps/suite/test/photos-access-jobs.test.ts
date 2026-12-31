@@ -1,13 +1,15 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // Who can open photos after a change to an album, driven through Photos' own state and a real
 // (in-memory) pod: every expectation reads the pod's access rules, never what Photos says.
 // First: the dialogs need the browser globals that this installs when they load.
 import "./drive-ui-dom";
-import { addGrant } from "@jeswr/pod-access/roles";
+import { addGrant, readGrants } from "@jeswr/pod-access/roles";
 import { toast } from "@jeswr/suite-ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { refuseIfInSharedAlbum, SharePhotos } from "../src/apps/photos/components/share-photos";
 import { TrashScreen } from "../src/apps/photos/components/trash-screen";
+import { browserEncoder } from "../src/apps/photos/lib/browser/encoder";
 import { endAccess, keyOf, type Principal, sharedWith } from "../src/apps/photos/lib/data/access";
 import { runJob, type Sealed } from "../src/apps/photos/lib/data/access-jobs";
 import { changeMembers, createAlbum, type StoredAlbum } from "../src/apps/photos/lib/data/albums";
@@ -216,6 +218,136 @@ const without =
   (album: StoredAlbum) =>
     changeMembers(album, refs, false);
 const refusal = () => new Response(null, { status: 401 });
+
+it.each([
+  "shared",
+  "unreadable",
+  "no access rules offered",
+  "anyone signed in",
+  "creation refused",
+] as const)("Takeout never shares a photo by matching an album name (%s)", async (condition) => {
+  const s = await setup(1);
+  const signedIn=condition==="anyone signed in";
+  const url = signedIn ? await s.share("Trip",[0]) : await s.share("Trip", [0], BOB);
+  if(signedIn){
+    const opts={fetch:s.pod.fetch,root:s.session.storageUrl,webId:s.session.webId,model:"wac",kind:"resource"} as const;
+    const agent={type:"authenticated"} as const;
+    await addGrant([url],{agent,role:"viewer",inherited:false,source:""},opts);
+    expect((await readGrants(url,opts)).grants.map(grant=>grant.agent)).toContainEqual(agent);
+  }
+  const view = await s.visit();
+  const spies = [
+    vi.spyOn(browserEncoder, "dimensions").mockResolvedValue({ width: 160, height: 100 }),
+    vi
+      .spyOn(browserEncoder, "thumbnail")
+      .mockResolvedValue(new Blob(["thumb"], { type: "image/webp" })),
+  ];
+  const writes: string[] = [];
+  s.intercept((file, method) => {
+    if (condition === "unreadable" && file === `${url}.acl` && method === "GET") return refusal();
+    if (condition === "no access rules offered" && file === url && method === "HEAD") return new Response(null,{status:200});
+    if (method === "PUT" && file.includes("/albums/")) {
+      writes.push(file);
+      if (condition === "creation refused" && file !== url) return refusal();
+    }
+  });
+  const name = "Private.png";
+  const file = new Blob([Uint8Array.from(atob(scenes[0][0]), (c) => c.charCodeAt(0))], {
+    type: "image/png",
+  });
+  try {
+    const refused = condition === "creation refused";
+    await act(async () => {
+      const result = await s.photos.importTakeout(
+        {
+          items: [{ key: name, name, path: `Trip/${name}`, file }],
+          albums: [{ title: "Trip", keys: [name] }],
+          withDetails: 0,
+          videos: 0,
+          duplicates: 0,
+          unsupported: 0,
+          trashed: 0,
+        },
+        false,
+      );
+      await s.access.idle();
+      expect(result).toMatchObject({
+        saved: 1,
+        albums: refused ? 0 : 1,
+        failedAlbums: refused ? 1 : 0,
+      });
+    });
+    const photo = s.photos.photos.find((item) => item.name === name);
+    if (!photo?.thumbnailUrl || !photo.contentUrl) throw new Error("Missing imported file");
+    for (const resource of [photo.url, photo.contentUrl, photo.thumbnailUrl])
+      expect(await s.who(resource)).toEqual([]);
+    expect(writes).not.toContain(url);
+    expect((await s.io.loadAlbum(url)).album?.members).toEqual(s.refs);
+    expect(await s.open(0)).toEqual(signedIn ? [] : [keyOf(BOB)]);
+    const imported = s.photos.albums.find((album) => album.url !== url);
+    if (refused) expect(imported).toBeUndefined();
+    else {
+      expect(imported).toMatchObject({ name: "Trip (imported)", members: [photo.ref] });
+      if (!imported) throw new Error("Missing separate album");
+      expect(await s.who(imported.url)).toEqual([]);
+    }
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+    await view.unmount();
+  }
+});
+
+it.each([
+  "a new viewer",
+  "an unreadable audience",
+  "a refused write",
+])("leaves the album and files alone after confirming an addition with %s", async (condition) => {
+  const s = await setup();
+  const url = await s.share("Trip", [0], BOB);
+  await s.visit();
+  const failed = vi.fn();
+  let writes = 0;
+  if (condition === "a new viewer") await s.give([url], CAROL);
+  s.intercept((file, method) => {
+    if (condition === "an unreadable audience" && file === `${url}.acl` && method === "GET")
+      return refusal();
+    if (file === url && method === "PUT") {
+      writes++;
+      return refusal();
+    }
+  });
+  await act(async () => {
+    expect(await s.photos.addToAlbum(url, s.refs.slice(1), [BOB], "", failed)).toBe(false);
+    await s.access.idle();
+  });
+  expect(failed).toHaveBeenCalledOnce();
+  expect(writes).toBe(condition === "a refused write" ? 1 : 0);
+  expect((await s.io.loadAlbum(url)).album?.members).toEqual(s.refs.slice(0, 1));
+  expect(await s.open(1)).toEqual([]);
+  expect(await s.who(s.files(1)[0] as string)).toEqual([]);
+  expect(saved()).toEqual([]);
+});
+
+it("gives access only to the people chosen, even when a second device shares during the write", async () => {
+  const s = await setup();
+  const url = await s.share("Trip", [0], BOB);
+  await s.visit();
+  s.intercept((file, method) => {
+    if (file !== url || method !== "PUT") return;
+    return s.last().then(async (result) => {
+      await s.give([url], CAROL);
+      return result;
+    });
+  });
+  await act(async () => {
+    expect(await s.photos.addToAlbum(url, s.refs.slice(1), [BOB], "")).toBe(true);
+    await s.access.idle();
+  });
+  expect(await s.who(url)).toContain(keyOf(CAROL));
+  expect(await s.open(1)).toEqual([keyOf(BOB)]);
+  expect(await s.who(s.files(1)[0] as string)).toEqual([keyOf(BOB)]);
+  expect(saved()).toEqual([]);
+});
 
 it("closes a photo that is taken out of a shared album, and leaves the album's others open", async () => {
   const s = await setup();

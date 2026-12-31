@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
@@ -48,7 +49,7 @@ export function SharedMark({ url }: { url: string }) {
   const known = marks.get(session) ?? new Map<string, string | undefined>();
   marks.set(session, known);
   const [text, setText] = useState(known.get(url));
-  const place = useRef<HTMLParagraphElement>(null);
+  const place = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     const node = place.current;
     if (!node || typeof IntersectionObserver === "undefined") return;
@@ -72,13 +73,13 @@ export function SharedMark({ url }: { url: string }) {
     };
   }, [session, url, known]);
   return (
-    <p ref={place} className="pho-shared">
+    <span ref={place} className="pho-shared">
       {text && (
         <>
           <Users size={14} aria-hidden="true" /> {text}
         </>
       )}
-    </p>
+    </span>
   );
 }
 export function sharedText(who: readonly Principal[]): string | undefined {

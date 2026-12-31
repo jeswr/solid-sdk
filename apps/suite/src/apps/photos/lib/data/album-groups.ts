@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 import type { GroupDirectory } from "@jeswr/suite-groups";
 import type { PhotoStorage } from "../model";
@@ -32,8 +33,11 @@ export async function shareAddedPhotos(
   io: Pick<PhotoStorage, "root" | "loadPhoto">,
   album: string,
   refs: readonly string[],
+  onlyGroups?: readonly string[],
 ): Promise<string[]> {
   const resources = await photoResources(io, refs);
   // Album and contents both stay inside the Photos library.
-  return resources.length ? directory.extend(album, resources, { within: io.root }) : [];
+  return resources.length
+    ? directory.extend(album, resources, { within: io.root, ...(onlyGroups && { onlyGroups }) })
+    : [];
 }

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
@@ -57,9 +58,9 @@ function EditForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [dirty, setDirty] = useState(false);
-  useUnsaved(dirty);
+  const { close, question } = useUnsaved(open && dirty, () => onOpenChange(false));
   return (
-    <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
+    <Dialog open={open} backLayer onOpenChange={(next) => !next && !busy && close()}>
       <DialogContent className="mus-dialog" onCloseAutoFocus={returnTo(returnFocus)}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
@@ -70,6 +71,7 @@ function EditForm({
           onChange={() => setDirty(true)}
           onSubmit={async (event) => {
             event.preventDefault();
+            if (busy) return;
             const form = new FormData(event.currentTarget);
             setBusy(true);
             const problem = await save(form);
@@ -78,19 +80,16 @@ function EditForm({
             else setError(problem);
           }}
         >
-          {children(error, id)}
+          <fieldset disabled={busy} style={{ display: "contents" }}>
+            {children(error, id)}
+          </fieldset>
           {error && (
             <p role="alert" id={id}>
               {error}
             </p>
           )}
           <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={busy}
-              onClick={() => onOpenChange(false)}
-            >
+            <Button type="button" variant="outline" disabled={busy} onClick={close}>
               Cancel
             </Button>
             <Button type="submit" disabled={busy}>
@@ -98,6 +97,7 @@ function EditForm({
             </Button>
           </DialogFooter>
         </form>
+        {question}
       </DialogContent>
     </Dialog>
   );

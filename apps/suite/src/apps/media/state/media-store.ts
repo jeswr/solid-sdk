@@ -13,6 +13,7 @@ import {
   validateEntry,
 } from "@jeswr/solid-media-log";
 import { StorageError } from "@jeswr/storage-client";
+import { classifyError, type ErrorCategory } from "@jeswr/suite-sdk/errors";
 import { listFrom, newLists, worksForLists } from "../lib/list-files";
 import { entryPatch } from "../lib/view";
 import type { ListStore } from "./list-store";
@@ -55,6 +56,7 @@ export interface MediaSnapshot {
   records: MediaRecord[];
   loading: boolean;
   error: boolean;
+  failure?: ErrorCategory | undefined;
   incomplete: boolean;
   connectorDiscoveryUnavailable: boolean;
   saving: number;
@@ -172,18 +174,16 @@ export class MediaStore {
       this.publish({
         loading: false,
         error: false,
+        failure: undefined,
         incomplete: result.incomplete,
         connectorDiscoveryUnavailable: result.connectorDiscoveryUnavailable ?? false,
         skipped: result.skipped ?? [],
       });
     } catch (error) {
       if (generation === this.readGeneration) {
-        if (
-          error instanceof StorageError &&
-          (error.code === "forbidden" || error.code === "unauthenticated")
-        )
-          this.baseline.clear();
-        this.publish({ loading: false, error: true });
+        const failure = classifyError(error);
+        if (failure === "forbidden" || failure === "reauth") this.baseline.clear();
+        this.publish({ loading: false, error: true, failure });
       }
     }
   }

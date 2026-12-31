@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 
@@ -1082,13 +1083,15 @@ export class GroupDirectory {
    * `within` is the application space (e.g. the Photos library) that must contain the source
    * and every resource, so a collection never extends access outside its own space. The access
    * given is recorded for `retract`; access a group already had is the owner's and is not.
+   * `onlyGroups` limits grants to groups approved at the time of the addition. Groups that have
+   * since lost access to the collection are always excluded.
    * At `FOLLOWED_LIMIT` the records of deleted groups and collections are dropped first. If that
    * is not enough nothing is given (`FOLLOWED_FULL`): access never goes without its record.
    */
   async extend(
     source: string,
     resources: readonly string[],
-    options: { within: string },
+    options: { within: string; onlyGroups?: readonly string[] },
   ): Promise<string[]> {
     const space = this.target(options.within);
     if (!space.endsWith("/") || new URL(space).href !== space)
@@ -1100,7 +1103,11 @@ export class GroupDirectory {
     };
     inside(source);
     const targets = [...new Set(resources)].map(inside);
-    const held = new Set(await this.holders(source));
+    // Take a copy before the first await. An explicitly empty selection grants nothing.
+    const approved = options.onlyGroups && new Set(options.onlyGroups);
+    const held = new Set(
+      (await this.holders(source)).filter((id) => !approved || approved.has(id)),
+    );
     if (!held.size || !targets.length) return [];
     const granted = (await this.listing()).groups
       .map((group) => group.id)

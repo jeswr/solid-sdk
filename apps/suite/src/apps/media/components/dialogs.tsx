@@ -5,6 +5,7 @@
 import {
   type MediaEntry,
   type MediaKind,
+  type MediaList,
   type MediaRecord,
   type MediaStatus,
   STATUSES,
@@ -62,6 +63,7 @@ import {
   WorkFields,
 } from "./fields";
 import { useLeaving } from "./leaving";
+import { useListAddition } from "./list-sharing";
 import { StarInput } from "./stars";
 
 const contents = (form: HTMLFormElement) => JSON.stringify([...new FormData(form)]);
@@ -76,6 +78,7 @@ export function FormDialog({
   onClose,
   onSubmit,
   extra,
+  review,
   changed = false,
   formRef,
   children,
@@ -88,18 +91,21 @@ export function FormDialog({
   extra?: (disabled: boolean) => ReactNode;
   /** Something was entered that is not a field of the form, such as a rating. */
   changed?: boolean;
+  /** An extra decision before the form writes anything, for additions to a shared list. */
+  review?: { check: (save: () => void) => void; checking: boolean; notice: ReactNode };
   formRef?: Ref<HTMLFormElement>;
   children: (saving: boolean) => ReactNode;
 }) {
   const { offline } = useMediaApp();
   const [saving, setSaving] = useState(false);
+  const busy = saving || !!review?.checking;
   const [error, setError] = useState("");
   const [typed, setTyped] = useState(false);
   /** What the form held before anything was entered. */
   const opened = useRef<string>(undefined);
   const { asking, leave, onOpenChange, question } = useLeaving({
     entered: typed || changed,
-    saving,
+    saving: busy,
     onClose,
   });
   return (
@@ -116,25 +122,30 @@ export function FormDialog({
           ref={formRef}
           className="media-form"
           onInput={(event) => setTyped(contents(event.currentTarget) !== opened.current)}
-          onSubmit={async (event) => {
+          onSubmit={(event) => {
             event.preventDefault();
-            if (saving || offline) return;
+            if (busy || offline) return;
+            const form = event.currentTarget;
             const submitter = (event.nativeEvent as SubmitEvent).submitter;
             setError("");
-            setSaving(true);
-            try {
-              await onSubmit(event.currentTarget, submitter?.getAttribute("value") ?? "");
-              // "Add another" goes on with an empty form.
-              opened.current = undefined;
-              setTyped(false);
-            } catch (cause) {
-              setError(saveError(cause));
-            } finally {
-              setSaving(false);
-            }
+            const submit = async () => {
+              setSaving(true);
+              try {
+                await onSubmit(form, submitter?.getAttribute("value") ?? "");
+                // "Add another" goes on with an empty form.
+                opened.current = undefined;
+                setTyped(false);
+              } catch (cause) {
+                setError(saveError(cause));
+              } finally {
+                setSaving(false);
+              }
+            };
+            if (review) review.check(submit);
+            else void submit();
           }}
         >
-          <fieldset disabled={saving} style={{ display: "contents" }}>
+          <fieldset disabled={saving} inert={review?.checking} style={{ display: "contents" }}>
             {children(saving)}
           </fieldset>
           {error && (
@@ -142,6 +153,7 @@ export function FormDialog({
               {error}
             </p>
           )}
+          {review?.notice}
           {offline && <p role="status">You're offline. Reconnect to save this.</p>}
           {question}
           <div className="media-dialog-actions" hidden={asking}>
@@ -152,12 +164,12 @@ export function FormDialog({
               }}
               type="submit"
               value="save"
-              disabled={offline || saving || asking}
+              disabled={offline || busy || asking}
             >
               {saving ? "Saving…" : save}
             </Button>
-            {extra?.(offline || saving || asking)}
-            <Button variant="ghost" onClick={leave} disabled={saving}>
+            {extra?.(offline || busy || asking)}
+            <Button variant="ghost" onClick={leave} disabled={busy}>
               Cancel
             </Button>
           </div>
@@ -295,7 +307,7 @@ export function AddDialog({
   initialKind,
   initialTitle = "",
   initialStatus = "want",
-  listTitle,
+  list,
   onClose,
   onSave,
   onSaved,
@@ -305,16 +317,31 @@ export function AddDialog({
   initialTitle?: string;
   initialStatus?: MediaStatus;
   /** The list that it goes on as well. */
-  listTitle?: string | undefined;
+  list?: MediaList | undefined;
   onClose: () => void;
   /** After each save. `more`: the form stays open for another one. */
-  onSaved?: (record: MediaRecord, how: AddOutcome, more: boolean) => void;
+  onSaved?: (record: MediaRecord, how: AddOutcome, more: boolean) => void | Promise<void>;
   /** For a list: takes the item that is on the shelf as it is. */
-  onUse?: ((record: MediaRecord) => void) | undefined;
+  onUse?: ((record: MediaRecord) => void | Promise<void>) | undefined;
   /** The same attempt is passed again when a save is retried, so nothing is added twice. */
   onSave: (entry: MediaEntry, attempt: object) => Promise<MediaRecord>;
 }) {
   const { records, changeWithUndo } = useMediaApp();
+  const addition = useListAddition();
+  const [using, setUsing] = useState(false);
+  // A retry must only repeat the list write. The shelf already has the new title,
+  // rating and notes, or the existing entry the person chose.
+  const [retry, setRetry] = useState<{
+    record: MediaRecord;
+    how: AddOutcome;
+    more: boolean;
+    existing: boolean;
+    stopped?: string;
+  }>();
+  const check = (save: () => void) => {
+    if (list) void addition.choose(list, save);
+    else save();
+  };
   const id = useId();
   const [title, setTitle] = useState(initialTitle);
   const [kind, setKind] = useState<MediaKind>(initialKind);
@@ -355,12 +382,55 @@ export function AddDialog({
   const length = unit && (
     <LengthField kind={kind} value={total} onChange={(event) => setTotal(event.target.value)} />
   );
+  function finish(how: AddOutcome, more: boolean) {
+    if (!more) return onClose();
+    setAdded(
+      how === "unchanged"
+        ? `${title.trim()} is on your shelf already.`
+        : `${how === "updated" ? "Updated" : "Added"} ${title.trim()}.`,
+    );
+    setTitle("");
+    setRating(undefined);
+    setFacts({});
+    review.clear();
+    note.clear();
+    setOrigin(undefined);
+    setTotal("");
+    setRound((value) => value + 1);
+    formElement.current?.reset();
+  }
+  const beforeSave = { check, checking: addition.checking || using, notice: addition.notice };
+  if (list && retry) {
+    return (
+      <FormDialog
+        key="retry"
+        title="Saved to your shelf"
+        description={
+          retry.stopped
+            ? `${retry.stopped} “${retry.record.data.title}” wasn't added to “${list.data.title}”.`
+            : `Couldn't confirm that “${retry.record.data.title}” was added to “${list.data.title}”. Try again to put it on the list.`
+        }
+        review={beforeSave}
+        save="Try again"
+        onClose={onClose}
+        onSubmit={async () => {
+          if (retry.existing) await onUse?.(retry.record);
+          else await onSaved?.(retry.record, retry.how, retry.more);
+          setRetry(undefined);
+          finish(retry.how, retry.more);
+        }}
+      >
+        {() => null}
+      </FormDialog>
+    );
+  }
   return (
     <FormDialog
-      title={listTitle ? `Add to '${listTitle}'` : "Add to your shelf"}
-      {...(listTitle ? { description: "It goes on your shelf as well." } : {})}
+      title={list ? `Add to '${list.data.title}'` : "Add to your shelf"}
+      {...(list ? { description: "It goes on your shelf as well." } : {})}
+      review={beforeSave}
       save="Add"
-      changed={rating !== undefined || (!!title.trim() && title !== initialTitle)}
+      changed={rating !== undefined || (!!title.trim() && (!!list || title !== initialTitle))}
       formRef={formElement}
       onClose={onClose}
       extra={(disabled) => (
@@ -452,22 +522,23 @@ export function AddDialog({
         }
         attempt.current = {};
         const more = submitter === "another";
-        if (saved) onSaved?.(saved, how, more);
-        if (!more) return onClose();
-        setAdded(
-          how === "unchanged"
-            ? `${title.trim()} is on your shelf already.`
-            : `${how === "updated" ? "Updated" : "Added"} ${title.trim()}.`,
-        );
-        setTitle("");
-        setRating(undefined);
-        setFacts({});
-        review.clear();
-        note.clear();
-        setOrigin(undefined);
-        setTotal("");
-        setRound((value) => value + 1);
-        form.reset();
+        if (saved) {
+          if (list && how !== "unchanged") {
+            const stopped = await addition.recheck(list);
+            if (stopped) {
+              setRetry({ record: saved, how, more, existing: false, stopped });
+              return;
+            }
+          }
+          try {
+            await onSaved?.(saved, how, more);
+          } catch (error) {
+            if (!list) throw error;
+            setRetry({ record: saved, how, more, existing: false });
+            return;
+          }
+        }
+        finish(how, more);
       }}
     >
       {(saving) => (
@@ -512,10 +583,24 @@ export function AddDialog({
                   size="sm"
                   variant="outline"
                   className="media-use"
-                  onClick={() => {
-                    onUse(already);
-                    onClose();
-                  }}
+                  onClick={() =>
+                    check(async () => {
+                      setUsing(true);
+                      try {
+                        await onUse(already);
+                        onClose();
+                      } catch {
+                        setRetry({
+                          record: already,
+                          how: "unchanged",
+                          more: false,
+                          existing: true,
+                        });
+                      } finally {
+                        setUsing(false);
+                      }
+                    })
+                  }
                 >
                   Put that one on the list
                 </Button>

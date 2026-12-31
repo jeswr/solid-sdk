@@ -635,17 +635,22 @@ describe("adding what is on the shelf already", () => {
       progressTotal: undefined,
     });
   });
-  it("offers what is on the shelf for a list, where it would be logged another time", () => {
+  it("offers what is on the shelf for a list, where it would be logged another time", async () => {
     const existing = record({ status: "finished" });
     const use = vi.fn();
     const close = vi.fn();
+    const additionAudience = vi.fn(async () => undefined);
     render(
       within(
-        context(pod(), { records: [existing] }),
+        context(pod(), { records: [existing], additionAudience }),
         <AddDialog
           initialKind="film"
           initialTitle="the copper shore"
-          listTitle="For the flight"
+          list={{
+            url: "https://pod.example/media/lists/1",
+            etag: null,
+            data: { title: "For the flight", purpose: "collection", items: [] },
+          }}
           onClose={close}
           onSave={savedRecord}
           onUse={use}
@@ -654,7 +659,8 @@ describe("adding what is on the shelf already", () => {
     );
     expect(screen.getByRole("dialog", { name: "Add to 'For the flight'" })).toBeTruthy();
     press("Put that one on the list");
-    expect(use).toHaveBeenCalledExactlyOnceWith(existing);
+    expect(additionAudience).toHaveBeenCalledOnce();
+    await waitFor(() => expect(use).toHaveBeenCalledExactlyOnceWith(existing));
     expect(close).toHaveBeenCalledOnce();
   });
 });
@@ -699,4 +705,49 @@ it("asks whether a series from Netflix that was left a while ago is finished", a
     { title: "Tide", status: "finished" },
     { title: "Harbour Days", status: "in-progress", progress: 1, finished: undefined },
   ]);
+});
+
+it("does not send a title to someone who gained access while the shelf was saving", async () => {
+  let shared = false;
+  const additionAudience = vi.fn(async () =>
+    shared ? { audience: "Shared with Carol", approval: "Carol" } : undefined,
+  );
+  const save = vi.fn(async (entry: Parameters<typeof savedRecord>[0]) => {
+    shared = true;
+    return savedRecord(entry);
+  });
+  const publish = vi.fn();
+  const close = vi.fn();
+  render(
+    within(
+      context(pod(), { additionAudience }),
+      <AddDialog
+        initialKind="film"
+        initialTitle="Private screening"
+        onSave={save}
+        onClose={close}
+        onSaved={publish}
+        list={{
+          url: "https://pod.example/media/lists/1",
+          etag: null,
+          data: { title: "Premieres", purpose: "collection", items: [] },
+        }}
+      />,
+    ),
+  );
+  press("Add");
+  const retry = await screen.findByRole("dialog", { name: "Saved to your shelf" });
+  expect(retry.textContent).toContain("Sharing changed");
+  expect(publish).not.toHaveBeenCalled();
+  press("Try again");
+  expect((await screen.findByRole("alertdialog")).textContent).toContain("Shared with Carol");
+  press("Cancel");
+  expect(publish).not.toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
+  press("Try again");
+  await screen.findByRole("alertdialog");
+  press("Add and share");
+  await waitFor(() => expect(publish).toHaveBeenCalledOnce());
+  expect(close).toHaveBeenCalledOnce();
+  expect(save).toHaveBeenCalledOnce();
 });

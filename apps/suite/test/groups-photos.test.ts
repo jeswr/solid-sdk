@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 
 import { addGrant, readGrants } from "@jeswr/pod-access/roles";
@@ -135,6 +136,41 @@ it("lets Family members read a photo added to the Family album after setup", asy
       expect.objectContaining({ agent: { type: "group", id: group.id }, role: "viewer" }),
     ]);
   expect(messages.error).not.toHaveBeenCalled();
+});
+
+it.each([
+  false,
+  true,
+])("limits an album addition to the group that was confirmed, groups only = %s", async (groups) => {
+  const { pod, directory, io, upload, session } = await setup();
+  const { createAlbum } = await import("../src/apps/photos/lib/data/albums");
+  const family = await directory.create("Family", [bob]);
+  const friends = await directory.create("Friends", ["https://carol.example/#me"]);
+  const album = await createAlbum(io, "Trip", NOW);
+  await directory.share(family.id, album.url, "viewer");
+  const ref = await upload();
+  const who = await sharedWith(session, album.url);
+  await createAlbumWriter(io).edit(album.url, (value) => changeMembers(value, [ref], true));
+  // The sharing changed between saving the album and opening its new member.
+  await directory.share(friends.id, album.url, "viewer");
+  const result = await runJob(
+    {
+      id: "trip",
+      op: "open",
+      target: album.url,
+      refs: [ref],
+      who,
+      ...(groups ? { groups: true as const } : {}),
+    },
+    { session, io, sealed: { get: () => undefined, set: () => {} }, progress: () => {} },
+  );
+  expect(result.failed).toBe(0);
+  const files = await photoResources(io, [ref]);
+  expect(files).toHaveLength(3);
+  for (const file of files)
+    expect(await groupGrant(pod.fetch, file)).toEqual([
+      expect.objectContaining({ agent: { type: "group", id: family.id }, role: "viewer" }),
+    ]);
 });
 
 it("shares nothing for unshared albums and skips photos outside the library", async () => {

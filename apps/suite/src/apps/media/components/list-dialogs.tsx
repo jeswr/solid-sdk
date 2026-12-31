@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
@@ -25,6 +26,7 @@ import { FormDialog } from "./dialogs";
 import { Field, formReader } from "./fields";
 import { useLeaving } from "./leaving";
 import { listError } from "./list-actions";
+import { isOpenToOthers, useListAddition } from "./list-sharing";
 
 function LongText({
   label,
@@ -181,7 +183,7 @@ export function AddToListDialog({
   chosen: readonly MediaRecord[];
   onClose: () => void;
 }) {
-  const { lists, listActions, records, offline } = useMediaApp();
+  const { lists, listActions, records, offline, shared } = useMediaApp();
   const id = useId();
   const [name, setName] = useState("");
   const [busy, setBusy] = useState<string>();
@@ -189,12 +191,18 @@ export function AddToListDialog({
   const [error, setError] = useState("");
   const [begun, setBegun] = useState(false);
   const attempt = useRef({});
-  const { asking, onOpenChange, question } = useLeaving({ entered: !!name.trim(), onClose });
+  const review = useListAddition();
+  const saving = !!busy || review.checking;
+  const { asking, onOpenChange, question } = useLeaving({
+    entered: !!name.trim(),
+    saving,
+    onClose,
+  });
   const one = chosen.length === 1 ? chosen[0] : undefined;
   const what = one ? one.data.title : `${chosen.length} titles`;
   const shown = collections(lists.lists);
   const run = async (key: string, job: () => Promise<string>) => {
-    if (busy || offline) return;
+    if (saving || offline) return;
     setBusy(key);
     setError("");
     setSaid("");
@@ -232,18 +240,25 @@ export function AddToListDialog({
                   <button
                     type="button"
                     aria-pressed={!missing}
-                    disabled={offline || (!one && !missing)}
+                    disabled={offline || saving || (!one && !missing)}
                     aria-busy={busy === list.url || undefined}
-                    onClick={() =>
-                      void run(list.url, async () => {
-                        if (on) {
+                    onClick={() => {
+                      if (on) {
+                        void run(list.url, async () => {
                           await listActions.edit(list, [{ kind: "remove", ids: [on.item.id] }]);
                           return `Removed ${what} from '${list.data.title}'`;
-                        }
-                        const added = await listActions.add(list, chosen);
-                        return `Added ${one ? what : `${added} ${added === 1 ? "title" : "titles"}`} to '${list.data.title}'`;
-                      })
-                    }
+                        });
+                        return;
+                      }
+                      setError("");
+                      setSaid("");
+                      void review.choose(list, () =>
+                        run(list.url, async () => {
+                          const added = await listActions.add(list, chosen);
+                          return `Added ${one ? what : `${added} ${added === 1 ? "title" : "titles"}`} to '${list.data.title}'`;
+                        }),
+                      );
+                    }}
                   >
                     <span className="media-list-check" aria-hidden="true">
                       {!missing && <Check size={16} />}
@@ -251,6 +266,7 @@ export function AddToListDialog({
                     <span>
                       <strong>{list.data.title}</strong>
                       <span className="media-small">
+                        {isOpenToOthers(shared[list.url]) && "Shared · "}
                         {!one && !missing
                           ? "All of them are on it"
                           : !one && missing < chosen.length
@@ -276,13 +292,14 @@ export function AddToListDialog({
             <Input
               id={id}
               value={name}
+              readOnly={saving}
               autoFocus
               autoComplete="off"
               maxLength={500}
               placeholder="To watch with Sam"
               onChange={(event) => setName(event.target.value)}
             />
-            <Button type="submit" disabled={offline || !name.trim() || busy === "new"}>
+            <Button type="submit" disabled={offline || !name.trim() || saving}>
               {busy === "new" ? "Creating…" : "Create"}
             </Button>
           </form>
@@ -290,7 +307,7 @@ export function AddToListDialog({
           <Button
             variant="outline"
             className="media-list-begin"
-            disabled={offline}
+            disabled={offline || saving}
             onClick={() => setBegun(true)}
           >
             <Plus size={16} aria-hidden="true" />
@@ -302,13 +319,16 @@ export function AddToListDialog({
             {error}
           </p>
         )}
+        {review.notice}
         {offline && <p role="status">You're offline. Reconnect to change your lists.</p>}
         <p role="status" className="media-small media-list-said">
           {busy ? "Saving…" : said}
         </p>
         {question}
         <div className="media-dialog-actions" hidden={asking}>
-          <Button onClick={() => onOpenChange(false)}>Done</Button>
+          <Button disabled={saving} onClick={() => onOpenChange(false)}>
+            Done
+          </Button>
         </div>
       </DialogContent>
     </Dialog>

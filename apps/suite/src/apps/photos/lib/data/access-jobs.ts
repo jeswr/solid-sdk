@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { addGrant } from "@jeswr/pod-access/roles";
 import { FOLLOWED_FULL } from "@jeswr/suite-groups";
@@ -346,8 +347,8 @@ async function open(
 ): Promise<JobResult> {
   const { session, io } = context;
   const now = await sharedFromHere(session, job.target);
-  const who = now.filter((one) =>
-    job.groups ? one.type === "group" : !job.who || has(job.who, one),
+  const who = now.filter(
+    (one) => (!job.groups || one.type === "group") && (!job.who || has(job.who, one)),
   );
   if (!who.length) return DONE;
   let refs = job.refs;
@@ -366,9 +367,18 @@ async function open(
     const readable = new Set(failures.map(({ url }) => url));
     const shared = refs.filter((ref) => !readable.has(documentOf(ref)));
     const directory = await groupDirectory(session);
+    // The directory reads the album again. A group that appeared since confirmation
+    // must never receive the files, including during later batches and retries.
+    const onlyGroups = who.filter((one) => one.type === "group").map((one) => one.id);
     for (let at = 0; at < shared.length; at += GROUP_BATCH) {
       try {
-        await shareAddedPhotos(directory, io, job.target, shared.slice(at, at + GROUP_BATCH));
+        await shareAddedPhotos(
+          directory,
+          io,
+          job.target,
+          shared.slice(at, at + GROUP_BATCH),
+          onlyGroups,
+        );
       } catch (error) {
         failed += 1;
         full ||= error instanceof Error && error.message === FOLLOWED_FULL;
