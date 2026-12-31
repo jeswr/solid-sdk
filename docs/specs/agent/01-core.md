@@ -984,12 +984,13 @@ and the published traces do not show them.
 
 ## Revisions of 30 December 2026
 
-These changes apply to configurations that identify this revision.
+These changes bind configuration versions first published after this revision. Previously published
+configuration versions keep their prior Core rules (CORE-L-15).
 
 - CORE-M-14 is new. It says what opens a conversation, that a party can ask for a description
   later, and what happens when two first offers cross.
-- CORE-M-15 is new. It says how a repeated request names the challenge that it answers, what may
-  change in it, and until when it counts.
+- CORE-M-15 is new. It says how an `invoke` answers a challenge and sets the deadline for that
+  answer and for a `deliver` correcting an earlier delivery after a challenge.
 - CORE-M-16 is new. It says that a receipt reports on one thing, and when it acknowledges an
   `accept`.
 - CORE-M-2 points to CORE-E-1 for a message that still counts after its time. CORE-M-11 says
