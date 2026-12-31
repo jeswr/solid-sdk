@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
@@ -11,6 +12,7 @@ import { CheckSquare, Clock, Grid2X2, LayoutTemplate, List, MoreHorizontal } fro
 import { useState } from "react";
 import { TemplatePicker } from "@/components/templates/template-picker";
 import { useNotesContext } from "../state/notes-context";
+import { SolidOsNotepads } from "./solid-os-notepads";
 
 /** The list's own controls, beside its heading: the layout, and rarer actions in a menu. */
 export function NotesListMenu({
@@ -22,6 +24,7 @@ export function NotesListMenu({
 }) {
   const { prefs, updatePrefs, session, refresh } = useNotesContext();
   const [choosing, setChoosing] = useState(false);
+  const [notepads, setNotepads] = useState(false);
   const grid = prefs.view === "grid";
   return (
     <>
@@ -46,6 +49,7 @@ export function NotesListMenu({
             <LayoutTemplate aria-hidden="true" />
             New from template…
           </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setNotepads(true)}>SolidOS notepads…</DropdownMenuItem>
           {onSelect && (
             <DropdownMenuItem onSelect={onSelect}>
               <CheckSquare aria-hidden="true" />
@@ -60,6 +64,13 @@ export function NotesListMenu({
           )}
         </DropdownMenuContent>
       </DropdownMenu>
+      {notepads && (
+        <SolidOsNotepads
+          key={`pad:${session.webId}:${session.storageUrl}`}
+          session={session}
+          close={() => setNotepads(false)}
+        />
+      )}
       <TemplatePicker
         key={`${session.webId}:${session.storageUrl}`}
         session={session}
