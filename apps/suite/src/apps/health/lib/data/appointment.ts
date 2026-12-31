@@ -4,6 +4,7 @@
 import { diaryDay, shift } from "../diary-time";
 import type { Measurement, MetricKind, Range } from "../model";
 import { type Allergy, currentAllergies, loadAllergies } from "./allergies";
+import { onDates, readerDays } from "./civil-range";
 import type { DiaryEntry } from "./diary";
 import {
   type DoseRecord,
@@ -319,7 +320,8 @@ export interface Appointment {
 export function appointment(records: AppointmentRecords, range: Range, now: Date): Appointment {
   const firstDay = diaryDay(range.start);
   const dayAfter = diaryDay(range.end);
-  const within = (at: Date) => at >= range.start && at < range.end;
+  const span = readerDays(range.start, range.end);
+  const within = (at: Date) => at >= span.start && at < span.end && onDates(span, at);
   const night = (day: string) => day >= firstDay && day < dayAfter;
   const nights = sleepDays(records.entries.filter(({ kind }) => kind === "sleep"));
   const entries = records.entries.filter((entry) =>

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
@@ -250,6 +251,25 @@ describe("blood pressure pairing", () => {
 });
 
 describe("exportRange", () => {
+  it("filters saved and unsaved measurements by date across a midnight rollback", async () => {
+    const pod = createDemoPod({ root: ROOT });
+    const store = createHealthDataStore(pod.fetch, ROOT, OWNER);
+    const one = reading("weight", 63, "2009-11-01T03:00Z");
+    const two = reading("weight", 64, "2009-11-01T03:30Z");
+    await addMeasurement(store, "one", "weight", one.value, "kg", one.at);
+    await addMeasurement(store, "two", "weight", two.value, "kg", two.at);
+    const opts = {
+      clock: () => at("2009-11-02T12:00Z"),
+      uuid: () => crypto.randomUUID(),
+      unsaved: [one, two],
+    };
+    for (const date of ["2009-10-31", "2009-11-01"]) {
+      const file = await exportHealth(store, exportRange(date, date, "America/Goose_Bay"), opts);
+      expect(file.counts.observations).toBe(2);
+      expect(file.json.includes(one.at.toISOString())).toBe(date === "2009-11-01");
+      expect(file.json.includes(two.at.toISOString())).toBe(date === "2009-10-31");
+    }
+  });
   it("turns inclusive civil dates into a half-open range in the chosen zone", () => {
     expect(exportRange("2026-01-01", "2026-01-31", "UTC")).toEqual({
       start: at("2026-01-01T00:00:00Z"),

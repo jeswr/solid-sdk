@@ -4,8 +4,8 @@
 import { Button } from "@jeswr/suite-ui";
 import { Check, Clock, Pill, SkipForward, Undo2 } from "lucide-react";
 import { type MouseEvent, useCallback, useEffect, useRef } from "react";
+import { localDate } from "../lib/data/civil-range";
 import type { DoseRecord, ScheduledDose } from "../lib/data/doses";
-import { shift } from "../lib/diary-time";
 import { momentLabel, timeLabel } from "../lib/format";
 import type { useDoses } from "../state/doses";
 import { useHealth } from "../state/health-context";
@@ -49,7 +49,7 @@ function stateText({ state, scheduledAt, dose }: ScheduledDose, now: Date) {
   if (state === "skipped") return `Skipped (due at ${due})`;
   if (state === "missed") return "Not logged";
   const at = dose?.at ?? scheduledAt;
-  return at >= shift(scheduledAt, 0) && at < shift(scheduledAt, 1)
+  return localDate(at) === localDate(scheduledAt)
     ? `Taken at ${timeLabel(at)}`
     : `Taken ${momentLabel(at, now)}`;
 }
@@ -102,7 +102,7 @@ export function DoseRow({
   };
   const Icon = ICONS[state];
   const name = record.name;
-  const previous = scheduledAt < shift(now, 0) ? momentLabel(scheduledAt, now) : "";
+  const previous = localDate(scheduledAt) < localDate(now) ? momentLabel(scheduledAt, now) : "";
   const which = previous
     ? `${name}, ${previous}`
     : several

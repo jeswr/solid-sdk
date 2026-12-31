@@ -4,6 +4,7 @@ import { parseSchedules } from "@jeswr/solid-health";
 import { NS } from "@jeswr/suite-vocab";
 import { DataFactory, Parser, Store, Writer } from "n3";
 import { describe, expect, it, vi } from "vitest";
+import { appointment } from "../src/apps/health/lib/data/appointment";
 import {
   adherence,
   asNeededDoses,
@@ -38,7 +39,7 @@ import {
   scheduleFor,
 } from "../src/apps/health/lib/data/records";
 import { createHealthDataStore } from "../src/apps/health/lib/data/store";
-import { shift } from "../src/apps/health/lib/diary-time";
+import { diaryDay, shift } from "../src/apps/health/lib/diary-time";
 import {
   addRecord,
   doses,
@@ -628,6 +629,106 @@ describe("records that end or are deleted", () => {
   });
 });
 
+describe("doses across changes at midnight", () => {
+  it("attributes the repeated 23:30 and the minute between midnights to their actual dates", async () => {
+    const before = process.env.TZ;
+    process.env.TZ = "America/Goose_Bay";
+    try {
+      const { store } = setup();
+      const date = "2009-11-01";
+      const times = ["03:00", "03:30", "04:00"];
+      const at = times.map((time) => new Date(`${date}T${time}Z`));
+      const now = new Date("2009-11-01T03:40Z");
+      expect(diaryDay(now)).toBe("2009-10-31");
+      await saveRecord(
+        store,
+        OWNER,
+        "medications",
+        "pill",
+        { ...draft, frequency: "monthly", date, times },
+        { create: true },
+        new Date("2009-10-29"),
+      );
+      await logDoses(
+        store,
+        OWNER,
+        at.map((instant, i) => input({ id: `hour-${i}`, at: instant, scheduledAt: instant })),
+      );
+      const medications = await loadRecords(store, "medications");
+      const yesterday = exportRange("2009-10-31", "2009-10-31", process.env.TZ);
+      const today = exportRange(date, date, process.env.TZ);
+      const both = await loadDoses(store, exportRange("2009-10-31", date, process.env.TZ));
+      expect.soft(dosesToday(medications, both, now).map((slot) => slot.dose?.at)).toEqual([at[1]]);
+      expect
+        .soft(summaryDoses(medications, both, now).map((slot) => slot.dose?.at))
+        .toEqual([at[1]]);
+      const noon = new Date("2009-11-01T16:00Z");
+      expect
+        .soft(dosesToday(medications, both, noon).map((slot) => slot.dose?.at))
+        .toEqual([at[0], at[2]]);
+      expect
+        .soft(summaryDoses(medications, [], noon).map((slot) => slot.state))
+        .toEqual(["due", "missed", "due"]);
+      expect.soft((await loadDoses(store, yesterday)).map((dose) => dose.at)).toEqual([at[1]]);
+      expect.soft((await loadDoses(store, today)).map((dose) => dose.at)).toEqual([at[0], at[2]]);
+      for (const range of [yesterday, today]) {
+        const chosen = range === yesterday ? [at[1]] : [at[0], at[2]];
+        const file = await exportHealth(store, range, {
+          clock: () => noon,
+          uuid: () => crypto.randomUUID(),
+          unsaved: [],
+        });
+        const summary = appointment(
+          { medications, doses: both, entries: [], conditions: [], immunisations: [], foreign: at },
+          { start: range.start, end: range.end },
+          noon,
+        );
+        expect.soft(summary.foreign).toBe(chosen.length);
+        expect
+          .soft(summary.medicines[0]?.doses)
+          .toEqual({ taken: chosen.length, skipped: 0, expected: chosen.length });
+        expect.soft(file.counts.doses).toBe(chosen.length);
+        for (const instant of at)
+          expect.soft(file.json.includes(instant.toISOString())).toBe(chosen.includes(instant));
+      }
+    } finally {
+      if (before === undefined) delete process.env.TZ;
+      else process.env.TZ = before;
+    }
+  });
+  it("includes the last half hour across a skipped date and can export the adjoining days", async () => {
+    const before = process.env.TZ;
+    process.env.TZ = "Pacific/Apia";
+    try {
+      const now = new Date("2011-12-30T10:01Z");
+      const medicine = record({
+        date: "2011-12-29",
+        endDate: "2011-12-29",
+        frequency: "weekdays",
+        weekdays: [4],
+        times: ["23:30"],
+        timeZone: process.env.TZ,
+      });
+      expect
+        .soft(summaryDoses([medicine], [], now))
+        .toMatchObject([{ state: "missed", scheduledAt: new Date("2011-12-30T09:30Z") }]);
+      expect(summaryDoses([medicine], [], new Date("2011-12-31T09:30Z"))).toEqual([]);
+      const boundary = new Date("2011-12-30T10:00Z");
+      expect(exportRange("2011-12-29", "2011-12-29", process.env.TZ).end).toEqual(boundary);
+      const skipped = exportRange("2011-12-30", "2011-12-30", process.env.TZ);
+      expect(skipped).toEqual({ start: boundary, end: boundary });
+      const file = await exportHealth(setup().store, skipped, {
+        clock: () => now,
+        uuid: () => crypto.randomUUID(),
+        unsaved: [],
+      });
+      expect(file.counts.doses).toBe(0);
+    } finally {
+      if (before === undefined) delete process.env.TZ;
+      else process.env.TZ = before;
+    }
+  });
+});
 describe("doses around a clock change", () => {
   const night = record({ times: ["01:30"], timeZone: "Europe/London", date: "2026-01-01" });
   // Local days in London, where these tests run.

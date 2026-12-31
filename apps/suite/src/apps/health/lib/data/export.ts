@@ -5,11 +5,10 @@ import { allergyExportId, allergyFile } from "./allergy-file";
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 
-import {
-  CalendarTimeError,
-  instantToWallClock,
-  wallClockToInstant,
-} from "../../../calendar/lib/tz";
+import { type CivilRange, civilRange, onDates } from "./civil-range";
+
+export { civilToday } from "./civil-range";
+
 import { diaryDay } from "../diary-time";
 import {
   type AdministrationInput,
@@ -21,7 +20,7 @@ import {
   serialiseFhirBundle,
 } from "../fhir";
 import { FHIR_DAYS } from "../fhir/timing";
-import type { Measurement, Range, WorkoutSummary } from "../model";
+import type { Measurement, WorkoutSummary } from "../model";
 import { type DoseRecord, loadDoses } from "./doses";
 import type { HealthStore } from "./metrics";
 import { isUntimed, loadMeasurements, startsAsleep } from "./metrics";
@@ -327,31 +326,16 @@ const nextDay = (date: string) => {
   next.setUTCDate(next.getUTCDate() + 1);
   return next.toISOString().slice(0, 10);
 };
-/** The first instant of a civil day in `zone`, even where DST skips midnight. */
-function startOfDay(date: string, zone: string) {
-  try {
-    return new Date(wallClockToInstant(`${date}T00:00:00`, zone, "earlier"));
-  } catch (error) {
-    if (!(error instanceof CalendarTimeError && error.code === "nonexistent-time")) throw error;
-    // Midnight doesn't exist on some DST change days; the next hour does.
-    return new Date(wallClockToInstant(`${date}T01:00:00`, zone, "earlier"));
-  }
-}
-/** Today's civil date (YYYY-MM-DD) in `zone`. */
-export function civilToday(now: Date, zone: string) {
-  // The time helpers take whole seconds, which a running clock almost never shows.
-  return instantToWallClock(Math.floor(now.getTime() / 1000) * 1000, zone).wallTime.slice(0, 10);
-}
 export const EARLIEST_EXPORT_DATE = "2000-01-02";
 export const LATEST_EXPORT_DATE = "2099-12-30";
 /** Inclusive civil dates (YYYY-MM-DD) in `zone` to a half-open instant range. */
-export function exportRange(from: string, to: string, zone: string): Range {
+export function exportRange(from: string, to: string, zone: string): CivilRange {
   if (!isRecordDate(from) || !isRecordDate(to) || to < from)
     throw new RangeError("Choose a start date on or before the end date");
   // Every zone's day stays inside the time helpers' 2000–2099 instant range.
   if (from < EARLIEST_EXPORT_DATE || to > LATEST_EXPORT_DATE)
     throw new RangeError("Choose dates between 2000 and 2099");
-  return { start: startOfDay(from, zone), end: startOfDay(nextDay(to), zone) };
+  return civilRange(from, nextDay(to), zone);
 }
 
 /**
@@ -360,7 +344,7 @@ export function exportRange(from: string, to: string, zone: string): Range {
  */
 export async function exportHealth(
   store: HealthStore,
-  range: Range,
+  range: CivilRange,
   options: {
     clock: () => Date;
     uuid: () => string;
@@ -370,9 +354,14 @@ export async function exportHealth(
   },
 ) {
   const otherUnit = new Set<string>();
+  const selected = (at: Date) => at >= range.start && at < range.end && onDates(range, at);
   const [loaded, medications, conditions, doses, immunisations, workouts, allergies] =
     await Promise.all([
-      loadMeasurements(store, range, (iri) => otherUnit.add(iri)),
+      +range.start === +range.end
+        ? []
+        : loadMeasurements(store, range, (iri, at) => {
+            if (selected(at)) otherUnit.add(iri);
+          }),
       loadRecords(store, "medications"),
       loadRecords(store, "conditions"),
       loadDoses(store, range),
@@ -382,9 +371,10 @@ export async function exportHealth(
     ]);
   const unknown = allergies.find((item) => item.status === "unknown");
   if (unknown) throw new AllergyStatusRequired(unknown.name);
-  const entries = new Map(loaded.map((entry) => [entry.iri, entry]));
-  for (const entry of options.unsaved)
-    if (entry.at >= range.start && entry.at < range.end) entries.set(entry.iri, entry);
+  const entries = new Map(
+    loaded.filter((entry) => onDates(range, entry.at)).map((entry) => [entry.iri, entry]),
+  );
+  for (const entry of options.unsaved) if (selected(entry.at)) entries.set(entry.iri, entry);
   const { records, skipped, counts } = toFhirRecords(
     [...entries.values()],
     medications,
@@ -392,7 +382,7 @@ export async function exportHealth(
     doses,
     immunisations,
     // One without a time belongs to no range, so it is left out and counted, not lost silently.
-    workouts.filter(({ start }) => !start || (start >= range.start && start < range.end)),
+    workouts.filter(({ start }) => !start || selected(start)),
     options.includeAllergyNotes === false
       ? allergies.map((item) => ({ ...item, note: "" }))
       : allergies,

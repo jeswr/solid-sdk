@@ -17,9 +17,9 @@ import {
   monthKey,
   monthKeys,
   putDose,
-  type Range,
   type Regimen,
 } from "../model";
+import { type CivilRange, localDate, onDates, readerDays } from "./civil-range";
 import { changeShard, type HealthStore, readShard, type WriteChecks } from "./metrics";
 import { dueTimes, matchedTimes } from "./prescription";
 import {
@@ -33,7 +33,7 @@ import {
 export type { DoseOutcome, DoseRecord } from "../model";
 /** How far back the medication pages look. */
 export const DOSE_DAYS = 60;
-interface DoseRange extends Range {
+interface DoseRange extends CivilRange {
   /** Find earlier evidence for counts. A plain dated export stays strictly bounded. */
   trackingFrom?: Date;
 }
@@ -51,6 +51,7 @@ export async function loadDoses(
   range: DoseRange,
   medications?: Promise<ClinicalRecord[]>,
 ): Promise<DoseRecord[]> {
+  if (+range.start === +range.end) return [];
   const read = async (key: string) => {
     const shard = await readShard(store, `doses/${key}.ttl`);
     return shard ? doses(shard.document) : [];
@@ -63,7 +64,9 @@ export async function loadDoses(
     medications,
   ]);
   const at = (dose: DoseRecord) => dose.scheduledAt ?? dose.at;
-  const result = months.flat().filter((dose) => at(dose) >= range.start && at(dose) < end);
+  const result = months
+    .flat()
+    .filter((dose) => at(dose) >= range.start && at(dose) < end && onDates(range, at(dose)));
   const from = range.trackingFrom;
   if (!from) return result;
   // A month with no 31st, or a long interval, can put the previous log
@@ -337,12 +340,15 @@ export function doseWindow(
   start: Date,
   end: Date,
   now: Date,
+  civil = true,
 ) {
-  const times = matchedTimes(record, logged, start, end, now);
+  const span = civil ? readerDays(start, end) : { start, end };
+  const times = matchedTimes(record, logged, start, span.end, now);
   const assigned = new Set(times.map((time) => time.dose));
-  const today = shift(now, 0);
+  const today = localDate(now);
+  const selected = (at: Date) => at >= start && at < span.end && onDates(span, at);
   const scheduled = times
-    .filter(({ scheduledAt }) => scheduledAt >= start && scheduledAt < end)
+    .filter(({ scheduledAt }) => selected(scheduledAt))
     .map(
       ({ scheduledAt, dose }): ScheduledDose => ({
         record,
@@ -352,14 +358,14 @@ export function doseWindow(
           ? dose.outcome
           : scheduledAt > now
             ? "later"
-            : scheduledAt < today
+            : localDate(scheduledAt) < today
               ? "missed"
               : "due",
       }),
     );
   const extra = answersFor(record, logged).filter((dose) => {
     const at = dose.scheduledAt ?? dose.at;
-    return at >= start && at < end && !assigned.has(dose);
+    return selected(at) && !assigned.has(dose);
   });
   return { scheduled, extra };
 }
@@ -372,7 +378,7 @@ export function scheduledDoses(
   end: Date,
   now: Date,
 ): ScheduledDose[] {
-  return doseWindow(record, logged, start, end, now).scheduled;
+  return doseWindow(record, logged, start, end, now, false).scheduled;
 }
 
 /** All scheduled answers stay visible for Undo, even after their time is removed. */
@@ -408,10 +414,10 @@ export function trackingStart(record: ClinicalRecord, logged: readonly DoseRecor
     if (dose) assigned.set(dose, +scheduledAt);
   }
   const earliest = own.reduce(
-    (min, dose) => Math.min(assigned.get(dose) ?? when(dose), min),
+    (min, dose) => Math.min(+shift(new Date(assigned.get(dose) ?? when(dose)), 0), min),
     Infinity,
   );
-  const began = shift(new Date(earliest), 0);
+  const began = new Date(earliest);
   const edit = (record.past?.[0] ?? record).scheduleChanged;
   const changed = edit ? shift(edit, 0) : began;
   return { began, changed, tracked: changed > began ? changed : began };
@@ -425,7 +431,7 @@ function inOrder(
 ): ScheduledDose[] {
   const end = shift(now, 1);
   return records
-    .flatMap((record) => scheduledDoses(record, logged, start, end, now))
+    .flatMap((record) => doseWindow(record, logged, start, end, now).scheduled)
     .sort(
       (a, b) =>
         a.scheduledAt.getTime() - b.scheduledAt.getTime() ||
@@ -448,11 +454,12 @@ export function summaryDoses(
   now: Date,
   receipt?: { statement: string; time: number },
 ): ScheduledDose[] {
-  const today = shift(now, 0);
+  const today = localDate(now);
   const cutoff = now.getTime() - 86_400_000;
-  return inOrder(records, logged, now, shift(now, -1)).filter(
+  const from = new Date(Math.min(+shift(now, -1), cutoff));
+  return inOrder(records, logged, now, from).filter(
     ({ record, scheduledAt, dose }) =>
-      scheduledAt >= today ||
+      localDate(scheduledAt) === today ||
       (scheduledAt.getTime() > cutoff &&
         (!dose || (receipt?.statement === record.iri && receipt.time === scheduledAt.getTime()))),
   );
@@ -479,7 +486,7 @@ export function adherence(
   if (!tracking) return null;
   const { began, changed, tracked } = tracking;
   const closed = (start: Date, end: Date) =>
-    scheduledDoses(record, logged, tracked > start ? tracked : start, end, now);
+    doseWindow(record, logged, tracked > start ? tracked : start, end, now).scheduled;
   const today = closed(shift(now, 0), shift(now, 1));
   // While today still has a dose to come, the last `days` finished days are counted instead.
   const open = today.some(({ state }) => state === "due" || state === "later");
