@@ -879,7 +879,7 @@ interface ReleaseStep {
   replyDigest?: string;
   compactJws?: boolean;
   /** The task that the message was made for. */
-  task?: string;
+  bodyTask?: string;
 }
 
 type Continuation =
@@ -19077,7 +19077,14 @@ export class AgentRuntime {
       const conv = this.state.conversations[entry.conversation];
       if (!conv || (entry.intent && !entry.intent.recipientKey))
         throw new MessageReleaseError(this.unsupportedRoots());
-      await this.prepareRecipient(conv, entry.intent, message.evidence, message, message.to);
+      await this.prepareRecipient(
+        conv,
+        entry.intent,
+        message.evidence,
+        message,
+        message.to,
+        entry.conveyance?.task,
+      );
     }
     const refused = this.repeatRefusal(entry, message);
     if (refused)
@@ -20431,7 +20438,14 @@ export class AgentRuntime {
       )
         return ["not-authorised", "No verified route for this release."];
       try {
-        await this.prepareRecipient(conv, entry.intent, message.evidence, message, message.to);
+        await this.prepareRecipient(
+          conv,
+          entry.intent,
+          message.evidence,
+          message,
+          message.to,
+          entry.conveyance?.task,
+        );
       } catch (error) {
         if (!(error instanceof MessageReleaseError)) throw error;
         return [
@@ -22012,7 +22026,14 @@ export class AgentRuntime {
                         ? { kind: cont.type, body: cont }
                         : undefined;
               if (!payload) return this.unsupportedRoots();
-              await this.prepareRecipient(conv, pending.intent, evidence, payload);
+              await this.prepareRecipient(
+                conv,
+                pending.intent,
+                evidence,
+                payload,
+                conv.peer,
+                cont.type === "release-message" ? cont.bodyTask : undefined,
+              );
             }
             if (actionDigest(pending.intent) !== pending.actionDigest)
               return this.result("rejected", { reason: "approval-mismatch", outbound: [] });
@@ -22627,7 +22648,7 @@ export class AgentRuntime {
           ...(cont.conditions ? { conditions: cont.conditions } : {}),
           ...(cont.replyDigest ? { authoredText: true, replyDigest: cont.replyDigest } : {}),
           ...(cont.compactJws ? { compactJws: true } : {}),
-          ...(cont.task ? { task: cont.task } : {}),
+          ...(cont.bodyTask ? { bodyTask: cont.bodyTask } : {}),
         };
         if (durable) {
           this.waitForAgreement(message, opts);
@@ -23125,6 +23146,7 @@ export class AgentRuntime {
     body: object,
     kind: MessageKind,
     challenged?: OperationRef,
+    task = this.options.gates?.taskId ?? conv.id,
   ) {
     const operation =
       (body as { operation?: OperationRef }).operation ??
@@ -23147,11 +23169,10 @@ export class AgentRuntime {
       ...this.options.gates?.vocabulary,
     };
     const known = {
-      identifiers: this.gateMemory.knownIdentifiers(
-        this.options.gates?.taskId ?? conv.id,
-        conv.id,
-        { gate: this.options.gates, content },
-      ),
+      identifiers: this.gateMemory.knownIdentifiers(task, conv.id, {
+        gate: this.options.gates,
+        content,
+      }),
       terms: new Set(this.trust.data.keys.map((key) => key.kid)),
     };
     return { operation, content, vocabulary, known };
@@ -23169,6 +23190,7 @@ export class AgentRuntime {
     evidence: readonly EvidenceItem[] | false | undefined,
     payload: { kind: MessageKind; body: object },
     address?: ConversationState["peer"],
+    task?: string,
   ): Promise<ActionIntent | undefined>;
   private async prepareRecipient(
     conv: ConversationState,
@@ -23177,6 +23199,8 @@ export class AgentRuntime {
     evidence: readonly EvidenceItem[] | false = [],
     payload: { kind: MessageKind; body: object },
     address = conv.peer,
+    /** The task that a saved message was made for. */
+    task?: string,
   ) {
     const roots = this.outboundRoots!;
     const operation = intent?.operation ?? this.operationOf(conv);
@@ -23201,7 +23225,7 @@ export class AgentRuntime {
           evidence ? this.releaseEvidence(evidence) : [],
           intent?.recipient,
           "actor",
-          { ...payload, ...this.releaseContent(conv, payload.body, payload.kind) },
+          { ...payload, ...this.releaseContent(conv, payload.body, payload.kind, undefined, task) },
         );
     if (reason) throw new MessageReleaseError(this.result("rejected", { reason, outbound: [] }));
     if (intent?.recipientKey && !roots.matches(intent)) {
@@ -23243,6 +23267,7 @@ export class AgentRuntime {
         opts.reasonOnly ? false : evidence,
         { kind, body },
         opts.resume?.to,
+        opts.again?.conveyance?.task ?? opts.bodyTask,
       );
       if (opts.held && !this.outboundRoots.matches(opts.held.intent))
         throw new MessageReleaseError(
@@ -23439,7 +23464,7 @@ export class AgentRuntime {
       /** The saved reply that `resume` gives again. It is checked, and nothing else changes. */
       again?: OutboxEntry;
       /** The task that a message was made for that was held or that waited. */
-      task?: string;
+      bodyTask?: string;
       /** This message opens an exchange. If the gate stops it, the conversation ends. */
       opens?: boolean;
       compactJws?: boolean;
@@ -23532,6 +23557,7 @@ export class AgentRuntime {
       body,
       kind,
       opts.challengedRequest?.operation,
+      opts.again?.conveyance?.task ?? opts.bodyTask,
     );
     if (
       (kind === "refuse" || kind === "unsupported" || kind === "indeterminate") &&
@@ -24533,7 +24559,7 @@ export class AgentRuntime {
         ? { approved: true, ...(opts.held && { approvedRelease: opts.held.intent }) }
         : {}),
       ...(opts.again ? { again: true } : {}),
-      task: opts.again?.conveyance?.task ?? opts.task,
+      task: opts.again?.conveyance?.task ?? opts.bodyTask,
       budgetExceeded:
         !opts.again &&
         !opts.intent &&
@@ -24548,7 +24574,7 @@ export class AgentRuntime {
               release.intent,
               {
                 type: "release-message",
-                task: release.task,
+                bodyTask: release.task,
                 ...(release.undecidedUse ? { undecidedUse: true } : {}),
                 ...(release.heldByRule ? { heldByRule: true } : {}),
                 ...(opts.yesNeeded ? { yesNeeded: opts.yesNeeded } : {}),
@@ -26377,7 +26403,7 @@ export class AgentRuntime {
         conditions: opts.conditions,
         approved: opts.approved,
         compactJws: opts.compactJws,
-        task: opts.task ?? this.options.gates?.taskId ?? message.conversation,
+        bodyTask: opts.bodyTask ?? this.options.gates?.taskId ?? message.conversation,
         replyDigest: opts.replyDigest,
         document: opts.resumePacket,
         after: opts.after,
