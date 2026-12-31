@@ -1,7 +1,6 @@
 // AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 // One pod, two separate sign-ins. Reopen in the other app so neither can pass on cached data.
-import { Contact, parseAddressBook } from "@jeswr/solid-task-model/contacts";
-import { Tracker } from "@jeswr/solid-task-model/tracker";
+import { Contact, ContactGroup, parseAddressBook } from "@jeswr/solid-task-model/contacts";
 import { NS } from "@jeswr/suite-vocab";
 import { type Browser, test as base, type Locator, type Page } from "@playwright/test";
 import type { Quad } from "@rdfjs/types";
@@ -15,6 +14,8 @@ import {
   readGroupsIndex,
   readPeopleIndex,
 } from "../../src/apps/contacts/lib/model/data";
+import { TaskItem } from "../../src/apps/tasks/lib/model/task";
+import { TaskTracker } from "../../src/apps/tasks/lib/model/tracker";
 import { decodeRef, encodeRef } from "../../src/lib/refs";
 import {
   createPerson,
@@ -191,7 +192,9 @@ async function savedBook(os: Page, name: string) {
   const groups = readGroupsIndex(address, await readTriples(os, book.groupIndex));
   const card = people.find((person) => person.name === name)?.id;
   if (!card || !groups[0]) throw new Error(`Expected ${name} and a group in the book`);
-  const urls = [index, address, book.nameEmailIndex, book.groupIndex, card, groups[0].id];
+  const group = new ContactGroup(groups[0].id, await readTriples(os, groups[0].id), DataFactory);
+  expect(group.members).toContain(card);
+  const urls = [index, address, book.nameEmailIndex, book.groupIndex, card, group.id];
   await stillPrivate(os, urls);
   const check = await preserve(os, urls);
   return {
@@ -328,10 +331,14 @@ async function listedTask(os: Page, address: string, index: string, title: strin
   const link = pane.getByRole("link", { name: title, exact: true });
   await expect(link, "The SolidOS tracker table lists the saved task").toBeVisible();
   const id = await href(link);
-  const tracker = new Tracker(address, await readTriples(os, address), DataFactory);
+  const tracker = new TaskTracker(address, await readTriples(os, address), DataFactory);
   const store = tracker.stateStore;
   if (!store) throw new Error("The tracker has no state store");
   expect(store.endsWith("/") ? new URL("./", id).href : documentUrl(id)).toBe(store);
+  const saved = async () => new TaskItem(id, await readTriples(os, id), DataFactory);
+  const item = await saved();
+  expect(item.project).toBe(address);
+  expect(item.title).toBe(title);
   const urls = [index, address, id];
   await stillPrivate(os, urls);
   const check = await preserve(os, urls, {
@@ -342,8 +349,9 @@ async function listedTask(os: Page, address: string, index: string, title: strin
     id,
     pane,
     link,
-    check: async () => {
+    check: async (renamed: string) => {
       await check();
+      expect((await saved()).title).toBe(renamed);
       await stillPrivate(os, urls);
     },
   };
@@ -380,7 +388,7 @@ test("A task in a Suite project can be renamed in SolidOS and reopened in Tasks"
   const title = fieldFor(issue.pane, `${NS.DC}title`);
   await expect(title).toHaveValue("Pick apples");
   await editField(os, title, issue.id, "Pick pears");
-  await issue.check();
+  await issue.check("Pick pears");
   await suite.reload();
   await expect(task(suite, "Pick pears")).toBeVisible();
 });
@@ -417,7 +425,7 @@ test("A tracker and task made in SolidOS can be found and edited in Tasks", asyn
   await title.press("Enter");
   await expect(task(suite, "Plant mint")).toBeVisible();
   await settled(suite);
-  await issue.check();
+  await issue.check("Plant mint");
   const reopened = await openInSolidOS(os, address);
   await expect(reopened.getByRole("link", { name: "Plant mint", exact: true })).toHaveAttribute(
     "href",
@@ -547,12 +555,17 @@ test("Chat opens a SolidOS room link and shows an edit without losing the origin
   const pane = await openInSolidOS(os, chat.address);
   await editInSolidOS(pane, "Tea at six", "Tea at five");
   await chat.check();
+  expect(readMessages(await readTriples(os, chat.message), { solidOs: true })).toMatchObject([
+    { id: chat.message, author: person.webId, content: "Tea at five" },
+  ]);
+  const keepEdit = await preserve(os, [chat.message]);
   await signIn(suite, person);
   await suite.goto(chat.route);
   await expect(log(suite)).toContainText("Tea at five");
   await expect(log(suite)).not.toContainText("Tea at six");
   await expect(log(suite)).toContainText("edited");
   await settled(suite);
+  await keepEdit();
   await chat.check();
 });
 
