@@ -1295,25 +1295,26 @@ export function createHostingAccess(
     const index = privateLinks[0] ?? conventional;
     requireAccess(!versions.has(index));
     const version = await optional(index);
+    let referencesEvent = false;
     if (removing) {
       // Discovery alone cannot distinguish a completed unregister from a
       // disconnected preferences file. Check the original conventional name
       // even after a restart. Never write to an unlinked index to repair it.
-      const detached = new Set<string>();
-      if (index !== conventional) detached.add(conventional);
-      if (!linkedByProfile || !privateLinks.length) detached.add(index);
-      for (const url of detached) {
+      for (const url of new Set([index, conventional])) {
         const etag = url === index ? version : await optional(url);
         if (!etag) continue;
         const graph = await checkedGraph(view.fetch, url, etag);
-        for (const q of graph)
+        for (const q of graph) {
+          if (q.predicate.value !== SOLID.instance || q.object.value !== eventUrl) continue;
           requireAccess(
-            q.predicate.value !== SOLID.instance || q.object.value !== eventUrl,
+            url === index && linkedByProfile && privateLinks.length,
             "Reconnect the private Type Index before deleting this event",
           );
+          referencesEvent = true;
+        }
       }
     }
-    return { index, settings, profile, versions, model: view.model };
+    return { index, settings, profile, versions, referencesEvent, model: view.model };
   }
 
   async function updateRegistration(
@@ -1333,7 +1334,15 @@ export function createHostingAccess(
       const method = requestMethod(init);
       if (method === "HEAD" && head.has(url)) return io(input, init);
       requireAccess(versions.has(url));
-      if (method === "GET" || method === "HEAD") return io(input, init);
+      if (method === "HEAD") return io(input, init);
+      if (method === "GET") {
+        // Discovery can legitimately skip a missing document. It must never
+        // skip an existing one or use a truncated graph to replace its contents.
+        const response = await io(input, init);
+        if (response.status === 404 && versions.get(url) === null) return response;
+        strong(response.headers.get("etag"));
+        return new Response(await turtleBody(response, 1_048_576), { headers: response.headers });
+      }
       requireAccess(
         method === "PUT" && (operation === "add" || (operation === "remove" && url === index)),
       );
@@ -1364,7 +1373,7 @@ export function createHostingAccess(
     if (operation === "remove") await registry.unregister(type, location, { index: "private" });
     if (operation === "add") await registry.register(type, location, { index: "private" });
     const final = await indexLayout(removing);
-    requireAccess(final.index === index);
+    requireAccess(final.index === index && !final.referencesEvent);
     const found = await registry.findRegistrations(type, { sources: ["private"] });
     requireAccess(
       found.some((entry) => entry.location === eventUrl && entry.source === "private") ===

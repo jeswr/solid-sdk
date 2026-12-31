@@ -1413,6 +1413,28 @@ describe.each(models)("%s private registration", (model) => {
     expect(pod.writes.map((w) => w.url)).toEqual([indexes.index]);
   }, 30000);
 
+  it("never replaces an existing private index using a truncated SDK read", async () => {
+    const pod = await draft(model);
+    await stored(pod);
+    await typeIndex(pod).register(
+      entities.Event.typeIri,
+      { instance: otherEvent },
+      { index: "private" },
+    );
+    pod.reset();
+    const original = pod.get(indexes.index);
+    pod.hooks.after = ({ method, url }, response) => {
+      if (method === "GET" && url === indexes.index)
+        response?.headers.set(
+          "content-length",
+          String(new TextEncoder().encode(original.body).length + 5),
+        );
+    };
+    await expect(pod.access.register(pod.guard)).rejects.toThrow();
+    expect(pod.writes).toEqual([]);
+    expect(pod.get(indexes.index)).toEqual(original);
+  }, 30000);
+
   it("reconciles lost registration responses without duplicating a pointer or consuming another event", async () => {
     const baseline = await draft(model);
     await stored(baseline);
@@ -1702,6 +1724,46 @@ describe.each(models)("%s hosted deletion", (model) => {
     await expect(access.deleteHostedEvent(plan, guard)).rejects.toThrow();
     expect(pod.writes).toEqual([]);
   }, 90000);
+
+  it("refuses a disappearing or truncated private index before the first delete", async () => {
+    const pod = await readyToDelete(model);
+    const { access, paths, plan, guard } = pod;
+    const before = structuredClone(pod.files);
+    for (const fault of ["missing", "short"]) {
+      pod.restore(before);
+      pod.hooks.before = ({ url, method }) => {
+        if (url !== indexes.index || method !== "GET") return;
+        if (fault === "missing") return new Response(null, { status: 404 });
+        const file = pod.get(url);
+        return new Response(file.body, {
+          headers: {
+            "content-type": "text/turtle",
+            "content-length": String(new TextEncoder().encode(file.body).length + 1),
+            etag: file.etag,
+          },
+        });
+      };
+      await expect(access.deleteHostedEvent(plan, guard), fault).rejects.toThrow();
+      expect(pod.writes).toEqual([]);
+      expect(pod.get(indexes.index).body).toContain(paths.eventUrl);
+      expect(pod.get(indexes.index).body).toContain(otherEvent);
+    }
+  }, 30000);
+
+  it("does not confuse a hidden private index body with a successful unregister", async () => {
+    const pod = await readyToDelete(model);
+    const { access, paths, plan, guard } = pod;
+    pod.hooks.before = ({ url, method }) => {
+      if (url === indexes.index && method === "GET" && !pod.files.has(paths.eventUrl))
+        return new Response(null, { status: 404 });
+    };
+    await expect(access.deleteHostedEvent(plan, guard)).rejects.toThrow();
+    expect(pod.files.has(paths.log)).toBe(true);
+    expect(pod.get(indexes.index).body).toContain(paths.eventUrl);
+    pod.hooks.before = undefined;
+    await access.deleteHostedEvent(plan, guard);
+    await assertDeleted(pod);
+  }, 30000);
 
   it("keeps the invitation and log if a broken pointer hides the private registration", async () => {
     const pod = await readyToDelete(model);
