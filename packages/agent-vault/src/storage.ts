@@ -42,6 +42,18 @@ const envelope = z.strictObject({
   tag: z.string(),
   data: z.string(),
 });
+function encodeEnvelope(iv: Buffer, tag: Buffer, data: Buffer): z.infer<typeof envelope> {
+  return {
+    version: 1,
+    iv: iv.toString("base64"),
+    tag: tag.toString("base64"),
+    data: data.toString("base64"),
+  };
+}
+// Private records use two-space indentation and a final newline. Base64 needs no JSON escaping.
+const emptyEnvelope = encodeEnvelope(Buffer.alloc(12), Buffer.alloc(16), Buffer.alloc(0));
+const ENVELOPE_BYTES = Buffer.byteLength(`${JSON.stringify(emptyEnvelope, null, 2)}\n`);
+
 export class EncryptedRecords {
   readonly #store: CredentialStore;
   readonly #keys: KeyProvider;
@@ -52,7 +64,7 @@ export class EncryptedRecords {
   /** Whether a value fits in one record: encrypted, in base64 and with the envelope around it. */
   fits(value: unknown): boolean {
     const plain = Buffer.byteLength(JSON.stringify(value));
-    return 4 * Math.ceil(plain / 3) + 200 <= MAX_PRIVATE_RECORD;
+    return 4 * Math.ceil(plain / 3) + ENVELOPE_BYTES <= MAX_PRIVATE_RECORD;
   }
   #decrypt<T>(
     scope: string,
@@ -85,12 +97,11 @@ export class EncryptedRecords {
     cipher.setAAD(Buffer.from(JSON.stringify([scope, key])));
     // Serialization must precede diagnostic wrapping of values.
     const data = Buffer.concat([cipher.update(JSON.stringify(valid)), cipher.final()]);
-    this.#store.putPrivateRecord(recordKey(scope, key), envelope, {
-      version: 1,
-      iv: iv.toString("base64"),
-      tag: cipher.getAuthTag().toString("base64"),
-      data: data.toString("base64"),
-    });
+    this.#store.putPrivateRecord(
+      recordKey(scope, key),
+      envelope,
+      encodeEnvelope(iv, cipher.getAuthTag(), data),
+    );
   }
   get<T>(scope: string, key: string, schema: z.ZodType<T>): Promise<T | undefined> {
     return boundary(async () => {

@@ -1,11 +1,15 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare module specifiers
+import { MAX_PRIVATE_RECORD } from "@jeswr/agent-credentials";
+import { statSync } from "fs";
+import { join } from "path";
 import { inspect } from "util";
 import { describe, expect, it, vi } from "vitest";
 import {
   acceptCapture,
   EncryptedRecords,
+  recordKey,
   Secret,
   type SessionState,
   SessionStore,
@@ -76,6 +80,33 @@ describe("encrypted sessions and validated capture", () => {
     expect(entries.map((e) => e.capturedAt - NOW)).toEqual(
       Array.from({ length: 20 }, (_, i) => i + 5),
     );
+  });
+  it("keeps both notices through the last base64 block that fits in one record", async () => {
+    const { dir, sessions } = setup();
+    const cookies = Array.from({ length: 6 }, (_, i) => ({
+      ...cookie(),
+      name: `part${i}`,
+      value: "x".repeat(7985),
+    }));
+    for (const capturedAt of [NOW, NOW + 1]) {
+      const transaction = await sessions.beginLogin(SITE, "alex");
+      await sessions.storeCapture(
+        { ...initialState(), capturedAt, origin: "browser-capture", bundle: { cookies } },
+        transaction,
+      );
+    }
+    const notices = () => sessions.listPendingBrowserSignIns(SITE, "alex");
+    expect((await notices()).map((n) => n.capturedAt)).toEqual([NOW, NOW + 1]);
+    const name = recordKey("sessions", JSON.stringify([SITE, "alex"]));
+    expect(statSync(join(dir, "vault", `${name}.json`)).size).toBe(MAX_PRIVATE_RECORD - 2);
+
+    // One more byte needs another four base64 characters.
+    const saved = await sessions.get(SITE, "alex");
+    const larger = cookies.map((c, i) => (i === 0 ? { ...c, value: `${c.value}x` } : c));
+    expect(await sessions.update(SITE, "alex", { ...saved, cookies: larger })).toMatchObject({
+      accepted: true,
+    });
+    expect((await notices()).map((n) => n.capturedAt)).toEqual([NOW + 1]);
   });
   it("drops old notices when a large sign-in needs their room", async () => {
     const { sessions } = setup();
