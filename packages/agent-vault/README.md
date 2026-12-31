@@ -348,6 +348,11 @@ cookies/tokens. Request ids are positive integers:
 | `notices` | `id` | up to 100 newest pending browser sign-ins across configured accounts, with entry ID, site, persona, label, time and whether the non-stale session for that site and persona came from this entry |
 | `decide` | `id`, `site`, `persona`, `entry`, `approve` | `ended` is true when refusal removes a non-stale session for that site and persona |
 
+The extension first sends `list` with an empty `site` to ask about notice support on that
+connection. The host returns empty lists and `supportsNotices: true`. The extension sends
+`notices` and `decide` only after that confirmation. Sharing uses the usual site-specific
+requests on the same connection.
+
 Success is `{ id, ok: true, result: { type, ... } }`; refusal is
 `{ id, ok: false, error: 'invalid' | 'denied' | 'unavailable' }`. Invalid framing closes the
 connection without diagnostics. Tokens are port-bound, single use, expire after five minutes,

@@ -30,13 +30,17 @@ const channel = () => {
   };
 };
 /** The vault's list lives in `held`; `answers` can replace what it says to a decision. */
-function fixture(held: SignInNotice[] = [], sender?: object) {
+function fixture(held: SignInNotice[] = [], sender?: object, legacy = false) {
   const h = captureHarness();
   const usual = h.native.getMockImplementation()!;
   const answers = {
     decide: async (ended: boolean): Promise<NativeResult> => ({ type: 'decide', ended }),
   };
   h.native.mockImplementation(async (request) => {
+    if (request.type === 'list' && !request.site) {
+      if (legacy) throw new Error('unsupported');
+      return { type: 'list', profiles: [], personas: [], cookieDomains: [], supportsNotices: true };
+    }
     if (request.type === 'notices') return { type: 'notices', notices: [...held] };
     if (request.type !== 'decide') return usual(request);
     const index = held.findIndex((n) => n.entry === request.entry);
@@ -87,9 +91,46 @@ function fixture(held: SignInNotice[] = [], sender?: object) {
   };
 }
 
+it('checks support once per native connection before requesting notices', async () => {
+  const f = fixture([notice(1)]);
+  await vi.waitFor(() => expect(f.items()).toHaveLength(1));
+  f.toWorker.emit({ type: 'load' });
+  await vi.waitFor(() =>
+    expect(f.h.native.mock.calls.map(([r]) => r.type)).toEqual(['list', 'notices', 'notices']),
+  );
+  f.h.nativePort.onDisconnect.emit(undefined);
+  f.h.nativePort.onMessage.clear();
+  f.toWorker.emit({ type: 'load' });
+  await vi.waitFor(() =>
+    expect(f.h.native.mock.calls.map(([r]) => r.type)).toEqual([
+      'list',
+      'notices',
+      'notices',
+      'list',
+      'notices',
+    ]),
+  );
+});
+
+it('keeps sharing available with a host that only supports the original requests', async () => {
+  const f = fixture([], undefined, true);
+  const sharing = await confirming(f.h);
+  sharing.confirm();
+  await phase(sharing, 'shared');
+  await vi.waitFor(() => expect(f.status()).toContain('Update'));
+  expect(f.h.native.mock.calls.map(([r]) => r.type)).toEqual([
+    'list',
+    'list',
+    'beginLogin',
+    'capture',
+  ]);
+  expect(f.h.nativePort.disconnect).not.toHaveBeenCalled();
+  expect(f.h.browser.runtime.connectNative).toHaveBeenCalledTimes(1);
+});
+
 it('stays hidden while there is nothing new', async () => {
   const f = fixture();
-  await vi.waitFor(() => expect(f.h.native).toHaveBeenCalled());
+  await vi.waitFor(() => expect(f.h.native).toHaveBeenCalledTimes(2));
   await Promise.resolve();
   expect(f.root.hidden).toBe(true);
 });
@@ -136,7 +177,7 @@ it('keeps two alike rows apart, also for the keyboard', async () => {
   expect(f.items()[1]).toContain('Alex Example (alex)');
   f.buttons()[3].focus();
   f.toWorker.emit({ type: 'load' });
-  await vi.waitFor(() => expect(f.h.native).toHaveBeenCalledTimes(2));
+  await vi.waitFor(() => expect(f.h.native).toHaveBeenCalledTimes(3));
   await vi.waitFor(() => expect(f.buttons()).toContain(document.activeElement));
   expect(document.activeElement).toBe(f.buttons()[3]);
 });
@@ -191,7 +232,7 @@ it('refreshes on review and keeps the refusal message after cancel', async () =>
     return usual(request);
   });
   f.press('Refuse');
-  await vi.waitFor(() => expect(f.h.native).toHaveBeenCalledTimes(3));
+  await vi.waitFor(() => expect(f.h.native).toHaveBeenCalledTimes(4));
   const sharing = await confirming(f.h);
   sharing.cancel();
   await phase(sharing, 'cancelled');

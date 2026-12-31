@@ -45,6 +45,19 @@ export class NativeVault {
       for (const [token, pending] of this.#pending)
         if (pending.expires <= now()) this.#pending.delete(token);
       if (request.type === "list") {
+        // An empty site asks only about host capabilities. Ordinary replies keep their shape.
+        if (request.site === "")
+          return {
+            id,
+            ok: true,
+            result: {
+              type: "list",
+              profiles: [],
+              personas: [],
+              cookieDomains: [],
+              supportsNotices: true,
+            },
+          };
         const site = origin(request.site);
         const personas = profiles
           .accounts(site)

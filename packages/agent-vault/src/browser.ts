@@ -79,6 +79,7 @@ export type SignInNotice = z.infer<typeof noticeSchema>;
 export const nativeResultSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("list"),
+    supportsNotices: z.literal(true).optional(),
     profiles: z
       .array(z.strictObject({ id: identifier, label: z.string().min(1).max(100) }))
       .max(100),

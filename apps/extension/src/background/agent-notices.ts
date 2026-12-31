@@ -3,6 +3,8 @@ import type { NativeResult, SignInNotice } from '@jeswr/agent-vault/browser';
 import { VaultRefusal, type VaultRequest } from '../shared/agent-capture';
 import { AGENT_NOTICES_PORT, type NoticesView, noticesIntent } from '../shared/agent-notices';
 
+export class NoticeUpgradeRequired extends Error {}
+
 /** Lists the sign-ins that reached the vault, and passes on what the person decides about them. */
 export function installAgentNotices(
   browser: typeof chrome,
@@ -36,11 +38,15 @@ export function installAgentNotices(
         if (result.type !== 'notices') throw new Error('Unexpected answer.');
         notices = result.notices;
         show(decisionMessage);
-      } catch {
+      } catch (error) {
         if (ask !== asked) return;
         // An old list could offer a decision that was made already.
         notices = [];
-        show(`${decisionMessage} Your vault could not be asked about new sign-ins.`.trim());
+        const reason =
+          error instanceof NoticeUpgradeRequired
+            ? 'Update the native vault host to review new sign-ins.'
+            : 'Your vault could not be asked about new sign-ins.';
+        show(`${decisionMessage} ${reason}`.trim());
       }
     };
     const decide = async (entry: string, approve: boolean) => {
