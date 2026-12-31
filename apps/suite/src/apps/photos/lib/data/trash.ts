@@ -10,6 +10,7 @@ import {
   type PhotoStorage,
   purgePhoto as purge,
   purgeSelection,
+  remainingFiles,
   restorePhoto as restore,
   trashPhoto as trash,
 } from "../model";
@@ -28,7 +29,10 @@ async function readTrash(io: PhotoStorage, url: string) {
     });
     if (live?.photo) status = "needs-recovery";
   }
-  return { ...copy, url, etag, status };
+  const reviewFiles = copy.record.state === "purging"
+    ? await remainingFiles(io, copy, dataset).catch(() => undefined)
+    : undefined;
+  return { ...copy, url, etag, status, ...(reviewFiles?.size && { reviewFiles }) };
 }
 export async function listTrash(io: PhotoStorage) {
   return collect(await children(io, ".trash/"), async (url) => [await readTrash(io, url)]);
@@ -42,8 +46,16 @@ async function result<T>(work: () => Promise<T>): Promise<MutationResult<T>> {
     return { ok: false, error };
   }
 }
-export function trashPhoto(io: PhotoStorage, url: string, id: string, actor: string, now: string) {
+export function trashPhoto(
+  io: PhotoStorage,
+  url: string,
+  id: string,
+  actor: string,
+  now: string,
+  selected?: string | null,
+) {
   return result(async () => {
+    let expected = selected;
     const recoveryUrl = `${io.root}.trash/${identifier(id)}.ttl`;
     const existing = await io.read(recoveryUrl).catch((error: unknown) => {
       if (statusOf(error) === 404) return null;
@@ -59,14 +71,16 @@ export function trashPhoto(io: PhotoStorage, url: string, id: string, actor: str
         return recoveryUrl; // Tombstone committed but its response was lost.
       if (
         !live.photo ||
+        (selected !== undefined && selected !== live.etag) ||
         !isomorphic([...buildPhoto(url, live.photo)], [...buildPhoto(url, copy.photo)])
       )
         throw new PhotoIoError(url, 412);
       // An incomplete move left the unchanged live photo. Conditionally remove
       // this operation's copy before retrying, so a second record cannot orphan it.
+      expected = requireEtag(live.etag);
       await io.remove(recoveryUrl, requireEtag(existing.etag));
     }
-    return trash(io, url, id, actor, now);
+    return trash(io, url, id, actor, now, expected);
   });
 }
 export function restorePhoto(io: PhotoStorage, url: string) {
@@ -107,8 +121,9 @@ export async function purgePhotos(
   urls: readonly string[],
   progress: () => void = () => {},
   shown?: ReadonlyMap<string, string | null>,
+  reviewed?: ReadonlyMap<string, string>,
 ) {
-  const { purged, failures } = await purgeSelection(io, urls, WRITES_AT_ONCE, progress, shown);
+  const { purged, failures } = await purgeSelection(io, urls, WRITES_AT_ONCE, progress, shown, reviewed);
   // A claim PUT or an unrelated read can also answer 404. Only skip a
   // missing selection when the selected record itself is confirmed absent.
   const remaining = await mapConcurrent(

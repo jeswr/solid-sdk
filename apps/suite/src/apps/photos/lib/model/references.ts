@@ -1,8 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
-import { readContainerMembers } from "@jeswr/ldp-container";
-import { completeRepresentation, mediaReferences } from "@/lib/media-references";
+import { completeRepresentation, type mediaIndex, mediaListing, mediaReferences } from "@/lib/media-references";
 import { mapConcurrent } from "@/lib/parallel";
 
 /** Cleanup cannot rely on the library view. It omits unreadable records, additional
@@ -10,6 +9,7 @@ import { mapConcurrent } from "@/lib/parallel";
 export async function photoReferences(
   fetch: typeof globalThis.fetch,
   storage: string,
+  index: ReturnType<typeof mediaIndex>,
   targets: readonly string[],
   except?: string | ReadonlyMap<string, string>,
 ) {
@@ -25,7 +25,7 @@ export async function photoReferences(
     return response;
   };
   const used = mediaReferences(targets);
-  const documents = new Set<string>();
+  const documents = new Map<string, string | undefined>();
   for (const path of [
     "photos/items/",
     "photos/albums/",
@@ -33,18 +33,19 @@ export async function photoReferences(
     "integrations/google-photos/media/",
   ]) {
     const folder = new URL(path, storage).href;
-    const members = await readContainerMembers(fresh, folder, { scope: folder, signal });
-    for (const { url, container } of members ?? []) {
+    const members = await mediaListing(fresh, folder, signal);
+    for (const { url, container, stamp } of members) {
       if (container || documents.size >= 50_000)
         throw new Error("Photos couldn't check every file in the library.");
-      if (url !== except) documents.add(url);
+      if (url !== except) documents.set(url, stamp);
     }
   }
-  await mapConcurrent([...documents], async (url) => {
-    const { dataset } = await fetchRdf(url, { fetch: fresh, signal });
+  await mapConcurrent([...documents], async ([url, stamp]) => {
+    const paths = index.get(url, stamp) ??
+      index.record(url, stamp, (await fetchRdf(url, { fetch: fresh, signal })).dataset);
     // For a selection, ignore only a file's own record. A different
     // selected record can still need the same file.
-    used.add(dataset, (file) => typeof except === "object" && except.get(file) === url);
+    used.add(paths, (file) => typeof except === "object" && except.get(file) === url);
   });
   return used;
 }

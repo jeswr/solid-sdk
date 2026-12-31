@@ -5,10 +5,10 @@ import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch, normalizePodBase, podScopedUrl } from "@jeswr/guarded-fetch";
 import type { Term } from "@rdfjs/types";
 import { isomorphic } from "rdf-isomorphic";
-import { mediaReferences } from "@/lib/media-references";
+import { mediaIndex, mediaReferences } from "@/lib/media-references";
 import { mapConcurrent } from "@/lib/parallel";
 import { isStrongEtag } from "@/lib/strong-etag";
-import { isMusicFile, neededInTrash, type TrashCheck } from "../../state/trash/item";
+import { filesRoot, isMusicFile, neededInTrash, type TrashCheck } from "../../state/trash/item";
 import { ShownError } from "../errors";
 import { VARIOUS_ARTISTS } from "../library";
 import {
@@ -27,6 +27,7 @@ import {
 } from "../model";
 import { MO, NS, S } from "../model/vocab";
 import {
+  checkMusicReferences,
   deletionConfirmed,
   documentUrl,
   type Library,
@@ -320,15 +321,12 @@ async function readWhole(
   shown: Library | undefined,
   done: "changed" | "deleted",
   why: string,
-  inspect?: (dataset: Store) => void,
 ): Promise<Library> {
   const unread: string[] = [];
   const library = await loadLibrary(
     fetch,
     storage,
     ({ url }) => unread.push(url),
-    undefined,
-    inspect,
   ).catch(() => {
     throw new ShownError(
       `Your music library couldn’t be read, so nothing was ${done}. Try again in a moment.`,
@@ -570,21 +568,19 @@ export async function deleteUnused(
     async () => {
       const pinned = versions ?? (await fileVersions(fetch, storage, files));
       const { scoped } = workspace(fetch, storage);
-      const protectedFiles = await neededInTrash(scoped, storage, account, files, pinned).catch(
+      const protectedFile = await neededInTrash(scoped, storage, account, files, pinned).catch(
         () => undefined,
       );
       // Read the live library last. While checking copies a new playlist
       // or album could have started using one of these files.
       const used = mediaReferences(files);
-      const now = await readWhole(
+      const complete = await checkMusicReferences(
         (input, init) => fetch(input, { ...init, cache: "no-store" }),
         storage,
-        undefined,
-        "deleted",
-        "may still need these files",
-        used.add,
-      ).catch(() => undefined);
-      if (!now || !protectedFiles) return files;
+        account?.library ?? mediaIndex(filesRoot(storage)),
+        used,
+      ).then(() => true, () => false);
+      if (!complete || !protectedFile) return files;
       const left: string[] = [];
       await mapConcurrent(files, async (url) => {
         if (used.has(url)) {
@@ -596,7 +592,7 @@ export async function deleteUnused(
           if (kept) left.push(url);
           return;
         }
-        if (protectedFiles.has(url)) {
+        if ((await protectedFile(url).catch(() => true)) || account?.active?.() === false) {
           left.push(url);
           return;
         }

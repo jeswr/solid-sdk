@@ -88,7 +88,7 @@ export function unfinishedEndings(account: Account) {
 export const FILES_PREFIX = "music:deleted-files:1:";
 /** Another tab leaves the files of a deletion alone for this long: Undo may still be offered. */
 const OFFERED_MS = 60_000;
-interface DeletedFiles {
+export interface DeletedFiles {
   readonly id: string;
   /** When they were deleted, or 0 once that can't be undone any more. */
   readonly at: number;
@@ -121,11 +121,7 @@ export function deletedFiles(
         versions?: Readonly<Record<string, string>>,
       ) => Promise<readonly string[]>)
     | {
-        finishPending: (
-          id: string,
-          files: readonly string[],
-          versions: Readonly<Record<string, string>>,
-        ) => Promise<readonly string[]>;
+        finishBatch: (entries: readonly DeletedFiles[]) => Promise<readonly string[]>;
       },
 ) {
   const store = kept(FILES_PREFIX, account, isDeletedFiles, (entry) => entry.id);
@@ -136,31 +132,39 @@ export function deletedFiles(
     withBrowserLock(`music-deleted-files:${account.storageUrl}`, work);
   const finish = (due: (entry: DeletedFiles) => boolean) =>
     inTurn(async () => {
-      for (const { id } of store.load().filter(due)) {
-        // An earlier network request can outlive the account or the offer.
-        const entry = store.load().find((one) => one.id === id && due(one));
-        if (!entry) continue;
-        store.change((now) => now.map((one) => (one.id === entry.id ? { ...one, at: 0 } : one)));
-        // A file that another deletion needs for its Undo is deleted with that one.
-        const offered = new Set(
-          store.load().flatMap((one) => (one.id !== entry.id && one.at > 0 ? one.files : [])),
-        );
-        const unneeded = entry.files.filter((file) => !offered.has(file));
-        const files = await (typeof remove !== "function"
-          ? remove.finishPending(entry.id, unneeded, entry.versions ?? {})
-          : entry.versions
-            ? remove(unneeded, entry.versions)
-            : remove(unneeded)
-        ).catch(() => unneeded);
-        const remaining = new Set(files);
-        store.change((now) =>
-          now.flatMap((one) => {
-            if (one.id !== entry.id || one.at !== 0) return [one];
-            const left = one.files.filter((file) => remaining.has(file));
-            return left.length ? [{ ...one, files: left }] : [];
-          }),
-        );
+      // End only offers that are still due when the lock becomes available.
+      // Deduplicate the work in one scan and merge the result into the latest
+      // stored queue, including offers made while the network was busy.
+      const finishing = new Set<string>();
+      store.change((now) => now.map((entry) => {
+        if (!due(entry)) return entry;
+        finishing.add(entry.id);
+        return { ...entry, at: 0 };
+      }));
+      const current = store.load();
+      const offered = new Set(current.flatMap(({ at, files }) => at > 0 ? files : []));
+      const entries = current
+        .filter(({ id, at }) => finishing.has(id) && at === 0)
+        .map((entry) => ({ ...entry, files: entry.files.filter((url) => !offered.has(url)) }));
+      if (!entries.length) return;
+      const remaining = new Set<string>();
+      if (typeof remove === "function") {
+        for (const { id, files, versions } of entries) {
+          if (!store.load().some((entry) => entry.id === id && entry.at === 0)) continue;
+          const left = await (versions ? remove(files, versions) : remove(files)).catch(() => files);
+          for (const file of left) remaining.add(file);
+        }
+      } else {
+        const left = await remove.finishBatch(entries).catch(() => entries.flatMap(({ files }) => files));
+        for (const file of left) remaining.add(file);
       }
+      store.change((now) =>
+        now.flatMap((entry) => {
+          if (!finishing.has(entry.id) || entry.at !== 0) return [entry];
+          const files = entry.files.filter((file) => remaining.has(file));
+          return files.length ? [{ ...entry, files }] : [];
+        }),
+      );
     });
   return {
     /** A replaced picture can also belong to a deleted song whose Undo is still open. */

@@ -6,6 +6,7 @@ import {
   buildTrash,
   documentUrl,
   identifier,
+  type Photo,
   parsePhoto,
   parseTrash,
   RestoreReceipt,
@@ -13,7 +14,7 @@ import {
   type TrashRecord,
 } from "@jeswr/solid-photos";
 import type { DatasetCore } from "@rdfjs/types";
-import { LiteralAs, LiteralFrom, OptionalAs, RequiredFrom, TermWrapper } from "@rdfjs/wrapper";
+import { LiteralAs, LiteralFrom, OptionalAs, OptionalFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
 import { isomorphic } from "rdf-isomorphic";
 import { mapConcurrent } from "@/lib/parallel";
@@ -28,6 +29,23 @@ function requireEtag(etag: string | null): string {
   return etag;
 }
 
+/** Keep versions with the move, including across visits before the first purge. */
+const ETAG = "http://www.w3.org/2007/ont/httph#etag";
+
+function pin(dataset: DatasetCore, file: string, version: string | undefined) {
+  OptionalAs.object(new TermWrapper(file, dataset, DataFactory), ETAG, version, LiteralFrom.string);
+}
+
+function pinnedVersion(dataset: DatasetCore, file: string) {
+  return OptionalFrom.subjectPredicate(new TermWrapper(file, dataset, DataFactory), ETAG, LiteralAs.string);
+}
+
+async function confirmCopy(io: PhotoStorage, url: string, dataset: DatasetCore) {
+  const stored = await io.read(url);
+  if (!isomorphic([...dataset], [...stored.dataset])) throw new PhotoIoError(url, 412);
+  return stored.etag;
+}
+
 /** Copy metadata before replacing it with a durable ETag fence. Binaries remain until purge. */
 export async function trashPhoto(
   io: PhotoStorage,
@@ -35,10 +53,12 @@ export async function trashPhoto(
   id: string,
   actor: string,
   now: string,
+  selected?: string | null,
 ): Promise<string> {
   const { photo, etag } = await io.loadPhoto(originalUrl);
   if (!photo) throw new TypeError("Not a photograph");
   const match = requireEtag(etag);
+  if (selected !== undefined && match !== selected) throw new PhotoIoError(originalUrl, 412);
   const url = `${io.root}.trash/${identifier(id)}.ttl`;
   const activity = `${url}#restore-${crypto.randomUUID()}`;
   const dataset = buildTrash(url, photo, {
@@ -47,14 +67,22 @@ export async function trashPhoto(
     trashedAt: now,
     restoreActivity: activity,
   });
+  for (const file of [photo.contentUrl, photo.thumbnailUrl]) {
+    if (file?.startsWith(`${io.root}originals/`) || file?.startsWith(`${io.root}thumbs/`))
+      // A move doesn't delete the binary. Older pods may provide a
+      // validator only later, when the person actually asks for deletion.
+      pin(dataset, file, await io.currentVersion(file).catch(() => undefined));
+  }
   await io.ensureContainers(["", ".trash/"]);
   await io.write(url, dataset, { create: true });
+  await confirmCopy(io, url, dataset);
   // Keep the URL occupied across trash/purge cycles so a paused restore cannot
   // recreate metadata after its generation has been superseded.
   const tombstone = new Store();
   new RestoreReceipt(`${documentUrl(originalUrl)}#it`, tombstone, DataFactory).restoreActivity =
     activity;
   await io.write(originalUrl, tombstone, { etag: match });
+  await confirmCopy(io, originalUrl, tombstone);
   return url;
 }
 export async function restorePhoto(io: PhotoStorage, url: string): Promise<string> {
@@ -62,12 +90,21 @@ export async function restorePhoto(io: PhotoStorage, url: string): Promise<strin
   const { photo, record } = parseTrash(url, dataset);
   const match = requireEtag(etag);
   if (record.state === "purging") throw new TypeError("Cannot restore a purging photo");
+  // Restoring can reopen access to album members. Never reopen a replacement.
+  if (!record.state) {
+    for (const file of [photo.contentUrl, photo.thumbnailUrl]) {
+      if (!file) continue;
+      const version = pinnedVersion(dataset, file);
+      if (version && (await io.currentVersion(file)) !== version) throw new PhotoIoError(file, 412);
+    }
+  }
   const activity = record.restoreActivity ?? `${documentUrl(url)}#restore-${crypto.randomUUID()}`;
   new TrashDoc(`${documentUrl(url)}#trash`, dataset, DataFactory).restoreActivity = activity;
   const claimed = await claim(io, url, dataset, match, "restoring");
   // Persist the same receipt atomically with creation, including when the response is lost.
   const live = buildPhoto(record.originalUrl, photo);
   new RestoreReceipt(`${record.originalUrl}#it`, live, DataFactory).restoreActivity = activity;
+  let alreadyRestored = false;
   try {
     await io.write(record.originalUrl, live, { create: true });
   } catch (error) {
@@ -75,11 +112,15 @@ export async function restorePhoto(io: PhotoStorage, url: string): Promise<strin
     const existing = await io.read(record.originalUrl);
     const receipt = new RestoreReceipt(`${record.originalUrl}#it`, existing.dataset, DataFactory);
     if (receipt.restoreActivity !== activity) throw error;
-    if (!parsePhoto(record.originalUrl, existing.dataset)) {
+    alreadyRestored = Boolean(parsePhoto(record.originalUrl, existing.dataset));
+    if (!alreadyRestored) {
       // Only this generation's tombstone may become live, using its current ETag.
       await io.write(record.originalUrl, live, { etag: requireEtag(existing.etag) });
     }
   }
+  // A previous attempt may already have succeeded and been edited. Its
+  // receipt proves that restore. A new write must be readable in full.
+  if (!alreadyRestored) await confirmCopy(io, record.originalUrl, live);
   await io.remove(url, claimed);
   return record.originalUrl;
 }
@@ -97,9 +138,7 @@ async function claim(
   if (result.etag) return requireEtag(result.etag);
   // CSS may omit PUT validators. Only use a read's validator for the same claim,
   // including its receipt and photo data, across blank-node relabeling.
-  const current = await io.read(url);
-  if (!isomorphic([...dataset], [...current.dataset])) throw new PhotoIoError(url, 412);
-  return requireEtag(current.etag);
+  return requireEtag(await confirmCopy(io, url, dataset));
 }
 
 async function requireMissing(io: PhotoStorage, record: TrashRecord): Promise<void> {
@@ -119,23 +158,11 @@ async function requireMissing(io: PhotoStorage, record: TrashRecord): Promise<vo
   throw new TypeError("Cannot purge binaries while the original description exists");
 }
 
-// HTTP versions are part of the purge claim. A later visit cannot tell a
-// replacement from the original by taking a new HEAD as permission to delete.
-const ETAG = "http://www.w3.org/2007/ont/httph#etag";
-
 /** A reason we can show without exposing a document address or server response. */
 export class PurgeBlockedError extends Error {}
 
 /** Purge only app-owned binaries matching the metadata resource's identifier. */
-async function preparePurge(
-  io: PhotoStorage,
-  url: string,
-  shown?: ReadonlyMap<string, string | null>,
-) {
-  const { dataset, etag } = await io.read(url);
-  if (shown && shown.get(url) !== etag) throw new PhotoIoError(url, 412);
-  const { photo, record } = parseTrash(url, dataset);
-  const match = requireEtag(etag);
+function managedFiles(io: PhotoStorage, { photo, record }: { photo: Photo; record: TrashRecord }) {
   const prefix = `${io.root}items/`;
   if (!record.originalUrl.startsWith(prefix)) throw new TypeError("Cannot purge imported binaries");
   const id = identifier(record.originalUrl.slice(prefix.length).replace(/\.ttl$/, ""));
@@ -148,26 +175,52 @@ async function preparePurge(
   ) {
     throw new TypeError("Cannot purge binaries outside the photo's managed paths");
   }
+  return photo.thumbnailUrl ? [photo.contentUrl, photo.thumbnailUrl] : [photo.contentUrl];
+}
+
+/** An interrupted deletion from before versions were saved needs a fresh
+ * choice about the files that are there now. Never include it in Empty trash. */
+export async function remainingFiles(
+  io: PhotoStorage,
+  copy: ReturnType<typeof parseTrash>,
+  dataset: DatasetCore,
+) {
+  const versions = new Map<string, string>();
+  for (const file of managedFiles(io, copy)) {
+    if (pinnedVersion(dataset, file)) continue;
+    const version = await io.currentVersion(file);
+    if (version) versions.set(file, version);
+  }
+  return versions;
+}
+
+async function preparePurge(
+  io: PhotoStorage,
+  url: string,
+  shown?: ReadonlyMap<string, string | null>,
+  reviewed?: ReadonlyMap<string, string>,
+) {
+  const { dataset, etag } = await io.read(url);
+  if (shown && shown.get(url) !== etag) throw new PhotoIoError(url, 412);
+  const copy = parseTrash(url, dataset);
+  const { record } = copy;
+  const match = requireEtag(etag);
+  const files = managedFiles(io, copy);
   if (record.state === "restoring") throw new TypeError("Cannot purge a restoring photo");
   await requireMissing(io, record);
   // The original item is already a tombstone. Album membership can still name
   // that item for a restore. Protect other references to the actual files.
-  const files = [photo.contentUrl];
-  if (photo.thumbnailUrl) files.push(photo.thumbnailUrl);
   const pinned = await Promise.all(
     files.map(async (file) => {
       const version = await io.currentVersion(file);
-      if (version && record.state === "purging") {
-        const node = new TermWrapper(file, dataset, DataFactory);
-        let previous: string;
-        try {
-          previous = RequiredFrom.subjectPredicate(node, ETAG, LiteralAs.string);
-        } catch {
+      if (version) {
+        const previous = pinnedVersion(dataset, file) ?? (shown && reviewed?.get(file));
+        if (previous === undefined && record.state === "purging") {
           throw new PurgeBlockedError(
             "Photos couldn't check the file version from the interrupted deletion. The remaining files were kept.",
           );
         }
-        if (previous !== version) throw new PhotoIoError(file, 412);
+        if (previous !== undefined && previous !== version) throw new PhotoIoError(file, 412);
       }
       return { file, version };
     }),
@@ -185,6 +238,7 @@ export async function purgeSelection(
   limit: number,
   progress: () => void,
   shown?: ReadonlyMap<string, string | null>,
+  reviewed?: ReadonlyMap<string, string>,
 ) {
   const failures: { url: string; error: unknown }[] = [];
   const fail = (url: string, error: unknown) => {
@@ -212,7 +266,7 @@ export async function purgeSelection(
   async function unused<T extends Prepared>(jobs: T[], index?: number) {
     const candidates = (job: T) =>
       index === undefined
-        ? job.pinned
+        ? job.pinned.filter(({ version }) => version)
         : job.pinned.slice(index, index + 1).filter(({ version }) => version);
     const owners = new Map<string, string>();
     for (const job of jobs)
@@ -237,19 +291,13 @@ export async function purgeSelection(
   }
   const plans = await step(
     urls.map((url) => ({ url })),
-    ({ url }) => preparePurge(io, url, shown),
+    ({ url }) => preparePurge(io, url, shown, reviewed),
   );
   let jobs = await step(await unused(plans), async (job) => {
     // Keep only file names and validators while scanning a large selection.
     const { dataset, etag } = await io.read(job.url);
     if (etag !== job.match) throw new PhotoIoError(job.url, 412);
-    for (const { file, version } of job.pinned)
-      OptionalAs.object(
-        new TermWrapper(file, dataset, DataFactory),
-        ETAG,
-        version,
-        LiteralFrom.string,
-      );
+    for (const { file, version } of job.pinned) pin(dataset, file, version);
     return { ...job, claimed: await claim(io, job.url, dataset, job.match, "purging") };
   });
   for (const index of [0, 1]) {

@@ -145,6 +145,36 @@ it("gives incomplete trash moves their own Resume action and excludes them from 
   );
   expect(restore).toHaveBeenLastCalledWith([trashedUrl]);
 });
+it("keeps an older unfinished deletion out of Empty trash until its remaining files are reviewed", async () => {
+  await setup();
+  const snapshot = state.usePhotos();
+  const purge = vi.fn().mockResolvedValue(true);
+  const old = {
+    url: `${ROOT}photos/.trash/older.ttl`,
+    photo,
+    etag: '"older"',
+    reviewFiles: new Map([[photo.contentUrl, '"first"']]),
+    record: { originalUrl: photo.url, state: "purging" },
+  };
+  const other = { url: `${ROOT}photos/.trash/two.ttl`, photo, etag: '"two"', record: {} };
+  state.usePhotos.mockReturnValue({ ...snapshot, purge, trash: [old, other] });
+  const view = await mount(h(TrashScreen));
+  await click(getByRole(view.host, "button", { name: "Empty trash" }));
+  const empty = document.querySelector('[role="dialog"]') as HTMLElement;
+  expect(empty.textContent).toContain("need review");
+  await click(getByRole(empty, "button", { name: "Empty trash" }));
+  expect(purge).toHaveBeenCalledWith([other.url]);
+  await click(getByRole(view.host, "button", { name: "Review files" }));
+  const review = document.querySelector('[role="dialog"]') as HTMLElement;
+  expect(review.textContent).toContain("originals/one.png");
+  expect(review.textContent).toContain("may have changed");
+  const newer = { ...old, reviewFiles: new Map([[photo.contentUrl, '"changed"']]) };
+  state.usePhotos.mockReturnValue({ ...snapshot, purge, trash: [newer] });
+  await view.render(h(TrashScreen));
+  await click(getByRole(review, "button", { name: "Delete forever" }));
+  expect(purge).toHaveBeenLastCalledWith([old.url], old.reviewFiles);
+  expect(getByRole(view.host, "button", { name: "Empty trash" }).hasAttribute("disabled")).toBe(true);
+});
 it("selects trash records independently when two records describe the same original subject", async () => {
   await setup();
   const snapshot = state.usePhotos();

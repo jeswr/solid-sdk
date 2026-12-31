@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 import { afterEach, expect, it, vi } from "vitest";
-import { deleteUnused, editAlbum, removeTracks } from "../src/apps/music/lib/data/catalog";
+import { deleteUnused, editAlbum, removeTracks, restoreTracks } from "../src/apps/music/lib/data/catalog";
 import {
   createDocument,
   loadLibrary,
@@ -299,6 +299,70 @@ it.each([
     expect(left).toEqual([audio]);
     expect(warn).toHaveBeenCalledWith([audio]);
   }
+});
+
+it("can remove a reimport when both generations have their own verified copies in Trash", async () => {
+  const pod = await library();
+  const first = await take(pod.fetch);
+  const warn = vi.fn();
+  const archive = trash(pod.fetch);
+  expect(await archive.finishPending(first.item.id, [audio], first.versions, warn)).toEqual([]);
+  expect(pod.has(audio)).toBe(false);
+  await write(pod, audio, "the music", "audio/mpeg");
+  await restoreTracks(pod.fetch, root, first.removed);
+  const second = await take(pod.fetch);
+  expect(second.versions[audio]).not.toBe(first.versions[audio]);
+  const left = await archive.finishPending(second.item.id, [audio], second.versions, warn);
+  expect(pod.has(audio)).toBe(false);
+  expect(left).toEqual([]);
+  expect(warn).not.toHaveBeenCalled();
+  expect((await archive.list()).items).toHaveLength(2);
+  expect(await archive.restore(first.item)).toBe(true);
+  await whole(pod);
+});
+
+it("keeps the last audio backup when another cleanup finishes during restore", async () => {
+  const pod = await library();
+  const { item } = await take(pod.fetch);
+  let raced = false;
+  const send: Http = async (input, init) => {
+    const response = await pod.fetch(input, init);
+    if (urlOf(input) === trackUrl && init?.method === "PUT") {
+      raced = true;
+      await pod.fetch(audio, { method: "DELETE" });
+    }
+    return response;
+  };
+  const restored = await trash(send).restore(item).catch(() => false);
+  expect(raced).toBe(true);
+  expect((await trash(pod.fetch).list()).items).toEqual([item]);
+  expect(restored).toBe(false);
+  expect(await trash(pod.fetch).restore(item)).toBe(true);
+  await whole(pod);
+});
+
+it.each(["record", "audio backup"])("keeps the last original if the %s disappears during the live library scan", async (what) => {
+  const pod = await library();
+  const { item, versions } = await take(pod.fetch);
+  const record = copyName(item);
+  const body = JSON.parse(await contents(pod, record));
+  const index = body.copies.findIndex((copy: { name: string }) => copy.name === "song.mp3");
+  const target = what === "record" ? record : `${folder}${item.id}-${index}.bin`;
+  let raced = false;
+  const send: Http = async (input, init) => {
+    const response = await pod.fetch(input, init);
+    if (!raced && urlOf(input) === music && (init?.method ?? "GET") === "GET") {
+      raced = true;
+      expect((await pod.fetch(target, { method: "DELETE" })).ok).toBe(true);
+    }
+    return response;
+  };
+  const warn = vi.fn();
+  const left = await trash(send).finishPending(item.id, [audio], versions, warn);
+  expect(raced).toBe(true);
+  expect(await contents(pod, audio)).toBe("the music");
+  expect(left).toEqual([audio]);
+  expect(warn).toHaveBeenCalledWith([audio]);
 });
 
 it("keeps the artwork of another playlist in Trash that has no independent artwork copy", async () => {

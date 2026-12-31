@@ -18,24 +18,27 @@ export function TrashScreen() {
   const { selected, setSelected, clear } = useSelection("trash");
   const [confirmation, setConfirmation] = useState<"empty" | "purge" | null>(null);
   const [versions, setVersions] = useState<ReadonlyMap<string, string | null>>(new Map());
+  const [review, setReview] = useState<ReadonlyMap<string, string>>();
   const [changed, setChanged] = useState(false);
   const confirm = (
     kind: "empty" | "purge",
     targets: readonly { url: string; etag: string | null }[],
+    files?: ReadonlyMap<string, string>,
   ) => {
     setChanged(false);
     setVersions(new Map(targets.map(({ url, etag }) => [url, etag])));
+    setReview(files);
     setConfirmation(kind);
   };
-  const chosen = state.trash.filter((item) => selected.has(item.url));
+  const chosen = state.trash.filter((item) => selected.has(item.url) && !item.reviewFiles);
   const unfinished = state.trash.filter((item) => item.status === "needs-recovery").length;
   // Someone who has just tried to get a photo back doesn't mean it when emptying the trash.
   const wanted = state.trash.filter(
     ({ url, record }) => record.state !== "purging" && state.unrestored.has(url),
   );
   const emptied = state.trash.filter(
-    ({ url, status, record }) =>
-      status !== "needs-recovery" && record.state !== "restoring" && !state.unrestored.has(url),
+    ({ url, status, record, reviewFiles }) =>
+      !reviewFiles && status !== "needs-recovery" && record.state !== "restoring" && !state.unrestored.has(url),
   );
   const resumable = chosen.filter((item) => item.status === "needs-recovery").map((x) => x.url);
   const complete = chosen.filter((item) => item.status !== "needs-recovery");
@@ -72,6 +75,12 @@ export function TrashScreen() {
       {changed && (
         <p className="pho-warning" role="alert">
           Trash changed. Check the photos and choose again.
+        </p>
+      )}
+      {state.trash.some((item) => item.reviewFiles) && (
+        <p className="pho-warning" role="status">
+          An earlier deletion stopped before Photos recorded the file versions. Empty trash keeps
+          these photos. Review the remaining files one photo at a time.
         </p>
       )}
       {unfinished > 0 && (
@@ -149,7 +158,7 @@ export function TrashScreen() {
           />
         ) : (
           <ul className="pho-trash">
-            {state.trash.map(({ url, etag, photo, status, record }) => (
+            {state.trash.map(({ url, etag, photo, status, record, reviewFiles }) => (
               <li key={url} className="pho-trash-card" data-selected={selected.has(url)}>
                 <label className="pho-trash-image">
                   <PhotoImage
@@ -164,6 +173,7 @@ export function TrashScreen() {
                       type="checkbox"
                       data-photo-ref={url}
                       aria-label={`Select ${photo.name}`}
+                      disabled={!!reviewFiles}
                       checked={selected.has(url)}
                       onChange={() => toggle(url)}
                     />
@@ -197,9 +207,9 @@ export function TrashScreen() {
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={() => confirm("purge", [{ url, etag }])}
+                          onClick={() => confirm("purge", [{ url, etag }], reviewFiles)}
                         >
-                          Delete forever
+                          {reviewFiles ? "Review files" : "Delete forever"}
                         </Button>
                       )}
                     </>
@@ -213,10 +223,12 @@ export function TrashScreen() {
       <ConfirmDialog
         open={confirmation !== null}
         onClose={() => setConfirmation(null)}
-        title={confirmation === "empty" ? "Empty trash?" : "Delete forever?"}
+        title={review ? "Delete the remaining files?" : confirmation === "empty" ? "Empty trash?" : "Delete forever?"}
         description={
-          confirmation === "empty" && emptied.length < state.trash.length
-            ? "Photos that are only partly deleted, or that you tried to restore, are kept. Everything else is deleted, and can't be recovered."
+          review
+            ? `These files may have changed since the first deletion. Delete ${[...review.keys()].map((file) => file.split("/").slice(-2).join("/")).join(" and ")} forever? This can't be undone.`
+            : confirmation === "empty" && emptied.length < state.trash.length
+            ? "Photos that need review or recovery, or that you tried to restore, are kept. Everything else is deleted, and can't be recovered."
             : "The original files are deleted too, and can't be recovered."
         }
         action={confirmation === "empty" ? "Empty trash" : "Delete forever"}
@@ -229,6 +241,7 @@ export function TrashScreen() {
               item.etag !== version ||
               item.status === "needs-recovery" ||
               item.record.state === "restoring" ||
+              (!review && item.reviewFiles) ||
               (confirmation === "empty" && state.unrestored.has(url))
             ) {
               clear();
@@ -237,7 +250,8 @@ export function TrashScreen() {
               return false;
             }
           }
-          const ok = await state.purge([...versions.keys()]);
+          const targets = [...versions.keys()];
+          const ok = review ? await state.purge(targets, review) : await state.purge(targets);
           thenClear(ok);
           return ok;
         }}

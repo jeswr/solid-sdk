@@ -248,6 +248,31 @@ it("persists two keyword changes queued before the first save settles", async ()
   });
   expect((await s.io.loadPhoto(original.url)).photo?.keywords).toEqual(["garden", "roses"]);
 });
+it("does not move a different photo at a selected address into Trash", async () => {
+  const s = await setup();
+  const [chosen] = s.state.photos;
+  if (!chosen) throw new Error("Missing fixture");
+  const replacement = { ...chosen, name: "A different photo", contentUrl: `${s.io.root}originals/other.png` };
+  await s.io.savePhoto(chosen.url, replacement, { etag: chosen.etag as string });
+  await act(async () => {
+    expect(await s.state.moveToTrash([chosen])).toBe(false);
+  });
+  expect((await s.io.loadPhoto(chosen.url)).photo?.name).toBe(replacement.name);
+  expect(s.state.trash).toHaveLength(0);
+  expect(messages.error).toHaveBeenCalledWith(expect.stringContaining("changed elsewhere"));
+});
+it("moves the last confirmed edit from this page when Delete follows it immediately", async () => {
+  const s = await setup();
+  const [chosen] = s.state.photos;
+  if (!chosen) throw new Error("Missing fixture");
+  await act(async () => {
+    const edited = s.state.editPhoto(chosen, { keywords: ["garden"] });
+    const moved = s.state.moveToTrash([chosen]);
+    expect(await edited).toBe(true);
+    expect(await moved).toBe(true);
+  });
+  expect(s.state.trash[0]?.photo.keywords).toEqual(["garden"]);
+});
 it("retains a trash operation ID after a failed tombstone, so retry leaves one usable record", async () => {
   const s = await setup();
   const original = s.state.photos[0];

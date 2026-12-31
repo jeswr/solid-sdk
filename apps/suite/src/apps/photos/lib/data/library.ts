@@ -23,8 +23,8 @@ export function dayGroups(photos: readonly LibraryPhoto[]) {
 export const orderLibrary = (photos: readonly LibraryPhoto[]): LibraryPhoto[] =>
   dayGroups(photos).flatMap((group) => group.photos);
 /** The photos of one document. */
-export async function loadLibraryPhotos(io: PhotoStorage, url: string): Promise<LibraryPhoto[]> {
-  const { photos, etag } = await io.loadPhotos(url);
+export async function loadLibraryPhotos(io: PhotoStorage, url: string, stamp?: string): Promise<LibraryPhoto[]> {
+  const { photos, etag } = await io.loadPhotos(url, stamp);
   return photos.map(({ subject, photo }) => ({
     ...photo,
     url,
@@ -86,7 +86,7 @@ export async function listLibrary(
         return [...before.photos];
       }
       known.delete(url);
-      const photos = await loadLibraryPhotos(io, url);
+      const photos = await loadLibraryPhotos(io, url, stamp);
       if (stamp) known.set(url, { stamp, photos });
       arrived(photos);
       return photos;
@@ -123,7 +123,7 @@ export async function savePhotoChanges(
 /** Follow only this client's successful revisions; external changes still fail If-Match. */
 export function createPhotoWriter(io: PhotoStorage) {
   const revisions = confirmedRevisions<LibraryPhoto>();
-  return async (photo: LibraryPhoto, changes: PhotoChanges): Promise<LibraryPhoto> => {
+  const write = async (photo: LibraryPhoto, changes: PhotoChanges): Promise<LibraryPhoto> => {
     const source = revisions.latest(photo);
     const changed = changePhoto(source, changes);
     const result = await savePhotoChanges(io, source, changes);
@@ -139,4 +139,5 @@ export function createPhotoWriter(io: PhotoStorage) {
     }
     return revisions.confirm(source, { ...changed, etag });
   };
+  return Object.assign(write, { latest: revisions.latest });
 }

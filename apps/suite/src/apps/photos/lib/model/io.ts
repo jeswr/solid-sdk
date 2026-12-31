@@ -22,6 +22,7 @@ import type { DatasetCore } from "@rdfjs/types";
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
 import { isomorphic } from "rdf-isomorphic";
+import { completeRepresentation, mediaIndex } from "@/lib/media-references";
 import { isStrongEtag } from "@/lib/strong-etag";
 import { photoReferences } from "./references.js";
 import {
@@ -83,6 +84,8 @@ type WrittenPhoto = readonly [WrittenResource, WrittenResource, WrittenResource]
  */
 export type VerifyNewDocument = (url: string) => Promise<boolean>;
 export interface PhotoStorageOptions {
+  /** Shared only with the upload queue of this open library. */
+  references?: ReturnType<typeof mediaIndex>;
   /**
    * Checked on the containing container before every RDF document write (albums, trash,
    * edits). Required: a caller that cannot check must not get a writer.
@@ -120,8 +123,9 @@ export function photoStorage(
     throw new TypeError("Expected a storage container URL");
   const root = new URL("photos/", base).href;
   const scoped = createPodScopedFetch(root, { fetch });
+  const index = options.references ?? mediaIndex(root);
   const references = (urls: readonly string[], except?: string | ReadonlyMap<string, string>) =>
-    photoReferences(fetch, storage, urls, except);
+    photoReferences(fetch, storage, index, urls, except);
   /** Containers this client created and has not yet verified (owner-only access may be set up). */
   const fresh = new Set<string>();
   async function verified(check: VerifyDestination, container: string) {
@@ -154,7 +158,12 @@ export function photoStorage(
     }
   }
   async function read(url: string) {
-    return fetchRdf(documentUrl(url), { fetch: scoped, headers: { "cache-control": "no-cache" } });
+    const result = await fetchRdf(documentUrl(url), {
+      fetch: (input, init) => scoped(input, { ...init, cache: "no-store" }),
+      headers: { "cache-control": "no-cache" },
+    });
+    if (!completeRepresentation(result.response)) throw new PhotoIoError(url, 206);
+    return result;
   }
   async function put(url: string, body: BodyInit, contentType: string, precondition: Precondition) {
     const response = await scoped(documentUrl(url), {
@@ -231,6 +240,7 @@ export function photoStorage(
   }
   return {
     root,
+    referenceIndex: index,
     references,
     read,
     write,
@@ -241,8 +251,9 @@ export function photoStorage(
       const { dataset, etag } = await read(url);
       return { photo: parseStoredPhoto(url, dataset), dataset, etag };
     },
-    async loadPhotos(url: string) {
+    async loadPhotos(url: string, stamp?: string) {
       const { dataset, etag } = await read(url);
+      if (stamp) index.record(url, stamp, dataset);
       return { photos: parsePhotos(url, dataset, { tolerant: true }), etag };
     },
     async savePhoto(url: string, photo: Photo, precondition: Precondition) {

@@ -709,6 +709,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
             operation,
             session.webId,
             new Date().toISOString(),
+            writePhoto.latest(photo).etag,
           );
           if (!outcome.ok) {
             failures.push(outcome.error);
@@ -768,10 +769,10 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
       }
       return moving.then((ok) => ok && complete);
     },
-    [io, run, access, session.webId, restore, counting, offerUndo],
+    [io, run, access, session.webId, restore, counting, offerUndo, writePhoto],
   );
   const purge = useCallback(
-    (urls: string[]) => {
+    (urls: string[], reviewed?: ReadonlyMap<string, string>) => {
       const shown = new Map(snapshot.trash.map(({ url, etag }) => [url, etag]));
       const selected = new Set(urls);
       const patch: Patch = (s) => ({
@@ -784,6 +785,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
           urls,
           counting("Deleting", urls.length),
           shown,
+          reviewed,
         );
         const gone = new Set(purged);
         const items = snapshot.trash
@@ -887,7 +889,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
     const store = uploadStore(session.webId, session.storageUrl);
     const work = uploadWork({
       session,
-      options: { verifyDestination, verifyNewDocument },
+      options: { verifyDestination, verifyNewDocument, references: io.referenceIndex },
       verifyDestination,
       confirmWrite,
       photos: async () => {

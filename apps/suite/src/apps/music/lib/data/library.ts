@@ -10,7 +10,7 @@ import {
 } from "@jeswr/guarded-fetch";
 import { parseContainerMembers } from "@jeswr/ldp-container";
 import { containerExists } from "@/lib/existing-container";
-import { completeRepresentation } from "@/lib/media-references";
+import { completeRepresentation, listingStamps, type mediaIndex, type mediaReferences } from "@/lib/media-references";
 import { createConcurrentMapper } from "@/lib/parallel";
 import { type ContainerOwner, privateContainerCheck } from "@/lib/private-container";
 import { isStrongEtag } from "@/lib/strong-etag";
@@ -146,8 +146,31 @@ export async function loadLibrary(
   storage: string,
   report?: ReportMusicFailure,
   retained?: ReadonlyMap<string, MusicDocument>,
-  inspect?: (dataset: Store) => void,
 ): Promise<Library> {
+  const { dataset, documents } = await readDocuments(fetch, storage, report, retained);
+  const models = readLibrary(dataset);
+  const { tracks, albums, artists } = normalizeLibrary(models, musicRoot(storage));
+  return { tracks, models, documents, albums, artists };
+}
+
+/** Use the same traversal for cleanup, keeping raw references without
+ * reconstructing every playlist, artist and album per removed file. */
+export async function checkMusicReferences(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  index: ReturnType<typeof mediaIndex>,
+  used: ReturnType<typeof mediaReferences>,
+) {
+  await readDocuments(fetch, storage, undefined, undefined, { index, used });
+}
+
+async function readDocuments(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  report?: ReportMusicFailure,
+  retained?: ReadonlyMap<string, MusicDocument>,
+  inspect?: { index: ReturnType<typeof mediaIndex>; used: ReturnType<typeof mediaReferences> },
+) {
   const root = normalizePodBase(storage);
   const scoped = createPodScopedFetch(root, { fetch, maxRedirects: 0 });
   const dataset = new Store();
@@ -201,7 +224,12 @@ export async function loadLibrary(
     return loadMusic(async () => response, url);
   }
   /** Read a document and everything below it. Reads overlap; `collect` takes them in order. */
-  async function walk(url: string, depth = 0): Promise<Branch | undefined> {
+  async function walk(url: string, depth = 0, stamp?: string): Promise<Branch | undefined> {
+    const cached = inspect?.index.get(url, stamp);
+    if (cached && inspect) {
+      inspect.used.add(cached);
+      return undefined;
+    }
     let doc: MusicDocument | undefined;
     try {
       [doc] = await limited([url], read);
@@ -209,13 +237,16 @@ export async function loadLibrary(
       if (
         error instanceof RdfFetchError &&
         error.status === 404 &&
-        (depth === 0 || !report) &&
-        !(inspect && url === base)
+        (inspect ? url === integration : depth === 0 || !report)
       )
         return undefined;
       throw error;
     }
     if (!doc) return undefined;
+    if (inspect) {
+      inspect.used.add(inspect.index.record(url, stamp, doc.dataset));
+      if (!url.endsWith("/")) return undefined;
+    }
     const members: Member[] = [];
     if (url.endsWith("/")) {
       const children = parseContainerMembers(doc.dataset, url, { scope: root }).filter(
@@ -228,9 +259,10 @@ export async function loadLibrary(
         throw new ShownError(
           "Your music library has too many files or nested folders to read safely.",
         );
-      for (const { url: child } of children) {
+      const stamps = inspect ? listingStamps(doc.dataset, url) : undefined;
+      for (const { url: child, container } of children) {
         visited.add(child);
-        members.push({ url: child, branch: started(walk(child, depth + 1)) });
+        members.push({ url: child, branch: started(walk(child, depth + 1, container ? undefined : stamps?.get(child))) });
       }
     }
     return { url, doc, members };
@@ -266,10 +298,7 @@ export async function loadLibrary(
     report({ url: integration, error, area: "library" });
     retain(integration);
   }
-  inspect?.(dataset);
-  const models = readLibrary(dataset);
-  const { tracks, albums, artists } = normalizeLibrary(models, musicRoot(root));
-  return { tracks, models, documents, albums, artists };
+  return { dataset, documents };
 }
 
 /**

@@ -6,6 +6,8 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { isomorphic } from "rdf-isomorphic";
 import { binaryChunks } from "@/lib/matches-binary";
+import { mediaIndex } from "@/lib/media-references";
+import { mapConcurrent } from "@/lib/parallel";
 import { PrivateContainerError, privateContainerCheck } from "@/lib/private-container";
 import { openPodClient } from "@/lib/session/pod-client";
 import type { PodSession } from "@/lib/session/pod-session";
@@ -18,6 +20,7 @@ import { restorePlaylist } from "../../lib/data/playlists";
 import { ShownError } from "../../lib/errors";
 import { MusicWriteError, parseMusic, putConfirmed } from "../../lib/model";
 import { smartStore } from "../../lib/smart/saved";
+import type { DeletedFiles } from "../unfinished";
 import {
   type Copy,
   check,
@@ -27,10 +30,12 @@ import {
   filesRoot,
   TRASH_ID as ID,
   MAX_DESCRIPTION,
+  type PendingReceipt,
   readItem,
   type SavedItem,
   type TrashItem,
   tag,
+  trashIndex,
   unpack,
 } from "./item";
 
@@ -70,6 +75,8 @@ export function musicTrash(
   const { webId, storageUrl } = session;
   const root = musicRoot(storageUrl);
   const folder = `${root}trash/`;
+  const library = mediaIndex(filesRoot(storageUrl));
+  const trash = trashIndex();
   // A demo song is stored as a recipe. Keep that representation on both sides of a copy.
   const fetch: typeof globalThis.fetch =
     session.mode !== "demo"
@@ -170,6 +177,14 @@ export function musicTrash(
         throw error;
     }
   };
+  /** A pod may supply its strong validator only on GET. */
+  async function fileVersion(storage: StorageClient, url: string) {
+    const current = await head(storage, url);
+    if (!current || isStrongEtag(current.etag)) return current?.etag;
+    const saved = await storage.read(url, { revalidate: true, maxBytes: MAX_FILE });
+    await saved.body?.cancel();
+    return tag(saved.etag);
+  }
   async function clearCopies(storage: StorageClient, id: string, copies: Copy[]) {
     for (const [i, copy] of copies.entries()) await remove(storage, binary(id, i), copy.etag);
   }
@@ -268,6 +283,7 @@ export function musicTrash(
       throw new ShownError("The 30 days for this item have passed.");
     const deletion = await unpack(data);
     const parents = new Set<string>();
+    const restoredFiles = new Map<string, string>();
     async function destination(url: string) {
       const parent = new URL(".", url).href;
       if (!parents.has(parent)) {
@@ -285,11 +301,17 @@ export function musicTrash(
       active();
       const response = await fetch(input, init);
       active();
-      if (init?.method !== "PUT" || !putConfirmed(response.status)) return response;
       const url = input instanceof Request ? input.url : String(input);
+      if (init?.method !== "PUT" || !putConfirmed(response.status)) {
+        // createMusicBinary also accepts an identical file on a retry. It
+        // compares the bytes from this GET before returning successfully.
+        if ((init?.method ?? "GET") === "GET" && url.startsWith(filesRoot(storageUrl)) && response.ok)
+          restoredFiles.set(url, tag(response.headers.get("etag")));
+        return response;
+      }
       const body = init.body;
       if (body instanceof Blob) {
-        await confirmFile(storage, url, body, response.headers.get("etag"));
+        restoredFiles.set(url, await confirmFile(storage, url, body, response.headers.get("etag")));
       } else {
         check(typeof body === "string");
         const saved = await storage.read(url, { revalidate: true, maxBytes: MAX_DESCRIPTION });
@@ -326,7 +348,10 @@ export function musicTrash(
         if (there?.etag === copy.original) {
           await needed([url]);
           // A cleanup that already held the lock may have finished in the meantime.
-          if ((await head(storage, url))?.etag === copy.original) continue;
+          if ((await head(storage, url))?.etag === copy.original) {
+            restoredFiles.set(url, copy.original);
+            continue;
+          }
         }
         const source = binary(item.id, i);
         await prove(storage, source, true);
@@ -341,6 +366,11 @@ export function musicTrash(
       }
       active();
       await restoreTracks(restoring, storageUrl, deletion.data);
+      // Another device may finish a pending removal while the descriptions
+      // are being put back. Keep the backup if the published song lost a file.
+      await mapConcurrent([...restoredFiles], async ([url, version]) => {
+        if ((await fileVersion(storage, url)) !== version) throw new MusicWriteError(412, null);
+      });
     }
     return retire(storage, item, data).then(
       () => true,
@@ -396,74 +426,94 @@ export function musicTrash(
   /** A legacy queue entry may have lost the validators from its Trash record.
    * Older imports predate Trash. Only audio names identify their own bytes,
    * never the artwork or lyrics that happen to share their stem. */
-  async function finishPending(
-    id: string,
-    urls: readonly string[],
-    versions: Readonly<Record<string, string>>,
+  async function finishBatch(
+    entries: readonly Pick<DeletedFiles, "id" | "files" | "versions">[],
     warn: (urls: string[]) => void,
   ) {
-    // Even a saved validator cannot prove the backup still exists. Always
-    // recheck the record and its own copy before removing the last original.
-    const pinned: Record<string, string> = ID.test(id) ? {} : { ...versions };
-    const missing = urls.filter((url) => !pinned[url]);
-    const targets = new Set(urls);
-    const kept = new Set<string>();
-    let recorded: TrashItem | undefined;
-    if (missing.length) {
+    const pinned: Record<string, string> = {};
+    const receipts = new Map<string, PendingReceipt>();
+    const targets = new Set(entries.flatMap(({ files }) => files));
+    let opened: Promise<StorageClient> | undefined;
+    for (const { id, files, versions = {} } of entries) {
+      if (!files.length) continue;
+      const archived = ID.test(id);
+      const missing = [];
+      for (const url of files) {
+        // A song saved to Trash needs its own backup even with a local
+        // validator. An import or a replaced cover has no Trash entry.
+        const known = versions[url];
+        if (!archived && isStrongEtag(known)) pinned[url] = known;
+        else missing.push(url);
+      }
+      if (!missing.length) continue;
       try {
-        const storage = await client();
-        const saved = ID.test(id) ? await read(storage, id) : undefined;
-        const receipt = saved?.data;
-        recorded = saved?.item;
+        active();
+        const storage = await (opened ??= client());
+        const saved = archived ? await read(storage, id) : undefined;
+        const copies = new Map(saved?.data.copies.map((copy, index) => [copy.name, { copy, index }]));
+        const checked = new Set<string>();
         for (const url of missing) {
           try {
             const name = fileName(storageUrl, url);
-            if (!receipt) check(/^[a-f0-9]{32}\.\w+$/.test(name) && audioType(name, ""));
-            const current = await storage.read(url, { revalidate: true, maxBytes: MAX_FILE });
-            if (receipt || !isStrongEtag(current.etag)) await current.body?.cancel();
-            const version = tag(current.etag);
-            if (receipt) {
-              check(!receipt.restored && (!versions[url] || versions[url] === version));
-              const index = receipt.copies.findIndex(
-                (copy) => copy.name === name && copy.original === version,
-              );
-              const copy = receipt.copies[index];
-              check(copy);
-              const backup = binary(id, index);
-              await prove(storage, backup, true);
-              check((await head(storage, backup))?.etag === copy.etag);
+            if (saved) {
+              const current = await fileVersion(storage, url);
+              if (!current) {
+                targets.delete(url);
+                continue;
+              }
+              check(!saved.data.restored && (!versions[url] || versions[url] === current));
+              const source = copies.get(name);
+              check(source?.copy.original === current);
+              await prove(storage, binary(id, source.index), true);
+              checked.add(url);
+              pinned[url] = current;
             } else {
+              check(/^[a-f0-9]{32}\.\w+$/.test(name) && audioType(name, ""));
+              const current = await storage.read(url, { revalidate: true, maxBytes: MAX_FILE });
+              if (!isStrongEtag(current.etag)) await current.body?.cancel();
+              const version = tag(current.etag);
               const hash = sha256.create();
               check(current.body);
               for await (const bytes of binaryChunks(current.body)) hash.update(bytes);
               check(bytesToHex(hash.digest()).slice(0, 32) === name.slice(0, 32));
+              pinned[url] = version;
             }
-            pinned[url] = version;
           } catch (error) {
-            if (absent(error)) targets.delete(url);
+            if (absent(error) && !(await head(storage, url))) targets.delete(url);
           }
         }
+        if (saved && checked.size) receipts.set(id, { etag: saved.item.etag, files: checked });
       } catch {
         // No usable receipt. Missing versions remain pending.
       }
     }
     active();
+    const kept = new Set<string>();
     const left = await deleteUnused(
       fetch,
       storageUrl,
       [...targets],
       pinned,
       (url) => kept.add(url),
-      { webId, ...(recorded && { receipt: recorded }) },
+      { webId, library, trash, receipts, ...(session.active && { active: session.active }) },
     );
     for (const url of left) kept.add(url);
     if (kept.size) warn([...kept]);
     return left;
   }
+  function finishPending(
+    id: string,
+    files: readonly string[],
+    versions: Readonly<Record<string, string>>,
+    warn: (urls: string[]) => void,
+  ) {
+    return finishBatch([{ id, files, versions }], warn);
+  }
   return {
     save: (deletion: Deletion) => usingMusicFiles(storageUrl, () => save(deletion)),
     restore: (item: TrashItem) => usingMusicFiles(storageUrl, () => restore(item)),
     list,
+    finishBatch,
     finishPending,
   };
 }

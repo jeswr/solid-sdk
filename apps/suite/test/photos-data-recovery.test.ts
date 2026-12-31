@@ -257,6 +257,66 @@ describe("Photos recovery regressions", () => {
     expect((await s.pod.fetch(`${s.io.root}${path}`)).status).toBe(200);
     expect(result).toMatchObject({ ok: false, error: { removed: false } });
   });
+  it("keeps the live description when a successful Trash PUT saved nothing", async () => {
+    const s = setup();
+    const original = await photo(s);
+    s.fail.set(`PUT ${s.io.root}.trash/move.ttl`, 204);
+    const moved = await trashPhoto(s.io, original.url, "move", ACTOR, NOW);
+    expect((await s.io.loadPhoto(original.url)).photo?.contentUrl).toBe(original.contentUrl);
+    expect(moved.ok).toBe(false);
+  });
+  it("keeps the only description until the restore is readable", async () => {
+    const s = setup();
+    const original = await photo(s);
+    const copy = `${s.io.root}.trash/move.ttl`;
+    expect((await trashPhoto(s.io, original.url, "move", ACTOR, NOW)).ok).toBe(true);
+    s.fail.set(`PUT ${original.url}`, 204);
+    const restored = await restorePhoto(s.io, copy);
+    expect(s.pod.has(copy)).toBe(true);
+    expect(restored.ok).toBe(false);
+    s.fail.clear();
+    expect((await restorePhoto(s.io, copy)).ok).toBe(true);
+    expect((await s.io.loadPhoto(original.url)).photo?.contentUrl).toBe(original.contentUrl);
+  });
+  it("keeps an incomplete move recoverable if the tombstone was not saved", async () => {
+    const s = setup();
+    const original = await photo(s);
+    s.fail.set(`PUT ${original.url}`, 204);
+    expect((await trashPhoto(s.io, original.url, "move", ACTOR, NOW)).ok).toBe(false);
+    const [copy] = (await listTrash(s.io)).items;
+    expect(copy?.status).toBe("needs-recovery");
+    s.fail.clear();
+    expect((await resumeTrash(s.io, copy?.url as string)).ok).toBe(true);
+  });
+  it("lets a photo move to Trash even when its binary version is unavailable", async () => {
+    const s = setup();
+    const original = await photo(s);
+    s.noEtag.add(`HEAD ${original.contentUrl}`);
+    expect((await trashPhoto(s.io, original.url, "move", ACTOR, NOW)).ok).toBe(true);
+    const copy = `${s.io.root}.trash/move.ttl`;
+    expect((await purgePhoto(s.io, copy)).ok).toBe(false);
+    expect(s.pod.has(original.contentUrl)).toBe(true);
+    s.noEtag.clear();
+    expect((await purgePhoto(s.io, copy)).ok).toBe(true);
+  });
+  it.each(["original", "thumbnail"])("keeps a replacement %s made before the first purge", async (file) => {
+    const s = setup();
+    const original = await photo(s);
+    const copy = `${s.io.root}.trash/move.ttl`;
+    expect((await trashPhoto(s.io, original.url, "move", ACTOR, NOW)).ok).toBe(true);
+    const replacement = file === "original" ? original.contentUrl : original.thumbnailUrl as string;
+    await s.pod.fetch(replacement, { method: "PUT", body: "Another client's file" });
+    const next = photoDataStorage(s.pod.fetch, ROOT, { verifyDestination: ownerOnly });
+    const result = await purgePhotos(next, [copy]);
+    expect(await (await s.pod.fetch(replacement)).text()).toBe("Another client's file");
+    expect(result).toMatchObject({ purged: [], failures: [{ url: copy, error: { status: 412 } }] });
+    expect(s.pod.has(original.contentUrl)).toBe(true);
+    expect(s.pod.has(original.thumbnailUrl as string)).toBe(true);
+    expect((await listTrash(next)).items[0]?.record.state).toBeUndefined();
+    expect(await restorePhoto(next, copy)).toMatchObject({ ok: false, error: { status: 412 } });
+    expect((await next.loadPhoto(original.url)).photo).toBeUndefined();
+    expect(s.pod.has(copy)).toBe(true);
+  });
   it("leaves the original in place when another photo still needs it on purge", async () => {
     const s = setup();
     const original = await photo(s);
@@ -333,6 +393,37 @@ describe("Photos recovery regressions", () => {
     });
     expect(s.pod.has(copy)).toBe(true);
     expect(s.pod.has(original.contentUrl)).toBe(true);
+  });
+  it.each(["both", "thumbnail", "none", "changed", "denied"])("finishes an older interruption only for the remaining files explicitly reviewed (%s)", async (scenario) => {
+    const s = setup();
+    const original = await photo(s);
+    const copy = `${s.io.root}.trash/move.ttl`;
+    expect((await trashPhoto(s.io, original.url, "move", ACTOR, NOW)).ok).toBe(true);
+    const [entry] = (await listTrash(s.io)).items;
+    if (!entry?.etag) throw new Error("Missing claim");
+    await s.io.write(copy, buildTrash(copy, original, { ...entry.record, state: "purging" }), {
+      etag: entry.etag,
+    });
+    const thumb = original.thumbnailUrl as string;
+    if (scenario !== "both") await s.pod.fetch(original.contentUrl, { method: "DELETE" });
+    if (scenario === "none") await s.pod.fetch(thumb, { method: "DELETE" });
+    if (scenario === "denied") s.fail.set(`HEAD ${thumb}`, 403);
+    const [listed] = (await listTrash(s.io)).items;
+    if (!listed) throw new Error("Missing older record");
+    const shown = new Map([[copy, listed.etag]]);
+    if (scenario === "changed") await s.pod.fetch(thumb, { method: "PUT", body: "Another photo" });
+    if (scenario === "denied") s.fail.clear();
+    const result = await purgePhotos(s.io, [copy], undefined, shown, listed.reviewFiles);
+    if (scenario === "changed" || scenario === "denied") {
+      expect(result.purged).toEqual([]);
+      expect(s.pod.has(thumb)).toBe(true);
+      expect(s.pod.has(copy)).toBe(true);
+      return;
+    }
+    expect(result).toEqual({ failures: [], purged: [copy] });
+    expect(s.pod.has(copy)).toBe(false);
+    expect(s.pod.has(original.contentUrl)).toBe(false);
+    expect(s.pod.has(thumb)).toBe(false);
   });
   it.each([
     "items/photo.ttl",

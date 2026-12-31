@@ -270,8 +270,8 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
   const lastingFetch = useMemo(() => work.lastingFetch(session), [work, session]);
   const { files, trash } = useMemo(() => {
     const files = deletedFiles(session, {
-      finishPending: (id, urls, versions) =>
-        archive.finishPending(id, urls, versions, (kept) => {
+      finishBatch: (entries) =>
+        archive.finishBatch(entries, (kept) => {
           if (session.active?.() === false) return;
           const names = kept
             .slice(0, 3)

@@ -474,6 +474,32 @@ describe("in Music", () => {
   type Said = [string, { action: { label: string; onClick(): void } }];
   const offered = () => mocks.toast.mock.calls.at(-1) as Said;
 
+  it("reads the library once for all expired offers and leaves the current Undo and failed files alone", async () => {
+    const { pod } = await pods();
+    const key = `music:deleted-files:1:${JSON.stringify([webId, root])}`;
+    const file = (id: string) => `${musicRoot(root)}files/${id}.mp3`;
+    const entries = [];
+    for (const id of ["first", "failed", "last", "offered"]) {
+      const url = file(id);
+      const put = await pod.fetch(url, { method: "PUT", body: id, headers: { "content-type": "audio/mpeg" } });
+      entries.push({ id, at: id === "offered" ? Date.now() : 0, files: [url], versions: { [url]: put.headers.get("etag") } });
+    }
+    localStorage.setItem(key, JSON.stringify(entries));
+    let reads = 0;
+    const send: Http = async (input, init) => {
+      if (String(input) === musicRoot(root) && init?.cache === "no-store") reads++;
+      if (String(input) === file("failed") && method(init) === "DELETE") return new Response(null, { status: 503 });
+      return pod.fetch(input, init);
+    };
+    await open(null, send);
+    await until(() => expect(JSON.parse(localStorage.getItem(key) ?? "[]")).toEqual([entries[1], entries[3]]));
+    expect(pod.has(file("first"))).toBe(false);
+    expect(pod.has(file("last"))).toBe(false);
+    expect(pod.has(file("offered"))).toBe(true);
+    expect(pod.has(file("failed"))).toBe(true);
+    expect(reads).toBe(1);
+  });
+
   it("keeps a long cleanup warning short enough to hear and check on a phone", async () => {
     const { pod } = await pods();
     const files = Array.from({ length: 23 }, (_, i) => `${musicRoot(root)}files/song-${i}.lrc`);

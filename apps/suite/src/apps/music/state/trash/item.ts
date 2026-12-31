@@ -1,8 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 /** Only documents that belong to the music library can be put back from Trash. */
 import { normalizePodBase, podScopedUrl, readBoundedText } from "@jeswr/guarded-fetch";
-import { readContainerMembers } from "@jeswr/ldp-container";
-import { completeRepresentation, matchMediaFiles } from "@/lib/media-references";
+import { completeRepresentation, documentIndex, matchingPaths, type mediaIndex, mediaListing, mediaPath, mediaPaths } from "@/lib/media-references";
 import { mapConcurrent } from "@/lib/parallel";
 import { isStrongEtag } from "@/lib/strong-etag";
 import type { RemovedTracks } from "../../lib/data/catalog";
@@ -141,9 +140,25 @@ export function readItem(storage: string, owner: string, id: string, body: strin
   return validate(storage, owner, id, JSON.parse(body));
 }
 
+export interface PendingReceipt {
+  readonly etag: string;
+  readonly files: ReadonlySet<string>;
+}
+
+type TrashReferences = {
+  etag: string | null;
+  restored: boolean;
+  paths: Set<string>;
+  copies: Map<string, { copy: Copy; index: number }>;
+};
+export const trashIndex = () => documentIndex<TrashReferences>(16 * 1024 * 1024);
+
 export interface TrashCheck {
   readonly webId: string;
-  readonly receipt?: Pick<TrashItem, "id" | "etag">;
+  readonly receipts?: ReadonlyMap<string, PendingReceipt>;
+  readonly library?: ReturnType<typeof mediaIndex>;
+  readonly trash?: ReturnType<typeof trashIndex>;
+  readonly active?: () => boolean;
 }
 
 /** A playlist can still need its artwork after deletion. A deleted song only
@@ -166,53 +181,91 @@ export async function neededInTrash(
     }
     return response;
   };
-  const members = await readContainerMembers(fresh, folder, { scope: folder, signal });
+  const members = await mediaListing(fresh, folder, signal);
   const held = new Set<string>();
-  const records = (members ?? []).filter(
+  const records = members.filter(
     ({ url }) => url.endsWith(".json") && TRASH_ID.test(url.slice(folder.length, -5)),
   );
-  check(records.length <= 1_000);
-  const receipt = account?.receipt;
-  if (receipt) check(records.some(({ url }) => url === `${folder}${receipt.id}.json`));
-  const targets = new Set(files);
-  const matches = matchMediaFiles(files);
+  check(records.length <= 50_000);
+  const required = new Map(account?.receipts);
+  const matches = matchingPaths(files);
+  const backups = new Map<string, { record: string; etag: string; url: string; version: string }[]>();
   let budget = 64 * 1024 * 1024;
-  await mapConcurrent(
-    records,
-    async ({ url }) => {
-      const id = url.slice(folder.length, -5);
-      const response = await fresh(url);
-      check(response.ok);
-      const body = await readBoundedText(response, MAX_DESCRIPTION, signal);
-      budget -= new TextEncoder().encode(body).length;
-      check(budget >= 0);
-      const raw: SavedItem = JSON.parse(body);
-      check(typeof raw?.owner === "string");
-      const saved = validate(storage, account?.webId ?? raw.owner, id, raw);
-      if (receipt?.id === id)
-        check(!saved.restored && response.headers.get("etag") === receipt.etag);
-      if (saved.restored) return;
-      const references = new Set<string>();
+  async function read(url: string, stamp: string | undefined, id: string) {
+    const response = await fresh(url);
+    check(response.ok);
+    const body = await readBoundedText(response, MAX_DESCRIPTION, signal);
+    const size = new TextEncoder().encode(body).length;
+    budget -= size;
+    check(budget >= 0);
+    const raw: SavedItem = JSON.parse(body);
+    check(typeof raw?.owner === "string");
+    const saved = validate(storage, account?.webId ?? raw.owner, id, raw);
+    const paths = new Set<string>();
+    const copies = new Map<string, { copy: Copy; index: number }>();
+    if (!saved.restored) {
+      const base = filesRoot(storage);
       for (const doc of saved.documents ?? []) {
         signal.throwIfAborted();
-        for (const file of matches(await parseMusic(doc.data, doc.url))) references.add(file);
+        for (const path of mediaPaths(await parseMusic(doc.data, doc.url), base)) paths.add(path);
       }
-      const copies = new Map(
-        saved.copies.map((copy, index) => [filesRoot(storage) + copy.name, { copy, index }]),
-      );
-      for (const file of copies.keys()) if (targets.has(file)) references.add(file);
-      for (const file of references) {
-        const entry = copies.get(file);
-        if (entry && entry.copy.original === pinned[file]) {
-          const backup = await fresh(`${folder}${id}-${entry.index}.bin`, { method: "HEAD" });
-          if (backup.ok && backup.headers.get("etag") === entry.copy.etag) continue;
+      for (const [index, copy] of saved.copies.entries()) {
+        paths.add(mediaPath(base + copy.name));
+        copies.set(base + copy.name, { copy, index });
+      }
+    }
+    const result = { etag: response.headers.get("etag"), restored: !!saved.restored, paths, copies };
+    account?.trash?.set(url, stamp, result, size);
+    return result;
+  }
+  async function unchanged(url: string, version: string) {
+    const current = await fresh(url, { method: "HEAD" });
+    if (!current.ok) return false;
+    const etag = current.headers.get("etag");
+    if (isStrongEtag(etag)) return etag === version;
+    const response = await fresh(url);
+    void response.body?.cancel();
+    return response.ok && response.headers.get("etag") === version;
+  }
+  await mapConcurrent(
+    records,
+    async ({ url, stamp }) => {
+      const id = url.slice(folder.length, -5);
+      const receipt = required.get(id);
+      required.delete(id);
+      const known = !receipt && account?.trash?.get(url, stamp);
+      const saved = known || await read(url, stamp, id);
+      if (receipt && (saved.restored || saved.etag !== receipt.etag))
+        for (const file of receipt.files) held.add(file);
+      if (saved.restored) return;
+      for (const file of matches(saved.paths)) {
+        const entry = saved.copies.get(file);
+        // Reimports can reuse a name with a new validator. An older
+        // deletion needs its own verified backup, not the newer version.
+        if (entry && isStrongEtag(saved.etag) && (!receipt?.files.has(file) || entry.copy.original === pinned[file])) {
+          const backup = `${folder}${id}-${entry.index}.bin`;
+          if (await unchanged(backup, entry.copy.etag)) {
+            const checks = backups.get(file) ?? [];
+            checks.push({ record: url, etag: saved.etag, url: backup, version: entry.copy.etag });
+            backups.set(file, checks);
+            continue;
+          }
         }
         held.add(file);
       }
     },
     4,
   );
-  return held;
+  for (const { files } of required.values()) for (const file of files) held.add(file);
+  return async (file: string) => {
+    if (held.has(file)) return true;
+    // A restore or expiry can remove the backup while the live library
+    // is being read. Confirm both versions immediately before DELETE.
+    for (const copy of backups.get(file) ?? []) {
+      if (!(await unchanged(copy.record, copy.etag)) || !(await unchanged(copy.url, copy.version))) return true;
+    }
+    return false;
+  };
 }
 
 export async function describe(
