@@ -14,7 +14,8 @@ import {
   readGroupsIndex,
   readPeopleIndex,
 } from "../../src/apps/contacts/lib/model/data";
-import { TaskItem } from "../../src/apps/tasks/lib/model/task";
+import { TypeRegistration } from "../../src/apps/contacts/lib/model/discovery";
+import { TaskItem, taskDetails } from "../../src/apps/tasks/lib/model/task";
 import { TaskTracker } from "../../src/apps/tasks/lib/model/tracker";
 import { decodeRef, encodeRef } from "../../src/lib/refs";
 import {
@@ -103,6 +104,13 @@ async function privateLink(os: Page, kind: string) {
   if (!link) throw new Error(`SolidOS found no registration for ${kind}`);
   expect(links.filter((link) => link.scope !== "private")).toEqual([]);
   await stillPrivate(os, [link.index]);
+  // The pane's tick comes from its store. Check the saved link independently, typed or not.
+  const graph = await readTriples(os, link.index);
+  const saved = [...graph].some(({ subject }) => {
+    const entry = new TypeRegistration(subject, graph, DataFactory);
+    return entry.classes.has(kind) && [entry.instance, entry.container].includes(link.address);
+  });
+  expect(saved, `The private index links to ${link.address}`).toBe(true);
   return link;
 }
 
@@ -150,7 +158,8 @@ test("A name edited in SolidOS appears in the Suite and can be changed there", a
   await openProfileInSolidOS(os, webId);
   const heading = os.getByRole("heading", { level: 1 });
   await expect(heading).toHaveText(person.name);
-  const check = await preserve(os, [webId], { subject: webId, fields: [`${NS.VCARD}fn`] });
+  const urls = [webId, `${documentUrl(webId)}.acl`, `${person.storage}.acl`];
+  const check = await preserve(os, urls, { subject: webId, fields: [`${NS.VCARD}fn`] });
   await os.getByRole("button", { name: "Edit", exact: true }).click();
   const editor = os.getByRole("dialog", { name: "Edit Heading" });
   await editor.getByRole("textbox", { name: "Full Name" }).fill("Robin Grove");
@@ -165,7 +174,7 @@ test("A name edited in SolidOS appears in the Suite and can be changed there", a
   await suite.getByRole("button", { name: "Next", exact: true }).click();
   const name = suite.getByRole("textbox", { name: "Your name", exact: true });
   await expect(name).toHaveValue("Robin Grove");
-  const checkAgain = await preserve(os, [webId], {
+  const checkAgain = await preserve(os, urls, {
     subject: webId,
     fields: [`${NS.VCARD}fn`, `${NS.FOAF}name`],
   });
@@ -382,8 +391,14 @@ test("A task in a Suite project can be renamed in SolidOS and reopened in Tasks"
 
   const { address, index } = await privateLink(os, trackerClass);
   const tracker = await listedProject(os, address);
+  const url = decodeRef(ref);
+  await stillPrivate(os, [tracker, url]);
+  expect(taskDetails(url, await readTriples(os, url))).toMatchObject({
+    title: "Pick apples",
+    project: tracker,
+  });
   const issue = await listedTask(os, tracker, index, "Pick apples");
-  expect(documentUrl(issue.id)).toBe(documentUrl(decodeRef(ref)));
+  expect(documentUrl(issue.id)).toBe(documentUrl(url));
   await issue.link.click();
   const title = fieldFor(issue.pane, `${NS.DC}title`);
   await expect(title).toHaveValue("Pick apples");
@@ -413,10 +428,9 @@ test("A tracker and task made in SolidOS can be found and edited in Tasks", asyn
 
   await signIn(suite, person);
   await suite.goto("/tasks/inbox");
+  await expect(button(suite, "New project")).toBeEnabled({ timeout: 60_000 });
   const project = suite.getByRole("link", { name: /^Nursery\b/ });
-  await expect(project, "Tasks lists the privately registered tracker").toBeVisible({
-    timeout: 60_000,
-  });
+  await expect(project, "Tasks lists the privately registered tracker").toBeVisible();
   await project.click();
   await task(suite, "Plant herbs").click();
   const title = box(suite.locator(".tsk-detail"), "Task title");

@@ -1,8 +1,8 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
-// People with real accounts and pods on the live harness's Solid server. Nothing here injects a
-// session: signing in always goes through the suite's own button and the server's login page.
+// People with real accounts and pods on the live harness's Solid server. Sign in through
+// each app's own button and the server's login page.
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import {

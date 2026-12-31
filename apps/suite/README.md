@@ -193,8 +193,8 @@ time, takes one of them offline or closes their tab, and takes their access away
 subscribe to this server's notifications (it answers 401), so an open item is looked at every 3
 seconds.
 
-`SUITE_E2E_PHONE=1` runs the same journeys on a phone's screen (390 by 844) with touch; they
-run nightly. Where the phone layout reaches something another way, such
+`SUITE_E2E_PHONE=1` runs the phone journeys on a 390 by 844 screen with touch. They run
+nightly. Where the phone layout reaches something another way, such
 as Share in a menu, the journey takes that way under `PHONE` (`e2e/live/people.ts`).
 
 `accounts.spec.ts` repeats signing in and saving over the ways an account can be set up: several
@@ -224,7 +224,8 @@ Asking for access is on by default. `NEXT_PUBLIC_SUITE_CAPS='{"accessRequests":f
 
 After `pnpm run build:live`, run `pnpm run test:e2e:live e2e/live/solidos.spec.ts --trace off`.
 The Suite and SolidOS sign in separately to the same new pod. The journeys check contacts,
-tasks, chat and the profile name in both apps and read the saved triples back from the server.
+tasks, chat and the profile name in both apps. They read the saved triples back from the
+server to check the links, access rules and data that each edit must keep.
 They run on desktop Chromium with the default CSS 7 path pods and WAC, locally and in the
 nightly and manual live shards. Pull requests leave them out.
 
