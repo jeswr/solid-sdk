@@ -153,7 +153,7 @@ table. A value that the table does not list for a gate is a defect.
 |---|---|---|---|---|---|
 | Inbound | Admit | `admit` | `pass` | Final | CORE-C-2 |
 | Inbound | Ask for more | `ask-more` | `ask-more` | Final for this message. The reply is a `challenge`. The answer is a new message and a new gate run | CORE-C-3, CORE-IN-8, CORE-IN-10, CORE-IN-20, CORE-IN-21 |
-| Inbound | Refuse | `refuse` | `fail` | Final | CORE-C-3, and any `fail` |
+| Inbound | Refuse | `refuse` | `fail` | Final for this gate run. A competing acceptance can receive a provisional reply under Commitments §4 | CORE-C-3, and any `fail`. §5.2 also allows this outcome when `conversation` gives `indeterminate` |
 | Inbound | Hold for the principal | `ask-principal` | `ask-principal` | A hold (CORE-C-7) | CORE-IN-19 and CORE-IN-22 only |
 | Outbound | Go | `go` | `pass` | Final | CORE-C-2 |
 | Outbound | Step-up authorization | `ask-principal` | `ask-principal` | A hold (CORE-C-7). It is the outcome of this gate run and is not final for the action | CORE-C-3, CORE-OUT-7, CORE-OUT-8, CORE-OUT-15 |
@@ -268,24 +268,24 @@ because the gate records no `decision` and no verdict for it.
   anything but what the sender says. The record MUST show the hold, its reason code, the
   question, who was asked and the answer. After a yes the subject is evaluated again from the
   start, in a new gate run, and that run decides the outcome. Everything is judged as it stands
-  when that run starts, the time window of a held message included: a held message whose window
-  has closed by then is refused with `expired`, and an approval or mandate that has lapsed no
-  longer passes (CORE-S-2). After a no the gate records a `decision` with the outcome refuse
-  for a message and stop for an action, with `approval-denied`, in a new gate run that holds
-  that one decision. A hold MUST end: when no answer arrives in the time the rule or the
-  mandate allows, the outcome is the same as after a no. Two other things end a hold before an
-  answer. When the principal stops the agent, every hold that is waiting ends, with
-  `stopped-by-principal`. When the other party validly withdraws the offer that the question is
-  about, the hold ends with `status-withdrawn`. In both cases the gate records the same single
-  `decision`, refuse for a message or stop for an action, in a new gate run, and the entry
-  names the question it closes. A withdrawal that the gate has not admitted closes nothing.
-  After a stop, no reply to the held message is sent (CORE-E-11). An answer that arrives later
-  is not an approval and MUST NOT be used as one, even after the principal starts the agent
-  again. If the same subject is evaluated again, that is a new evaluation, and it needs a new
-  approval where one is required. So a held action has two decisions over its life: the step-up
-  authorization, then go or stop. A held message has the hold, then admit, ask for more or
-  refuse. (CORE-C-6 is a recommendation in the reference architecture. The number is not
-  reused.)
+  when that run starts, the time window of a held message included: a held message whose
+  window has closed by then is refused with `expired` unless CORE-IN-2 permits its late
+  admission, and an approval or mandate that has lapsed no longer passes (CORE-S-2). After a
+  no the gate records a `decision` with the outcome refuse for a message and stop for an
+  action, with `approval-denied`, in a new gate run that holds that one decision. A hold MUST
+  end: when no answer arrives in the time the rule or the mandate allows, the outcome is the
+  same as after a no. Two other things end a hold before an answer. When the principal stops
+  the agent, every hold that is waiting ends, with `stopped-by-principal`. When the other
+  party validly withdraws the offer that the question is about, the hold ends with
+  `status-withdrawn`. In both cases the gate records the same single `decision`, refuse for a
+  message or stop for an action, in a new gate run, and the entry names the question it
+  closes. A withdrawal that the gate has not admitted closes nothing. After a stop, no reply
+  to the held message is sent (CORE-E-11). An answer that arrives later is not an approval and
+  MUST NOT be used as one, even after the principal starts the agent again. If the same
+  subject is evaluated again, that is a new evaluation, and it needs a new approval where one
+  is required. So a held action has two decisions over its life: the step-up authorization,
+  then go or stop. A held message has the hold, then admit, ask for more or refuse. (CORE-C-6
+  is a recommendation in the reference architecture. The number is not reused.)
 - **CORE-C-5.** Every verdict MUST carry a reason code from the registry in section 9 of
   Answerable Core and MUST identify the rule that decided it, when a rule did. A code that
   a profile adds is carried as CORE-X-2a says: the verdict carries the code the message
@@ -338,14 +338,16 @@ next in the exchange.
      proposal.
   5. `terms-digest-mismatch` applies when a proposal's digest differs from its terms or an
      acceptance's digest differs from the open offer.
-  6. `no-agreement` applies when an invocation names an agreement absent from or different from
-     the one in the exchange.
+  6. `no-agreement` applies when an invocation names an agreement absent from or different
+     from the one in the exchange. The absence of an agreement in effect does not fail this
+     check for an otherwise fitting request for a step under either agreement in a pending
+     replacement or early end. Apply the waiting and reevaluation rule in Commitments §4.
   7. `protocol-violation` applies to any other misfit, including exceeding the per-conversation
      message limit.
 
-  Once the earlier fit rules and the challenge binding pass, an answer evaluated at or after the
-  outstanding challenge's deadline gives `expired` where CORE-M-15 applies. Apply the same
-  deadline when evaluation resumes after a hold.
+  After items 1 through 6 and the challenge-binding rules, and before item 7, an answer
+  evaluated at or after the outstanding challenge's deadline gives `expired` where CORE-M-15
+  applies. Apply the same order when evaluation resumes after a hold.
 
   For a proposal whose link and round otherwise fit, apply the profile's round limit before the
   per-conversation message limit.
@@ -358,7 +360,7 @@ next in the exchange.
 - *Indeterminate.* Under `signed-offer-acceptance` 0.2, after integrity passes and before the
   fit-failure list is applied, a different acceptance from the verified offeree gives
   `indeterminate` with `missing-context` while a live decision on an acceptance of the same
-  unsettled offer is pending, including after the offer's deadline. This ends the new
+  unsettled offer is pending, including at or after the offer's deadline. This ends the new
   acceptance's run with `refuse`. Commitments §4 governs the provisional reply.
 
 - *Replies.* An otherwise reply-eligible signed opening under a free identifier may receive a
@@ -389,26 +391,27 @@ next in the exchange.
   not its rule for signed messages.
 - **CORE-IN-2.** The receiver MUST refuse a message outside its time window, a message whose
   identifier it has already seen with different content, and a message addressed to someone
-  else. The time window does not bar an otherwise admissible final answer from the verified
-  offeror to the exact recorded `accept`, where the commitments profile allows late admission.
+  else. After its time window closes, an otherwise admissible final answer from the verified
+  offeror to the exact recorded `accept` may be admitted where the commitments profile permits
+  it.
 - **CORE-IN-2a. A message identifier seen before.** A receiver keeps the replay key, message
   digest and reply for each evaluated message at least until its time window closes.
-  [Commitments §4](18-commitments.md#signed-offer-acceptance) governs retention and fresh
-  evaluation for competing acceptances under `signed-offer-acceptance` 0.2. The **replay key**
-  is the pair of the sender the proof establishes and the message identifier (CORE-M-2). A
-  public request has no sender, and its replay key is the identifier alone, in a space kept
-  apart from every named sender's. The digest is the digest of the message as a structured
-  document (MW-18): over the signed bytes without the proof under `jws`, and over the
-  canonical graph without the proof graph under `data-integrity`. For a public request it is
-  the digest of the whole document in the canonical form of the configuration's authenticity
-  profile. Two deliveries are identical when the replay key and that digest are equal. The
-  proof value is not compared, and a copy written out again in a form MW-16 allows is
-  identical. The proof is checked first where there is one, then the audience, then the time
-  window, then the replay key: a delivery whose proof does not verify fails as any message
-  does and is not a retry, and a delivery meant for another agent fails with `wrong-audience`.
-  After proof and audience checks, a delivery outside its time window fails with `expired`
-  unless the late-final-answer exception in CORE-IN-2 applies. Apply the replay check after
-  this time-window decision. There are three cases.
+  [Commitments §4](18-commitments.md#signed-offer-acceptance) governs retention for competing
+  acceptances under `signed-offer-acceptance` 0.2, and fresh evaluation of one that has no
+  final answer. The **replay key** is the pair of the sender the proof establishes and the
+  message identifier (CORE-M-2). A public request has no sender, and its replay key is the
+  identifier alone, in a space kept apart from every named sender's. The digest is the digest
+  of the message as a structured document (MW-18): over the signed bytes without the proof
+  under `jws`, and over the canonical graph without the proof graph under `data-integrity`.
+  For a public request it is the digest of the whole document in the canonical form of the
+  configuration's authenticity profile. Two deliveries are identical when the replay key and
+  that digest are equal. The proof value is not compared, and a copy written out again in a
+  form MW-16 allows is identical. The proof is checked first where there is one, then the
+  audience, then the time window, then the replay key: a delivery whose proof does not verify
+  fails as any message does and is not a retry, and a delivery meant for another agent fails
+  with `wrong-audience`. For a signed delivery, apply the opening and closing rules of MW-13a,
+  with the late-final-answer exception in CORE-IN-2. Apply the replay check after this
+  time-window decision. There are three cases.
   1. *First delivery.* The identifier has not been seen. The message is evaluated.
   2. *Identical retry.* The replay key has been seen and the digest is the same. The
      message is not evaluated again. The inbound gate gives no verdict and no outcome for
@@ -985,7 +988,10 @@ versions keep their prior rules (CORE-L-15).
   check list, a retained acceptance holds back a competing acceptance only while a live decision
   on it is pending. Under `signed-offer-acceptance` 0.2 the reference engine retains the replay
   identity of a competing acceptance under either check list, and under configurations without a
-  check-list pin. An identical repeat is evaluated afresh.
+  check-list pin. If the competing `accept` has no final answer, evaluate an identical
+  redelivery afresh and give the answer then due. If it has a final answer, resend it or
+  reproduce the same refusal under the settled-offer rule, without a new inbound verdict or
+  outcome.
 - The reference engine does not yet follow the Core revision of 30 December 2026 for a later
   `describe`, for notices about one, for an exchange that both sides open at once, and for an
   exchange that has only been silent.

@@ -255,17 +255,18 @@ treats them.
   fields. Otherwise neither offer can be accepted, and either party MAY make a new offer in a
   new conversation. An offer that does not stand has no effect and needs no reply. Its sender
   MAY counter the one that stands.
-- **CORE-M-15. Answering a challenge.** An `invoke` answering a challenge MUST copy `needs.id`
-  and `needs.nonce` into `body.challenge` from the receiver's outstanding challenge to that
-  invocation in the same conversation. Apart from these, its operation, purpose, basis and input
-  MUST stay the same, except for what the challenge asks to change. A challenge that asks for a
-  stronger approval asks for new approval evidence and for no other change. The answer is a new
-  message with its own identifier and time window. After checking integrity and handling any
-  redelivery under the applicable rules, for a fresh answer that satisfies the applicable
-  conversation and challenge-binding rules, the receiver MUST check the challenge deadline
-  stated in `needs` on its own clock, both on evaluation and on resumption after a hold. At or
-  after that deadline it MUST refuse the answer with `expired`. The same holds for a `deliver`
-  that corrects another after a challenge.
+- **CORE-M-15. Answering a challenge.** A `challenge` to an `invoke` MUST give its `needs`
+  node an IRI. An `invoke` answering a challenge MUST copy `needs.id` and `needs.nonce` into
+  `body.challenge` from the receiver's outstanding challenge to that invocation in the same
+  conversation. Apart from these, its operation, purpose, basis and input MUST stay the same,
+  except for what the challenge asks to change. A challenge that asks for a stronger approval
+  asks for new approval evidence and for no other change. The answer is a new message with its
+  own identifier and time window. After checking integrity and handling any redelivery under
+  the applicable rules, for a fresh answer that satisfies the applicable conversation and
+  challenge-binding rules, the receiver MUST check the challenge deadline stated in `needs` on
+  its own clock, both on evaluation and on resumption after a hold. At or after that deadline
+  it MUST refuse the answer with `expired`. The same holds for a `deliver` that corrects
+  another after a challenge.
 - **CORE-M-16. What a receipt reports.** A `receipt` MUST identify one subject as its profile
   defines. It acknowledges an `accept` only if it is admitted as the verified offeror's answer
   to that exact `accept` under the commitments profile. A receipt for performance alone never
@@ -292,18 +293,18 @@ on.
   established. *Integrity:* the message is intact, is inside its time window, is meant for this
   agent or for anyone, and is not a changed copy of a message already seen, and the key that
   signed it was found through the identity profile in force and not taken from the message
-  alone. The time window does not bar an otherwise admissible final answer from the verified
-  offeror to the exact recorded `accept`, where the commitments profile allows late admission.
-  *Source:* for each claim the agent will rely on, the source is accepted as an authority for
-  that kind of claim, about that subject, for the current purpose. *Representation and
+  alone. After its time window closes, an otherwise admissible final answer from the verified
+  offeror to the exact recorded `accept` may be admitted where the commitments profile permits
+  it. *Source:* for each claim the agent will rely on, the source is accepted as an authority
+  for that kind of claim, about that subject, for the current purpose. *Representation and
   authority:* where the sender acts for a principal, its authority traces back to that
   principal, covers the requested action, purpose and recipient, and has not expired or been
   withdrawn. A `refuse`, `unsupported` or `indeterminate` that carries no claim or data and
-  withdraws no offer needs no authority and has only the effect CORE-M-12 allows. A mandate that
-  comes with it gives no authority, and the agent MUST NOT keep it as one. *Terms:* the agent
-  can keep every prohibition and every duty in the terms attached to the content, and those
-  terms allow the use it intends. *Fitness:* each item is good enough for the task, which means
-  fresh enough, produced in an acceptable way, sure enough and complete enough.
+  withdraws no offer needs no authority and has only the effect CORE-M-12 allows. A mandate
+  that comes with it gives no authority, and the agent MUST NOT keep it as one. *Terms:* the
+  agent can keep every prohibition and every duty in the terms attached to the content, and
+  those terms allow the use it intends. *Fitness:* each item is good enough for the task,
+  which means fresh enough, produced in an acceptable way, sure enough and complete enough.
 - **CORE-E-1a. Public requests.** A public request (CORE-M-13) is the one case in which an
   agent admits content from a message that has no proof. Before it does, it MUST establish
   that the configuration the header names allows a request of this kind without a proof,
@@ -819,17 +820,17 @@ registry: `unsigned-public-request`, in the Pass group, with the IRI
 no proof was accepted as a public request under CORE-E-1a: its form, time window, audience
 and identifier were checked, and nothing was established about its sender or about
 alteration on the way. The published registry (`reason-codes/0.1`) and `public-read/0.1`
-are fixed and are not edited. The code joins the table in the next version of the
-registry, and a public read configuration, `public-read/0.2`, pins that version. Codes of
-the Pass group are recorded and never sent (CORE-X-2a, CORE-X-4), so no version of the
-message context needs to define it: the message context defines no Pass code today, and
-`intact` is recorded without it. The requirement of CORE-E-1a to record this code binds
-under a configuration that pins a registry version that lists it. Under `public-read/0.1`
-the pinned registry has no code that says what CORE-E-1a requires, so no implementation
-can meet that part of CORE-E-1a under that version. An implementation there records the
-nearest code its pinned registry gives, and its claim says that the recording rule of
-CORE-E-1a is not met (CF-10). The rest of CORE-E-1a applies under every version. The
-code's IRI sits beside the IRIs of the group concepts, such as
+are fixed and are not edited. `unsigned-public-request` is outside the published registry
+through reason codes 0.2. The recording requirement applies when a public-read configuration
+fixes a registry version that lists it. Codes of the Pass group are recorded and never sent
+(CORE-X-2a, CORE-X-4), so no version of the message context needs to define it: the message
+context defines no Pass code today, and `intact` is recorded without it. The requirement of
+CORE-E-1a to record this code binds under a configuration that pins a registry version that
+lists it. Under `public-read/0.1` the pinned registry has no code that says what CORE-E-1a
+requires, so no implementation can meet that part of CORE-E-1a under that version. An
+implementation there records the nearest code its pinned registry gives, and its claim says
+that the recording rule of CORE-E-1a is not met (CF-10). The rest of CORE-E-1a applies under
+every version. The code's IRI sits beside the IRIs of the group concepts, such as
 `https://answerableagents.org/ns/reason-codes/pass`; a code is never given a group's name.
 
 A question that is established carries a code from the Pass group, so that every entry for a
@@ -994,6 +995,9 @@ configuration versions keep their prior Core rules (CORE-L-15).
 
 - Section 9 adds the pass code `fits-conversation`, for the inbound check `conversation` of
   Answerable Decision Semantics. It is in version 0.2 of the reason codes.
+- As an exception to CORE-X-2, reason codes 0.2 extends `intact` to otherwise intact final
+  answers admitted late. A configuration that selects `signed-offer-acceptance` 0.2 MUST fix
+  core reason codes 0.2.
 - CORE-M-14 is new. It says what opens a conversation, that a party can ask for a description
   later, and what happens when two first offers cross.
 - CORE-M-15 is new. It says how an `invoke` answers a challenge and sets the deadline for that
