@@ -59,6 +59,7 @@ const RULE_KIND = AWP + "policyRuleKind";
 const NATIVE_ID = AWP + "recordIdentifier";
 const APPROVALS = AWP + "policyApprovals";
 const LIMIT = AWP + "policyLimit";
+const TERM_LIMITS = AWP + "policyTermLimits";
 const POSITION = SCHEMA + "position";
 /** What `augmentRule` states beside the ODRL terms; `decodeRule` and `decodeConstraint` read it. */
 const NATIVE_TERMS = [
@@ -70,6 +71,7 @@ const NATIVE_TERMS = [
   NATIVE_ID,
   APPROVALS,
   LIMIT,
+  TERM_LIMITS,
   POSITION,
 ];
 const { namedNode, literal, quad } = DataFactory;
@@ -79,6 +81,7 @@ type NativeRule = Omit<OdrlRule, "action" | "duties"> & {
   readonly duties?: readonly NativeDuty[];
   readonly approvals?: import("../../gates/approvals.js").ApprovalsRule;
   readonly limit?: Json;
+  readonly termLimits?: Json;
 };
 type NativeDuty = Omit<OdrlDuty, "action"> & { readonly action: NativeAction };
 export type NativePolicy = Omit<OdrlPolicy, "permissions" | "prohibitions" | "obligations"> & {
@@ -236,6 +239,7 @@ function augmentRule(
     if (rule.approvals !== undefined)
       node.putValue(APPROVALS, approvalsRuleSchema.parse(rule.approvals));
     if (rule.limit !== undefined) node.putValue(LIMIT, rule.limit);
+    if (rule.termLimits !== undefined) node.putValue(TERM_LIMITS, rule.termLimits);
   }
   const constraints = children(node, ODRL_CONSTRAINT);
   for (const [position, c] of (rule.constraints ?? []).entries()) {
@@ -341,6 +345,7 @@ function decodeRule(node: StoreNode, projected: OdrlRule | OdrlDuty): NativeRule
     duties,
     approvals: approvalsRuleSchema.optional().parse(node.valueAt(APPROVALS)),
     limit: node.valueAt(LIMIT),
+    termLimits: node.valueAt(TERM_LIMITS),
   }) as unknown as NativeRule | NativeDuty;
 }
 export function policyFromStore(dataset: Store, id: string): NativePolicy {

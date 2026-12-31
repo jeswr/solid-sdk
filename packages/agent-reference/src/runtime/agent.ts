@@ -818,6 +818,8 @@ export interface StepResult {
   /** Positive admission for this inbound message. Protocol dispositions also describe replies. */
   readonly admitted?: true;
   readonly reason?: ReasonCode | string;
+  /** What the peer is told where `reason` is only for the owner. Give a peer this one if present. */
+  readonly peerReason?: ReasonCode;
   readonly detail?: string;
   /** This inbound message, or with `pending-agreement` the outbound message that waits. */
   readonly messageId?: Iri;
@@ -1775,6 +1777,7 @@ export class AgentRuntime {
           const {
             configuration: evaluatedUnder,
             statementDigest,
+            termsDigest,
             conversation: scope,
             ...evaluated
           } = attribution;
@@ -1854,6 +1857,7 @@ export class AgentRuntime {
               type: "gate-check",
               ...record,
               ...(statementDigest ? { statementDigest } : {}),
+              ...(termsDigest ? { termsDigest } : {}),
               ...(options.gates?.trustRoots &&
                 event.resolution && { resolution: event.resolution }),
               check: event.check,
@@ -2287,14 +2291,17 @@ export class AgentRuntime {
         return typeof days === "number" ? days : undefined;
       },
       answeredOffer: () => this.answeredOffer,
-      offerTerms: (termsDigest) => {
+      offerTerms: (termsDigest, agreed) => {
         for (const [key, entry] of Object.entries(this.state.domain)) {
           if (!key.startsWith("_offer:")) continue;
           const terms = domainValue(entry);
           if (terms && typeof terms === "object" && digestOf(terms) === termsDigest)
             return terms as JsonObject;
         }
-        return undefined;
+        if (!agreed) return undefined;
+        return Object.values(this.state.agreements).find(
+          ({ terms }) => digestOf(terms) === termsDigest,
+        )?.terms;
       },
       anonymousConversation: (id) => this.state.generatedConversations[id] === true,
       recipientBound: (actor, party, conversation) => {
@@ -3818,6 +3825,18 @@ export class AgentRuntime {
     );
   }
 
+  /** Whether a waiting message may still leave later. The terms of an offer never change (MG-8). */
+  private passingStepFailure(message: AnyMessage, reason: string | undefined) {
+    if (!this.passingPlanFailure(reason)) return false;
+    if (this.stopped || this.planReasonCode(reason ?? "") !== "indeterminate-policy") return true;
+    const conv = this.state.conversations[message.conversation];
+    return !(
+      conv &&
+      message.kind === "accept" &&
+      this.outbound.acceptedTermFailure(this.operationOf(conv), message.body.termsDigest)
+    );
+  }
+
   private recordAcceptanceFailure(subject: Iri, conversation: Iri, reason: string) {
     this.recordEnding({ type: "action-stopped", subject, conversation, reason, at: this.now() });
   }
@@ -4955,7 +4974,7 @@ export class AgentRuntime {
         // A stop can arrive during any wait here, and then no request may go out.
         if (this.stopped) break;
         const at = this.now();
-        const rule = this.namedRequestRule(pending, at);
+        const rule = this.askedApprovalRule(pending, at);
         if (!rule?.people?.length) continue;
         const approvals = this.withAnswerEvidence(
           pending.actionDigest,
@@ -5087,7 +5106,7 @@ export class AgentRuntime {
       );
     };
     const named = () =>
-      this.namedRequestRule(pending, this.now())?.people?.includes(to.party) === true;
+      this.askedApprovalRule(pending, this.now())?.people?.includes(to.party) === true;
     // The request is a message like any other, so it passes the outbound gate (CORE-OUT-12).
     const release = async (): Promise<OutboxEntry> => {
       await this.statusAnswers?.read(id, message.conversation);
@@ -5178,6 +5197,39 @@ export class AgentRuntime {
       );
       return undefined;
     }
+  }
+
+  /** The approvals to ask for. Nobody is asked about an offer over a limit (MG-8). */
+  private askedApprovalRule(pending: PendingAction, at: string): ApprovalsRule | undefined {
+    return this.heldTermFailure(pending) ? undefined : this.namedRequestRule(pending, at);
+  }
+
+  /** The limit that the offer a waiting action would accept does not meet. */
+  private heldTermFailure(pending: PendingAction) {
+    const offer = this.heldOffer(pending);
+    return offer && this.outbound.acceptedTermFailure(offer.operation, offer.termsDigest);
+  }
+
+  /** The offer that a waiting action would accept. */
+  private heldOffer(pending: PendingAction) {
+    const held = this.state.conversations[pending.conversation];
+    const continuation = pending.continuation as unknown as Continuation;
+    if (!held) return undefined;
+    if (continuation.type === "reply")
+      return continuation.reply.type === "accept" && held.openProposal
+        ? this.offerIn(held, held.openProposal.termsDigest)
+        : undefined;
+    if (continuation.type !== "message" && continuation.type !== "release-message")
+      return undefined;
+    const { kind, body } =
+      continuation.type === "message" ? continuation.plan : continuation.message;
+    return kind === "accept"
+      ? this.offerIn(held, String((body as { termsDigest?: unknown }).termsDigest))
+      : undefined;
+  }
+
+  private offerIn(held: ConversationState, termsDigest: string) {
+    return { operation: this.operationOf(held), termsDigest };
   }
 
   private namedApprovalRule(pending: PendingAction, at: string): ApprovalsRule | undefined {
@@ -11686,6 +11738,7 @@ export class AgentRuntime {
       ...(conv ? { phase: conv.phase } : {}),
       outbound: outbound.outbound,
       ...(outbound.reason ? { reason: outbound.reason } : {}),
+      ...(outbound.peerReason ? { peerReason: outbound.peerReason } : {}),
       ...(outbound.detail ? { detail: outbound.detail } : {}),
       ...(outbound.pending ? { pendingApproval: outbound.pending } : {}),
     });
@@ -13112,6 +13165,7 @@ export class AgentRuntime {
     disposition: Disposition;
     outbound: OutboundMessage[];
     reason?: string;
+    peerReason?: ReasonCode;
     detail?: string;
     pending?: { actionDigest: string; intent: ActionIntent };
   }> {
@@ -14476,6 +14530,7 @@ export class AgentRuntime {
     disposition: Disposition;
     outbound: OutboundMessage[];
     reason?: string;
+    peerReason?: ReasonCode;
     detail?: string;
     pending?: { actionDigest: string; intent: ActionIntent };
   }> {
@@ -14560,6 +14615,12 @@ export class AgentRuntime {
     }
     if (intent) {
       if (this.statusAnswers) await this.statusAnswers.readAction(intent, conv.id);
+      // The conversation as it stands now: `conv` can be older than the proposal it answers.
+      const held = this.mustConversation(conv.id);
+      const offer =
+        reply.type === "accept" && held.openProposal
+          ? this.offerIn(held, held.openProposal.termsDigest)
+          : undefined;
       this.answeredOffer = this.offerQuestion(
         conv,
         intent,
@@ -14569,21 +14630,26 @@ export class AgentRuntime {
       );
       let decision: ReturnType<AgentRuntime["authorise"]>;
       try {
-        decision = this.authoriseForEvidence(
-          describeApprovalEvidence(suppliedEvidence),
-          intent,
-          false,
-          [
-            ...(reply.type === "deliver" ? [] : this.ownEvidence(conv.operation?.id)),
-            ...(("evidence" in reply && reply.evidence) || []),
-          ],
-          undefined,
-          conv.id,
-        );
+        const evaluate = () =>
+          this.authoriseForEvidence(
+            describeApprovalEvidence(suppliedEvidence),
+            intent,
+            false,
+            [
+              ...(reply.type === "deliver" ? [] : this.ownEvidence(conv.operation?.id)),
+              ...(("evidence" in reply && reply.evidence) || []),
+            ],
+            undefined,
+            conv.id,
+          );
+        decision = offer ? this.outbound.accepting(offer, evaluate) : evaluate();
       } finally {
         this.answeredOffer = undefined;
       }
       this.refuseControlledAction(decision, conv.id);
+      const failed = offer && this.outbound.acceptedTermFailure(offer.operation, offer.termsDigest);
+      const over =
+        decision.outcome === "deny" && failed?.reason === decision.reason ? failed : undefined;
       if (this.outboundRoots && decision.outcome === "deny")
         throw new MessageReleaseError(
           this.result("rejected", { reason: decision.reason, outbound: [] }),
@@ -14618,8 +14684,24 @@ export class AgentRuntime {
       if (decision.outcome === "deny") {
         if (this.options.gates?.accessPod && intent.parameters.access !== undefined) {
           this.closeLocally(conv.id, "refused", decision.reason);
-          return { disposition: "rejected", reason: decision.reason, outbound: [] };
+          return {
+            disposition: "rejected",
+            reason: decision.reason,
+            ...(over && { peerReason: "not-authorised" as const, detail: over.detail }),
+            outbound: [],
+          };
         }
+        // The peer is not told that a limit decided: that would show the owner's position.
+        if (over)
+          return this.replyClose(
+            conv,
+            msg,
+            "refuse",
+            over.reason,
+            over.detail,
+            intent,
+            "not-authorised",
+          );
         return this.replyClose(
           conv,
           msg,
@@ -18529,10 +18611,21 @@ export class AgentRuntime {
       if (!this.stopped) {
         if (this.hasCommitments02()) {
           const startup = (this.getDomain("_startupPerformance") as string[] | undefined) ?? [];
+          // Without a current status answer, the status would hide a limit on the terms.
+          await this.statusAnswers?.readEntries(
+            this.owedCommitments().flatMap(({ id, kind }) => {
+              const entry = kind === "accept" ? this.state.outbox[id] : undefined;
+              return entry ? [entry] : [];
+            }),
+          );
           for (const out of this.owedCommitments()) {
             const entry = this.state.outbox[out.id];
-            if (entry && !startup.includes(out.id) && !this.handOffRefusal(entry, out.message))
-              outbound.push(out);
+            if (!entry || startup.includes(out.id)) continue;
+            const refusal = this.handOffRefusal(entry, out.message);
+            if (!refusal) outbound.push(out);
+            // A host without a hand-off list has no other attempt that would record the stop.
+            else if (refusal.term || refusal.gateReason)
+              this.outbound.refuseQueuedRelease(out.message, refusal);
           }
           for (const id of startup) {
             const entry = this.state.outbox[id];
@@ -18654,7 +18747,8 @@ export class AgentRuntime {
   /**
    * Outbox entries a binding has not yet confirmed taking (hand-off tracking only).
    * The recipient and the release's supporting authorities must clear the current own list.
-   * Action and approval refusals belong at delivery, so the binding can report them.
+   * Action and approval refusals belong at delivery, so the binding can report them. So does a limit
+   * on an offer's terms (MG-8): the attempt to send records the stop.
    */
   undeliveredOutbound(): OutboundMessage[] {
     if (this.snapshotNotSynced || this.inbound.roots || this.stopped || !this.options.trackHandOff)
@@ -18771,6 +18865,7 @@ export class AgentRuntime {
       return { detail: REPLY_APPROVAL_ENDED };
     const refusal =
       this.outbound.checkReleaseAuthorities(message, entry.authorities) ??
+      (check === "list" ? undefined : this.overTermRefusal(entry, message)) ??
       // A named approval request finds its recipient's keys when it is sent.
       (entry.namedApproval
         ? undefined
@@ -19011,6 +19106,40 @@ export class AgentRuntime {
     return Array.isArray(approvals)
       ? approvals.filter((id): id is Iri => typeof id === "string")
       : [];
+  }
+
+  /** The mandate may have been replaced since the gate released this `accept` (MG-8). */
+  private overTermRefusal(
+    { conversation }: OutboxEntry,
+    message: AnyMessage,
+  ): (ReleaseRefusal & { readonly check: "mandate" }) | undefined {
+    if (message.kind !== "accept") return undefined;
+    const held = this.state.conversations[conversation];
+    // A saved agreement can outlive its conversation, and its acceptance can still be repeated.
+    const operation = held
+      ? this.operationOf(held)
+      : this.state.agreements[message.body.agreement]?.operation.id;
+    // Without the mandate that was in force, nobody knows which limits apply.
+    if (!this.mandate && this.state.domain[CURRENT_MANDATE_KEY])
+      return {
+        detail: "The mandate in force is not loaded, so the limits on these terms are not known.",
+        check: "mandate" as const,
+      };
+    const { mandate } = this;
+    const over = this.outbound.acceptedTermRefusal(message, operation, mandate?.mandate);
+    if (!over || !mandate) return over;
+    // A mandate that has ended sets no limits. Its end is then what stops the acceptance.
+    const withdrawn = this.isRevoked(mandate);
+    const invalid = mandateWindowFailure(mandate.mandate, this.now());
+    if (!withdrawn && !invalid) return over;
+    const reason = withdrawn ? "mandate-withdrawn" : "mandate-invalid";
+    return {
+      reason,
+      // A binding learns only that the message is not authorised.
+      gateReason: reason,
+      detail: withdrawn ? "The mandate has been withdrawn." : "The mandate is not valid now.",
+      check: "mandate" as const,
+    };
   }
 
   /** Whether the one part of a reply is the text its own approved action describes. */
@@ -20515,7 +20644,7 @@ export class AgentRuntime {
       this.approvalConfiguration(pending.conversation) !== message.configuration
     )
       return false;
-    const rule = this.namedRequestRule(pending, at);
+    const rule = this.askedApprovalRule(pending, at);
     if (
       !rule?.people?.includes(party) ||
       digestOf(message.body.input) !==
@@ -21823,8 +21952,10 @@ export class AgentRuntime {
         }
         const rule = ended?.rule ?? (waiting && this.namedApprovalRule(waiting, this.now()));
         if (!rule) return refuse("approval-denied");
-        // Check designation before an answer can enter the record or spend an id.
-        if (target) {
+        // Check designation before an answer can enter the record or spend an id. Over a
+        // limit the gate below isn't asked about the other answers, so it can't refuse this one.
+        const overTerm = waiting && this.heldTermFailure(waiting);
+        if (target || overTerm) {
           const conversation =
             ended?.conversation ?? waiting?.intent.conversation ?? a.conversation;
           const { valid } = this.designatedApprovals(
@@ -21898,6 +22029,20 @@ export class AgentRuntime {
           }
         }
         this.selectConversation(waiting.conversation);
+        // The question waits for its other answers. The gate would ask for them again.
+        if (
+          overTerm &&
+          !this.statusAnswers?.refusal(a.actionDigest) &&
+          // An answer that was given for other evidence does not count.
+          this.withAnswerEvidence(
+            a.actionDigest,
+            waiting.releaseBinding?.evidence,
+            () => this.designatedApprovals(waiting.intent, rule, this.now()).state === "missing",
+          )
+        ) {
+          this.persist();
+          return this.result("pending-approval", { reason: "approval-required", outbound: [] });
+        }
         this.submittedOrganisationApproval = submitted;
         let decision: AuthorisationDecision;
         try {
@@ -21981,7 +22126,10 @@ export class AgentRuntime {
           return error.result;
         });
         this.persist();
-        return result;
+        // The answers were in order, but the step that they were for did not go ahead.
+        return overTerm && result.reason === overTerm.reason
+          ? { ...result, disposition: "rejected" }
+          : result;
       } finally {
         this.resuming = false;
       }
@@ -22979,7 +23127,8 @@ export class AgentRuntime {
           waiting =
             staged &&
             !!failure &&
-            (failure.reason === "pending-agreement" || this.passingPlanFailure(failure.reason));
+            (failure.reason === "pending-agreement" ||
+              this.passingStepFailure(message, failure.reason));
           if (failure && !waiting) {
             if (!staged) this.publishingStep = step;
             this.finishPublishingStep(conv.id);
@@ -23025,6 +23174,8 @@ export class AgentRuntime {
     let outbound: OutboundMessage[] = [];
     let pendingApproval: StepResult["pendingApproval"];
     let reason: string | undefined;
+    let peerReason: ReasonCode | undefined;
+    let detail: string | undefined;
     if (cont.type === "reply") {
       const handler = resumed.operation
         ? this.handlers.get(operationKey(resumed.operation))
@@ -23055,6 +23206,8 @@ export class AgentRuntime {
           pendingApproval = r.pending;
         // The current mandate can refuse what the principal approved.
         if ("reason" in r) reason = r.reason;
+        peerReason = r.peerReason;
+        detail = r.detail;
         if (
           r.disposition === "accepted" &&
           r.reason === undefined &&
@@ -23137,6 +23290,8 @@ export class AgentRuntime {
       ...(after ? { phase: after.phase } : {}),
       ...(pendingApproval ? { pendingApproval } : {}),
       ...(reason ? { reason } : {}),
+      ...(peerReason ? { peerReason } : {}),
+      ...(detail ? { detail } : {}),
       outbound,
     });
   }
@@ -23189,6 +23344,25 @@ export class AgentRuntime {
         this.outbound.refuseQueuedRelease(message, failed);
         return { reason: unshown.reason, detail: failed.detail };
       }
+    }
+    // A held acceptance stays bound to the limits on the offer it accepts, whoever approves it and
+    // whatever else the mandate now says (MG-8). An expired message, or a mandate that is not in
+    // force, has its own reason below.
+    const now = this.now();
+    const current = this.mandate;
+    const inForce =
+      current &&
+      !this.mandateFailure &&
+      !this.isRevoked(current) &&
+      !instantBefore(now, current.mandate.validFrom) &&
+      instantBefore(now, current.mandate.validUntil) &&
+      instantBefore(now, message.expiresAt);
+    const held = this.state.conversations[message.conversation];
+    const over =
+      inForce && held && this.outbound.acceptedTermRefusal(message, this.operationOf(held));
+    if (over) {
+      this.outbound.refuseQueuedRelease(message, over);
+      return { reason: over.term.reason, detail: over.detail };
     }
     if (!this.currentOwnerAnswer(heldRelease.intent, this.now(), true)) {
       const refusal = {
@@ -26098,6 +26272,8 @@ export class AgentRuntime {
     reason: ReasonCode,
     detail?: string,
     stoppedAction?: ActionIntent,
+    /** The code the peer is given, where the reason itself stays with the owner. */
+    peerReason: ReasonCode = reason,
   ) {
     this.admission?.refuse(reason, detail);
     this.record({
@@ -26109,10 +26285,15 @@ export class AgentRuntime {
       ref: msg.id,
       at: this.now(),
     });
-    const body = { ref: msg.id, reason: contextReasonOf(reason) };
-    const local = { reason, ...(detail ? { detail } : {}) };
+    // A peer is told only the reason that it may see.
+    const body = { ref: msg.id, reason: contextReasonOf(peerReason) };
+    const local = {
+      reason,
+      ...(peerReason !== reason ? { peerReason } : {}),
+      ...(detail ? { detail } : {}),
+    };
     if (kind === "refuse" && msg.kind === "accept" && this.ownOffer(msg)) {
-      const { outbound } = await this.settleOffer(msg, reason);
+      const { outbound } = await this.settleOffer(msg, peerReason);
       return { disposition: "accepted" as const, outbound, ...local };
     }
     const current = this.mustConversation(conv.id);
@@ -26752,7 +26933,7 @@ export class AgentRuntime {
           };
           const failure = await check();
           if (failure) {
-            if (!this.passingPlanFailure(failure.reason)) refuse(failure.reason);
+            if (!this.passingStepFailure(message, failure.reason)) refuse(failure.reason);
           } else {
             run.outbound.push(
               await this.emit(conversation, message.kind, message.body, {
@@ -26772,7 +26953,7 @@ export class AgentRuntime {
           !(
             error instanceof MessageReleaseError && error.result.disposition === "pending-agreement"
           ) &&
-          !this.passingPlanFailure(reason)
+          !this.passingStepFailure(message, reason)
         )
           refuse(reason);
         if (!(error instanceof MessageReleaseError || error instanceof RejectError))
