@@ -43,24 +43,28 @@ async function ask(
     ports = 1,
     silence = false,
     end,
+    destination,
   }: {
     ports?: number;
     silence?: boolean;
     end?: unknown;
+    destination?: string;
   } = {},
 ) {
   const { port1, port2 } = new MessageChannel();
-  const answer = new Promise<{
-    body: ArrayBuffer;
-    size: number;
-    type: string;
-    start: number;
-  } | null>((resolve) => {
+  const answer = new Promise<
+    | ({
+        size: number;
+        type: string;
+        start: number;
+      } & ({ body: ArrayBuffer } | { status: 416 }))
+    | null
+  >((resolve) => {
     port1.onmessage = ({ data }) => resolve(data);
   });
   worker.dispatchEvent(
     Object.assign(new Event("message"), {
-      data: { type: MEDIA_PART, id, start, end },
+      data: { type: MEDIA_PART, id, start, end, destination },
       ports: ports ? [port2] : [],
     }),
   );
@@ -162,6 +166,47 @@ it("keeps just three recent parts in addition to the start", async () => {
   expect(read).toHaveBeenCalledTimes(6);
 });
 
+it("keeps a revisited part hot and evicts the least recently read part", async () => {
+  const { read } = await pod(6 * PART_BYTES);
+  const close = new AbortController();
+  const stream = (await openVideo(read, CLIP, close.signal)) as VideoStream;
+  for (const n of [1, 2, 3, 1, 4, 1, 0]) {
+    const start = n * PART_BYTES;
+    expect(await ask(idOf(stream), start, { end: start + 2 })).toMatchObject({ start });
+  }
+  expect(read).toHaveBeenCalledTimes(5);
+  await ask(idOf(stream), 2 * PART_BYTES, { end: 2 * PART_BYTES + 2 });
+  expect(read).toHaveBeenCalledTimes(6);
+  close.abort();
+});
+
+it("shares a simultaneous read without letting one cancelled seek stop another", async () => {
+  const { read } = await pod(long);
+  const stream = await streamed(read);
+  const plain = read.getMockImplementation() as typeof fetch;
+  const resume = Promise.withResolvers<void>();
+  read.mockImplementation(async (...args) => {
+    await resume.promise;
+    return plain(...args);
+  });
+  const { port1, port2 } = new MessageChannel();
+  const data = { type: MEDIA_PART, id: idOf(stream), start: PART_BYTES, end: PART_BYTES + 20 };
+  const cancelled = new Promise((resolve) => {
+    port1.onmessage = ({ data }) => resolve(data);
+  });
+  worker.dispatchEvent(Object.assign(new Event("message"), { data, ports: [port2] }));
+  const parallel = ask(idOf(stream), PART_BYTES, { end: PART_BYTES + 11 });
+  port1.postMessage(null);
+  expect(await cancelled).toBeNull();
+  port1.close();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(read.mock.calls[1]?.[1]?.signal?.aborted).toBe(false);
+  resume.resolve();
+  const body = bytes(long).slice(PART_BYTES, PART_BYTES + 12).buffer;
+  expect(await parallel).toMatchObject({ body });
+  expect(stream.broken()).toBe(false);
+});
+
 /** Reads that end only when they are given up. */
 const stalled = (read: Awaited<ReturnType<typeof pod>>["read"], ended: string[]) =>
   read.mockImplementation(
@@ -224,6 +269,64 @@ it("answers only the question for its own video", async () => {
     expect(await ask(idOf(stream), 1, { end })).toBeNull();
   expect(read).toHaveBeenCalledOnce();
   expect(stream.broken()).toBe(true);
+});
+
+it("gives a length only to the correct player while the session is active", async () => {
+  const { read } = await pod(long);
+  let active = true;
+  const stream = (await openVideo(
+    read,
+    CLIP,
+    new AbortController().signal,
+    "video",
+    () => active,
+  )) as VideoStream;
+  const id = idOf(stream);
+  expect(await ask(id, 0, { destination: "audio" })).toBeNull();
+  expect(await ask(id, long, { destination: "audio" })).toBeNull();
+  expect(await ask(id, long, { destination: "video" })).toEqual({
+    status: 416,
+    size: long,
+    type: "video/mp4",
+    start: long,
+  });
+  await ask(id, 0, { end: 1, destination: "video" });
+  expect(stream.suppliedStart()).toBe(false);
+  await ask(id, 0, { end: long - 1, destination: "video" });
+  expect(stream.suppliedStart()).toBe(true);
+  const closed = vi.fn();
+  const stop = stream.onRefusal(closed);
+  const gone = vi.fn();
+  stream.onRefusal(gone)();
+  active = false;
+  expect(await ask(id, long, { destination: "video" })).toBeNull();
+  expect(await ask(id, 0, { destination: "video" })).toBeNull();
+  expect(closed).toHaveBeenCalledExactlyOnceWith("reauth");
+  expect(gone).not.toHaveBeenCalled();
+  stop();
+  const late = vi.fn();
+  stream.onRefusal(late)();
+  expect(late).toHaveBeenCalledExactlyOnceWith("reauth");
+  expect(read).toHaveBeenCalledOnce();
+});
+
+it("tells a late subscriber about a failed part until a successful read", async () => {
+  const { read } = await pod(long);
+  const stream = await streamed(read);
+  const away = vi.fn();
+  const current = vi.fn();
+  stream.onUnavailable(away)();
+  const off = stream.onUnavailable(current);
+  read.mockResolvedValueOnce(new Response(null, { status: 416 }));
+  expect(await ask(idOf(stream), PART_BYTES)).toBeNull();
+  expect(away).not.toHaveBeenCalled();
+  expect(current).toHaveBeenCalledExactlyOnceWith("missing");
+  off();
+  stream.onUnavailable(away)();
+  expect(away).toHaveBeenCalledExactlyOnceWith("missing");
+  await ask(idOf(stream), PART_BYTES);
+  stream.onUnavailable(away)();
+  expect(away).toHaveBeenCalledOnce();
 });
 
 it("reads nothing more once the video is closed", async () => {
@@ -601,6 +704,28 @@ it("stops a stalled body even when the transport ignores cancellation after head
   close.abort();
   expect(await opening).toBeUndefined();
   expect(cancel).toHaveBeenCalledOnce();
+});
+
+it.each([
+  "before",
+  "after",
+])("cleans up when a transport fails to cancel %s headers", async (when) => {
+  const cancel = vi.fn().mockRejectedValue(new Error("Already closed"));
+  const response = new Response(new ReadableStream({ cancel }), {
+    status: 206,
+    headers: { "content-type": "video/mp4", "content-range": "bytes 0-7/1234", etag: '"one"' },
+  });
+  const close = new AbortController();
+  const pending = Promise.withResolvers<Response>();
+  const opening = openVideo(() => pending.promise, CLIP, close.signal);
+  if (when === "after") {
+    pending.resolve(response);
+    await vi.waitFor(() => expect(response.body?.locked).toBe(true));
+  }
+  close.abort();
+  expect(await opening).toBeUndefined();
+  if (when === "before") pending.resolve(response);
+  await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce());
 });
 
 it("stops reading a part the worker has already given up", async () => {

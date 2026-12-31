@@ -351,6 +351,80 @@ it.each([
   expect(view.host.querySelector("audio, video")?.getAttribute("src")).toBe("blob:preview");
   await view.unmount();
 });
+
+it.each([
+  ["video", "clip.mp4", "video/mp4", 4],
+  ["audio", "tape.flac", "audio/flac", 3],
+] as const)("offers the loaded %s file on a playback error without fetching it again", async (kind, name, contentType, code) => {
+  const file = { ...item, contentType, name };
+  client.read.mockResolvedValue(new Blob(["original"], { type: contentType }));
+  const view = await mount(h(PreviewBody, { item: file }));
+  const node = view.host.querySelector(kind) as HTMLMediaElement;
+  expect(node.getAttribute("aria-label")).toBe(name);
+  Object.defineProperty(node, "error", { value: { code } });
+  await act(() => node.dispatchEvent(new Event("error")));
+  expect(view.host.querySelector(kind)).toBeNull();
+  expect(view.host.querySelector('[role="alert"]')?.textContent).toContain(
+    `This browser can't play this ${kind}`,
+  );
+  expect(view.host.textContent).toContain("Open in another app");
+  const link = view.host.querySelector<HTMLAnchorElement>("a[download]");
+  expect(link?.download).toBe(name);
+  expect(link?.href).toBe("blob:preview");
+  expect(client.read).toHaveBeenCalledOnce();
+  expect(revoke).not.toHaveBeenCalled();
+  await view.render(h(PreviewBody, { item: { ...file, url: `${file.url}2` } }));
+  expect(view.host.querySelector(kind)).not.toBeNull();
+  expect(view.host.querySelector('[role="alert"]')).toBeNull();
+  expect(revoke).toHaveBeenCalledWith("blob:preview");
+  await view.unmount();
+});
+
+it("offers the video when the browser only decodes its sound", async () => {
+  client.read.mockResolvedValue(new Blob(["sound only"], { type: "video/mp4" }));
+  const view = await mount(
+    h(PreviewBody, { item: { ...item, contentType: "video/mp4", name: "clip.mp4" } }),
+  );
+  const video = view.host.querySelector("video") as HTMLVideoElement;
+  await act(() => video.dispatchEvent(new Event("loadedmetadata")));
+  await act(() => video.dispatchEvent(new Event("loadeddata")));
+  expect(view.host.querySelector('[role="alert"]')?.textContent).toContain("can't play this video");
+  expect(view.host.querySelector("video")).toBeNull();
+});
+it.each([
+  "waiting",
+  "play",
+])("ends a silent %s, retries locally and leaves a working audio player alone", async (event) => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    client.read.mockResolvedValue(new Blob(["tape"], { type: "audio/flac" }));
+    const view = await mount(
+      h(PreviewBody, { item: { ...item, contentType: "audio/flac", name: "Tape.flac" } }),
+    );
+    const audio = () => view.host.querySelector("audio") as HTMLAudioElement;
+    const send = (type: string) => act(() => audio().dispatchEvent(new Event(type)));
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(audio()).toBeNull();
+    expect(view.host.querySelector("a[download]")?.getAttribute("href")).toBe("blob:preview");
+    await click(view.host.querySelector("button") as HTMLButtonElement);
+    await send("loadedmetadata");
+    await send("waiting");
+    await send("playing");
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(audio()).not.toBeNull();
+    await send("play");
+    await send("pause");
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(audio()).not.toBeNull();
+    await send(event);
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(view.host.textContent).toContain("This browser can't play this audio file");
+    expect(client.read).toHaveBeenCalledOnce();
+    await view.unmount();
+  } finally {
+    vi.useRealTimers();
+  }
+});
 it("renders RDF predicates named __proto__ and constructor without inherited labels", async () => {
   const { dataset } = await fetchRdf(item.url, {
     fetch: async () =>

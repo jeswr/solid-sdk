@@ -19,7 +19,8 @@
  *
  * `installServiceWorker` is serialised with `Function.prototype.toString`, so it must stay
  * self-contained: it may use only its parameters and worker globals (`URL`, `URLSearchParams`,
- * `Response`, `Request`, `Promise`, `Set`, `MessageChannel`, `setTimeout`), never module-level values.
+ * `Response`, `Request`, `Promise`, `Set`, `MessageChannel`, `setTimeout`, `ReadableStream`,
+ * `AbortController`, `AbortSignal`), never module-level values.
  */
 
 /**
@@ -286,86 +287,139 @@ export function installServiceWorker(
       signal.aborted
     )
       return none(404);
-    // A suspended page can stall the lookup itself. Sign-out, cancellation
-    // and the same 30 second deadline cover both lookup and playback.
-    let askedPage = false;
-    const given = await new Promise<unknown>((resolve) => {
-      let reply: MessagePort | undefined;
-      let pending = new Set<() => void>();
-      // Tell the page too, so that it stops reading a part nobody is waiting for.
-      const stop = () => {
-        reply?.postMessage(null);
-        finish(null);
-      };
-      const late = setTimeout(stop, 30_000);
-      const finish = (data: unknown) => {
-        clearTimeout(late);
-        signal.removeEventListener("abort", stop);
-        pendingMedia.delete(stop);
-        pending.delete(stop);
-        if (!pending.size && mediaRequests.get(clientId) === pending)
-          mediaRequests.delete(clientId);
-        reply?.close();
-        resolve(data);
-      };
-      pendingMedia.add(stop);
-      signal.addEventListener("abort", stop, { once: true });
-      void sw.clients.get(clientId).then((page) => {
-        if (!pendingMedia.has(stop)) return;
-        if (!page) return stop();
-        const { port1, port2 } = new MessageChannel();
-        reply = port1;
-        port1.onmessage = ({ data }) => finish(data);
-        port1.onmessageerror = stop;
-        pending = mediaRequests.get(clientId) ?? pending;
-        pending.add(stop);
-        mediaRequests.set(clientId, pending);
-        if (pending.size > 8) {
-          const [oldest] = pending;
-          (oldest as () => void)();
-        }
-        askedPage = true;
-        try {
-          page.postMessage(
-            { type: "media-part", id, start, ...(end === undefined ? {} : { end }) },
-            [port2],
-          );
-        } catch {
-          port2.close();
-          stop();
-        }
-      }, stop);
-    });
-    if (!askedPage) return none(404);
-    const { body: part, size, type, start: offset } = (given ?? {}) as Record<string, unknown>;
-    if (
-      signal.aborted ||
-      gen !== generation ||
-      !(part instanceof ArrayBuffer) ||
-      !part.byteLength ||
-      part.byteLength > 2 ** 20 ||
-      (offset !== undefined && offset !== start) ||
-      typeof size !== "number" ||
-      !Number.isSafeInteger(size) ||
-      size - start < part.byteLength ||
-      typeof type !== "string" ||
-      !type.startsWith(`${destination}/`) ||
-      !/^(?:audio|video)\/[\w.+-]+$/.test(type)
-    )
-      return none(504);
-    // Safari checks just two bytes. A page opened before this worker was
-    // installed can still send the entire cached part without an offset.
-    const body =
-      end !== undefined && end - start < part.byteLength - 1
-        ? part.slice(0, end - start + 1)
-        : part;
-    return new Response(body, {
+    const read = async (start: number, signal: AbortSignal) => {
+      // A suspended page can stall the lookup itself. Sign-out, cancellation
+      // and the same 30 second deadline cover both lookup and playback.
+      let askedPage = false;
+      const given = await new Promise<unknown>((resolve) => {
+        let reply: MessagePort | undefined;
+        let pending = new Set<() => void>();
+        // Tell the page too, so that it stops reading a part nobody is waiting for.
+        const stop = () => {
+          reply?.postMessage(null);
+          finish(null);
+        };
+        const late = setTimeout(stop, 30_000);
+        const finish = (data: unknown) => {
+          clearTimeout(late);
+          signal.removeEventListener("abort", stop);
+          pendingMedia.delete(stop);
+          pending.delete(stop);
+          if (!pending.size && mediaRequests.get(clientId) === pending)
+            mediaRequests.delete(clientId);
+          reply?.close();
+          resolve(data);
+        };
+        pendingMedia.add(stop);
+        signal.addEventListener("abort", stop, { once: true });
+        void sw.clients.get(clientId).then((page) => {
+          if (!pendingMedia.has(stop)) return;
+          if (!page) return stop();
+          const { port1, port2 } = new MessageChannel();
+          reply = port1;
+          port1.onmessage = ({ data }) => finish(data);
+          port1.onmessageerror = stop;
+          pending = mediaRequests.get(clientId) ?? pending;
+          pending.add(stop);
+          mediaRequests.set(clientId, pending);
+          if (pending.size > 8) {
+            const [oldest] = pending;
+            (oldest as () => void)();
+          }
+          askedPage = true;
+          try {
+            page.postMessage(
+              { type: "media-part", id, destination, start, ...(end === undefined ? {} : { end }) },
+              [port2],
+            );
+          } catch {
+            port2.close();
+            stop();
+          }
+        }, stop);
+      });
+      if (!askedPage) return none(404);
+      const { body, size, type, start: offset, status } = (given ?? {}) as Record<string, unknown>;
+      if (
+        signal.aborted ||
+        gen !== generation ||
+        (offset !== undefined && offset !== start) ||
+        typeof size !== "number" ||
+        !Number.isSafeInteger(size) ||
+        size <= 0 ||
+        typeof type !== "string" ||
+        !type.startsWith(`${destination}/`) ||
+        !/^(?:audio|video)\/[\w.+-]+$/.test(type)
+      )
+        return none(504);
+      // Only the page can say how long this recording is. A refusal, an
+      // interrupted read or a malformed reply must never disclose a length.
+      if (status === 416 && offset === start && start >= size && body === undefined)
+        return new Response(null, {
+          status: 416,
+          headers: {
+            "accept-ranges": "bytes",
+            "cache-control": "no-store",
+            "content-length": "0",
+            "content-range": `bytes */${size}`,
+          },
+        });
+      if (
+        status !== undefined ||
+        !(body instanceof ArrayBuffer) ||
+        !body.byteLength ||
+        body.byteLength > 2 ** 20 ||
+        size - start < body.byteLength
+      )
+        return none(504);
+      // A page opened before this worker was installed can still send a
+      // full part without an offset, even for Safari's two-byte probe.
+      const part =
+        end !== undefined && end - start < body.byteLength - 1
+          ? body.slice(0, end - start + 1)
+          : body;
+      return { part, size, type };
+    };
+    const first = await read(start, signal);
+    if (first instanceof Response) return first;
+    const { size, type, part } = first;
+    // For an open range the player asks again after each part. WebKit can
+    // specify the last byte of the entire movie and expect it in this response.
+    const last = end === undefined ? start + part.byteLength - 1 : Math.min(end, size - 1);
+    const length = last - start + 1;
+    const remaining = (head: ArrayBuffer | undefined) => {
+      let at = start;
+      const cancel = new AbortController();
+      const wanted = AbortSignal.any([signal, cancel.signal]);
+      return new ReadableStream<Uint8Array>(
+        {
+          async pull(controller) {
+            if (wanted.aborted || gen !== generation) throw new Error("Playback stopped");
+            let bytes = head;
+            head = undefined;
+            if (!bytes) {
+              const next = await read(at, wanted);
+              if (next instanceof Response || next.type !== type || next.size !== size)
+                throw new Error("Part unavailable");
+              bytes = next.part;
+            }
+            controller.enqueue(new Uint8Array(bytes));
+            at += bytes.byteLength;
+            if (at > last) controller.close();
+          },
+          cancel: () => cancel.abort(),
+        },
+        // Never read ahead on a seek or keep a queue of parts in the worker.
+        { highWaterMark: 0 },
+      );
+    };
+    return new Response(length === part.byteLength ? part : remaining(part), {
       status: 206,
       headers: {
         "accept-ranges": "bytes",
         "cache-control": "no-store",
-        "content-length": String(body.byteLength),
-        "content-range": `bytes ${start}-${start + body.byteLength - 1}/${size}`,
+        "content-length": String(length),
+        "content-range": `bytes ${start}-${last}/${size}`,
         "content-type": type,
         "x-content-type-options": "nosniff",
       },

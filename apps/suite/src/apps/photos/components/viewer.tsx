@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, IconButton } from "@jeswr/suite-ui";
 import { ChevronLeft, ChevronRight, Info, Pause, Play, X } from "lucide-react";
@@ -64,6 +65,11 @@ export function Viewer({
   const controls = useRef<StageControls>(null);
   const content = useRef<HTMLDivElement>(null);
   const video = photo.kind === "video";
+  // A slideshow must not leave while someone is reading the instructions
+  // or getting the original file for another player.
+  const holdVideo = (event: { target: EventTarget }) => {
+    if (playing && (event.target as Element).closest(".su-unplayable")) setPlaying(false);
+  };
 
   /** Where the last step went: the page follows a little later, and the next step counts from it. */
   const heading = useRef<{ ref: string; at: number }>(undefined);
@@ -157,7 +163,11 @@ export function Viewer({
         onPointerMove={(event) => {
           if (event.pointerType === "mouse") wake();
         }}
-        onFocus={wake}
+        onPointerDownCapture={holdVideo}
+        onFocus={(event) => {
+          holdVideo(event);
+          wake();
+        }}
         onKeyDown={(event) => {
           wake();
           const target = event.target as HTMLElement;
@@ -182,7 +192,7 @@ export function Viewer({
           if (run) {
             event.preventDefault();
             run();
-          } else if (event.key === " " && !target.closest("button, a")) {
+          } else if (event.key === " " && !target.closest("button, a, summary")) {
             event.preventDefault();
             setPlaying((value) => !value);
           }

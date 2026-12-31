@@ -121,6 +121,8 @@ export function useVideoUrl(url: string | undefined) {
   const [state, setState] = useState<{
     key: typeof key;
     url?: string;
+    /** Reuse the original for the device's app picker if decoding fails. */
+    blob?: Blob;
     size?: number;
     error?: ErrorCategory;
     /** Set while it plays part by part. */
@@ -133,7 +135,14 @@ export function useVideoUrl(url: string | undefined) {
   const { unlimited = false, whole } = choice?.scope === scope ? choice : {};
   const streamSize = state?.key === key ? state.stream?.size : undefined;
   const readWhole = useCallback(
-    () => setChoice({ scope, unlimited, whole: streamSize }),
+    // The error event and a failed part (or two parallel seeks) can report
+    // the same interruption. Never restart a fallback already in progress.
+    () =>
+      setChoice((current) =>
+        current?.scope === scope && current.whole !== undefined
+          ? current
+          : { scope, unlimited, whole: streamSize },
+      ),
     [scope, unlimited, streamSize],
   );
   useEffect(() => {
@@ -166,7 +175,7 @@ export function useVideoUrl(url: string | undefined) {
     };
     const ready = (blob: Blob) => {
       objectUrl = mediaBlobUrl(blob);
-      setState({ key, url: objectUrl, size: blob.size });
+      setState({ key, url: objectUrl, blob, size: blob.size });
     };
     // A server that refuses the question for a part may still give the file.
     const opened =

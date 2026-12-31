@@ -139,8 +139,54 @@ it.each([
   const download = getByRole(view.host, "link", { name: "Download video" });
   expect(download.getAttribute("href")).toBe("blob:video/mp4");
   expect(download.getAttribute("download")).toBe(photo.name);
+  expect(view.host.textContent).toContain("Open in another app");
   expect(view.host.querySelector("button")).toBeNull();
   expect(fetch).toHaveBeenCalledTimes(requests);
+});
+
+it("explains a rejected slideshow play even without an element error", async () => {
+  const { fetch } = await setup();
+  vi.spyOn(window.HTMLMediaElement.prototype, "play").mockRejectedValue(
+    new DOMException("No usable decoder", "NotSupportedError"),
+  );
+  const view = await mount(h(VideoPlayer, { photo, autoPlay: true }));
+  expect(getByRole(view.host, "link", { name: "Download video" }).getAttribute("href")).toBe(
+    "blob:video/mp4",
+  );
+  expect(view.host.querySelector('[role="alert"]')?.textContent).toContain(
+    "This browser can't play this video.",
+  );
+  expect(fetch.mock.calls.filter(([url]) => url === photo.contentUrl)).toHaveLength(1);
+});
+
+it("stops a video that only plays its sound and offers the same bytes to a player", async () => {
+  const { fetch } = await setup();
+  const share = vi.fn(async (_data: ShareData) => {});
+  Object.defineProperties(navigator, {
+    canShare: { value: () => true, configurable: true },
+    share: { value: share, configurable: true },
+  });
+  try {
+    const view = await mount(h(VideoPlayer, { photo }));
+    const node = view.host.querySelector("video") as HTMLVideoElement;
+    await act(() => node.dispatchEvent(new Event("loadedmetadata")));
+    await act(() => node.dispatchEvent(new Event("loadeddata")));
+    expect(view.host.querySelector("video")).toBeNull();
+    expect(view.host.querySelector('[role="alert"]')?.textContent).toContain(
+      "can't play this video",
+    );
+    expect(share).not.toHaveBeenCalled();
+    await click(getByRole(view.host, "button", { name: "Open in another app" }));
+    const data = share.mock.calls[0]?.[0];
+    expect(Object.keys(data ?? {})).toEqual(["files"]);
+    expect(data?.files?.[0]?.name).toBe("Lake clip.mp4");
+    expect(data?.files?.[0]?.type).toBe("video/mp4");
+    expect(await data?.files?.[0]?.text()).toBe("fixture");
+    expect(fetch.mock.calls.filter(([url]) => url === photo.contentUrl)).toHaveLength(1);
+  } finally {
+    Reflect.deleteProperty(navigator, "canShare");
+    Reflect.deleteProperty(navigator, "share");
+  }
 });
 
 it("offers a download in the phone app without referring to a browser", async () => {
@@ -600,6 +646,198 @@ describe("a video that plays while it loads", () => {
     expect(reads()).toEqual(["bytes=0-1048575", null]);
     await view.unmount();
   });
+  it("retries once as a whole file if play rejects during Safari's probe without an element error", async () => {
+    const { player, reads, view } = await streaming(apple);
+    await ask(player(), 0, 1);
+    const play = vi
+      .spyOn(window.HTMLMediaElement.prototype, "play")
+      .mockRejectedValueOnce(new DOMException("Bad probe", "NotSupportedError"))
+      .mockResolvedValue(undefined);
+    await view.render(h(VideoPlayer, { photo, autoPlay: true }));
+    expect(player().src).toBe("blob:video/mp4");
+    expect(reads()).toEqual(["bytes=0-1048575", null]);
+    expect(play).toHaveBeenCalledTimes(2);
+    expect(view.host.querySelector('[role="alert"]')).toBeNull();
+    await view.unmount();
+  });
+  it("honours an early Play through fallback and reports a rejected restart", async () => {
+    const { player, reads, view } = await streaming(apple);
+    Object.defineProperty(player(), "paused", { value: false });
+    const play = vi
+      .spyOn(window.HTMLMediaElement.prototype, "play")
+      .mockRejectedValue(new DOMException("Decoder unavailable", "NotSupportedError"));
+    await ask(player(), 0, 1);
+    await fail(player(), 4);
+    expect(player().src).toBe("blob:video/mp4");
+    await act(() => player().dispatchEvent(new Event("loadedmetadata")));
+    expect(play).toHaveBeenCalledOnce();
+    expect(view.host.textContent).toContain("This browser can't play this video.");
+    expect(getByRole(view.host, "link", { name: "Download video" })).toBeTruthy();
+    expect(reads()).toEqual(["bytes=0-1048575", null]);
+  });
+  it.each([
+    3, 4,
+  ])("reports Safari's codec error %s after the full range started, before metadata", async (code) => {
+    const { player, reads, view } = await streaming(apple);
+    await ask(player(), 0, 1);
+    await ask(player(), 0, length - 1);
+    await fail(player(), code);
+    expect(view.host.querySelector('[role="alert"]')?.textContent).toBe(
+      "This browser can't play this video.",
+    );
+    expect(view.host.textContent).toContain("Open in another app");
+    expect(getByRole(view.host, "button", { name: "Download video" })).toBeTruthy();
+    expect(reads()).toEqual(["bytes=0-1048575"]);
+  });
+  it.each([
+    "waiting",
+    "play",
+  ])("recovers from a silent %s after metadata without interrupting a resumed player", async (event) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { player, reads, view } = await streaming(apple);
+      const send = (event: string) => act(() => player().dispatchEvent(new Event(event)));
+      await ask(player(), 0, 1);
+      await ask(player(), 0, length - 1);
+      await send("loadedmetadata");
+      Object.defineProperties(player(), {
+        videoWidth: { value: 640 },
+        videoHeight: { value: 480 },
+      });
+      await send("loadeddata");
+      await send("waiting");
+      await send("canplay");
+      await act(() => vi.advanceTimersByTimeAsync(VIDEO_START_MS * 2));
+      expect(player().src).toContain("/media-part/");
+      await send("waiting");
+      await send("playing");
+      await act(() => vi.advanceTimersByTimeAsync(VIDEO_START_MS * 2));
+      expect(player().src).toContain("/media-part/");
+      await send("play");
+      await send("pause");
+      await act(() => vi.advanceTimersByTimeAsync(VIDEO_START_MS * 2));
+      expect(player().src).toContain("/media-part/");
+      player().currentTime = 36;
+      Object.defineProperty(player(), "paused", { value: false });
+      const play = vi.spyOn(window.HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+      await send(event);
+      await act(() => vi.advanceTimersByTimeAsync(VIDEO_START_MS));
+      expect(player().src).toBe("blob:video/mp4");
+      await send("loadedmetadata");
+      expect(player().currentTime).toBe(36);
+      expect(play).toHaveBeenCalledOnce();
+      // If even the local decoder never plays, leave a usable file and a way to try again.
+      await send(event);
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      expect(getByRole(view.host, "link", { name: "Download video" })).toBeTruthy();
+      await click(getByRole(view.host, "button", { name: "Retry" }));
+      expect(player().src).toBe("blob:video/mp4");
+      expect(reads()).toEqual(["bytes=0-1048575", null]);
+      await view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it.each([
+    [apple, false],
+    [apple, true],
+    ["Google Inc.", true],
+    ["", true],
+  ] as const)("falls back once if a part is missing without an element error (vendor=%s, metadata=%s)", async (vendor, loaded) => {
+    const { player, reads, view, fetch } = await streaming(vendor);
+    const previous = player();
+    await ask(previous, 0, 1);
+    await ask(previous, 0, 15);
+    if (loaded) {
+      await act(() => previous.dispatchEvent(new window.Event("loadedmetadata")));
+      previous.currentTime = 21;
+    }
+    fetch.mockResolvedValueOnce(new Response(null, { status: 416 }));
+    await act(async () => {
+      expect(await ask(previous, 2 ** 20, length - 1)).toBeNull();
+    });
+    expect(player().src).toBe("blob:video/mp4");
+    expect(reads()).toEqual(["bytes=0-1048575", "bytes=1048576-2097151", null]);
+    await act(() => player().dispatchEvent(new window.Event("loadedmetadata")));
+    expect(player().currentTime).toBe(loaded ? 21 : 0);
+    await fail(player(), 4);
+    expect(view.host.textContent).toContain("This browser can't play this video");
+    expect(reads()).toHaveLength(3);
+    await view.unmount();
+  });
+
+  it("starts only one fallback when parallel seeks fail together", async () => {
+    const { player, fetch, reads } = await streaming(apple);
+    const previous = player();
+    await ask(previous, 0, length - 1);
+    await act(() => previous.dispatchEvent(new Event("loadedmetadata")));
+    fetch
+      .mockResolvedValueOnce(new Response(null, { status: 416 }))
+      .mockResolvedValueOnce(new Response(null, { status: 416 }));
+    await act(async () => {
+      expect(await Promise.all([ask(previous, 2 ** 20), ask(previous, 2 ** 21)])).toEqual([
+        null,
+        null,
+      ]);
+    });
+    expect(reads()).toEqual(["bytes=0-1048575", "bytes=1048576-2097151", "bytes=2097152-", null]);
+    expect(player().src).toBe("blob:video/mp4");
+  });
+  it.each([
+    apple,
+    "Google Inc.",
+    "",
+  ])("keeps the original play intent when a part failure is also reported by the player (%s)", async (vendor) => {
+    const { player, fetch, reads } = await streaming(vendor);
+    const previous = player();
+    await ask(previous, 0, length - 1);
+    await act(() => previous.dispatchEvent(new Event("loadedmetadata")));
+    previous.currentTime = 27;
+    Object.defineProperty(previous, "paused", { value: false, configurable: true });
+    const play = vi.spyOn(window.HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    fetch.mockResolvedValueOnce(new Response(null, { status: 416 }));
+    await act(async () => {
+      expect(await ask(previous, 2 ** 20)).toBeNull();
+      // The media element stops and reports the same network error before the remount.
+      Object.defineProperties(previous, { paused: { value: true }, error: { value: { code: 2 } } });
+      previous.currentTime = 0;
+      previous.dispatchEvent(new Event("loadedmetadata"));
+      previous.dispatchEvent(new Event("loadeddata"));
+      previous.dispatchEvent(new Event("error"));
+    });
+    expect(reads()).toEqual(["bytes=0-1048575", "bytes=1048576-2097151", null]);
+    expect(player()?.src).toBe("blob:video/mp4");
+    await act(() => player().dispatchEvent(new Event("loadedmetadata")));
+    expect(player().currentTime).toBe(27);
+    expect(play).toHaveBeenCalledOnce();
+  });
+  it("cancels a stalled part after Safari has metadata and carries on from that position", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { player, reads, view, fetch } = await streaming(apple);
+      const previous = player();
+      await act(() => previous.dispatchEvent(new window.Event("loadedmetadata")));
+      previous.currentTime = 38;
+      let signal: AbortSignal | null | undefined;
+      fetch.mockImplementationOnce(async (_, init) => {
+        signal = init?.signal;
+        return new Promise(() => {});
+      });
+      await act(async () => {
+        const waiting = ask(previous, 2 ** 20);
+        await vi.advanceTimersByTimeAsync(VIDEO_START_MS);
+        expect(signal?.aborted).toBe(true);
+        expect(await waiting).toBeNull();
+      });
+      expect(reads()).toEqual(["bytes=0-1048575", "bytes=1048576-2097151", null]);
+      expect(player().src).toBe("blob:video/mp4");
+      await act(() => player().dispatchEvent(new window.Event("loadedmetadata")));
+      expect(player().currentTime).toBe(38);
+      await view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("never retries the whole file automatically on a refused part", async () => {
     const { player, reads, view, fetch } = await streaming(apple);
     const starting = player();
@@ -616,6 +854,32 @@ describe("a video that plays while it loads", () => {
     expect(player().src).toContain("/media-part/");
     expect(reads().at(-1)).toBe("bytes=0-1048575");
     await view.unmount();
+  });
+  it("keeps a refusal ahead of a simultaneous play rejection, timeout and media error", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { player, reads, view, fetch } = await streaming(apple);
+      const starting = player();
+      const play = Promise.withResolvers<void>();
+      vi.spyOn(window.HTMLMediaElement.prototype, "play").mockReturnValue(play.promise);
+      await view.render(h(VideoPlayer, { photo, autoPlay: true }));
+      fetch.mockResolvedValueOnce(new Response(null, { status: 403 }));
+      await act(async () => {
+        expect(await ask(starting, 2 ** 20)).toBeNull();
+        play.reject(new DOMException("No media", "NotSupportedError"));
+        await Promise.resolve();
+        vi.advanceTimersByTime(VIDEO_START_MS);
+        Object.defineProperty(starting, "error", { value: { code: 4 } });
+        starting.dispatchEvent(new Event("error"));
+      });
+      expect(view.host.textContent).toContain("You don't have access");
+      expect(view.host.textContent).not.toContain("Download video");
+      expect(view.host.querySelector("video")).toBeNull();
+      expect(reads()).toEqual(["bytes=0-1048575", "bytes=1048576-2097151"]);
+      await view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it("shows a refusal even when Safari stalls without a media error", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -679,11 +943,16 @@ describe("a video that plays while it loads", () => {
   });
 
   it("stops giving even cached bytes to the player as soon as the session ends", async () => {
-    const { player, reads, library } = await streaming();
-    expect(await ask(player(), 0, 1)).toBeTruthy();
+    const { player, reads, library, view } = await streaming();
+    const previous = player();
+    expect(await ask(previous, 0, 1)).toBeTruthy();
     library.session.active.mockReturnValue(false);
-    expect(await ask(player(), 0, 1)).toBeNull();
-    expect(await ask(player(), 2 ** 20)).toBeNull();
+    await act(async () => {
+      expect(await ask(previous, 0, 1)).toBeNull();
+      expect(await ask(previous, 2 ** 20)).toBeNull();
+    });
+    expect(view.host.querySelector("video")).toBeNull();
+    expect(view.host.querySelector('[role="alert"]')).not.toBeNull();
     expect(reads()).toHaveLength(1);
   });
 

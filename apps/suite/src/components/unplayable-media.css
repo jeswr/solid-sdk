@@ -1,0 +1,37 @@
+/* AUTHORED-BY Codex GPT-6 */
+.su-unplayable {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.su-unplayable > p {
+  margin: 0;
+}
+.su-unplayable-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.su-unplayable-actions :is(a, button, summary) {
+  min-height: 44px;
+}
+.su-unplayable-actions summary {
+  cursor: pointer;
+  width: fit-content;
+  margin-inline: auto;
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-1);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font-size: var(--text-sm);
+}
+.su-unplayable-actions details[open] {
+  max-width: 42ch;
+}
+.su-unplayable-actions details p {
+  margin: var(--space-2) 0 0;
+}

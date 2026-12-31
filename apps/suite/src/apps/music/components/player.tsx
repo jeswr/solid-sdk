@@ -48,6 +48,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { UnplayableMedia } from "@/components/unplayable-media";
 import { useReorder } from "@/lib/reorder";
 import type { MusicTrack } from "../lib/data/library";
 import { formatDuration } from "../lib/library";
@@ -782,7 +783,7 @@ function NowPlaying({ trigger }: { trigger: ReactNode }) {
 function PlayerMessage() {
   const player = usePlayer();
   const [slow, setSlow] = useState(false);
-  const { loading, error, arrived, reconnecting } = player.audio;
+  const { loading, error, arrived, reconnecting, original } = player.audio;
   // Most songs start at once; only a wait worth explaining is mentioned.
   useEffect(() => {
     if (!loading) return;
@@ -792,6 +793,22 @@ function PlayerMessage() {
       setSlow(false);
     };
   }, [loading]);
+  if (original)
+    return (
+      <div className="mus-player-message">
+        <UnplayableMedia
+          key={player.queue.currentId}
+          app="Music"
+          kind="song"
+          startFailed={player.audio.startFailed}
+          original={original}
+        >
+          <Button variant="outline" onClick={player.toggle}>
+            Retry playback
+          </Button>
+        </UnplayableMedia>
+      </div>
+    );
   if (error)
     return (
       <p className="mus-player-message" role="alert">

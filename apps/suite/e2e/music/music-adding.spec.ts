@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
@@ -119,6 +119,62 @@ test("a folder of music becomes albums, and says which files it left out and why
   await expect(again.getByRole("status")).toContainText("Already in your library: 3.");
   await again.getByRole("button", { name: "Close", exact: true }).click();
   await expect(page.locator(".mus-row", { hasText: "First Mile" })).toHaveCount(1);
+});
+
+test("a chosen song in an unknown format offers Download and another player", async ({ page }) => {
+  const album = "Around the lake";
+  const recording = song({ title: "Evening", artist: "Jo Example", album, track: 1 }, 2, 0x7777);
+  const root = await folder({ "01.wav": recording });
+  await (await add(page, root)).getByRole("button", { name: "Close", exact: true }).click();
+  await page.goto("/music/albums");
+  await page.getByRole("list", { name: "Albums" }).getByRole("link", { name: album }).click();
+  await page.locator(".mus-content").getByRole("button", { name: "Play", exact: true }).click();
+  const player = page.getByRole("region", { name: "Music player" });
+  await expect(player.getByRole("alert")).toHaveText("This browser can't play this song.");
+  const download = page.waitForEvent("download");
+  await player.getByRole("button", { name: "Download song" }).press("Enter");
+  const original = await download;
+  expect(original.suggestedFilename()).toBe("Evening.wav");
+  expect((await readFile(await original.path())).equals(recording)).toBe(true);
+  await player.getByText("Open in another app", { exact: true }).press("Enter");
+  await expect(player.getByText(/In Downloads, choose/)).toBeVisible();
+  expect(await player.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  const axe = await new AxeBuilder({ page }).include(".su-unplayable").analyze();
+  expect(axe.violations).toEqual([]);
+  await player.getByRole("button", { name: "Expand player" }).click();
+  const expanded = page.getByRole("dialog");
+  await expect(expanded.getByRole("button", { name: "Download song" })).toBeVisible();
+  await expanded.getByRole("button", { name: "Retry playback" }).click();
+  await expect(expanded.getByRole("alert")).toHaveText("This browser can't play this song.");
+  await page.keyboard.press("Escape");
+  await page
+    .getByRole("link", { name: "Drive", exact: true })
+    .filter({ visible: true })
+    .first()
+    .click();
+  const bar = page.getByRole("region", { name: "Now playing", exact: true });
+  await expect(bar.getByRole("alert")).toHaveText("This browser can't play this song.");
+  await bar.getByRole("button", { name: "Download or open song in another app" }).click();
+  const recovery = page.getByRole("dialog", { name: "Evening" });
+  await expect(recovery.getByRole("button", { name: "Download song" })).toBeVisible();
+  await expect(recovery.getByText("Open in another app", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  // Media is a watch and reading log. The Suite's player is the one
+  // playback surface there, and the file should still be available.
+  await page
+    .getByRole("button", {
+      name: (page.viewportSize()?.width ?? 1280) < 768 ? "More apps" : "Apps",
+      exact: true,
+    })
+    .filter({ visible: true })
+    .click();
+  const apps = page.getByRole("dialog", { name: "Apps", exact: true });
+  await apps.locator('a[href="/media"]').press("Enter");
+  await expect(page).toHaveURL(/\/media\/?$/);
+  await expect(bar.getByRole("alert")).toHaveText("This browser can't play this song.");
+  await bar.getByRole("button", { name: "Download or open song in another app" }).press("Enter");
+  await expect(recovery.getByRole("button", { name: "Download song" })).toBeVisible();
+  await expect(recovery.getByText("Open in another app", { exact: true })).toBeVisible();
 });
 
 test("music goes on by itself, past a song that can't be played", async ({ page }) => {

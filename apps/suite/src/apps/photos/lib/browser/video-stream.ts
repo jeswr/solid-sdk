@@ -21,16 +21,21 @@ const RECENT = 3;
 /** WebKit can stop after its two-byte probe without telling the player it failed. */
 export const VIDEO_START_MS = 5_000;
 export const isWebKitPlayer = () => /^Apple/.test(navigator.vendor);
+type Unavailable = "changed" | "missing";
 
 export interface VideoStream {
   readonly url: string;
   readonly size: number;
   /** The last part couldn't be read, or none was ever asked for: the video itself may be fine. */
   readonly broken: () => boolean;
+  /** WebKit can ask several small questions before requesting playback from byte zero. */
+  readonly suppliedStart: () => boolean;
   /** A denied read must not trigger a second request for the whole video. */
   readonly refusal: () => ErrorCategory | undefined;
   /** A player can stall without ever firing a media error. */
   onRefusal(listener: (reason: ErrorCategory) => void): () => void;
+  /** Reading a part failed. A cancelled seek or a refusal never asks for a whole file. */
+  onUnavailable(listener: (reason: Unavailable) => void): () => void;
 }
 interface Part {
   readonly start: number;
@@ -52,6 +57,11 @@ const TYPES = {
 };
 type Kind = keyof typeof TYPES;
 
+// What is not read to its end would go on arriving.
+function discard(response: Response) {
+  void response.body?.cancel().catch(() => {});
+}
+
 /** A part of a video, or nothing when the server didn't answer with exactly that. */
 async function partOf(
   response: Response,
@@ -59,9 +69,8 @@ async function partOf(
   kind: Kind,
   signal: AbortSignal,
 ): Promise<Part | undefined> {
-  const part = signal.aborted ? undefined : await exactPart(response, start, kind, signal);
-  // What is not read to its end would go on arriving.
-  if (!part) void response.body?.cancel().catch(() => {});
+  const part = await exactPart(response, start, kind, signal);
+  if (!part) discard(response);
   return part;
 }
 async function exactPart(
@@ -95,8 +104,7 @@ async function exactPart(
   )
     return undefined;
   // Even a lying Content-Range must not turn a part into an unbounded download.
-  const reader = response.body?.getReader();
-  if (!reader) return undefined;
+  const reader = response.body.getReader();
   const bytes = new Uint8Array(end - start + 1);
   let at = 0;
   // Some transports stop listening to the signal after returning the headers.
@@ -129,7 +137,7 @@ async function firstPart(read: typeof fetch, url: string, signal: AbortSignal, k
   const opening = read(url, { signal: rangeSignal, cache: "no-store", headers: rangeOf(0) }).then(
     async (response) => {
       if (rangeSignal.aborted) {
-        void response.body?.cancel().catch(() => {});
+        discard(response);
         return;
       }
       // A denied or missing recording doesn't need a second request for the whole file.
@@ -170,20 +178,26 @@ export async function openVideo(
 
   const id = crypto.randomUUID();
   let answered = false;
-  let failed = false;
+  let suppliedStart = false;
+  let failed: Unavailable | undefined;
   let refused: ErrorCategory | undefined;
   const listeners = new Set<(reason: ErrorCategory) => void>();
+  const unavailable = new Set<(reason: Unavailable) => void>();
   const recent: Part[] = [];
   const asking = new Set<AbortController>();
   const stop = () => {
     recent.length = 0;
     for (const one of asking) one.abort();
   };
+  const refuse = (why: ErrorCategory) => {
+    refused = why;
+    // A seek may still have other reads and retries pending.
+    stop();
+    for (const listener of listeners) listener(why);
+    listeners.clear();
+  };
   const allowed = () => {
-    if (!refused && active?.() === false) {
-      refused = "reauth";
-      stop();
-    }
+    if (!refused && active?.() === false) refuse("reauth");
     return !refused && !signal.aborted;
   };
   signal.addEventListener("abort", stop);
@@ -196,24 +210,21 @@ export async function openVideo(
           cache: "no-store",
           headers: rangeOf(start, first.size),
         });
+        if (wanted.aborted) {
+          discard(given);
+          return undefined;
+        }
         if (given.status === 401 || given.status === 403) {
-          void given.body?.cancel().catch(() => {});
+          discard(given);
           throw given;
         }
         const part = await partOf(given, start, kind, wanted);
-        // Parts of two versions of a file must never be joined.
-        if (given.status < 500)
-          return part?.etag === first.etag && part.size === first.size && part.type === first.type
-            ? part
-            : undefined;
+        if (given.status < 500) return part;
       } catch (cause) {
+        if (wanted.aborted) return undefined;
         const why = classifyError(cause);
         if (why === "reauth" || why === "forbidden") {
-          refused = why;
-          // A seek may still have other reads and retries pending.
-          stop();
-          for (const listener of listeners) listener(why);
-          listeners.clear();
+          refuse(why);
           return undefined;
         }
       }
@@ -229,6 +240,42 @@ export async function openVideo(
       });
     }
   };
+  // A probe, a seek and ordinary playback can all need the same part. The
+  // underlying read belongs to all of them until the last one leaves.
+  const reading = new Map<
+    number,
+    {
+      controller: AbortController;
+      result: Promise<Part | undefined>;
+      users: number;
+    }
+  >();
+  const readOnce = async (start: number, wanted: AbortSignal) => {
+    let pending = reading.get(start);
+    if (!pending) {
+      const controller = new AbortController();
+      pending = { controller, result: fetchPart(start, controller.signal), users: 0 };
+      reading.set(start, pending);
+    }
+    const job = pending;
+    job.users += 1;
+    const leave = () => {
+      if (--job.users) return;
+      reading.delete(start);
+      if (wanted.aborted) job.controller.abort();
+    };
+    if (wanted.aborted) {
+      leave();
+      return undefined;
+    }
+    wanted.addEventListener("abort", leave, { once: true });
+    try {
+      return await job.result;
+    } finally {
+      wanted.removeEventListener("abort", leave);
+      if (!wanted.aborted) leave();
+    }
+  };
   /** Send a copy, never the cache's buffer: transferring it would detach it on this page. */
   const bytesFor = async (start: number, end: number | undefined, wanted: AbortSignal) => {
     const stop =
@@ -238,7 +285,7 @@ export async function openVideo(
     const bytes = new Uint8Array(stop - start);
     let fetched = false;
     for (let at = start; at < stop; ) {
-      let part =
+      let part: Part | undefined =
         at < first.body.byteLength
           ? first
           : recent.find((item) => item.start <= at && at < item.start + item.body.byteLength);
@@ -248,8 +295,15 @@ export async function openVideo(
         if (fetched) return undefined;
         fetched = true;
         // Community Solid Server rejects a one-byte range. For the last byte read two.
-        part = await fetchPart(Math.min(at, first.size - 2), wanted);
+        part = await readOnce(Math.min(at, first.size - 2), wanted);
         if (!part || wanted.aborted) return undefined;
+        // Never cache or play parts of two different versions together.
+        if (part.etag !== first.etag || part.size !== first.size || part.type !== first.type)
+          return "changed" as const;
+      }
+      if (part !== first) {
+        const previous = recent.indexOf(part);
+        if (previous !== -1) recent.splice(previous, 1);
         recent.unshift(part);
         if (recent.length > RECENT) recent.pop();
       }
@@ -262,19 +316,31 @@ export async function openVideo(
     return bytes.buffer;
   };
   const answer = async (event: MessageEvent) => {
-    const { type, id: asked, start, end } = (event.data ?? {}) as Record<string, unknown>;
+    const {
+      type,
+      id: asked,
+      destination,
+      start,
+      end,
+    } = (event.data ?? {}) as Record<string, unknown>;
     const [port] = event.ports;
     if (type !== MEDIA_PART || asked !== id || !port) return;
     if (!allowed()) return port.postMessage(null);
     if (
+      (destination !== undefined && destination !== kind) ||
       typeof start !== "number" ||
       !Number.isSafeInteger(start) ||
-      start < 0 ||
-      start >= first.size
+      start < 0
     )
       return port.postMessage(null);
     if (end !== undefined && (typeof end !== "number" || !Number.isSafeInteger(end) || end < start))
       return port.postMessage(null);
+    // Only a worker asking on behalf of the right player gets the file length.
+    // An older worker has no way to distinguish 416 from a failed part.
+    if (start >= first.size)
+      return port.postMessage(
+        destination === kind ? { status: 416, start, size: first.size, type: first.type } : null,
+      );
     const one = new AbortController();
     port.onmessage = () => one.abort("left");
     asking.add(one);
@@ -283,7 +349,7 @@ export async function openVideo(
       asking.delete(oldest as AbortController);
       oldest?.abort("left");
     }
-    const late = setTimeout(() => one.abort(), PATIENCE_MS);
+    const late = setTimeout(() => one.abort(), isWebKitPlayer() ? VIDEO_START_MS : PATIENCE_MS);
     const body = await Promise.race([
       bytesFor(start, end, one.signal),
       new Promise<undefined>((resolve) => {
@@ -293,20 +359,37 @@ export async function openVideo(
     clearTimeout(late);
     port.onmessage = null;
     asking.delete(one);
-    const sent = !one.signal.aborted && !signal.aborted && !refused && allowed() && body;
+    const sent = !one.signal.aborted && allowed() && body !== "changed" && body;
     // A two-byte probe alone doesn't establish that the player can stream.
-    if (sent && sent.byteLength > 2) answered = true;
+    if (sent && sent.byteLength > 2) {
+      answered = true;
+      if (start === 0) suppliedStart = true;
+    }
     // The last answer counts: a player that got its part after all has nothing to complain of.
-    if (one.signal.reason !== "left") failed = !sent;
-    if (!sent) return port.postMessage(null);
+    if (one.signal.reason !== "left")
+      failed = sent ? undefined : body === "changed" ? "changed" : "missing";
+    if (!sent) {
+      port.postMessage(null);
+      if (failed && !signal.aborted && !refused && one.signal.reason !== "left")
+        for (const listener of unavailable) listener(failed);
+      return;
+    }
     port.postMessage({ body: sent, size: first.size, type: first.type, start }, [sent]);
   };
   navigator.serviceWorker.addEventListener("message", answer, { signal });
   return {
     url: `${MEDIA_PART_PATH}${id}`,
     size: first.size,
-    broken: () => failed || !answered,
+    broken: () => Boolean(failed) || !answered,
+    suppliedStart: () => suppliedStart,
     refusal: () => refused,
+    onUnavailable(listener) {
+      if (failed && allowed()) listener(failed);
+      unavailable.add(listener);
+      return () => {
+        unavailable.delete(listener);
+      };
+    },
     onRefusal(listener) {
       if (refused) listener(refused);
       else listeners.add(listener);

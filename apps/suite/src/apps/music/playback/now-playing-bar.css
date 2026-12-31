@@ -1,4 +1,5 @@
 /* AUTHORED-BY Claude Opus 5.6 */
+/* AUTHORED-BY Codex GPT-6 */
 html {
   /* What apps that size themselves by the window can take off their height. */
   --music-bar-h: 0px;
@@ -69,10 +70,6 @@ html[data-music-bar] .suite-shell .suite-rail {
   text-decoration: none;
   border-radius: var(--radius-md);
 }
-.mus-bar-song:hover strong {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
 .mus-bar-cover {
   flex: none;
   width: 40px;
@@ -99,8 +96,16 @@ html[data-music-bar] .suite-shell .suite-rail {
 .mus-bar-name strong {
   font-weight: 600;
 }
+.mus-bar-song:hover strong {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .mus-bar-name span {
   color: var(--foreground-muted);
+}
+.mus-bar-name span[role="alert"] {
+  white-space: normal;
+  line-height: 1.2;
 }
 .mus-bar-controls {
   display: flex;
@@ -156,6 +161,7 @@ html[data-music-bar] [data-sonner-toaster][data-y-position="bottom"] {
   .mus-bar .mus-bar-open {
     display: none;
   }
+  .mus-bar > button[aria-haspopup="dialog"],
   .mus-bar .suite-icon-button,
   .mus-bar-controls > button {
     min-width: 44px;

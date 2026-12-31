@@ -46,6 +46,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { UnplayableMedia } from "@/components/unplayable-media";
 import { encodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
 import { useOnline } from "@/shell/lib/use-online";
@@ -85,7 +86,7 @@ type Loaded =
   | { status: "office"; text: string; format: string }
   | { status: "loading" }
   | { status: "error" }
-  | { status: "blob"; url: string }
+  | { status: "blob"; url: string; blob: Blob }
   | ({ status: "text" } & PreviewText)
   | { status: "rdf"; quads: Quad[] }
   | { status: "zip"; entries: readonly ZipEntry[]; total: number }
@@ -285,7 +286,7 @@ function useLoadedFile(
         return { status: "loading" } as const;
       }
       objectUrl = url;
-      return { status: "blob", url } as const;
+      return { status: "blob", url, blob } as const;
     };
     run().then(
       (loaded) => {
@@ -544,23 +545,86 @@ export function PreviewBody({
       ) : (
         <iframe className="drv-preview-frame" src={loaded.url} title={item.name} />
       );
-    case "audio":
-      return <AudioCard item={item} src={loaded.url} />;
     default:
-      // biome-ignore lint/a11y/useMediaCaption: user files have no caption track
-      return <video className="drv-preview-video" controls playsInline src={loaded.url} />;
+      return (
+        <MediaPreview
+          key={loaded.url}
+          item={item}
+          kind={kind === "audio" ? "audio" : "video"}
+          file={loaded}
+        />
+      );
   }
 }
 
 const isNumber = (cell: string) => /^[-+£$€]?\d[\d,. ]*%?$/.test(cell.trim());
 
-function AudioCard({ item, src }: { item: DriveItem; src: string }) {
+function MediaPreview({
+  item,
+  kind,
+  file,
+}: {
+  item: DriveItem;
+  kind: "video" | "audio";
+  file: Extract<Loaded, { status: "blob" }>;
+}) {
+  const { session } = useDrive();
+  const [state, setState] = useState<"waiting" | "ready" | "failed" | "timeout">("waiting");
+  // All the bytes are here. A silent decoder must not leave an empty player indefinitely.
+  useEffect(() => {
+    if (state !== "waiting") return;
+    const timer = setTimeout(() => setState("timeout"), 15_000);
+    return () => clearTimeout(timer);
+  }, [state]);
+  if (state === "failed" || state === "timeout") {
+    return (
+      <div className="drv-preview-card">
+        <ItemIcon item={item} size={48} />
+        <h2>{item.name}</h2>
+        <UnplayableMedia
+          app="Drive"
+          kind={kind}
+          original={{ name: item.name, active: session.active, blob: file.blob, url: file.url }}
+        >
+          {state === "timeout" && (
+            <Button variant="outline" onClick={() => setState("waiting")}>
+              Retry
+            </Button>
+          )}
+        </UnplayableMedia>
+      </div>
+    );
+  }
+  const ready = () => setState((previous) => (previous === "waiting" ? "ready" : previous));
+  const waiting = () => setState((previous) => (previous === "ready" ? "waiting" : previous));
+  const controls = {
+    controls: true,
+    src: file.url,
+    "aria-label": item.name,
+    onError: () => setState("failed"),
+    onLoadedMetadata: ready,
+    onPlay: waiting,
+    onWaiting: waiting,
+    onPlaying: ready,
+    onCanPlay: ready,
+    onPause: ready,
+  };
+  if (kind === "video")
+    return (
+      <video
+        className="drv-preview-video"
+        playsInline
+        {...controls}
+        onLoadedData={({ currentTarget }) => {
+          if (!currentTarget.videoWidth && !currentTarget.videoHeight) setState("failed");
+        }}
+      />
+    );
   return (
     <div className="drv-preview-card">
       <Thumbnail item={item} place="card" />
       <h2>{item.name}</h2>
-      {/* biome-ignore lint/a11y/useMediaCaption: user files have no caption track */}
-      <audio controls src={src} />
+      <audio {...controls} />
     </div>
   );
 }

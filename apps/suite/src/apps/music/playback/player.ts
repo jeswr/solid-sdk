@@ -6,6 +6,7 @@
  */
 import { createPodScopedFetch, podScopedUrl } from "@jeswr/guarded-fetch";
 import { toast } from "@jeswr/suite-ui";
+import type { MediaOriginal } from "@/components/unplayable-media";
 import type { PodSession } from "@/lib/session/pod-session";
 import {
   type AudioEngine,
@@ -49,7 +50,12 @@ export type SleepTimer =
   | { readonly kind: "off" }
   | { readonly kind: "time"; readonly until: number; readonly minutes: number }
   | { readonly kind: "song" };
-export type PlayerAudio = Omit<AudioStatus, "elapsed" | "listened">;
+export type PlayerAudio = Omit<AudioStatus, "elapsed" | "listened"> & {
+  /** The file for a failed playback attempt, never for a denied or failed storage read. */
+  readonly original?: MediaOriginal;
+  /** A rejected play() can also mean the browser blocked autoplay. */
+  readonly startFailed?: boolean;
+};
 export interface PlayerState {
   readonly queue: PlayQueue<QueueItem>;
   readonly current: MusicTrack | undefined;
@@ -182,6 +188,7 @@ export function createPlayer({
   let endLyrics: (() => void) | undefined;
   let endMedia: (() => void) | undefined;
   let sleeping: ReturnType<typeof setTimeout> | undefined;
+  let starting: ReturnType<typeof setTimeout> | undefined;
   let rememberedAt = 0;
   let toldAt = 0;
   /** Songs that had to be passed over since one last played, so that a queue of them ends. */
@@ -226,8 +233,28 @@ export function createPlayer({
     return sourceOf({ webId, storageUrl, mode, fetch }, url);
   };
   const fetchSong: typeof fetch = (input, init) => source(String(input)).fetch(input, init);
+  const readSong = keptFirst(downloads, fetchSong, storageUrl);
+  function originalOf(track: MusicTrack, url: string): MediaOriginal {
+    const extension = /\.[a-z0-9]{2,5}$/i.exec(new URL(url).pathname)?.[0] ?? "";
+    return {
+      name: track.title.toLowerCase().endsWith(extension.toLowerCase())
+        ? track.title
+        : track.title + extension,
+      active: () =>
+        !disposed &&
+        state.current?.contentUrl === url &&
+        session().webId === webId &&
+        session().storageUrl === storageUrl &&
+        session().active?.() !== false,
+      read: (signal) =>
+        createPodScopedFetch(source(url).storageUrl, { fetch: readSong })(url, {
+          signal,
+          cache: "no-store",
+        }),
+    };
+  }
   const engine: AudioEngine = createAudioEngine(
-    keptFirst(downloads, fetchSong, storageUrl),
+    readSong,
     (url) => source(url).storageUrl,
     (status) => {
       const { elapsed: at, listened, ...audio } = status;
@@ -245,14 +272,53 @@ export function createPlayer({
         toldAt = at;
         mediaPosition(at, audio.duration);
       }
-      const changed = (Object.keys(audio) as (keyof PlayerAudio)[]).some(
+      const changed = (Object.keys(audio) as (keyof typeof audio)[]).some(
         (key) => audio[key] !== state.audio[key],
       );
       if (changed) {
         const active = audio.playing || (audio.loading && audio.wantsPlay);
         if (active !== state.active) mediaPlaybackState(active);
         const stopped = state.active && !active;
-        update({ audio, active });
+        const track = state.current;
+        // play() can stay pending after the read finished, even with no
+        // media error. Never count time spent fetching, reconnecting or paused.
+        clearTimeout(starting);
+        if (
+          track?.contentUrl &&
+          audio.wantsPlay &&
+          !audio.playing &&
+          !audio.loading &&
+          !audio.reconnecting &&
+          !audio.error
+        ) {
+          const url = track.contentUrl;
+          const entry = state.queue.currentId;
+          starting = setTimeout(() => {
+            if (disposed || state.queue.currentId !== entry || state.current?.contentUrl !== url)
+              return;
+            const position = elapsed;
+            engine.stop();
+            loadedUrl = undefined;
+            waiting = { at: position };
+            update({
+              active: false,
+              audio: {
+                ...SILENT,
+                error: "This browser can't play this song.",
+                original: originalOf(track, url),
+              },
+            });
+          }, 15_000);
+        }
+        // The engine also marks a missing file as broken. Only its playback
+        // and format errors are about a file that was actually read.
+        const startFailed = audio.error.includes("couldn't start");
+        const playbackError = audio.error.includes("audio format") || startFailed;
+        const display =
+          playbackError && track?.contentUrl
+            ? { ...audio, startFailed, original: originalOf(track, track.contentUrl) }
+            : audio;
+        update({ audio: display, active });
         if (stopped) remember();
         if (audio.playing) passed.clear();
         else if (audio.broken && moved && passOver()) return;
@@ -760,6 +826,7 @@ export function createPlayer({
       document.removeEventListener("visibilitychange", hide);
       endSignOut();
       clearTimeout(sleeping);
+      clearTimeout(starting);
       endLyrics?.();
       endMedia?.();
       disposed = true;

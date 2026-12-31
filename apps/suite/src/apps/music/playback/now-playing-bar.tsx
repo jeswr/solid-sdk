@@ -1,10 +1,19 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 /** What is playing, and songs being added or copied for others, on every page outside Music. It takes room of its own instead of covering any. */
-import { Button, IconButton } from "@jeswr/suite-ui";
-import { Pause, Play, Share2, SkipForward, Upload, X } from "lucide-react";
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogTrigger,
+  IconButton,
+} from "@jeswr/suite-ui";
+import { Download, Pause, Play, Share2, SkipForward, Upload, X } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useLayoutEffect, useSyncExternalStore } from "react";
+import { playbackProblem, UnplayableMedia } from "@/components/unplayable-media";
 import { songHref } from "../lib/navigation";
 import { atQueueEnd } from "../lib/queue";
 import { Cover } from "./cover";
@@ -120,24 +129,46 @@ function PlayerBar({ player }: { player: Player }) {
   return (
     <section className="mus-bar" aria-label="Now playing">
       <Progress player={player} duration={audio.duration || current.durationSeconds || 0} />
+      {audio.original && (
+        <Dialog key={queue.currentId}>
+          <DialogTrigger asChild>
+            <IconButton variant="outline" label="Download or open song in another app">
+              <Download size={20} aria-hidden="true" />
+            </IconButton>
+          </DialogTrigger>
+          <DialogContent aria-describedby={undefined}>
+            <DialogTitle>{current.title}</DialogTitle>
+            <UnplayableMedia
+              app="Music"
+              kind="song"
+              startFailed={audio.startFailed}
+              original={audio.original}
+            />
+          </DialogContent>
+        </Dialog>
+      )}
       <Link className="mus-bar-song" href={songHref(current)}>
-        <span className="mus-bar-cover" aria-hidden="true">
-          <Cover
-            key={current.albumId}
-            identity={current.albumId}
-            image={current.imageUrl}
-            session={player.session}
-            preferences={preferences}
-          />
-        </span>
+        {!audio.original && (
+          <span className="mus-bar-cover" aria-hidden="true">
+            <Cover
+              key={current.albumId}
+              identity={current.albumId}
+              image={current.imageUrl}
+              session={player.session}
+              preferences={preferences}
+            />
+          </span>
+        )}
         <span className="mus-bar-name">
           <strong>{current.title}</strong>
           <span role={audio.error ? "alert" : undefined}>
-            {audio.error
-              ? "Couldn’t play this song"
-              : audio.reconnecting
-                ? "Waiting for your pod…"
-                : current.artist}
+            {audio.original
+              ? playbackProblem("Music", "song")
+              : audio.error
+                ? "Couldn’t play this song"
+                : audio.reconnecting
+                  ? "Waiting for your pod…"
+                  : current.artist}
           </span>
         </span>
       </Link>

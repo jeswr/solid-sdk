@@ -182,7 +182,8 @@ export function ZoomStage({
   }, [still, zoomAt]);
 
   function down(event: PointerEvent<HTMLElement>) {
-    if ((event.target as Element).closest("button, a, video, input") || event.button > 0) return;
+    if ((event.target as Element).closest("button, a, video, input, summary") || event.button > 0)
+      return;
     event.currentTarget.setPointerCapture(event.pointerId);
     pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     const points = [...pointers.current.values()];

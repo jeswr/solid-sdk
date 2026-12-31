@@ -4,7 +4,8 @@
 // AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { openVideo, PART_BYTES } from "../src/apps/photos/lib/browser/video-stream";
 import {
   installServiceWorker,
   MEDIA_PART,
@@ -803,7 +804,12 @@ describe("a part of a video", () => {
       1, 2, 3, 4,
     ]);
     expect(get).toHaveBeenCalledWith("page-1");
-    expect(page.postMessage.mock.calls[0]?.[0]).toEqual({ type: MEDIA_PART, id: "abc", start: 8 });
+    expect(page.postMessage.mock.calls[0]?.[0]).toEqual({
+      type: MEDIA_PART,
+      id: "abc",
+      destination: "video",
+      start: 8,
+    });
     expect(untouched()).toBe(true);
   });
   it("works in the worker as it is served, on its own", async () => {
@@ -834,6 +840,7 @@ describe("a part of a video", () => {
     expect(page.postMessage.mock.calls[0]?.[0]).toEqual({
       type: MEDIA_PART,
       id: "abc",
+      destination: "video",
       start,
       end,
     });
@@ -953,6 +960,47 @@ describe("a part of a video", () => {
       { size: 2 ** 22, body: new ArrayBuffer(2 ** 20 + 1) },
     ])
       expect((await play())?.status).toBe(504);
+  });
+
+  it("never turns an unverified reply into a 416 or reveals its length", async () => {
+    let change: object = {};
+    const { play } = await watching(() => ({
+      status: 416,
+      type: "video/mp4",
+      size: 8,
+      start: 8,
+      ...change,
+    }));
+    for (change of [
+      { status: 404 },
+      { type: "audio/mp4" },
+      { size: 0 },
+      { start: 7 },
+      { start: undefined },
+      { size: 9 },
+      { body: four() },
+    ]) {
+      const response = await play();
+      expect(response?.status).toBe(504);
+      expect(response?.headers.has("content-range")).toBe(false);
+    }
+  });
+
+  it.each([
+    null,
+    { size: 101 },
+    { type: "video/webm" },
+    { start: 11 },
+  ])("ends the response if the following part is missing or changes (%j)", async (change) => {
+    const { play } = await watching((question) => {
+      const { start } = question as { start: number };
+      const part = { type: "video/mp4", body: four(), size: 100, start };
+      return start === 8 ? part : change && { ...part, ...change };
+    });
+    const response = await play(ask(undefined, { range: "bytes=8-15" }));
+    expect(response?.status).toBe(206);
+    expect(response?.headers.get("content-length")).toBe("8");
+    await expect(response?.arrayBuffer()).rejects.toThrow("Part unavailable");
   });
 
   it("withholds a part still on its way at sign-out or cancellation", async () => {
@@ -1104,5 +1152,239 @@ describe("a part of a video", () => {
       controller.abort();
       vi.useRealTimers();
     }
+  });
+});
+
+// Exercise both ends of the private port. Only the browser's FetchEvent, client
+// lookup and pod are simulated. The served script must work without module globals.
+describe("Safari playing a long video", () => {
+  const size = 5 * PART_BYTES + 1;
+  const original = Buffer.alloc(size);
+  for (let i = 0; i < size; i++) original[i] = (i * 7 + (i >> 16)) % 251;
+  const clip = "https://private.example/films/secret.mp4";
+  const type = "video/mp4";
+  async function playing(served: boolean) {
+    const context = scope();
+    const worker = new EventTarget();
+    const close = new AbortController();
+    onTestFinished(() => {
+      close.abort();
+      vi.unstubAllGlobals();
+    });
+    vi.stubGlobal("navigator", { vendor: "Apple Computer, Inc.", serviceWorker: worker });
+    if (served) new Function("self", serviceWorkerSource("webkit"))(context.sw);
+    else installServiceWorker(context.sw as unknown as WorkerScope, "webkit", []);
+    const ranges: string[] = [];
+    const read = vi.fn<typeof fetch>(async (_url, init) => {
+      const range = new Headers(init?.headers).get("range") ?? "";
+      ranges.push(range);
+      const [, from, to] = /^bytes=(\d+)-(\d*)$/.exec(range) ?? [];
+      const start = Number(from);
+      const end = to ? Number(to) : size - 1;
+      // Community Solid Server refuses both a one-byte range and one longer than the file.
+      if (!(start < end && end < size))
+        return new Response(null, { status: 416, headers: { "content-range": `bytes */${size}` } });
+      return new Response(original.subarray(start, end + 1), {
+        status: 206,
+        headers: {
+          "content-type": type,
+          "content-range": `bytes ${start}-${end}/${size}`,
+          etag: '"private-validator"',
+        },
+      });
+    });
+    const stream = await openVideo(read, clip, close.signal);
+    if (!stream || !("broken" in stream)) throw new Error("Expected a stream");
+    const id = stream.url.slice("/media-part/".length);
+    const messages: unknown[] = [];
+    const page = {
+      postMessage(data: unknown, ports: MessagePort[]) {
+        messages.push(data);
+        worker.dispatchEvent(Object.assign(new Event("message"), { data, ports }));
+      },
+    };
+    Object.assign(context.sw.clients, {
+      get: async (id: string) => (id === "viewer" ? page : null),
+    });
+    const play = async (range: string, signal?: AbortSignal) => {
+      const request = new Request(origin + stream.url, {
+        headers: { range },
+        signal: signal ?? null,
+      });
+      Object.defineProperty(request, "destination", { value: "video" });
+      const response = await context.dispatch("fetch", { request, clientId: "viewer" });
+      if (!response) throw new Error("Expected a worker response");
+      return response;
+    };
+    return { ...context, play, stream, ranges, messages, read, id };
+  }
+  const startReading = async (reply: Response) => {
+    if (!reply.body) throw new Error("Missing video stream");
+    const reader = reply.body.getReader();
+    const { value } = await reader.read();
+    if (!value) throw new Error("Missing first part");
+    expect(Buffer.from(value).equals(original.subarray(0, PART_BYTES))).toBe(true);
+    return reader;
+  };
+  const check = async (reply: Response, start: number, end: number) => {
+    expect(reply.status).toBe(206);
+    expect(Object.fromEntries(reply.headers)).toEqual({
+      "accept-ranges": "bytes",
+      "cache-control": "no-store",
+      "content-length": String(end - start + 1),
+      "content-range": `bytes ${start}-${end}/${size}`,
+      "content-type": type,
+      "x-content-type-options": "nosniff",
+    });
+    expect(Buffer.from(await reply.arrayBuffer()).equals(original.subarray(start, end + 1))).toBe(
+      true,
+    );
+  };
+  it.each([
+    true,
+    false,
+  ])("answers the probe, 0-end, seeks and parallel reads (served=%s)", async (served) => {
+    const { play, messages, id, ranges, stream, stores, fetcher } = await playing(served);
+    await check(await play("bytes=0-1"), 0, 1);
+    expect(stream.broken()).toBe(true);
+    const begin = await play(`bytes=0-${size - 1}`);
+    expect(begin.headers.get("content-range")).toBe(`bytes 0-${size - 1}/${size}`);
+    const reader = await startReading(begin);
+    // No speculative pod download while the player decides where to seek.
+    expect(ranges).toEqual([`bytes=0-${PART_BYTES - 1}`]);
+    await reader.cancel();
+    expect(stream.broken()).toBe(false);
+    const end = size - 1;
+    await check(await play(`bytes=${end}-${end}`), end, end);
+    expect(ranges.at(-1)).toBe(`bytes=${end - 1}-`);
+    await check(await play(`bytes=${end - 1}-${size + 20}`), end - 1, end);
+    expect(ranges).toHaveLength(2);
+    const seeks = [
+      [PART_BYTES - 5, PART_BYTES + 21],
+      [3 * PART_BYTES, 3 * PART_BYTES + 1],
+      [0, 1],
+    ] as const;
+    await Promise.all(
+      seeks.map(async ([start, end]) => check(await play(`bytes=${start}-${end}`), start, end)),
+    );
+    await check(await play(`bytes=0-${end}`), 0, end);
+    await check(await play(`bytes=${size - 11}-`), size - 11, end);
+    expect(messages[0]).toEqual({ type: MEDIA_PART, id, destination: "video", start: 0, end: 1 });
+    expect(JSON.stringify(messages)).not.toMatch(/secret|private|authorization|dpop/i);
+    expect(stores.size).toBe(0);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+  it("gives the player the length for an unsatisfiable range without another pod read", async () => {
+    const { play, ranges, stream } = await playing(false);
+    await check(await play("bytes=0-15"), 0, 15);
+    for (const range of [`bytes=${size}-`, `bytes=${size + 11}-${size + 13}`]) {
+      const result = await play(range);
+      expect(result.status).toBe(416);
+      expect(result.headers.get("content-range")).toBe(`bytes */${size}`);
+      expect(result.headers.get("content-length")).toBe("0");
+      expect(result.headers.get("accept-ranges")).toBe("bytes");
+      expect(result.headers.get("cache-control")).toBe("no-store");
+      expect(result.body).toBeNull();
+    }
+    expect(ranges).toHaveLength(1);
+    expect(stream.broken()).toBe(false);
+  });
+  it.each([
+    401, 403, 416,
+  ])("handles a pod %s after the worker has already sent 206", async (status) => {
+    const { play, read, stream, fetcher } = await playing(true);
+    const missing = vi.fn();
+    const denied = vi.fn();
+    stream.onUnavailable(missing);
+    stream.onRefusal(denied);
+    const response = await play(`bytes=0-${size - 1}`);
+    expect(response.status).toBe(206);
+    const reader = await startReading(response);
+    read.mockResolvedValueOnce(new Response(null, { status }));
+    await expect(reader.read()).rejects.toThrow("Part unavailable");
+    if (status === 416) {
+      expect(missing).toHaveBeenCalledExactlyOnceWith("missing");
+      expect(denied).not.toHaveBeenCalled();
+    } else {
+      expect(denied).toHaveBeenCalledExactlyOnceWith(status === 401 ? "reauth" : "forbidden");
+      expect(missing).not.toHaveBeenCalled();
+      for (const range of ["bytes=0-1", `bytes=${size}-`]) {
+        const blocked = await play(range);
+        expect(blocked.status).toBe(504);
+        expect(blocked.headers.has("content-range")).toBe(false);
+        expect(blocked.body).toBeNull();
+      }
+    }
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+  it("never joins a changed original to a response already in progress", async () => {
+    const { play, read, stream } = await playing(true);
+    const missing = vi.fn();
+    stream.onUnavailable(missing);
+    const reader = await startReading(await play(`bytes=0-${size - 1}`));
+    const initial = read.getMockImplementation() as typeof fetch;
+    read.mockImplementationOnce(async (...args) => {
+      const replaced = await initial(...args);
+      replaced.headers.set("etag", '"different"');
+      return replaced;
+    });
+    await expect(reader.read()).rejects.toThrow("Part unavailable");
+    expect(missing).toHaveBeenCalledExactlyOnceWith("changed");
+    expect(stream.broken()).toBe(true);
+    // A changed part must not have displaced even one cached byte of the old recording.
+    await check(await play(`bytes=${PART_BYTES}-${PART_BYTES + 20}`), PART_BYTES, PART_BYTES + 20);
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+  it.each([
+    "cancel",
+    "abort",
+    "sign out",
+  ])("stops a pod read in the middle of a long range on %s", async (how) => {
+    const { play, read, dispatch, stream } = await playing(true);
+    const controller = new AbortController();
+    const reply = await play(`bytes=0-${size - 1}`, controller.signal);
+    const reader = await startReading(reply);
+    const started = Promise.withResolvers<AbortSignal>();
+    read.mockImplementationOnce(async (_, init) => {
+      started.resolve(init?.signal as AbortSignal);
+      return new Promise(() => {});
+    });
+    const next = reader.read();
+    const pending = await started.promise;
+    expect(pending.aborted).toBe(false);
+    if (how === "cancel") {
+      await reader.cancel();
+      expect((await next).done).toBe(true);
+    } else {
+      const failed = expect(next).rejects.toThrow("Part unavailable");
+      if (how === "abort") controller.abort();
+      else await dispatch("message", { data: { type: "forget-pages" } });
+      await failed;
+    }
+    await vi.waitFor(() => expect(pending.aborted).toBe(true));
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(stream.broken()).toBe(false);
+    if (how !== "sign out") await check(await play("bytes=5-17"), 5, 17);
+  });
+  it.each([
+    "abort",
+    "sign out",
+  ])("will not request the next part after %s between reads", async (how) => {
+    const { play, read, dispatch } = await playing(false);
+    const controller = new AbortController();
+    const reply = await play(`bytes=0-${size - 1}`, controller.signal);
+    const reader = await startReading(reply);
+    if (how === "abort") controller.abort();
+    else await dispatch("message", { data: { type: "forget-pages" } });
+    await expect(reader.read()).rejects.toThrow("Playback stopped");
+    expect(read).toHaveBeenCalledOnce();
+  });
+  it("does not deliver a queued first part after sign-out", async () => {
+    const { play, dispatch, read } = await playing(true);
+    const reply = await play(`bytes=0-${size - 1}`);
+    await dispatch("message", { data: { type: "forget-pages" } });
+    await expect(reply.body?.getReader().read()).rejects.toThrow("Playback stopped");
+    expect(read).toHaveBeenCalledOnce();
   });
 });
