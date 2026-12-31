@@ -103,7 +103,7 @@ it('requests cookies synchronously in the authorized click gesture and renders w
   });
   await phase(f.p, 'confirming');
   expect(f.root.querySelector('#agent-preview')!.textContent).toContain(
-    '1 cookie for https://shop.test with Alex Example (Personal)',
+    '1 cookie from https://shop.test for vault persona Alex Example (Personal)',
   );
   expect(nativeTypes(f)).toEqual(['list', 'beginLogin']);
   expect(f.root.textContent).not.toContain('fixture-cookie-secret');

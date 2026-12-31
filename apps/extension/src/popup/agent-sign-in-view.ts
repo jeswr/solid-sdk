@@ -130,7 +130,7 @@ export function mountAgentSignIn(root: HTMLElement, browser = chrome): void {
     preview.hidden = view.phase !== 'confirming';
     if (view.preview && !preview.hidden) {
       const { count, persona: person, profile: vault } = view.preview;
-      preview.textContent = `Share ${count} ${count === 1 ? 'cookie' : 'cookies'} for ${view.site} with ${person} (${vault})? This gives your agent this site’s sign-in.`;
+      preview.textContent = `Save ${count} ${count === 1 ? 'cookie' : 'cookies'} from ${view.site} for vault persona ${person} (${vault})?`;
     }
     remove.disabled =
       !view.warning ||

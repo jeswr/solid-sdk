@@ -21,50 +21,51 @@ export function installAgentNotices(
     }
     let notices: readonly SignInNotice[] = [];
     let deciding: string | undefined;
+    let decisionMessage = '';
     let closed = false;
     /** Only the newest list may be shown. */
     let asked = 0;
     const show = (message: string) => {
       if (!closed) port.postMessage({ notices, message, deciding } satisfies NoticesView);
     };
-    const load = async (message = '') => {
+    const load = async () => {
       const ask = ++asked;
       try {
         const result = await transport({ type: 'notices' });
         if (ask !== asked) return;
         if (result.type !== 'notices') throw new Error('Unexpected answer.');
         notices = result.notices;
-        show(message);
+        show(decisionMessage);
       } catch {
         if (ask !== asked) return;
         // An old list could offer a decision that was made already.
         notices = [];
-        show(message || 'Your vault could not be asked about new sign-ins.');
+        show(`${decisionMessage} Your vault could not be asked about new sign-ins.`.trim());
       }
     };
     const decide = async (entry: string, approve: boolean) => {
       const notice = notices.find((n) => n.entry === entry);
       if (!notice || deciding) return;
       deciding = entry;
+      ++asked;
       show(approve ? 'Approving…' : 'Refusing…');
-      let message: string;
       try {
         const { site, persona } = notice;
         const result = await transport({ type: 'decide', site, persona, entry, approve });
         if (result.type !== 'decide') throw new Error('Unexpected answer.');
-        message = approve
+        decisionMessage = approve
           ? 'Approved.'
           : result.ended
-            ? `Refused. This sign-in to ${site} is gone from your vault, so no new task can use it. A task that is already running may use it until it ends. Sign out on the site too if you don’t know this sign-in.`
-            : 'Refused. It was no longer in your vault.';
+            ? `Refused. The saved sign-in to ${site} for ${notice.label} (${persona}) was removed. Another persona may still have this sign-in. A task that is already running may use it until it ends. Sign out on the site too if you don’t know this sign-in.`
+            : 'Refused. The notice was removed.';
       } catch (error) {
-        message =
+        decisionMessage =
           error instanceof VaultRefusal
             ? 'Your vault did not accept this. The list may have changed.'
             : 'Your vault did not confirm. Check the list before you try again.';
       }
       deciding = undefined;
-      await load(message);
+      await load();
     };
     const refresh = () => {
       if (!deciding) void load();

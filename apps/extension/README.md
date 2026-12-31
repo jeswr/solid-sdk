@@ -696,8 +696,8 @@ build and the store packages leave it out, because it needs `nativeMessaging` an
 
 Sign in to the site in your normal browser, using its passkey, SSO or 2FA flow. Open the
 extension popup on that site's signed-in page, choose a **Vault profile** and **Persona for
-this site**, and click **Review sign-in sharing**. The popup checks existing Chrome site access
-before contacting the native host and again on review. If Chrome withholds this site's access
+this site**, and click **Review sign-in sharing**. For sharing, the popup checks existing Chrome
+site access before contacting the native host and again on review. If Chrome withholds access
 ("On click" or "On specific sites"), sharing refuses without requesting permission or sending
 a native message. Allow the extension on this site from Chrome's own extension menu first,
 then try again. Capture never requests or removes a host origin.
@@ -717,7 +717,8 @@ A second popup receives **Another sharing is in progress** and cannot start anot
 Review checks the current active tab and existing host access before
 enabling **Allow cookies and review**. Click that button to request only optional `cookies`
 inside the popup's click gesture. The worker checks the tab and host access again after the
-prompt before contacting `beginLogin`, then shows the site, cookie count and persona.
+prompt before contacting `beginLogin`, then shows the site, cookie count and destination persona.
+`beginLogin` clears any saved session for that site and persona, even if you cancel the review.
 Every popup posts `requesting` with its lease ID before calling Chrome. A `requesting`
 from an expired, invalidated, unknown or second acquisition contests the admitted lease:
 the worker immediately revokes cookies, fails sharing with **Another sharing started. Try again.**,
@@ -726,8 +727,8 @@ while idle also starts this fence. The deadline is kept in session storage, so a
 worker waits only for the rest of it. Every foreign request gets sixty seconds from when the
 worker observes it, including requests received near the end of an existing fence. Admission
 waits for every deadline and verified cookie absence, so a later request cannot inherit an
-older prompt's nearly expired fence. It never reads cookies or
-dispatches to the native host while contested. A grant is accepted only after one quiet second
+older prompt's nearly expired fence. While contested, sharing reads no cookies and sends no
+native requests. A grant is accepted only after one quiet second
 following the latest cookie `onAdded` event or request settlement, without foreign `requesting`.
 The contest latch is checked again immediately before cookie reads and native dispatch.
 Tab activation, navigation of the lease tab, window focus changes and permission changes
@@ -756,8 +757,8 @@ cleanup: remove only `cookies`, verify absence, then release the lease. Host gra
 change. After a failed or cancelled sharing, Review can start again as soon as the absence is
 verified. Cancel marks the lease cancelled immediately; permission removal, absence verification
 and marker writes retain the lease and mutex through a bounded cleanup attempt. Other
-popups show **Finishing the previous sharing** meanwhile. Cancellation is final even if an
-older async step completes afterward. Once the sign-in is on its way to the vault, Cancel is
+popups show **Finishing the previous sharing** meanwhile. A late step cannot resume sharing
+after cancellation. Once the sign-in is on its way to the vault, Cancel is
 disabled, because only the vault knows the outcome. If the vault or the worker goes away then, the
 popup says that the sign-in may have been shared. A cancelled permission prompt waits for its result only
 until disconnect or lease timeout. If the popup disconnects or the lease expires while the
@@ -767,8 +768,8 @@ Every cookie grant arriving during this window is removed immediately, bypassing
 these idempotent removals cannot read cookies, send native messages or request host access.
 The same independent revocation path handles grants outside an admitted, uncontested lease,
 startup recovery, contests and explicit removal retries. Storage marker writes never delay
-the removal itself. No capture is admitted and no cookies are read or native messages sent
-while revocation is in flight.
+the removal itself. While revocation is in flight, sharing admits no capture, reads no cookies
+and sends no native requests.
 A second popup shows **Finishing the previous sharing**, with the warning and enabled
 **Remove cookie access** retry button if removal fails. Cleanup is tracked in one collection
 keyed by lease ID. Every removal or verification wait is bounded to ten seconds; joining
@@ -808,8 +809,8 @@ Profiles/personas come from `@jeswr/agent-vault`, separately from the extension'
 accounts. Configure an account for the exact site in the agent's store first. Install the
 pinned Chrome native host using the [vault setup instructions](../../packages/agent-vault/README.md#real-browser-sign-in-through-chrome-native-messaging).
 The worker accepts this channel only from the actual popup, and retains the native port
-for the vault's existing keep-alive scheduler after the popup closes. Review and explicit
-confirmation are always required. No site cookie is stored in
+for the vault's existing keep-alive scheduler after the popup closes. Sharing requires review
+and explicit confirmation. No site cookie is stored in
 extension storage, content scripts or the page bridge. Values are never rendered or logged.
 Required Solid host permissions remain unchanged; optional cookie access is extension-wide
 while held, so the exact-origin query and filtering remain necessary.
@@ -828,12 +829,13 @@ pending "New sign-in from browser" entry.
 
 ### New sign-ins for the agent
 
-The popup of the same build lists these entries for all sites, newest first, under **New sign-ins
-for my agent**. **This was me** removes the entry. **Refuse** removes it too, and if the agent can
-still get that sign-in, the vault deletes it. No new run can use it then, but a run that has started
-may go on until it ends. The site itself isn't told, so a person who doesn't
-know the sign-in should sign out there as well. The agent can use a shared sign-in before the
-person decides: the list is there to notice one, not to hold it back.
+Use the extension and native host from the same revision. **New sign-ins for my agent** shows
+up to 100 pending notices across configured sites and personas, newest first. The list is
+available regardless of the active site's Chrome access.
+**This was me** removes the notice. **Refuse** also removes the saved session if it came from
+that notice, for that site and persona. Another persona may still have the same sign-in, and a
+running task may keep using a copy it already holds. Sign out on the site too if you don't know
+the sign-in. Sharing saves the site's cookies before you decide on the notice.
 
 Exact-host cookies are supported by default; parent-domain cookies require a vetted vault
 configuration and must pass public/private suffix checks. Sibling host-only cookies and

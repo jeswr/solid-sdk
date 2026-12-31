@@ -234,9 +234,9 @@ cookie count, then confirms **Share this sign-in with my agent**. The page and c
 script have no capture capability and receive no credentials. Solid sign-in in the
 extension is independent of this site's sign-in.
 
-Before any native message, and again on review, the popup checks existing Chrome access
-to this exact origin. If access is withheld, it refuses without requesting permission or
-sending a native message and asks the person to allow the extension on this site through
+The popup checks existing Chrome access to this exact origin before sending native requests
+for sharing and again on review. If access is withheld, sharing stops before requesting cookie
+permission or contacting the native host, and asks the person to allow the extension on this site through
 Chrome's extension menu first, then try again. Capture never requests or removes an origin;
 required `<all_urls>` remains unchanged. The review click requests only optional `cookies`.
 After the snapshot, all exits remove cookie access and verify it is absent, including
@@ -256,6 +256,8 @@ await profiles.putAccount({ id: 'alex-shop', profile: 'personal',
 await profiles.putRoute({ account: 'alex-shop', profile: 'personal',
   site: 'https://shop.test', method: 'passkey', probeUrl: 'https://shop.test/session' });
 ```
+
+Upgrade the agent and native host together when they share a store.
 
 Build with Node 24, load `apps/extension/dist-agent` unpacked, and read its ID from
 `chrome://extensions`. Generate a host pinned to that ID (the checked-in manifest key
@@ -343,8 +345,8 @@ cookies/tokens. Request ids are positive integers:
 | `list` | `id`, `site` | display-only `profiles`, site `personas`, vetted `cookieDomains` |
 | `beginLogin` | `id`, `site`, `profile`, `persona` | opaque generation `token` |
 | `capture` | `id`, `token`, `message` (exact `captureSchema`) | acknowledgement only |
-| `notices` | `id` | the newest 100 pending browser sign-ins of all accounts: entry, site, persona, label, time and whether it is in use |
-| `decide` | `id`, `site`, `persona`, `entry`, `approve` | `ended`: whether a session was ended |
+| `notices` | `id` | up to 100 newest pending browser sign-ins across configured accounts, with entry ID, site, persona, label, time and whether the non-stale session for that site and persona came from this entry |
+| `decide` | `id`, `site`, `persona`, `entry`, `approve` | `ended` is true when refusal removes a non-stale session for that site and persona |
 
 Success is `{ id, ok: true, result: { type, ... } }`; refusal is
 `{ id, ok: false, error: 'invalid' | 'denied' | 'unavailable' }`. Invalid framing closes the
@@ -359,12 +361,13 @@ Every accepted native capture atomically stores `origin: "browser-capture"` on i
 session and appends a pending **New sign-in from browser** entry. The host can call
 `sessions.listPendingBrowserSignIns(site, account)` for each `profiles.accounts()` entry.
 It returns only entry ID, site, account, label, origin, status, capture time and whether the
-session comes from this sign-in; no cookies or tokens. Up to 20 of the latest are kept, fewer if the record would grow
-too large, because each new sign-in replaces the one before it. Entries survive restart, later captures, login resets and revocation. The extension's popup
-shows them. `sessions.decideBrowserSignIn(site, account, id, approve)` removes one. Refusing the
-sign-in that the session comes from also deletes that session, so that a run that still holds it
-can't write it back; refusing one that was replaced before only removes the entry. It doesn't stop
-a run that has started: that run may go on using the copy it holds until it ends. Compose
+non-stale session for that site and account came from this sign-in. Each site/account record keeps
+up to 20 of the latest notices, with fewer kept if the record would grow too large. Retained notices
+survive restart, later captures, login resets and revocation. The extension's popup shows the newest
+100 across configured accounts. `sessions.decideBrowserSignIn(site, account, id, approve)` removes one.
+Refusing the source notice also deletes that site/account's saved session and prevents a running
+task from writing it back. Refusing a superseded notice only removes that notice. Another persona
+may still have the same sign-in, and a running task may keep using a copy it already holds. Compose
 `NativeVault` with `ended(site, account)` to stop keep-alive then. Pending is a notification
 status: it does not add an approval gate to current session use.
 

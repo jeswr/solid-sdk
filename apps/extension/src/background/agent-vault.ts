@@ -91,7 +91,7 @@ export function installNativeVaultBridge(browser = chrome): void {
   const notices = installAgentNotices(browser, request);
   installAgentCapture(browser, async (input) => {
     const result = await request(input);
-    if (result.type === 'capture') notices.refresh();
+    if (result.type === 'beginLogin' || result.type === 'capture') notices.refresh();
     return result;
   });
   browser.runtime.onMessage.addListener((message: unknown, _sender, respond) => {

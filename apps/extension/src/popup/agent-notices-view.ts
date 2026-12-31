@@ -41,7 +41,9 @@ export function mountAgentNotices(root: HTMLElement, browser = chrome): void {
         const text = document.createElement('p');
         const when = (alike ? exact : time).format(capturedAt);
         text.textContent = `${site} with ${label}, ${when}. ${
-          current ? 'It is the one in your vault now.' : 'It is no longer in your vault.'
+          current
+            ? 'This is the current saved sign-in for this persona.'
+            : 'This sign-in is no longer current for this persona.'
         }`;
         const about = `the sign-in to ${site} with ${label} of ${when}`;
         const decide = (approve: boolean) => () => send({ type: 'decide', entry, approve });

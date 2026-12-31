@@ -94,12 +94,12 @@ it('stays hidden while there is nothing new', async () => {
   expect(f.root.hidden).toBe(true);
 });
 
-it('shows each sign-in with its site, persona and whether the agent can use it', async () => {
+it('shows each notice with its site, persona and current status', async () => {
   const f = fixture([notice(2, { current: true }), notice(1, { site: 'https://other.test' })]);
   await vi.waitFor(() => expect(f.items()).toHaveLength(2));
   expect(f.root.hidden).toBe(false);
-  expect(f.items()[0]).toMatch(/^https:\/\/shop\.test with Alex Example, .*in your vault now\.$/);
-  expect(f.items()[1]).toMatch(/^https:\/\/other\.test .*no longer in your vault\.$/);
+  expect(f.items()[0]).toMatch(/^https:\/\/shop\.test with Alex Example, .*current saved sign-in/);
+  expect(f.items()[1]).toMatch(/^https:\/\/other\.test .*no longer current for this persona\.$/);
   expect(f.buttons()[1].getAttribute('aria-label')).toContain('Refuse: the sign-in to');
 });
 
@@ -114,13 +114,18 @@ it('approves one and keeps the others', async () => {
   expect(document.activeElement?.id).toBe('agent-notices-status');
 });
 
-it('says whether refusing signed the agent out', async () => {
-  const f = fixture([notice(2, { current: true }), notice(1)]);
-  await vi.waitFor(() => expect(f.items()).toHaveLength(2));
+it('scopes refusal feedback to the named persona and distinguishes notice removal', async () => {
+  const other = notice(3, { persona: 'work', current: true });
+  const f = fixture([notice(2, { current: true }), notice(1), other]);
+  await vi.waitFor(() => expect(f.items()).toHaveLength(3));
   f.press('Refuse');
-  await vi.waitFor(() => expect(f.status()).toContain('may use it until it ends'));
+  await vi.waitFor(() => expect(f.status()).toContain('Alex Example (alex) was removed.'));
+  expect(f.status()).toContain('Another persona may still have this sign-in.');
+  expect(f.status()).toContain('may use it until it ends');
+  expect(f.status()).toContain('Sign out on the site too');
   f.press('Refuse');
-  await vi.waitFor(() => expect(f.status()).toContain('was no longer in your vault'));
+  await vi.waitFor(() => expect(f.status()).toBe('Refused. The notice was removed.'));
+  expect(f.items()[0]).toContain('current saved sign-in');
   expect(f.decisions().map(([, approve]) => approve)).toEqual([false, false]);
 });
 
@@ -167,6 +172,32 @@ it('says so when the vault can not be asked, and offers no old list', async () =
   f.toWorker.emit({ type: 'load' });
   await vi.waitFor(() => expect(f.status()).toContain('could not be asked'));
   expect(f.items()).toEqual([]);
+});
+
+it('refreshes on review and keeps the refusal message after cancel', async () => {
+  const old = notice(1, { current: true });
+  const held = [notice(2, { persona: 'work', current: true }), old];
+  const f = fixture(held);
+  await vi.waitFor(() => expect(f.items()).toHaveLength(2));
+  const usual = f.h.native.getMockImplementation()!;
+  const decisionList = deferred<NativeResult>();
+  let holdDecisionList = true;
+  f.h.native.mockImplementation(async (request) => {
+    if (request.type === 'notices' && holdDecisionList) {
+      holdDecisionList = false;
+      return decisionList.promise;
+    }
+    if (request.type === 'beginLogin') held[0] = { ...old, current: false };
+    return usual(request);
+  });
+  f.press('Refuse');
+  await vi.waitFor(() => expect(f.h.native).toHaveBeenCalledTimes(3));
+  const sharing = await confirming(f.h);
+  sharing.cancel();
+  await phase(sharing, 'cancelled');
+  decisionList.resolve({ type: 'notices', notices: [old] });
+  await vi.waitFor(() => expect(f.items()[0]).toContain('no longer current for this persona'));
+  expect(f.status()).toContain('Sign out on the site too');
 });
 
 it('shows a sign-in as soon as it was shared', async () => {
