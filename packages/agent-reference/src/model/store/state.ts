@@ -14,7 +14,7 @@ import { isIsoInstant } from "../../core/schema.js";
 import type { Agreement, Json } from "../../core/types.js";
 import { entities } from "../../generated/model.js";
 import { AWP } from "../../profile/vocabulary.js";
-import type { RuntimeState } from "../../store/state.js";
+import type { ConfigurationHold, RuntimeState } from "../../store/state.js";
 import {
   assertCanonicalSnapshotBlock,
   assertLocalSnapshotSize,
@@ -174,12 +174,14 @@ storeModel("TrustHold", {
   binding: text("recordBinding"),
   kid: text("kid"),
   party: iri("party"),
-  purpose: iri("admittedPurpose"),
+  // A message that states no purpose is held with an empty one, which RDF leaves out.
+  purpose: iri("admittedPurpose", true),
   expiresAt: instant("effectiveUntil"),
   verifiedKey: trustActorKey,
   question: text("trustQuestion", true),
   resolution: field("open", "trustResolution", true),
-});
+  createdAt: instant("questionOpenedAt", true),
+} satisfies Record<keyof RuntimeState["trustHolds"][string], unknown>);
 storeModel("TrustRefusal", { value: field("boolean", "trustRefused") });
 storeModel("RememberedConfiguration", {
   configuration: iri("rememberedConfiguration"),
@@ -195,7 +197,9 @@ storeModel("ConfigurationHold", {
   settlementReplay: field("open", "configurationHoldReplay", true),
   messageId: iri("configurationHoldMessage"),
   expiresAt: instant("effectiveUntil"),
-});
+  createdAt: instant("questionOpenedAt", true),
+  prompt: text("configurationHoldPrompt", true),
+} satisfies Record<keyof ConfigurationHold, unknown>);
 storeModel("ConfigurationRefusal", { value: instant("effectiveUntil") });
 storeModel("ApprovalGrant", {
   id: iri("recordIdentifier"),
@@ -423,7 +427,9 @@ function writePayload(section: Section, raw: Json, id: string, local: Store, pol
       ? { value: raw }
       : name === "OrganisationApprovals"
         ? { items: raw }
-        : raw;
+        : name === "TrustHold" && (raw as { purpose: string }).purpose === ""
+          ? { ...(raw as object), purpose: undefined }
+          : raw;
     makeNode(name, data, body, local);
   }
 }
@@ -469,7 +475,9 @@ function readPayload(
     ? data.value
     : name === "OrganisationApprovals"
       ? data.items
-      : (data as Json);
+      : name === "TrustHold"
+        ? ({ purpose: "", ...data } as Json)
+        : (data as Json);
 }
 
 function named(term: Term): string {

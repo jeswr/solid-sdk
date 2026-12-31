@@ -66,8 +66,17 @@ it("round-trips a populated real state across every section, including native or
       },
       messageId: "urn:message:fictional",
       expiresAt,
+      createdAt: "2026-11-13T09:00:00.000Z",
+      prompt: "Accept this fictional configuration?",
     },
   };
+  const [question] = Object.keys(state.trustHolds);
+  if (!question) throw new Error("Missing held message");
+  state.trustHolds[question] = {
+    ...state.trustHolds[question]!,
+    createdAt: "2026-11-13T11:00:00+02:00",
+  };
+  state.trustHolds["urn:question:no-purpose"] = { ...state.trustHolds[question]!, purpose: "" };
   state.configurationRefusals = { [digestOf("refusal")]: expiresAt };
   state.refusedApprovals = {
     "urn:approval:late": expiresAt,
