@@ -75,7 +75,7 @@ export class Task extends RestoredTask {
   }
 
   /** Use the linked tracker's state classes without copying its graph into the issue. */
-  useTracker(tracker: Tracker): this {
+  withTracker(tracker: Tracker): this {
     if (this.project !== tracker.id) throw new TypeError("This task belongs to another tracker.");
     this.config = tracker;
     this.workflow = tracker.workflow;
@@ -135,7 +135,7 @@ export class Task extends RestoredTask {
     if (!issue.title?.trim() || !issue.created)
       throw new TypeError("A title and date are required.");
     issue.types.add(tracker.initialState ?? WF_OPEN);
-    issue.useTracker(tracker);
+    issue.withTracker(tracker);
     if (issue.state !== data.state) issue.state = data.state;
     const parent = issue.parent;
     if (parent) issue.parent = parent;
@@ -321,7 +321,7 @@ export function parseTask(
     () => new Task(explicit ? resourceUrl : taskSubject(resourceUrl), dataset, DataFactory),
   );
   if (!doc) return undefined;
-  if (tracker && !tryRead(() => doc.useTracker(tracker))) return undefined;
+  if (tracker && !tryRead(() => doc.withTracker(tracker))) return undefined;
   const issue = doc.isIssue;
   const core = explicit ? undefined : tryRead(() => task.parse(resourceUrl, dataset));
   const title = issue ? tryRead(() => doc.title) : core?.title;

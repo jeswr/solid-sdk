@@ -84,7 +84,7 @@ it("follows the state list, colour and direct or action transitions, keeping oth
   task.project = root;
   task.types.add(`${url}#Queued`);
   task.types.add(`${url}#High`);
-  task.useTracker(tracker);
+  task.withTracker(tracker);
   expect(task.state).toBe("open");
   expect(() => {
     task.state = "closed";
@@ -235,7 +235,7 @@ it("builds a new issue with exactly the pane's core fields and one custom state"
     <state.ttl#Iss41> wf:dependent <state.ttl#Iss42>.`);
   for (const q of expected.dataset) expect(issue.has(q), q.predicate.value).toBe(true);
   expect(issue.match(null, DataFactory.namedNode(dct("title"))).size).toBe(0);
-  const task = new Task(id, issue, DataFactory).useTracker(tracker);
+  const task = new Task(id, issue, DataFactory).withTracker(tracker);
   expect([...task.types].sort()).toEqual([`${url}#High`, `${url}#Queued`]);
   task.priority = "low";
   expect(task.types.has(`${url}#High`)).toBe(false);

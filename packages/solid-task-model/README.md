@@ -143,7 +143,7 @@ The generated model and the rules below still apply to unlinked tasks.
 
 For a tracker that keeps issues together, `Tracker.stateDocument` recognises the
 sibling `state.ttl`, `store.ttl` and `<tracker filename>_state.ttl` used by the pane.
-Pass the tracker to `task.useTracker(tracker)` to read or change a custom state.
+Pass the tracker to `task.withTracker(tracker)` to read or change a custom state.
 The tracker reads the ordered `owl:disjointUnionOf`, the state classes and colours,
 and `wf:allowedTransitions` as direct links or lists of actions with `wf:final`.
 Only the issue graph is saved when changing a task. New document trackers include

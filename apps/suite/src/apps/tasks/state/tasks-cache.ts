@@ -7,7 +7,8 @@
 import { isomorphic } from "rdf-isomorphic";
 import { missingLabels } from "../lib/compose/planning";
 import { projectMoveData } from "../lib/detail/task-data";
-import { isIssuesProject } from "../lib/issues/model";
+import { IssueItem, isIssuesProject } from "../lib/issues/model";
+import { taskAddress } from "../lib/issues/state-document";
 import { ModelError, ProjectFolderError, ProjectMembersSyncError } from "../lib/model/errors";
 import { readEach } from "../lib/model/io";
 import type { TaskMove } from "../lib/model/move";
@@ -36,6 +37,12 @@ import { type TaskView, toTaskView } from "../lib/views/types";
 import type { ArchiveJournal } from "./archive-journal";
 import { changeProject, changeTask, moveItem, optimisticValue, sortedProjects } from "./mutations";
 import { notInTrash } from "./trash";
+
+function draftTask(project: StoredProject, url: string, dataset: StoredTask["dataset"]) {
+  return project.tracker.stateDocument
+    ? new IssueItem(url, dataset, DataFactory).withTracker(project.tracker)
+    : new TaskItem(`${url}#it`, dataset, DataFactory);
+}
 
 export interface TaskLoad {
   status: "loading" | "ready" | "error";
@@ -1086,7 +1093,7 @@ export class TasksCache {
               );
               if (signal.aborted) return;
               const id = `import-${Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
-              const url = `${current.tracker.stateStore}${id}.ttl`;
+              const url = taskAddress(current, id);
               let reserved: StoredTask | undefined;
               let task: StoredTask;
               try {
@@ -1112,7 +1119,7 @@ export class TasksCache {
                   (resource) => {
                     reserved = {
                       ...resource,
-                      task: new TaskItem(`${url}#it`, resource.dataset, DataFactory),
+                      task: draftTask(current, url, resource.dataset),
                     };
                   },
                 );
@@ -1172,7 +1179,7 @@ export class TasksCache {
   ): () => Promise<StoredTask | undefined> {
     const id = reservation?.id ?? crypto.randomUUID();
     if (!/^[a-zA-Z0-9-]+$/.test(id)) throw new TypeError("Invalid task identifier.");
-    const url = `${project.tracker.stateStore}${id}.ttl`;
+    const url = taskAddress(project, id);
     const details: TaskDetails = {
       ...data,
       title: data.title.trim(),
@@ -1195,11 +1202,15 @@ export class TasksCache {
         ]),
       ],
     };
-    const dataset = createTask(url, details);
+    const dataset = createTask(
+      url,
+      details,
+      project.tracker.stateDocument ? project.tracker : undefined,
+    );
     const optimistic = {
       url,
       dataset,
-      task: new TaskItem(`${url}#it`, dataset, DataFactory),
+      task: draftTask(project, url, dataset),
       etag: null,
     };
     const attempt = (reconcile = false): Promise<StoredTask | undefined> =>
@@ -1232,7 +1243,7 @@ export class TasksCache {
         },
         async () => {
           const current = this.project(project.url);
-          if (`${current.tracker.stateStore}${id}.ttl` !== url) throw new ModelError(409, url);
+          if (taskAddress(current, id) !== url) throw new ModelError(409, url);
           const existing = reconcile ? await this.optionalTask(url) : undefined;
           if (existing && reservation && existing.task.calendarUid !== data.calendarUid)
             throw new ModelError(412, url);

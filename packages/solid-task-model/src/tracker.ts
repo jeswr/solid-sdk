@@ -229,7 +229,9 @@ export class Tracker extends TermWrapper {
     return issueText(this, dct("title"), dc("title"));
   }
   set title(value: string | undefined) {
-    editIssueText(this, this.title ? [dct("title"), dc("title")] : [dct("title")], value);
+    const predicates = [dct("title")];
+    if (issueText(this, dc("title"))) predicates.push(dc("title"));
+    editIssueText(this, predicates, value);
   }
 
   get initialState(): string | undefined {

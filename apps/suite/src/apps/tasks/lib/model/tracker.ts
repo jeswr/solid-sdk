@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 import { buildTracker, Tracker, trackerSubject } from "@jeswr/solid-task-model/tracker";
@@ -33,10 +34,26 @@ export class TaskTracker extends Tracker {
   private get extra() {
     return node(this.id, this.dataset);
   }
+  override get title(): string | undefined {
+    // New Tracker in issue-pane 4.1.0 names the directory but omits the title.
+    return (
+      super.title ??
+      (this.stateDocument
+        ? new URL("./", this.id).pathname.split("/").at(-2) || "Issues"
+        : undefined)
+    );
+  }
+  override set title(value: string | undefined) {
+    super.title = value;
+  }
   get description() {
-    return this.extra.text(`${NS.DCT}description`);
+    return this.extra.text(`${NS.WF}description`) ?? this.extra.text(`${NS.DCT}description`);
   }
   set description(value: string | undefined) {
+    if (this.stateDocument || this.extra.nodes(`${NS.WF}description`).size) {
+      this.extra.setText(`${NS.WF}description`, value);
+      return;
+    }
     this.extra.setText(`${NS.DCT}description`, value);
   }
   get parent() {
@@ -46,7 +63,10 @@ export class TaskTracker extends Tracker {
     this.extra.setIri(`${NS.DCT}isPartOf`, value === undefined ? undefined : requireHttp(value));
   }
   get created() {
-    return this.extra.date(`${NS.DCT}created`);
+    return (
+      this.extra.date(`${NS.DCT}created`) ??
+      this.extra.date("http://purl.org/dc/elements/1.1/created")
+    );
   }
   set created(value: Date | undefined) {
     this.extra.setDate(`${NS.DCT}created`, value);

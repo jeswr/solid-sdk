@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 import { DataFactory, Store } from "../lib/model/rdf";
@@ -8,6 +9,7 @@ export function changeTask(item: StoredTask, change: (task: TaskItem) => void): 
   const dataset = new Store([...item.dataset]);
   const Item = item.task.constructor as typeof TaskItem;
   const task = new Item(item.task.id, dataset, DataFactory);
+  if (item.task.issueTracker) task.withTracker(item.task.issueTracker);
   change(task);
   return { ...item, dataset, task };
 }

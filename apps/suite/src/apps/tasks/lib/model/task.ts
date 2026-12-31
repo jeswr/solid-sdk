@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -9,6 +10,7 @@ import {
   type TaskData,
   type TaskPriority,
 } from "@jeswr/solid-task-model/task";
+import type { Tracker } from "@jeswr/solid-task-model/tracker";
 import type { DatasetCore } from "@rdfjs/types";
 import {
   aliases,
@@ -80,7 +82,7 @@ export class TaskItem extends Task {
   override set title(value: string) {
     super.title = value;
     // Clients that read the older `dc:title` must not keep showing the previous title.
-    if (this.extra.nodes(DC11_TITLE).size) this.extra.setText(DC11_TITLE, value);
+    if (!this.isIssue && this.extra.nodes(DC11_TITLE).size) this.extra.setText(DC11_TITLE, value);
   }
   override get assignee(): string | undefined {
     return super.assignee;
@@ -105,9 +107,14 @@ export class TaskItem extends Task {
           return value.value;
         }
       }
-    return undefined;
+    return this.dueDay;
   }
   set allDay(value: string | undefined) {
+    if (this.issueTracker && (value !== undefined || this.dueDay)) {
+      this.dueDay = value;
+      this.extra.clear(`${SCHED}dueTime`);
+      return;
+    }
     if (value !== undefined) this.dueDate = allDayDate(value);
     this.extra.setTyped(`${SCHED}dueTime`, value, `${NS.XSD}date`);
   }
@@ -125,11 +132,13 @@ export class TaskItem extends Task {
     this.extra.setNumber(`${SCHEMA}position`, value);
   }
   override get priority(): TaskPriority | undefined {
+    if (this.issueTracker && super.priority) return super.priority;
     const value = this.extra.text(`${SCHEMA}priority`)?.toLowerCase().trim();
     return value === "high" || value === "medium" || value === "low" ? value : undefined;
   }
   override set priority(value: TaskPriority | undefined) {
-    this.extra.setText(`${SCHEMA}priority`, value);
+    if (this.issueTracker) super.priority = value;
+    else this.extra.setText(`${SCHEMA}priority`, value);
   }
   get recurrence() {
     return readRecurrence(this.extra);
@@ -145,7 +154,7 @@ export class TaskItem extends Task {
   }
   get attachments(): string[] {
     const values = new Set<string>();
-    for (const predicate of aliases(`${SCHEMA}associatedMedia`))
+    for (const predicate of [...aliases(`${SCHEMA}associatedMedia`), `${NS.WF}attachment`])
       for (const value of this.extra.nodes(predicate)) {
         if (value.termType !== "NamedNode") continue;
         try {
@@ -157,9 +166,15 @@ export class TaskItem extends Task {
     return [...values];
   }
   set attachments(value: readonly string[]) {
-    const values = value.map(requireHttp);
-    this.extra.clear(`${SCHEMA}associatedMedia`);
-    for (const iri of values) this.extra.iris(`${SCHEMA}associatedMedia`).add(iri);
+    const values = new Set(value.map(requireHttp));
+    const existing = this.attachments;
+    for (const iri of existing) {
+      if (values.has(iri)) continue;
+      for (const predicate of [...aliases(`${SCHEMA}associatedMedia`), `${NS.WF}attachment`])
+        this.extra.iris(predicate).delete(iri);
+    }
+    const predicate = this.issueTracker ? `${NS.WF}attachment` : `${SCHEMA}associatedMedia`;
+    for (const iri of values) if (!existing.includes(iri)) this.extra.iris(predicate).add(iri);
   }
   get completionOperations(): Set<string> {
     return this.extra.iris(`${SCHED}completionOperation`);
@@ -212,11 +227,12 @@ export function validateTask(data: TaskDetails): void {
   if (data.recurrence) validateRule(data.recurrence);
   validateReminders(data.reminders ?? [], data.dueDate);
 }
-export function createTask(url: string, data: TaskDetails): Store {
+export function createTask(url: string, data: TaskDetails, tracker?: Tracker): Store {
   validateTask(data);
   const { rank, priority, ...base } = data;
-  const dataset = buildTask(url, base);
-  const task = new TaskItem(`${url}#it`, dataset, DataFactory);
+  const dataset = tracker ? Task.buildIssue(url, tracker, base) : buildTask(url, base);
+  const task = new TaskItem(tracker ? url : `${url}#it`, dataset, DataFactory);
+  if (tracker) task.withTracker(tracker);
   // Historical imports may be closed without a known completion time.
   if (data.state === "closed") task.endedAt = data.endedAt;
   task.rank = rank;

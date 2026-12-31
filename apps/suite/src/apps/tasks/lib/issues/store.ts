@@ -13,6 +13,7 @@ import type { TaskTracker } from "../model/tracker";
 import { type Registration, TypeIndex } from "../model/type-index";
 import { allowsWrite, discoverIssues, inside, isIssueMember, storageRoots } from "./discovery";
 import { IssueItem, IssuesTracker, isIssuesProject, syncIssueState } from "./model";
+import { addStateTask, checkRevision, stateTask, stateTasks, taskAddress } from "./state-document";
 
 /** Compatibility at the I/O boundary; TasksCache still owns queues, rollback and conflict toasts. */
 export class IssuesTaskStore extends TaskStore {
@@ -46,13 +47,14 @@ export class IssuesTaskStore extends TaskStore {
     ];
   }
   canWrite(url: string, append = false): boolean {
-    return allowsWrite(this.permissions.get(url) ?? null, append);
+    return allowsWrite(this.permissions.get(documentUrl(url)) ?? null, append);
   }
   /** An Issues tracker this store has read, or anything inside its issue container. */
   isIssueResource(url: string): boolean {
     const document = documentUrl(url);
     return (
       this.trackerUrls.has(document) ||
+      this.trackers.has(document) ||
       [...this.trackers.keys()].some((container) => isIssueMember(document, container))
     );
   }
@@ -60,7 +62,7 @@ export class IssuesTaskStore extends TaskStore {
     return this.canWrite(task?.url ?? project.url);
   }
   canCreate(project: StoredProject): boolean {
-    return this.canWrite(project.tracker.stateStore as string, true);
+    return this.canWrite(project.tracker.stateStore as string, !project.tracker.stateDocument);
   }
   override prepareTaskMove(
     item: StoredTask,
@@ -81,7 +83,8 @@ export class IssuesTaskStore extends TaskStore {
     if (!isIssuesProject(project)) return project;
     project.tracker = new IssuesTracker(project.tracker.id, project.dataset, DataFactory);
     const container = project.tracker.stateStore as string;
-    this.taskFolder(project);
+    if (!project.tracker.stateDocument || inside(container, this.projects))
+      this.taskFolder(project);
     this.trackers.set(container, project);
     this.trackerUrls.add(project.url);
     return project;
@@ -224,7 +227,10 @@ export class IssuesTaskStore extends TaskStore {
       throw new ModelError(403, project.url);
     const updated = await super.updateProject(project, (tracker) => {
       change(tracker);
-      if (isIssuesProject(project))
+      if (project.tracker.stateDocument) {
+        if (tracker.stateDocument !== project.tracker.stateDocument)
+          throw new ModelError(409, project.url);
+      } else if (isIssuesProject(project))
         for (const label of tracker.labels) tracker.categories.add(label.id);
     });
     if (!isIssuesProject(project)) return updated;
@@ -234,6 +240,10 @@ export class IssuesTaskStore extends TaskStore {
     return updated;
   }
   override async readTask(url: string): Promise<StoredTask> {
+    const document = documentUrl(url);
+    const shared = this.trackers.get(document);
+    if (shared?.tracker.stateDocument)
+      return stateTask(await this.issuesIO.read(document), shared, url);
     const project = [...this.trackers].find(([container]) =>
       isIssueMember(documentUrl(url), container),
     )?.[1];
@@ -265,7 +275,10 @@ export class IssuesTaskStore extends TaskStore {
     container: string,
     options: Parameters<TaskStore["listTasks"]>[1] = {},
   ): Promise<StoredTask[]> {
-    if (!this.trackers.has(container)) return super.listTasks(container, options);
+    const project = this.trackers.get(container);
+    if (!project) return super.listTasks(container, options);
+    if (project.tracker.stateDocument)
+      return stateTasks(await this.issuesIO.read(container), project);
     const { strict = false, skipInvalid = false } = options;
     const tasks: StoredTask[] = [];
     const members = (await this.issuesIO.list(container, { strict })).filter((url) =>
@@ -281,18 +294,38 @@ export class IssuesTaskStore extends TaskStore {
   override async createTask(
     project: StoredProject,
     data: TaskDetails,
-    id = crypto.randomUUID(),
+    id: string = crypto.randomUUID(),
     onReserved?: (resource: Resource) => void,
   ): Promise<StoredTask> {
     if (!isIssuesProject(project)) return super.createTask(project, data, id, onReserved);
     if (!this.canCreate(project)) throw new ModelError(403, project.tracker.stateStore as string);
     if (!/^[a-zA-Z0-9-]+$/.test(id)) throw new TypeError("Invalid task identifier.");
+    const state = project.tracker.stateDocument;
+    const now = this.config.now?.() ?? new Date();
+    if (state) {
+      const current = await this.issuesIO.read(state);
+      if (!this.canCreate(project)) throw new ModelError(403, state);
+      const url = taskAddress(project, id);
+      const dataset = addStateTask(
+        current,
+        project,
+        {
+          ...data,
+          created: data.created ?? now,
+          modified: now,
+          creator: data.creator ?? this.config.webId,
+        },
+        url,
+      );
+      onReserved?.({ url, dataset: new Store([...dataset]), etag: null });
+      const resource = await this.issuesIO.write(state, dataset, { etag: current.etag });
+      return stateTask(resource, project, url);
+    }
     this.taskFolder(project);
     // An existing tracker may not have any issue documents or container yet.
     await this.issuesIO.container(project.tracker.stateStore as string);
     if (!this.canCreate(project)) throw new ModelError(403, project.tracker.stateStore as string);
     const url = `${project.tracker.stateStore}${id}.ttl`;
-    const now = this.config.now?.() ?? new Date();
     const dataset = createTask(url, {
       ...data,
       project: project.tracker.id,
@@ -310,6 +343,9 @@ export class IssuesTaskStore extends TaskStore {
     item: StoredTask,
     options?: Parameters<TaskStore["deleteTask"]>[1],
   ): Promise<void> {
+    // A DELETE on a fragment would erase every issue and comment in the document.
+    if (item.url.includes("#") || this.trackers.get(item.url)?.tracker.stateDocument)
+      throw new ModelError(409, item.url);
     const project = [...this.trackers.values()].find((project) =>
       isIssueMember(item.url, project.tracker.stateStore as string),
     );
@@ -320,16 +356,31 @@ export class IssuesTaskStore extends TaskStore {
     item: StoredTask,
     change: (task: TaskItem) => void,
   ): Promise<StoredTask> {
-    const project = [...this.trackers.values()].find((project) =>
-      isIssueMember(item.url, project.tracker.stateStore as string),
-    );
+    const document = documentUrl(item.url);
+    const project =
+      this.trackers.get(document) ??
+      [...this.trackers.values()].find((project) =>
+        isIssueMember(item.url, project.tracker.stateStore as string),
+      );
+    if (item.url.includes("#") && !project?.tracker.stateDocument)
+      throw new ModelError(409, item.url);
     if (!project) return super.updateTask(item, change);
     if (!this.canEdit(project, item)) throw new ModelError(403, item.url);
-    const dataset = new Store([...item.dataset]);
+    const shared = project.tracker.stateDocument;
+    const current = shared ? await this.issuesIO.read(document) : item;
+    if (shared) {
+      if (item.url !== item.task.id) throw new ModelError(409, item.url);
+      if (!this.canEdit(project, item)) throw new ModelError(403, item.url);
+      checkRevision(item, current);
+      stateTask(current, project, item.task.id);
+    }
+    const dataset = new Store([...current.dataset]);
     const task = new IssueItem(item.task.id, dataset, DataFactory);
+    if (shared) task.withTracker(project.tracker);
     const state = task.state;
     change(task);
-    if (isomorphic([...item.dataset], [...dataset])) return item;
+    if (shared && task.project !== project.tracker.id) throw new ModelError(409, item.url);
+    if (isomorphic([...current.dataset], [...dataset])) return item;
     requireTitle(task.title);
     const details: TaskDetails = {
       title: task.title as string,
@@ -339,9 +390,10 @@ export class IssuesTaskStore extends TaskStore {
     if (task.assignee !== undefined) details.assignee = task.assignee;
     if (task.dueDate !== undefined) details.dueDate = task.dueDate;
     validateTask(details);
-    if (task.state !== state) syncIssueState(task, project);
+    if (!shared && task.state !== state) syncIssueState(task, project);
     task.modified = this.config.now?.() ?? new Date();
-    const resource = await this.issuesIO.write(item.url, dataset, { etag: item.etag });
+    const resource = await this.issuesIO.write(document, dataset, { etag: current.etag });
+    if (shared) return stateTask(resource, project, item.url);
     return { ...resource, task: new IssueItem(task.id, resource.dataset, DataFactory) };
   }
 }

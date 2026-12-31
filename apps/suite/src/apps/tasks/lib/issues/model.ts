@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 
@@ -18,6 +19,7 @@ export function isIssuesProject(project: StoredProject): boolean {
   const [parent, folder] = new URL("./", project.url).pathname.split("/").filter(Boolean).slice(-2);
   if (parent === "tasks" && folder === "projects") return false;
   return (
+    !!project.tracker.stateDocument ||
     project.tracker.categories.has(`${project.url}#Priority`) ||
     (folder ?? parent) === "issue-tracker" ||
     !node(project.tracker.id, project.dataset).iri(`${NS.WF}stateStore`)
@@ -36,6 +38,7 @@ export class IssuesTracker extends TaskTracker {
 export class IssueItem extends TaskItem {
   /** A non-http `wf:tracker` must not make the getter (and so the whole tracker load) throw. */
   private priorityBase(): string | undefined {
+    if (this.issueTracker) return undefined;
     try {
       return this.project ? documentUrl(this.project) : undefined;
     } catch {
