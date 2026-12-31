@@ -339,6 +339,8 @@ export async function removeAllergy(store: HealthStore, old: Allergy) {
   try {
     await store.remove(path, old.etag as string);
   } catch (error) {
+    if (error instanceof HealthIoError && error.status === 202)
+      throw new UnconfirmedAllergyRemoval(undo);
     if (error instanceof HealthIoError && error.status < 500) throw error;
     try {
       await store.read(path);

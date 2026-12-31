@@ -234,6 +234,41 @@ async function restoreMonth(store: HealthStore, undo: RemovedDoses) {
     return changed;
   });
 }
+/** Keep failed restorations only in this open editor. Retrying a month
+ * never replaces a newer answer or changes a different medicine. */
+export class IncompleteDoseRemoval extends Error {
+  constructor(
+    readonly recover: () => Promise<boolean>,
+    cause: unknown,
+  ) {
+    super("Couldn't restore every dose. Keep this form open and try again when connected.", {
+      cause,
+    });
+  }
+}
+async function restoreHistory(store: HealthStore, record: ClinicalRecord, changes: RemovedDoses[]) {
+  const pending = new Set(changes);
+  const recover = async () => {
+    const url = record.iri.split("#")[0] as string;
+    if (!(await readShard(store, url))) return false;
+    let failure: unknown;
+    for (const undo of pending) {
+      try {
+        await restoreMonth(store, undo);
+        pending.delete(undo);
+      } catch (error) {
+        failure = error;
+      }
+    }
+    if (pending.size) throw failure;
+    return true;
+  };
+  try {
+    await recover();
+  } catch (error) {
+    throw new IncompleteDoseRemoval(recover, error);
+  }
+}
 /**
  * A pod has conditional writes per document. Snapshot every affected month,
  * refuse concurrent changes, and compensate earlier writes if a later one fails.
@@ -275,9 +310,7 @@ export async function deleteForGood(store: HealthStore, record: ClinicalRecord):
   } catch (error) {
     // Do not roll a concurrent definitive deletion back. Keep trying the
     // other months if a single restoration is refused or the network drops.
-    const url = record.iri.split("#")[0] as string;
-    if ((await readShard(store, url).catch(() => undefined)) !== null)
-      for (const undo of undone) await restoreMonth(store, undo).catch(() => {});
+    if (undone.length) await restoreHistory(store, record, undone);
     throw error;
   }
 }

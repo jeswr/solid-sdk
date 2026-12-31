@@ -8,6 +8,7 @@ import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { type FieldErrors, type Resolver, useForm } from "react-hook-form";
 import { z } from "zod";
+import { IncompleteDoseRemoval } from "../lib/data/doses";
 import {
   anotherTime,
   type ClinicalKind,
@@ -17,6 +18,7 @@ import {
   loadRecords,
   MAX_TIMES,
   type RecordDraft,
+  SharedRecordError,
   schedule,
   timesOf,
   upcoming,
@@ -151,7 +153,7 @@ export function RecordSheet({
   returnTo?: string | undefined;
   onClose(): void;
 }) {
-  const { save, removeRecord, store } = useHealth();
+  const { save, removeRecord, store, mutate } = useHealth();
   const [record, base] = useState(initial);
   const [latest, compare] = useState<ClinicalRecord>();
   const [missing, deleted] = useState(false);
@@ -160,6 +162,7 @@ export function RecordSheet({
   const finish = useFinish(onClose);
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState(false);
+  const [recovery, setRecovery] = useState<IncompleteDoseRemoval>();
   const [deleting, setDeleting] = useState(false);
   const [writing, setWriting] = useState(false);
   const form = useForm<RecordDraft>({
@@ -274,15 +277,21 @@ export function RecordSheet({
         : {})}
       returnTo={returnTo}
       onClose={onClose}
-      unsaved={form.formState.isDirty}
-      discard={record ? "Discard your changes?" : `Discard this ${SINGULAR[kind]}?`}
+      unsaved={!!recovery || form.formState.isDirty}
+      discard={
+        recovery
+          ? "Close and lose the chance to restore these doses here?"
+          : record
+            ? "Discard your changes?"
+            : `Discard this ${SINGULAR[kind]}?`
+      }
     >
       {(close) => (
         <HealthForm
           saving={writing || deleting}
           onChange={() => setConfirming(false)}
           onSubmit={form.handleSubmit(async (values) => {
-            if (latest || missing || deleting || writing) return;
+            if (latest || missing || recovery || deleting || writing) return;
             setConfirming(false);
             setError("");
             setWriting(true);
@@ -549,6 +558,31 @@ export function RecordSheet({
           </p>
           {check.message}
           {error && <p role="alert">{error}</p>}
+          {recovery && (
+            <Button
+              type="button"
+              disabled={deleting}
+              onClick={async () => {
+                setDeleting(true);
+                try {
+                  const restored = await mutate(recovery.recover, undefined, true);
+                  setRecovery(undefined);
+                  setError(
+                    restored
+                      ? "Logged doses restored. Review your medicine before saving."
+                      : "The medicine was deleted elsewhere.",
+                  );
+                  if (!restored) deleted(true);
+                } catch {
+                  setError(recovery.message);
+                } finally {
+                  setDeleting(false);
+                }
+              }}
+            >
+              Restore logged doses
+            </Button>
+          )}
           {latest && (
             <section className="hlt-info-note" aria-label="Latest saved version">
               <strong>Latest saved version</strong>
@@ -576,7 +610,7 @@ export function RecordSheet({
             <p role="alert">Deleting this record will also discard your unsaved changes.</p>
           )}
           <div className="hlt-form-actions">
-            {record && !latest && !missing && canDelete(store, record) && (
+            {record && !latest && !missing && !recovery && canDelete(store, record) && (
               <Button
                 type="button"
                 variant={confirming ? "destructive" : "ghost"}
@@ -592,15 +626,14 @@ export function RecordSheet({
                   try {
                     await removeRecord(record);
                     finish();
-                  } catch {
+                  } catch (reason) {
                     setDeleting(false);
                     setConfirming(false);
+                    if (reason instanceof IncompleteDoseRemoval) setRecovery(reason);
                     setError(
-                      `Couldn't delete this record. It may have changed elsewhere. ${
-                        kind === "medications"
-                          ? "Some of its logged doses may already be gone. "
-                          : ""
-                      }Close this form and check the refreshed record.`,
+                      reason instanceof IncompleteDoseRemoval || reason instanceof SharedRecordError
+                        ? reason.message
+                        : "Couldn't delete this record. It may have changed elsewhere. Your entries are still here.",
                     );
                   }
                 }}
@@ -617,7 +650,9 @@ export function RecordSheet({
             </Button>
             <Button
               type="submit"
-              disabled={form.formState.isSubmitting || deleting || !!latest || missing}
+              disabled={
+                form.formState.isSubmitting || deleting || !!latest || missing || !!recovery
+              }
             >
               {form.formState.isSubmitting
                 ? "Saving…"

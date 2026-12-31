@@ -774,6 +774,11 @@ export function canDelete(store: Pick<HealthStore, "base">, record: ClinicalReco
     record.etag !== null
   );
 }
+export class SharedRecordError extends Error {
+  constructor() {
+    super("Health can't delete a shared record. The file contains other data.");
+  }
+}
 /** A document address alone doesn't establish that the entire file is ours.
  * Only remove the opened record and Health's own numbered slots and reminders. */
 export async function deletableRecord(store: HealthStore, record: ClinicalRecord) {
@@ -788,7 +793,7 @@ export async function deletableRecord(store: HealthStore, record: ClinicalRecord
   }[record.kind];
   const owned = new Map([[record.iri, root as string]]);
   const prefix = `${record.iri}-`;
-  const shared = () => new TypeError("Health can't delete a shared record.");
+  const shared = () => new SharedRecordError();
   for (const { subject, predicate, object } of stored.document) {
     if (subject.termType !== "NamedNode") throw shared();
     const id = subject.value;

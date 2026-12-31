@@ -1194,6 +1194,39 @@ describe("deleting a medication for good", () => {
     expect(await all()).toHaveLength(4);
     expect(await loadRecords(store, "medications")).toHaveLength(1);
   });
+  it("keeps the history when the pod only accepted the DELETE for later processing", async () => {
+    const { store, opened, all } = await logged(async (url, init, next) =>
+      init?.method === "DELETE" ? new Response(null, { status: 202 }) : next(url, init),
+    );
+    await expect(deleteForGood(store, opened)).rejects.toMatchObject({ status: 202 });
+    expect(await all()).toHaveLength(4);
+    expect(await loadRecords(store, "medications")).toHaveLength(1);
+  });
+  it("offers recovery after a refused restoration and respects a later correction", async () => {
+    const { store, opened, all } = await logged();
+    const write = store.write;
+    let refuse = false;
+    vi.spyOn(store, "remove").mockImplementationOnce(async () => {
+      refuse = true;
+      throw new TypeError("Network error");
+    });
+    vi.spyOn(store, "write").mockImplementation(async (...args) => {
+      if (refuse && !args[0].endsWith("/2026-09.ttl")) throw new TypeError("Network error");
+      return write(...args);
+    });
+    const result = await deleteForGood(store, opened).catch((error) => error);
+    expect(result.recover).toBeTypeOf("function");
+    expect(await all()).toHaveLength(2);
+    await expect(result.recover()).rejects.toThrow();
+    refuse = false;
+    await logDoses(store, OWNER, [input({ id: "replaced", outcome: "skipped" })]);
+    await result.recover();
+    const logs = await all();
+    expect(logs).toHaveLength(4);
+    expect(logs.filter((entry) => entry.outcome === "skipped")).toMatchObject([
+      { iri: expect.stringContaining("replaced") },
+    ]);
+  });
   it("takes every dose logged for it, and nobody else's", async () => {
     const { store, opened, all } = await logged();
     await deleteForGood(store, opened);

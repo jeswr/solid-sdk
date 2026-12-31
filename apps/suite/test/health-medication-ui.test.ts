@@ -1742,3 +1742,33 @@ it("reports a refused local Undo and preserves the entry for another try", async
     Reflect.deleteProperty(navigator, "onLine");
   }
 });
+
+it("can retry a refused dose restoration from the open medicine without losing its draft", async () => {
+  let down = false;
+  const { session, store, add } = await setup(async (input, init, next) => {
+    if (init?.method === "DELETE") {
+      down = true;
+      return new Response(null, { status: 403 });
+    }
+    if (down && init?.method === "PUT" && String(input).includes("doses/"))
+      return new Response(null, { status: 403 });
+    return next(input, init);
+  });
+  const statement = await add("medications", "pill");
+  await logDoses(store, OWNER, [
+    { id: "answer", statement, outcome: "taken", at: new Date(), scheduledAt: null },
+  ]);
+  await editingPill(session);
+  await fill("#hlt-dose", "Keep this draft");
+  await click(button("Delete"));
+  await click(button("Delete Example pill and its logged doses for good"));
+  await eventually(() => button("Restore logged doses"));
+  expect(await loadDoses(store, doseRange(NOW))).toEqual([]);
+  await click(button("Restore logged doses"));
+  await eventually(() => expect(currentSheet().textContent).toContain("Keep this form open"));
+  down = false;
+  await eventually(() => click(button("Restore logged doses")));
+  await eventually(async () => expect(await loadDoses(store, doseRange(NOW))).toHaveLength(1));
+  await eventually(() => expect(currentSheet().textContent).toContain("Logged doses restored"));
+  expect(document.querySelector<HTMLInputElement>("#hlt-dose")?.value).toBe("Keep this draft");
+});

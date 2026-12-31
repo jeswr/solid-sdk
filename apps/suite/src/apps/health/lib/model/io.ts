@@ -323,6 +323,10 @@ export function createHealthStore(
     // If-Match also fails when the document is already gone, as after a lost response.
     if (response.status === 412 && (await transport(url, { method: "HEAD" })).status === 404)
       return;
+    // An accepted request can still be pending. Only a confirmed removal
+    // should dismiss a record or make an Undo look available.
+    if (response.status === 202 && (await transport(url, { method: "HEAD" })).status !== 404)
+      throw new HealthIoError(202, "delete");
     checked(response, "delete");
   }
   async function setUpFolders() {
