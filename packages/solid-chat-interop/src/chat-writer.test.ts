@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
 import { parseRdf } from "@jeswr/fetch-rdf";
 import {
   LiteralAs,
@@ -11,6 +12,7 @@ import {
 import { AclResource, Authorization } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
+import { IDLE, recoveryTurtle } from "./archive-recovery.js";
 import { chatConversationId, normalizeChatAccount, redactChatAccount } from "./chat-account.js";
 import { type ChatConversation, type ChatPodPort, ChatWriter } from "./chat-writer.js";
 import { ConversationProvenanceDoc } from "./conversation-provenance.js";
@@ -45,7 +47,7 @@ class MemoryPod implements ChatPodPort {
   writes: { url: string; body: Uint8Array; cond: { ifMatch?: string; ifNoneMatch?: "*" } }[] = [];
   reads: string[] = [];
   aclLinks = new Map<string, string>();
-  async discoverAcl(url: string) {
+  async discoverAcl(url: string): Promise<string | undefined> {
     return this.aclLinks.get(url) ?? `${url}.acl`;
   }
   failUrl?: string;
@@ -96,6 +98,65 @@ function conversation(overrides: Partial<ChatConversation> = {}): ChatConversati
 }
 
 describe("ChatWriter", () => {
+  it("accepts an owner-only port without an ACL, preserves messages and checks replays", async () => {
+    const pod = new MemoryPod();
+    const discover = vi.fn(async (_url: string) => undefined);
+    pod.discoverAcl = discover;
+    const writer = new ChatWriter(pod);
+    const saved = await writer.save(conversation());
+    expect(saved).toMatchObject({ saved: 2, skipped: 0 });
+    const targets = [
+      `${ROOT}private/chats/`,
+      `${ROOT}private/chats/claude/`,
+      saved.url,
+      `${saved.url}_conversation.ttl`,
+      `${saved.url}m-msg-1.ttl`,
+      `${saved.url}m-msg-2.ttl`,
+    ];
+    expect(discover.mock.calls.map(([at]) => at)).toEqual(targets);
+    expect([...pod.resources.keys()]).toEqual(targets);
+    expect(pod.writes.every(({ cond }) => cond.ifNoneMatch === "*")).toBe(true);
+    const original = new Map(pod.resources);
+    discover.mockClear();
+    await expect(writer.save(conversation({ title: "Different" }))).resolves.toMatchObject({
+      saved: 0,
+      skipped: 2,
+    });
+    expect(discover.mock.calls.map(([at]) => at)).toEqual(targets.flatMap((url) => [url, url]));
+    expect(pod.resources).toEqual(original);
+    expect(pod.reads.every((at) => at.endsWith("_redaction.ttl"))).toBe(true);
+  });
+
+  it("requires a dedicated ACL for recovery records even on a private ACL-free port", async () => {
+    const pod = new MemoryPod();
+    const record = `${ROOT}private/chats/claude/thread-1/_redaction.ttl`;
+    const body = new TextEncoder().encode(await recoveryTurtle(record, IDLE));
+    const discover = vi.fn(async (_url: string) => undefined);
+    pod.discoverAcl = discover;
+    pod.read = async (url) => {
+      expect(url).toBe(record);
+      return { body, contentType: "text/turtle", etag: '"idle"' };
+    };
+    await expect(new ChatWriter(pod).save(conversation())).rejects.toThrow(
+      "chat repair status could not be verified",
+    );
+    expect(discover).toHaveBeenLastCalledWith(record);
+    expect(pod.writes).toEqual([]);
+  });
+
+  it("stops at an invalid empty ACL and when a replay changes access model", async () => {
+    const pod = new MemoryPod();
+    const writer = new ChatWriter(pod);
+    pod.discoverAcl = async () => "";
+    await expect(writer.save(conversation())).rejects.toThrow("Chat protection unavailable");
+    expect(pod.writes).toEqual([]);
+    pod.discoverAcl = async () => undefined;
+    await writer.save(conversation());
+    pod.writes.length = 0;
+    pod.discoverAcl = async (url) => (pod.writes.length ? `${url}.acl` : undefined);
+    await expect(writer.save(conversation())).rejects.toThrow("association changed");
+    expect(pod.writes.map(({ url }) => url)).toEqual([`${ROOT}private/chats/`]);
+  });
   it.each([
     [
       "Before AKIA0000",

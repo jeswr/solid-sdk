@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+<!-- AUTHORED-BY Codex GPT-6 -->
 
 # @jeswr/app-mcp-server
 
@@ -71,6 +72,15 @@ Writes default off; set `MCP_READ_ONLY=false` explicitly to enable them. Persona
 retain the pod's purpose policy and special-category audit requirements. A profile must
 advertise exactly one storage root; ambiguous profiles fail closed.
 
+Chats, assistant memory and the sensitive-read audit log work on WAC and on
+ACP pods where the server can verify owner-only access. On ACP the server
+checks the inherited rules and each file's own rules. It never writes an ACR.
+If a tool can't confirm private access, remove other grants on the destination
+and its parents or choose a private pod. Make sure the server can read the
+access rules. On Community Solid Server, also check the server's rules above
+the pod. See the [security notes](../../packages/solid-mcp/SECURITY.md) for
+limits on those checks and what to do if access changes during a write.
+
 The default `MCP_VAULT_STORE=kv` uses the mcp-oauth Upstash/Vercel KV environment variables.
 OAuth grants, replay/revocation tombstones, browser transactions, the signing key and pod
 refresh credentials all share the encrypted atomic store, allowing multiple workers and
@@ -128,6 +138,15 @@ those files need are devDependencies here so that Turbo builds them first.
 `test/everyday-requests.e2e.test.ts` carries out a day of ordinary requests in one family's pod
 (`test/household.ts`) and checks each in the apps' libraries. `test/everyday-apps.test.ts` needs no
 server: it compares the tools' rules for repeating events and tasks with the apps' on random input.
+`test/everyday-acp.e2e.test.ts` exercises the everyday tools on ACP.
+`test/personal-acp.e2e.test.ts` saves and replays chats, adds and removes
+memory, reads the audit log through the Settings reader and checks hosted
+consent records on WAC and ACP. It checks access anonymously and as a second
+account. It also tests refusal when a folder is shared, when a new message
+already has unsafe access rules or when the server grants public access
+above the pod. In one case the owner shares a
+message just as it is saved. CSS omits the PUT ETag, so the assistant warns
+of possible exposure and leaves the file for the owner to check.
 
 `test/connectors.e2e.test.ts` exercises remote connector protocol profiles, using the
 SDK's Streamable HTTP client for initialization, tool listing and calls:
@@ -152,9 +171,9 @@ SDK's Streamable HTTP client for initialization, tool listing and calls:
   denial of health reads, current generic listing boundaries, and write refusal in default
   read-only mode.
 
-The connector harness refuses non-local fetches. Generic tools currently expose `agent/`
-and its context document; the explicitly named `it.todo` tracks the agent/context wall in
-sst-5ax.38. These are deterministic local protocol simulations, not runs of vendor UIs.
+The connector harness refuses non-local fetches. It checks that `context_read`
+can read the shared context and generic tools cannot read or list it. The tests
+exercise the connector protocols locally without opening vendor UIs.
 The existing `agent-daemon-container` CSS CI workflow also runs the MCP e2e files.
 
 Run the suites with `pnpm --filter @jeswr/app-mcp-server test:e2e`, or only connector
@@ -164,7 +183,13 @@ acceptance with `pnpm --filter @jeswr/app-mcp-server test:e2e:connectors`.
 OAuth consent now persists an owner-only connection record in private/pkg/clients/ before issuing
 an authorization code. A failed or timed-out system write/readback returns server_error and
 retires the bound grant/session. These system writes and daily last-used metadata are allowed
-on read-only tool servers. LWS connections without WAC are currently refused at consent.
+on read-only tool servers. The record inherits its protected WAC folder's
+defaults. On ACP the server checks the destination before creation and verifies
+the saved record's access before issuing the code. It also checks access for
+daily and revocation updates. If consent returns `server_error`, check that
+`private/pkg/clients/` and its contents are private, that the server can
+read the access rules and that the pod is responding promptly.
+
 Every authenticated /mcp request freshly reads the record through the scoped broker session,
 refusing redirects with a three-second deadline and a 64 KiB cap. Missing, malformed, revoked or
 resource/client-mismatched records retire the verified grant and return generic 401, including

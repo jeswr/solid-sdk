@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 
 import { parseRdf } from "@jeswr/fetch-rdf";
@@ -35,9 +36,11 @@ export interface ChatPodPort {
   webId: string;
   read(url: string): Promise<{ body: Uint8Array; contentType: string; etag?: string }>;
   list(container: string): Promise<{ url: string; isContainer: boolean }[]>;
-  /** Discover a unique, pod-scoped WAC ACL from the target's Link header, even on 404.
-   * Reject unsupported models, unsafe targets, redirects and discovery failures. */
-  discoverAcl(url: string): Promise<string>;
+  /** Return the unique pod-scoped WAC ACL, even on 404. Only a port that
+   * proves owner-only access without an ACL may return undefined. Such a
+   * port must recheck after creation and handle any loss of privacy.
+   * Reject unsafe targets, redirects and unverified access. */
+  discoverAcl(url: string): Promise<string | undefined>;
   /** Accept caller-supplied If-None-Match on new ACLs. By default the port
    * controls ACL preconditions (the MCP adapter rejects caller conditions). */
   readonly supportsConditionalAclCreate?: boolean;
@@ -288,8 +291,10 @@ export class ChatWriter {
       throw error;
     }
   }
-  private async creationAcl(url: string, discovered?: string) {
-    const acl = discovered ?? (await this.pod.discoverAcl(url));
+  private async creationAcl(url: string, discovered?: { acl: string | undefined }) {
+    const acl = discovered ? discovered.acl : await this.pod.discoverAcl(url);
+    if (acl === undefined) return;
+    if (!acl) throw new Error("Chat protection unavailable");
     // Existing documents must be recognizable WAC, never ACP or another model.
     try {
       const existing = await this.dataset(acl);
@@ -302,15 +307,18 @@ export class ChatWriter {
   private async createProtected(
     url: string,
     turtle: string,
-    discovered?: string,
+    discovered?: { acl: string | undefined },
   ): Promise<boolean> {
     const acl = await this.creationAcl(url, discovered);
-    const store = ownerOnlyChatAcl(acl, url, this.owner);
-    // No content is written until the owner-only ACL PUT succeeds. In particular,
-    // never swallow ACL errors or fall back to inherited/public permissions.
-    await this.pod.write(acl, encoder.encode(await storeToTurtle(store)), "text/turtle", {});
+    if (acl !== undefined) {
+      const store = ownerOnlyChatAcl(acl, url, this.owner);
+      // A WAC failure must never fall back to inherited permissions.
+      await this.pod.write(acl, encoder.encode(await storeToTurtle(store)), "text/turtle", {});
+    }
     const created = await this.create(url, turtle);
-    if ((await this.pod.discoverAcl(url)) !== acl)
+    // The port rechecks an ACL-free creation at PUT time, while it still
+    // holds the receipt. Replays need a fresh check of the existing resource.
+    if ((acl !== undefined || !created) && (await this.pod.discoverAcl(url)) !== acl)
       throw new Error("Chat ACL association changed after resource creation");
     return created;
   }
@@ -405,7 +413,7 @@ export class ChatWriter {
       await this.createProtected(
         container,
         await storeToTurtle(containerStore),
-        container === this.base ? baseAcl : undefined,
+        container === this.base ? { acl: baseAcl } : undefined,
       );
     }
     await this.createProtected(`${url}_conversation.ttl`, roomTurtle);
@@ -894,6 +902,7 @@ export class ChatWriter {
    * Never repair an unexpected ACL or overwrite an unknown file at this path. */
   private async recoveryAcl(url: string, creating: boolean) {
     const acl = await this.pod.discoverAcl(url);
+    if (acl === undefined) throw new RedactionIssueError("unconverged");
     const expected = ownerOnlyChatAcl(acl, url, this.owner);
     let current: DatasetCore;
     try {

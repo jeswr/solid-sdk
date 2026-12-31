@@ -124,7 +124,8 @@ export function memoryContext(pod: PodPort, readOnly: boolean, client?: MemoryCl
       const read = await podStep(() => output.read(url, { redirect: "error" }));
       // The store probes containers only for existence. Projecting their
       // contents here would read every unrelated child of private/ too.
-      if (url.endsWith("/")) return { body: new Uint8Array(), contentType: "text/turtle" };
+      if (url.endsWith("/"))
+        return { body: new Uint8Array(), contentType: "text/turtle", wacAllow: read.wacAllow };
       reads.set(url, { etag: read.etag });
       return output.representation(url, read);
     },

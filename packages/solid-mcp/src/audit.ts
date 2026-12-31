@@ -2,9 +2,10 @@
 // AUTHORED-BY Codex GPT-6
 import {
   confirmWacProtection,
-  discoverWacAcl,
+  discoverPrivateAccess,
   MEMORY_PURPOSES,
   type MemoryPurpose,
+  ownerOnlyWacAcl,
   removePrivateCopy,
   validateDedicatedWacAcl,
   writeWithWac,
@@ -23,7 +24,6 @@ import type { PodConditions, PodPort, PodReadResult } from "./pod-port.js";
 const RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 const PROV = "http://www.w3.org/ns/prov#";
 const DPV = "https://w3id.org/dpv#";
-const ACL = "http://www.w3.org/ns/auth/acl#";
 const XSD = "http://www.w3.org/2001/XMLSchema#";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -40,6 +40,7 @@ export async function auditSpecialRead(
   if (!sensitive.length) return;
   if (readOnly) throw new Error("write disabled: audit requires a writable server");
   const output = new PodOutput(pod, true);
+  const options = personalAclOptions(pod);
   const now = new Date().toISOString();
   const auditRoot = auditContainer(pod);
   const url = new URL(`${now.slice(0, 7)}.ttl`, auditRoot).href;
@@ -72,20 +73,23 @@ export async function auditSpecialRead(
     // Every body comes from serializeBoundedTurtle, which caps UTF-8 output.
     return pod.write(scoped, encoder.encode(body), "text/turtle", cond);
   }
-  async function association(target: string) {
+  async function association(target: string, prior?: PodReadResult) {
     try {
-      return await discoverWacAcl(
-        { root: pod.root, head: (url) => output.head(url) },
+      return await discoverPrivateAccess(
+        { root: pod.root, webId: pod.webId, head: (url) => output.head(url) },
         target,
-        personalAclOptions(pod),
+        options,
+        { existing: !!prior, wacAllow: prior?.wacAllow },
       );
     } catch {
       // Never expose server URLs or backend errors through an audit denial.
       throw new Error("Audit protection unavailable");
     }
   }
-  async function protect(target: string, inherit: boolean) {
-    const acl = await association(target);
+  async function protect(target: string, inherit: boolean, prior?: PodReadResult) {
+    const access = await association(target, prior);
+    if (access.model === "acp") return access;
+    const { acl } = access;
     const existing = await optional(acl);
     let current: Store | undefined;
     if (existing) {
@@ -98,16 +102,7 @@ export async function auditSpecialRead(
         throw new Error("Audit protection unavailable");
       }
     }
-    const dataset = new Store();
-    const node = new MemoryNode(`${acl}#owner`, dataset, df);
-    const grants: [string, string][] = [
-      [`${RDF}type`, `${ACL}Authorization`],
-      [`${ACL}agent`, pod.webId],
-      [`${ACL}accessTo`, target],
-    ];
-    for (const mode of ["Read", "Write", "Control"]) grants.push([`${ACL}mode`, ACL + mode]);
-    if (inherit) grants.push([`${ACL}default`, target]);
-    for (const [predicate, object] of grants) node.terms(predicate).add(df.namedNode(object));
+    const dataset = ownerOnlyWacAcl(target, pod.webId, acl, inherit);
     // A replay can verify the existing owner-only rules without replacing them.
     if (current?.size !== dataset.size || ![...dataset].every((quad) => current.has(quad)))
       await write(acl, serializeBoundedTurtle(dataset), condition(existing));
@@ -121,14 +116,14 @@ export async function auditSpecialRead(
         target,
         acl,
         dataset,
-        personalAclOptions(pod),
+        options,
       );
     try {
       await confirm();
     } catch {
       throw new Error("Audit protection unavailable");
     }
-    return confirm;
+    return { model: "wac", confirm } as const;
   }
   // Retry compare-and-swap conflicts with a fresh read; never overwrite another call's activity.
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -140,13 +135,20 @@ export async function auditSpecialRead(
       ]) {
         const existing = await optional(container);
         if (existing && container !== auditRoot) continue;
-        await protect(container, true);
-        if (!existing && !(await optional(container))) {
+        const access = await protect(container, true, existing);
+        if (!existing && (access.model === "acp" || !(await optional(container)))) {
           const dataset = new Store();
           new MemoryNode(container, dataset, df)
             .terms(`${RDF}type`)
             .add(df.namedNode("http://www.w3.org/ns/ldp#BasicContainer"));
           await write(container, serializeBoundedTurtle(dataset), { ifNoneMatch: "*" });
+        }
+        if (!existing && access.model === "acp") {
+          try {
+            await access.confirm();
+          } catch {
+            throw new Error("Audit protection unavailable");
+          }
         }
       }
       const previous = await optional(url);
@@ -157,15 +159,22 @@ export async function auditSpecialRead(
         : new Store();
       for (const quad of entry) dataset.addQuad(quad);
       const body = serializeBoundedTurtle(dataset);
-      const confirm = await protect(url, false);
+      const access = await protect(url, false, previous);
       const cond = condition(previous);
+      const readBack = () => output.read(url, { accept: "text/turtle", redirect: "error" });
+      let checked: PodReadResult | undefined;
       await writeWithWac(
         () => write(url, body, cond),
-        confirm,
+        async () => {
+          // A contradictory GET also invalidates the proof. Check it while
+          // the create-only receipt can still authorize conditional cleanup.
+          if (access.model === "acp") checked = await readBack();
+          await access.confirm({ wacAllow: checked?.wacAllow });
+        },
         previous ? undefined : (ifMatch) => removePrivateCopy(pod, url, ifMatch),
         beginPrivateWrite,
       );
-      const persisted = await output.read(url, { accept: "text/turtle", redirect: "error" });
+      const persisted = checked ?? (await readBack());
       const verified = await parseBoundedRdf(
         decoder.decode(persisted.body),
         persisted.contentType,

@@ -48,7 +48,7 @@ function discoveryLinks(header: string, base: string) {
 export function auxiliaryLinks(
   header: string,
   base: string,
-): Pick<PodHeadResult, "acl" | "acr" | "describedby" | "auxiliaryResources"> {
+): Pick<PodHeadResult, "acl" | "acr" | "aclError" | "describedby" | "auxiliaryResources"> {
   const links = discoveryLinks(header, base);
   const acr = links.filter((link) => link.rel.includes(ACP)).map((link) => link.target);
   const acls = links.filter((link) => link.rel.includes("acl")).map((link) => link.target);
@@ -58,6 +58,9 @@ export function auxiliaryLinks(
     .map((link) => link.target);
   return {
     ...(acr.length ? { acr } : acls[0] ? { acl: acls[0] } : {}),
+    // Retain every auxiliary for mutation guards, but do not let an ACP
+    // check of a parent vouch for a target advertising a different WAC ACL.
+    ...(acr.length && acls[0] && !acr.includes(acls[0]) ? { aclError: true } : {}),
     ...(describedby.length ? { describedby } : {}),
     auxiliaryResources: links
       .filter((link) => link.rel.some((rel) => AUXILIARY_RELATIONS.includes(rel)))

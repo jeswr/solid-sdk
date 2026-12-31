@@ -10,6 +10,7 @@ import {
   PROTECTED_AGENT_CONTAINERS,
 } from "./agent-layout.js";
 import { podScopedUrlOrUndefined, requirePodScopedUrl } from "./auth.js";
+import { podStep } from "./pod-operation.js";
 import type { PodPort } from "./pod-port.js";
 
 export const PERSONAL_DATA_DENIED = "Personal data requires a purpose-limited tool";
@@ -43,6 +44,12 @@ export function personalAclOptions(pod: PodPort) {
   const prefixes = pathAliases(root);
   return {
     privateWacAllow: (header: string) => parseWacAllow(header)?.public.length === 0,
+    acpAudience: (url: string, owner: string) =>
+      podStep(async () =>
+        owner === pod.webId
+          ? ((await pod.audience?.(url, owner)) ?? "unverifiable")
+          : "unverifiable",
+      ),
     allowAclUrl(url: string): boolean {
       const target = new URL(url);
       return (

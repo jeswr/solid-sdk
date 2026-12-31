@@ -339,11 +339,15 @@ export class PodOutput {
     body: Uint8Array,
     contentType: string,
     cond: PodConditions,
-    guard?: (send: () => Promise<{ etag?: string }>) => Promise<{ etag?: string }>,
+    guard?: (
+      send: () => Promise<{ etag?: string }>,
+      metadata?: PodHeadResult,
+    ) => Promise<{ etag?: string }>,
   ) {
     return this.mutate(url, async (target) => {
+      let metadata: PodHeadResult | undefined;
       if (!this.personal) {
-        const metadata = await this.mutationMetadata(target);
+        metadata = await this.mutationMetadata(target);
         requireWriteConditions(cond);
         if (cond.ifNoneMatch === "*" && metadata.exists === true)
           throw new Error(WRITE_ETAG_REQUIRED);
@@ -351,7 +355,7 @@ export class PodOutput {
       }
       try {
         const send = () => this.pod.write(target, body, contentType, cond);
-        return await (guard ? guard(send) : send());
+        return await (guard ? guard(send, metadata) : send());
       } finally {
         noteRegistrationWrite();
       }
@@ -591,8 +595,8 @@ export const CLIENT_IRI_REQUIRED =
   "Personal tools require a configured client IRI: set SOLID_MCP_CLIENT_IRI (or config clientIri) for the stdio CLI, or clientInfo.clientId when embedding the server";
 export const POLICY_MISSING =
   "Personal data policy missing: private/pkg/mcp-policy.ttl does not exist and this call cannot create it. Call memory_remember once on a writable server (readOnly:false) to create the default policy";
-export const CHAT_ACP_UNSUPPORTED =
-  "Chat protection unavailable: ACP pods are not supported for chats yet";
+export const CHAT_ACP_UNVERIFIED =
+  "Chat protection unavailable. Ask the pod owner to check that the ACP rules for the chat and its parent folders allow only the owner, then try again.";
 // AUTHORED-BY Claude Opus 5.5
 /** chat_save refused by solid-chat-interop's typed ChatRepairPendingError (sst-7427).
  * Fixed strings: the reason and the owner's next step, never a URL or chat text. */
@@ -620,12 +624,24 @@ export function podOutputError(error: unknown): Error {
   const repair = chatRepairPendingMessage(error);
   if (repair) return new Error(repair);
   const message = error instanceof Error ? error.message : String(error);
-  if ([CLIENT_IRI_REQUIRED, POLICY_MISSING, CHAT_ACP_UNSUPPORTED].includes(message))
+  if ([CLIENT_IRI_REQUIRED, POLICY_MISSING, CHAT_ACP_UNVERIFIED].includes(message))
     return new Error(message);
   if ([PERSONAL_DATA_DENIED, HEALTH_DATA_DENIED, TYPE_INDEX_UNREADABLE].includes(message))
     return new Error(message);
-  if (message === "Audit protection unavailable") return new Error(message);
-  if (message === "Memory protection unavailable") return new Error(message);
+  if (message === "Shared chat ACL documents cannot be replaced")
+    return new Error(
+      "Chat protection unavailable. Ask the pod owner to give this chat item its own private access rules without changing access to other items, then try again.",
+    );
+  if (
+    [
+      "Audit protection unavailable",
+      "Memory protection unavailable",
+      "Chat protection unavailable",
+    ].includes(message)
+  )
+    return new Error(
+      `${message}. Ask the pod owner to check that the folder and its contents are private and the server can read the access rules, then try again.`,
+    );
   if (
     [
       MEMORY_LOCK_UNCONFIRMED,
@@ -635,7 +651,6 @@ export function podOutputError(error: unknown): Error {
     ].includes(message)
   )
     return new Error(message);
-  if (message === "Chat protection unavailable") return new Error(message);
   if (
     [
       AUXILIARY_MUTATION_DENIED,

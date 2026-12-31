@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Codex GPT-5 -->
+<!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 
@@ -184,7 +185,7 @@ const conversation = await chats.get("codex", "session-123");
 ```
 
 Each conversation lives under `<pod.root>private/chats/<provider>/<conversationId>/`.
-The writer discovers and installs owner-only WAC ACL documents on the chats, provider and
+On WAC the writer discovers and installs owner-only ACL documents on the chats, provider and
 conversation containers, conversation metadata and each message before creating or
 accepting those resources, including existing resources skipped with a 412. Resource-specific
 grants are replaced; only container ACLs include inherited defaults. It leaves the enclosing
@@ -199,6 +200,15 @@ resources are rejected before replacing the ACL or writing the target resource.
 ChatWriter and MCP's ACL validator: one authorization at `<acl>#owner`, owner Read/Write/Control,
 `acl:accessTo` for the target and `acl:default` only for containers. It builds RDF in memory;
 callers remain responsible for discovering the association and enforcing conditional writes.
+
+On ACP a port can return `undefined` from `discoverAcl(url)` only after proving
+that access is already limited to the owner. This skips ACL reads and writes.
+Every lookup that cannot prove privacy must throw. The port must check access
+again after creation while it holds the PUT receipt. A replay checks the
+existing resource again. The MCP port follows this contract, never writes an
+ACR and attempts conditional cleanup of a newly exposed file only with its
+own strong creation ETag. If access changes, check the file and the rules on
+its parent folders before retrying.
 
 The caller's port must enforce pod scope, refuse write redirects, and reject
 HTTP failures with a numeric `status` property. There is no permissive ACL fallback.
@@ -501,7 +511,8 @@ What the repair guarantees, and what it does not:
   how many fields change.
 - **Recovery record.** Other repairs, including mutually dependent fields, first
   create an owner-only Turtle resource named `_redaction.ttl` in the conversation
-  container. The writer installs the dedicated WAC ACL first, uses
+  container. This recovery record can authorize edits and requires a dedicated
+  WAC ACL even on a port that supports ordinary ACP saves. The writer installs it first, uses
   `If-None-Match: *` to create the record, then reads it back and verifies its ACL,
   contents and strong ETag. The record contains hashes, offsets into the original
   fields, marker numbers, verification flags and any reset history. It holds no message text,

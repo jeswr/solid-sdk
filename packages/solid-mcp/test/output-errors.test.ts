@@ -1,9 +1,10 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 
 import { ChatRepairPendingError } from "@jeswr/solid-chat-interop";
 import { describe, expect, it } from "vitest";
 import {
-  CHAT_ACP_UNSUPPORTED,
+  CHAT_ACP_UNVERIFIED,
   CHAT_REPAIR_REQUIRED,
   CHAT_RESET_REQUIRED,
   CLIENT_IRI_REQUIRED,
@@ -16,7 +17,18 @@ describe("podOutputError", () => {
     "Audit protection unavailable",
     "Memory protection unavailable",
     "Chat protection unavailable",
-    CHAT_ACP_UNSUPPORTED,
+  ])("gives the owner a next step for %s", (message) => {
+    expect(podOutputError(new Error(message)).message).toBe(
+      `${message}. Ask the pod owner to check that the folder and its contents are private and the server can read the access rules, then try again.`,
+    );
+  });
+  it("explains why the owner needs separate rules for a chat item", () => {
+    expect(podOutputError(new Error("Shared chat ACL documents cannot be replaced")).message).toBe(
+      "Chat protection unavailable. Ask the pod owner to give this chat item its own private access rules without changing access to other items, then try again.",
+    );
+  });
+  it.each([
+    CHAT_ACP_UNVERIFIED,
     CLIENT_IRI_REQUIRED,
     POLICY_MISSING,
   ])("passes the fixed %s refusal through", (message) => {
@@ -25,9 +37,10 @@ describe("podOutputError", () => {
 
   it.each([
     new Error("Chat protection unavailable: https://pod.example/private/chats/.acl"),
+    new Error("Shared chat ACL documents cannot be replaced: https://pod.example/.acl"),
     new Error("chat protection unavailable"),
     "Chat protection unavailable ",
-    new Error(`${CHAT_ACP_UNSUPPORTED}: https://pod.example/private/chats/.acr`),
+    new Error(`${CHAT_ACP_UNVERIFIED}: https://pod.example/private/chats/.acr`),
     new Error(`${CLIENT_IRI_REQUIRED} not-an-iri`),
   ])("keeps near-miss and value-bearing messages generic", (error) => {
     expect(podOutputError(error).message).toBe("Pod operation failed");

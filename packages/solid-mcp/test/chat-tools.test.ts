@@ -18,7 +18,7 @@ import { DataFactory, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import type { SolidMcpConfig } from "../src/auth.js";
 import { createChatPodPort, registerChatTools } from "../src/chat-tools.js";
-import { CHAT_REPAIR_REQUIRED, CHAT_RESET_REQUIRED } from "../src/output.js";
+import { CHAT_ACP_UNVERIFIED, CHAT_REPAIR_REQUIRED, CHAT_RESET_REQUIRED } from "../src/output.js";
 import { POD_READ_TIMEOUT_MS } from "../src/pod-operation.js";
 import { createFetchPodPort, type PodPort } from "../src/pod-port.js";
 import { createSolidMcpServer } from "../src/server.js";
@@ -118,7 +118,7 @@ function json(result: Awaited<ReturnType<Client["callTool"]>>) {
   const content = result.content as { type: string; text: string }[];
   return JSON.parse(content[0]?.text ?? "null");
 }
-const input: ChatConversation = {
+const input = {
   provider: "claude",
   conversationId: "session-1",
   title: "Session",
@@ -126,7 +126,234 @@ const input: ChatConversation = {
     { id: "m1", role: "user", text: "Question", createdAt: DAY1 },
     { id: "m2", role: "assistant", text: "Answer", createdAt: DAY2 },
   ],
-};
+} satisfies ChatConversation;
+
+describe("owner-only ACP chat saves", () => {
+  const capture = { ...input, channel: "mcp" as const };
+  const folder = `${ROOT}private/chats/`;
+  const room = `${folder}claude/session-1/`;
+  const metadata = `${room}_conversation.ttl`;
+  const first = `${room}m-m1.ttl`;
+  const last = `${room}m-m2.ttl`;
+  const targets = [folder, `${folder}claude/`, room, metadata, first, last];
+
+  function fixture() {
+    const f = fakePod();
+    const config = { fetch: f.fetch, podRoot: ROOT, webId: OWNER, readOnly: false };
+    const pod = createFetchPodPort(config);
+    const audience = vi.fn<NonNullable<PodPort["audience"]>>(async () => "private");
+    pod.audience = audience;
+    for (const url of targets) f.aclLinks.set(url, `<${url}.acr>; rel="acl"`);
+    const port = createChatPodPort(config, pod);
+    const writer = new ChatWriter(port);
+    const writes = () => f.requests.filter((r) => r.method === "PUT").map((r) => r.url);
+    const deletes = () => f.requests.filter((r) => r.method === "DELETE");
+    return { ...f, config, pod, audience, port, writer, writes, deletes };
+  }
+
+  it("guards an ACP create through the chat port even without a prior discovery call", async () => {
+    const { port, audience, writes, deletes, resources } = fixture();
+    const save = () => port.write(first, new Uint8Array(), "text/turtle", { ifNoneMatch: "*" });
+    audience.mockResolvedValueOnce("shared");
+    await expect(save()).rejects.toThrow(CHAT_ACP_UNVERIFIED);
+    expect(writes()).toEqual([]);
+    audience.mockResolvedValueOnce("private").mockResolvedValueOnce("shared");
+    await expect(save()).rejects.toThrow(/Others may have read.*removed/);
+    expect(writes()).toEqual([first]);
+    expect(deletes().map(({ url, headers }) => [url, headers.get("if-match")])).toEqual([
+      [first, '"chat"'],
+    ]);
+    expect(resources.has(first)).toBe(false);
+    await save();
+    expect(resources.has(first)).toBe(true);
+    expect(audience.mock.calls).toEqual(Array(5).fill([first, OWNER]));
+  });
+
+  it("refuses contradictory metadata from the final mutation check", async () => {
+    const { pod, audience, writes, port } = fixture();
+    await expect(port.discoverAcl(first)).resolves.toBeUndefined();
+    const head = pod.head;
+    if (!head) throw new Error("Expected HEAD");
+    pod.head = async (at) => {
+      const metadata = await head(at);
+      return at === first ? { ...metadata, wacAllow: 'user="read",public="read"' } : metadata;
+    };
+    await expect(
+      port.write(first, new Uint8Array(), "text/turtle", { ifNoneMatch: "*" }),
+    ).rejects.toThrow(CHAT_ACP_UNVERIFIED);
+    expect(audience).toHaveBeenCalledExactlyOnceWith(first, OWNER);
+    expect(writes()).toEqual([]);
+  });
+
+  it("uses the current port before each PUT and on the stored target, including a replay", async () => {
+    const { audience, writer, requests, resources, writes } = fixture();
+    const checks: [string, boolean][] = [];
+    audience.mockImplementation(async (url, owner) => {
+      expect(owner).toBe(OWNER);
+      checks.push([url, resources.has(url)]);
+      return "private";
+    });
+    await expect(writer.save(capture)).resolves.toEqual({ url: room, saved: 2, skipped: 0 });
+    expect(checks).toEqual(
+      targets.flatMap((url) => [
+        [url, false],
+        [url, false],
+        [url, true],
+      ]),
+    );
+    checks.length = 0;
+    await expect(writer.save({ ...capture, title: "New title" })).resolves.toEqual({
+      url: room,
+      saved: 0,
+      skipped: 2,
+    });
+    expect(checks).toEqual(
+      targets.flatMap((url) => [
+        [url, true],
+        [url, true],
+      ]),
+    );
+    expect(writes()).toEqual(targets);
+    expect(
+      requests
+        .filter((r) => r.method === "PUT")
+        .every((r) => r.headers.get("if-none-match") === "*"),
+    ).toBe(true);
+    expect(requests.some(({ url }) => /\.ac[lr]$/.test(url))).toBe(false);
+    expect(resources.get(metadata)?.body).not.toContain("New title");
+  });
+
+  it.each([
+    "different owner",
+    "unknown owner",
+    "absent",
+    "shared",
+    "unverifiable",
+    "failed",
+    "public",
+    "invalid",
+  ])("refuses %s access without disclosing data or changing rules", async (kind) => {
+    const { config, pod, audience, writes, deletes } = fixture();
+    if (kind === "different owner") Object.assign(pod, { webId: "https://other.example/#me" });
+    if (kind === "unknown owner") Object.assign(pod, { webId: "" });
+    if (kind === "absent") pod.audience = undefined;
+    if (kind === "shared" || kind === "unverifiable") audience.mockResolvedValue(kind);
+    if (kind === "failed") audience.mockRejectedValue(new Error("PRIVATE backend text"));
+    if (kind === "public" || kind === "invalid") {
+      const head = pod.head;
+      if (!head) throw new Error("Expected HEAD");
+      pod.head = async (at) => ({
+        ...(await head(at)),
+        wacAllow: kind === "public" ? 'user="read",public="append"' : "broken",
+      });
+    }
+    const client = await connect(config, pod);
+    try {
+      const result = await client.callTool({ name: "chat_save", arguments: input });
+      expect(result.isError).toBe(true);
+      expect(result.content).toEqual([{ type: "text", text: CHAT_ACP_UNVERIFIED }]);
+      expect(writes()).toEqual([]);
+      expect(deletes()).toEqual([]);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it.each(
+    targets,
+  )("stops before a PUT if the audience of %s changes since discovery", async (target) => {
+    const { writer, writes, deletes, audience } = fixture();
+    let checked = false;
+    audience.mockImplementation(async (at) => {
+      if (at !== target) return "private";
+      if (checked) return "shared";
+      checked = true;
+      return "private";
+    });
+    await expect(writer.save(capture)).rejects.toThrow(CHAT_ACP_UNVERIFIED);
+    expect(writes()).toEqual(targets.slice(0, targets.indexOf(target)));
+    expect(deletes()).toEqual([]);
+  });
+
+  it.each(
+    targets,
+  )("confirms new %s before continuing, taking back a file only by its receipt", async (target) => {
+    const { writer, writes, deletes, resources, audience } = fixture();
+    audience.mockImplementation(async (at) =>
+      at === target && resources.has(at) ? "shared" : "private",
+    );
+    const container = target.endsWith("/");
+    await expect(writer.save(capture)).rejects.toThrow(
+      container ? /Others may have read.*Check/ : /Others may have read.*removed/,
+    );
+    expect(writes()).toEqual(targets.slice(0, targets.indexOf(target) + 1));
+    expect(deletes().map(({ url, headers }) => [url, headers.get("if-match")])).toEqual(
+      container ? [] : [[target, '"chat"']],
+    );
+    expect(resources.has(target)).toBe(container);
+  });
+
+  it.each([
+    "no receipt",
+    "weak",
+    "lost reply",
+    "denied",
+    "changed",
+    "unconfirmed",
+    "verification failed",
+  ])("never claims a new copy was removed after %s", async (kind) => {
+    const { pod, audience, writer, resources, writes } = fixture();
+    const write = pod.write;
+    pod.write = async (at, ...args) => {
+      const receipt = await write(at, ...args);
+      if (at !== first) return receipt;
+      if (kind === "no receipt") return {};
+      if (kind === "weak") return { etag: 'W/"chat"' };
+      if (kind === "lost reply") throw new Error("PRIVATE backend error");
+      return receipt;
+    };
+    const remove = vi.fn(pod.delete);
+    pod.delete = remove;
+    if (kind === "denied" || kind === "changed")
+      remove.mockImplementation(async () => {
+        throw Object.assign(new Error("PRIVATE"), { status: kind === "changed" ? 412 : 403 });
+      });
+    if (kind === "unconfirmed") remove.mockResolvedValue(undefined);
+    if (kind === "verification failed") {
+      const read = pod.read;
+      pod.read = async (at, options) => {
+        if (at === first && remove.mock.calls.length) throw new Error("PRIVATE");
+        return read(at, options);
+      };
+    }
+    audience.mockImplementation(async (at) =>
+      at === first && resources.has(at) ? "unverifiable" : "private",
+    );
+    await expect(writer.save(capture)).rejects.toThrow(/Others may have read.*Check your pod/);
+    if (["no receipt", "weak", "lost reply"].includes(kind)) expect(remove).not.toHaveBeenCalled();
+    else expect(remove).toHaveBeenCalledExactlyOnceWith(first, { ifMatch: '"chat"' });
+    expect(resources.has(first)).toBe(kind !== "verification failed");
+    expect(writes()).toEqual(targets.slice(0, -1));
+  });
+
+  it("leaves an existing message alone when it becomes shared during a replay", async () => {
+    const { writer, audience, writes, deletes, resources } = fixture();
+    await writer.save(capture);
+    const original = resources.get(first);
+    let seen = false;
+    audience.mockImplementation(async (at) => {
+      if (at === first) {
+        if (seen) return "shared";
+        seen = true;
+      }
+      return "private";
+    });
+    await expect(writer.save(capture)).rejects.toThrow(CHAT_ACP_UNVERIFIED);
+    expect(resources.get(first)).toEqual(original);
+    expect(writes()).toEqual(targets);
+    expect(deletes()).toEqual([]);
+  });
+});
 
 // Existing chats are provisioned by the owner outside the generic MCP boundary.
 async function seedChat(pod: ReturnType<typeof fakePod>, conversation: ChatConversation = input) {
@@ -360,10 +587,11 @@ describe("MCP chat tools over the scoped fetch port", () => {
     const port = createChatPodPort(config);
     const target = `${ROOT}private/chats/`;
     const acl = await port.discoverAcl(target);
+    if (!acl) throw new Error("Expected a WAC ACL");
     for (const [owner, scope] of [
       ["https://evil.example/#me", target],
       [OWNER, `${ROOT}other/`],
-    ]) {
+    ] as const) {
       const store = new Store();
       const auth = new Authorization(`${acl}#owner`, store, DataFactory);
       auth.type.add("http://www.w3.org/ns/auth/acl#Authorization");
@@ -393,6 +621,8 @@ describe("MCP chat tools over the scoped fetch port", () => {
     const f = fakePod();
     const config = { fetch: f.fetch, podRoot: ROOT, webId: OWNER, readOnly: false };
     const pod = createFetchPodPort(config);
+    const audience = vi.fn(async () => "unverifiable" as const);
+    pod.audience = audience;
     const port = createChatPodPort(config, pod);
     for (const acl of [
       `${ROOT}other.acl`,
@@ -403,6 +633,7 @@ describe("MCP chat tools over the scoped fetch port", () => {
       await expect(port.discoverAcl(`${ROOT}private/chats/`)).rejects.toThrow();
       expect(pod.head).toHaveBeenCalledOnce();
     }
+    expect(audience).toHaveBeenCalledExactlyOnceWith(`${ROOT}private/chats/`, OWNER);
     pod.head = undefined;
     await expect(port.discoverAcl(`${ROOT}private/chats/`)).rejects.toThrow();
     expect(f.requests).toEqual([]);
@@ -1188,12 +1419,9 @@ describe("MCP chat tools over the scoped fetch port", () => {
   ])("refuses unusable ACL discovery before any PUT: %s", async (link) => {
     const pod = fakePod();
     pod.aclLinks.set(`${ROOT}private/chats/`, link);
-    const client = await connect({
-      fetch: pod.fetch,
-      podRoot: ROOT,
-      webId: OWNER,
-      readOnly: false,
-    });
+    const config = { fetch: pod.fetch, podRoot: ROOT, webId: OWNER, readOnly: false };
+    const audience = vi.fn(async () => "unverifiable" as const);
+    const client = await connect(config, { ...createFetchPodPort(config), audience });
     try {
       const refused = await client.callTool({ name: "chat_save", arguments: input });
       expect(refused.isError).toBe(true);
@@ -1203,10 +1431,14 @@ describe("MCP chat tools over the scoped fetch port", () => {
         expect(refused.content).toEqual([
           {
             type: "text",
-            text: "Chat protection unavailable: ACP pods are not supported for chats yet",
+            text: "Chat protection unavailable. Ask the pod owner to check that the ACP rules for the chat and its parent folders allow only the owner, then try again.",
           },
         ]);
-      else expect(diagnostic).not.toContain("ACP");
+      else {
+        expect(diagnostic).not.toContain("ACP");
+        expect(diagnostic).toContain("Chat protection unavailable. Ask the pod owner");
+      }
+      expect(audience).toHaveBeenCalledTimes(!link || link.startsWith("<.acr>") ? 1 : 0);
       expect(pod.requests.map((r) => r.method)).toEqual(["HEAD"]);
       expect(pod.resources.size).toBe(0);
     } finally {

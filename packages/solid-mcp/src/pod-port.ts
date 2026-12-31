@@ -43,13 +43,14 @@ export interface PodReadOptions {
 /** Server metadata for an exact resource, including a not-yet-created resource. */
 export interface PodHeadResult {
   /**
-   * Set by a port that found malformed, ambiguous or unsupported access-control links but
-   * returns instead of throwing; trust checks must deny. The fetch port throws instead.
+   * Set when discovery cannot determine one governing association. Trust checks
+   * must deny. The fetch port marks conflicting WAC and ACP links and throws
+   * on malformed links.
    */
   aclError?: boolean;
   /** Raw effective WAC-Allow evidence, including public permissions. */
   wacAllow?: string;
-  /** Absolute WAC ACL URL from a unique, unanchored server Link relation, absent on ACP. */
+  /** Unique unanchored rel="acl" URL. ACP servers can use it for .acr or ?ext=acr. */
   acl?: string;
   /** Absolute targets of unanchored ACP access-control Links. */
   acr?: string[];
@@ -90,8 +91,9 @@ export interface PodPort {
   /** Read raw bytes. The configured WebID may be read for discovery, even when off-pod. */
   read(url: string, options?: PodReadOptions): Promise<PodReadResult>;
   /**
-   * Who can reach `url`, or an item made there, where access is managed by ACP. Asked only when
-   * `head` reports ACP; a port without it saves nothing new there.
+   * Who can reach `url`, or an item made there, where access is managed by ACP.
+   * A missing member may have no links. Verify its parent's model and inherited
+   * rules and any preset rules. Recheck the actual item after creation.
    */
   audience?(url: string, owner: string): Promise<"private" | "shared" | "unverifiable">;
   /** Inspect without redirects; retain auxiliary Links on 404, throw on invalid metadata/errors. */
@@ -175,40 +177,61 @@ export function createFetchPodPortWithHead(
   input: SolidMcpConfig,
 ): PodPort & Required<Pick<PodPort, "head" | "audience">> {
   const config = { ...input, podRoot: normalizePodRoot(input.podRoot) };
+  async function inspectHead(url: string) {
+    const target = requirePodScopedUrl(config, url);
+    const response = await podOperationFetch(config.fetch)(target, {
+      method: "HEAD",
+      redirect: "manual",
+      cache: "no-cache",
+    });
+    void response.body?.cancel().catch(() => {});
+    if (response.redirected || (response.url && response.url !== target))
+      throw new Error("WAC ACL discovery failed");
+    if (response.status !== 200 && response.status !== 404)
+      throw Object.assign(new Error("WAC ACL discovery failed"), { status: response.status });
+    const header = response.headers.get("link") ?? "";
+    const evidence = response.headers.has("wac-allow")
+      ? { wacAllow: response.headers.get("wac-allow") as string }
+      : {};
+    // Preserve strict governing-association discovery as well as the complete link set.
+    // Never turn malformed, ambiguous or unsupported metadata into an empty success.
+    const metadata = {
+      ...evidence,
+      ...auxiliaryLinks(header, target),
+      exists: response.status !== 404,
+    };
+    return { target, response, metadata };
+  }
+  const head = async (url: string) => (await inspectHead(url)).metadata;
   const pod: ReturnType<typeof createFetchPodPortWithHead> = {
     root: config.podRoot,
     webId: config.webId ?? "",
-    async head(url) {
-      const target = requirePodScopedUrl(config, url);
-      const response = await podOperationFetch(config.fetch)(target, {
-        method: "HEAD",
-        redirect: "manual",
-        cache: "no-cache",
-      });
-      void response.body?.cancel().catch(() => {});
-      if (response.redirected || (response.url && response.url !== target))
-        throw new Error("WAC ACL discovery failed");
-      if (response.status !== 200 && response.status !== 404)
-        throw Object.assign(new Error("WAC ACL discovery failed"), { status: response.status });
-      const header = response.headers.get("link") ?? "";
-      const evidence = response.headers.has("wac-allow")
-        ? { wacAllow: response.headers.get("wac-allow") as string }
-        : {};
-      // Preserve strict governing-association discovery as well as the complete link set.
-      // Never turn malformed, ambiguous or unsupported metadata into an empty success.
-      return {
-        ...evidence,
-        ...auxiliaryLinks(header, target),
-        exists: response.status !== 404,
-      };
-    },
+    head,
     audience(url, owner) {
-      const { root, head } = pod;
-      const [inside, publicFetch] = [config.fetch, config.publicFetch].map(
-        (transport) => transport && podOperationFetch(transport),
-      );
+      const inside = podOperationFetch(config.fetch);
+      const publicFetch = config.publicFetch && podOperationFetch(config.publicFetch);
+      // The nearest existing target's HEAD is also needed by pod-access for
+      // model detection and the preset check. Share that exact revalidated
+      // response for this observation only, never across a write or a retry.
+      let observed: Awaited<ReturnType<typeof inspectHead>> | undefined;
+      const observe = async (at: string) => {
+        observed = await inspectHead(at);
+        return observed.metadata;
+      };
       return acpAudience(
-        { root, head, fetch: inside as typeof fetch, publicFetch },
+        {
+          root: pod.root,
+          head: pod.head === head ? observe : pod.head,
+          fetch(input, init) {
+            const request = new Request(input, init);
+            if (request.method === "HEAD" && request.url === observed?.target) {
+              request.signal.throwIfAborted();
+              return Promise.resolve(observed.response);
+            }
+            return inside(input, init);
+          },
+          publicFetch,
+        },
         requirePodScopedUrl(config, url),
         owner,
       );

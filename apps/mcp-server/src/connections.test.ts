@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 import {
   buildConnectionRecord,
@@ -11,6 +12,7 @@ import type {
   AuthorizationServerOptions,
   PodSessionProvider,
 } from "@jeswr/mcp-oauth";
+import { ownerPolicy, writeAcp } from "@jeswr/pod-access";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { connectionPod, ROOT, WEBID } from "../test/connection-pod.js";
 import { createConnectionGate, provenanceId } from "./connections.js";
@@ -70,8 +72,264 @@ async function fixture() {
     },
   };
 }
+function consent() {
+  const grant = {
+    id: "new-grant",
+    clientId: "opaque",
+    session: { id: "session", webId: WEBID },
+    resource: RESOURCE,
+    scope: "mcp",
+    expiresAt: at + 86400,
+    revoked: false,
+    refreshAllowed: true,
+  };
+  const event: Parameters<NonNullable<AuthorizationServerOptions["grantCreated"]>>[0] = {
+    grant,
+    client: {
+      client_id: "opaque",
+      client_id_issued_at: at,
+      client_name: "Test assistant",
+      redirect_uris: ["https://assistant.example/callback"],
+      grant_types: ["authorization_code"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+    },
+    redirectUri: "https://assistant.example/callback",
+    issuedAt: at,
+  };
+  return { event, grant };
+}
+
 afterEach(() => vi.useRealTimers());
+describe("private ACP connection records", () => {
+  async function serveAcp(f: Awaited<ReturnType<typeof fixture>>, target: string, kind: string) {
+    const folder = new URL(".", target).href;
+    const rootRules = await writeAcp(ownerPolicy(WEBID, true), ROOT, `${ROOT}.acr`);
+    const shared = async (at: string) =>
+      writeAcp(ownerPolicy(`${ROOT}other#me`, at.endsWith("/")), at, `${at}.acr`);
+    const writes: string[] = [];
+    const deletes: [string, string | null][] = [];
+    const observed: boolean[] = [];
+    let receipt: string | null = null;
+    f.fetcher.mockImplementation(async (input, init) => {
+      const request = new Request(input, init);
+      const at = request.url;
+      if (at.endsWith(".acr") && ["GET", "HEAD"].includes(request.method)) {
+        let rules: string | undefined;
+        if (at === `${ROOT}.acr`) rules = rootRules;
+        if (kind === "shared folder" && at === `${folder}.acr`) rules = await shared(folder);
+        if (at === `${target}.acr`) {
+          observed.push(writes.includes(target));
+          if (kind === "unreadable") return new Response(null, { status: 403 });
+          if (
+            kind === "preset" ||
+            (!["private", "public GET"].includes(kind) && writes.includes(target))
+          )
+            rules = await shared(target);
+        }
+        const result = new Response(request.method === "GET" ? rules : null, {
+          status: rules ? 200 : 404,
+          headers: {
+            "content-type": "text/turtle",
+            ...(rules && kind !== "unversioned rules" ? { etag: '"rules"' } : {}),
+          },
+        });
+        Object.defineProperty(result, "url", { value: at });
+        return result;
+      }
+      if (request.method === "PUT") {
+        writes.push(at);
+        if (kind === "competing edit" && at === target) return new Response(null, { status: 412 });
+      }
+      if (request.method === "DELETE") {
+        deletes.push([at, request.headers.get("if-match")]);
+        if (kind === "delete refused") return new Response(null, { status: 403 });
+        if (kind === "unconfirmed") return new Response(null, { status: 202 });
+        if (kind === "new version") {
+          await f.pod.fetch(at, {
+            method: "PUT",
+            headers: { "content-type": "text/turtle" },
+            body: "",
+          });
+        }
+      }
+      const response = await f.pod.fetch(request);
+      Object.defineProperty(response, "url", { value: at });
+      response.headers.delete("wac-allow");
+      if (kind === "public GET" && at === target && request.method === "GET")
+        response.headers.set("wac-allow", 'user="read write",public="read"');
+      if (at === target && request.method === "PUT") {
+        receipt = response.headers.get("etag");
+        if (kind === "missing receipt") response.headers.delete("etag");
+      }
+      if (
+        ["HEAD", "GET", "OPTIONS"].includes(request.method) &&
+        !(kind === "switched" && at === target && writes.includes(target))
+      ) {
+        response.headers.set(
+          "link",
+          (response.headers.get("link") ?? "").replaceAll(".acl>", ".acr>"),
+        );
+      }
+      return response;
+    });
+    return { writes, deletes, observed, receipt: () => receipt };
+  }
+
+  it.each([
+    "private",
+    "preset",
+    "shared folder",
+    "unreadable",
+    "unversioned rules",
+    "public GET",
+    "changed",
+    "switched",
+    "missing receipt",
+    "delete refused",
+    "unconfirmed",
+    "new version",
+  ])("checks before issuing a code and only removes a proven creation (%s)", async (kind) => {
+    const f = await fixture();
+    const { event } = consent();
+    const target = await connectionRecordUrl(ROOT, RESOURCE, event.grant.id);
+    const { writes, deletes, receipt } = await serveAcp(f, target, kind);
+    const attempt = f.gate.record(event, "ReadOnly");
+    if (kind === "private") await attempt;
+    else if (["preset", "shared folder", "unreadable", "unversioned rules"].includes(kind)) {
+      await expect(attempt).rejects.toThrow("protection unavailable");
+      expect(writes).toEqual([]);
+      expect(deletes).toEqual([]);
+      return;
+    } else if (["changed", "switched", "public GET"].includes(kind)) {
+      await expect(attempt).rejects.toThrow(/Others may have read.*removed/);
+    } else {
+      await expect(attempt).rejects.toThrow(/Others may have read.*Check your pod/);
+    }
+    expect(writes).toEqual([target]);
+    if (kind === "private" || kind === "missing receipt") expect(deletes).toEqual([]);
+    else {
+      expect(receipt()).toMatch(/^"/);
+      expect(deletes).toEqual([[target, receipt()]]);
+    }
+    const saved = await f.pod.fetch(target);
+    expect(saved.status).toBe(["changed", "switched", "public GET"].includes(kind) ? 404 : 200);
+    if (kind === "new version") expect(await saved.text()).toBe("");
+  });
+
+  it("rechecks ACP on a revocation conflict and stops if a grant has appeared", async () => {
+    const f = await fixture();
+    const { writes, deletes, observed } = await serveAcp(f, f.url, "competing edit");
+    await f.gate.revoke(principal, ROOT);
+    expect(writes).toEqual([f.url]);
+    expect(observed).toEqual([false, true]);
+    expect(deletes).toEqual([]);
+    expect(await (await f.pod.fetch(f.url)).text()).toBe(f.original);
+  });
+
+  it.each([
+    "private",
+    "preset",
+    "shared folder",
+    "unreadable",
+    "public GET",
+    "changed",
+  ])("checks access for last use and revocation without ever deleting the record (%s)", async (kind) => {
+    for (const operation of ["last use", "revoke"]) {
+      const f = await fixture();
+      const { writes, deletes, observed } = await serveAcp(f, f.url, kind);
+      if (operation === "last use") expect(await f.gate.check(principal, ROOT)).toBe("live");
+      else await f.gate.revoke(principal, ROOT);
+      const allowed = kind === "private" || kind === "changed";
+      expect(writes).toEqual(allowed ? [f.url] : []);
+      expect(observed).toEqual(allowed ? [false, true] : kind === "public GET" ? [] : [false]);
+      expect(deletes).toEqual([]);
+      const saved = await (await f.pod.fetch(f.url)).text();
+      if (!allowed) expect(saved).toBe(f.original);
+      else {
+        const record = await parseConnectionRecord(saved, "text/turtle", f.url);
+        expect(operation === "last use" ? record.lastUsed : record.revokedAt).toBeInstanceOf(Date);
+      }
+    }
+  });
+});
+
 describe("per-request denial gate", () => {
+  it("does not provision or follow a record ACL outside the protected area", async () => {
+    const f = await fixture();
+    const { event } = consent();
+    const target = await connectionRecordUrl(ROOT, RESOURCE, event.grant.id);
+    const acl = `${ROOT}elsewhere/access.acl`;
+    const requests: Request[] = [];
+    f.fetcher.mockImplementation(async (input, init) => {
+      const request = new Request(input, init);
+      requests.push(request);
+      const response = await f.pod.fetch(request);
+      if (request.method === "HEAD" && request.url === target)
+        response.headers.set("link", `<${acl}>; rel="acl"`);
+      return response;
+    });
+    await expect(f.gate.record(event, "ReadOnly")).rejects.toThrow("protection unavailable");
+    expect(requests.some((request) => request.url === acl)).toBe(false);
+    expect(
+      requests.filter((request) => request.url === target).map((request) => request.method),
+    ).toEqual(["HEAD"]);
+    expect((await f.pod.fetch(target)).status).toBe(404);
+  });
+
+  it("keeps an unavailable record unavailable even if releasing its response body fails", async () => {
+    const f = await fixture();
+    const cancel = vi.fn(async () => {
+      throw new Error("transport already closed");
+    });
+    f.fetcher.mockImplementation(
+      async () => new Response(new ReadableStream({ cancel }), { status: 503 }),
+    );
+    // The transport for profile discovery must never be used for a grant check.
+    const gate = createConnectionGate({
+      resource: RESOURCE,
+      origin: ORIGIN,
+      sessions: f.sessions,
+      now: () => at,
+    });
+    expect(await gate.check(principal, ROOT)).toBe("unavailable");
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(f.sessions.revoke).not.toHaveBeenCalled();
+  });
+
+  it("never rewrites an empty, unversioned or already revoked record", async () => {
+    const f = await fixture();
+    const ended = await revokeConnectionRecord(f.original, "text/turtle", f.url, new Date());
+    for (const kind of ["empty", "missing ETag", "weak ETag", "revoked"]) {
+      f.fetcher.mockClear();
+      f.fetcher.mockImplementation(async () => {
+        if (kind === "empty") return new Response(null, { headers: { etag: '"one"' } });
+        const headers = new Headers({ "content-type": "text/turtle" });
+        if (kind !== "missing ETag")
+          headers.set("etag", kind === "weak ETag" ? 'W/"one"' : '"one"');
+        return new Response(kind === "revoked" ? ended : f.original, { headers });
+      });
+      if (kind === "empty") expect(await f.gate.check(principal, ROOT)).toBe("revoked");
+      await f.gate.revoke(principal, ROOT);
+      expect(f.fetcher.mock.calls.map(([input, init]) => new Request(input, init).method)).toEqual(
+        kind === "empty" ? ["GET", "GET"] : ["GET"],
+      );
+    }
+  });
+
+  it("refuses consent on an empty record readback with no media type", async () => {
+    const f = await fixture();
+    const { event } = consent();
+    const target = await connectionRecordUrl(ROOT, RESOURCE, event.grant.id);
+    f.fetcher.mockImplementation(async (input, init) => {
+      const request = new Request(input, init);
+      if (request.method === "GET" && request.url === target) return new Response(null);
+      return f.pod.fetch(request);
+    });
+    await expect(f.gate.record(event, "ReadOnly")).rejects.toThrow();
+    expect((await f.pod.fetch(target)).status).toBe(200);
+  });
+
   it.each([
     201, 204, 206, 301, 302, 303, 304, 307, 308, 400, 401, 403, 408, 412, 429, 500, 503, 404, 410,
   ])("classifies HTTP %s", async (status) => {
@@ -192,30 +450,7 @@ describe("per-request denial gate", () => {
   });
   it("writes and verifies consent records as system writes, and time-bounds hung consent", async () => {
     const f = await fixture();
-    const grant = {
-      id: "new-grant",
-      clientId: "opaque",
-      session: { id: "session", webId: WEBID },
-      resource: RESOURCE,
-      scope: "mcp",
-      expiresAt: at + 86400,
-      revoked: false,
-      refreshAllowed: true,
-    };
-    const event: Parameters<NonNullable<AuthorizationServerOptions["grantCreated"]>>[0] = {
-      grant,
-      client: {
-        client_id: "opaque",
-        client_id_issued_at: at,
-        client_name: "Test assistant",
-        redirect_uris: ["https://assistant.example/callback"],
-        grant_types: ["authorization_code"],
-        response_types: ["code"],
-        token_endpoint_auth_method: "none",
-      },
-      redirectUri: "https://assistant.example/callback",
-      issuedAt: at,
-    };
+    const { event, grant } = consent();
     await f.gate.record(event, "ReadOnly");
     const url = await connectionRecordUrl(ROOT, RESOURCE, "new-grant");
     const record = await parseConnectionRecord(

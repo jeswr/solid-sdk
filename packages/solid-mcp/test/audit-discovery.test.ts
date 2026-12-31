@@ -88,6 +88,203 @@ function remember(pod: Parameters<typeof createPodToolRegistry>[0]) {
   if (!tool) throw new Error("Missing memory_remember");
   return tool.handler(medical);
 }
+
+function acpFixture() {
+  const f = fixture((target) => `<${target}.acr>; rel="acl"`);
+  const audience = vi.fn<NonNullable<typeof f.pod.audience>>(async () => "private");
+  f.pod.audience = audience;
+  const remove = vi.fn(f.memory.delete);
+  f.pod.delete = remove;
+  return { ...f, audience, remove };
+}
+
+it("uses the current port for every ACP check including the log append and memory lock", async () => {
+  const { pod, audit, audience, writes, fetch } = acpFixture();
+  await audit();
+  expect(writes()).toEqual(targets());
+  expect(audience.mock.calls).toEqual(
+    targets().flatMap((url) => [
+      [url, OWNER],
+      [url, OWNER],
+    ]),
+  );
+  audience.mockClear();
+  await audit();
+  expect(audience.mock.calls).toEqual([
+    [new URL(".", LOG()).href, OWNER],
+    [LOG(), OWNER],
+    [LOG(), OWNER],
+  ]);
+  expect(writes()).toEqual([...targets(), LOG()]);
+  audience.mockClear();
+  expect((await remember(pod)).isError).not.toBe(true);
+  const saved = writes().slice(5);
+  expect(saved.some((target) => target.endsWith(".write-lock"))).toBe(true);
+  expect(saved.some((target) => target.endsWith(".trig"))).toBe(true);
+  expect(audience.mock.calls).toEqual(
+    saved.flatMap((url) => [
+      [url, OWNER],
+      [url, OWNER],
+    ]),
+  );
+  expect(fetch.mock.calls.some(([url]) => /\.ac[lr]$/.test(String(url)))).toBe(false);
+});
+
+it.each([
+  "shared",
+  "unverifiable",
+  "absent",
+  "error",
+  "public",
+  "malformed",
+  "mixed",
+])("withholds every audit write on %s evidence and never discloses the backend diagnostic", async (kind) => {
+  for (const rejected of targets()) {
+    const { pod, audit, audience, writes } = acpFixture();
+    const head = pod.head;
+    if (!head) throw new Error("Expected HEAD");
+    pod.head = async (url) => {
+      const metadata = await head(url);
+      if (url !== rejected) return metadata;
+      if (kind === "public") return { ...metadata, wacAllow: 'user="read",public="read"' };
+      if (kind === "malformed") return { ...metadata, wacAllow: "PRIVATE" };
+      if (kind === "mixed") return { ...metadata, acl: policy(url), acr: [`${url}.acr`] };
+      return metadata;
+    };
+    audience.mockImplementation(async (url) => {
+      if (url !== rejected) return "private";
+      if (kind === "error") throw new Error("PRIVATE");
+      if (kind === "shared" || kind === "unverifiable") return kind;
+      return "private";
+    });
+    if (kind === "absent") pod.audience = undefined;
+    await expect(audit()).rejects.toThrow(/^Audit protection unavailable$/);
+    expect(writes()).toEqual(
+      kind === "absent" ? [] : targets().slice(0, targets().indexOf(rejected)),
+    );
+  }
+});
+
+it("stops when the current owner changes after selecting the memory port", async () => {
+  const { pod, writes, audience } = acpFixture();
+  const head = pod.head;
+  if (!head) throw new Error("Expected HEAD");
+  pod.head = async (target) => {
+    const metadata = await head(target);
+    Object.assign(pod, { webId: "https://other.example/profile#me" });
+    return metadata;
+  };
+  const result = await remember(pod);
+  expect(result.isError).toBe(true);
+  expect(JSON.stringify(result)).toContain("Memory protection unavailable. Ask the pod owner");
+  expect(audience).not.toHaveBeenCalled();
+  expect(writes()).toEqual([]);
+});
+
+it("preserves evidence of public access on memory folder GETs", async () => {
+  const { pod, writes, memory } = acpFixture();
+  const folder = `${ROOT}private/pkg/mcp/`;
+  for (const url of [FIRST, `${FIRST}pkg/`, folder])
+    await memory.write(url, new Uint8Array(), "text/turtle", {});
+  const read = pod.read;
+  pod.read = async (url, options) => ({
+    ...(await read(url, options)),
+    wacAllow: url === folder ? 'user="read",public="read"' : 'user="read",public=""',
+  });
+  const result = await remember(pod);
+  expect(result.isError).toBe(true);
+  expect(JSON.stringify(result)).toContain("Memory protection unavailable. Ask the pod owner");
+  expect(writes()).toEqual([]);
+});
+
+it("rejects a public GET even when the HEAD and ACP rules for an existing log look private", async () => {
+  const { pod, audit, writes } = acpFixture();
+  await audit();
+  const read = pod.read;
+  pod.read = async (url, options) => ({
+    ...(await read(url, options)),
+    wacAllow: url === LOG() ? 'user="read",public="read"' : 'user="read",public=""',
+  });
+  await expect(audit()).rejects.toThrow(/^Audit protection unavailable$/);
+  expect(writes()).toEqual(targets());
+});
+
+it.each([
+  "create",
+  "append",
+])("withholds an audit %s when readback contradicts ACP", async (kind) => {
+  const { pod, audit, writes, remove, memory } = acpFixture();
+  if (kind === "append") await audit();
+  const prior = writes().length;
+  const read = pod.read;
+  pod.read = async (url, options) => {
+    const raw = await read(url, options);
+    return url === LOG() && writes().slice(prior).includes(url)
+      ? { ...raw, wacAllow: 'user="read",public="read"' }
+      : raw;
+  };
+  await expect(audit()).rejects.toThrow(
+    kind === "create" ? /Others may have read.*removed/ : /Others may have read.*Check your pod/,
+  );
+  if (kind === "create") {
+    expect(remove).toHaveBeenCalledExactlyOnceWith(LOG(), { ifMatch: '"4"' });
+    await expect(memory.read(LOG())).rejects.toMatchObject({ status: 404 });
+  } else {
+    expect(remove).not.toHaveBeenCalled();
+    expect((await memory.read(LOG())).etag).toBe('"5"');
+  }
+});
+
+it("rechecks a new ACP folder before writing its first child", async () => {
+  for (const folder of targets().slice(0, 3)) {
+    const { audit, writes, audience, remove } = acpFixture();
+    audience.mockImplementation(async (target) =>
+      target === folder && writes().includes(target) ? "shared" : "private",
+    );
+    await expect(audit()).rejects.toThrow(/^Audit protection unavailable$/);
+    expect(writes()).toEqual(targets().slice(0, targets().indexOf(folder) + 1));
+    expect(remove).not.toHaveBeenCalled();
+  }
+});
+
+it.each([
+  "removed",
+  "no receipt",
+  "weak",
+  "changed",
+  "unconfirmed",
+  "denied",
+  "append",
+])("refuses disclosure when the ACP proof fails after an audit write (%s)", async (kind) => {
+  const { pod, audit, writes, audience, remove, memory } = acpFixture();
+  if (kind === "append") await audit();
+  const prior = writes().length;
+  const write = pod.write;
+  pod.write = async (url, ...args) => {
+    const receipt = await write(url, ...args);
+    if (url !== LOG()) return receipt;
+    if (kind === "no receipt") return {};
+    if (kind === "weak") return { etag: 'W/"changed"' };
+    if (kind === "changed") await memory.write(url, new Uint8Array(), "text/turtle", {});
+    return receipt;
+  };
+  if (kind === "unconfirmed") remove.mockResolvedValue(undefined);
+  if (kind === "denied") remove.mockRejectedValue(new Error("PRIVATE"));
+  audience.mockImplementation(async (url) =>
+    url === LOG() && writes().slice(prior).includes(url) ? "shared" : "private",
+  );
+  await expect(audit()).rejects.toThrow(
+    kind === "removed" ? /Others may have read.*removed/ : /Others may have read.*Check your pod/,
+  );
+  if (["append", "no receipt", "weak"].includes(kind)) expect(remove).not.toHaveBeenCalled();
+  else expect(remove).toHaveBeenCalledExactlyOnceWith(LOG(), { ifMatch: '"4"' });
+  if (kind === "removed") await expect(memory.read(LOG())).rejects.toMatchObject({ status: 404 });
+  else
+    expect((await memory.read(LOG())).etag).toBe(
+      ["changed", "append"].includes(kind) ? '"5"' : '"4"',
+    );
+});
+
 async function sharedAcl(
   memory: ReturnType<typeof createMemoryPodPort>,
   target: string,
@@ -100,7 +297,7 @@ async function sharedAcl(
     [`${ACL}agent`, OWNER],
     [`${ACL}accessTo`, target],
     [`${ACL}mode`, `${ACL}Control`],
-  ])
+  ] as const)
     node.terms(predicate).add(df.namedNode(value));
   if (kind === "unscoped") node.terms(`${ACL}accessTo`).clear();
   else if (kind === "ACP")

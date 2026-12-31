@@ -309,20 +309,38 @@ that were stored independently, regardless of insertion order. A batch's extra
 graphs cannot resolve an ambiguity shared with a different stored batch.
 Other cross-resource sharing (such as evidence targets used only in separate
 provenance graphs) rejects before any Pod write; local cross-graph sharing remains
-supported. Owner-only WAC ACLs are written before creating
-containers and data. Existing shared ancestor containers and their ACLs are
-preserved; replacement is limited to the store's own `mcp/` ACL and the dedicated
-ACLs of nanopub, policy and lock resources. Each nanopub's owner-only ACL is established
-conditionally before writing its private bytes, replacing an orphan resource ACL
-only when it is proven dedicated to that target. The optional `PodPort.head(url)`
-capability must return `{ acl }` from a unique, unanchored server-advertised WAC
-Link, including on HTTP 404. Every protected container, policy, lock and nanopub
-uses that pod-scoped URL; no `.acl` path is guessed. Missing or unsafe discovery,
-ACP, and existing ACLs with shared, unscoped, malformed or unsupported rules fail
-closed with `Memory protection unavailable`. All scope values, including legacy
-`acl:defaultForNew`, must name only the target; unrelated grants are never dropped.
-Existing ACL replacement requires a strong read ETag and `If-Match`; absent ACLs
-use `If-None-Match: *`. ACL read/write failures stop the operation.
+supported.
+
+Private writes require `PodPort.head(url)` on each protected container, policy,
+lock and nanopublication. Existing ancestor containers keep their access rules.
+
+- **WAC.** Supply the unique unanchored `rel="acl"` URL in `acl`, including
+  on HTTP 404. The store installs owner-only rules before writing content.
+  It can replace an orphan ACL only if every authorization names this target
+  alone, including legacy `acl:defaultForNew` scopes. A shared, malformed or
+  unknown ACL stops the write. Replacements need a strong read ETag and
+  `If-Match`. Creation uses `If-None-Match: *`. No ACL path is guessed.
+- **ACP.** Pass `acpAudience(target, owner)` in the store options. It must
+  answer `"private"` only when the exact owner alone has access, checking
+  inherited grants for a new member and effective grants once it exists.
+  Return `"shared"` or `"unverifiable"` otherwise. The store checks again
+  after creation. It never writes an ACR because a new grant cannot narrow
+  access inherited from a parent. Without the callback, ACP writes are refused.
+
+`discoverPrivateAccess` tries `discoverWacAcl` first. It can select ACP for
+an advertised ACR or a missing member whose 404 has no access link. A failed
+HEAD, conflicting links, a public or malformed `WAC-Allow` on ACP, or a failed
+WAC provisioning step cannot be bypassed. Pass through `wacAllow` from both
+HEAD and GET. A conflicting readback stops the operation even if the rules
+look private. If the store reports
+`Memory protection unavailable`, check access to the destination and its
+parents and make sure the port can read their rules.
+
+When a post-write check fails, the store reports possible disclosure. It tries
+to remove a new file using only a strong ETag returned by the write and checks
+for a 404 at that URL. It never substitutes the ETag of a later GET. A server
+such as Community Solid Server can omit a PUT ETag. Check the file and access
+rules before retrying when removal could not be confirmed.
 
 `new NanopubStore(pod, { allowAclUrl })` and
 `discoverWacAcl(pod, target, { allowAclUrl })` accept an optional predicate for
@@ -336,8 +354,8 @@ refuses ACLs advertised elsewhere in the pod, including `permissions/`.
 
 An empty `/private/pkg/mcp/.write-lock`, created with `If-None-Match: *` after
 container protection, coordinates puts across store instances and processes.
-Its dedicated owner-only resource ACL is established conditionally before every
-acquisition; an orphan ACL is replaced and ACL failures stop the put.
+The store protects the lock before each acquisition and checks a new ACP lock
+again before continuing. On WAC, a dedicated orphan ACL can be replaced.
 The writer revalidates the collection while holding the lock, then writes its
 resources and releases the lock using its strong creation ETag. A competing put
 fails with HTTP 412 and can retry after the writer finishes. Lock acquisition,
@@ -347,11 +365,11 @@ the owner recovers it. There is no automatic lock expiry or takeover.
 
 The store tries `application/trig` and reads the representation back. An HTTP 415
 or changed bytes/media type triggers the sole fallback, `application/octet-stream`,
-with exactly the original TriG bytes. Replacing rewritten TriG needs its strong
-read-back ETag; a failed byte-preservation check is an error. Authentication,
-conflict and other failures do not trigger fallback. These behaviors are covered
-by simulated server responses on the memory PodPort; live CSS/sparq validation
-has not been run in this fixture-only lane.
+with exactly the original TriG bytes. Replacing rewritten TriG requires the
+strong creation ETag to match the read-back ETag. A failed byte-preservation
+check is an error. Authentication, conflict and other failures do not trigger
+fallback. The MCP server's `personal-acp.e2e.test.ts` exercises memory against
+local Community Solid Server under WAC and ACP.
 
 `get(id)` verifies the stored media type and nanopub identity. `list()` loads only
 immediate UUID resources and ignores nested or off-container listing entries.
@@ -388,7 +406,7 @@ returning a policy for authorization. Restrictions are never silently discarded.
 For offline storage tests, `@jeswr/pkg-memory/testing` exports
 `createMemoryPodPort({ root, webId })` with byte copies, ETags, and conditional
 write/delete behavior. This generic port advertises no access-control model.
-Storage fixtures must explicitly add WAC metadata, for example
+Storage fixtures must explicitly add access metadata. A WAC fixture can use
 `{ ...port, async head(target) { return { acl: target + ".acl" }; } }` for a
 test server that actually associates those ACL URLs with its resources.
 
@@ -401,15 +419,12 @@ same reason. Use typed templates or explicitly declare canonical prefixes when
 authoring new Turtle assertions. Existing Python fixture identifiers remain valid.
 
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
-`ensureOwnerOnlyContainer(pod, containerUrl, options?)` is the shared WAC provisioning helper.
-It validates the canonical pod root, owner and descendant container, preserves existing shared
-ancestors and their ACLs, protects new ancestors before creation, and establishes a dedicated
-owner-only Read/Write/Control ACL with an inheritable default on the target. Only discovered
-WAC ACL URLs are used; missing WAC/ACP, non-dedicated ACLs or unsafe discovery fail closed.
-Existing ACL replacement requires a strong ETag and If-Match; absent ACLs use If-None-Match: *.
-The optional allowAclUrl predicate constrains every discovered ACL before access. Transport and
-conditional-write failures propagate. NanopubStore uses this same helper without changing its
-existing Memory protection unavailable or storage-error contracts.
+`ensureOwnerOnlyContainer(pod, containerUrl, options?)` validates the pod root,
+owner and descendant container. It preserves existing ancestors and protects
+each missing folder before proceeding to its children. On WAC the target gets
+an owner-only Read/Write/Control ACL with an inheritable default. On ACP the
+same `acpAudience` option is required. The caller must still protect each file
+because a resource can have grants of its own.
 
 `SPECIAL_CATEGORIES` is the frozen, readonly inventory behind `isSpecialCategory`.
 Browser consumers can import it from `@jeswr/pkg-memory/categories`, which has no Node

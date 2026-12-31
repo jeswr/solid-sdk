@@ -3,6 +3,7 @@ name: solid-chat-interop
 description: Use when reading or writing canonical Solid chat messages or archived conversations through @jeswr/solid-chat-interop, regenerating its AS2 model, maintaining its facade, or changing chat interop, persistence, transcript export, redaction, or AS2/LongChat conversion.
 ---
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
+<!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 
 # Solid chat interop
@@ -64,8 +65,13 @@ Read [README.md](README.md) and conversation archive decision
 [0005](../../decisions/0005-conversation-archive.md) before changing persistence.
 Keep RDF access through existing typed wrappers and serialization through n3.Writer.
 
-`ChatWriter.save` redacts before deriving IDs or making any write. Preserve ACL-first,
-owner-only, create-only writes. `renderTranscript` repeats redaction for legacy records.
+`ChatWriter.save` redacts before deriving IDs or making any write. Preserve owner-only,
+create-only writes. On WAC validate and install the advertised ACL first.
+`ChatPodPort.discoverAcl(url)` may resolve to `undefined` only after a positive
+owner-only proof. The port then rechecks each creation and handles any loss of
+privacy. Recheck skipped resources too. Failed discovery must throw. Never write an
+ACR. Keep the dedicated WAC requirement for redaction recovery records.
+`renderTranscript` repeats redaction for legacy records.
 Neither path logs input or errors containing credentials.
 
 The 10 November value-only decision preserves assignment names, operators, quotes and

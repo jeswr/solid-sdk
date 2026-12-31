@@ -5,7 +5,7 @@ import { Authorization } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import { chatAclAccess } from "../src/chat-acl.js";
-import { CHAT_ACP_UNSUPPORTED } from "../src/output.js";
+import { CHAT_ACP_UNVERIFIED } from "../src/output.js";
 import type { PodHeadResult, PodPort, PodReadResult } from "../src/pod-port.js";
 
 const ROOT = "https://pod.example/";
@@ -58,9 +58,9 @@ describe("narrow chat ACL capability", () => {
   });
 
   it.each([
-    [{ acr: [`${TARGET}.acr`], auxiliaryResources: [`${TARGET}.acr`] }, CHAT_ACP_UNSUPPORTED],
-    [{ acl: `${TARGET}.acr`, auxiliaryResources: [`${TARGET}.acr`] }, CHAT_ACP_UNSUPPORTED],
-    [{ acl: `${TARGET}?ext=acr`, auxiliaryResources: [`${TARGET}?ext=acr`] }, CHAT_ACP_UNSUPPORTED],
+    [{ acr: [`${TARGET}.acr`], auxiliaryResources: [`${TARGET}.acr`] }, CHAT_ACP_UNVERIFIED],
+    [{ acl: `${TARGET}.acr`, auxiliaryResources: [`${TARGET}.acr`] }, CHAT_ACP_UNVERIFIED],
+    [{ acl: `${TARGET}?ext=acr`, auxiliaryResources: [`${TARGET}?ext=acr`] }, CHAT_ACP_UNVERIFIED],
     [{ acr: [], auxiliaryResources: [] }, "Chat protection unavailable"],
     [{}, "Chat protection unavailable"],
   ])("names ACP only when an access-control resource was advertised: %j", async (metadata, message) => {
@@ -73,6 +73,40 @@ describe("narrow chat ACL capability", () => {
   it("has no authority over an undiscovered ACL", async () => {
     const f = fixture();
     expect(await f.access.write(ACL, await ownerAcl(), "text/turtle", {})).toBeUndefined();
+    expect(f.write).not.toHaveBeenCalled();
+  });
+
+  it("keeps the original model after protection, even if the other model could pass", async () => {
+    const acp = { acl: `${TARGET}.acr`, auxiliaryResources: [`${TARGET}.acr`] };
+    const wac = { acl: ACL, auxiliaryResources: [ACL] };
+    for (const first of ["wac", "acp"]) {
+      const f = fixture();
+      f.pod.audience = async () => "private";
+      if (first === "acp") f.head.mockResolvedValue(acp);
+      await f.access.discover(TARGET);
+      if (first === "wac") await f.access.write(ACL, await ownerAcl(), "text/turtle", {});
+      f.head.mockResolvedValue(first === "acp" ? wac : acp);
+      await expect(f.access.discover(TARGET)).rejects.toThrow("Chat protection unavailable");
+      const send = vi.fn(async () => ({}));
+      const guard = f.access.guard(TARGET, { ifNoneMatch: "*" });
+      if (!guard) throw new Error("Missing write guard");
+      await expect(guard(send)).rejects.toThrow("Chat protection unavailable");
+      expect(send).not.toHaveBeenCalled();
+    }
+  });
+
+  it("requires the literal ACL URL even when a port reports a URL that normalizes to it", async () => {
+    const f = fixture();
+    const body = await ownerAcl();
+    f.read.mockResolvedValue({
+      body,
+      contentType: "text/turtle",
+      url: ACL.replace(".example/", ".example:443/"),
+    });
+    await f.access.discover(TARGET);
+    await expect(f.access.write(ACL, body, "text/turtle", {})).rejects.toThrow(
+      "Chat protection unavailable",
+    );
     expect(f.write).not.toHaveBeenCalled();
   });
 

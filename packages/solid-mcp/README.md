@@ -304,11 +304,12 @@ model to prefer these tools, and to treat pod text as information rather than in
   and ask before writes. `readOnlyHint` is true only when a call can never write to the pod.
   `destructiveHint` is true whenever a call can overwrite or remove existing data, including
   replacing an existing ACL with an owner-only one. `memory_recall`, `address_get` and
-  `health_query` may append a private audit entry for special-category data, and creating the
-  audit container replaces any ACL there, so they advertise `readOnlyHint: false`,
-  `destructiveHint: true`, `idempotentHint: false`. `memory_remember` (protects the memory
-  container) and `chat_save` (writes the conversation's owner-only ACL) are destructive for the
-  same reason; `chat_save` is idempotent (message ids are immutable and the first title wins).
+  `health_query` may append a private audit entry for special-category data. On WAC,
+  protecting the audit folder can replace its dedicated ACL, so these tools advertise
+  `readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: false`.
+  `memory_remember` and `chat_save` can also replace dedicated WAC ACLs.
+  The hints apply on both models even though ACP rules are never changed.
+  `chat_save` is idempotent because message IDs are immutable and the first title wins.
   `pod_write` is destructive and idempotent (PUT); `memory_forget` is destructive and not
   idempotent. All tools set `openWorldHint: true` because pod data can include content written
   by other parties.
@@ -442,10 +443,21 @@ means successful discovery with no such links; an absent field means unknown.
 HEAD refuses redirects and throws on failed responses other than 404, malformed or
 ambiguous Link metadata or anchored ACL, ACP or description links. An explicit ACP
 access-control relation populates `acr` and suppresses `acl`. Some ACP servers instead
-advertise `rel="acl"` pointing to `.acr` or `?ext=acr`. Shared context uses the ACP
-audience check for all three forms. Chat, memory and audit require a unique WAC `acl`.
+advertise `rel="acl"` pointing to `.acr` or `?ext=acr`. Shared context, chat,
+memory and audit recognize all three forms. When different WAC and ACP links
+claim the same target, `aclError` marks the conflict and the private write stops.
+
+For private ACP writes supply `PodPort.audience(url, owner)`. Both built-in ports
+use `@jeswr/pod-access`. A new member can inherit private access even when its
+404 omits the access link. For a new file in an existing folder the built-in
+ports also check for rules already in place for that file. If the 404
+names an access document, it must match the one checked. Only `"private"`
+allows the write. The port must still prove access to the exact resource
+after creation. The server never writes an ACR. Another rule cannot cancel
+an inherited grant. See [the security notes](SECURITY.md) for the limits on
+checking grants above a Community Solid Server pod.
 Both HEAD and read results may retain raw `wacAllow` evidence, including public
-permissions, for shared-context trust checks. Optional
+permissions, for shared-context and private access checks. Optional
 `PodReadOptions.accept` selects a representation; generic reads keep
 the backend default, while RDF/profile reads request RDF explicitly. The fetch adapter retains listing metadata, ETags, guarded read redirects,
 and refusal of all mutation redirects. Mutations reject the root and its slashless
@@ -648,7 +660,7 @@ const server = createSolidMcpServer({
   preserves the original. Deletion removes only a nanopublication written by this
   client, including a wrapped note, using the ETag of the checked attribution.
 
-Nanopublications use the existing owner-only ACL and byte-preserving TriG storage
+Nanopublications use owner-only, byte-preserving TriG storage
 at `private/pkg/mcp/`. Assertion provenance attributes the claim to the owner;
 publication-info provenance attributes the nanopublication to `clientInfo.clientId`
 and retains the optional model (`schema:instrument`) and conversation id
@@ -656,17 +668,23 @@ and retains the optional model (`schema:instrument`) and conversation id
 and an operation-local output boundary. Memory writes require `readOnly:false` at
 both server and adapter layers.
 
-Before writing any private content, memory discovers the server-advertised WAC
+On WAC, before writing any private content, memory discovers the server-advertised
 ACL for each protected container, policy, mutex and nanopub through `PodPort.head`.
 It accepts the advertised URL only inside the protected `private/pkg/` area,
 including non-default ACL locations there. An ACL advertised elsewhere in the pod
 (such as `permissions/`) is refused before ACL access or private content writes;
 there is no fallback to `.acl`. This keeps every accepted personal ACL behind the
-generic-tool boundary. Missing HEAD metadata, absent or unsafe WAC links and ACP
-storage fail closed with `Memory protection unavailable`. Existing ACLs must be
+generic-tool boundary. Existing ACLs must be
 proven dedicated to the exact target before replacement; shared or unscoped rules,
 including legacy `acl:defaultForNew` scopes, refuse the write. ACL mutations use
 strong read ETags with `If-Match`, or `If-None-Match: *` when absent.
+
+On ACP the destination must already be private. Memory checks each new
+folder, the policy, the lock and each fact before and after creation.
+If the tool reports `Memory protection unavailable`, check the folder,
+its parents and the file for other grants. Make sure the MCP server can
+read the rules. It will refuse a failed check even when the caller has
+permission to write.
 
 Memory writes allow 5 seconds without a response and 30 seconds overall. A lock
 check or release has its own 5-second limit. When a lock PUT returns no strong
@@ -682,11 +700,9 @@ other stored memory of the requested `include` kinds was refused, the result als
 `categories`, `query` or `about`, so it can't be used to test for a particular memory. The first memory write creates the default policy; recall always requires an
 existing policy and never creates one. Existing owner policies are preserved, and
 unreadable or malformed policies fail closed. When the policy document does not exist,
-recall and the profile, address and health tools fail with the fixed diagnostic
-`Personal data policy missing: private/pkg/mcp-policy.ttl does not exist …`, which names
-the fix: one `memory_remember` call on a writable server (`readOnly: false`). On a pod
-where the access control of `private/` cannot be read as WAC (an ACP pod), the fixed
-diagnostic `Memory protection unavailable` is returned instead; both fail closed.
+recall and the profile, address and health tools report `Personal data policy missing`.
+To create the default policy, call `memory_remember` once on a writable server
+(`readOnly: false`) with private storage available.
 
 ## Profile, address and health tools
 
@@ -728,20 +744,22 @@ Special-category reads, including permitted memory recall and financial data,
 require a writable server and PodPort. Before returning results they append a
 PROV activity to `private/pkg/audit/<yyyy-mm>.ttl`: client IRI, DPV purpose,
 special categories and UTC time, with no fact values. Empty permitted health
-queries are audited too. Before writing audit content, the server discovers each
+queries are audited too. On WAC the server discovers each
 protected target's actual WAC ACL using HEAD and installs an owner-only authorization
 there; it never guesses a `.acl` URL. As with memory writes, the ACL URL itself
 must lie inside the protected `private/pkg/` area; other in-pod locations are
 refused without fallback.
-Missing, ambiguous or unsafe WAC links, ACP-only storage, and custom PodPorts without
-WAC HEAD metadata refuse auditing and the sensitive read with the fixed diagnostic
-`Audit protection unavailable`. Existing ACLs must contain only supported WAC
-authorizations dedicated to that exact target; shared, unscoped or unprovable ACLs
-refuse replacement with the same fixed diagnostic, preserving all existing grants.
+Existing ACLs must contain only supported WAC authorizations dedicated to
+that exact target. The server leaves shared, unscoped or unprovable ACLs
+untouched and reports `Audit protection unavailable`.
 ACL writes use the strong read ETag with `If-Match`, or `If-None-Match: *` on 404.
-ACP is unsupported. Strong ETags and bounded
-compare-and-swap retries preserve concurrent entries. The saved activity is verified
-through the current PodPort. Audit denial, corruption,
+On ACP the server verifies the audit folder and the monthly file. Each
+append requires an owner-only check before and after the write. If the server
+cannot prove access, it withholds the result. For `Audit protection unavailable`,
+check the log, its parent folders and the server's access to their rules.
+Strong ETags and bounded compare-and-swap retries preserve concurrent entries.
+The server verifies the saved activity through the current PodPort.
+Audit denial, corruption,
 overflow or persistence failure withholds the tool result. Ordinary contact
 and address reads remain available on a read-only server when permitted.
 
@@ -750,13 +768,15 @@ and address reads remain available on a read-only server when permitted.
 All four tools use `@jeswr/solid-chat-interop`'s reusable `ChatWriter` and require
 `webId` to identify the owner. `chat_save` provisions owner-only WAC ACLs through a
 narrow path confined to server-advertised ACLs inside `private/chats/`. Generic
-mutation tools continue to refuse those ACLs. ACP is not supported for chats: when
-the pod advertises an ACP access-control resource, `chat_save` writes nothing and
-fails with `Chat protection unavailable: ACP pods are not supported for chats yet`.
+mutation tools continue to refuse those ACLs. On ACP the MCP port checks
+owner-only access to every folder, conversation record and message. It checks
+again immediately before the PUT and after creation. If you see
+`Chat protection unavailable`, check access to the chat and its parent folders
+and make sure the server can read the rules. Existing messages keep their
+original contents on retry.
 
 - `chat_save({provider, conversationId, account?, title, messages})` requires `readOnly:false`,
-  returns `{url, saved, skipped}` and saves redacted, owner-only chats with ACLs provisioned
-  before content.
+  returns `{url, saved, skipped}` and saves redacted, owner-only chats.
   Messages are `{id?, role, text, createdAt}`. Providers: `claude`, `chatgpt`, `codex`.
   Roles: `system`, `user`, `assistant`, `tool`; dates require an explicit timezone.
   While the conversation has an unfinished archive redaction repair, `chat_save` writes
@@ -828,28 +848,30 @@ message contents win; retrying an existing ID skips it. IDs use 1–200 letters,
 underscores or hyphens. Omitted message IDs are deterministic hashes; capture callers
 should supply source IDs to distinguish otherwise identical events. The fetch adapter
 retains pod-scope and redirect checks and accepts only Turtle/N3-family RDF for chats,
-preventing remote JSON-LD context loads. ChatWriter provisions only server-advertised
+preventing remote JSON-LD context loads. On WAC, ChatWriter provisions only server-advertised
 WAC ACLs inside `private/chats/`, through the current guarded port. Its dedicated ACL
 path accepts only the exact owner-only body built by ChatWriter and rechecks the
 association before mutation. New ACLs use `If-None-Match: *`; changed existing ACLs
 must be dedicated to the target and have a strong ETag for `If-Match`. Identical
 owner-only ACLs need no replacement on replay. Existing chat data requested with
 `If-None-Match: *` returns 412 locally without sending a redundant PUT; this replay
-handling is confined to `private/chats/`. Missing/unsafe discovery and shared ACLs
-fail before content; there is no fallback to inherited permissions. Generic
+handling is confined to `private/chats/`. Failed discovery and shared WAC ACLs
+stop the write. On ACP an existing item also needs a fresh private audience check. Generic
 `pod_write` and `solid_write` continue to refuse these ACLs.
 Listing skips containers whose conversation metadata returns 404,
 while preserving permission, transport and message-read errors.
 
 Chat tools are registered alongside the canonical pod tools and compatibility
 aliases. The chat adapter retains its ACL discovery and write safeguards and discovers
-chat ACLs through `PodPort.head` (complete WAC HEAD metadata) in every configuration.
+the target's access model through `PodPort.head` in every configuration.
+On ACP the adapter also checks direct chat-port writes, including writes
+for which the caller has not requested ACL discovery.
 A portable `{ pod, readOnly }` configuration (for example storage-client's PodPort)
 registers the chat tools when the port implements `head` and has an owner WebID; without
 `head` or a WebID they are not registered. Writes still require `readOnly:false`.
 Chat writes keep `contextGuard` off: ChatWriter's create-only resources use agent/account
 identifiers and do not accept arbitrary context or pointer mutation targets. Its own
-ACL-before-content and conditional-write checks remain active.
+privacy and conditional-write checks remain active.
 
 ## Streamable HTTP
 
@@ -918,15 +940,17 @@ unauthenticated POST preflight responses. No wildcard CORS or cookie credentials
 
 The public exports `loadCliConfig(env?, home?)`, `createCliFetch(config, fetch?)`
 and `createChatPodPort(config)` let `@jeswr/agent-session-capture` reuse the stdio
-configuration, DPoP login, pod scope and WAC discovery behavior. The chat adapter
+configuration, DPoP login, pod scope and access discovery behavior. The chat adapter
 keeps write permission checks; callers must supply `readOnly: false` explicitly. Its
 `delete` (used only by the owner-run chat redaction repair) requires a non-empty `If-Match`
 and the same write permission and pod scope. Its read-only `verifyOwnerOnly(url)` lets the
 repair audit access: it walks the effective WAC ACL (the resource's own, else the nearest
 ancestor's) and is true only when every rule names the owner alone and `WAC-Allow` grants
 the public nothing; ACP, a missing ACL or any other agent, group, class or origin is false.
-Capture uses the same narrow, owner-only chat ACL path as `chat_save`; generic
-mutation tools continue to refuse ACL provisioning.
+Capture uses the same owner-only checks as `chat_save`. On ACP its port
+needs an audience check and, on a CSS pod under a server root, a separate
+anonymous transport. Archive repair records still require a dedicated WAC
+ACL. Generic mutation tools continue to refuse ACL provisioning.
 
 Generic mutations re-read private context discovery on each operation. They refuse the
 registered context, its ancestors and advertised ACL, and private index/preferences
@@ -968,9 +992,9 @@ registration another client makes is honoured at the latest when the window ends
 an unreadable profile are never cached, so those calls read again every time and still fail
 closed. Listings still name the document; they never return its text.
 
-The fetch port's HEAD throws on malformed, ambiguous or unsupported access-control links;
-a port that returns instead sets `PodHeadResult.aclError`. Shared-context trust checks
-refuse both errors. An ACP advertisement requires a positive private audience check,
+The fetch port's HEAD throws on malformed links and sets `PodHeadResult.aclError`
+when WAC and ACP links conflict. Shared-context trust checks refuse both
+errors. An ACP advertisement requires a positive private audience check,
 even on a port that otherwise allows unverified conventional-path reads.
 
 ## Packaging (prepared, not published)

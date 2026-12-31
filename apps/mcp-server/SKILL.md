@@ -3,6 +3,7 @@ name: mcp-server
 description: Use when implementing the Node composition app for the W9 MCP server.
 ---
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+<!-- AUTHORED-BY Codex GPT-6 -->
 
 # MCP server composition
 
@@ -35,21 +36,28 @@ Internal dependencies must use workspace:*. Use fixtures and injected services i
 Run lint, build, typecheck and test through pnpm. Do not deploy or publish from this task.
 
 For MCP-A1 S2b, createConnectionGate owns consent record persistence and fresh request checks.
-Use the generated browser-safe mcp-connections facade and pkg-memory's owner-only WAC helper;
-never hand-build records or accept request-selected record URLs/grant IDs. Hook only trusted
-consent completion. Bound record writes/verification and checks to 3 seconds; refuse LWS without
-WAC. Use a writable system PodPort even for read-only tools. Retire only IDs from verified
-principals, return the same generic 401 on cleanup failure, and preserve grants on unavailable
+Use the generated browser-safe mcp-connections facade and pkg-memory's owner-only helpers.
+Never hand-build records or accept request-selected record URLs or grant IDs. Hook only trusted
+consent completion. Bound record writes, verification and checks to 3 seconds. Use a writable
+system PodPort even for read-only tools. Protect the WAC folder or prove the ACP audience
+before and after creating each folder and record. Recheck ACP on last-use and revocation writes.
+Keep the anonymous transport for checks above the pod separate from the owner's session.
+Never write an ACR. Refuse any backend that cannot establish private access.
+Retire only IDs from verified principals, return the same generic 401 on cleanup failure,
+and preserve grants on unavailable
 reads (503 / Retry-After: 5). Reuse the authenticated podRoot in the server factory. Last-used
 writes have strong If-Match, 2 seconds, UTC-day granularity and ignored failures/conflicts.
 
-Connector acceptance lives in `test/connectors.e2e.test.ts`; `test:e2e` runs it and the
-original CSS suite sequentially, while `test:e2e:connectors` selects it alone. Reuse
+Connector acceptance lives in `test/connectors.e2e.test.ts`. `test:e2e` runs the CSS
+files sequentially. `test:e2e:connectors` selects connector acceptance alone. Use
+`test/personal-acp.e2e.test.ts` for real WAC and ACP chat, memory, audit and
+connection checks, including refusal on a shared pod. Reuse
 `test/css.ts` for native browser forms, CSS controls, account seeding and TLS lifecycle.
 Discover endpoints from the protected-resource challenge/AS metadata, retain Claude's
 and ChatGPT's exact HTTPS callback URIs, and intercept callbacks before network access.
 Both CIMD and DCR are advertised and must pass. Keep metadata serving on local TLS,
 CSS behind the loopback-only Unix-socket proxy, and non-local client fetches refused.
-Search tests use generic notes outside private/pkg; do not expose protected PKG memory
-to satisfy generic search. Pin current agent/context listing behavior until sst-5ax.38,
-with its named acceptance todo. Use a shared issuer/key/store for wrong-audience tests.
+Search tests use generic notes outside private/pkg. Keep protected memory
+out of generic search. Verify that context_read can read the shared context
+and that generic tools cannot list or read it. Use a shared issuer, key and
+store for wrong-audience tests.

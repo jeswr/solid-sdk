@@ -149,9 +149,9 @@ target with the same fixed personal-data diagnostic. Missing HEAD capability or 
 HEADs (except 404), malformed/ambiguous Links and off-pod associations fail closed.
 Use Link metadata on 404 too; missing associations fail closed even on 404.
 Share the existing Link parser with WAC discovery. `PodHeadResult.acr` carries the
-ACP associations for governing checks. When ACP is advertised, omit `acl` so chat,
-memory and audit continue to require a unique WAC ACL. Generic reads do not perform
-auxiliary discovery.
+ACP associations for governing checks. An explicit ACP relation suppresses `acl`.
+Keep every auxiliary URL and mark conflicting WAC and ACP associations with
+`aclError`. Generic reads do not perform auxiliary discovery.
 Check redirects and final aliases, slashless containers, case variants, repeated
 percent encoding and normalized dot segments at the shared output/operation
 boundary. Only memoryContext and audit may opt into internal personal access;
@@ -189,11 +189,17 @@ Reject ambiguous generic targets before normalization: semicolons, query/fragmen
 delimiters (raw or encoded), trailing dots/spaces and encoded unreserved characters.
 Compare advertised links with queries intact. Both adapters refuse arbitrary RDF
 description bodies when creating containers. Truncated fetch output omits its ETag.
-chat_save and capture use a dedicated ChatWriter ACL capability: discover through
+On WAC, chat_save and capture use a dedicated ChatWriter ACL capability. Discover through
 the current PodPort, confine target and ACL to private/chats/, validate the exact
 owner-only body, recheck discovery, and use conditional writes. Existing ACLs must
 be dedicated to that target; identical owner-only ACLs need no replacement on replay.
 Reuse solid-chat-interop's `ownerOnlyChatAcl` dataset builder to validate the exact body.
+On ACP only return `undefined` from `ChatPodPort.discoverAcl` after proving private
+access for the configured owner on the current port. Keep the proof bound to that
+target. Recheck just before sending bytes, after each creation and on a replay.
+Use the final mutation HEAD for the preflight, including on direct chat-port writes.
+Reject model changes. Never extend this to redaction recovery records, which
+require their own verified, dedicated WAC ACL.
 For existing chat data requested with `If-None-Match: *`, report WRITE_CONFLICT with status
 412 locally without another PUT; keep that replay handling confined to `private/chats/`.
 Never expose that capability to generic pod_write/solid_write or guess ACL URLs.
@@ -259,33 +265,38 @@ an additional inclusive validFrom/validThrough filter, retaining calendar
 granularity and exact datetime microseconds. Reject ambiguous temporal bounds.
 Check all candidate categories before content filters. Never disclose special
 data, including through recall, unless its monthly private PROV audit append
-succeeds and is verified. Audit uses the current PodPort and its optional HEAD
-metadata to discover a unique server-advertised WAC `rel="acl"` URL for each
-protected target, including on 404. Require a pod-scoped ACL URL and write the
-owner-only WAC authorization there; never guess a `.acl` URL. Additionally require
-the ACL itself to lie inside the protected memory area derived from NanopubStore's
-layout, using the same prefixes as the generic guard. Refuse other in-pod ACL
-locations without fallback, using `Audit protection unavailable`. Missing or unsafe
-WAC links, ACP-only storage and custom ports
-without HEAD metadata fail closed with `Audit protection unavailable`, withholding
-the sensitive read. Do not add ACP support. Preserve strong conditional ETags and
-bounded retries. A read-only server must withhold results that require auditing.
+succeeds and is verified. Verify the audit container and each monthly file.
+Recheck an append on every attempt. Preserve strong conditional ETags, bounded
+retries and the readback of the activity. Withhold the result on any failure,
+including a read-only server, a failed write or an unverifiable audience.
 Keep shared internal helpers stripped from declarations so private pkg-memory
 types remain bundled.
 
-Memory writes forward the current port's HEAD capability into `NanopubStore`.
-Require unique server-advertised, pod-scoped WAC ACLs for every protected container,
-policy, lock and nanopub, including on 404. Missing discovery and ACP fail closed
-before private content with `Memory protection unavailable`; never guess `.acl`.
-Pass the same protected-area ACL predicate via pkg-memory's `WacDiscoveryOptions`
-to both memory and audit discovery, including newly protected ancestors. Reject
-ACLs outside that area before reading or writing them, without falling back.
+Use pkg-memory's `discoverPrivateAccess` for chat, memory and audit. Pass the
+current PodPort's HEAD and audience checks through the operation's read limits.
+For memory and audit, use the same `WacDiscoveryOptions` from `personalAclOptions`.
+On WAC require a unique server-advertised ACL, including on 404. Never guess
+`.acl`. Confine memory and audit ACLs to the protected area derived from
+NanopubStore's layout. Reject other locations before any ACL read or write.
 Both memory and audit reuse pkg-memory's `validateDedicatedWacAcl` checks before
 replacing an existing ACL. All accessTo/default/defaultForNew scopes must name only
 the target, with no unscoped, malformed or unknown rules; otherwise leave the ACL
 untouched and return the fixed protection diagnostic. Read existing ACLs with strong
 ETags and mutate with `If-Match` / `If-None-Match: *`. Test ports explicitly advertise
 WAC metadata via `test/wac-memory-pod.ts`.
+
+Only failed WAC discovery with clear ACP evidence or a silent 404 can reach
+`PodPort.audience`. Never fall back from unsafe WAC links or failed WAC operations.
+Require `"private"` for the exact owner, including before and after creating
+each protected folder, policy, lock, nanopub or audit file. The built-in ports
+use pod-access, including preset rules for a missing file in an existing folder.
+Use a fresh observation for each check. Never write an ACR or accept public
+`WAC-Allow` evidence from either HEAD or GET. Return the fixed, actionable
+protection error on refusal.
+Use `writeWithWac` for private file writes under either model. Only remove a
+new copy with the strong ETag returned by its create-only PUT. Verify absence
+at that URL. Never borrow a later read's ETag, remove an existing file on a
+failed append or imply that cleanup prevented exposure.
 
 ## Packaging (prepared, not published)
 
@@ -329,8 +340,8 @@ Governing ancestor ACL mutation protection comes from the advertised-link guard
 advertised auxiliary of the context and pointer documents. ChatWriter keeps `contextGuard` off for its scoped,
 create-only agent/account identifiers. Read/ACL-check races remain a documented limitation.
 
-The fetch port's HEAD throws on malformed, ambiguous or unsupported access-control links;
-a port that returns instead sets `PodHeadResult.aclError`. Shared-context trust checks
-deny on either error. Route `acr` and `rel="acl"` links ending in `.acr` or using
+The fetch port's HEAD throws on malformed links and sets `PodHeadResult.aclError`
+when WAC and ACP links conflict. Shared-context trust checks deny on either
+error. Route `acr` and `rel="acl"` links ending in `.acr` or using
 `?ext=acr` through the ACP check. Missing, throwing or inconclusive audience checks
 must never yield unverified text.

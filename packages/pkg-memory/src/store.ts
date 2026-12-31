@@ -40,7 +40,7 @@ export interface RetractionOptions {
   generatedAt?: string;
 }
 
-/** One TriG resource per nanopub, behind owner-only ACLs (MCP DESIGN §4). */
+/** One TriG resource per nanopub, with owner-only access (MCP DESIGN §4). */
 export class NanopubStore {
   readonly container: string;
   readonly policyUrl: string;
@@ -102,12 +102,13 @@ export class NanopubStore {
     // An orphan resource ACL overrides container inheritance. Protect the mutex
     // before acquisition, including across instances and processes.
     const lockUrl = `${this.container}.write-lock`;
-    await this.protectResource(lockUrl, false);
+    const protection = await this.protectResource(lockUrl, false);
     const lock = await this.pod.write(lockUrl, new Uint8Array(), "application/octet-stream", {
       ifNoneMatch: "*",
     });
     const condition = this.condition(lock);
     try {
+      if (protection.model === "acp") await protection.confirm();
       // A writer may have completed since the mutation-free preflight above.
       await this.validatePut(parts, checked);
       for (const resource of resources) await this.writeNanopub(resource.url, resource.bytes);
@@ -285,13 +286,15 @@ export class NanopubStore {
     const policy = createDefaultPolicy(this.policyUrl, this.owner);
     const bytes = encode(await policyToTurtle(policy));
     await this.initialize();
-    const confirm = await this.protectResource(this.policyUrl, false);
+    const { model, confirm } = await this.protectResource(this.policyUrl, false);
     try {
       await this.writePrivate(this.policyUrl, bytes, "text/turtle", confirm);
       return policy;
     } catch (error) {
       if (podStatus(error) !== 412) throw error;
-      return this.readPolicy((await this.pod.read(this.policyUrl)).body);
+      const winner = await this.pod.read(this.policyUrl);
+      if (model === "acp") await confirm({ wacAllow: winner.wacAllow });
+      return this.readPolicy(winner.body);
     }
   }
 
@@ -329,7 +332,19 @@ export class NanopubStore {
   }
   private async protectResource(url: string, inherit: boolean) {
     try {
-      return await protectOwnerOnlyResource(this.pod, url, inherit, this.options);
+      const { model, confirm } = await protectOwnerOnlyResource(
+        this.pod,
+        url,
+        inherit,
+        this.options,
+      );
+      return {
+        model,
+        confirm: (read?: { allowMissing?: boolean; wacAllow?: string }) =>
+          confirm(read).catch(() => {
+            throw new Error("Memory protection unavailable");
+          }),
+      };
     } catch (error) {
       if (error instanceof Error && error.message === "WAC protection unavailable")
         throw new Error("Memory protection unavailable");
@@ -352,18 +367,26 @@ export class NanopubStore {
   }
   private async writeNanopub(url: string, bytes: Uint8Array): Promise<void> {
     // A resource ACL overrides the container default, including orphan ACLs.
-    const confirm = await this.protectResource(url, false);
+    const { model, confirm } = await this.protectResource(url, false);
+    // Use the same GET for the byte comparison and any contradictory
+    // audience evidence. Its ETag never becomes the creation receipt.
+    let checked: Awaited<ReturnType<PodPort["read"]>> | undefined;
+    const verify = async () => {
+      if (model === "acp") checked = await this.pod.read(url);
+      await confirm({ wacAllow: checked?.wacAllow });
+    };
     let created: { etag?: string };
     try {
-      created = await this.writePrivate(url, bytes, "application/trig", confirm);
+      created = await this.writePrivate(url, bytes, "application/trig", verify);
     } catch (error) {
       if (podStatus(error) !== 415) throw error;
-      await confirm();
-      await this.writePrivate(url, bytes, "application/octet-stream", confirm);
-      await this.verifyBytes(url, bytes);
+      // The pod rejected the first representation. The target may still be absent.
+      await confirm({ allowMissing: true });
+      await this.writePrivate(url, bytes, "application/octet-stream", verify);
+      await this.verifyBytes(url, bytes, checked);
       return;
     }
-    const stored = await this.pod.read(url);
+    const stored = checked ?? (await this.pod.read(url));
     if (
       !equalBytes(stored.body, bytes) ||
       stored.contentType.split(";")[0]?.trim().toLowerCase() !== "application/trig"
@@ -379,12 +402,16 @@ export class NanopubStore {
         // Unlike a rejected media type, the first representation was stored.
         throw new PrivateWriteError(false);
       }
-      await this.writePrivate(url, bytes, "application/octet-stream", confirm, condition);
-      await this.verifyBytes(url, bytes);
+      await this.writePrivate(url, bytes, "application/octet-stream", verify, condition);
+      await this.verifyBytes(url, bytes, checked);
     }
   }
-  private async verifyBytes(url: string, bytes: Uint8Array): Promise<void> {
-    const stored = await this.pod.read(url);
+  private async verifyBytes(
+    url: string,
+    bytes: Uint8Array,
+    checked?: Awaited<ReturnType<PodPort["read"]>>,
+  ): Promise<void> {
+    const stored = checked ?? (await this.pod.read(url));
     if (
       !equalBytes(stored.body, bytes) ||
       stored.contentType.split(";")[0]?.trim().toLowerCase() !== "application/octet-stream"

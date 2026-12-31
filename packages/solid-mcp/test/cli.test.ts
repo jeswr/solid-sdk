@@ -105,7 +105,7 @@ describe("stdio executable", () => {
       for (const [listName, readName, searchName, writeName] of [
         ["pod_list", "pod_read", "search", "pod_write"],
         ["solid_list", "solid_read", "solid_search", "solid_write"],
-      ]) {
+      ] as const) {
         const list = await callTool({ name: listName, arguments: { container: POD } });
         expect(text(list)).toContain(`${POD}note`);
         const read = await callTool({ name: readName, arguments: { url: `${POD}note` } });
@@ -358,10 +358,11 @@ describe("stdio executable", () => {
           ],
         },
       });
-      // chat-acl.ts refuses with the fixed "Chat protection unavailable" diagnostic,
-      // which podOutputError passes through like the audit and memory refusals.
+      // The fixed refusal gives the owner a next step without leaking a URL.
       expect(saved.isError).toBe(true);
-      expect(text(saved)).toBe("Chat protection unavailable");
+      expect(text(saved)).toBe(
+        "Chat protection unavailable. Ask the pod owner to check that the folder and its contents are private and the server can read the access rules, then try again.",
+      );
       const chats = await client.callTool({ name: "chat_list", arguments: {} });
       expect(chats.isError, text(chats)).toBeFalsy();
       expect(JSON.parse(text(chats))).toEqual({ conversations: [] });

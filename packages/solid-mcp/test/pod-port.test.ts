@@ -107,6 +107,7 @@ describe("fetch PodPort", () => {
     });
     expect(await pod.head?.(FILE)).toEqual({
       acr: [`${ROOT}policy`],
+      aclError: true,
       describedby: [`${ROOT}meta`],
       auxiliaryResources: [`${ROOT}policy`, `${ROOT}permissions`, `${ROOT}meta`],
       exists: status !== 404,
@@ -145,6 +146,35 @@ describe("fetch PodPort", () => {
     const pod = createFetchPodPort({ fetch, podRoot: ROOT });
     await expect(pod.head?.(FILE)).rejects.toThrow("WAC ACL discovery failed");
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    "redirected",
+    "different URL",
+  ])("refuses a successful but misattributed ACP HEAD (%s) before reading any rules", async (kind) => {
+    const cancel = vi.fn(async () => {
+      throw new Error("Response already closed");
+    });
+    const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+      Object.defineProperties(
+        new Response(new ReadableStream({ cancel }), {
+          headers: { link: '<note.txt.acr>; rel="acl"' },
+        }),
+        {
+          url: { value: kind === "redirected" ? FILE : `${ROOT}other` },
+          redirected: { value: kind === "redirected" },
+        },
+      ),
+    );
+    const pod = createFetchPodPort({ fetch, podRoot: ROOT });
+    await expect(pod.audience?.(FILE, `${ROOT}profile#me`)).rejects.toThrow(
+      "WAC ACL discovery failed",
+    );
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      FILE,
+      expect.objectContaining({ method: "HEAD" }),
+    );
   });
 
   it.each([

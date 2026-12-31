@@ -1,9 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /**
- * Who can reach an item in a pod whose access is managed by ACP, for the everyday tools. The rules
+ * Who can reach an item in a pod whose access is managed by ACP. The rules
  * are read and judged by `@jeswr/pod-access`, as the Suite's own apps do before they save.
  */
-import { checkOwnerOnlyAuto } from "@jeswr/pod-access";
+import { checkOwnerOnlyAuto, checkPresetAccess, createOwnerOnlySweep } from "@jeswr/pod-access";
+import { parseWacAllow } from "@jeswr/storage-capabilities";
 import { createSolidBackend } from "@jeswr/storage-client/solid";
 import type { PodPort } from "./pod-port.js";
 
@@ -25,13 +27,27 @@ export async function acpAudience(
 ): Promise<Audience> {
   if (!owner) return "unverifiable";
   let target = url;
-  while (target !== pod.root && !(await pod.head(target)).exists)
+  let advertised: string | undefined;
+  while (target !== pod.root) {
+    const metadata = await pod.head(target);
+    if (metadata.aclError || (metadata.acr?.length ?? 0) > 1) return "unverifiable";
+    if (target === url) {
+      if (metadata.wacAllow !== undefined && parseWacAllow(metadata.wacAllow)?.public.length !== 0)
+        return "unverifiable";
+      advertised = metadata.acr?.[0] ?? metadata.acl;
+    }
+    if (metadata.exists) break;
     target = new URL(target.endsWith("/") ? "../" : ".", target).href;
+  }
+  const storage = createSolidBackend({ root: pod.root, fetch: pod.fetch });
   const answer = await checkOwnerOnlyAuto({
-    storage: createSolidBackend({ root: pod.root, fetch: pod.fetch }),
+    storage,
     url: target,
     ownerWebId: owner,
     forNewMember: target !== url,
+    // Detection and evaluation can inspect the same version within this
+    // observation. Never reuse reads for another target or across a write.
+    sweep: createOwnerOnlySweep(),
     publicFetch:
       pod.publicFetch ??
       (async () => {
@@ -40,6 +56,30 @@ export async function acpAudience(
   });
   // Only ACP is judged here. WAC has a check of its own, which this must never talk round.
   if (answer.detected.model !== "acp") return "unverifiable";
-  if (answer.private) return "private";
+  if (answer.private) {
+    // A server can already hold rules for an absent file. Once its parent
+    // exists, check those too, before sending private data to the new URL.
+    if (
+      !url.endsWith("/") &&
+      target === new URL(".", url).href &&
+      !(await checkPresetAccess({
+        storage: {
+          ...storage,
+          read(endpoint, options) {
+            // A 404 can already advertise the file's own ACR. Never let
+            // a check of a different, folder-derived URL vouch for it.
+            if (advertised !== undefined && endpoint !== advertised)
+              throw new Error("Inconsistent access document");
+            return storage.read(endpoint, options);
+          },
+        },
+        url,
+        ownerWebId: owner,
+        acpDialect: answer.detected.dialect,
+      }))
+    )
+      return "unverifiable";
+    return "private";
+  }
   return answer.reasons.some(({ reason }) => reason === "non-owner") ? "shared" : "unverifiable";
 }

@@ -43,7 +43,7 @@ function isChatMessageUrl(archive: string, target: string): boolean {
 export type ChatPodConfig = Omit<SolidMcpConfig, "fetch"> & { fetch?: typeof fetch };
 
 /**
- * Adapt chat persistence with owner-only WAC provisioning through the current guarded port.
+ * Adapt chat persistence with WAC provisioning or ACP verification through the guarded port.
  * Without `config.fetch`, `pod` is required; chat ACLs are always discovered through the
  * port's `head` (see chat-acl.ts), so a port without `head` refuses chat writes.
  */
@@ -52,7 +52,7 @@ export function createChatPodPort(config: ChatPodConfig, pod?: PodPort): ChatPod
   const currentPod = pod ?? (direct ? createFetchPodPort({ ...config, fetch: direct }) : undefined);
   if (!currentPod) throw new TypeError("Chat storage requires a fetch or a PodPort");
   if (!currentPod.head) throw new TypeError("Chat ACL discovery requires PodPort.head");
-  const aclAccess = chatAclAccess(currentPod);
+  const aclAccess = chatAclAccess(currentPod, config.webId ?? "");
   const fetch: typeof globalThis.fetch = direct
     ? scopedFetch({ podRoot: config.podRoot, fetch: direct })
     : () => Promise.reject(new TypeError("Chat listing requires a fetch or a PodPort"));
@@ -224,7 +224,7 @@ export function registerChatTools(server: McpServer, config: ChatPodConfig, port
     "chat_save",
     {
       description:
-        "Save a redacted AS2 conversation under private/chats with owner-only, server-advertised WAC ACLs and create-only messages. Requires readOnly:false. Message IDs are immutable; first title wins. When `account` is set, conversationId must be the source conversation id (the stored id is derived from account and source id); to append to a stored conversation, resend the same source id and account.",
+        "Save a redacted AS2 conversation under private/chats with create-only messages. Sets owner-only WAC rules or checks that ACP already limits access to the owner. Requires readOnly:false. Message IDs are immutable and the first title wins. When `account` is set, conversationId must be the source conversation id (the stored id is derived from account and source id). To append to a stored conversation, resend the same source id and account.",
       inputSchema: {
         provider,
         conversationId: id,
@@ -239,7 +239,7 @@ export function registerChatTools(server: McpServer, config: ChatPodConfig, port
           }),
         ),
       },
-      // Saving writes an owner-only ACL that replaces any existing one on the conversation.
+      // On WAC, saving can narrow a dedicated conversation ACL.
       annotations: {
         readOnlyHint: false,
         destructiveHint: true,

@@ -10,12 +10,16 @@ import { NS, RdfNode } from "./rdf.js";
 const ACL = "http://www.w3.org/ns/auth/acl#";
 const unavailable = () => new Error("WAC protection unavailable");
 
-/** Additional caller-owned boundary for server-advertised ACL URLs. */
+/** Caller-owned boundaries for private storage. */
 export interface WacDiscoveryOptions {
   /** Must return true before the ACL may be read or written; exceptions deny. */
   allowAclUrl?: (aclUrl: string) => boolean;
   /** If a server reports effective permissions, check for contradictory public access. */
   privateWacAllow?: (header: string) => boolean;
+  /** Opt in to read-only ACP verification for this exact target and owner.
+   * Must check inherited access for a new member and effective access once it exists.
+   * Return "unverifiable" for any other access model or incomplete evidence. */
+  acpAudience?: (target: string, owner: string) => Promise<"private" | "shared" | "unverifiable">;
   /** Keep an outer deadline aware of outstanding writes until privacy is confirmed. */
   beginPrivateWrite?: () => (() => void) | undefined;
   /** Skip identical ACL writes. The rules and governing association are still rechecked. */
@@ -182,6 +186,101 @@ function userOnly(header: string) {
   );
 }
 
+type AccessPort = Pick<PodPort, "root" | "webId" | "head">;
+type Metadata = Awaited<ReturnType<NonNullable<PodPort["head"]>>>;
+
+/** A missing member can be silent. A known WAC association, even an unsafe
+ * one, cannot be bypassed with a proof about its parent. Never write an ACR. */
+function acpCandidate(pod: AccessPort, target: string, metadata: Metadata, allowMissing: boolean) {
+  if (metadata.aclError || (!allowMissing && metadata.exists === false)) return false;
+  const resource = new URL(target);
+  if (
+    !pod.root.endsWith("/") ||
+    !target.startsWith(pod.root) ||
+    target === pod.root ||
+    resource.href !== target ||
+    resource.username ||
+    resource.password ||
+    safeHttpIri(target) !== target ||
+    /%2f|%5c|[?#]/iu.test(target)
+  )
+    return false;
+  const explicit = metadata.acr?.length;
+  if (explicit && (explicit !== 1 || metadata.acl !== undefined)) return false;
+  const link = explicit ? metadata.acr?.[0] : metadata.acl;
+  if (!link) return metadata.exists === false && !explicit && metadata.acl === undefined;
+  const root = new URL(pod.root);
+  const url = new URL(link);
+  return (
+    safeHttpIri(link) === link &&
+    url.href === link &&
+    url.origin === root.origin &&
+    url.pathname.startsWith(root.pathname) &&
+    url.pathname !== root.pathname &&
+    !url.username &&
+    !url.password &&
+    !url.hash &&
+    !/%2f|%5c/i.test(url.pathname) &&
+    url.href !== target &&
+    (explicit === 1 || url.pathname.endsWith(".acr") || url.searchParams.get("ext") === "acr")
+  );
+}
+
+/** Prefer WAC. Only a failed discovery can select ACP, never a failed ACL
+ * read, validation, write or confirmation. Pin the model across the PUT. */
+export async function discoverPrivateAccess(
+  pod: AccessPort,
+  target: string,
+  options: WacDiscoveryOptions = {},
+  /** Evidence from the caller's exact GET or HEAD of the same target. */
+  observed: { existing?: boolean; metadata?: Metadata; wacAllow?: string } = {},
+) {
+  const head = async () => {
+    try {
+      const metadata = await pod.head?.(target);
+      if (metadata) return metadata;
+    } catch {
+      // A failed HEAD is not evidence of ACP.
+    }
+    throw unavailable();
+  };
+  const metadata = observed.metadata ?? (await head());
+  try {
+    const acl = await discoverWacAcl(
+      { root: pod.root, head: async () => metadata },
+      target,
+      options,
+    );
+    return { model: "wac", acl } as const;
+  } catch {
+    const owner = pod.webId;
+    const privateHeader = options.privateWacAllow ?? userOnly;
+    const verify = async (fresh: Metadata, allowMissing: boolean, readHeader?: string) => {
+      try {
+        if (
+          owner &&
+          safeHttpIri(owner) === owner &&
+          pod.webId === owner &&
+          acpCandidate(pod, target, fresh, allowMissing) &&
+          (fresh.wacAllow === undefined || privateHeader(fresh.wacAllow)) &&
+          (readHeader === undefined || privateHeader(readHeader)) &&
+          (await options.acpAudience?.(target, owner)) === "private"
+        )
+          return;
+      } catch {
+        // Do not include backend diagnostics in a privacy denial.
+      }
+      throw unavailable();
+    };
+    await verify(metadata, !observed.existing, observed.wacAllow);
+    // Also check a GET's own effective permissions when a caller reads back
+    // its creation. Only a rejected representation may still be absent.
+    const confirm = async (read: { allowMissing?: boolean; wacAllow?: string } = {}) =>
+      verify(await head(), !!read.allowMissing, read.wacAllow);
+    return { model: "acp", confirm } as const;
+  }
+}
+
 const sameRules = (actual: DatasetCore, expected: DatasetCore) =>
   actual.size === expected.size && [...expected].every((quad) => actual.has(quad));
 
@@ -227,7 +326,8 @@ export class PrivateWriteError extends Error {
   constructor(readonly removed: boolean) {
     super(
       "We couldn’t confirm private access after writing. Others may have read the data. " +
-        (removed ? "The new copy was removed." : "Check your pod and its access rules."),
+        (removed ? "The new copy was removed. " : "") +
+        "Check your pod and its access rules before trying again.",
     );
   }
 }
@@ -327,16 +427,31 @@ async function aclCondition(
   return { ifMatch: existing.etag };
 }
 
+async function protectionFor(
+  pod: PodPort,
+  target: string,
+  options: WacDiscoveryOptions,
+  prior?: Awaited<ReturnType<typeof optional>>,
+) {
+  const access = await discoverPrivateAccess(pod, target, options, {
+    existing: !!prior,
+    wacAllow: prior?.wacAllow,
+  });
+  if (access.model === "acp") return access;
+  return { ...access, existing: await optional(pod, access.acl) };
+}
+
 /** Internal shared primitive. Never replaces a shared or unsupported ACL. */
 export async function protectOwnerOnlyResource(
   pod: PodPort,
   target: string,
   inherit: boolean,
-  options: WacDiscoveryOptions = {},
-  protection?: { aclUrl: string; existing: Awaited<ReturnType<typeof optional>> },
+  options: WacDiscoveryOptions,
+  protection?: Awaited<ReturnType<typeof protectionFor>>,
 ) {
-  const aclUrl = protection?.aclUrl ?? (await discoverWacAcl(pod, target, options));
-  const existing = protection ? protection.existing : await optional(pod, aclUrl);
+  const access = protection ?? (await protectionFor(pod, target, options));
+  if (access.model === "acp") return access;
+  const { acl: aclUrl, existing } = access;
   const dataset = ownerOnlyWacAcl(target, pod.webId, aclUrl, inherit);
   const condition = await aclCondition(
     existing,
@@ -350,11 +465,11 @@ export async function protectOwnerOnlyResource(
   // governing association changed during provisioning.
   const confirm = () => confirmWacProtection(pod, target, aclUrl, dataset, options);
   await confirm();
-  return confirm;
+  return { model: "wac", confirm } as const;
 }
-/** Create a dedicated owner-only WAC container, protecting it before any private bytes.
+/** Create an owner-only container, protecting it before any private bytes.
  * Existing shared ancestors and their ACLs are preserved; absent ancestors are protected.
- * Missing WAC discovery (including LWS/ACP) fails closed. No ACL URL is guessed.
+ * ACP needs a positive audience check both before and after creation.
  */
 export async function ensureOwnerOnlyContainer(
   pod: PodPort,
@@ -394,12 +509,11 @@ export async function ensureOwnerOnlyContainer(
     current = new URL(`${part}/`, current).href;
     const existing = await optional(pod, current);
     if (current !== containerUrl && existing) continue;
-    const aclUrl = await discoverWacAcl(pod, current, options);
-    const protection = { aclUrl, existing: await optional(pod, aclUrl) };
-    if (current === containerUrl || !protection.existing)
+    const protection = await protectionFor(pod, current, options, existing);
+    if (protection.model === "wac" && (current === containerUrl || !protection.existing))
       await protectOwnerOnlyResource(pod, current, true, options, protection);
-    // CSS may create the container implicitly on an ACL write.
-    if (!existing && !(await optional(pod, current))) {
+    // Only the WAC path might already have created it by writing an ACL.
+    if (!existing && (protection.model === "acp" || !(await optional(pod, current)))) {
       const dataset = new Store();
       new RdfNode(current, dataset).link(
         `${NS.rdf}type`,
@@ -409,5 +523,6 @@ export async function ensureOwnerOnlyContainer(
         ifNoneMatch: "*",
       });
     }
+    if (!existing && protection.model === "acp") await protection.confirm();
   }
 }

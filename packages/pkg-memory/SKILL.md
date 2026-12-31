@@ -131,16 +131,16 @@ or infer arbitrary subclasses. The two purpose tokens are ServiceProvision and
 Personalisation. Never expose rejected values in a denial message.
 
 Use `NanopubStore` for one-resource-per-nanopub persistence over the structural
-PodPort seam. Its default-policy writer preserves owner edits. ACL writes must
-succeed before any private data is written. Require optional `head(url)` to expose
-the unique, unanchored server-advertised WAC `{ acl }` even on 404; never guess
-an ACL path. Missing discovery, off-pod links and ACP fail closed with
+PodPort seam. Its default-policy writer preserves owner edits. Require `head(url)`
+for private writes. On WAC require the unique, unanchored server-advertised
+`{ acl }` even on 404 and provision it before writing private data. Never guess
+an ACL path. Failed discovery, off-pod links and unproven access fail closed with
 `Memory protection unavailable`. Before replacing an existing ACL, use the shared
 `validateDedicatedWacAcl` typed rule checks: all authorizations must be scoped only
 to the target, including `defaultForNew`. Shared, unscoped, malformed and unknown
 rules refuse replacement; preserve unrelated grants by leaving the ACL untouched.
 Read strong ETags and use `If-Match` / `If-None-Match: *` for ACL writes.
-Give generic memory test ports explicit WAC metadata when testing private writes.
+Test ports must supply explicit evidence for their access model.
 Use `WacDiscoveryOptions.allowAclUrl` in NanopubStore's second constructor argument
 and discoverWacAcl's third argument when the caller has a protected ACL area.
 False or thrown predicate results fail closed before ACL access, without fallback;
@@ -161,15 +161,18 @@ For new Turtle bodies, declare canonical prefixes explicitly. Read legacy and
 mixed graphs without rewriting the terms or their content-derived identifiers.
 
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
-`ensureOwnerOnlyContainer(pod, containerUrl, options?)` is the shared WAC provisioning helper.
-It validates the canonical pod root, owner and descendant container, preserves existing shared
-ancestors and their ACLs, protects new ancestors before creation, and establishes a dedicated
-owner-only Read/Write/Control ACL with an inheritable default on the target. Only discovered
-WAC ACL URLs are used; missing WAC/ACP, non-dedicated ACLs or unsafe discovery fail closed.
-Existing ACL replacement requires a strong ETag and If-Match; absent ACLs use If-None-Match: *.
-The optional allowAclUrl predicate constrains every discovered ACL before access. Transport and
-conditional-write failures propagate. NanopubStore uses this same helper without changing its
-existing Memory protection unavailable or storage-error contracts.
+`ensureOwnerOnlyContainer` preserves existing ancestors, protects each missing
+folder and checks the destination. Use `discoverPrivateAccess` for file access.
+Only a failed WAC discovery with ACP evidence or a silent 404 may consult
+`WacDiscoveryOptions.acpAudience(target, owner)`. Require exactly `"private"`.
+Never write an ACR or fall back after an ACL lookup, validation or write fails.
+Check new ACP folders, the lock, the policy and each nanopub after creation.
+Preserve `wacAllow` on reads. Check the GET as well as the HEAD for evidence
+of public access. Check again before retrying rejected TriG or accepting a
+policy created concurrently. On lost privacy, preserve the
+disclosure warning. Only a strong creation receipt authorizes conditional
+cleanup of a new file. Verify removal with a redirect-free 404. A later GET's
+ETag belongs to the version read, which could be someone else's.
 
 For category inventories, import the frozen `SPECIAL_CATEGORIES` list instead of copying it.
 Browser code must use `@jeswr/pkg-memory/categories`; the root entry includes Node modules.

@@ -31,6 +31,23 @@ text in the pod, which other people may have written.
   in an existing event, task, note, contact or link get the same check from every update tool. A
   change of date, time, length, repeat, priority or archive state, and ticking a task or list item,
   do not: whoever can read the item already sees the change, without being asked about.
+- **Chat, memory and audit writes** require owner-only access. There is no
+  `allowShared` option for them. On WAC the server protects the exact target
+  using its advertised ACL. On ACP it checks the existing rules with
+  `@jeswr/pod-access`. It never writes an ACR because a local rule cannot undo
+  an inherited grant. The same limits on detecting grants above a Community
+  Solid Server pod apply. Check those server rules before using a pod for
+  private data. Keep anonymous probes separate from the authenticated pod session.
+  A missing or inconclusive check stops the write. Sensitive results also
+  require a verified entry in a private audit log.
+- **Access can change during a write.** The server checks again after writing.
+  If that check fails, someone else may already have seen the data. For a
+  newly created file, the server attempts a conditional delete only with a
+  strong ETag from the PUT, and checks that the same URL now returns 404.
+  Community Solid Server can omit that ETag. A later read could identify a
+  different writer's copy. In that case, or after an append, the server leaves
+  the file in place. If you see a warning, check both the file and its parent
+  folders before trying again.
 - **Shared context.** On ACP, `context_read` and owner setup require a private audience
   for the context, its private Type Index and any preferences file. Even another reader
   rules it out. The same limits on checking grants above a Community Solid Server pod

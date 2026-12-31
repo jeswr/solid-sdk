@@ -1,5 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /** Where the everyday tools may save on a pod whose access is managed by ACP. */
+import { ownerPolicy, writeAcp } from "@jeswr/pod-access";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SolidMcpConfig } from "../src/auth.js";
 import { hasOwnAccess, ownerAudience, sameInheritedAccess } from "../src/context-access.js";
@@ -88,6 +90,72 @@ beforeEach(() => {
 });
 
 describe("who can see a new item", () => {
+  it("shares the folder HEAD within one check and revalidates the next one", async () => {
+    const folder = url("notes/");
+    server.documents.set(folder, "");
+    const pod = port();
+    const heads = () =>
+      server.requests.mock.calls
+        .map(([input, init]) => new Request(input, init))
+        .filter(({ method, url }) => method === "HEAD" && url === folder);
+    expect(await pod.audience(NOTE, OWNER)).toBe("private");
+    expect(heads()).toHaveLength(1);
+    expect(heads()[0]?.cache).toBe("no-cache");
+    server.documents.set(
+      `${folder}.acr`,
+      await writeAcp(ownerPolicy(FRIEND, true), folder, `${folder}.acr`),
+    );
+    expect(await pod.audience(NOTE, OWNER)).toBe("shared");
+    expect(heads()).toHaveLength(2);
+  });
+
+  it("keeps the port's current HEAD decorator in front of the ACP check", async () => {
+    const pod = port();
+    const head = pod.head;
+    pod.head = async (at) => ({ ...(await head(at)), aclError: true });
+    expect(await pod.audience(NOTE, OWNER)).toBe("unverifiable");
+    expect(server.requests).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['<a.ttl.acr>; rel="http://www.w3.org/ns/solid/acp#accessControl"', "private"],
+    ['<other.acr>; rel="acl"', "unverifiable"],
+    ['<other>; rel="http://www.w3.org/ns/solid/acp#accessControl"', "unverifiable"],
+    [
+      '<a.ttl.acl>; rel="acl", <a.ttl.acr>; rel="http://www.w3.org/ns/solid/acp#accessControl"',
+      "unverifiable",
+    ],
+    [
+      '<one>; rel="http://www.w3.org/ns/solid/acp#accessControl", <two>; rel="http://www.w3.org/ns/solid/acp#accessControl"',
+      "unverifiable",
+    ],
+  ])("checks only the missing file's advertised rules when it sends %s", async (link, expected) => {
+    server.documents.set(url("notes/"), "");
+    const original = server.requests.getMockImplementation() as typeof fetch;
+    server.requests.mockImplementation(async (input, init) => {
+      const response = await original(input, init);
+      if (new Request(input, init).url === NOTE) response.headers.set("link", link);
+      return response;
+    });
+    expect(await port().audience(NOTE, OWNER)).toBe(expected);
+    expect(server.written).toEqual([]);
+  });
+
+  it("checks a missing file's preset rules before trusting its private folder", async () => {
+    server.documents.set(url("notes/"), "");
+    expect(await port().audience(NOTE, OWNER)).toBe("private");
+    server.documents.set(
+      `${NOTE}.acr`,
+      await writeAcp(ownerPolicy(FRIEND, false), NOTE, `${NOTE}.acr`),
+    );
+    expect(await port().audience(NOTE, OWNER)).toBe("unverifiable");
+    server.documents.set(`${NOTE}.acr`, "unreadable");
+    expect(await port().audience(NOTE, OWNER)).toBe("unverifiable");
+    server.documents.delete(`${NOTE}.acr`);
+    expect(await port().audience(NOTE, OWNER)).toBe("private");
+    expect(server.written).toEqual([]);
+  });
+
   it.each([
     false,
     true,
@@ -146,8 +214,10 @@ describe("who can see a new item", () => {
     server.documents.set(NOTE, "");
     server.wacAllow = 'user="read write", public="append"';
     expect(await ownerAudience(port(), NOTE, OWNER)).toBe("shared");
+    expect(await port().audience(NOTE, OWNER)).toBe("unverifiable");
     server.wacAllow = "public=";
     expect(await ownerAudience(port(), NOTE, OWNER)).toBe("unverifiable");
+    expect(await port().audience(NOTE, OWNER)).toBe("unverifiable");
     server.wacAllow = 'user="read write", public=""';
     expect(await ownerAudience(port(), NOTE, OWNER)).toBe("private");
   });

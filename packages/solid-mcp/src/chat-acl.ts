@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 import {
   confirmWacProtection,
+  discoverPrivateAccess,
   removePrivateCopy,
   validateDedicatedWacAcl,
   writeWithWac,
@@ -13,17 +14,19 @@ import { requirePodScopedWriteUrl } from "./auth.js";
 import { parseBoundedRdf } from "./bounded-rdf.js";
 import { advertisesAcp } from "./context-access.js";
 import { requireDataMutationPath, strongWriteEtag } from "./generic-mutation.js";
-import { CHAT_ACP_UNSUPPORTED, PodOutput } from "./output.js";
+import { CHAT_ACP_UNVERIFIED, PodOutput } from "./output.js";
 import { beginPrivateWrite, withPodReadLimits } from "./pod-operation.js";
-import type { PodConditions, PodPort } from "./pod-port.js";
+import type { PodConditions, PodHeadResult, PodPort } from "./pod-port.js";
 
 const unavailable = () => new Error("Chat protection unavailable");
+const privateWacAllow = (header: string) => parseWacAllow(header)?.public.length === 0;
+type Binding = { model: "wac"; acl: string } | { model: "acp" };
 
-/** @internal A per-ChatWriter capability for its fixed owner-only ACL bodies. */
-export function chatAclAccess(pod: PodPort) {
+/** @internal A per-ChatWriter capability for its fixed owner-only writes. */
+export function chatAclAccess(pod: PodPort, owner = pod.webId) {
   const base = new URL("private/chats/", pod.root).href;
   const bindings = new Map<string, string>();
-  const protectedTargets = new Map<string, string>();
+  const protectedTargets = new Map<string, Binding>();
   const output = new PodOutput(pod);
 
   function scoped(url: string): string {
@@ -33,15 +36,51 @@ export function chatAclAccess(pod: PodPort) {
     return target;
   }
 
-  async function discover(url: string): Promise<string> {
+  async function association(target: string, observed?: PodHeadResult) {
+    let metadata: PodHeadResult;
+    let acp: boolean;
+    try {
+      metadata = observed ?? (await output.head(target));
+      acp = advertisesAcp(metadata);
+    } catch (error) {
+      if (error === "offline") throw error;
+      // Give the client a safe next step. Keep structural HTTP statuses
+      // for port callers, without copying server diagnostics or URLs.
+      if (error instanceof Error && "status" in error && typeof error.status === "number")
+        throw Object.assign(unavailable(), { status: error.status });
+      throw unavailable();
+    }
+    if (!acp && metadata.acl && !metadata.auxiliaryResources?.includes(metadata.acl))
+      throw unavailable();
+    return withPodReadLimits(() =>
+      discoverPrivateAccess(
+        { root: pod.root, webId: pod.webId, head: (at) => output.head(at) },
+        target,
+        {
+          privateWacAllow,
+          acpAudience: async (at, webId) =>
+            webId === owner && pod.webId === owner
+              ? ((await pod.audience?.(at, owner)) ?? "unverifiable")
+              : "unverifiable",
+        },
+        { metadata },
+      ),
+    ).catch(() => {
+      throw acp ? new Error(CHAT_ACP_UNVERIFIED) : unavailable();
+    });
+  }
+
+  async function discover(url: string): Promise<string | undefined> {
     const target = scoped(url);
     requireDataMutationPath(target);
-    const metadata = await output.head(target);
-    // Decorated ports may return an ACL alongside a discovery failure or an ACP association.
-    if (metadata.aclError) throw unavailable();
-    if (advertisesAcp(metadata)) throw new Error(CHAT_ACP_UNSUPPORTED);
-    if (!metadata.acl || !metadata.auxiliaryResources?.includes(metadata.acl)) throw unavailable();
-    const acl = scoped(metadata.acl);
+    const access = await association(target);
+    const previous = protectedTargets.get(target);
+    if (previous && previous.model !== access.model) throw unavailable();
+    if (access.model === "acp") {
+      protectedTargets.set(target, { model: "acp" });
+      return undefined;
+    }
+    const acl = scoped(access.acl);
     if (acl === target || /\.(acr|meta)\/*$/iu.test(acl)) throw unavailable();
     if (bindings.has(acl) && bindings.get(acl) !== target) throw unavailable();
     bindings.set(acl, target);
@@ -84,7 +123,7 @@ export function chatAclAccess(pod: PodPort) {
       validateDedicatedWacAcl(dataset, target);
       // Identical owner-only ACLs need no replacement, including on idempotent replay.
       if (same(dataset)) {
-        protectedTargets.set(target, acl);
+        protectedTargets.set(target, { model: "wac", acl });
         return { etag: existing.etag };
       }
       if (!existing.etag || !strongWriteEtag(existing.etag)) throw unavailable();
@@ -99,33 +138,43 @@ export function chatAclAccess(pod: PodPort) {
     // This is the sole bypass: URL, association, body and precondition are fixed above.
     // Generic pod_write/solid_write never receive this capability.
     const result = await pod.write(acl, body, contentType, condition);
-    protectedTargets.set(target, acl);
+    protectedTargets.set(target, { model: "wac", acl });
     return result;
   }
 
   /** Run after generic mutation checks, at the point of the actual content PUT. */
   function guard(target: string, cond: PodConditions) {
-    const acl = protectedTargets.get(target);
-    if (!acl) return undefined;
-    const expected = ownerOnlyChatAcl(acl, target, pod.webId);
-    const confirm = () =>
-      confirmWacProtection(
-        {
-          root: pod.root,
-          head: (url) => output.head(url),
-          read: (url) => output.read(url, { accept: "text/turtle", redirect: "error" }),
-        },
-        target,
-        acl,
-        expected,
-        { privateWacAllow: (header) => parseWacAllow(header)?.public.length === 0 },
-      );
-    return (send: () => Promise<{ etag?: string }>) =>
+    if (!target.startsWith(base)) return undefined;
+    return (send: () => Promise<{ etag?: string }>, observed?: PodHeadResult) =>
       withPodReadLimits(async () => {
-        try {
-          await confirm();
-        } catch {
-          throw unavailable();
+        const protection = protectedTargets.get(target);
+        let confirm: () => Promise<void>;
+        if (protection?.model === "wac") {
+          const { acl } = protection;
+          confirm = () =>
+            confirmWacProtection(
+              {
+                root: pod.root,
+                head: (url) => output.head(url),
+                read: (url) => output.read(url, { accept: "text/turtle", redirect: "error" }),
+              },
+              target,
+              acl,
+              ownerOnlyChatAcl(acl, target, pod.webId),
+              { privateWacAllow },
+            );
+          await confirm().catch(() => {
+            throw unavailable();
+          });
+        } else {
+          // Bind the proof to the metadata from this mutation. Direct port
+          // callers must also prove ACP access, even without prior discovery.
+          const access = await association(target, observed);
+          if (access.model === "wac") {
+            if (protection) throw unavailable();
+            return send();
+          }
+          confirm = access.confirm;
         }
         return writeWithWac(
           send,

@@ -8,11 +8,21 @@ export interface PodPort {
     url: string,
     /** Cleanup needs absence at the original URL, even when a redirect also leads to a 404. */
     options?: { redirect: "error" },
-  ): Promise<{ body: Uint8Array; contentType: string; etag?: string; url?: string }>;
-  /** Unique, unanchored server-advertised WAC ACL, including on HTTP 404. ACP is unsupported. */
-  head?(
-    url: string,
-  ): Promise<{ acl?: string; aclError?: boolean; acr?: string[]; wacAllow?: string }>;
+  ): Promise<{
+    body: Uint8Array;
+    contentType: string;
+    etag?: string;
+    url?: string;
+    wacAllow?: string;
+  }>;
+  /** Exact server-advertised associations, including on HTTP 404. */
+  head?(url: string): Promise<{
+    acl?: string;
+    aclError?: boolean;
+    acr?: string[];
+    wacAllow?: string;
+    exists?: boolean;
+  }>;
   list(container: string): Promise<{ url: string; isContainer: boolean }[]>;
   write(
     url: string,

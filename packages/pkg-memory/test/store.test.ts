@@ -740,6 +740,23 @@ it("releases the lock after a failed validation read and permits a later retry",
   await expect(store.put(value)).resolves.toHaveLength(1);
 });
 
+it("releases its own lock after a failed ACP recheck and verifies a fresh lock on retry", async () => {
+  const { pod, memory, write } = setup({ head: async (url) => ({ acl: `${url}.acr` }) });
+  let checks = 0;
+  const store = new NanopubStore(pod, {
+    acpAudience: async (url) =>
+      url.endsWith(".write-lock") && ++checks === 2 ? "shared" : "private",
+  });
+  const lock = `${store.container}.write-lock`;
+  const value = await build();
+  await expect(store.put(value)).rejects.toThrow(/^Memory protection unavailable$/);
+  await expect(memory.read(lock)).rejects.toMatchObject({ status: 404 });
+  expect(write.mock.calls.some(([at]) => at.endsWith(".trig"))).toBe(false);
+  await expect(store.put(value)).resolves.toHaveLength(1);
+  expect(checks).toBe(4);
+  await expect(memory.read(lock)).rejects.toMatchObject({ status: 404 });
+});
+
 it("writes no nanopub and deletes no lock when lock acquisition fails", async () => {
   const { store, pod, memory, write } = setup();
   await store.writeDefaultPolicy();

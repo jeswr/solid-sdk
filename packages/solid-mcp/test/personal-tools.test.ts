@@ -11,6 +11,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { DataFactory as df, Parser } from "n3";
 import { afterEach, expect, it, vi } from "vitest";
+import { readPermission } from "../../pkg-memory/test/personal-policy.js";
 import { CLIENT_IRI_REQUIRED, POLICY_MISSING } from "../src/output.js";
 import { temporalRange } from "../src/personal-tools.js";
 import { createFetchPodPort, type PodPort } from "../src/pod-port.js";
@@ -53,23 +54,7 @@ async function put(pod: PodPort, url: string, body: string) {
   return pod.write(url, encoder.encode(body), "text/turtle", {});
 }
 async function permit(pod: PodPort, categories: string[], client = CLIENT) {
-  await put(
-    pod,
-    POLICY,
-    `
-    @prefix odrl: <http://www.w3.org/ns/odrl/2/> .
-    <${POLICY}> a odrl:Set ; odrl:permission ${categories
-      .map(
-        (category) => `[
-      odrl:action odrl:read ; odrl:target <${PD}${category}> ;
-      odrl:assignee <${client}> ; odrl:constraint [
-        odrl:leftOperand odrl:purpose ; odrl:operator odrl:eq ;
-        odrl:rightOperand <https://w3id.org/dpv#ServiceProvision>
-      ]
-    ]`,
-      )
-      .join(",")} .`,
-  );
+  await put(pod, POLICY, await readPermission(POLICY, client, categories));
 }
 async function seed(
   pod: PodPort,
@@ -311,7 +296,9 @@ it.each([
   for (const name of ["health_query", "memory_recall"]) {
     const result = await run(pod)(name, { purpose, kind: "conditions" });
     expect(result.isError).toBe(true);
-    expect(text(result)).toBe("Audit protection unavailable");
+    expect(text(result)).toBe(
+      "Audit protection unavailable. Ask the pod owner to check that the folder and its contents are private and the server can read the access rules, then try again.",
+    );
   }
   expect(
     write.mock.calls.some(([target]) => target.includes("/audit/") && target.endsWith(".ttl")),
@@ -648,7 +635,7 @@ it("retains all simultaneous addresses and their distinct provenance in determin
     ["b", "Second"],
     ["a", "First"],
     ["a", "Changed"],
-  ]) {
+  ] as const) {
     await seed(
       pod,
       {

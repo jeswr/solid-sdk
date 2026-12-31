@@ -9,10 +9,12 @@ import {
   buildNanopublications,
   confirmWacProtection,
   createFactAssertion,
+  discoverPrivateAccess,
   discoverWacAcl,
   NanopubStore,
   ownerOnlyWacAcl,
   type PodPort,
+  PrivateWriteError,
   removePrivateCopy,
   writeWithWac,
 } from "../src/index.js";
@@ -66,6 +68,320 @@ function medicalFact(batch = "medical") {
     options,
   );
 }
+
+function acpFixture() {
+  const { memory, pod, write } = fixture();
+  const exists = (url: string) =>
+    memory.read(url).then(
+      () => true,
+      () => false,
+    );
+  pod.head = async (url) => ({ acl: `${url}.acr`, exists: await exists(url) });
+  const audience = vi.fn(
+    async (_url: string, _owner: string): Promise<"private" | "shared" | "unverifiable"> =>
+      "private",
+  );
+  const remove = vi.spyOn(pod, "delete");
+  const store = new NanopubStore(pod, { ...boundary, acpAudience: audience });
+  return { pod, memory, write, remove, store, exists, audience };
+}
+
+it("checks the exact owner and target both sides of every ACP creation without writing access rules", async () => {
+  const { pod, store, write, audience, exists } = acpFixture();
+  const checks: [string, boolean][] = [];
+  audience.mockImplementation(async (url, owner) => {
+    expect(owner).toBe(options.owner);
+    checks.push([url, await exists(url)]);
+    return "private";
+  });
+  const read = vi.spyOn(pod, "read");
+  await store.writeDefaultPolicy();
+  const resources = await store.put(await medicalFact());
+  const targets = [
+    FIRST,
+    `${FIRST}pkg/`,
+    store.container,
+    store.policyUrl,
+    `${store.container}.write-lock`,
+    ...resources,
+  ];
+  expect(write.mock.calls.map(([url]) => url)).toEqual(targets);
+  expect(checks).toEqual(
+    targets.flatMap((url) => [
+      [url, false],
+      [url, true],
+    ]),
+  );
+  expect(write.mock.calls.every(([, , , cond]) => cond.ifNoneMatch === "*")).toBe(true);
+  expect(read.mock.calls.some(([at]) => /\.(?:acl|acr)$/.test(at))).toBe(false);
+});
+
+it.each([
+  "ancestor",
+  "container",
+  "lock",
+  "policy",
+  "nanopub",
+])("refuses a shared ACP %s before writing", async (kind) => {
+  const { store, audience, write, exists } = acpFixture();
+  const value = await medicalFact();
+  const lock = `${store.container}.write-lock`;
+  const target = {
+    ancestor: FIRST,
+    container: store.container,
+    lock,
+    policy: store.policyUrl,
+    nanopub: store.url(value.nanopubs[0]!.id),
+  }[kind]!;
+  audience.mockImplementation(async (url) => (url === target ? "shared" : "private"));
+  await expect(kind === "policy" ? store.writeDefaultPolicy() : store.put(value)).rejects.toThrow(
+    /^Memory protection unavailable$/,
+  );
+  expect(write.mock.calls.some(([at]) => at === target || at.endsWith(".trig"))).toBe(false);
+  expect(await exists(lock)).toBe(false);
+});
+
+it.each([
+  "ancestor",
+  "container",
+  "lock",
+  "policy",
+  "nanopub",
+])("stops on a lost ACP proof after creating a %s and removes only its own file", async (kind) => {
+  const { store, audience, exists, remove, write } = acpFixture();
+  const value = await medicalFact();
+  const lock = `${store.container}.write-lock`;
+  const target = {
+    ancestor: FIRST,
+    container: store.container,
+    lock,
+    policy: store.policyUrl,
+    nanopub: store.url(value.nanopubs[0]!.id),
+  }[kind]!;
+  audience.mockImplementation(async (url) =>
+    url === target && (await exists(url)) ? "unverifiable" : "private",
+  );
+  const attempt = kind === "policy" ? store.writeDefaultPolicy() : store.put(value);
+  if (kind === "policy" || kind === "nanopub")
+    await expect(attempt).rejects.toEqual(new PrivateWriteError(true));
+  else await expect(attempt).rejects.toThrow(/^Memory protection unavailable$/);
+  expect(write.mock.calls.at(-1)?.[0]).toBe(target);
+  expect(await exists(lock)).toBe(false);
+  expect(await exists(target)).toBe(target.endsWith("/"));
+  expect(remove.mock.calls.every(([url, cond]) => !url.endsWith("/") && !!cond?.ifMatch)).toBe(
+    true,
+  );
+});
+
+it("checks an absent ACP resource again after a 415 and checks the stored bytes under its own rules", async () => {
+  const { store, write, memory, audience } = acpFixture();
+  write.mockImplementation(async (url, bytes, type, condition) => {
+    if (type === "application/trig") throw Object.assign(new Error(), { status: 415 });
+    return memory.write(url, bytes, type, condition);
+  });
+  const [url] = await store.put(await medicalFact());
+  expect(audience.mock.calls.filter(([at]) => at === url)).toHaveLength(3);
+  expect((await memory.read(url!)).contentType).toBe("application/octet-stream");
+});
+
+it("refuses a retry after a 415 if someone else now has access and releases the lock", async () => {
+  const { store, write, memory, audience, exists } = acpFixture();
+  const value = await medicalFact();
+  const file = store.url(value.nanopubs[0]!.id);
+  write.mockImplementation(async (url, bytes, type, condition) => {
+    if (type === "application/trig") {
+      audience.mockResolvedValue("shared");
+      throw Object.assign(new Error(), { status: 415 });
+    }
+    return memory.write(url, bytes, type, condition);
+  });
+  await expect(store.put(value)).rejects.toThrow(/^Memory protection unavailable$/);
+  expect(write.mock.calls.filter(([at]) => at === file)).toHaveLength(1);
+  expect(await exists(file)).toBe(false);
+  expect(await exists(`${store.container}.write-lock`)).toBe(false);
+});
+
+it.each([
+  "application/trig",
+  "application/octet-stream",
+])("takes back a new %s fact when its readback contradicts the ACP check", async (mediaType) => {
+  const { store, pod, write, memory, remove, exists } = acpFixture();
+  const value = await medicalFact();
+  const file = store.url(value.nanopubs[0]!.id);
+  write.mockImplementation(async (url, bytes, type, condition) => {
+    if (url === file && type !== mediaType) throw Object.assign(new Error(), { status: 415 });
+    return memory.write(url, bytes, type, condition);
+  });
+  pod.read = async (url) => ({
+    ...(await memory.read(url)),
+    wacAllow: url === file ? 'user="read",public="read"' : 'user="read",public=""',
+  });
+  await expect(store.put(value)).rejects.toEqual(new PrivateWriteError(true));
+  expect(remove.mock.calls.map(([at]) => at)).toEqual([file, `${store.container}.write-lock`]);
+  expect(await exists(file)).toBe(false);
+});
+
+it("refuses a public GET of the memory folder even if its ACP HEAD looks private", async () => {
+  const { store, pod, write, memory } = acpFixture();
+  await seedAncestors(memory);
+  await memory.write(store.container, encode(""), "text/turtle", {});
+  pod.read = async (url) => ({
+    ...(await memory.read(url)),
+    wacAllow: url === store.container ? 'user="read",public="read"' : 'user="read",public=""',
+  });
+  await expect(store.writeDefaultPolicy()).rejects.toThrow(/^Memory protection unavailable$/);
+  expect(write).not.toHaveBeenCalled();
+});
+
+it.each([
+  "private",
+  "shared",
+])("rechecks a %s concurrent ACP policy without overwriting it", async (kind) => {
+  const { store, write, memory, remove, audience } = acpFixture();
+  write.mockImplementation(async (url, bytes, type, condition) => {
+    if (url === store.policyUrl) {
+      await memory.write(url, bytes, type, condition);
+      if (kind === "shared") audience.mockResolvedValue("shared");
+    }
+    return memory.write(url, bytes, type, condition);
+  });
+  const attempt = store.writeDefaultPolicy();
+  if (kind === "shared") await expect(attempt).rejects.toThrow(/^Memory protection unavailable$/);
+  else expect((await attempt).id).toBe(store.policyUrl);
+  expect(write.mock.calls.filter(([at]) => at === store.policyUrl)).toHaveLength(1);
+  expect(remove).not.toHaveBeenCalled();
+  expect((await memory.read(store.policyUrl)).body.length).toBeGreaterThan(0);
+});
+
+it("cannot use a private ACP parent to bypass a WAC association or failed WAC provisioning", async () => {
+  const { pod, memory, audience } = acpFixture();
+  const config = { ...boundary, acpAudience: audience };
+  pod.head = async (url) => ({ acl: policy(url) });
+  expect(await discoverPrivateAccess(pod, FIRST, config)).toEqual({
+    model: "wac",
+    acl: policy(FIRST),
+  });
+  await seedAncestors(memory);
+  const store = new NanopubStore(pod, config);
+  await memory.write(policy(store.container), encode("not an ACL"), "text/turtle", {});
+  await expect(store.writeDefaultPolicy()).rejects.toThrow("Memory protection unavailable");
+  expect(audience).not.toHaveBeenCalled();
+});
+
+it("accepts explicit ACP, CSS, ESS and silent absent members only with a live private proof", async () => {
+  const { pod, audience } = acpFixture();
+  const config = { acpAudience: audience };
+  for (const metadata of [
+    { acr: [`${ROOT}rules`] },
+    { acl: `${FIRST}.acr`, wacAllow: 'user="read write",public=""' },
+    { acl: `${FIRST}?ext=acr` },
+    { exists: false },
+  ]) {
+    pod.head = async () => metadata;
+    const access = await discoverPrivateAccess(pod, FIRST, config);
+    if (access.model !== "acp") throw new Error("Expected ACP");
+    pod.head = async () => ({ acl: `${FIRST}.acr`, exists: true });
+    await access.confirm();
+    for (const changed of [
+      { acl: policy(FIRST) },
+      { acl: `${FIRST}.acr`, exists: false },
+      { aclError: true },
+      {},
+    ]) {
+      pod.head = async () => changed;
+      await expect(access.confirm()).rejects.toThrow(/^WAC protection unavailable$/);
+    }
+    pod.head = async () => {
+      throw new Error("PRIVATE");
+    };
+    await expect(access.confirm()).rejects.toThrow(/^WAC protection unavailable$/);
+  }
+  expect(audience).toHaveBeenCalledTimes(8);
+});
+
+it("uses the caller's exact HEAD once and checks the owner again on a fresh HEAD", async () => {
+  const { audience } = acpFixture();
+  const metadata = { acl: `${FIRST}.acr`, exists: true };
+  const pod = { root: ROOT, webId: options.owner, head: vi.fn(async () => metadata) };
+  const access = await discoverPrivateAccess(pod, FIRST, { acpAudience: audience }, { metadata });
+  if (access.model !== "acp") throw new Error("Expected ACP");
+  expect(pod.head).not.toHaveBeenCalled();
+  await access.confirm();
+  expect(pod.head).toHaveBeenCalledExactlyOnceWith(FIRST);
+  pod.webId = "https://other.example/#me";
+  await expect(access.confirm()).rejects.toThrow(/^WAC protection unavailable$/);
+  expect(audience).toHaveBeenCalledTimes(2);
+});
+
+it("rejects contradictory, ambiguous, failed and unsafe discovery even with a private callback", async () => {
+  const { pod, audience } = acpFixture();
+  const config = { ...boundary, acpAudience: audience };
+  const acr = `${FIRST}.acr`;
+  for (const metadata of [
+    {},
+    { exists: true },
+    { exists: false, acl: "" },
+    { aclError: true, acl: acr },
+    { acl: `${FIRST}.acl` },
+    { acr: [acr], acl: `${FIRST}.acl` },
+    { acr: [acr], acl: "" },
+    { acr: [acr, acr] },
+    { acr: [""] },
+    { acr: [ROOT] },
+    { acr: [`${FIRST}../rules.acr`] },
+    { acl: "invalid" },
+    { acl: "https://elsewhere.example/.acr" },
+    { acl: "https://example.org/elsewhere/.acr" },
+    { acl: "https://user@example.org/pod/rules.acr" },
+    { acl: "https://:password@example.org/pod/rules.acr" },
+    { acr: [FIRST] },
+    { acl: `${acr}#me` },
+    { acl: `${FIRST}%2f.acr` },
+    { acl: acr, wacAllow: 'user="read",public="read"' },
+    { acl: acr, wacAllow: "malformed" },
+  ]) {
+    pod.head = async () => metadata;
+    await expect(discoverPrivateAccess(pod, FIRST, config)).rejects.toThrow(
+      /^WAC protection unavailable$/,
+    );
+  }
+  pod.head = async () => ({ exists: false });
+  for (const target of [
+    ROOT,
+    `${ROOT}../outside/`,
+    `${FIRST}%2e%2e/rewritten.ttl`,
+    "https://outside.example/pod/fact.trig",
+    `${FIRST}other%2fdata`,
+    `${FIRST}record#me`,
+    `${FIRST}record?query`,
+    `${FIRST}invalid path`,
+  ])
+    await expect(discoverPrivateAccess(pod, target, config)).rejects.toThrow(
+      /^WAC protection unavailable$/,
+    );
+  await expect(
+    discoverPrivateAccess({ ...pod, root: ROOT.slice(0, -1) }, FIRST, config),
+  ).rejects.toThrow("WAC protection unavailable");
+  for (const root of ["https://user@example.org/pod/", "https://:secret@example.org/pod/"])
+    await expect(
+      discoverPrivateAccess({ ...pod, root }, `${root}private/`, config),
+    ).rejects.toThrow("WAC protection unavailable");
+  await expect(discoverPrivateAccess({ ...pod, webId: "invalid" }, FIRST, config)).rejects.toThrow(
+    "WAC protection unavailable",
+  );
+  await expect(discoverPrivateAccess(pod, FIRST, config, { existing: true })).rejects.toThrow(
+    "WAC protection unavailable",
+  );
+  pod.head = async () => ({ acl: acr });
+  await expect(discoverPrivateAccess({ ...pod, webId: "" }, FIRST, config)).rejects.toThrow(
+    "WAC protection unavailable",
+  );
+  expect(audience).not.toHaveBeenCalled();
+  audience.mockRejectedValue(new Error("PRIVATE backend diagnostic"));
+  await expect(discoverPrivateAccess(pod, FIRST, config)).rejects.toThrow(
+    /^WAC protection unavailable$/,
+  );
+});
 async function aclBody(target: string, mutate?: (rule: RdfNode) => void) {
   const dataset = new Store();
   const rule = new RdfNode("urn:example:owner", dataset)
