@@ -363,7 +363,8 @@ session comes from this sign-in; no cookies or tokens. Up to 20 of the latest ar
 too large, because each new sign-in replaces the one before it. Entries survive restart, later captures, login resets and revocation. The extension's popup
 shows them. `sessions.decideBrowserSignIn(site, account, id, approve)` removes one. Refusing the
 sign-in that the session comes from also deletes that session, so that a run that still holds it
-can't write it back; refusing one that was replaced before only removes the entry. Compose
+can't write it back; refusing one that was replaced before only removes the entry. It doesn't stop
+a run that has started: that run may go on using the copy it holds until it ends. Compose
 `NativeVault` with `ended(site, account)` to stop keep-alive then. Pending is a notification
 status: it does not add an approval gate to current session use.
 

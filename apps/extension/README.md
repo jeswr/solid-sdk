@@ -830,7 +830,8 @@ pending "New sign-in from browser" entry.
 
 The popup of the same build lists these entries for all sites, newest first, under **New sign-ins
 for my agent**. **This was me** removes the entry. **Refuse** removes it too, and if the agent can
-still use that sign-in, the vault deletes it. The site itself isn't told, so a person who doesn't
+still get that sign-in, the vault deletes it. No new run can use it then, but a run that has started
+may go on until it ends. The site itself isn't told, so a person who doesn't
 know the sign-in should sign out there as well. The agent can use a shared sign-in before the
 person decides: the list is there to notice one, not to hold it back.
 

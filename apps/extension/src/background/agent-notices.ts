@@ -55,8 +55,8 @@ export function installAgentNotices(
         message = approve
           ? 'Approved.'
           : result.ended
-            ? `Refused. Your agent is signed out of ${site}. Sign out on the site too if you don’t know this sign-in.`
-            : 'Refused. Your agent wasn’t using this sign-in any more.';
+            ? `Refused. This sign-in to ${site} is gone from your vault, so no new task can use it. A task that is already running may use it until it ends. Sign out on the site too if you don’t know this sign-in.`
+            : 'Refused. It was no longer in your vault.';
       } catch (error) {
         message =
           error instanceof VaultRefusal

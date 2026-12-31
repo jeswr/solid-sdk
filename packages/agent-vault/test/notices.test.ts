@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SignInNotice } from "../src/browser.js";
 import { NativeVault } from "../src/native-host.js";
+import { SessionStore } from "../src/sessions.js";
 import { account, COOKIE, cookie, NOW, SITE, setup } from "./helpers.js";
 
 async function vault() {
@@ -130,6 +131,46 @@ describe("notices of new sign-ins", () => {
     const [notice] = await v.notices();
     expect(notice?.current).toBe(false);
     expect(await v.decide(notice, false)).toMatchObject({ result: { ended: false } });
+    expect(await v.sessions.get(SITE, "alex")).toBeDefined();
+  });
+
+  it("keeps the approved one of two sign-ins that were shared at the same time", async () => {
+    for (const named of [true, false]) {
+      const v = await vault();
+      await v.share();
+      expect(await v.capture(await v.begin())).toMatchObject({ ok: true });
+      if (!named) {
+        // A record from before the session named its notice.
+        const state = await v.sessions.state(SITE, "alex");
+        await state?.use(({ browserSignIn: _, ...older }) => v.sessions.store(older));
+      }
+      const current = (await v.notices()).filter((n) => n.current);
+      expect(current).toHaveLength(1);
+      expect(await v.decide(current[0], true)).toMatchObject({ ok: true });
+      const restarted = new SessionStore(v.records, { now: () => NOW });
+      const [older] = await restarted.listPendingBrowserSignIns(SITE, "alex");
+      expect(older?.current).toBe(false);
+      expect(await restarted.decideBrowserSignIn(SITE, "alex", older?.id ?? "", false)).toBe(false);
+      expect(await restarted.get(SITE, "alex")).toBeDefined();
+    }
+  });
+
+  it("a probe that ends after a decision doesn't bring the notice back", async () => {
+    const v = await vault();
+    await v.share();
+    await v.share();
+    const snapshot = await v.sessions.state(SITE, "alex");
+    const [newer, older] = await v.notices();
+    await v.decide(newer, true);
+    await snapshot?.use((state) =>
+      v.sessions.commit(
+        { ...state, bundle: { cookies: [{ ...cookie(), value: "renewed" }] } },
+        () => false,
+      ),
+    );
+    expect((await v.sessions.get(SITE, "alex"))?.cookies[0]?.value).toBe("renewed");
+    expect(await v.notices()).toEqual([older]);
+    expect(await v.decide(older, false)).toMatchObject({ result: { ended: false } });
     expect(await v.sessions.get(SITE, "alex")).toBeDefined();
   });
 

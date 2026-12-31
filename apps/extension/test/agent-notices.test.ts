@@ -98,8 +98,8 @@ it('shows each sign-in with its site, persona and whether the agent can use it',
   const f = fixture([notice(2, { current: true }), notice(1, { site: 'https://other.test' })]);
   await vi.waitFor(() => expect(f.items()).toHaveLength(2));
   expect(f.root.hidden).toBe(false);
-  expect(f.items()[0]).toMatch(/^https:\/\/shop\.test with Alex Example, .*can use it now\.$/);
-  expect(f.items()[1]).toMatch(/^https:\/\/other\.test .*no longer in use\.$/);
+  expect(f.items()[0]).toMatch(/^https:\/\/shop\.test with Alex Example, .*in your vault now\.$/);
+  expect(f.items()[1]).toMatch(/^https:\/\/other\.test .*no longer in your vault\.$/);
   expect(f.buttons()[1].getAttribute('aria-label')).toContain('Refuse: the sign-in to');
 });
 
@@ -118,10 +118,22 @@ it('says whether refusing signed the agent out', async () => {
   const f = fixture([notice(2, { current: true }), notice(1)]);
   await vi.waitFor(() => expect(f.items()).toHaveLength(2));
   f.press('Refuse');
-  await vi.waitFor(() => expect(f.status()).toContain(`signed out of ${site}`));
+  await vi.waitFor(() => expect(f.status()).toContain('may use it until it ends'));
   f.press('Refuse');
-  await vi.waitFor(() => expect(f.status()).toContain('wasn’t using this sign-in'));
+  await vi.waitFor(() => expect(f.status()).toContain('was no longer in your vault'));
   expect(f.decisions().map(([, approve]) => approve)).toEqual([false, false]);
+});
+
+it('keeps two alike rows apart, also for the keyboard', async () => {
+  const f = fixture([notice(2, { persona: 'work' }), notice(1)]);
+  await vi.waitFor(() => expect(f.items()).toHaveLength(2));
+  expect(f.items()[0]).toContain('Alex Example (work)');
+  expect(f.items()[1]).toContain('Alex Example (alex)');
+  f.buttons()[3].focus();
+  f.toWorker.emit({ type: 'load' });
+  await vi.waitFor(() => expect(f.h.native).toHaveBeenCalledTimes(2));
+  await vi.waitFor(() => expect(f.buttons()).toContain(document.activeElement));
+  expect(document.activeElement).toBe(f.buttons()[3]);
 });
 
 it('takes one decision at a time', async () => {

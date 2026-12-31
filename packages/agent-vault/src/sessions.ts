@@ -74,12 +74,19 @@ export const stateSchema = z.strictObject({
   generation: z.string().uuid().optional(),
   origin: z.literal("browser-capture").optional(),
   pendingBrowserSignIns: z.array(browserSignInSchema).optional(),
+  /** The notice of the sign-in that the session comes from; null when it comes from none. */
+  browserSignIn: z.string().uuid().nullable().optional(),
 });
 export type SessionState = z.infer<typeof stateSchema>;
-/** Each sign-in replaces the one before it, and the newest may have been decided already. */
-const isCurrent = (r: SessionState, id: string): boolean => {
+/**
+ * The notice that the session comes from. Older records don't name it. There no notice was
+ * decided yet, so it is the newest one, if that has the time of the session.
+ */
+const sourceOf = (r: SessionState): string | null => {
+  if (r.origin !== "browser-capture") return null;
+  if (r.browserSignIn !== undefined) return r.browserSignIn;
   const newest = r.pendingBrowserSignIns?.at(-1);
-  return r.origin === "browser-capture" && newest?.id === id && newest.capturedAt === r.capturedAt;
+  return newest?.capturedAt === r.capturedAt ? newest.id : null;
 };
 export class SessionStore implements SessionProvider {
   readonly #records: EncryptedRecords;
@@ -141,7 +148,7 @@ export class SessionStore implements SessionProvider {
           ...entry,
           site: r.site,
           account: r.account,
-          current: isCurrent(r, entry.id) && !r.stale,
+          current: sourceOf(r) === entry.id && !r.stale,
         })),
       )) ?? []
     );
@@ -164,8 +171,12 @@ export class SessionStore implements SessionProvider {
           throw new VaultError("denied");
         const pendingBrowserSignIns = r.pendingBrowserSignIns.filter((entry) => entry.id !== id);
         // The session itself doesn't change, so a run that is using it may go on writing to it.
-        if (approve || !isCurrent(r, id))
-          return { ...this.#prepare({ ...r, pendingBrowserSignIns }), revision: r.revision };
+        const browserSignIn = sourceOf(r);
+        if (approve || browserSignIn !== id)
+          return {
+            ...this.#prepare({ ...r, pendingBrowserSignIns, browserSignIn }),
+            revision: r.revision,
+          };
         ended = !r.stale;
         return this.#prepare({
           site: r.site,
@@ -245,9 +256,10 @@ export class SessionStore implements SessionProvider {
         (current) => {
           if (!this.#sameLogin(current, expected) || current?.stale) throw new VaultError("denied");
           const entries = [...(current?.pendingBrowserSignIns ?? [])];
-          if (snapshot.origin === "browser-capture")
+          const id = snapshot.origin === "browser-capture" ? randomUUID() : null;
+          if (id)
             entries.push({
-              id: randomUUID(),
+              id,
               label: "New sign-in from browser",
               origin: "browser-capture",
               status: "pending",
@@ -256,6 +268,7 @@ export class SessionStore implements SessionProvider {
           return this.#prepare({
             ...snapshot,
             pendingBrowserSignIns: entries.slice(-MAX_PENDING_SIGN_INS),
+            browserSignIn: id,
             generation: expected.generation,
           });
         },
@@ -272,7 +285,9 @@ export class SessionStore implements SessionProvider {
         stateSchema,
         (current) => {
           if (cancelled() || !current || current.revision !== snapshot.revision) return undefined;
-          return this.#prepare(snapshot);
+          // The person may have decided about a notice since the snapshot, which keeps the revision.
+          const { pendingBrowserSignIns, browserSignIn } = current;
+          return this.#prepare({ ...snapshot, pendingBrowserSignIns, browserSignIn });
         },
       );
     });
