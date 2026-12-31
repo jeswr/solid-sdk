@@ -1,12 +1,18 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /** A board in someone else's pod, opened from its link: two files, read and saved by address. */
-import { LIMITS, parseSceneStream, serializeScene } from "@jeswr/excalidraw-scene";
+import { LIMITS, parseSceneStream, type Scene, serializeScene } from "@jeswr/excalidraw-scene";
 import { refuseRedirects } from "@jeswr/guarded-fetch";
 import { parseSceneTtl } from "@jeswr/solid-drawing";
 import { StorageError, wacAllowOf, wacUserAllow, withWriteAccess } from "@jeswr/storage-client";
-import type { Board } from "./drawing-io";
+import { isStrongEtag } from "@/lib/strong-etag";
+import { isSameScene } from "../state/history";
+import { shapeCount } from "./boards";
+import { withoutComments } from "./comments";
+import { type Board, boundedText } from "./drawing-io";
 import { BoardRemarks, remarksOf } from "./remarks";
 import type { BoardAccess } from "./repository";
+import { editorSnapshot, VERSION_EVERY, versionsOf } from "./versions";
 
 const DESCRIPTOR_LIMIT = 256 * 1024;
 const REFUSALS = {
@@ -69,15 +75,20 @@ export interface SharedBoard extends BoardAccess {
   /** Where to leave comments, when the pod lets this reader. Known once it has been read. */
   readonly remarks: BoardRemarks | undefined;
 }
-const strong = (etag: string | null) => (etag?.startsWith("W/") ? null : etag);
+const strong = (etag: string | null) => (isStrongEtag(etag) ? etag : null);
 /** `account` sends the reader's sign-in, and is used only after they agreed to for this board. */
-export function openSharedBoard(files: readonly [string, string], account?: typeof fetch) {
+export function openSharedBoard(
+  files: readonly [string, string],
+  account?: typeof fetch,
+  onVersionMissed?: () => void,
+) {
   // A server that doesn't say whether the reader may write is asked, about the description.
   const http = account
     ? withWriteAccess(aboutTheReader(refuseRedirects(account)))
     : refuseRedirects(globalThis.fetch);
   const [descriptor, canvas] = files;
   let canEdit = false;
+  let lastVersion = -Infinity;
   let remarks: BoardRemarks | undefined;
   const ask = async (url: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
@@ -108,7 +119,35 @@ export function openSharedBoard(files: readonly [string, string], account?: type
   const versionOf = async (body: string): Promise<string | null> => {
     const response = await ask(canvas, { headers: { accept: "application/json" } });
     const etag = strong(response.headers.get("etag"));
-    return etag && (await response.text()) === body ? etag : null;
+    return etag && (await boundedText(response.body, canvas)) === body ? etag : null;
+  };
+  const keepEarlier = async (before: Scene | undefined, scene: Scene, keepalive: boolean) => {
+    // Only the writer whose conditional save succeeded knows which drawing was
+    // replaced. A resumed draft may not have that drawing at all.
+    const now = Date.now();
+    if (!canEdit || !before || now - lastVersion < VERSION_EVERY || !shapeCount(before)) return;
+    const drawing = withoutComments(before);
+    if (isSameScene(drawing, withoutComments(scene))) return;
+    lastVersion = now;
+    try {
+      const folder = versionsOf(descriptor);
+      const slug = editorSnapshot(now);
+      const previous = serializeScene(drawing);
+      const kept = await ask(folder, {
+        method: "POST",
+        headers: { "content-type": "application/json", slug },
+        body: previous,
+        keepalive: keepalive && previous.length < 16_384,
+        signal: AbortSignal.timeout(8000),
+      });
+      // The server chooses the address. Never follow it or try to repair
+      // an unexpected address by writing another file.
+      if (new URL(kept.headers.get("location") ?? "", folder).href !== folder + slug)
+        onVersionMissed?.();
+    } catch (error) {
+      // Older shares and public links may let this person draw only.
+      if (!isTakenAway(error)) onVersionMissed?.();
+    }
   };
   const access: SharedBoard = {
     get canEdit() {
@@ -132,7 +171,7 @@ export function openSharedBoard(files: readonly [string, string], account?: type
       const drawing = await ask(canvas, { headers: { accept: "application/json" } });
       const etag = drawing.headers.get("etag");
       const allowed = wacAllowOf(drawing.headers) ?? wacAllowOf(described.headers);
-      canEdit = !!account && !!allowed?.write && !!etag && !etag.startsWith("W/");
+      canEdit = !!account && !!allowed?.write && isStrongEtag(etag);
       if (account && !remarks) {
         const place = new BoardRemarks(remarksOf(descriptor), account);
         if (await place.open()) remarks = place;
@@ -149,20 +188,30 @@ export function openSharedBoard(files: readonly [string, string], account?: type
         metadata,
       } satisfies Board;
     },
-    async save(board, scene, keepalive = false) {
+    async save(board, scene, keepalive = false, before) {
       const body = serializeScene(scene);
       const version = board.etag ?? (await versionOf(serializeScene(board.scene)));
-      if (!version) throw new StorageError("precondition-failed", { url: canvas, method: "PUT" });
-      const response = await ask(canvas, {
-        method: "PUT",
-        body,
-        headers: { "content-type": "application/json", "if-match": version },
-        keepalive: keepalive && body.length < LIMITS.bytes / 256,
-      });
-      // Community Solid Server names no version here. The drawing is saved all the same: without
-      // one the next save looks at what is there first.
-      const etag =
-        strong(response.headers.get("etag")) ?? (await versionOf(body).catch(() => null));
+      if (!isStrongEtag(version))
+        throw new StorageError("precondition-failed", { url: canvas, method: "PUT" });
+      let etag: string | null;
+      try {
+        const response = await ask(canvas, {
+          method: "PUT",
+          body,
+          headers: { "content-type": "application/json", "if-match": version },
+          keepalive: keepalive && body.length < LIMITS.bytes / 256,
+        });
+        // Community Solid Server names no version here. The drawing is saved all the same:
+        // without one the next save looks at what is there first.
+        etag = strong(response.headers.get("etag")) ?? (await versionOf(body).catch(() => null));
+      } catch (error) {
+        // A connection can drop after the pod commits the change. Only the
+        // exact bytes and a strong validator can settle an unanswered write.
+        if (!(error instanceof TypeError)) throw error;
+        etag = await versionOf(body).catch(() => null);
+        if (!etag) throw error;
+      }
+      await keepEarlier(before, scene, keepalive);
       return { ...board, scene, etag };
     },
     async version() {

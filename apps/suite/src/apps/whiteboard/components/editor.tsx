@@ -2779,15 +2779,32 @@ export function BoardEditor({
         <VersionHistory
           history={versions}
           current={state.present}
+          latest={() => current.current.present}
           readOnly={readOnly}
           onClose={() => setLooking(false)}
           onRestore={(scene) => {
+            const previous = current.current;
+            edit(() => restored(current.current.present, scene));
+            if (previous === current.current) return;
             setLooking(false);
             setSelection([]);
-            edit(() => restored(current.current.present, scene));
+            fitTo(current.current.present);
+            const past = current.current.past;
             toast("Restored the earlier version", {
               id: "whiteboard-restored",
-              action: { label: "Undo", onClick: () => step(undo) },
+              action: {
+                label: "Undo",
+                onClick: () =>
+                  whenStill(() => {
+                    if (!root.current) return;
+                    if (current.current.past !== past || typing.current) {
+                      toast("The board has changed. Use version history to go back.");
+                      return;
+                    }
+                    step(undo);
+                    fitTo(current.current.present);
+                  }),
+              },
             });
           }}
         />

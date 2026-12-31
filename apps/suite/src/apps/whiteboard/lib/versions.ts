@@ -3,7 +3,7 @@
 /**
  * Earlier versions of a board, each a whole drawing with a description beside it, in a folder of
  * the board's own: `<id>.versions/`. The descriptions are the ones Docs keeps for its documents.
- * The folder has the access of the boards folder, so people a board is shared with can't read it.
+ * Invited editors may add a drawing to the folder. Only the owner can open it.
  */
 import { newId, parseSceneStream, type Scene, serializeScene } from "@jeswr/excalidraw-scene";
 import { serializeTurtle } from "@jeswr/solid-docs";
@@ -11,12 +11,30 @@ import { isDirectChild } from "@jeswr/solid-docs/layout";
 import { buildVersion, type DocumentVersion, readVersion } from "@jeswr/solid-docs/versions";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { mapConcurrent } from "@/lib/parallel";
+import { isStrongEtag } from "@/lib/strong-etag";
 import { shapeCount } from "./boards";
 import { MAX_REMARK_BYTES, readRemark } from "./comments";
 import { type Board, boundedText, namedTogether } from "./drawing-io";
 import { remarksOf } from "./remarks";
 
-export type BoardVersion = DocumentVersion;
+export type BoardVersion = DocumentVersion & { fromEditor?: true };
+export const versionsOf = (descriptor: string) => descriptor.replace(/\.ttl$/, ".versions/");
+// One POST keeps an editor's entire drawing. No need for a grant to name, read or
+// replace an earlier file, or for a second write to finish a pair after sign-out.
+export const editorSnapshot = (now: number) =>
+  `${new Date(now).toISOString().replace(/[:.]/g, "-")}-editor-${crypto.randomUUID()}.json`;
+function fromEditor(url: string): BoardVersion | undefined {
+  const fields =
+    /\.versions\/(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d)-(\d{3})Z-editor-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.json$/.exec(
+      url,
+    );
+  if (!fields) return;
+  const [, day, minute, second, ms] = fields;
+  const created = `${day}:${minute}:${second}.${ms}Z`;
+  const time = Date.parse(created);
+  if (!Number.isFinite(time) || new Date(time).toISOString() !== created) return;
+  return { url, snapshot: url, created, kind: "automatic", fromEditor: true };
+}
 /** Drawing for longer than this keeps another version. */
 export const VERSION_EVERY = 10 * 60_000;
 /** Versions kept without being asked for, and how much room they may take together. */
@@ -36,7 +54,7 @@ export class BoardVersions {
   /** Where a board's versions are. Storage that names files itself has no such place. */
   folderOf({ descriptor, blob }: Pick<Board, "descriptor" | "blob">): string | null {
     return this.storage.protocol === "solid" && namedTogether(descriptor, blob)
-      ? descriptor.replace(/\.ttl$/, ".versions/")
+      ? versionsOf(descriptor)
       : null;
   }
   /** The files in a board's folder, the newest first. */
@@ -44,7 +62,7 @@ export class BoardVersions {
     const urls: string[] = [];
     try {
       for await (const { kind, url } of this.storage.listAll(folder))
-        if (kind === "resource") urls.push(url);
+        if (kind === "resource" && isDirectChild(url, folder)) urls.push(url);
     } catch (error) {
       if (error instanceof StorageError && error.code === "not-found") return [];
       throw error;
@@ -56,8 +74,9 @@ export class BoardVersions {
     if (!folder) return [];
     const files = await this.files(folder);
     const read = await mapConcurrent(
-      files.filter((url) => url.endsWith(".ttl")),
+      files.filter((url) => url.endsWith(".ttl") || url.endsWith(".json")),
       async (url): Promise<BoardVersion | null> => {
+        if (url.endsWith(".json")) return fromEditor(url) ?? null;
         try {
           const version = readVersion(url, (await this.storage.readRdf(url)).dataset);
           // Whatever a description says, only the drawing beside it is ever read.
@@ -118,27 +137,32 @@ export class BoardVersions {
     return version;
   }
   private async drop(url: string) {
-    const { etag } = await this.storage.head(url);
-    await this.storage.delete(url, { ifMatch: etag as string });
+    const etag = await this.partVersion(url);
+    if (!isStrongEtag(etag)) return false;
+    await this.storage.delete(url, { ifMatch: etag });
+    return true;
   }
   /** Lets the oldest go once there are many, or fewer for a board with large pictures. */
   private async clear(folder: string, size: number) {
     const most = Math.max(FEWEST, Math.min(MOST, Math.floor(ROOM / size)));
-    const files = (await this.files(folder)).filter((url) =>
-      versionName.test(url.slice(folder.length)),
-    );
-    const old = files
-      .filter((url) => url.endsWith(".ttl") && !url.endsWith(`${NAMED}.ttl`))
+    const all = await this.files(folder);
+    // Editors cannot evict an owner's automatic versions by adding their own.
+    for (const url of all.filter(fromEditor).slice(most)) await this.drop(url);
+    const files = new Set(all.filter((url) => versionName.test(url.slice(folder.length))));
+    const old = [...files]
+      .filter(
+        (url) =>
+          url.endsWith(".ttl") && !url.endsWith(`${NAMED}.ttl`) && files.has(snapshotOf(url)),
+      )
       .slice(most);
     for (const url of old) {
-      await this.drop(url);
-      await this.drop(snapshotOf(url));
+      if (await this.drop(url)) await this.drop(snapshotOf(url));
     }
     // A drawing left without its description, and not one being kept just now.
     for (const url of files)
       if (
         url.endsWith(".excalidraw") &&
-        !files.includes(url.replace(/\.excalidraw$/, ".ttl")) &&
+        !files.has(url.replace(/\.excalidraw$/, ".ttl")) &&
         Date.now() - timeOf(url) > VERSION_EVERY
       )
         await this.drop(url);
@@ -157,8 +181,13 @@ export class BoardVersions {
     this.kept.set(board.id, now);
     if (!known) {
       // Opening the board again and again must not use up the versions that are kept.
-      const [newest] = await this.files(folder).catch(() => []);
-      this.kept.set(board.id, Math.min(now, newest ? timeOf(newest) : 0));
+      // A guest's clock is independent. Only a complete earlier pair here
+      // counts towards the owner's interval.
+      const files = await this.files(folder).catch((): string[] => []);
+      const newest = files.find((url) => !fromEditor(url));
+      const previous =
+        newest?.endsWith(".ttl") && files.includes(snapshotOf(newest)) ? timeOf(newest) : 0;
+      this.kept.set(board.id, previous <= now ? previous : 0);
       if (recent()) return;
       this.kept.set(board.id, now);
     }
@@ -170,6 +199,13 @@ export class BoardVersions {
     const { body, etag } = await this.storage.read(url, {
       headers: { "Cache-Control": "no-store" },
     });
+    if (fromEditor(url)) {
+      // A file name alone never authorises deleting JSON supplied by someone else.
+      return parseSceneStream(body).then(
+        () => etag,
+        () => null,
+      );
+    }
     const text = await boundedText(body, url, MAX_REMARK_BYTES);
     return readRemark(url.slice(url.lastIndexOf("/") + 1), text) ? etag : null;
   }
@@ -179,7 +215,7 @@ export class BoardVersions {
     if (!folder) return [];
     const record = async (url: string) => {
       const etag = await this.partVersion(url);
-      return etag && /^"[^"]*"$/.test(etag) ? JSON.stringify([url, etag]) : null;
+      return isStrongEtag(etag) ? JSON.stringify([url, etag]) : null;
     };
     const capture = async (root: string) => {
       const parent = await record(root);
@@ -187,7 +223,8 @@ export class BoardVersions {
       for await (const { url, kind } of this.storage.listAll(root, { maxBytes: 4 * 1024 * 1024 })) {
         if (kind !== "resource" || !isDirectChild(url, root)) continue;
         const name = url.slice(root.length);
-        if (root === folder ? versionName.test(name) : name.endsWith(".json")) children.push(url);
+        if (root === folder ? versionName.test(name) || fromEditor(url) : name.endsWith(".json"))
+          children.push(url);
       }
       return [parent, ...(await mapConcurrent(children, record))].filter((part) => part !== null);
     };

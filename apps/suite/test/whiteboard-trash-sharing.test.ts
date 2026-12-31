@@ -1,12 +1,18 @@
 // AUTHORED-BY GPT-6.3 Astra
-import { emptyScene, rectangle } from "@jeswr/excalidraw-scene";
+import { emptyScene, rectangle, serializeScene } from "@jeswr/excalidraw-scene";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { policyArchiveOf } from "../src/apps/drive/lib/client/ancestors";
 import { createSolidDriveClient } from "../src/apps/drive/lib/client/client";
-import { listTrash, purgeExpired, restoreItems } from "../src/apps/drive/lib/operations/operations";
+import {
+  deleteForever,
+  listTrash,
+  purgeExpired,
+  restoreItems,
+} from "../src/apps/drive/lib/operations/operations";
 import { remarksOf } from "../src/apps/whiteboard/lib/remarks";
 import { openWhiteboards } from "../src/apps/whiteboard/lib/repository";
 import { BoardSharingAdapter } from "../src/apps/whiteboard/lib/sharing";
+import { editorSnapshot, versionsOf } from "../src/apps/whiteboard/lib/versions";
 import * as clients from "../src/lib/session/pod-client";
 import { VerifiedWacSharingAdapter } from "../src/shell/share/verified-wac-adapter";
 import { ALICE, BOB, createWacPod, overAcp, ROOT } from "./forms-pod";
@@ -172,6 +178,36 @@ it.each(models)("closes separately shared version history on %s", async (_, serv
   await boards.remove(await boards.read(board.id), warning);
   expect(warning).not.toHaveBeenCalled();
   expect(await visible()).toEqual([false, false, false, false]);
+});
+
+it.each(
+  models,
+)("takes back permission to add versions and removes the recorded drawing on %s", async (_, serve) => {
+  const { boards, board, client, owner, canOpen, trash } = await shared(serve);
+  const folder = versionsOf(board.descriptor);
+  const drawing = folder + editorSnapshot(Date.now());
+  const access = new BoardSharingAdapter(board, owner);
+  await access.load(board.descriptor, signal);
+  await access.setPerson(board.descriptor, BOB, "editor");
+  const policy = () => owner.fetch(`${folder}.acl`).then((response) => response.text());
+  expect(await policy()).toContain(BOB);
+  const stored = await owner.fetch(drawing, {
+    method: "PUT",
+    headers: { "content-type": "application/json", "if-none-match": "*" },
+    body: serializeScene(board.scene),
+  });
+  expect(stored.ok).toBe(true);
+  expect(await canOpen(folder)).toBe(false);
+  expect(await canOpen(drawing)).toBe(false);
+  expect(await boards.versions.list(board)).toHaveLength(2);
+  const warning = vi.fn();
+  await boards.remove(await boards.read(board.id), warning);
+  expect(warning).not.toHaveBeenCalled();
+  expect(await policy()).not.toContain(BOB);
+  expect((await owner.fetch(drawing)).ok).toBe(true);
+  expect((await deleteForever(client, drive, await trash())).failed).toEqual([]);
+  expect((await owner.fetch(drawing)).status).toBe(404);
+  expect((await owner.fetch(folder)).status).toBe(404);
 });
 
 it.each(models)("closes individual snapshots with their board on %s", async (_, serve) => {

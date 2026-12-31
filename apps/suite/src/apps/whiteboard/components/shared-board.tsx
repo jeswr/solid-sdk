@@ -4,6 +4,7 @@
 import { type Scene, serializeScene } from "@jeswr/excalidraw-scene";
 import { StorageError } from "@jeswr/storage-client";
 import { Button, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
+import { ArrowLeft, LockKeyhole } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { OpenWithAccount } from "@/components/open-with-account";
 import { registerOpenCopy } from "@/lib/session/open-copies";
@@ -22,6 +23,7 @@ import {
   type SharedBoard,
 } from "../lib/shared-board";
 import { SharedDraft } from "../lib/shared-draft";
+import { versionsOf } from "../lib/versions";
 import type { BoardAutosave } from "../state/autosave";
 import { BoardEditor } from "./editor";
 
@@ -106,7 +108,11 @@ export function SharedBoardView({
   // biome-ignore lint/correctness/useExhaustiveDependencies: `again` asks once more.
   useEffect(() => {
     let active = true;
-    const access = openSharedBoard([descriptor, canvas], account);
+    const access = openSharedBoard([descriptor, canvas], account, () =>
+      toast.warning("Drawing saved. The pod couldn’t confirm the earlier version.", {
+        id: "whiteboard-version-missed",
+      }),
+    );
     access.read(descriptor).then(
       (board) => {
         if (!active) return;
@@ -176,12 +182,21 @@ export function SharedBoardView({
       </div>
     );
   const grant = session.mode === "solid" ? session.grantResource : undefined;
+  const addresses = [...files, remarksOf(descriptor), versionsOf(descriptor)];
   const withAccount = grant && !account && (
     <OpenWithAccount
-      url={[...files, remarksOf(descriptor)]}
+      url={addresses}
       kind="board"
+      lasts="page"
       open={async () => {
-        for (const url of [...files, remarksOf(descriptor)]) grants.current.push(await grant(url));
+        const opened: SessionResourceGrant[] = [];
+        try {
+          for (const url of addresses) opened.push(await grant(url));
+          if (left.current) return;
+          grants.current.push(...opened.splice(0));
+        } finally {
+          for (const part of opened) part.revoke();
+        }
         setOpened(null);
         // A function in state would be called, so it goes in one.
         setAccount(() => session.fetch);
@@ -214,25 +229,36 @@ export function SharedBoardView({
   );
   if ("error" in opened) {
     const { error, seen } = opened;
+    const invited = error instanceof PrivateBoardError && error.reason === "private" && withAccount;
     return (
-      <div className="wb-page">
-        {rescue}
-        {error instanceof PrivateBoardError ? (
-          <>
-            <p role="alert">
-              {seen
-                ? "This board isn’t shared with you any more. Ask its owner if you still need it."
-                : error.message}
-            </p>
-            {error.reason === "private" && withAccount}
-          </>
-        ) : gone ? (
-          <p role="alert">This board isn’t there any more. Its owner may have deleted it.</p>
-        ) : (
-          <ErrorState error="unreachable" actions={{ retry: () => location.reload() }}>
-            <p>This board couldn’t be opened. Check the link, or ask who sent it.</p>
-          </ErrorState>
-        )}
+      <div className="wb-page wb-access">
+        <Button variant="ghost" onClick={onBack}>
+          <ArrowLeft size={18} aria-hidden="true" />
+          All boards
+        </Button>
+        <div className="wb-access-panel">
+          <h1>
+            {invited && <LockKeyhole size={22} aria-hidden="true" />}
+            {invited ? "Open a shared board" : "Board unavailable"}
+          </h1>
+          {rescue}
+          {error instanceof PrivateBoardError ? (
+            <>
+              <p role="alert">
+                {seen
+                  ? "This board isn’t shared with you any more. Ask its owner if you still need it."
+                  : error.message}
+              </p>
+              {invited}
+            </>
+          ) : gone ? (
+            <p role="alert">This board isn’t there any more. Its owner may have deleted it.</p>
+          ) : (
+            <ErrorState error="unreachable" actions={{ retry: () => location.reload() }}>
+              <p>This board couldn’t be opened. Check the link, or ask who sent it.</p>
+            </ErrorState>
+          )}
+        </div>
       </div>
     );
   }

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -24,6 +25,7 @@ import {
   type WriteResult,
 } from "@jeswr/storage-client";
 import { mapConcurrent } from "@/lib/parallel";
+import { isStrongEtag } from "@/lib/strong-etag";
 
 export interface Board {
   id: string;
@@ -40,7 +42,7 @@ export interface Board {
   awaiting?: string[] | undefined;
 }
 function validator(etag: string | null): string {
-  if (!etag || etag.startsWith("W/"))
+  if (!isStrongEtag(etag))
     throw new Error("Your pod did not provide a safe version for this board");
   return etag;
 }
@@ -127,17 +129,12 @@ export class DrawingIO implements DrawingAccess {
   private async matchingVersion(url: string, bytes: string | undefined): Promise<string> {
     if (bytes === undefined) throw new StorageError("precondition-failed", { url, method: "GET" });
     const resource = await this.storage.read(url, freshRead);
-    if (
-      (await boundedText(resource.body, url)) !== bytes ||
-      !resource.etag ||
-      resource.etag.startsWith("W/")
-    )
+    if ((await boundedText(resource.body, url)) !== bytes || !isStrongEtag(resource.etag))
       throw new StorageError("precondition-failed", { url, method: "GET" });
     return resource.etag;
   }
   private async responseVersion(result: WriteResult, bytes: string): Promise<string> {
-    if (result.etagSource === "response" && result.etag && !result.etag.startsWith("W/"))
-      return result.etag;
+    if (result.etagSource === "response" && isStrongEtag(result.etag)) return result.etag;
     return this.matchingVersion(result.url, bytes);
   }
   /** Canvases seen to say that they belong to this descriptor, when the names don't. */

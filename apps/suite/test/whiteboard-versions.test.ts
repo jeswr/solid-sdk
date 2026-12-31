@@ -1,6 +1,6 @@
 // AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
-import { emptyScene, rectangle, type Scene } from "@jeswr/excalidraw-scene";
+import { emptyScene, rectangle, type Scene, serializeScene } from "@jeswr/excalidraw-scene";
 import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -39,6 +39,83 @@ const files = async () => {
 };
 
 describe("earlier versions of a board", () => {
+  const posted = async (text: string, when = "2026-12-27T09-42-23-003Z") => {
+    const folder = pod.versions.folderOf(board) as string;
+    return storage.create(folder, text, {
+      name: `${when}-editor-${crypto.randomUUID()}.json`,
+      contentType: "application/json",
+    });
+  };
+  it("lists an editor's single drawing beside older pairs and removes only confirmed drawings", async () => {
+    await pod.versions.keep(board, drawing("earlier"), { now: new Date(1e12) });
+    const { url } = await posted(serializeScene(drawing("together")));
+    const [editor, older] = await list();
+    expect(editor).toMatchObject({
+      url,
+      snapshot: url,
+      kind: "automatic",
+      created: "2026-12-27T09:42:23.003Z",
+    });
+    expect(editor?.creator).toBeUndefined();
+    expect(older?.created).toBe(new Date(1e12).toISOString());
+    expect(idsIn(await pod.versions.load(editor as never))).toEqual(["together"]);
+    const captured = await pod.versions.capture(board);
+    expect(captured).toContain(JSON.stringify([url, (await storage.head(url)).etag]));
+    await pod.remove(board);
+    await expect(storage.head(url)).rejects.toMatchObject({ code: "not-found" });
+  });
+  it("leaves unrelated JSON and unrecognised dates out of history and deletion receipts", async () => {
+    await pod.versions.keep(board, drawing("first"));
+    const unrelated = await posted('{"private":"notes"}');
+    const bad = await posted(serializeScene(drawing("later")), "2026-19-00T26-42-26-600Z");
+    expect((await list()).map((v) => v.url)).not.toContain(bad.url);
+    const captured = await pod.versions.capture(board);
+    for (const { url } of [unrelated, bad])
+      expect(captured.some((part) => part.includes(url))).toBe(false);
+    await pod.remove(board);
+    expect(await files()).toEqual(expect.arrayContaining([unrelated.url, bad.url]));
+  });
+  it("gives editor drawings their own allowance and retains named and older personal versions", async () => {
+    await pod.versions.keep(board, drawing("old"), { now: new Date(1e12) });
+    const valid = serializeScene(drawing("one"));
+    const first = await posted(valid, "2026-01-01T00-00-00-000Z");
+    const note = await posted('{"private":true}', "2026-01-01T00-00-00-001Z");
+    for (let i = 0; i < 50; i++) await posted(valid);
+    await pod.versions.keep(board, drawing("new"), { name: "Keep" });
+    const kept = await list();
+    expect(await files()).not.toContain(first.url);
+    expect(await files()).toContain(note.url);
+    expect(kept.some((v) => v.name === "Keep")).toBe(true);
+    expect(kept.some((v) => v.created === new Date(1e12).toISOString())).toBe(true);
+  });
+  it("keeps the owner's first backup independently of the clock on an editor's device", async () => {
+    await pod.versions.keep(board, drawing("early"), { now: new Date(1e12) });
+    await posted(serializeScene(drawing("editor")), "2031-12-30T00-00-00-000Z");
+    await new BoardVersions(storage).saved(board, drawing("local"), ANA, 1e12 + VERSION_EVERY);
+    const versions = await list();
+    expect(versions).toHaveLength(3);
+    expect(idsIn(await pod.versions.load(versions[1] as never))).toEqual(["local"]);
+    await new BoardVersions(storage).saved(
+      board,
+      drawing("later"),
+      ANA,
+      1e12 + VERSION_EVERY + MINUTE,
+    );
+    expect(await list()).toHaveLength(3);
+  });
+  it("starts a new interval when reopening with the clock set back", async () => {
+    await pod.versions.keep(board, drawing("early"), { now: new Date(1e12 + MINUTE) });
+    await new BoardVersions(storage).saved(board, drawing("local"), ANA, 1e12);
+    expect(await list()).toHaveLength(2);
+  });
+  it("uses only a dated pair to decide when to keep a version", async () => {
+    await pod.versions.keep(board, drawing("early"), { now: new Date(1e12) });
+    const folder = pod.versions.folderOf(board) as string;
+    for (const extension of ["ttl", "excalidraw"])
+      await storage.create(folder, "", { name: `notes.${extension}`, contentType: "text/plain" });
+    await new BoardVersions(storage).saved(board, drawing("local"), ANA, 1e12 + MINUTE);
+    expect(await list()).toHaveLength(2);
+  });
   it("are kept beside it, newest first, and never listed as boards", async () => {
     expect(await list()).toEqual([]);
     await pod.versions.keep(board, drawing("a"), { creator: ANA, now: new Date(1e12) });
@@ -53,6 +130,28 @@ describe("earlier versions of a board", () => {
     expect(first?.name).toBeUndefined();
     expect(idsIn(await pod.versions.load(second as never))).toEqual(["a", "b"]);
     expect((await pod.list()).map(({ title }) => title)).toEqual(["Plan"]);
+  });
+  it("counts only paired descriptions in the owner's allowance", async () => {
+    const first = await pod.versions.keep(board, drawing("first"), { now: new Date(1e12) });
+    const folder = new URL(".", first.url).href;
+    for (let i = 0; i < 49; i++)
+      await storage.create(folder, "", {
+        name: `2026-01-01T00-00-01-000Z-note-${i}.ttl`,
+        contentType: "text/turtle",
+      });
+    await pod.versions.keep(board, drawing("next"));
+    expect(await files()).toEqual(expect.arrayContaining([first.url, first.snapshot]));
+  });
+  it("preserves a drawing if its description no longer has a usable validator", async () => {
+    const first = await pod.versions.keep(board, drawing("first"), { now: new Date(1e12) });
+    const head = storage.head.bind(storage);
+    vi.spyOn(storage, "head").mockImplementation(async (url, options) => {
+      const response = await head(url, options);
+      return url === first.url ? { ...response, etag: 'W/"weak"' } : response;
+    });
+    for (let i = 1; i <= 50; i++)
+      await pod.versions.keep(board, drawing("next"), { now: new Date(1e12 + i * MINUTE) });
+    expect(await files()).toEqual(expect.arrayContaining([first.url, first.snapshot]));
   });
   it("hold the board as it was before each spell of drawing", async () => {
     const start = 1e12;

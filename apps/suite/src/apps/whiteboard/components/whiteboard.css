@@ -760,7 +760,71 @@
   border-color: var(--destructive);
 }
 
+.wb-page.wb-access {
+  width: min(100%, 720px);
+  margin-block: auto;
+  overflow-y: auto;
+}
+.wb-access-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin-top: 8px;
+  padding: clamp(16px, 3vw, 28px);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+}
+.wb-access-panel h1 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+}
+.wb-access-panel h1 svg {
+  flex: none;
+  color: var(--primary);
+}
+:where(.wb-root) .open-with-account {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  max-width: 640px;
+}
+:where(.wb-root) .open-with-account p {
+  color: var(--foreground-muted);
+}
+:where(.wb-root) .open-with-account p[role="alert"] {
+  color: var(--destructive);
+}
+:where(.wb-root) .open-with-account ul {
+  padding: 0 12px;
+  background: var(--surface-2);
+  border-radius: 8px;
+  list-style: none;
+}
+:where(.wb-root) .open-with-account li {
+  direction: ltr;
+  unicode-bidi: isolate;
+  padding-block: 8px;
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+:where(.wb-root) .open-with-account strong {
+  font-weight: 500;
+}
+:where(.wb-root) .open-with-account li + li {
+  border-top: 1px solid var(--border);
+}
+:where(.wb-root) .open-with-account button {
+  justify-self: start;
+}
 .wb-shared-note {
+  max-height: 50dvh;
+  overflow-y: auto;
+  flex: none;
   padding: 8px 16px;
   border-bottom: 1px solid var(--border);
   background: var(--surface);
@@ -769,6 +833,9 @@
 .wb-shared-note summary {
   min-height: 28px;
   cursor: pointer;
+}
+.wb-shared-note[open] summary {
+  margin-bottom: 8px;
 }
 
 /* Comments: pins at their places, the open conversation, and the list of them all */
@@ -1009,6 +1076,7 @@
 }
 .wb-versions-panel > p {
   grid-column: 1 / -1;
+  grid-row: 2;
   margin: 0;
   color: var(--foreground-muted);
 }
@@ -1017,6 +1085,7 @@
 }
 .wb-versions-panel > ul {
   grid-column: 1;
+  grid-row: 3 / 5;
   display: grid;
   gap: 4px;
   max-height: 58vh;
@@ -1054,16 +1123,54 @@
 }
 .wb-version-preview {
   grid-column: 2;
+  grid-row: 3;
+  min-width: 0;
   display: grid;
   gap: 12px;
 }
+.wb-version-detail {
+  min-width: 0;
+}
+.wb-version-tools {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-block-end: 4px;
+}
 .wb-version-picture {
   width: 100%;
-  height: 52vh;
+  height: 45dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--wb-handle);
+}
+.wb-version-picture:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.wb-version-picture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-width: 100%;
+  min-height: 100%;
+  max-width: none;
   object-fit: contain;
+}
+.wb-shape-names {
+  margin: 0;
+  padding: 10px 16px;
+  padding-inline-start: 36px;
+  list-style: decimal;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.wb-shape-names li {
+  padding-block: 6px;
+}
+.wb-shape-names li + li {
+  border-top: 1px solid var(--border);
 }
 .wb-version-name {
   display: flex;
@@ -1071,6 +1178,7 @@
 }
 .wb-versions-panel > button:last-child {
   grid-column: 2;
+  grid-row: 4;
 }
 
 /* A vote: a mark on the corner of each thing to choose, and what is being asked */
@@ -1525,6 +1633,14 @@
 }
 
 @media (max-width: 767px) {
+  :where(.wb-root) .open-with-account button {
+    justify-self: stretch;
+  }
+  .wb-access button,
+  :where(.wb-root) .open-with-account button,
+  .wb-shared-note summary {
+    min-height: 44px;
+  }
   .wb-replies button {
     min-height: 44px;
   }
@@ -1580,7 +1696,7 @@
     max-height: 28vh;
   }
   .wb-version-picture {
-    height: 34vh;
+    height: 28dvh;
   }
   /* A conversation takes the foot of the screen, over the tools and clear of its pin. */
   .wb-context {

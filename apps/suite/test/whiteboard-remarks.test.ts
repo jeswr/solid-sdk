@@ -4,6 +4,8 @@
 // taken into it by someone who may, and the access that lets them be left there.
 
 import { emptyScene, type Scene } from "@jeswr/excalidraw-scene";
+import { parseRdf } from "@jeswr/fetch-rdf";
+import { ownerPolicy, readWac, writeWac } from "@jeswr/pod-access";
 import { StorageError } from "@jeswr/storage-client";
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import {
@@ -28,6 +30,8 @@ import { QUIET_LOOK_MS } from "../src/apps/whiteboard/lib/look";
 import { mergeScenes } from "../src/apps/whiteboard/lib/merge";
 import { BoardRemarks, remarksOf, type Waiting } from "../src/apps/whiteboard/lib/remarks";
 import { BoardSharingAdapter } from "../src/apps/whiteboard/lib/sharing";
+import { setVersionAccess } from "../src/apps/whiteboard/lib/version-access";
+import { versionsOf } from "../src/apps/whiteboard/lib/versions";
 import { RemarkPost } from "../src/apps/whiteboard/state/outbox";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { wacView } from "../src/lib/wac-view";
@@ -616,6 +620,247 @@ it("takes no one off a board while the rules of its comments can't be read", asy
   await expect(adapter().setPerson(BOARD, BOB, null)).rejects.toBeTruthy();
   expect(await policy(BOARD)).toContain(BOB);
 });
+it.each([
+  ["WAC", undefined],
+  ["ACP", overAcp],
+] as const)("lets named editors add versions without viewing or changing earlier drawings on %s", async (_, view) => {
+  vi.stubGlobal("fetch", async () => new Response(null, { status: 401 }));
+  const { adapter, signal, policy, session } = await shared(view);
+  const folder = BOARD.replace(/\.ttl$/, ".versions/");
+  const access = adapter();
+  await access.load(BOARD, signal);
+  await access.setPerson(BOARD, BOB, "editor");
+  const source = `${folder}.acl`;
+  // The ACP server can hold separate resource and member rules for its owner.
+  // Check the effective policy including what it inherits.
+  const http = wacView(session.fetch, POD);
+  await http(folder, { method: "HEAD" });
+  expect(await policy(folder)).toContain(BOB);
+  const rules = readWac(
+    await parseRdf(await (await http(source, { cache: "no-store" })).text(), "text/turtle", {
+      baseIRI: source,
+    }),
+    folder,
+    source,
+  );
+  expect(rules.grants).toHaveLength(2);
+  const forPerson = (who: string) =>
+    rules.grants.find((rule) =>
+      rule.who.flat().some((subject) => subject.kind === "agent" && subject.webId === who),
+    );
+  expect(forPerson(OWNER)?.appliesTo).toBe("both");
+  expect(forPerson(BOB)).toMatchObject({ modes: new Set(["append"]), appliesTo: "resource" });
+  // A fresh tab takes back both editing and adding versions.
+  const next = adapter();
+  await next.load(BOARD, signal);
+  await next.setPerson(BOARD, BOB, "commenter", { narrowOnly: true });
+  expect(await policy(folder)).not.toContain(BOB);
+});
+it.each([
+  "opening the folder",
+  "applying its policy",
+])("checks the invitation when another tab changes the role while %s", async (stage) => {
+  const folder = versionsOf(BOARD);
+  const down = Promise.withResolvers<void>(),
+    resume = Promise.withResolvers<void>();
+  let hold = true;
+  const { adapter, signal, policy } = await shared((http) => async (input, init) => {
+    const pause =
+      stage === "opening the folder"
+        ? String(input) === folder && init?.method === "HEAD"
+        : String(input) === `${folder}.acl` &&
+          init?.method === "PUT" &&
+          String(init.body).includes(BOB);
+    if (hold && pause) {
+      hold = false;
+      down.resolve();
+      await resume.promise;
+    }
+    return http(input, init);
+  });
+  const grant = adapter();
+  await grant.load(BOARD, signal);
+  const granting = grant.setPerson(BOARD, BOB, "editor");
+  await down.promise;
+  const narrow = adapter();
+  await narrow.load(BOARD, signal);
+  await narrow.setPerson(BOARD, BOB, "viewer", { narrowOnly: true });
+  resume.resolve();
+  await granting;
+  expect(await policy(folder)).not.toContain(BOB);
+});
+
+it("completes version revocation when the sharing dialog closes during removal", async () => {
+  const controller = new AbortController();
+  let withdrawing = false;
+  const folder = versionsOf(BOARD);
+  const { adapter, signal, policy } = await shared((http) => async (input, init) => {
+    if (withdrawing && String(input) === folder) {
+      controller.abort();
+      init?.signal?.throwIfAborted();
+    }
+    return http(input, init);
+  });
+  const access = adapter();
+  await access.load(BOARD, signal);
+  await access.setPerson(BOARD, BOB, "editor");
+  expect(await policy(folder)).toContain(BOB);
+  withdrawing = true;
+  await access.setPerson(BOARD, BOB, null, { signal: controller.signal });
+  expect(controller.signal.aborted).toBe(true);
+  expect(await policy(folder)).not.toContain(BOB);
+});
+it("shares public links and viewer access without adding anyone to history", async () => {
+  const { adapter, signal, policy } = await shared();
+  const access = adapter();
+  await access.load(BOARD, signal);
+  await access.setPerson(BOARD, BOB, "viewer");
+  await access.setGeneral(BOARD, { mode: "link", role: "editor" });
+  expect(await policy(versionsOf(BOARD))).not.toMatch(/Append|Agent/);
+});
+
+it("leaves the board available to edit and warns if a history grant cannot be verified", async () => {
+  const { adapter, signal, when, roleOf, policy } = await shared();
+  const access = adapter();
+  await access.load(BOARD, signal);
+  const folder = versionsOf(BOARD);
+  when((url, method) => url === folder && method === "PUT");
+  await access.setPerson(BOARD, BOB, "editor");
+  expect(await roleOf()).toBe("editor");
+  expect((await access.load(BOARD, signal)).updateWarning).toMatch(/versions folder/);
+  when(() => false);
+  await access.setPerson(BOARD, BOB, "editor");
+  expect((await access.load(BOARD, signal)).updateWarning).toBeUndefined();
+  expect(await policy(folder)).toContain(BOB);
+  await access.setPerson(BOARD, BOB, null);
+  expect(await policy(folder)).not.toContain(BOB);
+});
+
+it("keeps a later version policy when the pod reports a conflict", async () => {
+  const { session, signal, policy, when } = await shared();
+  const folder = versionsOf(BOARD);
+  await setVersionAccess(session, BOARD, BOB, true, signal);
+  const granted = await policy(folder);
+  when((url, method) => url === `${folder}.acl` && method === "PUT");
+  await expect(setVersionAccess(session, BOARD, BOB, false, signal)).rejects.toThrow();
+  expect(await policy(folder)).toEqual(granted);
+  await setVersionAccess(session, BOARD, BOB, true, signal);
+  when(() => false);
+  await setVersionAccess(session, BOARD, `${POD}other#me`, true, signal);
+  await setVersionAccess(session, BOARD, BOB, false, signal);
+  expect(await policy(folder)).toContain(`${POD}other#me`);
+  expect(await policy(folder)).not.toContain(BOB);
+});
+
+it("makes no history grant for the owner or an invalid address", async () => {
+  const { session, signal } = await shared();
+  for (const person of [OWNER, "not an address"])
+    await expect(setVersionAccess(session, BOARD, person, true, signal)).rejects.toThrow();
+});
+
+it("leaves an inherited history folder alone when taking back a board", async () => {
+  const { session, signal } = await shared();
+  const folder = versionsOf(BOARD);
+  await session.fetch(folder, {
+    method: "PUT",
+    headers: {
+      "content-type": "text/turtle",
+      link: '<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"',
+    },
+  });
+  expect((await session.fetch(folder, { method: "HEAD" })).ok).toBe(true);
+  await setVersionAccess(session, BOARD, BOB, false, signal);
+  expect((await session.fetch(`${folder}.acl`)).status).toBe(404);
+});
+
+it.each([
+  "a missing link",
+  "a weak validator",
+  "an unrelated owner",
+  "a folder removed before the write",
+  "a folder removed after the write",
+  "a policy removed after the write",
+  "an unreadable policy",
+])("requires the same private folder and policy throughout a change with %s", async (condition) => {
+  const { session, signal, policy } = await shared();
+  const folder = versionsOf(BOARD);
+  const acl = `${folder}.acl`;
+  const other = `${POD}other#me`;
+  await setVersionAccess(session, BOARD, BOB, true, signal);
+  const before = await policy(folder);
+  let writes = 0,
+    heads = 0;
+  const send: Fetch = async (input, init) => {
+    const url = String(input);
+    if (url === folder && init?.method === "HEAD") {
+      heads++;
+      if (condition === "a missing link")
+        return new Response(null, { headers: { link: `<${folder}elsewhere.acl>; rel="acl"` } });
+      if (
+        (condition === "a folder removed before the write" && heads === 2) ||
+        (condition === "a folder removed after the write" && writes)
+      )
+        return new Response(null, { status: 404 });
+    }
+    if (url === acl) {
+      if (init?.method === "PUT") writes++;
+      if (condition === "a policy removed after the write" && writes && !init?.method)
+        return new Response(null, { status: 404 });
+      if (condition === "an unreadable policy") return new Response(null, { status: 403 });
+      if (condition === "an unrelated owner" || condition === "a weak validator") {
+        return new Response(await writeWac(ownerPolicy(other, true), folder, acl), {
+          headers: {
+            "content-type": "text/turtle",
+            etag: condition === "a weak validator" ? 'W/"1"' : '"1"',
+          },
+        });
+      }
+    }
+    return session.fetch(input, init);
+  };
+  await expect(
+    setVersionAccess({ ...session, fetch: send }, BOARD, other, true, signal),
+  ).rejects.toThrow();
+  if (condition.includes("after the write")) expect(writes).toBe(1);
+  else {
+    expect(writes).toBe(0);
+    expect(await policy(folder)).toEqual(before);
+  }
+});
+
+it("uses readback for a lost response and leaves any other grants untouched", async () => {
+  const { session, signal, policy } = await shared();
+  const folder = versionsOf(BOARD);
+  await setVersionAccess(session, BOARD, BOB, true, signal);
+  let writes = 0;
+  const send: Fetch = async (input, init) => {
+    const response = await session.fetch(input, init);
+    if (init?.method === "PUT") {
+      writes++;
+      throw new TypeError("Offline");
+    }
+    return response;
+  };
+  await setVersionAccess({ ...session, fetch: send }, BOARD, `${POD}other#me`, true, signal);
+  expect(writes).toBe(1);
+  expect(await policy(folder)).toContain(BOB);
+});
+
+it("requires a fresh policy after a private folder is made", async () => {
+  const { session, signal, policy } = await shared();
+  const folder = versionsOf(BOARD);
+  let reads = 0;
+  const send: Fetch = async (input, init) => {
+    if (String(input) === `${folder}.acl` && (init?.method ?? "GET") === "GET" && ++reads === 4)
+      return new Response(null, { status: 404 });
+    return session.fetch(input, init);
+  };
+  await expect(
+    setVersionAccess({ ...session, fetch: send }, BOARD, BOB, true, signal),
+  ).rejects.toThrow();
+  expect(await policy(folder)).not.toContain(BOB);
+});
+
 it("gives an editor the folder as well, and takes only drawing away for a commenter", async () => {
   const { adapter, signal, policy, roleOf } = await shared();
   const access = adapter();

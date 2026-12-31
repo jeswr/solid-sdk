@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.5
 import { wacView } from "../../../lib/wac-view";
 import { DependentSharingAdapter } from "../../../shell/share/dependent-adapter";
@@ -10,6 +11,7 @@ import {
 import { VerifiedWacSharingAdapter } from "../../../shell/share/verified-wac-adapter";
 import type { Board } from "./drawing-io";
 import { remarksOf } from "./remarks";
+import { setVersionAccess } from "./version-access";
 
 type Session = ConstructorParameters<typeof VerifiedWacSharingAdapter>[0];
 
@@ -107,6 +109,8 @@ export class BoardSharingAdapter extends DependentSharingAdapter {
   private readonly files: SharingAdapter;
   private readonly remarks: BoardWithRemarks | undefined;
   private readonly board: string;
+  private readonly session: Session;
+  private readonly uncertain = new Set<string>();
   /** Canvases that could not be put back after a change that failed, by who was let in. */
   private readonly loose = new Map<string, Set<string>>();
   constructor(board: Pick<Board, "descriptor" | "blob">, session: Session, files?: SharingAdapter) {
@@ -126,9 +130,13 @@ export class BoardSharingAdapter extends DependentSharingAdapter {
     this.files = access;
     this.remarks = remarks;
     this.board = board.descriptor;
+    this.session = session;
   }
   override async load(...args: Parameters<DependentSharingAdapter["load"]>) {
     const state = await super.load(...args);
+    if (this.uncertain.size)
+      state.updateWarning ??=
+        "The pod couldn’t confirm who can add earlier drawings. Check access to the versions folder in your pod.";
     this.supportsCommenter = this.remarks?.ready ?? false;
     if (!this.loose.size) return state;
     const warning = `Someone may still be able to change the drawing: ${[...new Set([...this.loose.values()].flatMap((urls) => [...urls]))].join(", ")}`;
@@ -237,6 +245,26 @@ export class BoardSharingAdapter extends DependentSharingAdapter {
         options?.signal,
       );
     } else await super.setPerson(...args);
+    // Only a successful, explicit invitation grants Append. Never let a
+    // problem with a history folder prevent taking the board itself back.
+    if (this.remarks && !(role === "editor" && options?.narrowOnly)) {
+      try {
+        // After the board itself is withdrawn, finish taking access back
+        // even if closing Share cancelled its original request.
+        const signal = (role === "editor" && options?.signal) || new AbortController().signal;
+        await setVersionAccess(
+          this.session,
+          this.board,
+          webId,
+          role === "editor",
+          signal,
+          async (check) => (await this.roleOf(webId, check)) === "editor",
+        );
+        this.uncertain.delete(webId);
+      } catch {
+        this.uncertain.add(webId);
+      }
+    }
     if (role === "viewer")
       await this.settle(webId, (canvas) =>
         this.files.setPerson(canvas, webId, "viewer", { narrowOnly: true }),

@@ -48,6 +48,32 @@ and reconnect or export a copy. Browser drafts belong to the signed-in account a
 Each tab checks the draft it read before replacing or clearing it. An unsent drawing
 can be kept as a separate board when the version in the pod changes or disappears.
 
+In the board menu, **Version history** shows earlier drawings. Give the current drawing
+a name to keep it. Zoom in and scroll to check details, or use **View as list** to read
+the shapes and their labels. **Restore this version** keeps a copy of the latest drawing first and
+leaves the conversation in place. If others are still drawing, try again when they pause.
+Closing history or choosing a different drawing cancels a pending restore. **Undo** on
+the notice goes back only while the restore is still your last change.
+
+On Solid, an invitation by name to edit a board also lets the editor add a drawing to
+its `<id>.versions/` folder. The owner can close the board. On the first successful
+change to a non-empty drawing, and at most once every ten minutes while editing, the
+editor sends the drawing they replaced, without comments or votes. This takes one POST.
+The owner sees **Saved by an editor**. No identity is inferred from the file. Earlier
+versions kept as a description and a drawing still open. Automatic editor copies have
+their own allowance when the owner next saves a version. They cannot displace named copies.
+
+The grant is Append on the folder alone. It gives no access to list, open, overwrite or
+delete previous drawings. Changing the person to viewer or commenter, or removing them
+in Whiteboard, takes it back. The sharing dialog warns if the pod cannot confirm the
+change. Public links and invitations made before this feature have no such grant.
+To include an existing editor, change their role to viewer, then invite them to edit
+again. If the pod cannot keep a version, the drawing itself stays saved. The automatic
+copy needs a known previous drawing, so a recovered draft may have none. After a
+connection drops during a save, Whiteboard checks the exact drawing and the pod's
+version before treating that save as complete. A failed history upload never causes
+another write to the drawing.
+
 On the list, expand **Comments to check** to read and copy a reply whose delivery is
 uncertain or whose conversation disappeared as you wrote. Whiteboard also keeps unfinished
 comments here when you leave a board. Reopening the board in the same tab lets you carry
@@ -98,3 +124,5 @@ From `apps/suite`, run the Whiteboard tests and the Drive operations, access and
 tests. The browser journeys in `e2e/whiteboard.spec.ts` use the demo pod. They cover
 keyboard and touch input, sharing, recovery, pagination and Drive's Trash. Rebuild
 `@jeswr/excalidraw-scene` after changing the geometry used by the editor.
+Use `e2e/live/whiteboard.spec.ts` and the board journeys in `e2e/live/journeys.spec.ts`
+with the live test configuration for two accounts on a local Community Solid Server.

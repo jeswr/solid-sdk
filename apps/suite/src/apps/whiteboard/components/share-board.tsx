@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { useMemo } from "react";
@@ -34,9 +35,9 @@ export function ShareBoard({
       suiteHref={boardLink(descriptor)}
       notice={
         <p>
-          Viewers can look at the board and its pictures. Commenters can also leave comments on it,
-          and editors can draw on it: when two people draw at the same time, both drawings are kept
-          and appear within a few seconds.
+          Viewers can see the board and its pictures. Commenters can leave comments. Editors can
+          draw together. Editors you invite by name can add drawings to version history. Only you
+          can open it.
         </p>
       }
     />

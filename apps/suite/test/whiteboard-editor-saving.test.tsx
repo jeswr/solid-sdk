@@ -1312,10 +1312,14 @@ it("sends the last edit to someone else's board before letting go of their pod",
   }) as typeof fetch;
   // Bob has shared it with this person alone.
   vi.stubGlobal("fetch", async () => new Response("no", { status: 401 }));
+  const approved: string[] = [];
   const other = {
     ...session,
     fetch: signedIn,
-    grantResource: async () => ({ revoke: () => order.push("let go") }),
+    grantResource: async (url: string) => {
+      approved.push(url);
+      return { revoke: () => order.push("let go") };
+    },
   } as unknown as Parameters<typeof SharedBoardView>[0]["session"];
   const settled = vi.fn(() => [...order]);
   const { unmount } = render(
@@ -1337,9 +1341,60 @@ it("sends the last edit to someone else's board before letting go of their pod",
   expect(shapes()).toBe(2);
   unmount();
   await vi.waitFor(() => expect(order).toContain("let go"));
-  // The board, its canvas and the folder of comments.
-  expect(order).toEqual(["saved", "let go", "let go", "let go"]);
+  // Consent covers the board, drawing, pending comments and version folder.
+  expect(approved).toEqual([...files, remarksOf(id), id.replace(/\.ttl$/, ".versions/")]);
+  expect(order).toEqual(["saved", "let go", "let go", "let go", "let go"]);
   expect(settled).toHaveReturnedWith(order);
+});
+
+it("lets a reader return to all boards before sharing their sign-in", async () => {
+  const back = vi.fn();
+  const grantResource = vi.fn();
+  const authenticated = vi.fn();
+  vi.stubGlobal("fetch", async () => new Response("no", { status: 401 }));
+  render(
+    <SharedBoardView
+      files={["https://other.example/one.ttl", "https://other.example/one.excalidraw"]}
+      session={{ ...session, fetch: authenticated, grantResource } as never}
+      headerSlot={null}
+      onBack={back}
+      onOpened={vi.fn()}
+      onCopy={vi.fn()}
+    />,
+  );
+  await screen.findByRole("button", { name: "Open with your account" });
+  expect(screen.getByRole("heading", { name: "Open a shared board" })).toBeTruthy();
+  for (const ending of [".ttl", ".excalidraw", ".comments/", ".versions/"])
+    expect(screen.getByText(`other.example/one${ending}`)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "All boards" }));
+  expect(back).toHaveBeenCalledOnce();
+  expect(grantResource).not.toHaveBeenCalled();
+  expect(authenticated).not.toHaveBeenCalled();
+});
+
+it("releases partial consent at once if a board cannot finish opening", async () => {
+  vi.stubGlobal("fetch", async () => new Response("no", { status: 401 }));
+  const release = vi.fn();
+  const grantResource = vi.fn(async (url: string) => {
+    if (url.endsWith(".versions/")) throw new Error("Unavailable");
+    return { revoke: release };
+  });
+  render(
+    <SharedBoardView
+      files={["https://other.example/one.ttl", "https://other.example/one.excalidraw"]}
+      session={{ ...session, fetch: vi.fn(), grantResource } as never}
+      headerSlot={null}
+      onBack={vi.fn()}
+      onOpened={vi.fn()}
+      onCopy={vi.fn()}
+    />,
+  );
+  const button = await screen.findByRole("button", { name: "Open with your account" });
+  expect(screen.getByText("other.example/one.versions/")).toBeTruthy();
+  fireEvent.click(button);
+  await screen.findByText("Couldn't open this board with your account.");
+  expect(release).toHaveBeenCalledTimes(3);
+  expect(screen.queryByRole("application")).toBeNull();
 });
 
 it.each([

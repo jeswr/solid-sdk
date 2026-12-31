@@ -1676,6 +1676,20 @@ test("an earlier version of a board can be looked at, named and restored", async
   await expect(entries.nth(1)).toHaveText(/^Both ideas .*You$/);
   await entries.nth(2).getByRole("button").click();
   await expect(history.getByRole("img", { name: /^The board on / })).toBeVisible();
+  await history.getByRole("button", { name: "Zoom in on preview" }).press("Enter");
+  const preview = history.getByRole("region", { name: "Enlarged drawing" });
+  await expect(preview).toBeFocused();
+  expect(
+    await preview.evaluate(
+      (node) => node.scrollWidth > node.clientWidth || node.scrollHeight > node.clientHeight,
+    ),
+  ).toBe(true);
+  await history.getByRole("button", { name: "Fit preview" }).click();
+  await history.getByRole("button", { name: "View as list" }).click();
+  const shapes = history.getByRole("list", { name: "Shapes in this version" });
+  await expect(shapes).toContainText("Gravel");
+  await expect(shapes).not.toContainText("Bricks");
+  await history.getByRole("button", { name: "View as drawing" }).press("Enter");
   await history.getByRole("button", { name: "Restore this version" }).click();
   await expect(history).toHaveCount(0);
   await expect(shape(page, /sticky note “Gravel”/)).toHaveCount(1);
@@ -1691,4 +1705,24 @@ test("an earlier version of a board can be looked at, named and restored", async
   await expect(shape(page, /sticky note “Bricks”/)).toHaveCount(1);
   await open();
   await expect(entries).toHaveCount(4);
+  // Undo in a restore notice belongs to the restore, even after the next edit.
+  await entries.last().getByRole("button").click();
+  await history.getByRole("button", { name: "Restore this version" }).click();
+  await expect(history).toHaveCount(0);
+  await canvas.focus();
+  await page.keyboard.press("r");
+  await page.keyboard.press("Enter");
+  await expect(shape(page, /rectangle at/)).toHaveCount(1);
+  await page
+    .locator("[data-sonner-toast]", { hasText: "Restored the earlier version" })
+    .getByRole("button", { name: "Undo", exact: true })
+    .click();
+  await expect(
+    page.getByText("The board has changed. Use version history to go back."),
+  ).toBeVisible();
+  await expect(shape(page, /rectangle at/)).toHaveCount(1);
+  await canvas.focus();
+  await page.keyboard.press("Control+z");
+  await expect(shape(page, /rectangle at/)).toHaveCount(0);
+  await expect(shape(page, /sticky note “Gravel”/)).toHaveCount(1);
 });

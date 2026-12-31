@@ -291,6 +291,18 @@ describe("whiteboard pod orchestration", () => {
     await expect(openWhiteboards(session)).rejects.toThrow("broken");
     typeIndexFactory.failure = undefined;
   });
+  it("sends only a single strong version when changing a saved drawing or its title", async () => {
+    const { repository, storage } = await fixture();
+    const board = await repository.create("Initial", scene());
+    const write = vi.spyOn(storage, "write");
+    for (const etag of ["*", '"first", "second"', "unquoted"]) {
+      await expect(repository.save({ ...board, etag }, emptyScene())).rejects.toThrow();
+      await expect(
+        repository.rename({ ...board, descriptorEtag: etag }, "Updated"),
+      ).rejects.toThrow();
+    }
+    expect(write).not.toHaveBeenCalled();
+  });
   it("requires ETags and rejects overwrites on 412", async () => {
     const { repository } = await fixture();
     const board = await repository.create("A", scene());

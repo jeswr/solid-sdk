@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // What a board can do beyond drawing on it: large boards, sections, finding, links, templates, two
 // people at once, and boards in someone else's pod.
@@ -21,6 +22,7 @@ import { serializeScene as describeScene } from "@jeswr/solid-drawing";
 import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { placeAt, startThread } from "../src/apps/whiteboard/lib/comments";
 import { drawnArea, isInArea, isTooSmallToRead } from "../src/apps/whiteboard/lib/cull";
 import { isLarge, isSameCopy } from "../src/apps/whiteboard/lib/drafts";
 import { copyPicture } from "../src/apps/whiteboard/lib/export";
@@ -678,6 +680,108 @@ describe("a board in someone else's pod", () => {
     expect(new Headers(asked.at(-1)?.[1].headers).get("if-match")).toBe('"1"');
     expect(await shared.version?.(board)).toBe('"3"');
   });
+  const versions = id.replace(/\.ttl$/, ".versions/");
+  it.each([
+    [507, "", true],
+    [201, "https://elsewhere.example/other.json", true],
+    [201, "", true],
+    [403, "", false],
+    [404, "", false],
+  ] as const)("keeps the drawing saved when adding history returns %s with location %s", async (status, location, warning) => {
+    const missed = vi.fn();
+    served[`POST ${versions}`] = () =>
+      new Response(null, { status, headers: location ? { location } : {} });
+    const comments = id.replace(/\.ttl$/, ".comments/");
+    served[`HEAD ${comments}`] = () =>
+      new Response(null, { headers: { "wac-allow": 'user="read append"' } });
+    const shared = openSharedBoard(files, http, missed);
+    const board = await shared.read(id);
+    expect(shared.remarks?.folder).toBe(comments);
+    const saved = await shared.save(board, emptyScene(), true, board.scene);
+    expect(saved.etag).toBe('"2"');
+    expect(asked.at(-1)?.[0]).toBe(versions);
+    expect(asked.at(-1)?.[1].keepalive).toBe(true);
+    expect(missed).toHaveBeenCalledTimes(Number(warning));
+  });
+  it("keeps the last saved drawing for the owner when only an editor has it open", async () => {
+    const shared = openSharedBoard(files, http);
+    const board = await shared.read(id);
+    const before = startThread(
+      board.scene,
+      placeAt(board.scene, [0, 0]),
+      "https://pod.example/#me",
+      "Review later",
+    );
+    const posted: RequestInit[] = [];
+    served[`POST ${versions}`] = () => {
+      const init = asked.at(-1)?.[1] as RequestInit;
+      posted.push(init);
+      const slug = new Headers(init.headers).get("slug");
+      return new Response(null, { status: 201, headers: { location: versions + slug } });
+    };
+    const next = sceneOf(box("second"));
+    const now = vi.spyOn(Date, "now").mockReturnValue(1e12);
+    try {
+      await shared.save(board, before, false, board.scene);
+      await shared.save(board, next, false, emptyScene());
+      expect(posted).toHaveLength(0);
+      await shared.save(board, next, false, before);
+      expect(posted).toHaveLength(1);
+      expect(asked.slice(-2).map(([url, init]) => [url, init.method])).toEqual([
+        [canvas, "PUT"],
+        [versions, "POST"],
+      ]);
+      const request = posted[0] as RequestInit;
+      expect(new Headers(request.headers).get("content-type")).toBe("application/json");
+      expect(new Headers(request.headers).get("slug")).toMatch(/-editor-[\da-f-]+\.json$/);
+      expect(request.body).toEqual(serializeScene(board.scene));
+      await shared.save(board, emptyScene(), false, next);
+      expect(posted).toHaveLength(1);
+      now.mockReturnValue(1e12 + 600_000);
+      await shared.save(board, emptyScene(), false, next);
+      expect(posted).toHaveLength(2);
+      expect(posted[1]?.body).toBe(serializeScene(next));
+    } finally {
+      now.mockRestore();
+    }
+  });
+  it("keeps a drawing only for a successful edit with a known previous version", async () => {
+    const shared = openSharedBoard(files, http);
+    const board = await shared.read(id);
+    await shared.save(board, emptyScene());
+    served[`PUT ${canvas}`] = () => new Response(null, { status: 412 });
+    await expect(shared.save(board, emptyScene(), false, board.scene)).rejects.toMatchObject({
+      code: "precondition-failed",
+    });
+    expect(asked.some(([url]) => url === versions)).toBe(false);
+  });
+  it("confirms a save by its exact drawing after a lost response before keeping the previous one", async () => {
+    const shared = openSharedBoard(files, http);
+    const board = await shared.read(id);
+    const mine = sceneOf(box("own edit"));
+    served[`PUT ${canvas}`] = () => {
+      throw new TypeError("Disconnected");
+    };
+    served[`POST ${versions}`] = () => {
+      const slug = new Headers(asked.at(-1)?.[1].headers).get("slug");
+      return new Response(null, { status: 201, headers: { location: versions + slug } });
+    };
+    const save = () => shared.save(board, mine, false, board.scene);
+    await expect(save()).rejects.toThrow("Disconnected");
+    served[`GET ${canvas}`] = () => {
+      throw new TypeError("Offline");
+    };
+    await expect(save()).rejects.toThrow("Disconnected");
+    served[`GET ${canvas}`] = () =>
+      new Response(serializeScene(mine), { headers: { etag: 'W/"3"' } });
+    await expect(save()).rejects.toThrow("Disconnected");
+    expect(asked.some(([url]) => url === versions)).toBe(false);
+    served[`GET ${canvas}`] = () =>
+      new Response(serializeScene(mine), { headers: { etag: '"4"' } });
+    expect((await save()).etag).toBe('"4"');
+    expect(asked.at(-1)?.[0]).toBe(versions);
+    expect(asked.at(-1)?.[1].body).toBe(serializeScene(board.scene));
+  });
   // Community Solid Server names no version after a save. It used to be asked for afterwards, so a
   // drawing the owner saved in between passed for this reader's own, and the next save erased it.
   it("takes no one else's drawing for its own when the pod names no version", async () => {
@@ -716,6 +820,8 @@ describe("a board in someone else's pod", () => {
     ["no write access", { etag: '"1"', "wac-allow": 'user="read"' }],
     ["no word on access", { etag: '"1"' }],
     ["a weak version", { etag: 'W/"1"', "wac-allow": 'user="write"' }],
+    ["a wildcard", { etag: "*", "wac-allow": 'user="write"' }],
+    ["several versions", { etag: '"1", "2"', "wac-allow": 'user="write"' }],
     ["no version", { "wac-allow": 'user="write"' }],
   ])("can only be looked at with %s", async (_, headers) => {
     served[`GET ${canvas}`] = () => new Response(serializeScene(emptyScene()), { headers });

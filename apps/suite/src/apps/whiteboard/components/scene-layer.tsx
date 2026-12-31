@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
@@ -173,6 +174,35 @@ const ShapeButton = memo(function ShapeButton({
     </li>
   );
 });
+/** Include a label in the name of its shape. A label left on its own still counts. */
+function shapesAndLabels(elements: Scene["elements"]) {
+  const labels = new Map(
+    elements
+      .filter((e) => e.type === "text" && !e.isDeleted && e.containerId)
+      .map((e) => [e.containerId as string, e]),
+  );
+  const inside = new Set([...labels.values()].map((e) => e.id));
+  const ids = new Set(elements.filter((e) => !e.isDeleted).map((e) => e.id));
+  const shapes = elements.filter(
+    (e) => isRenderable(e) && !(inside.has(e.id) && ids.has(e.containerId as string)),
+  );
+  return { shapes, labels };
+}
+/** Read a preview without needing to see the drawing or zoom in to read its words. */
+export function ShapeNames({ scene, label }: { scene: Scene; label: string }) {
+  const { shapes, labels } = shapesAndLabels(scene.elements);
+  return shapes.length ? (
+    <ol aria-label={label} className="wb-shape-names">
+      {shapes.map((e) => (
+        <li key={e.id} dir="auto">
+          {nameWith(e, labels.get(e.id))}
+        </li>
+      ))}
+    </ol>
+  ) : (
+    <p>This drawing is empty.</p>
+  );
+}
 /** Every shape as a button, for people who can't use the canvas by sight or pointer. */
 export const ShapeList = memo(function ShapeList({
   elements: latest,
@@ -184,32 +214,23 @@ export const ShapeList = memo(function ShapeList({
   onSelect: (id: string, more: boolean) => void;
 }) {
   // The canvas comes first: on a large board this follows when there is time.
-  const elements = useDeferredValue(latest);
+  const { shapes, labels } = shapesAndLabels(useDeferredValue(latest));
   const chosen = new Set(selected);
-  const labels = new Map(
-    elements
-      .filter((e) => e.type === "text" && !e.isDeleted && e.containerId)
-      .map((e) => [e.containerId as string, e]),
-  );
-  const inside = new Set([...labels.values()].map((e) => e.id));
-  const ids = new Set(elements.filter((e) => !e.isDeleted).map((e) => e.id));
   return (
     <div className="wb-sr-only">
       <h2>Shapes on this board</h2>
       <p>Enter selects a shape. Shift and Enter selects more than one.</p>
       <ul>
-        {elements
-          .filter((e) => isRenderable(e) && !(inside.has(e.id) && ids.has(e.containerId as string)))
-          .map((e, index) => (
-            <ShapeButton
-              key={e.id}
-              element={e}
-              label={labels.get(e.id)}
-              place={index + 1}
-              chosen={chosen.has(e.id)}
-              onSelect={onSelect}
-            />
-          ))}
+        {shapes.map((e, index) => (
+          <ShapeButton
+            key={e.id}
+            element={e}
+            label={labels.get(e.id)}
+            place={index + 1}
+            chosen={chosen.has(e.id)}
+            onSelect={onSelect}
+          />
+        ))}
       </ul>
     </div>
   );
