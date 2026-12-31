@@ -720,7 +720,7 @@ describe.each(models)("%s helper rights", (model) => {
     expect(pod.writes).toEqual([]);
   });
 
-  it("does not recreate a deleted request, accept an orphaned policy or mistake a missing briefing for retirement", async () => {
+  it("does not recreate a deleted request or accept an orphaned policy", async () => {
     const pod = await offer(model);
     const {
       access,
@@ -740,12 +740,19 @@ describe.each(models)("%s helper rights", (model) => {
       pod.writes.some((write) => write.url === request || write.url === request + suffix),
     ).toBe(false);
     await ended(pod, idA);
+  });
+
+  it("does not mistake a missing briefing for retirement while the request remains writable", async () => {
     const next = await offer(model);
+    const { brief, request } = next.assignment;
     await next.grant();
+    next.reset();
     next.remove(brief);
     await expect(next.access.checkRetired(idA)).rejects.toThrow();
+    expect(next.writes).toEqual([]);
     await next.access.retireAssignment(idA, next.guard);
     expect(next.files.has(brief)).toBe(false);
+    expect(next.steps.every((step) => step.target === request && !step.grant)).toBe(true);
     await ended(next, idA);
   });
 
