@@ -134,7 +134,22 @@ export function CoHostPage({
 }) {
   const active = useMemo(() => sessionGuard(session), [session]);
   const writing = useWriting(session, url);
-  const view = work.views.get(url);
+  // A page grant can outlive this screen. On return, hide the old briefing
+  // until both files have been checked through that same grant.
+  const [reopen, setReopen] = useState(() =>
+    work.views.has(url) ? { check: work.check } : undefined,
+  );
+  const view = reopen ? undefined : work.views.get(url);
+  useEffect(() => {
+    if (!reopen) return;
+    let here = true;
+    void reopen.check(url).then(() => {
+      if (here && active()) setReopen(undefined);
+    });
+    return () => {
+      here = false;
+    };
+  }, [active, reopen, url]);
   const bookmark = work.saved.find((row) => row.contact.brief === url);
   const [proof, setProof] = useState<VerifiedOffer>();
   const [busy, setBusy] = useState("");
@@ -275,7 +290,9 @@ export function CoHostPage({
           {error}
         </p>
       )}
-      {leaving ? (
+      {reopen ? (
+        <p role="status">Checking access…</p>
+      ) : leaving ? (
         <section className="ev-panel">
           <h2>Waiting for host to remove access</h2>
           <p role="status">
@@ -333,7 +350,8 @@ export function CoHostPage({
                 open={async () => {
                   const connection = await proof.connect();
                   setError("");
-                  if (!(await work.check(url, connection))) setProof(undefined);
+                  await work.check(url, connection);
+                  setProof(undefined);
                 }}
               />
             </>

@@ -243,3 +243,35 @@ it("keeps host accounts on the same site distinguishable without looking anyone 
     ),
   ).toBe("Sam Taylor");
 });
+
+it("rechecks an already open co-host card before showing the private view on return", async () => {
+  let resolve: (response: CoHostView) => void = () => {};
+  check.mockImplementationOnce(
+    () =>
+      new Promise<CoHostView>((done) => {
+        resolve = done;
+      }),
+  );
+  const ui = await mount(page(active));
+  expect(check).toHaveBeenCalledWith(brief);
+  expect(ui.host.textContent).toContain("Checking access");
+  expect(ui.host.textContent).not.toContain(event.description);
+  expect(ui.host.textContent).not.toContain(event.name);
+  await act(async () => {
+    resolve(active);
+  });
+  expect(ui.host.textContent).toContain(event.description);
+  expect(check).toHaveBeenCalledTimes(1);
+});
+it("after losing access, requires a new public check before offering another account grant", async () => {
+  const ui = await mount(page());
+  await click(button("Check invitation"));
+  await click(button("Open with your account"));
+  await ui.render(page(active));
+  await ui.render(page(undefined, true));
+  expect(ui.host.textContent).toContain("Can’t check access");
+  expect(ui.host.textContent).toContain("Check invitation");
+  expect(ui.host.textContent).not.toContain("Open with your account");
+  expect(ui.host.textContent).not.toContain("request.ttl");
+  expect(connect).toHaveBeenCalledTimes(1);
+});
