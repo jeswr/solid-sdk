@@ -90,6 +90,7 @@ describe("profiling the test shop", () => {
     const checkout = model.operations.find((o) => o.effect === "payment");
     expect(checkout).toBeDefined();
     const policy = result.writeResponses[checkout?.id ?? ""];
+    expect(checkout?.writeResponse).toEqual(policy);
     expect(policy).toMatchObject({
       createdLocationPattern: "/orders/{id}",
       redirectCount: 1,
@@ -234,6 +235,11 @@ describe("profiling the test shop", () => {
       example: "express",
     });
     expect(flow.provenance.method).toBe("demonstration");
+  });
+
+  it("puts the sign-in it watched before the ones it only read about", () => {
+    expect(model.login?.length).toBeGreaterThan(1);
+    expect(model.login?.[0]?.operation).toMatch(/#sign-in$/);
   });
 
   it("learns the password login route with a session cookie and a probe URL", () => {

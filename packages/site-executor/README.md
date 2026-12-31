@@ -432,9 +432,11 @@ no destination matching a declared error/validation pattern. Declared final succ
 must also pass. Otherwise the result is Uncertain, has no identity facts or later bindings, and
 retains its repeat fingerprint. The POST is sent once; redirects use GET.
 
-The shared SiteModel contract has no created-location or success-evidence fields. Until a
-coordinated contract extension, declare these locally through executor option `writeResponses`,
-keyed by write operation ID, and persist them separately from model RDF:
+The site model carries these declarations as `writeResponse` of the write operation, also in RDF.
+The executor checks each one itself before it uses it, and refuses the model if one is invalid or
+belongs to a read. A host can declare its own through the option `writeResponses`, keyed by
+operation ID. Such a declaration replaces the one in the model; nothing is merged. Whether the
+reads that it names exist shows only when the write runs:
 
 ```ts
 writeResponses: {
@@ -454,11 +456,17 @@ writeResponses: {
 }
 ```
 
-Patterns are on-origin paths/URLs with whole-segment variables. HTML success checks use
-`{ format: "html", selector, attribute?, value? }`; without `value`, the element must exist.
+Patterns are on-origin paths/URLs with whole-segment variables. Final status and success
+markers apply to direct and redirected responses. HTML success checks use
+`{ format: "html", selector, attribute?, value? }`. The element and any named attribute
+must exist. A supplied value must match.
+Use `"/"` as the required location placeholder for effect verification. Other location
+patterns and error patterns apply to redirect destinations. A declaration can name effect
+verification only for an action that uses it.
+Created-item evidence requires a redirect and uses a landing extraction or a read-back.
 No declaration means a redirect cannot supply an identity and the write is Uncertain.
-The profiler learns these declarations from witnessed demonstrations and returns `writeResponses`
-beside its model. Forward that result directly instead of writing host-specific patterns.
+The profiler learns these declarations from witnessed demonstrations and puts them into its model.
+Use those instead of writing host-specific patterns.
 Learned policies can also require `redirectCount` (exact witnessed hop count), `finalStatus`
 (the witnessed 2xx status). Created identities require `extraction` (one main item of the
 operation's object type), or `readBack`, and `inputEvidence` (a submitted input matching an item field). These checks
@@ -540,10 +548,10 @@ these never promote a landing URL to a created identity.
 
 Neutral alerts (`role=alert`) and assertive live regions block created-identity promotion.
 Learned flashes never establish success. The profiler does not learn `successFlash`, and
-legacy sidecars carrying it confer no completion evidence.
+older declarations carrying it confer no completion evidence.
 
-Existing-item writes (delete, update, vote and similar) need `verification` in the trusted
-`writeResponses` sidecar. It names a learned GET, its concrete input bindings, the target
+Existing-item writes (delete, update, vote and similar) need `verification` in their
+declaration. It names a learned GET, its concrete input bindings, the target
 identity input and a witnessed resource pattern with aliases. Whole path context inputs
 can occupy slots, so parent IDs and tenant/store inputs stay bound to the write. Literal
 namespace segments stay literal. A numeric detail route may witness a following display
@@ -584,7 +592,7 @@ their Order type and can expose heading identity and deliveryMethod as submitted
 
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 When a script-rendered landing has no main-item extraction, `readBack` in the same
-`writeResponses` artifact names an already learned GET operation and its input bindings.
+declaration names an already learned GET operation and its input bindings.
 A `{ identity: true }` binding sends the newly assigned identity; `{ input: "name" }`
 binds a concrete submitted input, and `{ value: "1" }` retains a witnessed read control.
 The demonstration or its follow-up crawl must witness the read returning exactly one
@@ -593,15 +601,15 @@ to a submitted value. `readBack.identityPattern` retains the witnessed origin an
 tenant/store prefixes, replacing only the whole identity segment with `{id}`. Optional
 `identityAliases` come from that item's trusted URL claims or recorder-linked GET redirects.
 Execution requires every identity IRI to match one of those templates with the new identity;
-numeric equality alone never proves a match. Old sidecars need reprofiling to learn this evidence. A collection landing cannot use a row match to promote its URL.
+numeric equality alone never proves a match. Old declarations need reprofiling to learn this evidence. A collection landing cannot use a row match to promote its URL.
 
 After the approved write, the executor authorizes this read through the read gate and
 runs it with the current session, origin guard, budgets, extraction and redaction. Only
 exactly one matching identity and the recorded input-to-field equality promote the
 created URL. Missing/unlearned reads, denied reads, duplicates, partial results or changed
 fields yield Uncertain and retain the write fingerprint; the write is never retried.
-Untrusted prose participates only in the bounded equality check. The shared SiteModel
-contract stays unchanged; persist the policy artifact alongside the RDF model.
+Untrusted prose participates only in the bounded equality check. The RDF model
+carries the policy (`sab:responsePolicy`).
 `site-profiler/test/write-readback.test.ts` covers matching/different delete flashes,
 script-rendered creation, duplicate results, name/identity mismatch, a denied gate and
 unlearned reads. The live product demonstration witnesses an ordinary ID-range grid read
@@ -618,7 +626,7 @@ constant is permitted only after a read with the same method, origin, path templ
 constant, in the same session, isolated exactly the written identity and reflected all
 submitted values after the demonstrated write. Search/filter parameters may differ; other
 request context must agree and no write may intervene.
-The sidecar pins it; substitutions, input bindings and write-only scopes remain refused.
+The declaration pins it; substitutions, input bindings and write-only scopes remain refused.
 Execution repeats scope comparison after compilation and token decoration. Coverage includes
 all bound action inputs and literal form fields changed from the pre-edit form; unchanged
 carried form values are excluded. Partial coverage teaches no verification.
@@ -638,7 +646,7 @@ the profiling session and stores only bounded extraction and field/value evidenc
 executor uses the same cap for both verification reads. Oversized, prematurely ended or
 failed streams are Uncertain; partial evidence never proves completion.
 
-A private `verification.notFound` sidecar entry records the status, content type and opaque
+A private `verification.notFound` entry of the declaration records the status, content type and opaque
 JSON-envelope or HTML-document structure of a read fetched for the demonstrated deleted
 identity, in the same context. Per-profile keyed credential-context tags must agree across
 the witnessed read, write and not-found probe; missing context evidence learns no signature.
@@ -680,7 +688,7 @@ redaction); never compare a raw `type` attribute.
 
 A deletion verified by a 404/410 not-found signature completes only if, after the absence
 read, the learned `verification.liveness` read returns its learned success signature in the
-same session and authentication context. The sidecar entry names a learned read-gated GET,
+same session and authentication context. The entry names a learned read-gated GET,
 its witnessed constant inputs (`bind: { name: { value } }`, nothing from the write) and a
 `LivenessSignature` (exact 2xx status, media type and an opaque structure hash). The executor
 authorises the read through the read gate, sends it with the verification cache bypass and

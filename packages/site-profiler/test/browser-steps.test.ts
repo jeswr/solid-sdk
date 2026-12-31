@@ -312,6 +312,10 @@ describe("login", () => {
       tokenPointer: "/access_token",
       expiresInPointer: "/expires_in",
     });
+    // The token goes nowhere when two endpoints take one and neither is known to be right.
+    const other = { ...refresh, urlTemplate: "https://s.test/a/refresh" };
+    expect(refreshInfo([other, refresh])).toBeUndefined();
+    expect(refreshInfo([refresh, other])).toBeUndefined();
     const sampled = clusterRequests(
       [
         {

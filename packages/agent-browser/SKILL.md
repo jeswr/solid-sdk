@@ -163,8 +163,8 @@ redaction for eight or more; short preferences must preserve item identities. Ne
 or redaction algorithm. Protect trace/warning/snapshot HTML entities and mixed plus/percent echoes.
 
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
-Carry profiler `writeResponses` alongside its model into createTaskExecutor; never reconstruct
-host-specific patterns. Preserve the separate policy artifact through model RDF round trips.
+Pass the profiler's model with its learned `writeResponse` policies into createTaskExecutor; never
+reconstruct host-specific patterns.
 
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 Carry one host-only `credentialContext` through login, browser discovery, replay extraction and

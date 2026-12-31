@@ -191,3 +191,66 @@ describe("test-shop -> fixture model -> semantic runner -> submission -> evaluat
     ).rejects.toThrow("EEXIST");
   });
 });
+
+it("uses an old profile's policy only for a write that has none in the model", async () => {
+  const model = shopModel(shop.url);
+  const [add, remove] = ["AddToCartAction", "DeleteAction"].map((type) =>
+    model.operations.find((op) => op.actionType.endsWith(type)),
+  );
+  if (!add || !remove) throw new Error("Missing fixture operation");
+  add.writeResponse = { createdLocationPattern: "/" };
+  const config = fixtureConfig(shop.url);
+  config.sites.shopping.login = login;
+  config.modelsDir = await mkdtemp(join(directory, "legacy-"));
+  await writeFile(join(config.modelsDir, "shopping.ttl"), await writeSiteModel(model));
+  await writeFile(
+    join(config.modelsDir, "shopping.profile.json"),
+    JSON.stringify({
+      writeResponses: {
+        // Would be refused if it replaced the policy in the model.
+        [add.id]: { createdLocationPattern: "https://other.test/{id}" },
+        // Its check isn't in the model, so the deletion isn't sent.
+        [remove.id]: {
+          createdLocationPattern: "/",
+          completionOnly: true,
+          verification: {
+            operation: "urn:fixture:shop:gone",
+            bind: { sku: { input: "sku" } },
+            identityInput: "sku",
+            identityPattern: `${shop.url}/product/{id}`,
+            changes: [],
+          },
+        },
+      },
+    }),
+  );
+  const sent = (method: string) =>
+    shop.state.requests.filter((r) => r.url.startsWith("/api/cart/items") && r.method === method)
+      .length;
+  const [posts, deletes] = [sent("POST"), sent("DELETE")];
+  await runBenchmark({
+    config,
+    tasks: [
+      {
+        task_id: 9,
+        sites: ["shopping"],
+        taskType: "MUTATE",
+        intent: "Add Trail Runner sneakers to the basket, then remove them",
+        start_urls: [shop.url],
+      },
+    ],
+    out: join(directory, "legacy-submission"),
+    planner: "claude",
+    model: "scripted-fixture",
+    transport,
+    plannerFactory: () =>
+      scriptedPlanner([
+        async () => ({ kind: "act", turtle: await action("AddToCartAction", "SNK-TRAIL-01") }),
+        async () => ({ kind: "act", turtle: await action("DeleteAction", "SNK-TRAIL-01") }),
+        () => ({ kind: "answer", text: '{"status":"SUCCESS","retrieved_data":null}' }),
+      ]),
+  });
+  expect(sent("POST")).toBe(posts + 1);
+  expect(sent("DELETE")).toBe(deletes);
+  shop.state.carts.set(login.username, []);
+});

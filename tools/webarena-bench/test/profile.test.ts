@@ -26,14 +26,16 @@ describe("read-only profiling and generic demonstration seam", () => {
     config.modelsDir = await mkdtemp(join(tmpdir(), "webarena-profile-"));
     directories.push(config.modelsDir);
     const model = shopModel(config.sites.shopping.baseUrl);
-    const writeResponses = {
-      "urn:fixture:write": {
-        createdLocationPattern: "/items/{id}",
-        redirectCount: 1,
-        finalStatus: 200,
-      },
-    };
-    vi.mocked(profileSite).mockResolvedValue({ model, trace: [], writeResponses, warnings: [] });
+    const policy = { createdLocationPattern: "/items/{id}", redirectCount: 1, finalStatus: 200 };
+    const write = model.operations.find((operation) => operation.effect !== "read");
+    if (!write) throw new Error("The fixture needs a write.");
+    write.writeResponse = policy;
+    vi.mocked(profileSite).mockResolvedValue({
+      model,
+      trace: [],
+      writeResponses: { [write.id]: policy },
+      warnings: [],
+    });
     const path = await profileBenchmark(config, "shopping");
     expect(profileSite).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -43,11 +45,12 @@ describe("read-only profiling and generic demonstration seam", () => {
         demonstrations: undefined,
       }),
     );
-    expect((await readSiteModel(await readFile(path, "utf8"))).operations).toHaveLength(4);
+    const stored = await readSiteModel(await readFile(path, "utf8"));
+    expect(stored.operations).toHaveLength(4);
+    expect(stored.operations.find(({ id }) => id === write.id)?.writeResponse).toEqual(policy);
     const manifest = await readFile(join(config.modelsDir, "shopping.profile.json"), "utf8");
     expect(manifest).not.toContain(login.password);
     expect(JSON.parse(manifest).demonstrations).toBeNull();
-    expect(JSON.parse(manifest).writeResponses).toEqual(writeResponses);
   });
   it("rejects failed login and undemonstrated writes", async () => {
     const config = fixtureConfig();

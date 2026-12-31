@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
-// Executor-local declarations until created-location/success evidence joins the shared contract.
+// What a write's answer must show. The site model carries it as `Operation.writeResponse`.
 
 import type { Operation } from "@jeswr/site-model";
 import { type Extraction, responseIdentity, SCHEMA } from "@jeswr/site-model";
@@ -117,7 +117,50 @@ function patternPath(pattern: string, origin: string): RegExp {
   return new RegExp(`^${parts.join("/")}$`);
 }
 
-export function validateWriteResponsePolicy(policy: WriteResponsePolicy, origin: string): void {
+function hasCreationEvidence(policy: WriteResponsePolicy): boolean {
+  return !!(policy.inputEvidence || policy.extraction || policy.readBack);
+}
+
+export function validateWriteResponsePolicy(
+  policy: WriteResponsePolicy,
+  origin: string,
+  operation?: Operation,
+): void {
+  const verification = policy.verification;
+  if (operation) {
+    const verifiesEffect = requiresEffectVerification(operation);
+    if (verification && !verifiesEffect)
+      throw new BindingError("this action cannot use effect verification");
+    if ((verifiesEffect || policy.completionOnly) && hasCreationEvidence(policy))
+      throw new BindingError("this policy cannot use created-item evidence");
+    if (verification) {
+      if (operation.actionType === `${SCHEMA}DeleteAction`) {
+        if (verification.changes?.length || verification.constantChanges?.length)
+          throw new BindingError("deletion verification cannot check value changes");
+      } else if (verification.notFound || verification.liveness) {
+        throw new BindingError("only deletion verification can use absence or liveness evidence");
+      }
+    }
+  }
+  if (verification?.changes?.some((change) => change.mode === "delta" && change.format))
+    throw new BindingError("delta verification cannot use a number format");
+  if (policy.readBack && policy.extraction)
+    throw new BindingError("created-item evidence needs either read-back or landing extraction");
+  const extraction = policy.extraction;
+  if (
+    extraction?.format === "json" &&
+    extraction.fields.some((field) => field.attribute !== undefined)
+  )
+    throw new BindingError("JSON extraction cannot use an HTML attribute");
+  if (
+    extraction?.idField !== undefined &&
+    !extraction.fields.some(
+      (field) =>
+        expandIri(field.property) === expandIri(extraction.idField ?? "") ||
+        field.path === extraction.idField,
+    )
+  )
+    throw new BindingError("created-item id field needs an extraction rule");
   patternPath(policy.createdLocationPattern, origin);
   if (
     policy.redirectCount !== undefined &&
@@ -305,53 +348,66 @@ export function matchesCreatedIdentity(
   }
 }
 
+export function matchesWriteResponse(
+  policy: WriteResponsePolicy,
+  hops: readonly string[],
+  status: number,
+  body: string,
+  origin: string,
+): boolean {
+  if (
+    (policy.redirectCount !== undefined && hops.length !== policy.redirectCount) ||
+    (policy.finalStatus !== undefined && status !== policy.finalStatus) ||
+    (!hops.length && hasCreationEvidence(policy))
+  )
+    return false;
+  if (hops.length) {
+    const location = policy.createdLocationPattern;
+    const expected =
+      location === "/" || location === `${origin}/` ? undefined : patternPath(location, origin);
+    const errors = (policy.errorLocationPatterns ?? []).map((p) => patternPath(p, origin));
+    for (const hop of hops) {
+      const { pathname } = new URL(hop);
+      if ((expected && !expected.test(pathname)) || errors.some((p) => p.test(pathname)))
+        return false;
+    }
+  }
+  const success = policy.success;
+  if (!success) return true;
+  try {
+    if (success.format === "json") {
+      const value = jsonPointer(JSON.parse(body), success.path);
+      return (
+        ["string", "number", "boolean"].includes(typeof value) && String(value) === success.value
+      );
+    }
+    const [el] = renderedElements(success.selector, parseHtml(body));
+    if (!el) return false;
+    const value =
+      success.attribute === undefined ? renderedText(el) : attribute(el, success.attribute);
+    return value !== undefined && (success.value === undefined || value === success.value);
+  } catch {
+    return false;
+  }
+}
+
 export async function verifiedCreatedLocation(
   policy: WriteResponsePolicy | undefined,
   hops: string[],
   finalUrl: URL,
   body: string,
   origin: string,
-  finalStatus?: number,
   operation?: Operation,
   inputs: Record<string, string> = {},
   readBack?: (identity: string) => Promise<boolean>,
 ): Promise<string | undefined> {
   if (!policy || !hops.length) return undefined;
-  if (
-    (policy.redirectCount !== undefined && hops.length !== policy.redirectCount) ||
-    (policy.finalStatus !== undefined && finalStatus !== policy.finalStatus)
-  )
-    return undefined;
-  const pattern = patternPath(policy.createdLocationPattern, origin);
   const first = guardUrl(hops[0] as string, origin);
-  const destinations = [...hops.map((hop) => guardUrl(hop, origin)), finalUrl];
   if (
-    destinations.some(
-      (url) =>
-        !pattern.test(url.pathname) ||
-        url.pathname !== first.pathname ||
-        (policy.errorLocationPatterns ?? []).some((p) => patternPath(p, origin).test(url.pathname)),
-    )
+    finalUrl.pathname !== first.pathname ||
+    hops.some((hop) => guardUrl(hop, origin).pathname !== first.pathname)
   )
     return undefined;
-  const success = policy.success;
-  if (success?.format === "json") {
-    try {
-      const value = jsonPointer(JSON.parse(body), success.path);
-      if (
-        !["string", "number", "boolean"].includes(typeof value) ||
-        String(value) !== success.value
-      )
-        return undefined;
-    } catch {
-      return undefined;
-    }
-  } else if (success?.format === "html") {
-    const [el] = renderedElements(success.selector, parseHtml(body));
-    if (!el) return undefined;
-    const value = success.attribute ? attribute(el, success.attribute) : renderedText(el);
-    if (success.value !== undefined && value !== success.value) return undefined;
-  }
   const ex = policy.extraction;
   const contentType =
     ex?.format === "json" || /^\s*[[{]/.test(body) ? "application/json" : "text/html";

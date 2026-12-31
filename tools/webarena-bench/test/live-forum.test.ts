@@ -53,7 +53,6 @@ it.skipIf(!process.env.SAB_LIVE_FORUM_URL)(
           {
             model: result.model,
             trace: result.trace,
-            writeResponses: result.writeResponses,
             redirects: result.trace
               .filter(
                 (r) =>
@@ -156,7 +155,6 @@ it.skipIf(!process.env.SAB_LIVE_FORUM_URL)(
       model,
       sessions,
       fetch: transport,
-      writeResponses: result.writeResponses,
     });
     const item = forumFixture();
     let postId = "",

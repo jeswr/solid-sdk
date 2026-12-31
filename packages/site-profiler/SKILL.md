@@ -107,13 +107,13 @@ request and same-scope continuation. Offset spans come from returned rows. Unkno
 invalid roots, error envelopes and non-success probes never prove exhaustion (see executor README).
 
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
-Learn executor-local `writeResponses` only from exact recorder-linked demonstration redirect
+Learn response policies (`Operation.writeResponse`) only from exact recorder-linked demonstration redirect
 chains; never infer a hop from URL coincidence. Reject off-origin, missing, incomplete and
 conflicting witnesses. Creation rejects alert/validation regions; existing-item policies
 require runtime effect verification. Slot only response identity and declared whole path inputs.
-Return the witnessed redirect count, final status and successful landing extraction next to the
-model. Hosts must carry this separate artifact through RDF round trips; persistence into sab:
-requires a future generated-contract change. A landing collection proves no created identity.
+Store the witnessed redirect count, final status and successful landing extraction in the model,
+which keeps them through RDF round trips. The `writeResponses` map of the result repeats them for
+older hosts, and also holds a policy that the model's own checks refused. A landing collection proves no created identity.
 
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 Check full witnessed HTML/JSON for error/validation pages before truncating recorder samples.
@@ -142,10 +142,10 @@ these never promote a landing URL to a created identity.
 
 Neutral alerts (`role=alert`) and assertive live regions block created-identity promotion.
 Learned flashes never establish success. The profiler does not learn `successFlash`, and
-legacy sidecars carrying it confer no completion evidence.
+older declarations carrying it confer no completion evidence.
 
 Existing-item writes (delete, update, vote and similar) need `verification` in the trusted
-`writeResponses` sidecar. It names a learned GET, its concrete input bindings, the target
+declaration. It names a learned GET, its concrete input bindings, the target
 identity input and a witnessed resource pattern with aliases. Whole path context inputs
 can occupy slots, so parent IDs and tenant/store inputs stay bound to the write. Literal
 namespace segments stay literal. A numeric detail route may witness a following display
@@ -186,7 +186,7 @@ their Order type and can expose heading identity and deliveryMethod as submitted
 
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 When a script-rendered landing has no main-item extraction, `readBack` in the same
-`writeResponses` artifact names an already learned GET operation and its input bindings.
+declaration names an already learned GET operation and its input bindings.
 A `{ identity: true }` binding sends the newly assigned identity; `{ input: "name" }`
 binds a concrete submitted input, and `{ value: "1" }` retains a witnessed read control.
 The demonstration or its follow-up crawl must witness the read returning exactly one
@@ -195,15 +195,15 @@ to a submitted value. `readBack.identityPattern` retains the witnessed origin an
 tenant/store prefixes, replacing only the whole identity segment with `{id}`. Optional
 `identityAliases` come from that item's trusted URL claims or recorder-linked GET redirects.
 Execution requires every identity IRI to match one of those templates with the new identity;
-numeric equality alone never proves a match. Old sidecars need reprofiling to learn this evidence. A collection landing cannot use a row match to promote its URL.
+numeric equality alone never proves a match. Old declarations need reprofiling to learn this evidence. A collection landing cannot use a row match to promote its URL.
 
 After the approved write, the executor authorizes this read through the read gate and
 runs it with the current session, origin guard, budgets, extraction and redaction. Only
 exactly one matching identity and the recorded input-to-field equality promote the
 created URL. Missing/unlearned reads, denied reads, duplicates, partial results or changed
 fields yield Uncertain and retain the write fingerprint; the write is never retried.
-Untrusted prose participates only in the bounded equality check. The shared SiteModel
-contract stays unchanged; persist the policy artifact alongside the RDF model.
+Untrusted prose participates only in the bounded equality check. The model's RDF keeps the
+policy with its operation; the `writeResponses` map of the result repeats it for older hosts.
 `site-profiler/test/write-readback.test.ts` covers matching/different delete flashes,
 script-rendered creation, duplicate results, name/identity mismatch, a denied gate and
 unlearned reads. The live product demonstration witnesses an ordinary ID-range grid read
@@ -243,7 +243,7 @@ constant is permitted only after a read with the same method, origin, path templ
 constant, in the same session, isolated exactly the written identity and reflected all
 submitted values after the demonstrated write. Search/filter parameters may differ; other
 request context must agree and no write may intervene.
-The sidecar pins it; substitutions, input bindings and write-only scopes remain refused.
+The declaration pins it; substitutions, input bindings and write-only scopes remain refused.
 Execution repeats scope comparison after compilation and token decoration. Coverage includes
 all bound action inputs and literal form fields changed from the pre-edit form; unchanged
 carried form values are excluded. Partial coverage teaches no verification.
@@ -263,7 +263,7 @@ the profiling session and stores only bounded extraction and field/value evidenc
 executor uses the same cap for both verification reads. Oversized, prematurely ended or
 failed streams are Uncertain; partial evidence never proves completion.
 
-A private `verification.notFound` sidecar entry records the status, content type and opaque
+A private `verification.notFound` entry of the declaration records the status, content type and opaque
 JSON-envelope or HTML-document structure of a read fetched for the demonstrated deleted
 identity, in the same context. Per-profile keyed credential-context tags must agree across
 the witnessed read, write and not-found probe; missing context evidence learns no signature.

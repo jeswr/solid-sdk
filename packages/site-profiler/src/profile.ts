@@ -8,7 +8,14 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { registerCookieSecrets, type SecretCookie } from "@jeswr/site-executor";
-import type { Extraction, LearnMethod, LoginRoute, Operation, SiteModel } from "@jeswr/site-model";
+import {
+  type Extraction,
+  type LearnMethod,
+  type LoginRoute,
+  type Operation,
+  type SiteModel,
+  validateSiteModel,
+} from "@jeswr/site-model";
 import type { Browser } from "playwright";
 import { crawl, navigationLinks } from "./crawl.js";
 import { buildFlow, type DemoStep, runDemonstration } from "./demonstrations.js";
@@ -161,6 +168,17 @@ function learnMethod(c: EndpointCandidate): LearnMethod {
 
 function specificity(c: EndpointCandidate): number {
   return c.urlTemplate.replace(/\{[^}]*\}/g, "").length;
+}
+
+/** Puts each policy into its operation. One that the model's own checks refuse stays out. */
+function storePolicies(model: SiteModel, policies: ProfileResult["writeResponses"]): void {
+  for (const op of model.operations) {
+    const policy = policies[op.id];
+    if (!policy) continue;
+    op.writeResponse = structuredClone(policy);
+    if (validateSiteModel(model).some(({ path }) => path.includes(".writeResponse")))
+      delete op.writeResponse;
+  }
 }
 
 export async function profileSite(options: ProfileOptions): Promise<ProfileResult> {
@@ -625,7 +643,11 @@ export async function profileSite(options: ProfileOptions): Promise<ProfileResul
 
     // 8b. Login routes.
     const loginRoutes: LoginRoute[] = [];
-    for (const { op, candidate } of loginOps) {
+    // The sign-in that was watched comes before one that is only read from a script.
+    for (const { op, candidate } of [
+      ...loginOps.filter((l) => l.candidate.form),
+      ...loginOps.filter((l) => !l.candidate.form),
+    ]) {
       if (!byId.has(op.id)) continue;
       if (candidate.form && login?.success) {
         const route: LoginRoute = { method: "password", operation: op.id };
@@ -748,6 +770,7 @@ export async function profileSite(options: ProfileOptions): Promise<ProfileResul
       if (JSON.stringify(writeResponses[id]) !== JSON.stringify(policy))
         delete result.writeResponses[id];
     }
+    storePolicies(result.model, result.writeResponses);
     return result;
   };
   try {

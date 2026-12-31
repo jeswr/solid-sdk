@@ -61,21 +61,31 @@ export async function runBenchmark(options: RunOptions): Promise<TaskMetrics[]> 
   const models: Partial<Record<Site, SiteModel>> = { ...options.models };
   const writeResponses = { ...options.writeResponses };
   for (const site of new Set(options.tasks.flatMap((t) => t.sites))) {
-    if (!models[site] && !writeResponses[site]) {
-      try {
-        const metadata = JSON.parse(
-          await readFile(join(config.modelsDir, `${site}.profile.json`), "utf8"),
-        );
-        writeResponses[site] = metadata.writeResponses;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      }
-    }
     models[site] ??= await readSiteModel(
       await readFile(join(config.modelsDir, `${site}.ttl`), "utf8"),
     );
-    if (siteOrigin(models[site].site) !== siteOrigin(config.sites[site].baseUrl))
+    const model = models[site];
+    if (siteOrigin(model.site) !== siteOrigin(config.sites[site].baseUrl))
       throw new Error(`Model origin for ${site} differs from config; profile again.`);
+    if (options.models?.[site] || writeResponses[site]) continue;
+    const missing = new Set(
+      model.operations
+        .filter((op) => op.effect !== "read" && op.writeResponse === undefined)
+        .map((op) => op.id),
+    );
+    if (!missing.size) continue;
+    try {
+      const { writeResponses: legacy } = JSON.parse(
+        await readFile(join(config.modelsDir, `${site}.profile.json`), "utf8"),
+      ) as { writeResponses?: ExecutorOptions["writeResponses"] };
+      if (legacy !== undefined && (!legacy || typeof legacy !== "object" || Array.isArray(legacy)))
+        throw new Error("Invalid legacy benchmark response policies.");
+      writeResponses[site] = Object.fromEntries(
+        Object.entries(legacy ?? {}).filter(([id]) => missing.has(id)),
+      );
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
   }
   await mkdir(options.out, { recursive: true, mode: 0o700 });
   const metrics: TaskMetrics[] = [];

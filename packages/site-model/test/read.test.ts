@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 import { readFileSync } from "node:fs";
-import { Parser, Writer } from "n3";
+import { DataFactory, Parser, Writer } from "n3";
 import { describe, expect, it } from "vitest";
 import {
   readSiteModel,
@@ -122,6 +122,30 @@ describe("readSiteModel inputs", () => {
     );
   });
 
+  it("reads a value that two graphs state once, and leaves out a translated description", () => {
+    const quads = new Parser().parse(
+      `${HEAD} ; schema:potentialAction <https://a.test/m#op> . ${OP('; schema:description "Beschreibung"@de')}`,
+    );
+    const name = quads.filter((quad) => quad.predicate.value === `${S}name`);
+    expect(name.length).toBeGreaterThan(0);
+    const copy = name.map((q) =>
+      DataFactory.quad(q.subject, q.predicate, q.object, DataFactory.namedNode("urn:other")),
+    );
+    const [operation] = readSiteModel([...quads, ...copy]).operations;
+    expect(operation?.label).toBeTruthy();
+    expect(operation).not.toHaveProperty("description");
+  });
+
+  it("leaves out a plain description beside translations, and refuses two plain ones", () => {
+    const text = (descriptions: string) =>
+      `${HEAD} ; schema:potentialAction <https://a.test/m#op> . ${OP(`; schema:description ${descriptions}`)}`;
+    const [operation] = readSiteModel(text('"Text", "Beschreibung"@de')).operations;
+    expect(operation).toBeDefined();
+    expect(operation).not.toHaveProperty("description");
+    expect(() => readSiteModel(text('"One", "Two"'))).toThrow(SiteModelError);
+    expect(() => readSiteModel(text('"One", "Two", "Drei"@de'))).toThrow(SiteModelError);
+  });
+
   it("normalises http schema.org IRIs", () => {
     const ttl = `${HEAD} ; schema:potentialAction <https://a.test/m#op> .
       ${OP()}`.replace(
@@ -184,22 +208,27 @@ describe("readSiteModel errors", () => {
     [
       "a cookie CSRF source without a name",
       `${HEAD} ; schema:potentialAction <https://a.test/m#op> . ${OP('; sab:csrfRule [ a sab:CsrfRule ; sab:csrfSource [ a sab:CsrfSource ; sab:sourceKind "cookie" ] ; sab:csrfTarget [ a sab:CsrfTarget ; sab:targetKind "header" ; schema:name "X" ] ]')}`,
-      /of kind cookie needs schema:name/,
+      /not a valid CsrfSource/,
+    ],
+    [
+      "a cookie CSRF source with two names",
+      `${HEAD} ; schema:potentialAction <https://a.test/m#op> . ${OP('; sab:csrfRule [ a sab:CsrfRule ; sab:csrfSource [ a sab:CsrfSource ; sab:sourceKind "cookie" ; schema:name "a", "b" ] ; sab:csrfTarget [ a sab:CsrfTarget ; sab:targetKind "header" ; schema:name "X" ] ]')}`,
+      /schema.org\/name> that a CsrfSource can't have/,
     ],
     [
       "an html CSRF source without a selector",
       `${HEAD} ; schema:potentialAction <https://a.test/m#op> . ${OP('; sab:csrfRule [ a sab:CsrfRule ; sab:csrfSource [ a sab:CsrfSource ; sab:sourceKind "html" ; schema:urlTemplate "https://a.test/" ; sab:attribute "value" ] ; sab:csrfTarget [ a sab:CsrfTarget ; sab:targetKind "form" ; schema:name "t" ] ]')}`,
-      /of kind html needs sab:selector/,
+      /not a valid CsrfSource/,
     ],
     [
       "a json CSRF source without a pointer",
       `${HEAD} ; schema:potentialAction <https://a.test/m#op> . ${OP('; sab:csrfRule [ a sab:CsrfRule ; sab:csrfSource [ a sab:CsrfSource ; sab:sourceKind "json" ; schema:urlTemplate "https://a.test/" ] ; sab:csrfTarget [ a sab:CsrfTarget ; sab:targetKind "form" ; schema:name "t" ] ]')}`,
-      /of kind json needs sab:pointer/,
+      /not a valid CsrfSource/,
     ],
     [
       "a meta CSRF source without a template",
       `${HEAD} ; schema:potentialAction <https://a.test/m#op> . ${OP('; sab:csrfRule [ a sab:CsrfRule ; sab:csrfSource [ a sab:CsrfSource ; sab:sourceKind "meta" ; schema:name "csrf" ] ; sab:csrfTarget [ a sab:CsrfTarget ; sab:targetKind "form" ; schema:name "t" ] ]')}`,
-      /of kind meta needs schema:urlTemplate/,
+      /not a valid CsrfSource/,
     ],
     [
       "two value paths",

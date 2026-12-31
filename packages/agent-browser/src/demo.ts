@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { type ExecutorOptions, InMemorySessions } from "@jeswr/site-executor";
+import { InMemorySessions } from "@jeswr/site-executor";
 import { readSiteModel, SCHEMA, type SiteModel, writeSiteModel } from "@jeswr/site-model";
 import { type ProfileResult, profileSite } from "@jeswr/site-profiler";
 import type { RunningShop } from "@jeswr/test-shop";
@@ -68,14 +68,13 @@ export async function learnShop(shop: RunningShop): Promise<ProfileResult> {
 export async function shopExecutor(
   model: SiteModel,
   persona?: string,
-  writeResponses?: ExecutorOptions["writeResponses"],
 ): Promise<{
   executor: TaskExecutor;
   sessions: InMemorySessions;
 }> {
   const sessions = new InMemorySessions();
   await loginWithPassword(model, createExecutorFetch({ model, sessions, persona }), SHOP_LOGIN);
-  return { executor: createTaskExecutor({ model, sessions, persona, writeResponses }), sessions };
+  return { executor: createTaskExecutor({ model, sessions, persona }), sessions };
 }
 
 /** Construct requests through n3.Writer; the product IRI comes exclusively from observed RDF. */

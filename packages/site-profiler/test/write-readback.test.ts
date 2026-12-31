@@ -360,6 +360,26 @@ it("learns a detail read-back whose trusted permalink supplies the created ident
   );
 });
 
+it("takes the first qualifying read that was asked, in any order of the operations", () => {
+  const other: Operation = {
+    ...read,
+    id: "urn:a-read",
+    request: { method: "GET", urlTemplate: `${origin}/a/rows{?id}` },
+  };
+  const records = trace();
+  const [, , follow] = records;
+  if (!follow) throw new Error("Missing follow-up");
+  follow.completedAt = 6;
+  records.push({ ...follow, seq: 4, completedAt: 5, url: `${origin}/a/rows?id=42` });
+  for (const operations of [
+    [create, read, other],
+    [create, other, read],
+  ])
+    expect(learnWriteResponses(operations, records, origin)[create.id]?.readBack?.operation).toBe(
+      read.id,
+    );
+});
+
 it("learns read-back from a witnessed follow-up crawl", () => {
   const records = trace();
   const follow = records[2];

@@ -143,6 +143,7 @@ describe("host login and real executor composition (in-process transport)", () =
 
   it.each([
     "verified",
+    "stored policy",
     "no probe",
     "failed probe",
   ])("r9 verifies sign-in after an Uncertain login redirect: %s", async (mode) => {
@@ -151,6 +152,9 @@ describe("host login and real executor composition (in-process transport)", () =
     const route = model.login?.[0];
     if (!route) throw new Error("Missing fixture login route");
     if (mode === "no probe") route.probeUrl = undefined;
+    const login = model.operations.find((op) => op.id === route.operation);
+    if (mode === "stored policy" && login)
+      login.writeResponse = { createdLocationPattern: "/welcome/{id}" };
     const calls: string[] = [];
     const sessions = new InMemorySessions();
     const fetcher: typeof fixture.fetch = vi.fn(async (url, init) => {
@@ -163,7 +167,7 @@ describe("host login and real executor composition (in-process transport)", () =
       username: "alex@example.test",
       password: fixture.password,
     });
-    if (mode === "verified") await expect(run).resolves.toBeUndefined();
+    if (mode === "verified" || mode === "stored policy") await expect(run).resolves.toBeUndefined();
     else await expect(run).rejects.toThrow("Password login failed");
     expect(calls.filter((call) => call === "POST /login")).toHaveLength(1);
     expect(calls.filter((call) => call === "GET /account")).toHaveLength(

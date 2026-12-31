@@ -653,14 +653,15 @@ export function learnEffectVerification(
           missing.length && missing.every((s) => JSON.stringify(s) === JSON.stringify(missing[0]))
             ? missing[0]
             : undefined;
+        const deleting = operation.actionType === `${SCHEMA}DeleteAction`;
         witness = {
           operation: read.id,
           bind,
           identityInput: identity.name,
           ...resource,
-          changes,
+          changes: deleting ? [] : changes,
           ...(scopeConstants?.length ? { scopeConstants } : {}),
-          ...(constantChanges.length ? { constantChanges } : {}),
+          ...(!deleting && constantChanges.length ? { constantChanges } : {}),
           ...(notFound ? { notFound } : {}),
           ...(displaySlug ? { displaySlug: true } : {}),
         };

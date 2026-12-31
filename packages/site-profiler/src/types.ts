@@ -243,7 +243,7 @@ export interface ProfileOptions {
 
 export interface ProfileResult {
   model: SiteModel;
-  /** Learned demonstration response policies; persist separately from model RDF. */
+  /** The learned response policies by operation id. The model's operations carry them too. */
   writeResponses: NonNullable<ExecutorOptions["writeResponses"]>;
   trace: RecordedRequest[];
   warnings: string[];

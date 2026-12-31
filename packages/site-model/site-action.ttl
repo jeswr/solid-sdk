@@ -1,5 +1,6 @@
 # AUTHORED-BY Claude Opus 5.5
 # AUTHORED-BY Codex GPT-6
+# AUTHORED-BY Claude Opus 5.6
 #
 # Site-action ontology (provisional) for the semantic agent browser
 # (@jeswr/site-model). A SITE MODEL describes the actions a website offers as
@@ -220,7 +221,7 @@ sab:effect a owl:ObjectProperty ;
 sab:extraction a owl:ObjectProperty ;
     rdfs:label "extraction"@en ;
     rdfs:comment "How the operation's response is lifted into RDF facts."@en ;
-    rdfs:domain sab:Operation ;
+    rdfs:domain [ a owl:Class ; owl:unionOf ( sab:Operation sab:ResponsePolicy ) ] ;
     rdfs:range sab:Extraction .
 
 sab:returnsShape a owl:ObjectProperty ;
@@ -273,8 +274,8 @@ sab:attempts a owl:DatatypeProperty ;
 
 sab:operation a owl:ObjectProperty ;
     rdfs:label "operation"@en ;
-    rdfs:comment "The operation a flow step runs, or the login form operation of a password login route."@en ;
-    rdfs:domain [ a owl:Class ; owl:unionOf ( sab:FlowStep sab:LoginRoute ) ] ;
+    rdfs:comment "The operation a flow step runs, the login form operation of a password login route, or the read that follows a write."@en ;
+    rdfs:domain [ a owl:Class ; owl:unionOf ( sab:FlowStep sab:LoginRoute sab:ReadBack sab:EffectCheck sab:SessionCheck ) ] ;
     rdfs:range sab:Operation .
 
 sab:binding a owl:ObjectProperty ;
@@ -302,7 +303,7 @@ sab:range a owl:ObjectProperty ;
 sab:location a owl:DatatypeProperty ;
     rdfs:label "location"@en ;
     rdfs:comment "Where the value goes in the request: path, query, body, form or header."@en ;
-    rdfs:domain sab:Parameter ;
+    rdfs:domain [ a owl:Class ; owl:unionOf ( sab:Parameter sab:ScopeConstant ) ] ;
     rdfs:range xsd:string .
 
 sab:option a rdf:Property ;
@@ -364,7 +365,7 @@ sab:selector a owl:DatatypeProperty ;
 sab:attribute a owl:DatatypeProperty ;
     rdfs:label "attribute"@en ;
     rdfs:comment "The HTML attribute to read instead of the element's text content."@en ;
-    rdfs:domain [ a owl:Class ; owl:unionOf ( sab:CsrfSource sab:FieldRule ) ] ;
+    rdfs:domain [ a owl:Class ; owl:unionOf ( sab:CsrfSource sab:FieldRule sab:SuccessMarker ) ] ;
     rdfs:range xsd:string .
 
 sab:pointer a owl:DatatypeProperty ;
@@ -380,7 +381,7 @@ sab:pointer a owl:DatatypeProperty ;
 sab:format a owl:DatatypeProperty ;
     rdfs:label "format"@en ;
     rdfs:comment "The response format the extraction reads: json or html."@en ;
-    rdfs:domain sab:Extraction ;
+    rdfs:domain [ a owl:Class ; owl:unionOf ( sab:Extraction sab:SuccessMarker ) ] ;
     rdfs:range xsd:string .
 
 sab:itemPath a owl:DatatypeProperty ;
@@ -415,14 +416,14 @@ sab:fieldRule a owl:ObjectProperty ;
 
 sab:fieldProperty a owl:ObjectProperty ;
     rdfs:label "field property"@en ;
-    rdfs:comment "The predicate the field rule emits on the extracted item, for example schema:name."@en ;
-    rdfs:domain sab:FieldRule ;
+    rdfs:comment "The predicate of the extracted item that is meant, for example schema:name. A field rule emits it."@en ;
+    rdfs:domain [ a owl:Class ; owl:unionOf ( sab:FieldRule sab:InputEvidence sab:InputChange sab:ConstantChange ) ] ;
     rdfs:range rdf:Property .
 
 sab:selectorPath a owl:DatatypeProperty ;
     rdfs:label "selector path"@en ;
     rdfs:comment "JSON: an RFC 6901 pointer relative to the item. HTML: a CSS selector relative to the item."@en ;
-    rdfs:domain sab:FieldRule ;
+    rdfs:domain [ a owl:Class ; owl:unionOf ( sab:FieldRule sab:SuccessMarker ) ] ;
     rdfs:range xsd:string .
 
 sab:valueDatatype a owl:ObjectProperty ;
@@ -475,4 +476,276 @@ sab:expiresInPointer a owl:DatatypeProperty ;
     rdfs:label "expires-in pointer"@en ;
     rdfs:comment "An RFC 6901 JSON pointer to the new token's lifetime in seconds."@en ;
     rdfs:domain sab:RefreshRule ;
+    rdfs:range xsd:string .
+
+# -----------------------------------------------------------------------------
+# Answers to writes, and session checks
+# -----------------------------------------------------------------------------
+
+sab:ResponsePolicy a owl:Class ;
+    rdfs:label "Response policy"@en ;
+    rdfs:comment "What shows that a site accepted a write, and which item the write created. Learned from a demonstration; an operation without one is only checked by its answer's status."@en .
+
+sab:InputEvidence a owl:Class ;
+    rdfs:label "Input evidence"@en ;
+    rdfs:comment "A submitted input and the property of the created item that must repeat its value."@en .
+
+sab:SuccessMarker a owl:Class ;
+    rdfs:label "Success marker"@en ;
+    rdfs:comment "A place in the answer that shows success: a JSON pointer with its value, or a CSS selector with an optional attribute and value."@en .
+
+sab:ReadBack a owl:Class ;
+    rdfs:label "Read back"@en ;
+    rdfs:comment "A learned read that returns exactly the item a write created."@en .
+
+sab:ResponseBinding a owl:Class ;
+    rdfs:label "Response binding"@en ;
+    rdfs:comment "A value for a parameter of a read that follows a write: the created item's identity, a submitted input of the write, or a constant."@en .
+
+sab:EffectCheck a owl:Class ;
+    rdfs:label "Effect check"@en ;
+    rdfs:comment "A learned read of an existing item, run before and after a write, that shows what the write changed."@en .
+
+sab:InputChange a owl:Class ;
+    rdfs:label "Input change"@en ;
+    rdfs:comment "A submitted input and the property of the read item that shows it after the write."@en .
+
+sab:ConstantChange a owl:Class ;
+    rdfs:label "Constant change"@en ;
+    rdfs:comment "A fixed form field and the property of the read item that shows its value after the write."@en .
+
+sab:ScopeConstant a owl:Class ;
+    rdfs:label "Scope constant"@en ;
+    rdfs:comment "A fixed query parameter or header that keeps the read in the scope of the write."@en .
+
+sab:ResponseSignature a owl:Class ;
+    rdfs:label "Response signature"@en ;
+    rdfs:comment "The status, media type and structure of a learned answer. The structure is a hash, so the answer's text isn't kept."@en .
+
+sab:SessionCheck a owl:Class ;
+    rdfs:label "Session check"@en ;
+    rdfs:comment "A learned read that only answers with data in a signed-in session. After a deletion it shows that the missing item isn't the sign of an ended session."@en .
+
+sab:Refusal a owl:Class ;
+    rdfs:label "Refusal"@en ;
+    rdfs:comment "How the site refused a session check that was sent without the session's credentials."@en .
+
+sab:VerifiedRoute a owl:Class ;
+    rdfs:label "Verified route"@en ;
+    rdfs:comment "A login route learned from a redirect whose target was fetched."@en .
+
+sab:responsePolicy a owl:ObjectProperty ;
+    rdfs:label "response policy"@en ;
+    rdfs:comment "How the answer to this write is read. Only an operation that changes something has one."@en ;
+    rdfs:domain sab:Operation ;
+    rdfs:range sab:ResponsePolicy .
+
+sab:createdLocation a owl:DatatypeProperty ;
+    rdfs:label "created location"@en ;
+    rdfs:comment "The path of the page a successful write leads to, with whole-segment {variables}, for example /orders/{id}."@en ;
+    rdfs:domain sab:ResponsePolicy ;
+    rdfs:range xsd:string .
+
+sab:errorLocation a owl:DatatypeProperty ;
+    rdfs:label "error location"@en ;
+    rdfs:comment "The path of a page that a refused write leads to."@en ;
+    rdfs:domain sab:ResponsePolicy ;
+    rdfs:range xsd:string .
+
+sab:completionOnly a owl:DatatypeProperty ;
+    rdfs:label "completion only"@en ;
+    rdfs:comment "True when the write can end at a page that isn't a created item, so the page's address is not reported as one."@en ;
+    rdfs:domain sab:ResponsePolicy ;
+    rdfs:range xsd:boolean .
+
+sab:inputEvidence a owl:ObjectProperty ;
+    rdfs:label "input evidence"@en ;
+    rdfs:comment "What a created item must repeat to count as the result of this write."@en ;
+    rdfs:domain sab:ResponsePolicy ;
+    rdfs:range sab:InputEvidence .
+
+sab:redirectCount a owl:DatatypeProperty ;
+    rdfs:label "redirect count"@en ;
+    rdfs:comment "The number of redirects seen after the write."@en ;
+    rdfs:domain sab:ResponsePolicy ;
+    rdfs:range xsd:integer .
+
+sab:finalStatus a owl:DatatypeProperty ;
+    rdfs:label "final status"@en ;
+    rdfs:comment "The HTTP status of the last answer."@en ;
+    rdfs:domain sab:ResponsePolicy ;
+    rdfs:range xsd:integer .
+
+sab:readBack a owl:ObjectProperty ;
+    rdfs:label "read back"@en ;
+    rdfs:comment "The read that fetches the created item when the landing page doesn't show it."@en ;
+    rdfs:domain sab:ResponsePolicy ;
+    rdfs:range sab:ReadBack .
+
+sab:effectCheck a owl:ObjectProperty ;
+    rdfs:label "effect check"@en ;
+    rdfs:comment "The read that shows the write's effect on an existing item."@en ;
+    rdfs:domain sab:ResponsePolicy ;
+    rdfs:range sab:EffectCheck .
+
+sab:successMarker a owl:ObjectProperty ;
+    rdfs:label "success marker"@en ;
+    rdfs:comment "The place in the answer that shows success."@en ;
+    rdfs:domain sab:ResponsePolicy ;
+    rdfs:range sab:SuccessMarker .
+
+sab:inputName a owl:DatatypeProperty ;
+    rdfs:label "input name"@en ;
+    rdfs:comment "The name of a parameter of the write."@en ;
+    rdfs:domain [ a owl:Class ; owl:unionOf ( sab:InputEvidence sab:InputChange ) ] ;
+    rdfs:range xsd:string .
+
+sab:responseBinding a owl:ObjectProperty ;
+    rdfs:label "response binding"@en ;
+    rdfs:comment "A value for a parameter of the read. Without one the parameter keeps its default."@en ;
+    rdfs:domain [ a owl:Class ; owl:unionOf ( sab:ReadBack sab:EffectCheck sab:SessionCheck ) ] ;
+    rdfs:range sab:ResponseBinding .
+
+sab:identityPattern a owl:DatatypeProperty ;
+    rdfs:label "identity pattern"@en ;
+    rdfs:comment "The address of the item, with {id} where its identity goes."@en ;
+    rdfs:domain [ a owl:Class ; owl:unionOf ( sab:ReadBack sab:EffectCheck ) ] ;
+    rdfs:range xsd:string .
+
+sab:identityAlias a owl:DatatypeProperty ;
+    rdfs:label "identity alias"@en ;
+    rdfs:comment "Another address of the same item, with {id}."@en ;
+    rdfs:domain [ a owl:Class ; owl:unionOf ( sab:ReadBack sab:EffectCheck ) ] ;
+    rdfs:range xsd:string .
+
+sab:bindingKind a owl:DatatypeProperty ;
+    rdfs:label "binding kind"@en ;
+    rdfs:comment "identity (the created item's identity), input (schema:value names a parameter of the write) or value (schema:value is a constant)."@en ;
+    rdfs:domain sab:ResponseBinding ;
+    rdfs:range xsd:string .
+
+sab:identityInput a owl:DatatypeProperty ;
+    rdfs:label "identity input"@en ;
+    rdfs:comment "The name of the write's parameter that holds the item's identity."@en ;
+    rdfs:domain sab:EffectCheck ;
+    rdfs:range xsd:string .
+
+sab:inputChange a owl:ObjectProperty ;
+    rdfs:label "input change"@en ;
+    rdfs:comment "An input whose value the read must show after the write; changes keep their schema:position order."@en ;
+    rdfs:domain sab:EffectCheck ;
+    rdfs:range sab:InputChange .
+
+sab:constantChange a owl:ObjectProperty ;
+    rdfs:label "constant change"@en ;
+    rdfs:comment "A fixed form field whose value the read must show after the write; changes keep their schema:position order."@en ;
+    rdfs:domain sab:EffectCheck ;
+    rdfs:range sab:ConstantChange .
+
+sab:scopeConstant a owl:ObjectProperty ;
+    rdfs:label "scope constant"@en ;
+    rdfs:comment "A fixed value the read sends, seen in the write too; constants keep their schema:position order."@en ;
+    rdfs:domain sab:EffectCheck ;
+    rdfs:range sab:ScopeConstant .
+
+sab:displaySlug a owl:DatatypeProperty ;
+    rdfs:label "display slug"@en ;
+    rdfs:comment "True when the item's address carries a readable slug after its numeric identity."@en ;
+    rdfs:domain sab:EffectCheck ;
+    rdfs:range xsd:boolean .
+
+sab:notFoundSignature a owl:ObjectProperty ;
+    rdfs:label "not found signature"@en ;
+    rdfs:comment "The answer for an item that no longer exists, learned after a deletion."@en ;
+    rdfs:domain sab:EffectCheck ;
+    rdfs:range sab:ResponseSignature .
+
+sab:sessionCheck a owl:ObjectProperty ;
+    rdfs:label "session check"@en ;
+    rdfs:comment "The read that shows that the session is still signed in after a deletion."@en ;
+    rdfs:domain sab:EffectCheck ;
+    rdfs:range sab:SessionCheck .
+
+sab:changeMode a owl:DatatypeProperty ;
+    rdfs:label "change mode"@en ;
+    rdfs:comment "delta when the property changes by the input's value instead of taking it over."@en ;
+    rdfs:domain sab:InputChange ;
+    rdfs:range xsd:string .
+
+sab:numberPrefix a owl:DatatypeProperty ;
+    rdfs:label "number prefix"@en ;
+    rdfs:comment "The text the site puts before the number, for example a currency sign. May be empty."@en ;
+    rdfs:domain sab:InputChange ;
+    rdfs:range xsd:string .
+
+sab:numberSuffix a owl:DatatypeProperty ;
+    rdfs:label "number suffix"@en ;
+    rdfs:comment "The text the site puts after the number. May be empty."@en ;
+    rdfs:domain sab:InputChange ;
+    rdfs:range xsd:string .
+
+sab:numberScale a owl:DatatypeProperty ;
+    rdfs:label "number scale"@en ;
+    rdfs:comment "The number of decimals the site shows."@en ;
+    rdfs:domain sab:InputChange ;
+    rdfs:range xsd:integer .
+
+sab:statusCode a owl:DatatypeProperty ;
+    rdfs:label "status code"@en ;
+    rdfs:comment "The HTTP status of the learned answer."@en ;
+    rdfs:domain sab:ResponseSignature ;
+    rdfs:range xsd:integer .
+
+sab:structureHash a owl:DatatypeProperty ;
+    rdfs:label "structure hash"@en ;
+    rdfs:comment "A SHA-256, in lowercase hex, of the structure of the learned answer."@en ;
+    rdfs:domain sab:ResponseSignature ;
+    rdfs:range xsd:string .
+
+sab:signature a owl:ObjectProperty ;
+    rdfs:label "signature"@en ;
+    rdfs:comment "The answer of the session check in a signed-in session."@en ;
+    rdfs:domain sab:SessionCheck ;
+    rdfs:range sab:ResponseSignature .
+
+sab:refusal a owl:ObjectProperty ;
+    rdfs:label "refusal"@en ;
+    rdfs:comment "The answer of the session check without the session's credentials."@en ;
+    rdfs:domain sab:SessionCheck ;
+    rdfs:range sab:Refusal .
+
+sab:refusalKind a owl:DatatypeProperty ;
+    rdfs:label "refusal kind"@en ;
+    rdfs:comment "login-redirect, authentication-status, login-page or login-envelope (a JSON answer that names the login page)."@en ;
+    rdfs:domain sab:Refusal ;
+    rdfs:range xsd:string .
+
+sab:loginAddress a owl:DatatypeProperty ;
+    rdfs:label "login address"@en ;
+    rdfs:comment "The path of a login page the site leads to."@en ;
+    rdfs:domain [ a owl:Class ; owl:unionOf ( sab:Refusal sab:VerifiedRoute ) ] ;
+    rdfs:range xsd:string .
+
+sab:refusedTo a owl:DatatypeProperty ;
+    rdfs:label "refused to"@en ;
+    rdfs:comment "The login page that this refusal led to, one of the sab:loginAddress values."@en ;
+    rdfs:domain sab:Refusal ;
+    rdfs:range xsd:string .
+
+sab:verifiedRoute a owl:ObjectProperty ;
+    rdfs:label "verified route"@en ;
+    rdfs:comment "The evidence for a login route that was learned from a redirect; routes keep their schema:position order."@en ;
+    rdfs:domain sab:Refusal ;
+    rdfs:range sab:VerifiedRoute .
+
+sab:requestedUrl a owl:DatatypeProperty ;
+    rdfs:label "requested url"@en ;
+    rdfs:comment "The read that was refused with the redirect."@en ;
+    rdfs:domain sab:VerifiedRoute ;
+    rdfs:range xsd:string .
+
+sab:viaUrl a owl:DatatypeProperty ;
+    rdfs:label "via url"@en ;
+    rdfs:comment "The address in between, when the redirect took two hops."@en ;
+    rdfs:domain sab:VerifiedRoute ;
     rdfs:range xsd:string .

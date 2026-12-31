@@ -2,7 +2,7 @@
 // Regression tests for the rule that says which session a request is sent in, and for the
 // evidence that an answer can give. Unclear cases are refused.
 import type { Extraction, Operation, Parameter, SiteModel } from "@jeswr/site-model";
-import { parseActionRequest } from "@jeswr/site-model";
+import { parseActionRequest, readSiteModel, writeSiteModel } from "@jeswr/site-model";
 import { describe, expect, it, vi } from "vitest";
 import {
   type Cookie,
@@ -300,6 +300,121 @@ describe("a write that needs a sign-in", () => {
   });
 });
 
+describe("what a policy declares about the answer", () => {
+  const JsonOk = { format: "json" as const, path: "/ok", value: "true" };
+  const Mark = {
+    format: "html" as const,
+    selector: ".ok",
+    attribute: "data-state",
+    value: "saved",
+  };
+  const page = (body: string, status = 200) =>
+    new Response(body, { status, headers: { "content-type": "text/html" } });
+  const landing = { createdLocationPattern: "/notes/{id}" };
+  const item = {
+    ...landing,
+    extraction: {
+      format: "html" as const,
+      itemType: `${S}Comment`,
+      fields: [
+        { property: `${S}identifier`, path: ".id" },
+        { property: `${S}name`, path: "h1" },
+      ],
+    },
+    inputEvidence: { input: "title", property: `${S}name` },
+  };
+  const comment = { ...post, actionType: `${S}CommentAction` };
+  const note = '<h1>Example note</h1><p class="id">42</p>';
+  const direct = { createdLocationPattern: "/" };
+  const saved = '<p class="ok" data-state="saved">Saved</p>';
+
+  it.each<[string, WriteResponsePolicy, () => Response, string | undefined, string]>([
+    [
+      "a JSON marker",
+      { ...direct, success: JsonOk },
+      () => Response.json({ ok: true }),
+      undefined,
+      "completed",
+    ],
+    [
+      "another JSON value",
+      { ...direct, success: JsonOk },
+      () => Response.json({ ok: 1 }),
+      undefined,
+      "uncertain",
+    ],
+    ["no JSON at all", { ...direct, success: JsonOk }, () => page("Saved"), undefined, "uncertain"],
+    ["an HTML marker", { ...direct, success: Mark }, () => page(saved), undefined, "completed"],
+    [
+      "another HTML value",
+      { ...direct, success: Mark },
+      () => page('<p class="ok" data-state="new">'),
+      undefined,
+      "uncertain",
+    ],
+    [
+      "no named attribute",
+      { ...direct, success: { ...Mark, value: undefined } },
+      () => page('<p class="ok">'),
+      undefined,
+      "uncertain",
+    ],
+    [
+      "the final status",
+      { ...direct, finalStatus: 201 },
+      () => Response.json({}, { status: 201 }),
+      undefined,
+      "completed",
+    ],
+    [
+      "another final status",
+      { ...direct, finalStatus: 201 },
+      () => Response.json({}),
+      undefined,
+      "uncertain",
+    ],
+    [
+      "no redirect where one is declared",
+      { ...direct, redirectCount: 1 },
+      () => Response.json({}),
+      undefined,
+      "uncertain",
+    ],
+    ["no redirect to the created item", item, () => page(note), undefined, "uncertain"],
+    ["the created item", item, () => page(note), "/notes/42", "completed"],
+    ["another destination", item, () => page(note), "/drafts/42", "uncertain"],
+    [
+      "an error address",
+      { ...item, errorLocationPatterns: ["/notes/new"] },
+      () => page(note),
+      "/notes/new",
+      "uncertain",
+    ],
+  ])("checks %s", async (_name, policy, answer, location, status) => {
+    const sessions = new InMemorySessions();
+    sessions.set(O, undefined, { cookies: [cookie("sid", "one")] });
+    let posts = 0;
+    const executor = createExecutor({
+      model: model([comment]),
+      sessions,
+      gate: allow,
+      writeResponses: { [post.id]: policy },
+      fetch: async (_url, init) => {
+        if (init?.method === "POST") {
+          posts++;
+          if (location) return new Response(null, { status: 303, headers: { location } });
+        }
+        return answer();
+      },
+    });
+    const result = await executor.execute(action(comment.actionType));
+    expect(result.outcome?.status, result.error).toBe(status);
+    expect(posts).toBe(1);
+    expect(result.committed).toHaveLength(1);
+    if (status !== "completed") expect(result.outcome?.result).toBeUndefined();
+  });
+});
+
 describe("a checked update", () => {
   const read: Operation = {
     ...post,
@@ -349,16 +464,22 @@ describe("a checked update", () => {
       changes: [{ input: "name", property: `${S}name` }],
     },
   };
-  const run = async (answer: () => Response, set?: string) => {
+  const run = async (
+    answer: () => Response,
+    set?: string,
+    options: Pick<ExecutorOptions, "model" | "writeResponses"> = {
+      model: model([update, read, login]),
+      writeResponses: { [update.id]: policy },
+    },
+  ) => {
     let saved = false;
     let posts = 0;
     const sessions = new InMemorySessions();
     sessions.set(O, undefined, { cookies: [cookie("sid", "one")] });
     const executor = createExecutor({
-      model: model([update, read, login]),
+      ...options,
       sessions,
       gate: allow,
-      writeResponses: { [update.id]: policy },
       fetch: async (url, init) => {
         const { pathname } = new URL(String(url));
         if (init?.method === "POST") {
@@ -385,6 +506,28 @@ describe("a checked update", () => {
 
   it("is not sent when the check itself changes the session", async () => {
     expect((await run(saved, "sid=two; Path=/; Secure")).posts).toBe(0);
+  });
+
+  it.each<[string, Operation[]]>([
+    ["is missing", []],
+    ["is a write", [{ ...read, effect: "reversible-write" }]],
+    ["learned no fields", [{ ...read, extraction: undefined }]],
+  ])("is not sent when the declared check %s", async (_name, reads) => {
+    const usable = await run(saved);
+    expect(usable.posts).toBe(1);
+    // The policy comes from the host, or from the stored model.
+    const stored = readSiteModel(
+      await writeSiteModel(model([{ ...update, writeResponse: policy }, read, login])),
+    );
+    stored.operations = [...stored.operations.filter((op) => op.id !== read.id), ...reads];
+    for (const options of [
+      { model: model([update, ...reads, login]), writeResponses: { [update.id]: policy } },
+      { model: stored },
+    ]) {
+      const result = await run(saved, undefined, options);
+      expect(result.posts).toBe(0);
+      expect(result.status).not.toBe("completed");
+    }
   });
 
   it.each<[string, () => Response, string]>([
