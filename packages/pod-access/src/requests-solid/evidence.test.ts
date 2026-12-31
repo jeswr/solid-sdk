@@ -274,7 +274,11 @@ describe.each(["wac", "acp"] as const)("%s policy evidence", (model) => {
     const text = required(pod.docs.get(control)).body;
     const length = new TextEncoder().encode(text).length;
     for (const size of [length, length + 100, length - 1]) {
-      const headers = { "content-type": "text/turtle", "content-length": String(size), etag: '"1"' };
+      const headers = {
+        "content-type": "text/turtle",
+        "content-length": String(size),
+        etag: '"1"',
+      };
       pod.intercept((url) => (url === control ? new Response(text, { headers }) : undefined));
       if (size === length) expect((await pod.read()).control).toBe(control);
       else await expect(pod.read()).rejects.toThrow();
