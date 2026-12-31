@@ -5,11 +5,12 @@
 // AUTHORED-BY GPT-6.3 Astra
 
 import { isomorphic } from "rdf-isomorphic";
+import { isStrongEtag } from "@/lib/strong-etag";
 import { missingLabels } from "../lib/compose/planning";
 import { projectMoveData } from "../lib/detail/task-data";
 import { isIssuesProject } from "../lib/issues/model";
 import { ModelError, ProjectFolderError, ProjectMembersSyncError } from "../lib/model/errors";
-import { readEach } from "../lib/model/io";
+import { accessRefused, type Resource, readEach } from "../lib/model/io";
 import type { TaskMove } from "../lib/model/move";
 import {
   DataFactory,
@@ -102,12 +103,20 @@ function projectTasks(project: StoredProject, items: StoredTask[]) {
   }
   return { items: valid, views, warningCount };
 }
+/** Missing or weak validators alone cannot say whether the task or tracker changed. */
+function sameVersion(before: Resource, current: Resource) {
+  return (
+    before === current ||
+    (before.etag === current.etag &&
+      (isStrongEtag(current.etag) || isomorphic([...before.dataset], [...current.dataset])))
+  );
+}
 /** A task read again with nothing changed stays the object it was, so nothing redraws for it. */
 function sameItems(previous: StoredTask[] | undefined, items: StoredTask[]): StoredTask[] {
   const before = new Map(previous?.map((item) => [item.url, item]));
   return items.map((item) => {
     const known = before.get(item.url);
-    return known && item.etag !== null && known.etag === item.etag ? known : item;
+    return known && sameVersion(known, item) ? known : item;
   });
 }
 interface Pending {
@@ -592,6 +601,7 @@ export class TasksCache {
     for (const [url, error] of failures) {
       tasks[url] = { status: "error", items: [], error };
       const previous = this.baseline.projects.find((project) => project.url === url);
+      if (previous && accessRefused(error)) this.store.forgetTaskList(this.ownFolder(previous));
       if (previous && !projects.some((project) => project.url === url)) projects.push(previous);
     }
     for (const url of Object.keys(tasks))
@@ -760,6 +770,7 @@ export class TasksCache {
         return;
       }
       // A connection that drops while the list is read again leaves the list there to work with.
+      if (accessRefused(error)) this.store.forgetTaskList(stateStore);
       const kept =
         previous?.status === "ready" && error instanceof ModelError && error.status === 0;
       this.baseline = {
@@ -863,12 +874,12 @@ export class TasksCache {
     try {
       const changed = await Promise.all(
         batch
-          .filter((url) => this.sharedProjects.has(url))
+          .filter((url) => this.sharedProjects.has(url) || this.projectFailures.has(url))
           .map(async (url) => {
             const previous = known(url);
             if (!previous || this.projectFailures.has(url)) return true;
-            const { etag } = await this.store.readProject(url).catch(() => ({ etag: null }));
-            return etag === null || etag !== previous.etag;
+            const latest = await this.store.readProject(url, previous).catch(() => undefined);
+            return !latest || !sameVersion(previous, latest);
           }),
       );
       if (changed.includes(true)) await this.refreshProjects();
@@ -895,7 +906,8 @@ export class TasksCache {
   }
   /**
    * Look for other people's changes in the shared project that is open. Nothing is redrawn unless
-   * something did change, and a failed read leaves what is on screen. Resolves false when a read
+   * something did change. A lost connection leaves the list in place, a refusal hides it immediately.
+   * Resolves false when a read
    * failed. Issues are read one by one each time, so they wait for the slower poll of all projects.
    */
   async pollOpen(url: string): Promise<boolean> {
@@ -912,25 +924,45 @@ export class TasksCache {
       !this.sharedProjectUrls().includes(url)
     )
       return true;
+    const generation = this.taskReadGenerations.get(url);
     try {
-      const { etag } = await this.store.readProject(url);
-      if (etag !== project.etag && known()?.etag === project.etag) await this.refreshProjects();
+      const latest = await this.store.readProject(url, project);
+      if (!sameVersion(project, latest) && known() === project) await this.refreshProjects();
       const { items } = projectTasks(
         project,
         await this.store.listTasks(project.tracker.stateStore as string, { reuse: true }),
       );
       const before = this.baseline.tasks[url]?.items ?? [];
-      const etags = new Map(before.map((item) => [item.url, item.etag]));
+      const versions = new Map(before.map((item) => [item.url, item]));
       const current = known();
       // Read once more through the fences that keep it from undoing a change made here meanwhile.
       if (
         current &&
         (items.length !== before.length ||
-          items.some((item) => !etags.has(item.url) || etags.get(item.url) !== item.etag))
+          items.some((item) => {
+            const previous = versions.get(item.url);
+            return !previous || !sameVersion(previous, item);
+          }))
       )
         await this.loadTasks(current, true);
       return true;
-    } catch {
+    } catch (error) {
+      if (accessRefused(error) && known() && this.taskReadGenerations.get(url) === generation) {
+        // An older discovery or list read must not put the tasks back. As with an access
+        // failure during discovery, Retry and the next background poll check the tracker first.
+        ++this.projectRead;
+        this.projectReadDropped = true;
+        this.sharedRead.delete(url);
+        this.projectFailures.set(url, error);
+        this.completedDeletionBlocked = true;
+        this.taskReadGenerations.set(url, (generation ?? 0) + 1);
+        this.store.forgetTaskList(this.ownFolder(project));
+        this.baseline = {
+          ...this.baseline,
+          tasks: { ...this.baseline.tasks, [url]: { status: "error", items: [], error } },
+        };
+        this.emit();
+      }
       return false;
     }
   }

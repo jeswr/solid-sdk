@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /** Opening a long list must not fetch, or save, every task again (2,000 open, 5,000 completed). */
 import { createRequire } from "node:module";
 import { createOutbox } from "@jeswr/suite-sdk/offline";
@@ -110,6 +111,57 @@ const titles = (items: readonly { task: { title?: string | undefined } }[]) =>
   items.map(({ task }) => task.title).sort();
 
 describe("tasks already read", () => {
+  it("reads an undated task in this poll when the browser refuses the extra header", async () => {
+    const { pod, inbox, items, first } = await seeded();
+    const [one] = items;
+    if (!one) throw new Error("Missing task");
+    pod.modified.delete(one.url);
+    const list = () => first.store.listTasks(inbox.tracker.stateStore as string, { reuse: true });
+    await list();
+    const other = new TaskStore({ storage, webId, fetch: pod.fetch });
+    await other.updateTask(one, (task) => {
+      task.title = "New";
+    });
+    pod.requests.length = 0;
+    pod.intercept = ({ url, headers }) => {
+      if (url === one.url && headers.has("If-None-Match")) throw new TypeError("Header refused");
+    };
+    expect(titles(await list())).toEqual(["New", "Three", "Two"]);
+    expect(
+      pod.requests
+        .filter(({ url }) => url === one.url)
+        .map(({ headers }) => headers.get("If-None-Match")),
+    ).toEqual([one.etag, null]);
+    first.connect(false);
+    expect(titles(await list())).toEqual(["New", "Three", "Two"]);
+  });
+
+  it("doesn't let a late 304 undo a newer edit", async () => {
+    const { pod, inbox, items, first } = await seeded();
+    const [one] = items;
+    if (!one) throw new Error("Missing task");
+    pod.modified.delete(one.url);
+    const list = () => first.store.listTasks(inbox.tracker.stateStore as string, { reuse: true });
+    await list();
+    const checking = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<Response>();
+    pod.intercept = ({ method, url, headers }) => {
+      if (method === "GET" && url === one.url && headers.get("If-None-Match") === one.etag) {
+        checking.resolve();
+        return answer.promise;
+      }
+    };
+    const reading = list();
+    await checking.promise;
+    await first.store.updateTask(one, (task) => {
+      task.title = "Saved during check";
+    });
+    answer.resolve(new Response(null, { status: 304 }));
+    expect(titles(await reading)).toContain("Saved during check");
+    first.connect(false);
+    expect(titles(await list())).toContain("Saved during check");
+  });
+
   // The old copy was kept under the folder's new time, so the change never showed here.
   it("are asked for again after a request for one was dropped", async () => {
     const { pod, inbox, items, first } = await seeded();

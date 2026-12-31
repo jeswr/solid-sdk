@@ -1,11 +1,14 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { Button, Textarea, toast } from "@jeswr/suite-ui";
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import { plainTextLinks } from "@/lib/plain-text-links";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import type { Unsaved } from "@/shell/lib/unsaved";
+import { keepKeyboard } from "@/shell/phone/keyboard";
 import { useLeftUnsaved } from "@/shell/unsaved/use-left-unsaved";
 import { ModifiedTime } from "../../../docs/components/modified-time";
 import {
@@ -23,16 +26,25 @@ import {
   draftKey,
   dropSentDraft,
   readDraft,
+  temporaryDraft,
   useSentDraft,
   writeDraft,
 } from "../../state/session-draft";
 import { useTasks } from "../../state/tasks-context";
+import { showPhoneForm } from "../../state/use-phone";
 import "./comments.css";
 
-/** Undo can bring a comment back after its task was closed and opened again. */
-const restored = new Set<() => void>();
+/** A save or Undo can finish after its task was closed and opened again. */
+const panes = new Map<() => void, string>();
+function reloadComments(key: string) {
+  for (const [reload, task] of panes) if (task === key) reload();
+}
 
-/** The words are kept nowhere else, so the message has them to copy. */
+/** Reopening a thread in this account must not duplicate an outstanding send. */
+const inFlight = new WeakMap<object, Map<string, Promise<boolean>>>();
+const changedComment = "This comment changed. Reload to see the latest version.";
+
+/** Include the words in case the comment has gone since the task closed. */
 const wrote = (what: string, text: string) => ({ what, detail: `You wrote: ${text.trim()}` });
 
 function CommentForm({
@@ -44,20 +56,40 @@ function CommentForm({
 }: {
   label: string;
   /** Where unsent text is kept for a reload. */
-  draft?: string;
+  draft: string;
   initial?: string;
   submit: (text: string) => Promise<boolean>;
   cancel?: () => void;
 }) {
   const id = useId();
   const input = useRef<HTMLTextAreaElement>(null);
-  const [text, setValue] = useState(() => (draft && readDraft(draft).text) || initial);
+  const { cache } = useTasks();
+  const [sending] = useState(() => {
+    const current = inFlight.get(cache) ?? new Map<string, Promise<boolean>>();
+    inFlight.set(cache, current);
+    return current;
+  });
+  const [opened] = useState(() => readDraft(draft, cache).text);
+  // Show the current comment after a reload or an access change. Only its author can
+  // choose to put an earlier draft over the top of a more recent edit.
+  const [offer, setOffer] = useState(initial && opened !== initial ? opened : undefined);
+  const [text, setValue] = useState(initial || opened || "");
   const setText = (next: string) => {
     setValue(next);
-    if (draft) writeDraft(draft, { text: next });
+    const unsent = next === initial ? "" : next;
+    writeDraft(draft, { text: unsent }, cache);
   };
+  const unkept = temporaryDraft(draft, cache);
+  useEffect(() => (unkept ? warnBeforeLeaving() : undefined), [unkept]);
   const [busy, setBusy] = useState(false);
-  const pending = useRef(false);
+  // Allow new typing straight away, but don't post an outstanding reply twice.
+  const [earlier, setEarlier] = useState(() => sending.get(draft));
+  useEffect(() => {
+    if (earlier) {
+      const done = () => setEarlier(undefined);
+      void earlier.then(done, done);
+    }
+  }, [earlier]);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -65,8 +97,11 @@ function CommentForm({
       mounted.current = false;
     };
   }, []);
-  const key = draft ?? "";
-  useSentDraft(key, () => setText(""));
+  useSentDraft(draft, () => {
+    if (initial) return cancel?.();
+    setOffer(undefined);
+    setValue(initial);
+  });
   useEffect(() => {
     if (cancel) input.current?.focus();
   }, [cancel]);
@@ -79,24 +114,26 @@ function CommentForm({
   }, [busy, returning]);
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (pending.current || !text.trim()) return;
-    pending.current = true;
+    if (sending.has(draft) || earlier || offer || !text.trim()) return;
     setBusy(true);
     try {
-      if (await submit(text)) {
+      const operation = submit(text);
+      sending.set(draft, operation);
+      if (await operation) {
         // A form opened here meanwhile holds the same words: it must not send them again.
-        if (!mounted.current) return dropSentDraft(key, { text });
+        if (!mounted.current) return dropSentDraft(draft, { text }, cache);
         setText("");
         if (cancel) cancel();
         else setReturning(true);
       }
     } finally {
-      pending.current = false;
+      sending.delete(draft);
       setBusy(false);
     }
   };
   return (
     <form
+      ref={showPhoneForm}
       data-tsk-comment-form=""
       className="tsk-detail-stack"
       onSubmit={(event) => void save(event)}
@@ -107,10 +144,7 @@ function CommentForm({
           event.stopPropagation();
           if (!busy) {
             if (cancel) cancel();
-            else {
-              setText("");
-              input.current?.blur();
-            }
+            else input.current?.blur();
           }
         } else if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
           event.preventDefault();
@@ -129,10 +163,51 @@ function CommentForm({
         placeholder={cancel ? undefined : "Write a comment"}
         value={text}
         disabled={busy}
+        readOnly={Boolean(offer)}
         onChange={(event) => setText(event.target.value)}
       />
+      {offer && (
+        <div className="tsk-detail-stack">
+          <strong>Your unsaved edit</strong>
+          <p dir="auto">{offer}</p>
+          <div className="tsk-detail-inline">
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                setText(offer);
+                setOffer(undefined);
+                setReturning(true);
+              }}
+            >
+              Use my draft
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setText(initial);
+                setOffer(undefined);
+                setReturning(true);
+              }}
+            >
+              Discard draft
+            </Button>
+          </div>
+        </div>
+      )}
+      {unkept && (
+        <p role="status">This tab can’t keep your draft. Save or copy it before leaving.</p>
+      )}
+      {earlier && <p role="status">Saving…</p>}
       <div className="tsk-detail-inline">
-        <Button type="submit" size="sm" disabled={busy || !text.trim()}>
+        <Button
+          type="submit"
+          size="sm"
+          onMouseDown={keepKeyboard}
+          disabled={busy || Boolean(earlier) || Boolean(offer) || !text.trim()}
+        >
           {label === "Edit comment" ? "Save" : label === "Reply" ? "Reply" : "Comment"}
         </Button>
         {cancel && (
@@ -209,26 +284,27 @@ function TaskCommentsPane({ store, taskUrl }: { store: TaskCommentStore; taskUrl
       }
     } catch (cause) {
       if (live.current && request === generation.current)
-        setError(cause instanceof Error ? cause.message : "Couldn't load comments");
+        setError(
+          classifyError(cause) === "forbidden" ? "You don't have access" : "Couldn't load comments",
+        );
     } finally {
       if (live.current && request === generation.current) setLoading(false);
     }
   }, [store]);
+  const newComment = draftKey(tasks.webId, `${taskUrl} comment`);
   useEffect(() => {
     live.current = true;
     void refresh();
     const focus = () => void refresh();
     window.addEventListener("focus", focus);
-    restored.add(focus);
+    panes.set(focus, newComment);
     return () => {
       live.current = false;
       ++generation.current;
       window.removeEventListener("focus", focus);
-      restored.delete(focus);
+      panes.delete(focus);
     };
-  }, [refresh]);
-  const newComment = draftKey(tasks.webId, `${taskUrl} comment`);
-  useSentDraft(newComment, () => void refresh());
+  }, [newComment, refresh]);
   /**
    * `left` is what to say if this fails once the task has closed. Changes to a stored comment are
    * conditional on the version shown, so those can be done `again`. A new one can't: it may have
@@ -245,6 +321,7 @@ function TaskCommentsPane({ store, taskUrl }: { store: TaskCommentStore; taskUrl
     try {
       await operation();
       if (live.current) await refresh();
+      else reloadComments(newComment);
       return true;
     } catch (cause) {
       const lost = (failure: unknown): Unsaved => ({
@@ -265,12 +342,7 @@ function TaskCommentsPane({ store, taskUrl }: { store: TaskCommentStore; taskUrl
             }),
       });
       leftUnsaved(lost(cause));
-      const message =
-        classifyError(cause) === "forbidden" || classifyError(cause) === "reauth"
-          ? "You don't have permission to do that"
-          : classifyError(cause) === "conflict"
-            ? "This comment changed; try again."
-            : failureMessage(cause);
+      const message = classifyError(cause) === "conflict" ? changedComment : failureMessage(cause);
       if (live.current) {
         await refresh();
         setError(message);
@@ -286,19 +358,22 @@ function TaskCommentsPane({ store, taskUrl }: { store: TaskCommentStore; taskUrl
     const restore = () =>
       void undo().then(
         () => {
-          for (const reload of restored) reload();
+          reloadComments(newComment);
         },
         (cause) =>
           toast.error(
             classifyError(cause) === "conflict"
               ? "This comment changed since, so it was not brought back"
-              : "Couldn't bring the comment back",
+              : classifyError(cause) === "forbidden"
+                ? "You don't have access"
+                : "Couldn't bring the comment back",
             classifyError(cause) === "conflict"
               ? undefined
               : { action: { label: "Try again", onClick: restore } },
           ),
       );
     toast.success("Deleted comment", {
+      description: "Once this message closes you can’t undo this. Comments don’t go to Trash.",
       duration: UNDO_WINDOW,
       action: { label: "Undo", onClick: restore },
     });
@@ -322,7 +397,7 @@ function TaskCommentsPane({ store, taskUrl }: { store: TaskCommentStore; taskUrl
   const visibleThreads = threads
     .map((thread) => ({ ...thread, replies: thread.replies.filter((reply) => !reply.deleted) }))
     .filter(({ root, replies }) => !root.deleted || replies.length > 0);
-  const conflict = error === "This comment changed; try again.";
+  const conflict = error === changedComment;
   const message = (comment: TaskComment, orphaned = false) => (
     <div key={comment.url} className="tsk-comment-message">
       <header>
@@ -334,6 +409,7 @@ function TaskCommentsPane({ store, taskUrl }: { store: TaskCommentStore; taskUrl
       {writable !== false && editing?.url === comment.url ? (
         <CommentForm
           label="Edit comment"
+          draft={draftKey(tasks.webId, `${taskUrl} edit ${comment.url}`)}
           initial={editing.text}
           submit={(text) =>
             act(() => store.edit(editing, text), wrote("edited comment", text), true)
@@ -445,6 +521,7 @@ function TaskCommentsPane({ store, taskUrl }: { store: TaskCommentStore; taskUrl
             {writable !== false && replying?.url === root.url && (
               <CommentForm
                 label="Reply"
+                draft={draftKey(tasks.webId, `${taskUrl} reply ${root.url}`)}
                 submit={(text) => act(() => store.reply(root, text), wrote("reply", text))}
                 cancel={cancel}
               />

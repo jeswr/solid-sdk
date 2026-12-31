@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3 Astra
 
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
@@ -8,6 +9,7 @@ import { NS, SCHED, SCHEMA } from "../../src/apps/tasks/lib/model/rdf";
 import { encodeRef } from "../../src/lib/refs";
 import { seedDemoSession } from "../demo-session";
 import { savedSnapshot } from "../demo-storage";
+import { hideKeyboard, keyboardOverlay } from "../touch";
 
 test.use({ locale: "en-GB" });
 test.beforeEach(async ({ page }) => {
@@ -79,6 +81,72 @@ async function accessible(page: Page) {
   ).toEqual([]);
   expect(await page.locator("body").evaluate((body) => body.scrollWidth <= innerWidth)).toBe(true);
 }
+
+test.describe("Comment drafts", () => {
+  test.use({ hasTouch: true });
+  test("replies stay with their threads and a comment edit survives closing the task", async ({
+    page,
+  }) => {
+    const { row } = await addTask(page, "Plan trip");
+    const open = () => row.getByRole("link", { name: "Plan trip", exact: true }).click();
+    await open();
+    const comments = page.getByRole("region", { name: "Comments", exact: true });
+    const comment = comments.getByRole("textbox", { name: "Comment", exact: true });
+    const reply = comments.getByRole("textbox", { name: "Reply", exact: true });
+    const edit = comments.getByRole("textbox", { name: "Edit comment", exact: true });
+    const thread = (text: string) => comments.locator(":scope > ol > li").filter({ hasText: text });
+    for (const question of ["Who is driving?", "Where shall we meet?"]) {
+      await comment.fill(question);
+      await comment.press("Control+Enter");
+      await expect(thread(question)).toBeVisible();
+      await expect(comment).toHaveValue("");
+    }
+    const first = thread("Who is driving?");
+    const second = thread("Where shall we meet?");
+    await first.getByRole("button", { name: "Reply" }).click();
+    await reply.fill("I can drive");
+    await second.getByRole("button", { name: "Reply" }).click();
+    await expect(reply).toHaveValue("");
+    await reply.fill("Meet at the station");
+    await first.getByRole("button", { name: "Edit", exact: true }).click();
+    const change = `${"Please bring your ticket.\n".repeat(20)}Who can drive?`;
+    await edit.fill(change);
+    await closeDetails(page);
+    await expect(comments).toBeHidden();
+    await open();
+    await first.getByRole("button", { name: "Edit", exact: true }).click();
+    await expect(edit).toHaveValue("Who is driving?");
+    await comments.getByRole("button", { name: "Use my draft" }).click();
+    await expect(edit).toHaveValue(change);
+    const save = comments.getByRole("button", { name: "Save", exact: true });
+    const phone = (page.viewportSize()?.width ?? 1280) < 768;
+    if (phone) {
+      await edit.focus();
+      const { visible } = await keyboardOverlay(page, 350);
+      await expect(async () => {
+        const field = await edit.boundingBox();
+        const action = await save.boundingBox();
+        if (!field || !action) throw new Error("Missing comment editor");
+        expect(field.y).toBeGreaterThanOrEqual(0);
+        expect(field.y + field.height).toBeLessThanOrEqual(action.y);
+        expect(action.y + action.height).toBeLessThanOrEqual(visible);
+      }).toPass({ timeout: 5_000 });
+    }
+    await save.click();
+    await expect(edit).toHaveCount(0);
+    if (phone) await hideKeyboard(page);
+    const changed = thread("Who can drive?");
+    await changed.getByRole("button", { name: "Reply" }).click();
+    await expect(reply).toHaveValue("I can drive");
+    await reply.press("Control+Enter");
+    await expect(changed.getByText("I can drive", { exact: true })).toBeVisible();
+    await second.getByRole("button", { name: "Reply" }).click();
+    await expect(reply).toHaveValue("Meet at the station");
+    await reply.press("Control+Enter");
+    await expect(second.getByText("Meet at the station", { exact: true })).toBeVisible();
+    await accessible(page);
+  });
+});
 
 test("sub-task progress, properties, exact RDF and focus return", async ({ page }) => {
   const { row, url } = await addTask(page, "Water plants");

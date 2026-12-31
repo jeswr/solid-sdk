@@ -286,6 +286,124 @@ describe("a reload before the original was changed", () => {
     return memory;
   }
   it.each([
+    ["closed tab", "copy reply"],
+    ["blocked storage", "pending mark"],
+  ])("recognises a project on the pod after a %s and a lost %s", async (storageState, step) => {
+    const memory = tab();
+    try {
+      if (storageState === "blocked storage") vi.stubGlobal("sessionStorage", undefined);
+      const { pod, store, home, task, root, reply, only } = await setup({
+        trashAttempts: trashAttempts(webId),
+      });
+      const second = await store.createTask(home, { title: "Pay rates", state: "open" });
+      pod.intercept = ({ method, url, body }) => {
+        if (method !== "PUT") return;
+        if (step === "copy reply" && url.startsWith(folder) && url.endsWith(".ttl")) {
+          pod.seed(url, body);
+          throw new TypeError("Tab closed after the copy arrived");
+        }
+        if (url === home.url) return refuse(503);
+      };
+      await expect(store.deleteProject(home, { trash: true })).rejects.toMatchObject({
+        status: step === "copy reply" ? 0 : 503,
+      });
+      expect(documents(pod)).toHaveLength(1);
+      const [address] = documents(pod);
+      expect((await store.readProject(home.url)).etag).toBe(home.etag);
+      expect(memory.size).toBe(storageState === "closed tab" ? 1 : 0);
+      memory.clear();
+      pod.intercept = undefined;
+      // A listing has no guaranteed order.
+      const first = pod.files.get(task.url);
+      if (!first) throw new Error("Missing first task");
+      pod.files.delete(task.url);
+      pod.files.set(task.url, first);
+      const later = new Date(+now + 90000);
+      const fresh = frameStore(pod, () => later);
+      await fresh.deleteProject(await fresh.readProject(home.url), { trash: true });
+      expect(documents(pod)).toEqual([address]);
+      const saved = await only();
+      expect(saved).toMatchObject({ deletedAt: later, tasks: 2, comments: 2 });
+      await fresh.restoreFromTrash(saved);
+      for (const doc of [home, task, second, root, reply])
+        expect(pod.files.has(doc.url)).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("uses the new snapshot after a failed copy and an edit to just one task", async () => {
+    const { pod, store, home, task, only } = await setup();
+    pod.intercept = ({ method, url }) =>
+      method === "PUT" && url.startsWith(folder) && url.endsWith(".ttl") ? refuse(507) : undefined;
+    await expect(store.deleteProject(home, { trash: true })).rejects.toMatchObject({ status: 507 });
+    pod.intercept = undefined;
+    await store.updateTask(task, (item) => {
+      item.title = "Revised amount";
+    });
+    pod.intercept = ({ method, url, body }) => {
+      if (method === "PUT" && url.startsWith(folder) && url.endsWith(".ttl")) {
+        pod.seed(url, body);
+        throw new TypeError("Closed");
+      }
+    };
+    await expect(store.deleteProject(home, { trash: true })).rejects.toMatchObject({ status: 0 });
+    pod.intercept = undefined;
+    const fresh = frameStore(pod);
+    await fresh.deleteProject(home, { trash: true });
+    await fresh.restoreFromTrash(await only());
+    expect((await fresh.readTask(task.url)).task.title).toBe("Revised amount");
+  });
+
+  it.each([
+    "owner",
+    "revision",
+    "address",
+    "content",
+    "phase",
+  ])("refuses a project copy whose %s changed before the mark", async (field) => {
+    const { pod, store, home, task, root } = await setup();
+    pod.intercept = ({ method, url }) =>
+      method === "PUT" && url === home.url ? refuse(503) : undefined;
+    await expect(store.deleteProject(home, { trash: true })).rejects.toMatchObject({ status: 503 });
+    pod.intercept = undefined;
+    const [address] = documents(pod);
+    if (!address) throw new Error("Missing copy");
+    const data = await pod.dataset(address);
+    const record = node(address, data);
+    const part = [...record.nodes(`${NS.DCT}hasPart`)].find(
+      (doc) => doc.iri(`${NS.DCT}source`) === task.url,
+    );
+    if (!part) throw new Error("Missing task");
+    if (field === "owner") record.setIri(`${NS.PROV}wasAttributedTo`, "https://other.test/#me");
+    if (field === "revision") part.setText(`${NS.SCHEDULING}cleanupEtag`, '"other"');
+    if (field === "address") {
+      const other = new URL("another.ttl", task.url).href;
+      part.setIri(`${NS.DCT}source`, other);
+      part.setText(
+        `${NS.RDF}value`,
+        await serialize(createTask(other, { title: "Another", state: "open" })),
+      );
+    }
+    if (field === "content") {
+      const changed = await pod.dataset(task.url);
+      node(task.task.id, changed).setText(`${NS.DCT}title`, "Not my task");
+      part.setText(`${NS.RDF}value`, await serialize(changed));
+    }
+    if (field === "phase") record.setText(`${NS.SCHEDULING}deletionState`, "deleted");
+    pod.seed(address, await serialize(data));
+    pod.requests.length = 0;
+    await expect(frameStore(pod).deleteProject(home, { trash: true })).rejects.toMatchObject({
+      status: field === "phase" ? 409 : 412,
+    });
+    expect(documents(pod)).toEqual([address]);
+    expect(
+      pod.mutations().every((r) => r.url === address && r.headers.get("If-None-Match") === "*"),
+    ).toBe(true);
+    for (const doc of [home, task, root]) expect(pod.files.has(doc.url)).toBe(true);
+  });
+
+  it.each([
     ["project", "copy reply"],
     ["project", "pending mark"],
     ["task", "copy reply"],

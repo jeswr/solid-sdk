@@ -156,6 +156,21 @@ function useTasksValue(session: PodSession) {
   const sharing = useMemo(() => new Map<string, TasksSharingAdapter>(), []);
   const snapshot = useSyncExternalStore(cache.subscribe, cache.getSnapshot, cache.getSnapshot);
   const online = useConnectionState() === "online";
+  // The demo goes offline with the browser too. Opening its edit queue
+  // can fail either at construction or later when IndexedDB answers.
+  const queue = offline.queueReady;
+  const [blocked, setBlocked] = useState<Promise<void>>();
+  useEffect(() => {
+    if (!queue) return;
+    let live = true;
+    void queue.catch(() => {
+      if (live) setBlocked(queue);
+    });
+    return () => {
+      live = false;
+    };
+  }, [queue]);
+  const needsConnection = !online && (!queue || queue === blocked);
   useEffect(() => {
     if (online) cache.readFailedAgain();
   }, [cache, online]);
@@ -287,6 +302,9 @@ function useTasksValue(session: PodSession) {
     () => ({
       cache,
       groupSession: session,
+      ...(needsConnection && {
+        offlineAddNotice: "This device can’t save tasks offline. Reconnect to add a task.",
+      }),
       webId: session.webId,
       storageUrl: session.storageUrl,
       sharingAvailable: supportsTasksSharing(session),
@@ -346,7 +364,7 @@ function useTasksValue(session: PodSession) {
       moveSection: cache.moveSection.bind(cache),
       deleteSection: cache.deleteSection.bind(cache),
     }),
-    [cache, session, sharing],
+    [cache, session, sharing, needsConnection],
   );
   const value = useMemo(() => ({ ...snapshot, ...actions }), [snapshot, actions]);
   const now = useCallback(() => ({ ...cache.getSnapshot(), ...actions }), [cache, actions]);

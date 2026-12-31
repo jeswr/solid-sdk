@@ -3,7 +3,10 @@
 /** Deleted tasks and projects: found in Trash, given back, or deleted for good. */
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { TaskStore } from "../../src/apps/tasks/lib/model/store";
+import { DEMO_ROOT, DEMO_WEBID } from "../../src/lib/demo-pod/constants";
 import { seedDemoSession } from "../demo-session";
+import { editSavedPod, savedPod } from "../demo-storage";
 
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
 test.beforeEach(async ({ page }) => {
@@ -153,6 +156,68 @@ test("a deleted project comes back with its tasks", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Garden");
   await expect(row(page, "Mend gate")).toHaveCount(1);
   await expect(row(page, "Sweep yard")).toHaveCount(1);
+});
+
+test("a new tab reuses the project copy made before deletion was marked", async ({ page }) => {
+  await page.goto("/tasks/inbox");
+  await newProject(page, "Garden");
+  await add(page, "Collect seeds");
+  const url = `${DEMO_ROOT}tasks/projects/garden.ttl`;
+  const folder = `${DEMO_ROOT}tasks/.trash/`;
+  const copies = async (tab: Page) =>
+    (await savedPod(tab))
+      .snapshot()
+      .resources.map(([key]) => key)
+      .filter((key) => key.startsWith(folder) && key.endsWith(".ttl"));
+  await expect
+    .poll(async () =>
+      (await savedPod(page))
+        .snapshot()
+        .resources.some(
+          ([key]) => key.startsWith(`${DEMO_ROOT}tasks/projects/garden/`) && key.endsWith(".ttl"),
+        ),
+    )
+    .toBe(true);
+  // Another tab saved the copy but closed before receiving its reply.
+  const pod = await savedPod(page);
+  const store = new TaskStore({
+    webId: DEMO_WEBID,
+    storage: DEMO_ROOT,
+    typeIndex: false,
+    ensurePrivateTasksAccess: async () => true,
+    fetch: async (input, init) => {
+      const response = await pod.fetch(input, init);
+      if (
+        init?.method === "PUT" &&
+        String(input).startsWith(folder) &&
+        String(input).endsWith(".ttl")
+      )
+        throw new TypeError("Tab closed");
+      return response;
+    },
+  });
+  await expect(
+    store.deleteProject(await store.readProject(url), { trash: true }),
+  ).rejects.toMatchObject({ status: 0 });
+  await editSavedPod(page, () => pod.snapshot());
+  const before = await copies(page);
+  expect(before).toHaveLength(1);
+  const address = page.url();
+  const context = page.context();
+  await page.close();
+  const next = await context.newPage();
+  await seedDemoSession(next);
+  await next.goto(address);
+  await expect(row(next, "Collect seeds")).toHaveCount(1);
+  await removeProject(next, "Garden");
+  await openTrash(next);
+  await expect(rows(next)).toHaveCount(1);
+  await expect(rows(next)).toContainText("Project with 1 task");
+  expect(await copies(next)).toEqual(before);
+  await trash(next).getByRole("button", { name: "Restore Garden", exact: true }).click();
+  await expect(trash(next)).toContainText("Trash is empty");
+  await (await sidebar(next)).getByRole("link", { name: /^Garden/ }).click();
+  await expect(row(next, "Collect seeds")).toHaveCount(1);
 });
 
 test("Undo brings the project and its tasks back at the same address", async ({ page }) => {

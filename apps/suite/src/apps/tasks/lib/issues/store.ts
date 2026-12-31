@@ -65,8 +65,8 @@ export class IssuesTaskStore extends TaskStore {
   isOpenedTracker(url: string): boolean {
     return this.opened.has(documentUrl(url));
   }
-  override async readProject(url: string): Promise<StoredProject> {
-    const project = await super.readProject(url);
+  override async readProject(url: string, previous?: StoredProject): Promise<StoredProject> {
+    const project = await super.readProject(url, previous);
     if (!isIssuesProject(project)) return project;
     project.tracker = new IssuesTracker(project.tracker.id, project.dataset, DataFactory);
     const container = project.tracker.stateStore as string;

@@ -18,7 +18,15 @@ import {
   TaskCommentStore,
 } from "./comments";
 import { InboxAclRecoveryError, ModelError, ProjectFolderError } from "./errors";
-import { listContainers, RdfIO, type Resource, readEach, requireEtag } from "./io";
+import {
+  accessRefused,
+  listContainers,
+  OFFLINE_ETAG,
+  RdfIO,
+  type Resource,
+  readEach,
+  requireEtag,
+} from "./io";
 import { TaskMove } from "./move";
 import {
   DataFactory,
@@ -35,10 +43,12 @@ import { createTask, type TaskDetails, TaskItem, taskDetails, validateTask } fro
 import { createTracker, TaskTracker } from "./tracker";
 import { cleanupEtag, type DeletedItem, documentIn, restoredTask } from "./trash";
 import {
+  changeTrashState,
   createOnce,
   matchesRestore,
   refusal,
   restoreRevision,
+  type SavedCopy,
   sameDocument,
   type TrashAttempts,
   type TrashContents,
@@ -64,8 +74,6 @@ function changedThread(comments: Resource[], snapshot: TrashContents["rest"]) {
 
 /** How long ago a task must have changed before its time of change identifies what it says. */
 const SETTLED_MS = 60_000;
-/** The start of the validator of a change still waiting on this device (`TasksOffline`). */
-const OFFLINE_ETAG = '"tasks-offline-';
 /**
  * Whether the tracker was only claimed since `mine` was read: a client that is setting it up saves
  * it again to take its revision, which moves `dct:modified` and says nothing new.
@@ -203,15 +211,15 @@ export class TaskStore {
       throw new ModelError(400, container ?? project.url);
     return container;
   }
-  private async trackerAt(url: string): Promise<StoredProject> {
-    const resource = await this.io.read(documentUrl(url));
+  private async trackerAt(url: string, previous?: StoredProject): Promise<StoredProject> {
+    const resource = await this.io.read(documentUrl(url), previous);
     const tracker = new TaskTracker(`${resource.url}#this`, resource.dataset, DataFactory);
     if (!tracker.isTracker) throw new TypeError("Expected a wf:Tracker.");
     return { ...resource, tracker };
   }
   /** Fails with `ProjectFolderError`, which carries the project, when its task folder is not its own. */
-  async readProject(url: string): Promise<StoredProject> {
-    const project = await this.trackerAt(url);
+  async readProject(url: string, previous?: StoredProject): Promise<StoredProject> {
+    const project = await this.trackerAt(url, previous);
     // Issues trackers may have no `wf:stateStore`; IssuesTaskStore resolves and checks theirs.
     if (!isIssuesProject(project)) this.taskFolder(project);
     return project;
@@ -293,9 +301,12 @@ export class TaskStore {
     }
     return projects.sort((a, b) => (a.tracker.position ?? 0) - (b.tracker.position ?? 0));
   }
-  private async readListedResource(url: string): Promise<Resource | undefined> {
+  private async readListedResource(
+    url: string,
+    previous?: Resource,
+  ): Promise<Resource | undefined> {
     try {
-      return await this.io.read(url);
+      return await this.io.read(url, previous);
     } catch (error) {
       // Registrations and container listings can outlive the resources they name.
       if (error instanceof ModelError && [404, 410].includes(error.status)) return undefined;
@@ -747,11 +758,16 @@ export class TaskStore {
     return tasks;
   }
   /** Tasks as last read, with the time of change their folder gave then. */
-  private readonly known = new Map<string, { item: StoredTask; modified: number }>();
+  private readonly known = new Map<string, { item: StoredTask; modified?: number }>();
+  /** A folder that was refused must be read afresh if access returns. */
+  forgetTaskList(folder: string) {
+    for (const url of this.known.keys()) if (url.startsWith(folder)) this.known.delete(url);
+  }
   /**
    * A task is read again only when its folder gives it another time of change than when it was
    * last read. Servers give that time in whole seconds, so one within the last minute says
-   * nothing yet: the task may change again in the same second.
+   * nothing yet: the task may change again in the same second. Without a reliable
+   * date, check each document's own version every time, even if the folder is unchanged.
    */
   private async listKnownTasks(stateStore: string): Promise<StoredTask[]> {
     const members = (await this.io.members(stateStore)).filter(({ url }) =>
@@ -768,21 +784,34 @@ export class TaskStore {
       const saved = dated
         ? await this.savedMember(url, modified).catch(() => undefined)
         : undefined;
-      const resource = saved ?? (await this.readListedResource(url));
+      const resource = saved ?? (await this.readListedResource(url, known?.item));
+      this.known.delete(url);
       if (!resource) return undefined;
-      const task = new TaskItem(`${resource.url}#it`, resource.dataset, DataFactory);
-      if (!task.isTask) return undefined;
-      const item = { ...resource, task };
+      const item =
+        resource === known?.item
+          ? known.item
+          : {
+              ...resource,
+              task: new TaskItem(`${resource.url}#it`, resource.dataset, DataFactory),
+            };
+      if (!item.task.isTask) return undefined;
       // A change that has yet to reach the pod is not what the folder's time describes.
-      if (!dated || resource.etag?.startsWith(OFFLINE_ETAG)) this.known.delete(url);
-      else if (saved || this.keepMember(url, modified)) this.known.set(url, { item, modified });
+      if (!resource.etag?.startsWith(OFFLINE_ETAG)) {
+        if (!dated) this.known.set(url, { item });
+        else if (saved || this.keepMember(url, modified)) this.known.set(url, { item, modified });
+      }
       return item;
     };
     const tasks: StoredTask[] = [];
+    let failure: PromiseRejectedResult | undefined;
     for (const result of await readEach(members, read)) {
-      if (result.status === "rejected") throw result.reason;
-      if (result.value) tasks.push(result.value);
+      if (result.status === "rejected") {
+        // A transient failure can leave the list visible. A refusal anywhere in it cannot.
+        if (accessRefused(result.reason)) throw result.reason;
+        failure ??= result;
+      } else if (result.value) tasks.push(result.value);
     }
+    if (failure) throw failure.reason;
     return tasks;
   }
   /** This device's own copy of a task that has not changed since `modified`, if it keeps any. */
@@ -1046,7 +1075,7 @@ export class TaskStore {
     const previous = pending ? marker.text(initializationOwner)?.split(":")[1] : undefined;
     let tasks: StoredTask[] | undefined;
     let threads: Awaited<ReturnType<TaskStore["projectComments"]>> | undefined;
-    let copy: Resource | undefined;
+    let copy: SavedCopy | undefined;
     const resuming = previous?.endsWith(".ttl");
     if (options.trash || previous) {
       tasks = await this.listTasks(container);
@@ -1081,6 +1110,47 @@ export class TaskStore {
     let reserved: Resource | undefined;
     try {
       reserved = await this.io.write(project.url, dataset, { etag: current.etag });
+      // The creator may still have an unacknowledged clean-up in flight.
+      // Only the winner of the tracker claim can renew the copy. Change
+      // its bytes so even content-based validators fence that clean-up.
+      if (copy?.recovered)
+        copy = await changeTrashState(this.io, copy, { phase: "deleting", claim });
+    } catch (error) {
+      try {
+        if (copy && reserved) {
+          // No DELETE ran. If the creator removed the unused copy first,
+          // release our own claim. Otherwise keep the link for Retry.
+          const saved = await this.io.optional(copy.url);
+          if (!saved) await this.io.write(project.url, current.dataset, { etag: reserved.etag });
+          else {
+            // Both the renewal reply and its first read-back can be lost.
+            // Release only our version, never a concurrent restore.
+            const record = node(copy.url, saved.dataset);
+            if (
+              saved.etag === copy.etag ||
+              (record.text(deletionState) === "deleting" &&
+                record.text(initializationOwner) === claim)
+            )
+              await this.trash.interrupt(saved);
+          }
+        } else if (copy) {
+          // Never interrupt a competing tab just because our mark lost.
+          const latest = await this.io.optional(project.url);
+          if (
+            latest &&
+            node(project.tracker.id, latest.dataset).text(initializationOwner) ===
+              marker.text(initializationOwner)
+          )
+            await this.trash.interrupt(copy);
+          else if (latest?.etag === current.etag && !copy.recovered)
+            await this.trash.unused(current, copy, error, latest);
+        }
+      } catch {
+        // Preserve the original failure when the pod is still unavailable.
+      }
+      throw error;
+    }
+    try {
       for (const item of tasks ?? (await this.listTasks(container)))
         await this.removeIfPresent(item.url, item.etag);
       await this.removeProjectComments(container, threads);
@@ -1093,13 +1163,7 @@ export class TaskStore {
         if (!copy || (await this.io.optional(project.url))) throw error;
       }
     } catch (error) {
-      if (copy) {
-        const tidy =
-          !reserved && !resuming
-            ? this.trash.unused(current, copy, error)
-            : this.trash.interrupt(copy);
-        await tidy.catch(() => {});
-      }
+      if (copy) await this.trash.interrupt(copy).catch(() => {});
       throw error;
     }
     if (copy) {

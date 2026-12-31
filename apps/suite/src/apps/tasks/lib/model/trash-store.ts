@@ -41,7 +41,7 @@ export function noCopy(error: unknown) {
 const ABANDONED_MS = 15 * 60 * 1000;
 
 export type TrashContents = NonNullable<Awaited<ReturnType<typeof readTrashCopy>>>;
-type SavedCopy = Resource & { fresh?: boolean };
+export type SavedCopy = Resource & { fresh?: boolean; recovered?: boolean };
 
 /** Restoring or purging a copy needs a conditional DELETE. If even the GET had no
  * usable validator, wait for the pod before giving up the original. */
@@ -60,7 +60,7 @@ export async function changeTrashState(
   io: RdfIO,
   copy: Resource,
   step:
-    | { phase: "deleting"; target?: Resource }
+    | { phase: "deleting"; target?: Resource; claim?: string }
     | { phase: "interrupted" | "purging"; settled?: boolean | undefined }
     | { phase: "restoring"; destination: string }
     | { phase: undefined; deletedAt?: Date; settled?: boolean | undefined },
@@ -68,7 +68,14 @@ export async function changeTrashState(
   const dataset = new Store([...copy.dataset]);
   const record = node(copy.url, dataset);
   record.setText(phaseKey, step.phase ?? (step.settled ? settledPhase : undefined));
-  record.setText(destinationKey, step.phase === "restoring" ? step.destination : undefined);
+  record.setText(
+    destinationKey,
+    step.phase === "restoring"
+      ? step.destination
+      : step.phase === "deleting"
+        ? step.claim
+        : undefined,
+  );
   if (!step.phase && step.deletedAt) record.setDate(`${NS.PROV}invalidatedAtTime`, step.deletedAt);
   // A conflict before sending any DELETE for these versions.
   if (step.phase === "interrupted" && step.settled)
@@ -167,6 +174,20 @@ export interface TrashAttempts {
 
 const copyId = (url: string) => url.slice(0, -4).split(/[./]/).pop() as string;
 
+/** Two tabs can lose the same create reply before the tracker names its copy.
+ * Changes to a task or comment need not change the tracker's own ETag. */
+async function projectCopyId(webId: string, documents: Resource[]) {
+  const versions = documents
+    .sort((a, b) => (a.url < b.url ? -1 : 1))
+    .map(({ url, etag }) => [url, etag]);
+  const input = new TextEncoder().encode(JSON.stringify([webId, versions]));
+  const digest = await crypto.subtle.digest("SHA-256", input);
+  const hash = Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  return `p-${hash}`;
+}
+
 /** One copy per deletion, even when the pod never answers a successful PUT or DELETE. */
 export class TrashStore {
   readonly folder: string;
@@ -244,8 +265,15 @@ export class TrashStore {
     const last = queued
       ? undefined
       : (this.attempts.get(main.url) ?? this.recovery?.read(main.url));
-    const retry = last?.etag === etag && !last.removed;
-    const attempt = retry ? last : { etag, id: this.uuid(), deletedAt: this.now() };
+    const isProject = project === main.url;
+    const snapshot = isProject ? await projectCopyId(this.webId, [main, ...rest]) : undefined;
+    // Honour an older tab's random identifier. With a snapshot identifier
+    // even a change confined to a task must start a new attempt.
+    const retry =
+      last?.etag === etag &&
+      !last.removed &&
+      (!isProject || !last.id.startsWith("p-") || last.id === snapshot);
+    const attempt = retry ? last : { etag, id: snapshot ?? this.uuid(), deletedAt: this.now() };
     const { id, deletedAt } = attempt;
     const url = this.folder + trashName(main.url, this.projects, id);
     if (!documentIn(url, this.folder)) throw new ModelError(400, url);
@@ -277,18 +305,31 @@ export class TrashStore {
       // A failed read-back is no refusal. Nor is a collision proof of a successful save.
       if (phase.committed) throw error;
       if (error instanceof ModelError && [409, 412].includes(error.status)) {
-        if (retry) {
+        if (retry || isProject) {
           const saved = await this.read(url);
+          const parts = new Map(saved.rest.map((doc) => [doc.url, doc]));
+          // A name is only a hint. Check all the original graphs and their
+          // revisions, even on pods that reuse ETags after restoring a file.
+          const matches = (document: Resource, stored?: DeletedDocument) =>
+            !!stored && document.etag === stored.etag && sameDocument(document, stored);
           if (
-            +saved.item.deletedAt === +deletedAt &&
-            sameDocument(saved.main, main) &&
+            (id === snapshot || +saved.item.deletedAt === +deletedAt) &&
+            node(url, saved.resource.dataset).iri(`${NS.PROV}wasAttributedTo`) === this.webId &&
+            matches(main, saved.main) &&
             rest.length === saved.rest.length &&
-            rest.every((doc) => saved.rest.some((part) => sameDocument(doc, part)))
-          )
-            // Only the matching attempt can recover a lost create response.
+            rest.every((doc) => matches(doc, parts.get(doc.url)))
+          ) {
+            if (isProject) {
+              // Only the tab which wins the tracker claim can renew the
+              // copy. Leave a restore or a completed deletion alone.
+              if (saved.item.phase !== "deleting" && saved.item.phase !== "interrupted")
+                throw new ModelError(409, url);
+              return { ...confirmedCopy(saved.resource), recovered: true };
+            }
             return saved.item.phase === "deleting"
               ? confirmedCopy(saved.resource)
               : this.resume(saved);
+          }
         }
         this.finish(main.url);
         throw error;
@@ -380,12 +421,8 @@ export class TrashStore {
   }
 
   /** A refused delete may be tidied up only after seeing the original still in place. */
-  async unused(original: Resource, copy: SavedCopy, error: unknown, observed?: Resource) {
-    if (
-      refusal(error) &&
-      copy.fresh &&
-      (observed ?? (await this.io.optional(original.url)))?.etag === original.etag
-    ) {
+  async unused(original: Resource, copy: SavedCopy, error: unknown, observed: Resource) {
+    if (refusal(error) && copy.fresh && observed.etag === original.etag) {
       this.finish(original.url);
       await this.drop(copy);
     } else await this.interrupt(copy);

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // Faults people met in everyday use of Tasks. Each test failed before its fix.
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
@@ -208,6 +209,46 @@ test.describe("signed in", () => {
     await expect(page.locator(".tsk-detail")).toHaveCount(0);
     await expect(row(page, "Fix the tap")).toBeVisible();
     await context.setOffline(false);
+  });
+
+  test("two offline demo tasks sync once on reconnect", async ({ page, context }) => {
+    await context.setOffline(true);
+    await add(page, "Buy milk", "Buy bread");
+    for (const title of ["Buy milk", "Buy bread"])
+      await expect(row(page, title)).toContainText("Waiting to sync");
+    await context.setOffline(false);
+    for (const title of ["Buy milk", "Buy bread"])
+      await expect(row(page, title)).not.toContainText("Waiting to sync");
+    await saved(page);
+    await page.reload();
+    for (const title of ["Buy milk", "Buy bread"]) await expect(row(page, title)).toHaveCount(1);
+  });
+
+  test("the demo explains blocked offline storage before typing", async ({ page, context }) => {
+    await page.addInitScript(() => {
+      const { open } = IDBFactory.prototype;
+      IDBFactory.prototype.open = function (name, version) {
+        if (name.startsWith("solid-offline-outbox:edits-"))
+          throw new DOMException("Storage blocked", "SecurityError");
+        return open.call(this, name, version);
+      };
+    });
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Your Inbox is empty" })).toBeVisible();
+    await context.setOffline(true);
+    await page.keyboard.press("q");
+    const input = page.getByRole("textbox", { name: "Task title", exact: true });
+    const warning = "This device can’t save tasks offline. Reconnect to add a task.";
+    await expect(input).toHaveAccessibleDescription(warning);
+    await expect(page.locator(".tsk-composer").getByText(warning)).toBeInViewport();
+    await input.fill("Order plants");
+    await context.setOffline(false);
+    await expect(input).toHaveAccessibleDescription("");
+    await expect(input).toHaveValue("Order plants");
+    await input.press("Enter");
+    await expect(input).toHaveValue("");
+    await input.press("Escape");
+    await expect(row(page, "Order plants")).toHaveCount(1);
   });
 
   // It said "Tasks resource request failed (0)."

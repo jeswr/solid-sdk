@@ -596,6 +596,10 @@ export class TasksOffline {
     }
   }
   readonly online = () => this.options.online();
+  /** Only this account's durable queue can accept a new task without a connection. */
+  get queueReady() {
+    return this.options.outbox()?.ready;
+  }
   private waiting(url: string, includeFailed = true) {
     return (
       this.options
@@ -929,7 +933,10 @@ export class TasksOffline {
       } catch (error) {
         const latest = newer();
         if (latest) return latest;
-        if (!cached || !networkError(error)) throw error;
+        // RdfIO retries a conditional read without the header first. Only
+        // that ordinary read can fall back to an older copy on this device.
+        if (!cached || !networkError(error) || new Headers(init?.headers).has("If-None-Match"))
+          throw error;
         this.unreached.add(url);
         if (this.options.edits && url.endsWith("/")) {
           const body = await this.overlay(url, cached.body);

@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 // @vitest-environment jsdom
 import {
   addReturned,
@@ -48,6 +49,9 @@ function query<T extends Element>(selector: string): T {
 }
 function input() {
   return query<HTMLTextAreaElement>(`textarea[placeholder="${TASK_PLACEHOLDER}"]`);
+}
+function pastedLines() {
+  return query<HTMLTextAreaElement>('textarea[aria-label="Pasted tasks"]');
 }
 async function type(text: string, field = input()) {
   await act(async () => {
@@ -367,6 +371,174 @@ describe("composer component with the real cache and model", () => {
     await type("Call today");
     await submit();
     expect(cache.getSnapshot().views).toHaveLength(1);
+  });
+  it("keeps an invalid list beside the draft through a reload and adds only the corrected lines", async () => {
+    const open = () =>
+      act(async () => root.render(createElement(Composer, { project: inbox, onClose: vi.fn() })));
+    const description = () => query<HTMLTextAreaElement>('textarea[aria-label="Description"]');
+    await open();
+    await type("Study tomorrow p1");
+    await type("With Jo", description());
+    const lines = "Pack\n  Call this week next Monday\nLeave";
+    await paste(lines);
+    expect(input().value).toBe("Study tomorrow p1");
+    expect(pastedLines().value).toBe(lines);
+    expect(query('[role="alert"]').textContent).toContain("Edit the text and try again");
+    await act(async () => root.render(null));
+    await open();
+    expect(input().value).toBe("Study tomorrow p1");
+    expect(description().value).toBe("With Jo");
+    expect(pastedLines().value).toBe(lines);
+    await type("Pack\n  tomorrow\nLeave", pastedLines());
+    await clickText("Add pasted tasks");
+    expect(query('[role="alert"]').textContent).toContain("Every task needs a title");
+    expect(pastedLines().value).toBe("Pack\n  tomorrow\nLeave");
+    expect(cache.getSnapshot().views).toHaveLength(0);
+    await type("Pack\n  Call Monday\nLeave", pastedLines());
+    await clickText("Add pasted tasks");
+    await act(() => vi.waitFor(() => expect(cache.getSnapshot().views).toHaveLength(3)));
+    expect(document.querySelector('[aria-label="Pasted tasks"]')).toBeNull();
+    expect(input().value).toBe("Study tomorrow p1");
+    await submit(inbox.url, 4);
+    const tasks = cache.getSnapshot().tasks[inbox.url]?.items.map(({ task }) => task) ?? [];
+    const parent = tasks.find(({ title }) => title === "Pack");
+    expect(parent?.id).toBeTruthy();
+    expect(tasks.find(({ title }) => title === "Call")?.parent).toBe(parent?.id);
+    expect(tasks.find(({ title }) => title === "Study")).toMatchObject({
+      allDay: "2026-11-02",
+      description: "With Jo",
+      priority: "high",
+    });
+    await act(async () => root.render(null));
+    await open();
+    expect(document.querySelector('[aria-label="Pasted tasks"]')).toBeNull();
+  });
+  it("keeps both the task and the list through a remount with tab storage full", async () => {
+    const open = () =>
+      act(async () => root.render(createElement(Composer, { project: inbox, onClose: vi.fn() })));
+    const blocks = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Full", "QuotaExceededError");
+    });
+    try {
+      await open();
+      await type("Write to Ben");
+      await type("Thank him", query<HTMLTextAreaElement>('textarea[aria-label="Description"]'));
+      await paste("Pack\n  tomorrow\nLeave");
+      expect(document.body.textContent).toContain("Copy them before leaving");
+      await act(async () => root.render(null));
+      await open();
+      expect(input().value).toBe("Write to Ben");
+      expect(query<HTMLTextAreaElement>('textarea[aria-label="Description"]').value).toBe(
+        "Thank him",
+      );
+      expect(pastedLines().value).toBe("Pack\n  tomorrow\nLeave");
+      expect(document.body.textContent).toContain("Copy them before leaving");
+      await clickText("Discard pasted tasks");
+      await clickText("Discard");
+      expect(input().value).toBe("Write to Ben");
+    } finally {
+      blocks.mockRestore();
+    }
+    await type("Write to Ben today");
+    await act(async () => root.render(null));
+    await open();
+    expect(input().value).toBe("Write to Ben today");
+    expect(document.querySelector('[aria-label="Pasted tasks"]')).toBeNull();
+    expect(document.body.textContent).not.toContain("before leaving");
+    await submit();
+  });
+  it("keeps more lines while a save is busy and only submits them on request", async () => {
+    const wait = Promise.withResolvers<void>();
+    const create = cache.store.createTask.bind(cache.store);
+    vi.spyOn(cache.store, "createTask").mockImplementationOnce(async (...args) => {
+      await wait.promise;
+      return create(...args);
+    });
+    const close = vi.fn();
+    await act(async () => root.render(createElement(Composer, { project: inbox, onClose: close })));
+    await paste("One\nTwo");
+    await paste("Three\nFour");
+    await paste("Five\n  Six");
+    expect(pastedLines().value).toBe("Three\nFour\nFive\n  Six");
+    await act(async () => {
+      wait.resolve();
+      await vi.waitFor(() => expect(cache.getSnapshot().views).toHaveLength(2));
+    });
+    await key("Escape");
+    expect(query('[role="alertdialog"]').textContent).toContain("pasted");
+    await clickText("Cancel");
+    expect(close).not.toHaveBeenCalled();
+    await act(async () => {
+      pastedLines().dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await act(() => vi.waitFor(() => expect(cache.getSnapshot().views).toHaveLength(6)));
+    expect(document.querySelector('[aria-label="Pasted tasks"]')).toBeNull();
+  });
+  it("discards the remaining lines without cancelling the task already being saved", async () => {
+    const wait = Promise.withResolvers<void>();
+    const create = cache.store.createTask.bind(cache.store);
+    const writes = vi.spyOn(cache.store, "createTask").mockImplementationOnce(async (...args) => {
+      await wait.promise;
+      return create(...args);
+    });
+    const close = vi.fn();
+    await act(async () => root.render(createElement(Composer, { project: inbox, onClose: close })));
+    await paste("One\nTwo\nThree");
+    await vi.waitFor(() => expect(writes).toHaveBeenCalledTimes(1));
+    await key("Escape");
+    expect(query('[role="alertdialog"]').textContent).toContain("task being saved");
+    await clickText("Discard");
+    expect(close).toHaveBeenCalledOnce();
+    await act(async () => {
+      root.render(null);
+      wait.resolve();
+      await vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([]));
+    });
+    expect(writes).toHaveBeenCalledTimes(1);
+    expect(cache.getSnapshot().views.map(({ title }) => title)).toEqual(["One"]);
+    await act(async () => root.render(createElement(Composer, { project: inbox, onClose: close })));
+    expect(document.querySelector('[aria-label="Pasted tasks"]')).toBeNull();
+  });
+  it("does not restart a discarded batch from a previous Retry message", async () => {
+    const close = vi.fn();
+    await act(async () => root.render(createElement(Composer, { project: inbox, onClose: close })));
+    pod.intercept = (request) =>
+      request.method === "PUT" ? new Response(null, { status: 507 }) : undefined;
+    await paste("One\nTwo");
+    expect(document.body.textContent).toContain("Added 0 of 2 tasks.");
+    const retry = failures.mock.calls[0]?.[1];
+    if (!retry) throw new Error("Missing toast retry");
+    await key("Escape");
+    await clickText("Discard");
+    await act(async () => root.render(null));
+    pod.intercept = undefined;
+    const writes = vi.spyOn(cache.store, "createTask");
+    await act(async () => retry());
+    expect(writes).not.toHaveBeenCalled();
+    expect(cache.getSnapshot().views).toHaveLength(0);
+    expect(await cache.store.listTasks(inbox.tracker.stateStore as string)).toEqual([]);
+  });
+  it("keeps the lines on cancelling a long paste and can discard them alone", async () => {
+    const close = vi.fn();
+    await act(async () => root.render(createElement(Composer, { project: inbox, onClose: close })));
+    await type("Call Mum");
+    const lines = "One\nTwo\nThree\nFour\nFive\nSix";
+    await paste(lines);
+    await clickText("Cancel");
+    expect(pastedLines().value).toBe(lines);
+    await clickText("Discard pasted tasks");
+    await clickText("Discard");
+    expect(document.querySelector('[aria-label="Pasted tasks"]')).toBeNull();
+    expect(input().value).toBe("Call Mum");
+    expect(close).not.toHaveBeenCalled();
+    expect(cache.getSnapshot().views).toHaveLength(0);
   });
   it("releases removed due tokens when their text changes", async () => {
     await act(async () =>
@@ -726,6 +898,75 @@ describe("composer component with the real cache and model", () => {
     await open("again");
     expect(input().value).toBe("");
     expect(description().value).toBe("");
+  });
+  it("keeps different quick-add drafts separately when tab storage never opens", async () => {
+    const open = (key: string, title?: string) =>
+      act(async () =>
+        root.render(
+          createElement(Composer, {
+            key,
+            project: inbox,
+            modal: true,
+            onClose: vi.fn(),
+            given: title ? { title, description: "" } : undefined,
+          }),
+        ),
+      );
+    const blocked = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Storage blocked", "SecurityError");
+    });
+    try {
+      await open("first", "Call Jo");
+      await type("Call Jo back");
+      await open("second", "Order plants");
+      await type("Order three plants");
+      await open("check first");
+      expect(input().value).toBe("Call Jo back");
+      await submit();
+      await open("check second");
+      expect(input().value).toBe("Order three plants");
+      await submit(inbox.url, 2);
+      await open("finished");
+      expect(input().value).toBe("");
+    } finally {
+      blocked.mockRestore();
+    }
+  });
+  it("keeps words from an earlier failed save behind the next task with tab storage full", async () => {
+    const wait = Promise.withResolvers<void>();
+    const create = vi.spyOn(cache.store, "createTask").mockImplementationOnce(async () => {
+      await wait.promise;
+      throw new Error("Write failed");
+    });
+    const open = (key: string) =>
+      act(async () =>
+        root.render(createElement(Composer, { key, project: inbox, onClose: vi.fn() })),
+      );
+    const full = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Full", "QuotaExceededError");
+    });
+    try {
+      await open("start");
+      await type("First task");
+      await act(async () => query<HTMLFormElement>("form.tsk-composer").requestSubmit());
+      await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+      await type("Next task");
+      await act(async () => {
+        wait.resolve();
+        await vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([]));
+      });
+      await open("check next");
+      expect(input().value).toBe("Next task");
+      await submit();
+      await open("check first");
+      expect(input().value).toBe("First task");
+      await type("First task amended");
+      await submit(inbox.url, 2);
+      await open("finished");
+      expect(input().value).toBe("");
+    } finally {
+      full.mockRestore();
+    }
   });
   it("recovers each edited suggestion once even if the next one is edited after storage recovers", async () => {
     const open = (key: string, title?: string) =>

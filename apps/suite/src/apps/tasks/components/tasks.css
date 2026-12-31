@@ -1,4 +1,5 @@
 /* AUTHORED-BY Codex GPT-6 */
+/* AUTHORED-BY GPT-6.3 Astra */
 .tsk-colour-popover {
   width: 244px;
 }
@@ -141,7 +142,6 @@
   background: var(--surface-2);
 }
 .tsk-section-header .suite-label,
-.tsk-inline-edit .suite-label,
 .tsk-view-header h1 .suite-label {
   position: absolute;
   width: 1px;
@@ -512,6 +512,22 @@
   flex: 1;
   min-width: 0;
 }
+.tsk-inline-edit,
+.tsk-new-project {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  scroll-margin-block: 8px;
+}
+:is(.tsk-inline-edit, .tsk-new-project) :is(input, p) {
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+html[data-phone-keyboard]
+  .suite-sheet-left:has(.tsk-sidebar :is(.tsk-inline-edit, .tsk-new-project):focus-within) {
+  inset-block: var(--keyboard-offset, 0px) var(--keyboard-inset, 0px);
+}
 .tsk-context-title {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -814,6 +830,20 @@
 .tsk-composer-note {
   margin: 0;
 }
+.tsk-paste-review {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: 8px;
+  min-width: 0;
+}
+.tsk-paste-review > :is(p, textarea) {
+  width: 100%;
+}
+.tsk-paste-review textarea {
+  field-sizing: fixed;
+  max-height: 10rem;
+}
 .tsk-composer-popover {
   display: grid;
   gap: 12px;
@@ -859,8 +889,26 @@
 .tsk-composer-sheet {
   max-height: 90dvh;
   overflow-y: auto;
+  scroll-padding-block-end: 76px;
   padding: 20px 16px calc(20px + env(safe-area-inset-bottom, 0px));
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+/* The keyboard can cover the bottom of the layout viewport or pan it up. */
+html[data-phone-keyboard] .tsk-composer-sheet {
+  bottom: var(--keyboard-inset, 0px);
+  max-height: calc(100dvh - var(--keyboard-inset, 0px) - var(--keyboard-offset, 0px));
+  padding-block: 12px;
+}
+.tsk-composer-sheet .tsk-composer {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+.tsk-composer-sheet .tsk-composer-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--surface);
 }
 .tsk-composer-sheet .tsk-composer,
 .tsk-composer-dialog .tsk-composer {

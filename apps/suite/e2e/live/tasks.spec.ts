@@ -3,6 +3,7 @@
 // AUTHORED-BY GPT-6.3 Astra
 // Tasks where the server matters: two people in one project, and changes made offline.
 import { type Locator, type Page, test } from "@playwright/test";
+import { NS, node, parse, serialize } from "../../src/apps/tasks/lib/model/rdf";
 import { markKnownGap } from "./known-gaps";
 import {
   expect,
@@ -156,6 +157,94 @@ test.describe("two people in one project", () => {
     });
     await theirs.close();
     await page.close();
+  });
+
+  test("Tasks checks undated shared tasks and shows a rename without reloading", async () => {
+    test.slow();
+    const page = await alice.context.newPage();
+    await newProject(page, "Garden club");
+    await add(page, "Fetch pots");
+    await add(page, "Water the peas");
+    const theirs = await shareWithBob(page);
+    try {
+      await expect(task(theirs, "Water the peas")).toBeVisible();
+      await settled(theirs);
+      const url = await theirs
+        .locator("main [data-task-url]")
+        .filter({ hasText: "Water the peas" })
+        .getAttribute("data-task-url");
+      if (!url) throw new Error("Missing shared task");
+      const folder = new URL(".", url).href;
+      // Keep the real server's membership and permissions. Remove just the
+      // optional dates from Bob's listings, never from the tasks themselves.
+      let listings = 0;
+      await theirs.route(folder, async (route) => {
+        if (route.request().method() !== "GET") return route.continue();
+        const response = await route.fetch({ maxRedirects: 0 });
+        if (!response.ok()) return route.fulfill({ response });
+        const headers = response.headers();
+        const data = await parse(folder, await response.text(), headers["content-type"]);
+        for (const member of node(folder, data).iris(`${NS.LDP}contains`)) {
+          node(member, data).clear(`${NS.DCT}modified`);
+          node(member, data).clear(`${NS.POSIX}mtime`);
+        }
+        delete headers["content-length"];
+        delete headers["content-encoding"];
+        delete headers.etag;
+        listings++;
+        await route.fulfill({
+          response,
+          headers,
+          contentType: "text/turtle",
+          body: await serialize(data),
+        });
+      });
+      await theirs.bringToFront();
+      const check = await theirs.waitForRequest(
+        (request) =>
+          listings > 0 &&
+          request.url() === url &&
+          request.method() === "GET" &&
+          !!request.headers()["if-none-match"],
+        { timeout: 30_000 },
+      );
+      expect(check.headers()["if-none-match"]).toMatch(/^".+"$/);
+      await rename(page, "Fetch pots", "Fetch seed trays");
+      await settled(page);
+      await theirs.bringToFront();
+      await expect(task(theirs, "Fetch seed trays")).toBeVisible({ timeout: 30_000 });
+      await expect(task(theirs, "Fetch pots")).toHaveCount(0);
+      await expect(task(theirs, "Water the peas")).toBeVisible();
+      await test.step("a refusal on the next check hides the list until access returns", async () => {
+        await task(theirs, "Water the peas").click();
+        const title = details(theirs).getByRole("textbox", { name: "Task title", exact: true });
+        await expect(title).toHaveValue("Water the peas");
+        const denied = theirs.waitForResponse(
+          (response) => response.url() === url && response.status() === 403,
+          { timeout: 30_000 },
+        );
+        await theirs.route(url, async (route) => {
+          if (route.request().method() !== "GET") return route.continue();
+          const response = await route.fetch({ maxRedirects: 0 });
+          await route.fulfill({ response, status: 403, body: "" });
+        });
+        await denied;
+        const message = details(theirs).locator('[data-category="forbidden"]');
+        await expect(message).toContainText("You don't have access");
+        await expect(title).toHaveCount(0);
+        await message.getByRole("button", { name: "Close", exact: true }).click();
+        await expect(details(theirs)).toHaveCount(0);
+        const warning = theirs.locator('main [data-category="forbidden"]');
+        await expect(warning).toContainText("You don't have access", { timeout: 5_000 });
+        await expect(task(theirs, "Water the peas")).toHaveCount(0);
+        await theirs.unroute(url);
+        await warning.getByRole("button", { name: "Retry", exact: true }).click();
+        await expect(task(theirs, "Water the peas")).toBeVisible();
+      });
+    } finally {
+      await theirs.close();
+      await page.close();
+    }
   });
 
   test("Tasks: an offline edit that conflicts with the other person's asks, and Keep both loses neither", async () => {

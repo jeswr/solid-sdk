@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3 Astra
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
+import { hideKeyboard, keyboardOverlay } from "../touch";
 
 test.beforeEach(async ({ page }) => {
   await page.route("**/__tasks-test-reset", (route) =>
@@ -32,6 +34,57 @@ async function sidebar(page: Page) {
   }
   return page.getByRole("navigation", { name: "Tasks", exact: true });
 }
+
+test.describe("Project names", () => {
+  test.use({ hasTouch: true });
+  test("the sidebar buttons create and rename a project without losing a draft", async ({
+    page,
+  }) => {
+    await page.goto("/tasks/inbox");
+    await expect(
+      page.getByRole("heading", { name: "Your Inbox is empty", exact: true }),
+    ).toBeVisible();
+    const nav = await sidebar(page);
+    await nav.getByRole("button", { name: "New project", exact: true }).click();
+    await nav.getByRole("textbox", { name: "New project name", exact: true }).fill("Plants");
+    await nav.getByRole("button", { name: "Create", exact: true }).click();
+    const title = page.getByRole("heading", { level: 1 });
+    await expect(title).toContainText("Plants");
+    async function rename() {
+      const open = await sidebar(page);
+      await open.getByRole("button", { name: "Project actions for Plants" }).press("ArrowDown");
+      await page.getByRole("menuitem", { name: "Rename", exact: true }).press("Enter");
+      return open.getByRole("form", { name: "Rename project" });
+    }
+    const first = await rename();
+    await first.getByRole("textbox", { name: "Project name" }).fill("Garden");
+    await page.reload();
+    await expect(title).toContainText("Plants");
+    const form = await rename();
+    const input = form.getByRole("textbox", { name: "Project name" });
+    await expect(input).toHaveValue("Garden");
+    const save = form.getByRole("button", { name: "Save", exact: true });
+    const phone = (page.viewportSize()?.width ?? 1280) < 768;
+    if (phone) {
+      await input.focus();
+      const { visible } = await keyboardOverlay(page, 345);
+      await expect(async () => {
+        const field = await input.boundingBox();
+        const action = await save.boundingBox();
+        if (!field || !action) throw new Error("Missing project name form");
+        expect(field.y).toBeGreaterThanOrEqual(0);
+        expect(action.y + action.height).toBeLessThanOrEqual(visible);
+      }).toPass({ timeout: 5_000 });
+    }
+    await save.click();
+    await expect(form).toBeHidden();
+    if (phone) await hideKeyboard(page);
+    await expect(nav.getByRole("link", { name: "Garden", exact: true })).toBeVisible();
+    if ((page.viewportSize()?.width ?? 1280) < 1024) await page.keyboard.press("Escape");
+    await page.reload();
+    await expect(title).toContainText("Garden");
+  });
+});
 
 test("nests projects and operates the sidebar tree with the keyboard across reloads", async ({
   page,

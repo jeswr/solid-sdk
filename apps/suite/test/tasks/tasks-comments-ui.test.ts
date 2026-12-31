@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { TaskComments } from "../../src/apps/tasks/components/detail/comments";
 import { TaskCommentStore } from "../../src/apps/tasks/lib/model/comments";
@@ -85,9 +86,12 @@ async function setup() {
 async function undoDelete() {
   const [message, options] = vi.mocked(toast.success).mock.lastCall as unknown as [
     string,
-    { action: { label: string; onClick: () => void } },
+    { description: string; action: { label: string; onClick: () => void } },
   ];
   expect([message, options.action.label]).toEqual(["Deleted comment", "Undo"]);
+  expect(options.description).toBe(
+    "Once this message closes you can’t undo this. Comments don’t go to Trash.",
+  );
   await act(async () => options.action.onClick());
 }
 describe("task comment UI", () => {
@@ -277,6 +281,59 @@ describe("task comment UI", () => {
     }
     sessionStorage.clear();
   });
+  it.each([
+    { blocked: false, replacement: "" },
+    { blocked: true, replacement: "" },
+    { blocked: true, replacement: "A later reply" },
+  ])("shows a late reply once after reopening, with storage blocked $blocked and new words '$replacement'", async ({
+    blocked,
+    replacement,
+  }) => {
+    const fixture = await setup();
+    await fixture.comments.create("Question");
+    const first = await fixture.render();
+    await settle();
+    if (blocked) {
+      const full = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
+        throw new Error("Storage full");
+      });
+      onTestFinished(() => full.mockRestore());
+    }
+    await click(button("Reply"));
+    await type("Just once", "Reply");
+    const gate = deferred<undefined>();
+    let writes = 0;
+    fixture.pod.intercept = (request) => {
+      if (request.method === "PUT" && request.url.startsWith(fixture.comments.container)) {
+        writes++;
+        return gate.promise;
+      }
+    };
+    await shortcut("Reply");
+    await first.unmount();
+    const { host } = await fixture.render();
+    await settle();
+    await click(button("Reply"));
+    expect(field("Reply").value).toBe("Just once");
+    const form = field("Reply").closest("form") as HTMLFormElement;
+    expect(button("Reply", form).disabled).toBe(true);
+    await shortcut("Reply");
+    if (replacement) await type(replacement, "Reply");
+    await act(() => gate.resolve(undefined));
+    await act(() =>
+      vi.waitFor(() => {
+        expect(
+          [...host.querySelectorAll(".tsk-comment-message > p")].map((p) => p.textContent),
+        ).toEqual(["Question", "Just once"]);
+        expect(field("Reply").value).toBe(replacement);
+        expect(button("Reply", form).disabled).toBe(!replacement);
+      }),
+    );
+    expect(writes).toBe(1);
+    expect((await fixture.comments.list())[0]?.replies.map(({ text }) => text)).toEqual([
+      "Just once",
+    ]);
+  });
   it("ignores another task's comment being saved", async () => {
     const fixture = await setup();
     await fixture.render();
@@ -313,10 +370,8 @@ describe("task comment UI", () => {
     await shortcut();
     await settle();
     expect(field().value).toBe("Draft");
-    expect(toast.error).toHaveBeenCalledWith("You don't have permission to do that");
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
-      "You don't have permission",
-    );
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith("You don't have access");
+    expect(host.querySelector('[role="alert"] p')?.textContent).toBe("You don't have access");
     fixture.pod.intercept = undefined;
     await click(button("Comment"));
     await settle();
@@ -343,8 +398,8 @@ describe("task comment UI", () => {
       before,
     );
     expect(field("Edit comment").value).toBe("My draft");
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
-      "This comment changed; try again.",
+    expect(host.querySelector('[role="alert"] p')?.textContent).toBe(
+      "This comment changed. Reload to see the latest version.",
     );
     expect((await fixture.comments.list())[0]?.root.text).toBe("Remote edit");
     await click(button("Reload"));
@@ -353,6 +408,107 @@ describe("task comment UI", () => {
     expect(host.textContent).toContain("Remote edit");
     await click(button("Edit"));
     expect(field("Edit comment").value).toBe("Remote edit");
+    expect(host.textContent).toContain("My draft");
+    expect(button("Save").disabled).toBe(true);
+    await click(button("Use my draft"));
+    expect(field("Edit comment").value).toBe("My draft");
+    expect((await fixture.comments.list())[0]?.root.text).toBe("Remote edit");
+    await click(button("Save"));
+    await settle();
+    expect((await fixture.comments.list())[0]?.root.text).toBe("My draft");
+    await click(button("Edit"));
+    expect(host.textContent).not.toContain("Use my draft");
+  });
+
+  it("keeps a comment on Escape and a separate reply for each thread across reopening", async () => {
+    const fixture = await setup();
+    await fixture.comments.create("Question one");
+    await fixture.comments.create("Question two");
+    const first = await fixture.render();
+    await settle();
+    function reply(question: string) {
+      const thread = [...document.querySelectorAll(".tsk-comments > ol > li")].find((item) =>
+        item.textContent?.includes(question),
+      );
+      if (!thread) throw new Error("Thread missing");
+      return button("Reply", thread);
+    }
+    await type("A separate thought");
+    await act(() =>
+      field().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
+    );
+    expect(field().value).toBe("A separate thought");
+    await click(reply("Question one"));
+    await type("First answer", "Reply");
+    await click(reply("Question two"));
+    expect(field("Reply").value).toBe("");
+    await type("Second answer", "Reply");
+    await click(button("Cancel"));
+    await first.unmount();
+    await fixture.render();
+    await settle();
+    await click(reply("Question one"));
+    expect(field("Reply").value).toBe("First answer");
+    await shortcut("Reply");
+    await settle();
+    await click(reply("Question one"));
+    expect(field("Reply").value).toBe("");
+    await click(reply("Question two"));
+    expect(field("Reply").value).toBe("Second answer");
+    await shortcut("Reply");
+    await settle();
+    expect(field().value).toBe("A separate thought");
+    await shortcut();
+    await settle();
+    const threads = await fixture.comments.list();
+    expect(threads).toHaveLength(3);
+    for (const [question, answer] of [
+      ["Question one", "First answer"],
+      ["Question two", "Second answer"],
+    ]) {
+      const entry = threads.find(({ root }) => root.text === question);
+      expect(entry?.replies.map(({ text }) => text)).toEqual([answer]);
+    }
+  });
+
+  it("keeps a reply when switching to an edit with tab storage blocked", async () => {
+    const fixture = await setup();
+    await fixture.comments.create("Plans");
+    const first = await fixture.render();
+    await settle();
+    const blocked = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("Storage full");
+    });
+    onTestFinished(() => blocked.mockRestore());
+    await click(button("Reply"));
+    await type("Bring a coat", "Reply");
+    await click(button("Edit"));
+    await type("New plans", "Edit comment");
+    await first.unmount();
+    await fixture.render();
+    await settle();
+    await click(button("Edit"));
+    expect(field("Edit comment").value).toBe("Plans");
+    await click(button("Discard draft"));
+    expect(field("Edit comment").value).toBe("Plans");
+    await click(button("Cancel"));
+    await click(button("Reply"));
+    expect(field("Reply").value).toBe("Bring a coat");
+    await shortcut("Reply");
+    await settle();
+    await click(button("Reply"));
+    expect(field("Reply").value).toBe("");
+    expect((await fixture.comments.list())[0]?.replies.map(({ text }) => text)).toEqual([
+      "Bring a coat",
+    ]);
+  });
+  it("shows an access refusal on opening the comments", async () => {
+    const fixture = await setup();
+    fixture.pod.intercept = (request) =>
+      request.url === fixture.comments.container ? new Response(null, { status: 403 }) : undefined;
+    const { host } = await fixture.render();
+    await settle();
+    expect(host.querySelector('[role="alert"] p')?.textContent).toBe("You don't have access");
   });
 
   it("disables every Edit button while an editor is open so a changed draft cannot switch comments", async () => {

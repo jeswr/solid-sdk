@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { Button, EmptyState } from "@jeswr/suite-ui";
 import { useConnectionState } from "../../../shell/sync/connection-state";
@@ -20,11 +21,15 @@ const retry = (
 
 /** In place of "Your Inbox is empty", or above the tasks added here meanwhile. */
 export function UnreadTasks({ empty, add = focusAddTask }: { empty: boolean; add?: () => void }) {
+  const { offlineAddNotice } = useTasks();
   if (empty)
     return (
       <EmptyState
         title={TITLE}
-        body="They aren't saved on this device yet. You can still add a task, and it is sent to your pod later."
+        body={
+          offlineAddNotice ??
+          "They aren't saved on this device yet. You can still add a task, and it is sent to your pod later."
+        }
         primaryAction={
           <Button className="tsk-empty-add" onClick={() => add()}>
             Add task

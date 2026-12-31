@@ -20,7 +20,6 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-  EditableText,
   IconButton,
   Input,
   toast,
@@ -41,10 +40,12 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { memo, type ReactNode, useId, useRef, useState } from "react";
+import { memo, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import { normalizePathname, useRoutePathname } from "@/lib/route-params";
 import { useHiddenSharedItems } from "@/lib/shared/hidden";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
+import { keepKeyboard } from "@/shell/phone/keyboard";
 import { useNeedsConnection } from "../../../shell/sync/requires-online";
 import { dueDate, isOverdue, localDay } from "../lib/format/due";
 import { isIssuesProject } from "../lib/issues/model";
@@ -56,9 +57,19 @@ import { projectCounts } from "../lib/views/counts";
 import { labelColour, projectLabels } from "../lib/views/label-colours";
 import { openAddTask } from "../state/add-focus";
 import { useNow } from "../state/clock";
+import { failureMessage } from "../state/offline";
 import { useTasksPreferences } from "../state/preferences";
+import {
+  draftKey,
+  dropSentDraft,
+  readDraft,
+  useKeepDraft,
+  useSentDraft,
+  writeDraft,
+} from "../state/session-draft";
 import { useTaskData } from "../state/task-data";
-import { useTasks, useTasksNow } from "../state/tasks-context";
+import { type TasksContextValue, useTasks, useTasksNow } from "../state/tasks-context";
+import { showPhoneForm } from "../state/use-phone";
 import { useCalendarExchange } from "./calendar-exchange/calendar-exchange";
 import { DeleteCompletedDialog, DeleteCompletedMenuItem } from "./delete-completed";
 import "./calendar-exchange/calendar-exchange.css";
@@ -111,6 +122,164 @@ function ProjectDropItem({
   );
 }
 
+/** The drawer can close while a project is being created. A second press, even after
+ * reopening it, must use the same reservation if the first reply didn't arrive. */
+function prepareCreation(cache: TasksContextValue["cache"], title: string) {
+  let failure: unknown;
+  const create = cache.prepareProjectCreate(title, undefined, (error) => {
+    failure = error;
+  });
+  return { title, create, failure: () => failure };
+}
+const creations = new WeakMap<TasksContextValue["cache"], ReturnType<typeof prepareCreation>>();
+
+/** One submission path for Enter and the button. Keep the field until the name is confirmed. */
+function ProjectNameForm({
+  project,
+  close,
+  created,
+}: {
+  project?: StoredProject;
+  close: () => void;
+  created?: (project: StoredProject, from: string) => void;
+}) {
+  const tasks = useTasks();
+  const { cache } = tasks;
+  const connection = useNeedsConnection();
+  const offline = !project && connection.disabled;
+  const key = draftKey(tasks.webId, project ? `${project.url} rename` : "new project");
+  const current = project?.tracker.title ?? "";
+  const [opened] = useState(() => readDraft(key, cache));
+  const [base] = useState(opened.base ?? current);
+  const [value, setValue] = useState(opened.title ?? current);
+  const [error, setError] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
+  const kept = useKeepDraft(key, value && value !== base ? { title: value, base } : {}, cache);
+  useEffect(() => (kept ? undefined : warnBeforeLeaving()), [kept]);
+  useSentDraft(key, close);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      field.current?.focus();
+      field.current?.select();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  const save = async () => {
+    const title = value.trim();
+    if (!title || saving || offline) return;
+    setError(undefined);
+    setSaving(true);
+    const from = normalizePathname(window.location.pathname);
+    let saved: StoredProject | undefined;
+    let failure: unknown;
+    try {
+      if (project) {
+        saved = await cache.updateProject(
+          project,
+          (tracker) => {
+            tracker.title = title;
+          },
+          undefined,
+          (cause) => {
+            failure = cause;
+          },
+        );
+      } else {
+        let attempt = creations.get(cache);
+        if (attempt?.title !== title) {
+          attempt = prepareCreation(cache, title);
+          creations.set(cache, attempt);
+        }
+        saved = await attempt.create();
+        failure = attempt.failure();
+        if (saved && creations.get(cache) === attempt) creations.delete(cache);
+      }
+    } catch (cause) {
+      failure = cause;
+    }
+    if (tasks.groupSession?.active?.() === false) return;
+    setSaving(false);
+    if (saved) {
+      if (field.current) {
+        writeDraft(key, {}, cache);
+        close();
+        created?.(saved, from);
+      } else {
+        dropSentDraft(key, { title: value }, cache);
+        if (!project) toast.success(`Created '${title}'`);
+      }
+    } else if (field.current) {
+      setError(failureMessage(failure));
+      field.current.focus();
+    } else toast.error(failureMessage(failure));
+  };
+  return (
+    <form
+      ref={showPhoneForm}
+      className={project ? "tsk-inline-edit" : "tsk-new-project"}
+      aria-label={project ? "Rename project" : "New project"}
+      onSubmit={(event) => {
+        event.preventDefault();
+        // The drawer must stay open until we know whether the save succeeded.
+        event.stopPropagation();
+        void save();
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!saving && kept) close();
+      }}
+    >
+      <Input
+        dir="auto"
+        ref={field}
+        placeholder="Project name"
+        aria-label={project ? "Project name" : "New project name"}
+        value={value}
+        readOnly={saving}
+        onChange={(event) => {
+          setValue(event.target.value);
+          setError(undefined);
+        }}
+      />
+      {offline ? (
+        <p role="status">Reconnect to create a project.</p>
+      ) : !saving &&
+        current !== base &&
+        current !== value.trim() &&
+        error !== "You don't have access" ? (
+        <p role="alert">The name changed to ‘{current}’. Save to use your name instead.</p>
+      ) : error ? (
+        <p role="alert">{error}</p>
+      ) : null}
+      {!kept && <p role="status">This tab can’t keep the name. Save or copy it before leaving.</p>}
+      <Button
+        type="submit"
+        size="sm"
+        disabled={saving || offline || !value.trim()}
+        onMouseDown={keepKeyboard}
+      >
+        {saving ? "Saving…" : project ? "Save" : "Create"}
+      </Button>
+      <Button
+        type="button"
+        size="sm"
+        variant="ghost"
+        disabled={saving}
+        onClick={() => {
+          writeDraft(key, {}, cache);
+          if (!project) creations.delete(cache);
+          close();
+        }}
+      >
+        {value !== base ? "Discard" : "Cancel"}
+      </Button>
+    </form>
+  );
+}
+
 /** A change to a task must not draw every project again: there can be dozens, each with menus. */
 const ProjectRow = memo(function ProjectRow({
   project,
@@ -143,13 +312,13 @@ const ProjectRow = memo(function ProjectRow({
   const router = useRouter();
   const [sharing, setSharing] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  const renameFromMenu = useRef(false);
   const [confirm, setConfirm] = useState(false);
   const [archiving, setArchiving] = useState(false);
   const [moving, setMoving] = useState(false);
   const [childChoice, setChildChoice] = useState<"cascade" | "promote">("promote");
   const [clearCompleted, setClearCompleted] = useState(false);
   const actionsButton = useRef<HTMLButtonElement>(null);
-  const renameRoot = useRef<HTMLDivElement>(null);
   const name = project.tracker.title ?? "Untitled";
   const href = `/tasks/p/${encodeRef(project.url)}`;
   const parent = tree.find((node) => node.project.url === project.url)?.parentUrl;
@@ -200,20 +369,13 @@ const ProjectRow = memo(function ProjectRow({
       )}
       <ProjectDot colour={project.tracker.color} />
       {renaming ? (
-        <div className="tsk-inline-edit" ref={renameRoot}>
-          <EditableText
-            label="Project name"
-            value={name}
-            validate={(value) => (value.trim() ? undefined : "A name is required")}
-            onCommit={(value) => {
-              void tasks.renameProject(project, value);
-              setRenaming(false);
-            }}
-          />
-          <button type="button" className="tsk-ghost" onClick={() => setRenaming(false)}>
-            Done
-          </button>
-        </div>
+        <ProjectNameForm
+          project={project}
+          close={() => {
+            setRenaming(false);
+            requestAnimationFrame(() => actionsButton.current?.focus());
+          }}
+        />
       ) : (
         <Link href={href} aria-current={path === href ? "page" : undefined}>
           <span dir="auto">{name}</span>
@@ -247,7 +409,14 @@ const ProjectRow = memo(function ProjectRow({
               <Ellipsis size={16} aria-hidden="true" />
             </IconButton>
           </DropdownMenuTrigger>
-          <DropdownMenuContent>
+          <DropdownMenuContent
+            onCloseAutoFocus={(event) => {
+              // The new field already takes focus. Don't give it back to the menu button.
+              if (!renameFromMenu.current) return;
+              renameFromMenu.current = false;
+              event.preventDefault();
+            }}
+          >
             {calendar.items}
             <DropdownMenuItem
               disabled={!project.etag}
@@ -281,12 +450,8 @@ const ProjectRow = memo(function ProjectRow({
                 <DropdownMenuItem
                   disabled={!project.etag}
                   onSelect={() => {
+                    renameFromMenu.current = true;
                     setRenaming(true);
-                    requestAnimationFrame(() =>
-                      renameRoot.current
-                        ?.querySelector<HTMLButtonElement>(".suite-editable")
-                        ?.click(),
-                    );
                   }}
                 >
                   Rename
@@ -452,8 +617,6 @@ export function TasksSidebar() {
   const madeHere = useRef<string | undefined>(undefined);
   const [clearShared, setClearShared] = useState<StoredProject>();
   const sharedActionButtons = useRef(new Map<string, HTMLButtonElement>());
-  const [name, setName] = useState("");
-  const field = useRef<HTMLInputElement>(null);
   const childListPrefix = useId();
   const open = tasks.views.filter((task) => task.state === "open");
   const now = useNow();
@@ -781,57 +944,28 @@ export function TasksSidebar() {
           Trash
         </Link>
         {creating ? (
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!name.trim()) return;
-              const title = name.trim();
-              setCreating(false);
-              setName("");
-              const from = normalizePathname(location.pathname);
-              void tasks.createProject(title).then((project) => {
-                if (!project) return;
-                const href = `/tasks/p/${encodeRef(project.url)}`;
-                const here = normalizePathname(location.pathname);
-                // Saving took a moment. Whoever has gone elsewhere or is typing a task stays there.
-                // Of several made in a row, the last one is shown.
-                if (
-                  [from, madeHere.current].includes(here) &&
-                  !document.activeElement?.closest(".tsk-composer")
-                ) {
-                  madeHere.current = href;
-                  router.push(href);
-                } else if (!here.includes(encodeRef(project.url)))
-                  toast.success(`Created '${title}'`, {
-                    action: { label: "Open", onClick: () => router.push(href) },
-                  });
-              });
+          <ProjectNameForm
+            close={() => setCreating(false)}
+            created={(project, from) => {
+              const title = project.tracker.title;
+              const href = `/tasks/p/${encodeRef(project.url)}`;
+              const here = normalizePathname(window.location.pathname);
+              // Saving took a moment. Whoever has gone elsewhere or is typing a task stays there.
+              // Of several made in a row, the last one is shown.
+              if (
+                [from, madeHere.current].includes(here) &&
+                !document.activeElement?.closest(".tsk-composer")
+              ) {
+                madeHere.current = href;
+                router.push(href);
+              } else if (!here.includes(encodeRef(project.url)))
+                toast.success(`Created '${title}'`, {
+                  action: { label: "Open", onClick: () => router.push(href) },
+                });
             }}
-          >
-            <Input
-              dir="auto"
-              ref={field}
-              aria-label="New project name"
-              placeholder="Project name"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") {
-                  setCreating(false);
-                  setName("");
-                }
-              }}
-            />
-          </form>
+          />
         ) : (
-          <button
-            type="button"
-            className="tsk-ghost"
-            onClick={() => {
-              setCreating(true);
-              requestAnimationFrame(() => field.current?.focus());
-            }}
-          >
+          <button type="button" className="tsk-ghost" onClick={() => setCreating(true)}>
             <Plus size={16} aria-hidden="true" />
             New project
           </button>

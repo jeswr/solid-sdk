@@ -1,11 +1,72 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { describe, expect, it, vi } from "vitest";
+import { RdfIO } from "../../src/apps/tasks/lib/model/io";
+import { DataFactory, serialize } from "../../src/apps/tasks/lib/model/rdf";
 import { TaskStore } from "../../src/apps/tasks/lib/model/store";
+import { TaskItem } from "../../src/apps/tasks/lib/model/task";
 import { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
 import { now, Pod, storage, webId } from "./pod";
 
 const bobRoot = "https://bob.example/";
 const bob = `${bobRoot}profile#me`;
+
+describe("conditional task reads", () => {
+  const url = `${storage}profile/card`;
+  it("reuses only a matching document, even when the 304 omits the ETag", async () => {
+    const pod = new Pod();
+    const io = new RdfIO(pod.fetch);
+    const previous = await io.read(url);
+    pod.intercept = () => new Response(null, { status: 304 });
+    expect(await io.read(url, previous)).toBe(previous);
+    expect(pod.requests.at(-1)?.headers.get("If-None-Match")).toBe(previous.etag);
+    for (const invalid of [
+      undefined,
+      { ...previous, url: storage },
+      { ...previous, etag: null },
+      { ...previous, etag: "*" },
+      { ...previous, etag: '"tasks-offline-unsent"' },
+      { ...previous, etag: 'W/"weak"' },
+    ]) {
+      await expect(io.read(url, invalid)).rejects.toMatchObject({ status: 304 });
+      expect(pod.requests.at(-1)?.headers.has("If-None-Match")).toBe(false);
+    }
+    pod.intercept = () =>
+      Object.defineProperty(new Response(null, { status: 304 }), "url", { value: bobRoot });
+    await expect(io.read(url, previous)).rejects.toThrow("URL must match");
+  });
+
+  it.each([
+    400, 412, 501, 304,
+  ])("reads in full after an unsupported check or contradictory reply (%i)", async (status) => {
+    const pod = new Pod();
+    const io = new RdfIO(pod.fetch);
+    const previous = await io.read(url);
+    pod.intercept = ({ headers }) =>
+      headers.has("If-None-Match")
+        ? new Response(null, { status, headers: { ETag: '"different"' } })
+        : undefined;
+    const read = await io.read(url, previous);
+    expect(read).not.toBe(previous);
+    expect(read.etag).toBe(previous.etag);
+    expect(pod.requests.map(({ headers }) => headers.get("If-None-Match"))).toEqual([
+      null,
+      previous.etag,
+      null,
+    ]);
+  });
+
+  it.each([
+    401, 403, 404, 410, 503,
+  ])("never substitutes an old body or asks again after %i", async (status) => {
+    const pod = new Pod();
+    const io = new RdfIO(pod.fetch);
+    const previous = await io.read(url);
+    pod.intercept = () => new Response(null, { status });
+    await expect(io.read(url, previous)).rejects.toMatchObject({ status });
+    expect(pod.requests).toHaveLength(2);
+  });
+});
 
 async function setup(sharedCount: number) {
   const pod = new Pod();
@@ -42,6 +103,193 @@ async function setup(sharedCount: number) {
 }
 
 describe("Tasks shared-project polling", () => {
+  it.each([
+    ["tracker", 403],
+    ["folder", 403],
+    ["task", 403],
+    ["tracker", 401],
+  ] as const)("hides an open project's tasks immediately after its %s returns %i", async (refused, status) => {
+    const { pod, cache, foreign, other } = await setup(1);
+    const [project] = foreign;
+    if (!project) throw new Error("Expected project");
+    const task = await other.createTask(project, { title: "Members only", state: "open" });
+    await cache.loadTasks(project, true);
+    const visible = () => cache.getSnapshot().views.some(({ url }) => url === task.url);
+    expect(visible()).toBe(true);
+    const target = { tracker: project.url, folder: project.tracker.stateStore, task: task.url }[
+      refused
+    ];
+    pod.intercept = ({ url }) => (url === target ? new Response(null, { status }) : undefined);
+    expect(await cache.pollOpen(project.url)).toBe(false);
+    expect(cache.getSnapshot().tasks[project.url]).toMatchObject({
+      status: "error",
+      error: { status },
+      items: [],
+    });
+    expect(visible()).toBe(false);
+    pod.intercept = undefined;
+    const before = pod.requests.length;
+    expect(await cache.pollShared()).toBe(true);
+    expect(visible()).toBe(true);
+    const reread = pod.requests.slice(before).find((request) => request.url === task.url);
+    expect(reread?.headers.has("If-None-Match")).toBe(false);
+  });
+
+  it("honours a task refusal even when another read in the same check failed first", async () => {
+    const { pod, cache, foreign, other } = await setup(1);
+    const [project] = foreign;
+    if (!project) throw new Error("Expected project");
+    const urls = new Set<string>();
+    for (const title of ["First", "Second"]) {
+      const task = await other.createTask(project, { title, state: "open" });
+      urls.add(task.url);
+    }
+    await cache.loadTasks(project, true);
+    expect(cache.getSnapshot().tasks[project.url]?.items).toHaveLength(2);
+    const failures = [503, 500];
+    pod.intercept = ({ url }) => {
+      if (!urls.has(url)) return;
+      const status = failures.shift();
+      if (status) return new Response(null, { status });
+    };
+    expect(await cache.pollOpen(project.url)).toBe(false);
+    expect(failures).toEqual([]);
+    expect(cache.getSnapshot().tasks[project.url]?.items).toHaveLength(2);
+    failures.push(503, 403);
+    expect(await cache.pollOpen(project.url)).toBe(false);
+    expect(failures).toEqual([]);
+    expect(cache.getSnapshot().tasks[project.url]).toMatchObject({
+      status: "error",
+      error: { status: 403 },
+      items: [],
+    });
+  });
+  it("keeps an older successful list from putting tasks back after the open check lost access", async () => {
+    const { pod, store, cache, foreign, other } = await setup(1);
+    const [project] = foreign;
+    if (!project) throw new Error("Expected project");
+    const task = await other.createTask(project, { title: "Private", state: "open" });
+    await cache.loadTasks(project, true);
+    const request = Promise.withResolvers<Response>();
+    const started = Promise.withResolvers<void>();
+    pod.intercept = ({ url }) => {
+      if (url !== project.url) return;
+      started.resolve();
+      return request.promise;
+    };
+    const check = cache.pollOpen(project.url);
+    await started.promise;
+    const older = Promise.withResolvers<(typeof task)[]>();
+    vi.spyOn(store, "listTasks").mockReturnValueOnce(older.promise);
+    const load = cache.loadTasks(project, true);
+    request.resolve(new Response(null, { status: 403 }));
+    expect(await check).toBe(false);
+    older.resolve([task]);
+    await load;
+    expect(cache.getSnapshot().tasks[project.url]).toMatchObject({ status: "error", items: [] });
+    expect(cache.getSnapshot().views.some(({ url }) => url === task.url)).toBe(false);
+  });
+
+  it("does not put a forgotten project back when an old poll reports a refusal", async () => {
+    const { pod, cache, foreign } = await setup(1);
+    const [project] = foreign;
+    if (!project) throw new Error("Expected project");
+    pod.intercept = ({ url }) => {
+      if (url !== project.url) return;
+      cache.forgetSharedProject(url);
+      return new Response(null, { status: 403 });
+    };
+    expect(await cache.pollOpen(project.url)).toBe(false);
+    expect(cache.getSnapshot().tasks[project.url]).toBeUndefined();
+    expect(cache.getSnapshot().projects.some(({ url }) => url === project.url)).toBe(false);
+  });
+
+  it("checks an undated listing every time but transfers only changed documents", async () => {
+    const { pod, cache, foreign, other } = await setup(1);
+    const [project] = foreign;
+    if (!project) throw new Error("Missing project");
+    const make = (title: string) => other.createTask(project, { title, state: "open" });
+    const one = await make("One");
+    const two = await make("Two");
+    const three = await make("Three");
+    await cache.loadTasks(project, true);
+    const checked: string[] = [];
+    const transferred: string[] = [];
+    let listings = 0;
+    pod.intercept = ({ url, method, headers }) => {
+      if (method !== "GET") return;
+      if (url === project.tracker.stateStore) {
+        listings++;
+        expect(headers.has("If-None-Match")).toBe(false);
+        return;
+      }
+      if (url !== project.url && !url.startsWith(project.tracker.stateStore as string)) return;
+      const file = pod.files.get(url);
+      if (!file) return;
+      const etag = `"${file.version}"`;
+      if (headers.get("If-None-Match") === etag) {
+        checked.push(url);
+        return new Response(null, { status: 304, headers: { ETag: etag } });
+      }
+      transferred.push(url);
+    };
+    const drawn = vi.fn();
+    cache.subscribe(drawn);
+    expect(await cache.pollOpen(project.url)).toBe(true);
+    expect(checked.sort()).toEqual([project, one, two, three].map(({ url }) => url).sort());
+    expect(transferred).toEqual([]);
+    expect(listings).toBe(1);
+    expect(drawn).not.toHaveBeenCalled();
+    await other.updateTask(one, (task) => {
+      task.title = "Changed";
+    });
+    pod.files.delete(two.url);
+    const four = await make("Four");
+    expect(await cache.pollOpen(project.url)).toBe(true);
+    expect(transferred.sort()).toEqual([one.url, four.url].sort());
+    const titles = () =>
+      cache
+        .getSnapshot()
+        .views.map((view) => view.title)
+        .sort();
+    expect(titles()).toEqual(["Changed", "Four", "Three"]);
+    transferred.length = 0;
+    checked.length = 0;
+    expect(await cache.pollShared()).toBe(true);
+    expect(transferred).toEqual([]);
+    expect(checked.sort()).toEqual([project, one, three, four].map(({ url }) => url).sort());
+    // Strict reads used before deleting must still open the originals.
+    await other.listTasks(project.tracker.stateStore as string, { strict: true });
+    expect(transferred.sort()).toEqual([one.url, three.url, four.url].sort());
+  });
+
+  it.each([
+    null,
+    'W/"weak"',
+  ])("shows a change on the next poll even with %s as the only validator", async (etag) => {
+    const { pod, cache, foreign, other } = await setup(1);
+    const [project] = foreign;
+    if (!project) throw new Error("Missing project");
+    const one = await other.createTask(project, { title: "One", state: "open" });
+    const file = pod.files.get(one.url);
+    if (!file) throw new Error("Missing task");
+    file.etag = etag;
+    await cache.loadTasks(project, true);
+    const undated = vi.fn();
+    cache.subscribe(undated);
+    expect(await cache.pollOpen(project.url)).toBe(true);
+    expect(undated).not.toHaveBeenCalled();
+    const dataset = await pod.dataset(one.url);
+    new TaskItem(one.task.id, dataset, DataFactory).title = "New title";
+    file.body = await serialize(dataset);
+    expect(await cache.pollOpen(project.url)).toBe(true);
+    expect(cache.getSnapshot().views.map((item) => item.title)).toEqual(["New title"]);
+    const checks = pod.requests.filter(
+      (request) => request.url === one.url && request.method === "GET",
+    );
+    expect(checks.every(({ headers }) => !headers.has("If-None-Match"))).toBe(true);
+  });
+
   it("reloads only the tasks of the user's own shared projects", async () => {
     const { store, cache, inbox } = await setup(0);
     expect(await cache.pollShared()).toBe(true);

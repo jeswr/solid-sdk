@@ -36,6 +36,206 @@ async function home() {
 
 describe("two devices using Trash", () => {
   it.each([
+    "creator",
+    "retry",
+  ])("protects the shared copy when the %s loses the race to mark the project", async (loser) => {
+    const { pod, store, other, project, task, only } = await home();
+    const reached = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const deleting = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    let marks = 0;
+    const both = Promise.withResolvers<void>();
+    pod.intercept = async ({ url, method }) => {
+      if (url === project.url && method === "PUT") {
+        if (++marks === 1) {
+          reached.resolve();
+          if (loser === "creator") await resume.promise;
+          else await both.promise;
+        } else {
+          both.resolve();
+          if (loser === "retry") await resume.promise;
+        }
+      }
+      if (method === "DELETE" && url === task.url) {
+        deleting.resolve();
+        await finish.promise;
+      }
+    };
+    const creator = store.deleteProject(project, { trash: true });
+    await reached.promise;
+    const retry = other.deleteProject(project, { trash: true });
+    await deleting.promise;
+    try {
+      const failed = expect(loser === "creator" ? creator : retry).rejects.toMatchObject({
+        status: 412,
+      });
+      resume.resolve();
+      await failed;
+      const copy = await only();
+      expect(copy.phase).toBe("deleting");
+      await expect(other.restoreFromTrash(copy)).rejects.toMatchObject({ status: 409 });
+      expect(await other.deleteForever([copy])).toBe(1);
+    } finally {
+      finish.resolve();
+      await (loser === "creator" ? retry : creator);
+    }
+    await other.restoreFromTrash(await only());
+    expect((await store.readTask(task.url)).task.title).toBe("Order seeds");
+  });
+
+  it.each([
+    false,
+    true,
+  ])("fences a late clean-up of a refused mark (already removed: %s)", async (early) => {
+    const { pod, store, other, project, task, root, only } = await home();
+    // Use a saved edit: the first parse of a freshly created tracker can
+    // reorder its predicates and so change a byte-based validator.
+    await store.updateProject(project, (tracker) => {
+      tracker.description = "Leave this alone";
+    });
+    pod.contentEtags = true;
+    const current = await store.readProject(project.url);
+    const original = pod.files.get(project.url)?.body;
+    const cleaning = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let first = true;
+    pod.intercept = async ({ url, method, headers }) => {
+      if (first && url === project.url && method === "PUT") {
+        first = false;
+        return refused(403);
+      }
+      if (!url.startsWith(bin)) return;
+      if (method === "DELETE") {
+        cleaning.resolve();
+        await release.promise;
+      }
+      if (method === "PUT" && headers.has("If-Match") && early) {
+        release.resolve();
+        await failure;
+      }
+    };
+    const failure = expect(store.deleteProject(current, { trash: true })).rejects.toMatchObject({
+      status: 403,
+    });
+    await cleaning.promise;
+    const retry = other.deleteProject(current, { trash: true });
+    if (early) {
+      await expect(retry).rejects.toMatchObject({ status: 412 });
+      expect(pod.files.has(task.url) && pod.files.has(root.url)).toBe(true);
+      expect(pod.files.get(project.url)?.body).toBe(original);
+      expect((await store.readProject(project.url)).etag).toBe(current.etag);
+      pod.intercept = undefined;
+      await other.deleteProject(current, { trash: true });
+    } else {
+      await retry;
+      release.resolve();
+      await failure;
+    }
+    pod.intercept = undefined;
+    expect(pod.files.has(project.url)).toBe(false);
+    await other.restoreFromTrash(await only());
+    expect(pod.files.has(task.url) && pod.files.has(root.url)).toBe(true);
+  });
+
+  it("releases its own pending claim when the mark arrived but its reply did not", async () => {
+    const { pod, store, project, task, other, only } = await home();
+    pod.intercept = ({ url, method, body }) => {
+      if (url === project.url && method === "PUT") {
+        pod.seed(url, body);
+        throw new TypeError("Lost the reply");
+      }
+    };
+    await expect(store.deleteProject(project, { trash: true })).rejects.toMatchObject({
+      status: 0,
+    });
+    pod.intercept = undefined;
+    expect((await only()).phase).toBe("interrupted");
+    await other.deleteProject(await other.readProject(project.url), { trash: true });
+    expect(pod.files.has(task.url)).toBe(false);
+    expect((await only()).phase).toBeUndefined();
+  });
+
+  it("recognises its own renewed copy after losing both the reply and the first read-back", async () => {
+    const { pod, store, other, project, task, only } = await home();
+    pod.intercept = ({ url, method }) =>
+      url === project.url && method === "PUT" ? refused(503) : undefined;
+    await expect(store.deleteProject(project, { trash: true })).rejects.toMatchObject({
+      status: 503,
+    });
+    const copy = await only();
+    let sent = false;
+    let missed = false;
+    pod.intercept = ({ url, method, headers, body }) => {
+      if (url !== copy.url) return;
+      if (!sent && method === "PUT" && headers.has("If-Match")) {
+        sent = true;
+        pod.seed(url, body);
+        throw new TypeError("Response lost");
+      }
+      if (sent && !missed && method === "GET") {
+        missed = true;
+        return refused(503);
+      }
+    };
+    await expect(other.deleteProject(project, { trash: true })).rejects.toMatchObject({
+      status: 503,
+    });
+    pod.intercept = undefined;
+    expect(missed).toBe(true);
+    expect(pod.files.has(task.url)).toBe(true);
+    expect(await only()).toMatchObject({ url: copy.url, phase: "interrupted" });
+    await frameStore(pod).deleteProject(await store.readProject(project.url), { trash: true });
+    expect((await only()).phase).toBeUndefined();
+    await other.restoreFromTrash(await only());
+    expect((await other.readTask(task.url)).task.title).toBe("Order seeds");
+  });
+
+  it.each([
+    "refused",
+    "restoring",
+  ])("stops before removing a task when the recovered copy is %s", async (state) => {
+    const { pod, store, project, task, root, other, only } = await home();
+    pod.intercept = ({ url, method }) =>
+      url === project.url && method === "PUT" ? refused(503) : undefined;
+    await expect(store.deleteProject(project, { trash: true })).rejects.toMatchObject({
+      status: 503,
+    });
+    const item = await only();
+    expect(item.phase).toBe("interrupted");
+    const reached = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    let claimed = false;
+    pod.intercept = async ({ url, method, headers }) => {
+      if (!claimed && url === item.url && method === "PUT" && headers.has("If-Match")) {
+        claimed = true;
+        if (state === "refused") return refused(503);
+        reached.resolve();
+        await resume.promise;
+      }
+    };
+    const retry = other.deleteProject(project, { trash: true });
+    if (state === "restoring") {
+      await reached.promise;
+      const io = new RdfIO(pod.fetch);
+      await changeTrashState(io, await io.read(item.url), {
+        phase: "restoring",
+        destination: project.url,
+      });
+      resume.resolve();
+    }
+    await expect(retry).rejects.toMatchObject({ status: state === "refused" ? 503 : 412 });
+    expect(pod.files.has(task.url) && pod.files.has(root.url)).toBe(true);
+    pod.intercept = undefined;
+    const saved = await only();
+    expect(saved.phase).toBe(state === "refused" ? "interrupted" : "restoring");
+    if (state === "refused")
+      await store.deleteProject(await store.readProject(project.url), { trash: true });
+    await other.restoreFromTrash(await only());
+    expect((await store.readTask(task.url)).task.title).toBe("Order seeds");
+  });
+
+  it.each([
     ["task", false, false],
     ["task", false, true],
     ["task", true, false],
@@ -980,5 +1180,25 @@ describe("a tab closed between the deletes", () => {
     await fresh.deleteProject(await fresh.readProject(project.url), { trash: true });
     expect(pod.files.has(project.url)).toBe(false);
     expect((await fresh.loadTrash()).items).toHaveLength(1);
+  });
+
+  it("retains the project if both the interruption and the later clock check fail", async () => {
+    const { pod, store, project, task, root } = await home();
+    pod.intercept = ({ method, url, headers }) => {
+      if (method === "DELETE" && url === task.url) return refused(504);
+      if (method === "PUT" && url.startsWith(bin) && headers.has("If-Match")) return refused(503);
+    };
+    await expect(store.deleteProject(project, { trash: true })).rejects.toMatchObject({
+      status: 504,
+    });
+    const later = visit(pod, 20);
+    pod.intercept = ({ url }) => (url.startsWith(`${bin}.clock-`) ? refused(403) : undefined);
+    expect((await later.loadTrash()).items[0]?.phase).toBe("deleting");
+    expect(pod.files.has(root.url) && pod.files.has(task.url)).toBe(true);
+    const fresh = visit(pod, 25);
+    const [item] = (await fresh.loadTrash()).items;
+    if (!item) throw new Error("Missing project");
+    await fresh.restoreFromTrash(item);
+    expect((await fresh.readTask(task.url)).task.title).toBe("Order seeds");
   });
 });

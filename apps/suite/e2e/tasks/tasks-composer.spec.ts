@@ -5,11 +5,13 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { DataFactory, parse } from "../../src/apps/tasks/lib/model/rdf";
+import { TaskStore } from "../../src/apps/tasks/lib/model/store";
 import { TaskItem } from "../../src/apps/tasks/lib/model/task";
 import { TaskTracker } from "../../src/apps/tasks/lib/model/tracker";
+import { DEMO_WEBID } from "../../src/lib/demo-pod/constants";
 import { encodeRef } from "../../src/lib/refs";
 import { seedDemoSession } from "../demo-session";
-import { savedPod } from "../demo-storage";
+import { editSavedPod, savedPod } from "../demo-storage";
 import { historySettled } from "../history";
 import { importSampleMailbox, openThread } from "../mail/helpers";
 
@@ -193,6 +195,69 @@ test("scenario 1: parses quick add, creates Home and its label before saving, th
   await page.goto(`/tasks/p/${encodeRef(home)}`);
   await expect(page.getByRole("link", { name: "Pay rent", exact: true })).toBeVisible();
   await accessible(page);
+});
+
+test("correcting a pasted list keeps the task I was writing", async ({ page }) => {
+  const input = await openInbox(page);
+  const description = page.getByRole("textbox", { name: "Description", exact: true });
+  const list = page.getByRole("textbox", { name: "Pasted tasks", exact: true });
+  await input.fill("Ring Jo tomorrow p1");
+  await description.fill("About the train");
+  await input.evaluate((element) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "Pack\n  tomorrow\nLeave");
+    element.dispatchEvent(
+      new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }),
+    );
+  });
+  await expect(list).toHaveValue("Pack\n  tomorrow\nLeave");
+  await expect(input).toHaveValue("Ring Jo tomorrow p1");
+  await expect(page.getByText(/Every task needs a title/)).toBeVisible();
+  await list.fill("Pack\n  Shirts p1\nLeave");
+  await page.getByRole("button", { name: "Add pasted tasks" }).click();
+  await expect(list).toHaveCount(0);
+  await expect(input).toHaveValue("Ring Jo tomorrow p1");
+  await expect(description).toHaveValue("About the train");
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  await expect.poll(async () => (await readTasks(page)).length).toBe(4);
+  const tasks = await readTasks(page);
+  expect(tasks.find((task) => task.title === "Ring Jo")?.description).toBe("About the train");
+  const pack = tasks.find((task) => task.title === "Pack");
+  expect(pack?.id).toBeTruthy();
+  expect(tasks.find((task) => task.title === "Shirts")?.parent).toBe(pack?.id);
+  await accessible(page);
+});
+
+test("one notice for a pasted list of assignments", async ({ page }) => {
+  await page.goto("/tasks/inbox");
+  await expect(page.getByRole("heading", { name: "Your Inbox is empty" })).toBeVisible();
+  const pod = await savedPod(page);
+  const store = new TaskStore({
+    webId: DEMO_WEBID,
+    storage: root,
+    fetch: pod.fetch,
+    typeIndex: false,
+  });
+  const bob = "https://bob.example/profile#me";
+  await store.updateProject(await store.readProject(inbox), (tracker) =>
+    tracker.setGroupMembers([DEMO_WEBID, bob]),
+  );
+  await editSavedPod(page, () => pod.snapshot());
+  const input = await openInbox(page);
+  await input.evaluate((element) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "Dig +bob.example\nPlant +bob.example\nWater +bob.example");
+    element.dispatchEvent(
+      new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }),
+    );
+  });
+  const notices = page.locator("[data-sonner-toast]").filter({ hasText: "bob.example" });
+  await expect(notices).toHaveText(["bob.example will see these tasks when they open Inbox"]);
+  await expect
+    .poll(async () => (await readTasks(page)).map(({ assignee }) => assignee))
+    .toEqual([bob, bob, bob]);
+  await expect(input).toBeFocused();
 });
 
 test("scenario 13: confirms seven tasks including two children and writes parent links in order", async ({

@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   AlertDialog,
@@ -34,6 +35,7 @@ import {
   SheetContent,
   SheetTitle,
   TagInput,
+  Textarea,
   toast,
 } from "@jeswr/suite-ui";
 import { Bell, Flag, FolderPlus, Mic, Repeat2, Square, Tag, User, X } from "lucide-react";
@@ -77,6 +79,7 @@ import {
   readDraft,
   readReturned,
   suggestionKey,
+  temporaryDraft,
   useKeepDraft,
   useSentDraft,
   writeDraft,
@@ -92,9 +95,12 @@ export const TASK_PLACEHOLDER = "Add a task… e.g. Pay rent Friday 5pm p2";
 const SUBTASK_PLACEHOLDER = "Add a sub-task… e.g. Buy paint Friday p2";
 type TaskSave = () => Promise<{ task: StoredTask; project: StoredProject } | undefined>;
 interface PasteBatch {
+  text: string;
   entries: PasteEntry[];
   index: number;
+  discarded?: boolean;
   created: Map<number, { task: StoredTask; project: StoredProject }>;
+  notices: Promise<{ assignee: string; destination: StoredProject } | undefined>[];
   save?: TaskSave | undefined;
 }
 /** Choices made with buttons, kept beside the words; dates come back as dates. */
@@ -159,7 +165,7 @@ export function Composer({
   parent?: StoredTask | undefined;
 }) {
   const tasks = useTasks();
-  const { cache, projects, webId } = tasks;
+  const { cache, projects, webId, offlineAddNotice } = tasks;
   const active = () => tasks.groupSession?.active?.() !== false;
   const mobile = usePhone();
   const [now, setNow] = useState(() => new Date());
@@ -191,28 +197,28 @@ export function Composer({
   // Words from saves that failed after their form had moved on wait here for the next form.
   const unsavedKey = `${place} unsaved`;
   const [opened] = useState<{ fields: Record<string, string>; key?: string | undefined }>(() => {
-    if (given) return { fields: { ...given }, key: suggestionKey(place, true) };
+    if (given) return { fields: { ...given }, key: suggestionKey(place, true, cache) };
     // Typed while this project was new, before it had an address of its own.
     const early = placeKey(cache.firstAddressOf(project.url));
     if (early !== place) {
-      const words = readDraft(early);
-      if (hasWords(words) && !hasWords(readDraft(place))) {
+      const words = readDraft(early, cache);
+      if (hasWords(words) && !hasWords(readDraft(place, cache))) {
         if (!writeDraft(place, words)) return { fields: words, key: early };
-        writeDraft(early, {});
+        writeDraft(early, {}, cache);
       }
-      for (const draft of readReturned(`${early} unsaved`)) {
-        if (!addReturned(unsavedKey, draft)) break;
-        dropReturned(`${early} unsaved`, draft);
+      for (const draft of readReturned(`${early} unsaved`, cache)) {
+        if (!addReturned(unsavedKey, draft, cache)) break;
+        dropReturned(`${early} unsaved`, draft, cache);
       }
     }
-    const own = readDraft(place);
+    const own = readDraft(place, cache);
     if (hasWords(own)) return { fields: own };
-    const [returned] = readReturned(unsavedKey);
+    const [returned] = readReturned(unsavedKey, cache);
     if (returned) return { fields: returned };
     // Mail opens its suggestions over the Inbox, so what was typed there is found from both.
     const inInbox = project.url === cache.inboxUrl && !parent && !sectionId && !day;
-    const key = (modal || inInbox) && suggestionKey(draftKey(webId, "quick-add"), false);
-    return key ? { key, fields: readDraft(key) } : { fields: {} };
+    const key = (modal || inInbox) && suggestionKey(draftKey(webId, "quick-add"), false, cache);
+    return key ? { key, fields: readDraft(key, cache) } : { fields: {} };
   });
   const restored = opened.fields;
   const storageKey = opened.key ?? place;
@@ -239,7 +245,12 @@ export function Composer({
       chosenUrl && chosenUrl !== chosen.projectUrl ? { ...chosen, projectUrl: chosenUrl } : chosen,
     [chosen, chosenUrl],
   );
-  const [discard, setDiscard] = useState(false);
+  const [discard, setDiscard] = useState<"all" | "paste">();
+  const pasteKey = `${place} paste`;
+  const [review, setReview] = useState(() => {
+    const { text, note } = readDraft(pasteKey, cache);
+    return text ? { text, note: note ?? "Check these lines before adding them." } : undefined;
+  });
   const [batch, setBatch] = useState<PasteBatch>();
   const [confirmPaste, setConfirmPaste] = useState(false);
   const [pasteFailed, setPasteFailed] = useState(false);
@@ -303,9 +314,28 @@ export function Composer({
   };
   // Replaying the mount effect must not turn a one-use Mail suggestion into a
   // draft that reappears in Quick add. Keep every edit, including button choices.
-  const draftKept = useKeepDraft(storageKey, given && revision.current === 0 ? {} : kept);
+  const draftKept = useKeepDraft(storageKey, given && revision.current === 0 ? {} : kept, cache);
+  // Reloads never start a second save. Leave the original indentation for review, even if
+  // a name lookup or a write was interrupted before we knew which lines were accepted.
+  const collecting = batch?.text ?? heldPaste?.text;
+  const pasteKept = useKeepDraft(
+    pasteKey,
+    collecting
+      ? {
+          text: [collecting, review?.text].filter(Boolean).join("\n"),
+          note: "Check which tasks were saved before adding these lines.",
+        }
+      : review?.text.trim()
+        ? review
+        : {},
+    cache,
+  );
+  useSentDraft(pasteKey, () => setReview(undefined));
   // This device is full: only the form has these words.
-  useEffect(() => (draftKept ? undefined : warnBeforeLeaving()), [draftKept]);
+  useEffect(
+    () => (draftKept && pasteKept ? undefined : warnBeforeLeaving()),
+    [draftKept, pasteKept],
+  );
   let parsed: ComposeResult = {
     title: text,
     priority: 4,
@@ -389,11 +419,15 @@ export function Composer({
   useEffect(() => {
     // They are shown by the next form that opens empty, not by one that came filled in.
     if (given) return;
-    const [returned] = readReturned(unsavedKey);
-    if (returned && !hasWords(readDraft(storageKey)) && writeDraft(storageKey, returned)) {
-      dropReturned(unsavedKey, returned);
+    const [returned] = readReturned(unsavedKey, cache);
+    if (
+      returned &&
+      !hasWords(readDraft(storageKey, cache)) &&
+      (writeDraft(storageKey, returned, cache) || temporaryDraft(unsavedKey, cache))
+    ) {
+      dropReturned(unsavedKey, returned, cache);
     }
-  }, [given, storageKey, unsavedKey]);
+  }, [given, storageKey, unsavedKey, cache]);
   useEffect(() => {
     mounted.current = true;
     input.current?.focus();
@@ -410,11 +444,12 @@ export function Composer({
       setWaiting(false);
     }
     // What is on its way to the pod needs no question; if it fails, the words come back as a draft.
-    if (sending.current?.revision === revision.current) {
+    if (sending.current?.revision === revision.current && !review && !collecting) {
       sending.current.closed = "sent";
-      writeDraft(storageKey, {});
+      writeDraft(storageKey, {}, cache);
       onClose();
-    } else if (text.trim() || description.trim() || batch || heldPaste) setDiscard(true);
+    } else if (text.trim() || description.trim() || collecting || review?.text.trim())
+      setDiscard("all");
     else onClose();
   };
   requestCloseRef.current = requestClose;
@@ -446,6 +481,7 @@ export function Composer({
     draft: ComposeResult,
     parent?: { task: StoredTask; project: StoredProject },
     onRetry?: () => void,
+    paste?: PasteBatch,
   ) {
     if (!draft.canSubmit) throw new Error("Every task needs a title");
     let createProject: ReturnType<typeof cache.prepareProjectCreate> | undefined;
@@ -499,22 +535,56 @@ export function Composer({
       if (!task || !destination || !active()) return undefined;
       const { assignee } = task.task;
       if (!announced && assignee && assignee !== webId) {
-        const { title } = destination.tracker;
-        void tellAssignee(tasks, destination, task).then((told) => {
-          if (!told && active())
-            toast.success(
-              `${nameOfRef.current(assignee)} will see this when they open ${title ?? "the project"}`,
-            );
-        });
+        const assignment = { assignee, destination };
+        const told = tellAssignee(tasks, destination, task).catch(() => false);
+        if (paste) paste.notices.push(told.then((sent) => (sent ? undefined : assignment)));
+        else
+          void told.then((sent) => {
+            if (!sent && active()) missedNotice(assignment, false);
+          });
       }
-      if (!announced && destination.url !== project.url)
+      if (!announced && !paste && destination.url !== project.url)
         toast.success(`Added to ${destination.tracker.title}`);
       announced = true;
       return { task, project: destination };
     };
   }
+  function missedNotice(
+    { assignee, destination }: { assignee: string; destination: StoredProject },
+    many: boolean,
+  ) {
+    const what = many ? "these tasks" : "this";
+    toast.success(
+      `${nameOfRef.current(assignee)} will see ${what} when they open ${destination.tracker.title ?? "the project"}`,
+    );
+  }
+  // Delivery remains per task. Summarise the results once, off the save
+  // path, even when a retry completed the batch or the replies came late.
+  async function reportPaste(pending: PasteBatch) {
+    const missed = (await Promise.all(pending.notices)).filter((item) => item !== undefined);
+    if (!active()) return;
+    const [first] = missed;
+    if (first) {
+      if (
+        missed.every(
+          ({ assignee, destination }) =>
+            assignee === first.assignee && destination.url === first.destination.url,
+        )
+      )
+        missedNotice(first, missed.length > 1);
+      else toast.success("Tasks saved. Not everyone was notified.");
+      return;
+    }
+    const places = new Map(
+      [...pending.created.values()].map(({ project }) => [project.url, project.tracker.title]),
+    );
+    if (places.size > 1)
+      toast.success(`Added ${pending.index} tasks across ${places.size} projects`);
+    else if (!places.has(project.url))
+      toast.success(`Added to ${places.values().next().value ?? "the project"}`);
+  }
   async function submit() {
-    if (parseError || !result.canSubmit || batch) return;
+    if (offlineAddNotice || parseError || !result.canSubmit || batch) return;
     if (namesPending || heldPaste) {
       // "+Ben" can't be read until the names are here; the effect below submits then.
       enteredAhead.current = revision.current;
@@ -572,7 +642,7 @@ export function Composer({
     setKeepText(new Set());
     setControls(initial);
     setLabelName("");
-    setDiscard(false);
+    setDiscard((current) => (current === "paste" || review || collecting ? current : undefined));
     setNow(new Date());
   }
   /**
@@ -583,7 +653,7 @@ export function Composer({
     // After signing out nothing more is written for the account.
     if (!active()) return;
     if (!prepared.closed && revision.current === prepared.revision) return;
-    if (!prepared.returned && addReturned(latestKey.current.unsavedKey, prepared.kept))
+    if (!prepared.returned && addReturned(latestKey.current.unsavedKey, prepared.kept, cache))
       prepared.returned = true;
     if (prepared.closed) prepared.closed = "returned";
   }
@@ -611,8 +681,8 @@ export function Composer({
       if (!saved) returnWords(prepared);
       else if (prepared.closed !== "sent") {
         // Tried again from its message, after the words were given back.
-        dropReturned(latestKey.current.unsavedKey, prepared.typed);
-        if (!mounted.current) dropSentDraft(latestKey.current.storageKey, prepared.typed);
+        dropReturned(latestKey.current.unsavedKey, prepared.typed, cache);
+        if (!mounted.current) dropSentDraft(latestKey.current.storageKey, prepared.typed, cache);
       }
     } catch (error) {
       if (!active()) return;
@@ -628,19 +698,25 @@ export function Composer({
     }
   }
   async function addPaste(pending: PasteBatch) {
-    if (busyRef.current || !active() || pending.index === pending.entries.length) return;
+    if (
+      pending.discarded ||
+      busyRef.current ||
+      !active() ||
+      pending.index === pending.entries.length
+    )
+      return;
     busyRef.current = true;
     setBusy(true);
     setConfirmPaste(false);
     setPasteFailed(false);
     try {
-      while (pending.index < pending.entries.length) {
+      while (!pending.discarded && pending.index < pending.entries.length) {
         const entry = pending.entries[pending.index] as PasteEntry;
         const under =
           entry.parentIndex === undefined
             ? parent && { task: parent, project }
             : pending.created.get(entry.parentIndex);
-        pending.save ??= prepareSave(entry.result, under, () => void addPaste(pending));
+        pending.save ??= prepareSave(entry.result, under, () => void addPaste(pending), pending);
         const saved = await pending.save?.();
         if (!active()) return;
         if (!saved) {
@@ -652,7 +728,9 @@ export function Composer({
         pending.save = undefined;
       }
       setBatch(undefined);
+      if (!mounted.current) dropSentDraft(pasteKey, { text: pending.text }, cache);
       setNow(new Date());
+      void reportPaste(pending);
       if (pending.entries.some((entry) => entry.result.reminders.length))
         offerNotificationPermission();
     } catch (error) {
@@ -679,23 +757,60 @@ export function Composer({
         : {}),
     });
   }
+  function startPaste(pasted: string) {
+    if (!pasted.trim()) return;
+    dictation.cancel();
+    if (!mentionsPerson(pasted)) {
+      takePaste(pasted);
+      return;
+    }
+    let targets: string[] = [];
+    try {
+      targets = plan(pasted).flatMap(({ result }) =>
+        result.project?.kind === "existing" ? [result.project.url] : [],
+      );
+    } catch {
+      // Report a bad line when the names are ready.
+    }
+    setHeldPaste({ text: pasted, projects: targets });
+  }
+  function reviewLines(pasted: string, note: string) {
+    setReview((next) => ({ text: [pasted, next?.text].filter(Boolean).join("\n"), note }));
+  }
   function takePaste(pasted: string) {
+    if (offlineAddNotice) {
+      reviewLines(pasted, "Check these lines before adding them.");
+      return;
+    }
     let entries: PasteEntry[];
     try {
       entries = plan(pasted);
     } catch {
-      editText(pasted.replace(/[\r\n]+/g, " "));
+      if (text || description || review || controls !== initial) reviewLines(pasted, parseFailure);
+      else editText(pasted.replace(/[\r\n]+/g, " "));
       return;
     }
     if (!entries.length) return;
     if (entries.some((entry) => !entry.result.canSubmit)) {
-      toast.error("Every task needs a title");
+      reviewLines(pasted, "Every task needs a title. Check each line.");
       return;
     }
-    const pending = { entries, index: 0, created: new Map() };
+    const pending: PasteBatch = {
+      text: pasted,
+      entries,
+      index: 0,
+      created: new Map(),
+      notices: [],
+    };
     setBatch(pending);
     if (needsConfirm(entries.length)) setConfirmPaste(true);
     else void addPaste(pending);
+  }
+  const canAddLines = review?.text.trim() && !busy && !collecting && !offlineAddNotice;
+  function addLines() {
+    if (!review || !canAddLines) return;
+    setReview(undefined);
+    startPaste(review.text);
   }
   const noun = parent ? "sub-task" : "task";
   const add = `Add ${noun}`;
@@ -747,6 +862,11 @@ export function Composer({
           void submit();
         }}
       >
+        {offlineAddNotice && (
+          <p className="tsk-composer-note" role="status" id={`${id}-offline`}>
+            {offlineAddNotice}
+          </p>
+        )}
         <TitleField
           id={id}
           label={titleLabel}
@@ -767,7 +887,11 @@ export function Composer({
               : candidates,
           }}
           invalid={parseError}
-          describedBy={parseError ? `${id}-error` : undefined}
+          describedBy={
+            [offlineAddNotice && `${id}-offline`, parseError && `${id}-error`]
+              .filter(Boolean)
+              .join(" ") || undefined
+          }
           onChange={editText}
           onPick={(suggestion) => {
             if (suggestion.assignee) setAssigning(true);
@@ -793,21 +917,15 @@ export function Composer({
             const pasted = event.clipboardData.getData("text/plain");
             if (!/[\r\n]/.test(pasted)) return;
             event.preventDefault();
-            if (busyRef.current || batch || heldPaste) return;
-            dictation.cancel();
-            if (!mentionsPerson(pasted)) {
-              takePaste(pasted);
-              return;
+            if (!pasted.trim()) return;
+            if (busyRef.current || collecting || review || offlineAddNotice) {
+              setReview((previous) => ({
+                text: [previous?.text, pasted].filter(Boolean).join("\n"),
+                note: "Check these lines before adding them.",
+              }));
+            } else {
+              startPaste(pasted);
             }
-            let targets: string[] = [];
-            try {
-              targets = plan(pasted).flatMap(({ result }) =>
-                result.project?.kind === "existing" ? [result.project.url] : [],
-              );
-            } catch {
-              // Read again, and answered for, once it is taken.
-            }
-            setHeldPaste({ text: pasted, projects: targets });
           }}
         />
         <div className="tsk-composer-description">
@@ -1032,9 +1150,11 @@ export function Composer({
             {parseFailure}
           </p>
         )}
-        {!draftKept && (
+        {(!draftKept || !pasteKept) && (
           <p role="alert" className="tsk-composer-note">
-            This tab can’t keep your draft. Add the task before leaving.
+            {pasteKept
+              ? "This tab can’t keep your draft. Add the task before leaving."
+              : "This tab can’t keep your pasted lines. Copy them before leaving."}
           </p>
         )}
         {(dictation.available || dictation.message) && (
@@ -1050,8 +1170,39 @@ export function Composer({
             <p>
               Added {batch.index} of {batch.entries.length} tasks.
             </p>
-            <Button type="button" onClick={() => void addPaste(batch)}>
+            <Button
+              type="button"
+              disabled={Boolean(offlineAddNotice)}
+              onClick={() => void addPaste(batch)}
+            >
               Retry remaining tasks
+            </Button>
+          </div>
+        )}
+        {review && (
+          <div className="tsk-paste-review">
+            <p className="tsk-composer-note" id={`${id}-paste`} role="alert">
+              {review.note}
+            </p>
+            <Textarea
+              aria-label="Pasted tasks"
+              aria-describedby={`${id}-paste`}
+              dir="auto"
+              rows={3}
+              value={review.text}
+              onChange={(event) => setReview({ ...review, text: event.target.value })}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+                  event.preventDefault();
+                  if (!event.nativeEvent.isComposing) addLines();
+                }
+              }}
+            />
+            <Button type="button" variant="ghost" onClick={() => setDiscard("paste")}>
+              Discard pasted tasks
+            </Button>
+            <Button type="button" disabled={!canAddLines} onClick={addLines}>
+              Add pasted tasks
             </Button>
           </div>
         )}
@@ -1108,13 +1259,23 @@ export function Composer({
             type="submit"
             // Moving focus to the button would close a phone's keyboard between tasks.
             onMouseDown={(event) => event.preventDefault()}
-            disabled={parseError || !result.canSubmit || busy || Boolean(batch || heldPaste)}
+            disabled={
+              parseError ||
+              !result.canSubmit ||
+              busy ||
+              Boolean(batch || heldPaste || offlineAddNotice)
+            }
           >
             {add}
           </Button>
         </div>
       </form>
-      <AlertDialog open={discard} onOpenChange={setDiscard}>
+      <AlertDialog
+        open={Boolean(discard)}
+        onOpenChange={(open) => {
+          if (!open) setDiscard(undefined);
+        }}
+      >
         <AlertDialogContent
           onCloseAutoFocus={(event) => {
             event.preventDefault();
@@ -1122,14 +1283,32 @@ export function Composer({
           }}
         >
           <AlertDialogHeader>
-            <AlertDialogTitle>Discard {noun}?</AlertDialogTitle>
-            <AlertDialogDescription>Your {noun} draft will be discarded.</AlertDialogDescription>
+            <AlertDialogTitle>
+              {discard === "paste" ? "Discard pasted tasks?" : `Discard ${noun}?`}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {discard === "paste"
+                ? "Only these pasted lines will be discarded."
+                : batch && busy
+                  ? "The task being saved may still be added. Your draft and the remaining lines will be discarded."
+                  : review || collecting
+                    ? "Your draft and any unsaved pasted lines will be discarded."
+                    : `Your ${noun} draft will be discarded.`}
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
-                writeDraft(storageKey, {});
+                if (discard === "paste") {
+                  setReview(undefined);
+                  return;
+                }
+                // A write in flight can still succeed. Never start the next line
+                // or let an earlier Retry message restart a discarded list.
+                if (batch) batch.discarded = true;
+                writeDraft(pasteKey, {}, cache);
+                writeDraft(storageKey, {}, cache);
                 onClose();
               }}
             >
@@ -1142,7 +1321,10 @@ export function Composer({
         open={confirmPaste}
         onOpenChange={(open) => {
           setConfirmPaste(open);
-          if (!open && !busyRef.current) setBatch(undefined);
+          if (!open && !busyRef.current && batch) {
+            reviewLines(batch.text, "Check these lines before adding them.");
+            setBatch(undefined);
+          }
         }}
       >
         <AlertDialogContent>

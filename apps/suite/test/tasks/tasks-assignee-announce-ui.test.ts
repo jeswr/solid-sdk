@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 // 06-tasks §5.7 in the detail Assignee field: one notice per real change, and the
 // "will see this when they open the project" hint returns when a notice cannot be delivered.
 import { type ContextType, useSyncExternalStore } from "react";
@@ -51,6 +52,7 @@ vi.mock("@jeswr/suite-ui", async (original) => {
 const publicFetch = vi.fn() as unknown as typeof fetch;
 const sharing = vi.hoisted(() => ({
   available: false,
+  active: true,
   granted: vi.fn(async (): Promise<boolean | undefined> => true),
 }));
 vi.mock("../../src/apps/tasks/state/tasks-context", async () => ({
@@ -62,6 +64,7 @@ vi.mock("../../src/apps/tasks/state/tasks-context", async () => ({
       storageUrl: storage,
       displayName: "Alice",
       mode: "solid",
+      active: () => sharing.active,
       publicFetch,
       fetch: vi.fn(),
     },
@@ -89,6 +92,7 @@ beforeEach(async () => {
 afterEach(() => {
   vi.clearAllMocks();
   sharing.available = false;
+  sharing.active = true;
 });
 
 function Detail({ url }: { url: string }) {
@@ -253,6 +257,68 @@ async function pasteLines(text: string) {
   Object.defineProperty(event, "clipboardData", { value: { getData: () => text } });
   await act(() => titleField().dispatchEvent(event));
 }
+
+it("reports a pasted list once, even if a save is retried and delivery finishes out of order", async () => {
+  const project = cache.getSnapshot().projects[0];
+  if (!project) throw new Error("Missing project");
+  const delayed = Promise.withResolvers<{ delivered: boolean }>();
+  notify.mockResolvedValue({ delivered: false }).mockReturnValueOnce(delayed.promise);
+  let puts = 0;
+  frame.pod.intercept = ({ method, url }) => {
+    if (method === "PUT" && url.startsWith(project.tracker.stateStore as string) && ++puts === 2)
+      return new Response(null, { status: 503 });
+  };
+  await mount(h(Composer, { project, onClose: vi.fn() }));
+  await pasteLines("Dig +bob.example\nPlant +bob.example\nWater +bob.example");
+  await act(() => vi.waitFor(() => expect(frame.failures).toHaveBeenCalledOnce()));
+  await act(() => frame.failures.mock.calls[0]?.[1]());
+  await act(() => vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(3)));
+  expect(
+    saved()
+      .map(({ title }) => title)
+      .sort(),
+  ).toEqual(["Dig", "Plant", "Water"]);
+  expect(saved().every(({ assignee }) => assignee === bob)).toBe(true);
+  await act(() => delayed.resolve({ delivered: false }));
+  expect(toast.success).toHaveBeenCalledExactlyOnceWith(
+    "bob.example will see these tasks when they open Inbox",
+  );
+  await pasteLines("Mow +bob.example\nTrim +bob.example");
+  await act(() => vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(5)));
+  expect(toast.success).toHaveBeenCalledTimes(2);
+});
+
+it("combines missed assignments across people and projects, without waiting to save the list", async () => {
+  const work = await cache.prepareProjectCreate("Work")();
+  if (!work) throw new Error("Missing project");
+  await cache.syncProjectMember(work, "https://cy.example/#id", true);
+  const project = cache.getSnapshot().projects[0];
+  if (!project) throw new Error("Missing inbox");
+  const delayed = Promise.withResolvers<{ delivered: boolean }>();
+  notify.mockResolvedValue({ delivered: false }).mockReturnValueOnce(delayed.promise);
+  await mount(h(Composer, { project, onClose: vi.fn() }));
+  await pasteLines("Dig +bob.example\nEmail #Work +cy.example\nWater +bob.example");
+  await act(() => vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(3)));
+  expect(saved()).toHaveLength(3);
+  await act(() => delayed.resolve({ delivered: true }));
+  expect(toast.success).toHaveBeenCalledExactlyOnceWith("Tasks saved. Not everyone was notified.");
+});
+
+it.each([
+  true,
+  false,
+])("keeps a successful or signed-out paste quiet (still here %s)", async (stillHere) => {
+  const project = cache.getSnapshot().projects[0];
+  if (!project) throw new Error("Missing project");
+  const delayed = Promise.withResolvers<{ delivered: boolean }>();
+  notify.mockReturnValue(delayed.promise);
+  await mount(h(Composer, { project, onClose: vi.fn() }));
+  await pasteLines("Dig +bob.example\nWater +bob.example");
+  await act(() => vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(2)));
+  sharing.active = stillHere;
+  await act(() => delayed.resolve({ delivered: stillHere }));
+  expect(toast.success).not.toHaveBeenCalled();
+});
 
 it("reads people's names only once one is being typed, and Enter waits for them", async () => {
   // Opening the form used to ask every member of every shared project for their profile.

@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { Button, ErrorState, LoadingSkeleton, Toaster } from "@jeswr/suite-ui";
 import { Plus } from "lucide-react";
@@ -28,6 +29,8 @@ import { parseQuickAdd } from "../lib/compose/quick-add";
 import { isIssuesProject } from "../lib/issues/model";
 import { IssuesTaskStore } from "../lib/issues/store";
 import { classifyError } from "../lib/model/errors";
+import { projectFolder } from "../lib/model/rdf";
+import { documentIn } from "../lib/model/trash";
 import { pushTask, replaceQuery } from "../lib/route/replace-query";
 import { projectLabels } from "../lib/views/label-colours";
 import { isEditing, openAddTask } from "../state/add-focus";
@@ -214,6 +217,19 @@ function TasksChrome({ session, children }: { session: PodSession; children: Rea
   );
   const selected =
     selectedProject && tasks.tasks[selectedProject.url]?.items.find((item) => item.url === taskUrl);
+  // A refused list deliberately contains no tasks. Keep its access message in the
+  // details too, but only for a document belonging to that project's own folder.
+  const refusedProject =
+    !selected && taskUrl
+      ? Object.keys(tasks.tasks).find((url) => {
+          const load = tasks.tasks[url];
+          return (
+            load?.status === "error" &&
+            classifyError(load.error) === "forbidden" &&
+            documentIn(taskUrl, projectFolder(url))
+          );
+        })
+      : undefined;
   const loading =
     taskUrl &&
     (tasks.status === "loading" ||
@@ -230,7 +246,7 @@ function TasksChrome({ session, children }: { session: PodSession; children: Rea
           project={selectedProject}
           onClose={closeDetails}
         />
-      ) : loading ? (
+      ) : loading && !refusedProject ? (
         <div className="tsk-detail">
           <LoadingSkeleton preset="list" />
         </div>
@@ -239,7 +255,10 @@ function TasksChrome({ session, children }: { session: PodSession; children: Rea
           <h2 className="sr-only" id="tsk-not-found-heading">
             Task details
           </h2>
-          <ErrorState error="not-found">
+          <ErrorState error={refusedProject ? "forbidden" : "not-found"}>
+            {refusedProject && (
+              <Button onClick={() => void tasks.cache.retryProject(refusedProject)}>Retry</Button>
+            )}
             <Button onClick={closeDetails}>Close</Button>
           </ErrorState>
         </section>

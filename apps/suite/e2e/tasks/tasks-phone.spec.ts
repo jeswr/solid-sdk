@@ -1,8 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /** One thumb: add several tasks in a row, then swipe one done and give another a date. */
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
-import { finger } from "../touch";
+import { finger, hideKeyboard, keyboardOverlay, panKeyboard } from "../touch";
 
 test.use({ locale: "en-GB", timezoneId: "Europe/London", hasTouch: true, isMobile: true });
 test.beforeEach(async ({ page }) => {
@@ -22,6 +23,45 @@ async function swipe(page: Page, title: string, distance: number) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await touch.up();
 }
+
+test("Add task stays above the keyboard with a long description", async ({ page }) => {
+  await page.goto("/tasks/inbox");
+  await expect(page.getByRole("heading", { level: 1, name: "Inbox" })).toBeVisible();
+  await page.keyboard.press("q");
+  const sheet = page.locator(".tsk-composer-sheet");
+  const title = sheet.getByRole("textbox", { name: "Task title", exact: true });
+  const description = sheet.getByRole("textbox", { name: "Description" });
+  const add = sheet.getByRole("button", { name: "Add task", exact: true });
+  const note = `${"Take the receipt\n".repeat(32)}Ask for Pat`;
+  await title.fill("Collect parcel");
+  await description.fill(note);
+  const { visible } = await keyboardOverlay(page, 350);
+  for (const top of [0, 42]) {
+    await panKeyboard(page, top);
+    for (const end of [false, true]) {
+      await sheet.evaluate((node, end) => {
+        node.scrollTop = end ? node.scrollHeight : 0;
+      }, end);
+      await expect(async () => {
+        const box = await add.boundingBox();
+        if (!box) throw new Error("Add task is missing");
+        expect(box.y).toBeGreaterThanOrEqual(top);
+        expect(box.y + box.height).toBeLessThanOrEqual(top + visible);
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(await sheet.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      }).toPass({ timeout: 5_000 });
+    }
+  }
+  await add.tap();
+  await expect(title).toHaveValue("");
+  await expect(description).toHaveValue("");
+  await hideKeyboard(page);
+  await title.press("Escape");
+  await page.getByRole("link", { name: "Collect parcel", exact: true }).click();
+  await expect(
+    page.locator(".tsk-detail").getByRole("textbox", { name: "Description", exact: true }),
+  ).toHaveValue(note);
+});
 
 test("adds five tasks without leaving the field, then swipes to complete and to reschedule", async ({
   page,

@@ -22,6 +22,10 @@ export interface Resource {
   dataset: Store;
   etag: string | null;
 }
+/** A pending edit has a local identifier, never a server validator. */
+export const OFFLINE_ETAG = '"tasks-offline-';
+export const accessRefused = (error: unknown) =>
+  error instanceof ModelError && (error.status === 401 || error.status === 403);
 /** Read many resources a few at a time, keeping each result or failure in the order given. */
 export function readEach<T, U>(
   items: Iterable<T>,
@@ -43,17 +47,33 @@ export async function listContainers(
 /** The caller injects a scope-guarded authenticated fetch, including redirect policy. */
 export class RdfIO {
   constructor(private readonly fetch: typeof globalThis.fetch) {}
-  async read(url: string): Promise<Resource> {
+  async read(url: string, previous?: Resource): Promise<Resource> {
     requireHttp(url);
-    const response = await this.request(url, {
-      headers: {
-        Accept: "text/turtle, application/ld+json;q=0.9",
-        "Cache-Control": "no-cache",
-      },
-    });
+    const headers = {
+      Accept: "text/turtle, application/ld+json;q=0.9",
+      "Cache-Control": "no-cache",
+    };
+    const etag = previous?.etag;
+    const conditional =
+      previous?.url === url && isStrongEtag(etag) && !etag.startsWith(OFFLINE_ETAG);
+    const response = conditional
+      ? await this.request(url, { headers: { ...headers, "If-None-Match": etag } }, true).catch(
+          (error: unknown) => {
+            // A server or its cross-origin policy may reject this header.
+            // Try the ordinary GET in this same poll, never after a denial.
+            if (error instanceof ModelError && [0, 400, 412, 501].includes(error.status))
+              return this.request(url, { headers });
+            throw error;
+          },
+        )
+      : await this.request(url, { headers });
     // A validator belongs to the requested resource, never to a redirect target.
     if (response.url && response.url !== url)
       throw new TypeError("The RDF response URL must match the requested resource.");
+    if (response.status === 304 && previous) {
+      const confirmed = response.headers.get("etag");
+      return confirmed === null || confirmed === etag ? previous : this.read(url);
+    }
     let body: ReadableStream<Uint8Array> | undefined;
     let transportFailed = false;
     let transportError: unknown;
@@ -79,7 +99,6 @@ export class RdfIO {
     }
     // Keep the parser's streaming limits, but distinguish source failures from malformed RDF.
     const contentType = response.headers.get("content-type");
-    const etag = response.headers.get("etag");
     let dataset: Store;
     try {
       dataset = await parseRdf(body ?? "", contentType, { baseIRI: url });
@@ -87,7 +106,7 @@ export class RdfIO {
       if (transportFailed) throw new ModelError(0, url, null, { cause: transportError });
       throw new TypeError("Invalid RDF document.", { cause: error });
     }
-    return { url, dataset: new Store([...dataset]), etag };
+    return { url, dataset: new Store([...dataset]), etag: response.headers.get("etag") };
   }
   async optional(url: string): Promise<Resource | undefined> {
     try {
@@ -160,7 +179,7 @@ export class RdfIO {
       keepalive: true,
     });
   }
-  private async request(url: string, init: RequestInit): Promise<Response> {
+  private async request(url: string, init: RequestInit, conditional = false): Promise<Response> {
     requireHttp(url);
     let response: Response;
     try {
@@ -168,7 +187,8 @@ export class RdfIO {
     } catch (error) {
       throw new ModelError(0, url, null, { cause: error });
     }
-    if (!response.ok) throw new ModelError(response.status, url, response.headers.get("ETag"));
+    if (!response.ok && !(conditional && response.status === 304))
+      throw new ModelError(response.status, url, response.headers.get("ETag"));
     return response;
   }
   async container(url: string, dataset = new Store()): Promise<Resource | undefined> {

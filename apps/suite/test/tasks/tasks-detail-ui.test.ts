@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 import "./en-gb-reader";
 import { type ReactNode, useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -529,6 +530,40 @@ describe("detail edits", () => {
     expect(router.replace).not.toHaveBeenCalled();
     expect(replaceState).not.toHaveBeenCalled();
     expect(host.querySelector(".tsk-composer")).toBeNull();
+  });
+  it("replaces open details with the access refusal and rechecks the project on Retry", async () => {
+    const { pod, parent, inbox } = await setup();
+    const { host } = await mount(h(TasksApp, null, "List"));
+    expect(textarea("Task title").value).toBe("Parent");
+    pod.intercept = (request) =>
+      request.url === parent.url && request.method === "GET"
+        ? new Response(null, { status: 403 })
+        : undefined;
+    await act(() => cache.loadTasks(inbox, true));
+    const error = host.querySelector('.tsk-detail [data-category="forbidden"]');
+    expect(error?.textContent).toContain("You don't have access");
+    expect(host.querySelector('[aria-label="Task title"]')).toBeNull();
+    expect(host.textContent).not.toContain("Confirmed description");
+    const retry = [...(error?.querySelectorAll("button") ?? [])].find(
+      (button) => button.textContent === "Retry",
+    );
+    if (!retry) throw new Error("Missing Retry");
+    pod.intercept = undefined;
+    await click(retry);
+    await vi.waitFor(() => expect(textarea("Task title").value).toBe("Parent"));
+    expect(textarea("Description").value).toBe("Confirmed description");
+  });
+  it("does not blame an unknown task on a refusal in another project", async () => {
+    const { pod, target, parent } = await setup();
+    pod.intercept = (request) =>
+      request.url === target.tracker.stateStore ? new Response(null, { status: 403 }) : undefined;
+    await cache.loadTasks(target, true);
+    expect(cache.getSnapshot().tasks[target.url]?.status).toBe("error");
+    const missing = new URL("gone.ttl", parent.url).href;
+    route.query = `task=${encodeRef(missing)}`;
+    const { host } = await mount(h(TasksApp, null, "List"));
+    expect(host.querySelector('.tsk-detail [data-category="not-found"]')).not.toBeNull();
+    expect(host.querySelector('.tsk-detail [data-category="forbidden"]')).toBeNull();
   });
   it("closes the detail by dropping only the task param from the URL", async () => {
     await setup();

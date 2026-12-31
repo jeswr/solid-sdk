@@ -22,6 +22,19 @@ created concurrently with deletion. Reply resources can be deleted outright.
 Task moves copy comments and replies with remapped targets before deleting the
 source task, then conditionally remove the source comments.
 
+# Drafts and pasted lists
+
+This tab keeps drafts separately for each account, project name, task, reply
+thread and comment edit. Opening an edit again shows the saved comment and offers
+any unfinished draft alongside it. If tab storage is full, these drafts stay in
+memory while the account is open in Tasks. Save or copy them before leaving or
+reloading. A pending reply cannot be sent twice by closing and reopening the task.
+
+Lists that need checking open beside the task being written. Retry continues
+from the first unsaved line. After a reload, check the lines against the saved
+tasks before adding them again. Tasks checks whether it can notify each person
+assigned with `+name` and gives one summary for the list if anyone was missed.
+
 # Trash
 
 Deleting a task gives you eight seconds to undo it. After that, Tasks checks
@@ -41,8 +54,12 @@ until the move finishes. If it is still there next time, Tasks asks you to check
 your list and Trash. The reminder contains no task details and cannot delete anything.
 
 Project deletion needs a connection. Tasks takes one copy before marking the
-project for deletion. The mark identifies that copy so an interrupted deletion
-can resume. If new tasks would be removed on Retry, Tasks asks again. Restore
+project for deletion. Its address depends on the account and the revisions of
+the project, tasks and comments. If the tab closes before the mark, another
+tab can find the same copy without browser storage. Tasks checks the owner,
+revisions and contents and claims the copy before removing anything. Once
+marked, the project links to its copy so an interrupted deletion can resume.
+If new tasks would be removed on Retry, Tasks asks again. Restore
 can cancel an interrupted project deletion and put back missing documents
 while keeping later edits. A new project with the same name gets a different
 address while the project or any of its tasks remain in Trash.
@@ -159,6 +176,9 @@ Documents the pod has too are saved on the device in IndexedDB (`state/saved-doc
 record each, with the time of change their folder's listing gave. A task whose time is unchanged is
 taken from that copy or from memory instead of being fetched again (`TaskStore.listTasks` with
 `reuse`); one changed within the last minute is always fetched, because servers give whole seconds.
+For recent or undated tasks and the shared project itself, Tasks sends the last strong ETag
+with the next read. A 304 reuses that document. Each check still reads the folder for additions
+and removals. A server without usable ETags gets ordinary reads at the same interval.
 Local storage holds only changes that are not yet sent. Both copies go at sign-out
 (`state/offline-cache-key.ts`). `TasksCache.loadEveryProject` reads four projects at a time, so
 Today and Upcoming fill in as projects arrive.
@@ -174,8 +194,11 @@ usually closed reads tasks inside the dialog, not beside it.
 # Changes made elsewhere
 
 A shared project listens for changes in the pod and, because a listener can go quiet, also asks
-every 8 seconds while the page is visible. An edit made offline is held until it can be sent; if
-someone else changed the same part, a dialog shows both and asks.
+every 8 seconds while the page is visible. A refusal hides the list straight away. Retry
+checks access again and reads the list afresh. An edit made offline is held until it can
+be sent. If someone else changed the same part, a dialog shows both and asks.
+The demo uses this same queue. If the browser cannot open it, the Inbox and add form explain
+that adding a task needs a connection before you start typing. Reconnecting keeps your draft.
 
 # Keys and Undo
 
