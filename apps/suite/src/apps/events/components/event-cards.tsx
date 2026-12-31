@@ -174,7 +174,7 @@ export function InvitedCard({
         ) : null}
         {row.news && !row.over && (
           <span className="ev-news">
-            {row.news === "changed"
+            {row.news !== "cancelled"
               ? "A message says this has changed. Open it to see."
               : "A message says this is cancelled. Open it to check."}
           </span>

@@ -23,6 +23,7 @@ import type { HostingAccount } from "../state/hosting";
 import { useReplies } from "../state/replies";
 import { ownEventFetch } from "../state/transport";
 import { EventDates } from "./event-dates";
+import { HostHistory, HostMessages } from "./host-messages";
 import { HostGuests, HostTeam } from "./host-team";
 import {
   Confirmation,
@@ -36,6 +37,7 @@ import { type HostingWorkspace, invitationOf } from "./hosting-workspace";
 import { Proposals } from "./proposals";
 import { RepliesPanel } from "./replies-panel";
 import { RequestReview } from "./request-review";
+import { TeamDescription } from "./team-consent";
 
 function recovery(plan: HostingPlan) {
   const op = plan.decision.operation;
@@ -344,11 +346,16 @@ export function HostDetail({
                 ? "You host · Named guests only"
                 : "Cancelled · Replies closed"}
           </Badge>
+          <div className="ev-actions">
+            {!draft && !ongoing && <HostMessages {...controls} />}
+            {!ongoing && <HostHistory {...controls} />}
+          </div>
         </div>
         <h1 className="ev-title" tabIndex={-1} ref={title} dir="auto">
           {event.name}
         </h1>
         <EventFacts event={event} />
+        {event.hostUpdate && <TeamDescription event={event} session={session} />}
         {draft && !ongoing && (
           <div className="ev-actions">
             {scheduled && (

@@ -40,6 +40,7 @@ import { replyKeys, savedReply, saveReply } from "./reply-session";
 /** What a host's notice says, word for word. It names neither the event nor its date: an inbox can
  * be readable by others, and the event page says them. */
 export const NOTICES = {
+  update: "An event you were invited to has an update",
   cancelled: "An event you were invited to is cancelled",
   changed: "The time or place of an event you were invited to has changed",
 } as const;

@@ -987,3 +987,13 @@
 .ev-team-details[open] p {
   margin-block-start: var(--space-2);
 }
+.ev-dialog.ev-host-history {
+  width: min(calc(100vw - var(--space-8)), 42rem);
+  max-width: 42rem;
+}
+.ev-host-history .ev-host-rows {
+  gap: var(--space-5);
+}
+.ev-host-history .ev-host-rows > li + li {
+  padding-top: var(--space-5);
+}

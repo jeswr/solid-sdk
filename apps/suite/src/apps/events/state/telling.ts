@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { createNotify, roomInvitation } from "@jeswr/pod-access/notify";
 import type { Invitation, InviteeData } from "@jeswr/solid-events";
@@ -14,7 +15,7 @@ export async function tellGuests(
   session: Pick<PodSession, "fetch" | "webId" | "storageUrl">,
   event: Pick<Invitation, "url">,
   guests: readonly InviteeData[],
-  news: News,
+  news: News | "invited",
 ): Promise<Told> {
   const notify = createNotify({
     fetch: session.fetch,
@@ -26,7 +27,7 @@ export async function tellGuests(
       if (!webId) return false;
       return notify(webId, {
         ...roomInvitation(event.url),
-        summary: NOTICES[news],
+        summary: news === "invited" ? "You’re invited to an event" : NOTICES[news],
         actor: session.webId,
       }).then(
         ({ delivered }) => delivered,
