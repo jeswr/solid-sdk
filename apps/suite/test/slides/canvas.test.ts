@@ -1,7 +1,8 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
-import { newDeck, newSlide } from "@jeswr/solid-slides";
+import { newDeck, newSlide, PALETTES, TEXT_COLOURS } from "@jeswr/solid-slides";
 import type { Editor } from "@tiptap/react";
 import { use } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -221,6 +222,28 @@ it("asks for a private picture in someone else's presentation, and again once al
   await view.render(node(1));
   await act(async () => {});
   expect(view.host.querySelector("img")?.getAttribute("alt")).toBe("Plot");
+  await view.unmount();
+});
+
+it("shows the same ink and highlight on the slide and in a table cell", async () => {
+  const words = `<mark style="background-color:${PALETTES.dark.paper}">In <span style="color:${TEXT_COLOURS.Lilac}">colour</span></mark>`;
+  const css = (colour: string) => {
+    const el = document.createElement("span");
+    el.style.color = colour;
+    return el.style.color;
+  };
+  const view = await show({
+    layout: "title-and-body",
+    body: `${words}\n\n| Title |\n| --- |\n| ${words} |`,
+  });
+  const marks = [...view.host.querySelectorAll("mark")];
+  expect(marks).toHaveLength(2);
+  for (const mark of marks) {
+    expect(mark.textContent).toBe("In colour");
+    expect(mark.style.backgroundColor).toBe(css(PALETTES.dark.paper));
+    expect(mark.style.color).toBe(css(TEXT_COLOURS.White));
+    expect(mark.querySelector("span")?.style.color).toBe(css(TEXT_COLOURS.Lilac));
+  }
   await view.unmount();
 });
 

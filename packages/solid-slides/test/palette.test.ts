@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
 import {
@@ -8,16 +9,26 @@ import {
   deckPalette,
   deckToMarkdown,
   FONTS,
+  inkOnHighlight,
   isColour,
   newDeck,
   PALETTES,
   parseDeckDocument,
   serializeDeck,
+  TEXT_COLOURS,
   THEMES,
   TRANSITIONS,
 } from "../src/index.js";
 
 const url = "https://pod.example/slides/a.ttl";
+it("gives every text swatch a distinct colour and readable automatic ink", () => {
+  const colours = Object.values(TEXT_COLOURS);
+  expect(new Set(colours).size).toBe(colours.length);
+  for (const colour of colours) {
+    expect(isColour(colour)).toBe(true);
+    expect(contrast(inkOnHighlight(colour), colour)).toBeGreaterThanOrEqual(4.5);
+  }
+});
 describe.each(THEMES)("the %s theme", (theme) => {
   it("can be read everywhere", () => {
     const { paper, ink, muted, accent, onAccent, soft } = PALETTES[theme];

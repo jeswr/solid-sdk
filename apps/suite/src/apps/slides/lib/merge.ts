@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /**
  * Brings together what two people changed in the same presentation at the same time.
@@ -11,6 +12,7 @@ import type { Deck, Slide, SlideObject } from "@jeswr/solid-slides";
 import { isPlaced } from "./design";
 import { groupsOf, withoutLoneGroups } from "./groups";
 import { mergeText } from "./merge-text";
+import { parseSlideMarkdown } from "./text/markdown";
 
 /** The same for two values that say the same, however they came about. */
 function canonical(value: unknown, field?: PropertyKey): string | undefined {
@@ -61,8 +63,17 @@ function mergeFields<T extends object>(
         string,
         string,
       ];
-      const joined = mergeText(was, own, other, apart);
-      if (joined === undefined) throw new Clash();
+      // Two different styles on one word must never duplicate it or split a tag.
+      const styled = [was, own, other].some((text) => /<(?:mark|span) style=/.test(text));
+      const joined = mergeText(was, own, other, apart || styled);
+      if (
+        joined === undefined ||
+        (styled &&
+          parseSlideMarkdown(joined).blocks.some(
+            ({ node, raw }) => node.type === "verbatim" && /<\/?(?:span|mark)\b/.test(raw),
+          ))
+      )
+        throw new Clash();
       result[key] = joined as T[typeof key];
       continue;
     }

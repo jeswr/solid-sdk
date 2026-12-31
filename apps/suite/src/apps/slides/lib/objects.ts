@@ -530,14 +530,15 @@ const KINDS = { image: "Picture", text: "Text box" } as const;
 /** What someone who can't see an object hears it called. */
 export function objectName(object: SlideObject): string {
   const shape = shapeOf(object);
-  if (!object.image && !shape && object.text && /^\|[^\n]*\|\r?\n\|[-:| ]+\|/.test(object.text)) {
-    const heading = (object.alt || object.text.slice(0, object.text.indexOf("\n")))
+  const text = (object.text ?? "").replace(/<\/?(?:mark|span|strong|em|del)(?: [^>]*)?>/gi, "");
+  if (!object.image && !shape && /^\|[^\n]*\|\r?\n\|[-:| ]+\|/.test(text)) {
+    const heading = (object.alt || text.slice(0, text.indexOf("\n")))
       .replace(/[*_#>`~|]+/g, " ")
       .replace(/\s+/g, " ")
       .trim();
     return heading ? `Table: ${heading.slice(0, 80)}` : "Table";
   }
   const kind = object.image ? KINDS.image : shape ? SHAPES[shape].label : KINDS.text;
-  const words = (object.alt || object.text || "").replace(/[*_#>`~|]+/g, "").replace(/\s+/g, " ");
+  const words = (object.alt || text).replace(/[*_#>`~|]+/g, "").replace(/\s+/g, " ");
   return words.trim() ? `${kind}: ${words.trim().slice(0, 80)}` : kind;
 }

@@ -1,10 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /**
  * Slide text as the editor holds it, and as the Markdown a deck stores.
  *
  * A deck keeps Markdown, and `renderSlideMarkdown` decides what of it a slide shows. The editor
  * works on the same blocks: paragraphs, three heading levels, lists, quotes, code, rules and
- * tables with bold, italic, strikethrough, code and links. Anything else a file may hold (raw
+ * tables with bold, italic, strikethrough, colour, highlights, code and links. Anything else a file may hold (raw
  * HTML, an image) becomes a `verbatim` block: shown as the slide shows it, and written back
  * unchanged.
  *
@@ -12,6 +13,7 @@
  * marks where Markdown's own delimiters would not survive (bold text ending in a full stop right
  * before a letter, say).
  */
+import { isColour } from "@jeswr/solid-slides";
 import { Marked, type Token, type Tokens } from "marked";
 
 export interface TextMark {
@@ -74,7 +76,13 @@ function decode(text: string): string {
 }
 const textNode = (text: string, marks: TextMark[]): TextNode[] =>
   text ? [{ type: "text", text, ...(marks.length ? { marks } : {}) }] : [];
-const TAGS: Record<string, string> = { strong: "bold", em: "italic", del: "strike" };
+const TAGS: Record<string, string> = {
+  strong: "bold",
+  em: "italic",
+  del: "strike",
+  span: "textColour",
+  mark: "highlight",
+};
 
 function inlineNodes(tokens: Token[], outer: TextMark[]): TextNode[] {
   const nodes: TextNode[] = [];
@@ -114,8 +122,20 @@ function inlineNodes(tokens: Token[], outer: TextMark[]): TextNode[] {
         break;
       }
       case "html": {
-        const tag = /^<(\/?)(strong|em|del|br)>$/.exec(token.raw);
-        if (!tag) throw new Unsupported();
+        // Only the two exact declarations the writer produces can become editing marks.
+        // Unknown tags or mismatched pairs leave the entire original block intact.
+        const colour =
+          /^<span style="color:(#[a-fA-F0-9]{6})">$|^<mark style="background-color:(#[a-fA-F0-9]{6})">$/.exec(
+            token.raw,
+          );
+        if (colour) {
+          const type = colour[1] ? "textColour" : "highlight";
+          if (marks.some((mark) => mark.type === type)) throw new Unsupported();
+          open.push({ type, attrs: { colour: colour[1] ?? colour[2] } });
+          break;
+        }
+        const tag = /^<(\/?)(strong|em|del|br|span|mark)>$/.exec(token.raw);
+        if (!tag || (!tag[1] && (tag[2] === "span" || tag[2] === "mark"))) throw new Unsupported();
         const type = TAGS[tag[2] as string];
         if (!type) nodes.push({ type: "hardBreak" });
         else if (tag[1]) {
@@ -278,7 +298,7 @@ export function slideParts(markdown: string): (string | TextNode)[] {
 // --- Writing ---------------------------------------------------------------------------------
 
 type Style = "markdown" | "html";
-const MARKS = ["link", "bold", "italic", "strike"] as const;
+const MARKS = ["link", "highlight", "textColour", "bold", "italic", "strike"] as const;
 const DELIMITERS: Record<string, Record<Style, [string, string]>> = {
   bold: { markdown: ["**", "**"], html: ["<strong>", "</strong>"] },
   italic: { markdown: ["*", "*"], html: ["<em>", "</em>"] },
@@ -343,10 +363,25 @@ function writeInline(nodes: TextNode[], style: Style, depth = 0): string {
     .map((group) => {
       const inner = writeInline(group.nodes, style, depth + 1);
       if (!group.mark) return inner;
+      if (type === "textColour" || type === "highlight") {
+        const colour = group.mark.attrs?.colour;
+        if (typeof colour !== "string" || !isColour(colour)) return inner;
+        // A break at the boundary belongs between the two colours. Keep actual highlighted spaces.
+        const [, words, breaks] = /^([\s\S]*?)((?: {2}\n|<br>)*)$/.exec(inner) as string[];
+        return type === "textColour"
+          ? `<span style="color:${colour}">${words}</span>${breaks}`
+          : `<mark style="background-color:${colour}">${words}</mark>${breaks}`;
+      }
       if (type === "link") {
         const { href, title } = group.mark.attrs as { href: string; title: string | null };
         const [only, ...rest] = group.nodes;
-        if (!title && !rest.length && only?.text === href && /^https?:\/\/[^\s<>]+$/.test(href))
+        if (
+          !title &&
+          !rest.length &&
+          only?.text === href &&
+          only.marks?.length === 1 &&
+          /^https?:\/\/[^\s<>]+$/.test(href)
+        )
           return `<${href}>`;
         const target = /[\s()<>\\]/.test(href)
           ? `<${href.replace(/[<>\\\n]/g, (char) => encodeURIComponent(char))}>`
@@ -357,7 +392,7 @@ function writeInline(nodes: TextNode[], style: Style, depth = 0): string {
         const label = inner.includes("\\[")
           ? inner.replace(/\\\[/g, "&#91;").replace(/\]/g, "&#93;")
           : inner.replace(/\]/g, "\\]");
-        return `[${label}](${target}${words})`;
+        return `[${label.replace(/\b(https?)\\:\/\//gi, "$1://")}](${target}${words})`;
       }
       // Delimiters must touch the text they mark: spaces and breaks move outside.
       const [, start, middle, end] = /^((?:\s|<br>)*)([\s\S]*?)((?:\s|<br>)*)$/.exec(
@@ -376,7 +411,7 @@ const isEmpty = (node: TextNode): boolean =>
   node.type !== "codeBlock" &&
   !node.content?.length;
 /** Only what Markdown carries: the editor adds attributes of its own (a link's target, say). */
-const KEPT = ["href", "title", "level", "start", "language", "source"];
+const KEPT = ["href", "title", "level", "start", "language", "source", "colour"];
 function carried<T extends { attrs?: Record<string, unknown> }>({
   attrs,
   ...rest
@@ -516,7 +551,9 @@ function visibly(node: TextNode): TextNode {
       : (text.match(/\s+|\S+/g) as string[]).map((part) => ({
           type: "text",
           text: part,
-          marks: /\s/.test(part) ? marks.filter((mark) => mark.type === "link") : marks,
+          marks: /\s/.test(part)
+            ? marks.filter((mark) => mark.type === "link" || mark.type === "highlight")
+            : marks,
         }))) {
       const last = pieces.at(-1);
       if (last?.text !== undefined && piece.text !== undefined && same(last.marks, piece.marks))

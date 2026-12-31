@@ -1,6 +1,7 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /** The editor's schema: exactly what a slide can show, nothing more. */
-import { renderSlideMarkdown } from "@jeswr/solid-slides";
+import { inkOnHighlight, isColour, renderSlideMarkdown } from "@jeswr/solid-slides";
 import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
 import {
   DOMSerializer,
@@ -12,10 +13,45 @@ import {
 import { type EditorState, Plugin, TextSelection, type Transaction } from "@tiptap/pm/state";
 import { handlePaste as pasteCells, TableMap } from "@tiptap/pm/tables";
 import type { EditorView } from "@tiptap/pm/view";
-import { type Extensions, mergeAttributes, Node } from "@tiptap/react";
+import { type Extensions, Mark, mergeAttributes, Node } from "@tiptap/react";
 import { StarterKit } from "@tiptap/starter-kit";
 import { cellTable, tabularText } from "../sheet-table";
 import { isSlideLink, shownTable } from "./markdown";
+
+/** Copy and paste can carry a Slides colour, never an arbitrary style or class. */
+function colourMark(name: "highlight" | "textColour") {
+  const background = name === "highlight";
+  const tag = background ? "mark" : "span";
+  return Mark.create({
+    name,
+    // Explicit ink sits inside the automatic ink that makes a highlight readable.
+    priority: background ? 120 : 110,
+    addAttributes: () => ({ colour: { default: null, rendered: false } }),
+    parseHTML: () => [
+      {
+        tag: `${tag}[data-sld-colour]`,
+        getAttrs: (element) => {
+          const colour = element.dataset.sldColour;
+          return isColour(colour) ? { colour } : false;
+        },
+      },
+    ],
+    renderHTML: ({ mark }) => {
+      const colour = mark.attrs.colour;
+      if (typeof colour !== "string" || !isColour(colour)) return ["span", 0];
+      return [
+        tag,
+        {
+          "data-sld-colour": colour,
+          style: background
+            ? `background-color:${colour};color:${inkOnHighlight(colour)}`
+            : `color:${colour}`,
+        },
+        0,
+      ];
+    },
+  });
+}
 
 /** A block Slides keeps as it was written: shown as on the slide, moved or deleted as one. */
 export const Verbatim = Node.create({
@@ -43,7 +79,7 @@ export const Verbatim = Node.create({
         dom.append(DOMSerializer.fromSchema(schema).serializeNode(schema.nodeFromJSON(table)));
         return { dom };
       }
-      // The model's helper sanitises with a strict allowlist: no images, styles or scripts.
+      // The model's helper sanitises with a strict allowlist: no images, arbitrary styles or scripts.
       dom.innerHTML = renderSlideMarkdown(source);
       if (!dom.textContent?.trim()) dom.textContent = source;
       return { dom };
@@ -224,6 +260,8 @@ export function slideTextExtensions() {
         );
       },
     }),
+    colourMark("highlight"),
+    colourMark("textColour"),
     SlideTable,
     TableRow,
     TableHeader.extend(cells),

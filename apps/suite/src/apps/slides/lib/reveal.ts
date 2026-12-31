@@ -39,7 +39,7 @@ export const revealMark = (
 ): { "data-waiting"?: ""; "data-enter"?: Entrance } =>
   at > click ? { "data-waiting": "" } : at === click && arriving ? { "data-enter": effect } : {};
 
-const INLINE = ["br", "strong", "em", "del", "code", "a"];
+const INLINE = ["br", "strong", "em", "del", "code", "a", "mark", "span"];
 const VOID = ["br", "hr"];
 /**
  * Gives every point in a slide's rendered text the attributes `mark` has for it, counting from 1.

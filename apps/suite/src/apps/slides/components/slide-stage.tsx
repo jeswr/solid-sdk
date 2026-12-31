@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import type { Deck, Slide } from "@jeswr/solid-slides";
@@ -167,7 +168,9 @@ export function SlideStage({
         placeholder={`${touch} to add ${
           layout === "title" ? "a subtitle" : field === "secondBody" ? "a second column" : "text"
         }`}
-        onChange={(markdown) => update({ [field]: markdown }, field)}
+        onChange={(markdown, separate) =>
+          update({ [field]: markdown }, separate ? undefined : field)
+        }
         onEditor={(editor, focused) => onEditor(field, editor, focused)}
         onLink={onLink}
       />

@@ -1,10 +1,11 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
-import { type Deck, newDeck, newSlide, serializeDeck } from "@jeswr/solid-slides";
+import { type Deck, newDeck, newSlide, serializeDeck, TEXT_COLOURS } from "@jeswr/solid-slides";
 import { expect, type Page, test } from "@playwright/test";
 import { strFromU8, unzipSync } from "fflate";
 import { powerPointFile, zip } from "../test/slides/pptx-fixtures";
@@ -970,6 +971,37 @@ test("two people work on one presentation at once, and each sees what the other 
   await undo.click();
   await expect(title(page)).toHaveValue("Second open day");
   await expect(strip(page).getByText("By the oak")).toBeVisible();
+});
+test("a highlight and another editor's words survive a delayed save together", async ({ page }) => {
+  const pod = await theirs(page, 'user="read write", public="read write"');
+  await page.goto(`/slides?deck=${encodeURIComponent(pod.url)}`);
+  const line = subtitle(page);
+  await expect(line).toHaveText("Come and dig");
+  await line.click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("ControlOrMeta+Shift+ArrowLeft");
+  let offline = true;
+  await page.route(pod.url, (route) =>
+    offline && route.request().method() === "PUT"
+      ? route.abort("internetdisconnected")
+      : route.fallback(),
+  );
+  await page.getByRole("button", { name: "Highlight colour", exact: true }).click();
+  await page.getByRole("button", { name: "Yellow", exact: true }).click();
+  await expect(line.locator("mark")).toHaveText("dig");
+  await expect(page.locator('.sld-save[data-state="failed"]')).toBeVisible();
+  expect(pod.writes).toHaveLength(0);
+  pod.body = pod.body.replace("Come and", "Come along and");
+  pod.version++;
+  offline = false;
+  await page.evaluate(() => dispatchEvent(new Event("online")));
+  await expect.poll(() => pod.body).toContain(`background-color:${TEXT_COLOURS.Yellow}`);
+  await expect(line).toHaveText("Come along and dig");
+  await expect(line.locator("mark")).toHaveText("dig");
+  await saved(page);
+  await page.reload();
+  await expect(line).toHaveText("Come along and dig");
+  await expect(line.locator("mark")).toHaveText("dig");
 });
 test("a save the owner's pod refuses keeps the change, and offers it as a copy", async ({
   page,

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 /** The menus and toolbar buttons for what is chosen on the slide. */
@@ -372,6 +373,7 @@ export function ObjectTools({
                 className="sld-tool"
                 aria-pressed={editing.picking}
                 onMouseDown={keepFocus}
+                title="Choose several objects"
                 onClick={editing.pickSeveral}
               >
                 <ListChecks aria-hidden="true" size={18} />
@@ -397,7 +399,7 @@ export function ObjectTools({
           )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="sld-tool">
+              <Button variant="ghost" size="sm" className="sld-tool" title="Arrange">
                 <Layers aria-hidden="true" size={18} />
                 <span className="sld-tool-label">Arrange</span>
               </Button>
@@ -484,7 +486,7 @@ export function ObjectTools({
       {text && (
         <>
           <ColourTool
-            label="Text colour"
+            label={writing ? "Box text colour" : "Text colour"}
             icon={Baseline}
             value={text.textColour ?? "ink"}
             palette={palette}
@@ -605,7 +607,7 @@ export function ShapeTool({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="sm" className="sld-tool" disabled={disabled}>
+        <Button variant="ghost" size="sm" className="sld-tool" title="Shape" disabled={disabled}>
           <Shapes aria-hidden="true" size={18} />
           <span className="sld-tool-label">Shape</span>
         </Button>

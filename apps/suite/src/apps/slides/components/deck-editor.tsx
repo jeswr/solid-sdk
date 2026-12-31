@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
@@ -1273,6 +1274,9 @@ export function DeckEditor({
         data-undo-scope="native"
         onFocusCapture={(event) => {
           focused.current = event.target;
+          // Titles and notes are plain text. They must never leave formatting aimed
+          // at the last word selected in a different field.
+          if (event.target.matches(`textarea[${DECK_FIELD}]`)) setEditor(null);
         }}
         className="sld-editor"
         data-read-only={readOnly || undefined}

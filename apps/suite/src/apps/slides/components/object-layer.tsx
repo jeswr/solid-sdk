@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 /** Choosing, moving, resizing and writing in the objects on the slide being edited. */
@@ -446,9 +447,9 @@ function ObjectEditor({
           value={text}
           label={`Text in ${objectName(object).split(":", 1)[0]?.toLowerCase()}`}
           placeholder="Type here"
-          onChange={(markdown) => {
+          onChange={(markdown, separate) => {
             measuredText.current = markdown;
-            change([id], { text: markdown }, { typing: "text" });
+            change([id], { text: markdown }, separate ? {} : { typing: "text" });
           }}
           onEditor={(editor, focused) => {
             onEditor(editor, focused);

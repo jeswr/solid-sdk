@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import type { Deck, Fonts, Theme } from "./deck.js";
 
 /**
@@ -179,3 +180,31 @@ export const ACCENTS = [
 ] as const;
 /** The rest of the accent set that PowerPoint asks a theme for, used by charts added there. */
 export const EXTRA_ACCENTS = ["#7c3aed", "#059669", "#d97706", "#dc2626", "#0891b2"] as const;
+
+/** Fixed colours for words and highlights. They stay with the text when the theme changes. */
+export const TEXT_COLOURS = {
+  Black: PALETTES.contrast.paper,
+  Charcoal: "#374151",
+  Slate: ACCENTS[7][1],
+  Grey: "#9ca3af",
+  Silver: "#d1d5db",
+  White: PALETTES.contrast.ink,
+  Red: ACCENTS[4][1],
+  Orange: ACCENTS[5][1],
+  Green: ACCENTS[6][1],
+  Teal: ACCENTS[0][1],
+  Blue: ACCENTS[1][1],
+  Purple: ACCENTS[2][1],
+  Pink: "#e63972",
+  Amber: "#ffa726",
+  Lime: "#9bce33",
+  Turquoise: "#26c6b8",
+  "Sky blue": "#42a5f5",
+  Violet: "#a878ef",
+  Rose: "#ffbbcb",
+  Yellow: "#fff176",
+  Mint: "#b6f0bf",
+  Aqua: "#a4f2ec",
+  "Ice blue": "#b9dfff",
+  Lilac: "#e1ccff",
+} as const;

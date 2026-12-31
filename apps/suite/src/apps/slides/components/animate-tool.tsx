@@ -224,7 +224,7 @@ export function AnimateTool({
   return (
     <Popover open={open && !!slide} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="sm" className="sld-tool" disabled={!slide}>
+        <Button variant="ghost" size="sm" className="sld-tool" title="Animate" disabled={!slide}>
           <Sparkles aria-hidden="true" size={18} />
           <span className="sld-tool-label">Animate</span>
         </Button>

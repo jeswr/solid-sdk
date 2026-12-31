@@ -1,14 +1,14 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 /** Text on a slide: made to fit its box, and drawn from its Markdown. */
-import { renderSlideMarkdown } from "@jeswr/solid-slides";
+import { inkOnHighlight, renderSlideMarkdown } from "@jeswr/solid-slides";
 import {
   type CSSProperties,
   createContext,
-  Fragment,
   type ReactNode,
   useCallback,
   useEffect,
@@ -18,7 +18,7 @@ import {
 } from "react";
 import { type Box, fitScale } from "../lib/design";
 import { markPoints, pointsOf, type Reveal, revealMark } from "../lib/reveal";
-import { slideParts, type TextNode } from "../lib/text/markdown";
+import { slideParts, type TextMark, type TextNode } from "../lib/text/markdown";
 
 export const place = ({ x, y, w, h }: Box): CSSProperties => ({
   left: x,
@@ -104,23 +104,50 @@ const ELEMENTS: Record<string, "strong" | "em" | "del" | "code"> = {
   strike: "del",
   code: "code",
 };
-/** One piece of a cell's text. React escapes the words, and only safe links are ever read. */
-const cellText = (node: TextNode, key: number) =>
-  node.type === "hardBreak" ? (
-    <br key={key} />
-  ) : (
-    <Fragment key={key}>
-      {(node.marks ?? []).reduceRight<ReactNode>((words, { type, attrs }) => {
-        const Element = ELEMENTS[type];
-        if (Element) return <Element key={type}>{words}</Element>;
-        return (
-          <a key={type} href={String(attrs?.href)} rel="noopener noreferrer">
-            {words}
-          </a>
-        );
-      }, node.text)}
-    </Fragment>
+function wrap({ type, attrs }: TextMark, words: ReactNode[], key: number) {
+  const colour = attrs?.colour as string;
+  if (type === "textColour")
+    return (
+      <span key={key} style={{ color: colour }}>
+        {words}
+      </span>
+    );
+  if (type === "highlight")
+    return (
+      <mark key={key} style={{ backgroundColor: colour, color: inkOnHighlight(colour) }}>
+        {words}
+      </mark>
+    );
+  const Element = ELEMENTS[type];
+  if (Element) return <Element key={key}>{words}</Element>;
+  return (
+    <a key={key} href={String(attrs?.href)} rel="noopener noreferrer">
+      {words}
+    </a>
   );
+}
+/** The parser shares the same mark across a run of text. A highlight or a link stays
+ * one element, even when a word inside it changes colour or becomes bold. */
+function cellText(nodes: TextNode[] = []) {
+  const line: ReactNode[] = [];
+  const open: { mark: TextMark; children: ReactNode[] }[] = [];
+  const children = () => open.at(-1)?.children ?? line;
+  const close = () => {
+    const last = open.pop() as (typeof open)[number];
+    const parent = children();
+    parent.push(wrap(last.mark, last.children, parent.length));
+  };
+  for (const { type, marks = [], text } of nodes) {
+    let common = 0;
+    while (common < open.length && open[common]?.mark === marks[common]) common++;
+    while (open.length > common) close();
+    for (const mark of marks.slice(common)) open.push({ mark, children: [] });
+    const words = children();
+    words.push(type === "hardBreak" ? <br key={words.length} /> : text);
+  }
+  while (open.length) close();
+  return line;
+}
 function SlideTable({ table, reveal, before }: { table: TextNode } & Points) {
   const row = ({ content }: TextNode, key: number) => (
     <tr key={key}>
@@ -133,7 +160,7 @@ function SlideTable({ table, reveal, before }: { table: TextNode } & Points) {
             key={at}
             style={align && { textAlign: align }}
           >
-            {cell.content?.[0]?.content?.map(cellText)}
+            {cellText(cell.content?.[0]?.content)}
           </Cell>
         );
       })}

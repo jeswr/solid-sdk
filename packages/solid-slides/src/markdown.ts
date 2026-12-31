@@ -1,15 +1,37 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { Marked } from "marked";
 import sanitizeHtml from "sanitize-html";
 import { type Deck, newDeck, newSlide, normaliseLineEndings, type Slide } from "./deck.js";
 import { buildDeck, parseDeck } from "./model.js";
+import { contrast, isColour } from "./palette.js";
 
 // A private parser: extensions registered on marked's shared one must not change this output.
 const marked = new Marked();
 
-/** An inert preview: no images, inline styles or executable URLs. */
+/** Without an explicit text colour, keep words readable on any highlight, in any theme. */
+export const inkOnHighlight = (colour: string) =>
+  contrast("#ffffff", colour) > contrast("#000000", colour) ? "#ffffff" : "#000000";
+
+/** Rebuild the only two styles a slide can store. Never forward a declaration from the file. */
+const colourTag: sanitizeHtml.Transformer = (tagName, { style }): sanitizeHtml.Tag => {
+  const highlight = tagName === "mark";
+  const prefix = highlight ? "background-color:" : "color:";
+  const value = style?.startsWith(prefix) ? style.slice(prefix.length) : undefined;
+  if (!isColour(value)) return { tagName: "span", attribs: {} };
+  return {
+    tagName,
+    attribs: {
+      style: highlight
+        ? `background-color:${value};color:${inkOnHighlight(value)}`
+        : `color:${value}`,
+    },
+  };
+};
+
+/** An inert preview with no images, arbitrary CSS or executable URLs. */
 export function renderSlideMarkdown(text: string): string {
   return sanitizeHtml(marked.parse(text, { async: false, gfm: true }), {
     allowedTags: [
@@ -29,11 +51,22 @@ export function renderSlideMarkdown(text: string): string {
       "h3",
       "hr",
       "a",
+      "span",
+      "mark",
     ],
-    allowedAttributes: { a: ["href", "title", "rel"], ol: ["start"] },
+    allowedAttributes: {
+      a: ["href", "title", "rel"],
+      ol: ["start"],
+      span: ["style"],
+      mark: ["style"],
+    },
     allowedSchemes: ["https", "http", "mailto"],
     allowProtocolRelative: false,
-    transformTags: { a: sanitizeHtml.simpleTransform("a", { rel: "noopener noreferrer" }) },
+    transformTags: {
+      a: sanitizeHtml.simpleTransform("a", { rel: "noopener noreferrer" }),
+      span: colourTag,
+      mark: colourTag,
+    },
   });
 }
 const META = "<!-- solid-slides ";

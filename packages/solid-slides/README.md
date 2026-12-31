@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY GPT-6.3 Astra -->
 # @jeswr/solid-slides
 
 Generated presentation and slide entities, Markdown interchange, immutable slide operations and atomic pod storage for Slides.
@@ -38,7 +39,16 @@ No federation presentation sector exists in this checkout. The profile has ten t
 
 `deckPalette(deck)` and `deckFonts(deck)` give the colours and typefaces to draw a presentation with. `accentColour` is free text in the model, because the generator admits no colour pattern: `deckPalette` ignores anything but `#rrggbb`, and moves an accent that could not be read on the theme's paper towards the text colour.
 
-`deckFromMarkdown` splits lines exactly `---`, takes the first `# ` heading as title (or the smaller heading a slide starts with), and recognises `???` or `Note:` speaker notes. `deckToMarkdown` emits readable Markdown plus URI-encoded JSON comments for deck and layout metadata, escaping literal convention lines. Importing exported files revives dates and validates through the generated model. Standard Markdown has no front matter. Export requires at least one slide. Markdown preview uses marked and a strict sanitize-html allowlist; external images belong in the dedicated image field.
+`deckFromMarkdown` splits lines exactly `---`, takes the first `# ` heading as title (or the smaller heading a slide starts with), and recognises `???` or `Note:` speaker notes. `deckToMarkdown` emits readable Markdown plus URI-encoded JSON comments for deck and layout metadata, escaping literal convention lines. Importing exported files revives dates and validates through the generated model. Standard Markdown has no front matter. Export requires at least one slide. Markdown preview uses marked and a strict sanitize-html allowlist. External images belong in the dedicated image field.
+
+Word colours live inside the existing Markdown text. `TEXT_COLOURS` lists
+the fixed swatches by name. The editor writes
+`<span style="color:#2457c5">words</span>` for text and
+`<mark style="background-color:#fff176">words</mark>` for highlights. When both
+apply, the span sits inside the mark. `renderSlideMarkdown` rebuilds those styles
+only from six-digit hex colours. It strips other declarations. `inkOnHighlight`
+chooses black or white by contrast for text with no explicit colour. Older readers
+keep the Markdown and show the words without the colours.
 
 `createDeckRepository(storage, { profile })` uses the public storage client, registers `slides/` in the private Type Index and supports injected TypeIndex fixtures. Registration is best-effort discovery metadata: `initialise()` never fails because of it. `repository.registration` reports `pending`, `registered`, `unavailable` (a Solid WebID outside the storage, where the Type Index SDK throws a `scope` error at construction) or `failed` with only the error code as `reason`; `initialise({ deferRegistration: true })` lets it finish behind the first listing on Solid (`repository.registered` settles with it); `repository.register()` retries, and the decks stay readable and writable in every state. The Suite shows a warning toast for `failed`. `openDeckRepository({ fetch, storageUrl, profile })` opens it through `createPodClient` discovery, so Solid and LWS pods each get their own backend; `assumeSolidWhenUndescribed` opens a storage that advertises no description at all as plain Solid, and is meant only for transports known to be Solid (the Suite's demo pod).
 

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 /** Typing straight onto a slide: the title as plain text, the rest as formatted text. */
@@ -58,7 +59,7 @@ export function SlideTextField({
   value: string;
   label: string;
   placeholder: string;
-  onChange: (markdown: string) => void;
+  onChange: (markdown: string, separate?: boolean) => void;
   /** Called with this field's editor when it takes the focus, and with null when it goes. */
   onEditor: (editor: Editor | null, focused: boolean) => void;
   onLink: () => void;
@@ -99,11 +100,12 @@ export function SlideTextField({
         return false;
       },
     },
-    onUpdate: ({ editor }) => {
+    onUpdate: ({ editor, transaction }) => {
       const markdown = text.current?.write(editor.state.doc);
       if (markdown === undefined || markdown === known.current) return;
       known.current = markdown;
-      handlers.current.onChange(markdown);
+      if (transaction.getMeta("sld-step")) handlers.current.onChange(markdown, true);
+      else handlers.current.onChange(markdown);
     },
     onFocus: ({ editor }) => handlers.current.onEditor(editor as Editor, true),
   });

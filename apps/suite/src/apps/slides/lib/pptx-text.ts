@@ -11,6 +11,8 @@ export interface PptxRun {
   strike?: boolean;
   code?: boolean;
   href?: string;
+  textColour?: `#${string}`;
+  highlight?: `#${string}`;
   /** A line break inside the paragraph; it has no text. */
   lineBreak?: boolean;
 }
@@ -55,6 +57,8 @@ export function readGroupNote(uri: string) {
 }
 /** Beside it, on the slide's own picture once that was moved from where its layout puts it. */
 export const OWN_PICTURE_NOTE = "solid-slides:own-picture";
+/** Distinguish an explicit word colour from automatic ink or a box's own colour. */
+export const INK_NOTE = "solid-slides:ink";
 export const readPlacedNote = (uri: string): number | undefined => {
   const size = /^solid-slides:placed-(\d{1,3})$/.exec(uri)?.[1];
   return size === undefined ? undefined : Number(size);
@@ -74,6 +78,8 @@ function runs(nodes: readonly TextNode[] = []): PptxRun[] {
     const run: PptxRun = { text: node.text as string };
     for (const { type, attrs } of node.marks ?? []) {
       if (type === "link") run.href = attrs?.href as string;
+      else if (type === "textColour" || type === "highlight")
+        run[type] = attrs?.colour as `#${string}`;
       else run[type as "bold" | "italic" | "strike" | "code"] = true;
     }
     return run;

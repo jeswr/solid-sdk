@@ -111,6 +111,16 @@ Open **Slides** to start a presentation or import a Markdown or PowerPoint file.
 Use **Star presentation** to put a saved presentation in **Starred** on this device until you
 sign out. **Trash** opens the bin in Drive, where you can restore deleted presentations.
 
+- Select words in a subtitle, slide text, table, text box or shape. Choose **Text colour**
+  or **Highlight colour**. With a keyboard, press Alt+F10 to reach **Text colour**,
+  Tab to reach **Highlight colour**, then Enter. Use the arrows, Home or End to pick
+  a shade and Enter to apply it. Escape returns to the text. You can also enter six
+  hex digits and choose **Use colour**. With no selection the next words use that colour.
+  **Automatic** clears the text colour, leaving any highlight in place. **No highlight**
+  removes just the highlight. Each change to selected text can be undone separately.
+  Highlights choose readable ink unless you set your own. Fixed colours travel with
+  the words across themes, Markdown and PowerPoint. Check the contrast after changing
+  the background. Titles and speaker notes stay plain text.
 - Shift-click objects, or use **Choose several objects** and tap the ones you want.
   With a keyboard, use Tab and Space to add or remove objects from the selection.
   Choose **Group** in **Arrange** or the context menu. Ctrl+G groups and

@@ -1,5 +1,6 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
-import { renderSlideMarkdown } from "@jeswr/solid-slides";
+import { renderSlideMarkdown, TEXT_COLOURS } from "@jeswr/solid-slides";
 import { Fragment, type Node } from "@tiptap/pm/model";
 import { getSchema } from "@tiptap/react";
 import { describe, expect, it } from "vitest";
@@ -375,7 +376,7 @@ describe("writing edited blocks", () => {
     expect(writeSlideBlock({ ...list, type: "orderedList" }, "1. a")).toBe("1) b");
     expect(writeSlideBlock(list, "text")).toBe("- b");
   });
-  it("round trips random documents", () => {
+  it.each([false, true])("round trips random documents with word colours %s", (colours) => {
     // A small repeatable generator: the seed is the test's only input.
     let seed = 20261223;
     const random = (limit: number) => {
@@ -417,6 +418,12 @@ describe("writing edited blocks", () => {
           { type: "strike" },
           { type: "code" },
           link("https://a.example/"),
+          ...(colours
+            ? [
+                { type: "highlight", attrs: { colour: TEXT_COLOURS.Yellow } },
+                { type: "textColour", attrs: { colour: TEXT_COLOURS.Blue } },
+              ]
+            : []),
         ].filter(() => random(4) === 0);
         return text(Array.from({ length: 1 + random(4) }, () => pick(words)).join(""), ...marks);
       });

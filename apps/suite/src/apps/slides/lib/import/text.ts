@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /** PowerPoint paragraphs as the Markdown a slide keeps, written by the editor's own writer. */
 import { type TextNode, writeSlideBlock } from "../text/markdown";
@@ -21,7 +22,7 @@ export const withoutBold = ({ marks, ...node }: TextNode): TextNode => {
   const others = marks?.filter(({ type }) => type !== "bold");
   return others?.length ? { ...node, marks: others } : node;
 };
-const isCode = (node: TextNode) => node.marks?.some(({ type }) => type === "code");
+const isCode = (node: TextNode) => node.marks?.length === 1 && node.marks[0]?.type === "code";
 
 /** A paragraph set wholly in a code font over several lines is a block of code. */
 function block({ nodes, heading }: ImportedParagraph): TextNode {

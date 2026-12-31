@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import type { Deck, Slide } from "@jeswr/solid-slides";
@@ -45,7 +46,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { deckPalette } from "../lib/design";
-import type { Shape } from "../lib/objects";
+import { knownColour, type Shape, type ThemeColour } from "../lib/objects";
 import {
   insertTable,
   linkAddress,
@@ -68,6 +69,7 @@ import {
   ThemeChoices,
   TransitionChoice,
 } from "./slide-choices";
+import { TextColourTool } from "./text-colour";
 import type { ObjectEditing } from "./use-objects";
 
 /** Pressing a toolbar button leaves the cursor where it is in the text. */
@@ -124,7 +126,13 @@ function Choices({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="sm" className="sld-tool" disabled={!!disabled}>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="sld-tool sld-keep-label"
+          title={label}
+          disabled={!!disabled}
+        >
           {compact ? <span className="sr-only">{label}</span> : null}
           <Icon aria-hidden="true" size={18} />
           {compact ? null : <span className="sld-tool-label">{label}</span>}
@@ -202,6 +210,8 @@ function LinkForm({ editor, done }: { editor: Editor; done: () => void }) {
 }
 const NOTHING = {
   style: "paragraph" as TextStyle,
+  ink: undefined,
+  highlight: undefined,
   bold: false,
   italic: false,
   strike: false,
@@ -235,6 +245,7 @@ function TableTool({
         variant="ghost"
         size="sm"
         className="sld-tool"
+        title="Table"
         disabled={!editor && !onTable}
         onMouseDown={keepCursor}
         onClick={() => (editor ? insertTable(editor) : onTable?.())}
@@ -245,7 +256,7 @@ function TableTool({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm" className="sld-tool" data-active="">
+        <Button variant="ghost" size="sm" className="sld-tool" title="Table" data-active="">
           {face}
         </Button>
       </DropdownMenuTrigger>
@@ -265,12 +276,26 @@ function TableTool({
     </DropdownMenu>
   );
 }
+/** Clear colour works on a mixed selection as well as on just one shade. */
+function selectedColour(editor: Editor, name: "textColour" | "highlight") {
+  const {
+    doc,
+    selection: { empty, from, to },
+  } = editor.state;
+  const colour = editor.getAttributes(name).colour as string | undefined;
+  if (colour && editor.isActive(name, { colour })) return colour;
+  const mark = editor.schema.marks[name];
+  if (!empty && mark && doc.rangeHasMark(from, to, mark)) return "mixed";
+}
+
 function TextTools({
   editor,
+  paper,
   linking,
   setLinking,
 }: {
   editor: Editor | null;
+  paper: string;
   linking: boolean;
   setLinking: (open: boolean) => void;
 }) {
@@ -281,6 +306,8 @@ function TextTools({
         editor && !editor.isDestroyed
           ? {
               style: textStyle(editor),
+              ink: selectedColour(editor, "textColour"),
+              highlight: selectedColour(editor, "highlight"),
               bold: editor.isActive("bold"),
               italic: editor.isActive("italic"),
               strike: editor.isActive("strike"),
@@ -292,13 +319,19 @@ function TextTools({
           : NOTHING,
     }) ?? NOTHING;
   const off = !editor;
+  const colour = {
+    editor: state.style === "codeBlock" ? null : editor,
+    ink: state.ink,
+    highlight: state.highlight,
+    paper,
+  };
   // A cell holds lines of text: no headings, lists or quotes.
   const lines = off || state.table;
   const run =
     (command: (chain: ReturnType<Editor["chain"]>) => ReturnType<Editor["chain"]>) => () =>
       editor && command(editor.chain().focus()).run();
   return (
-    <>
+    <div className="sld-text-tools">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="ghost" size="sm" className="sld-tool sld-style" disabled={lines}>
@@ -342,6 +375,8 @@ function TextTools({
         disabled={off}
         onClick={run((chain) => chain.toggleItalic())}
       />
+      <TextColourTool kind="textColour" {...colour} />
+      <TextColourTool kind="highlight" {...colour} />
       <Tool
         label="Strikethrough"
         keys="Ctrl Shift S"
@@ -389,7 +424,7 @@ function TextTools({
         disabled={lines}
         onClick={run((chain) => chain.toggleOrderedList())}
       />
-    </>
+    </div>
   );
 }
 
@@ -457,11 +492,56 @@ export function EditorToolbar({
   const bar = useRef<HTMLDivElement>(null);
   const some = editing.chosen.length > 0;
   const target = `${!!editing.writing}:${editing.chosen.map(({ id }) => id).join()}`;
-  // On a phone the tools for what is chosen come first in a row that may have been scrolled on.
+  const palette = deckPalette(deck);
+  const fill = knownColour(editing.writing?.fill);
+  const paper = fill
+    ? fill.startsWith("#")
+      ? fill
+      : palette[fill as ThemeColour]
+    : slide?.layout === "section"
+      ? palette.accent
+      : palette.paper;
+  const selected = useEditorState({
+    editor,
+    selector: ({ editor }) => !!editor && !editor.isDestroyed && !editor.state.selection.empty,
+  });
+  // On narrow screens scroll just the toolbar, leaving the slide and selection in view.
   // biome-ignore lint/correctness/useExhaustiveDependencies: again for each new choice.
   useEffect(() => {
-    if (some && bar.current) bar.current.scrollLeft = 0;
-  }, [some, target]);
+    const row = bar.current;
+    if (!row) return;
+    const tools = row.querySelector(".sld-text-tools");
+    if (selected && tools && row.scrollWidth > row.clientWidth) {
+      row.scrollLeft += tools.getBoundingClientRect().left - row.getBoundingClientRect().left - 8;
+    } else if (some || !selected) row.scrollLeft = 0;
+  }, [some, selected, target]);
+  useEffect(() => {
+    if (!editor) return;
+    const focusTool = (event: KeyboardEvent) => {
+      const row = bar.current;
+      if (
+        !row ||
+        editor.isDestroyed ||
+        !(event.target instanceof Element) ||
+        event.defaultPrevented
+      )
+        return;
+      if (event.altKey && event.key === "F10" && editor.view.dom.contains(event.target)) {
+        event.preventDefault();
+        // Shift and an arrow can change the native selection just before this key.
+        // Give the editor its selectionchange before moving focus out of the field.
+        requestAnimationFrame(() => {
+          if (!editor.isDestroyed && editor.view.hasFocus())
+            row.querySelector<HTMLButtonElement>('[data-sld-ink="textColour"]')?.focus();
+        });
+      } else if (event.key === "Escape" && row.contains(event.target)) {
+        event.preventDefault();
+        editor.view.focus();
+      }
+    };
+    document.addEventListener("keydown", focusTool);
+    return () => document.removeEventListener("keydown", focusTool);
+  }, [editor]);
   const [open, setOpen] = useState<"new" | "layout" | "theme" | "animate">();
   const toggle = (name: NonNullable<typeof open>) => (next: boolean) =>
     setOpen(next ? name : undefined);
@@ -494,8 +574,9 @@ export function EditorToolbar({
         <Button
           variant="ghost"
           size="sm"
-          className="sld-tool"
+          className="sld-tool sld-keep-label"
           aria-label="New slide"
+          title="New slide"
           onClick={() => onNewSlide()}
         >
           <Plus aria-hidden="true" size={18} />
@@ -557,7 +638,7 @@ export function EditorToolbar({
       </Choices>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="sm" className="sld-tool">
+          <Button variant="ghost" size="sm" className="sld-tool" title="Picture">
             <ImagePlus aria-hidden="true" size={18} />
             <span className="sld-tool-label">Picture</span>
           </Button>
@@ -585,6 +666,7 @@ export function EditorToolbar({
         className="sld-tool"
         disabled={!slide}
         onMouseDown={keepCursor}
+        title="Text box"
         onClick={onTextBox}
       >
         <Type aria-hidden="true" size={18} />
@@ -605,6 +687,7 @@ export function EditorToolbar({
           size="sm"
           className="sld-tool"
           aria-label="Chart from Sheets"
+          title="Chart from Sheets"
           onClick={onChart}
         >
           <ChartColumn aria-hidden="true" size={18} />
@@ -612,23 +695,21 @@ export function EditorToolbar({
         </Button>
       )}
       <Separator orientation="vertical" className="sld-divide" />
-      {some ? (
+      {(!some || editing.writing) && (
+        <TextTools editor={editor} paper={paper} linking={linking} setLinking={setLinking} />
+      )}
+      {some && (
         <div className="sld-object-tools">
           {editing.writing && <TableTool editor={editor} onTable={undefined} />}
           <ObjectTools
             editing={editing}
-            palette={deckPalette(deck)}
+            palette={palette}
             describing={describing}
             setDescribing={setDescribing}
             onReplace={onReplacePicture}
             onCrop={onCropPicture}
           />
-          {editing.writing && (
-            <TextTools editor={editor} linking={linking} setLinking={setLinking} />
-          )}
         </div>
-      ) : (
-        <TextTools editor={editor} linking={linking} setLinking={setLinking} />
       )}
       <Separator orientation="vertical" className="sld-divide" />
       <DropdownMenu>

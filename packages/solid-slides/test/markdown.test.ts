@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { describe, expect, it } from "vitest";
 import { newDeck, newSlide, normaliseLineEndings } from "../src/deck.js";
 import {
@@ -136,4 +137,18 @@ it("takes a smaller heading as the title of a slide that starts with one", () =>
 it("shows a numbered list from the number it starts at", () => {
   expect(renderSlideMarkdown("3. Third\n4. Fourth")).toContain('<ol start="3">');
   expect(renderSlideMarkdown("1. First")).toContain("<ol>");
+});
+
+it("renders only six-digit text and highlight colours and chooses contrasting highlight text", () => {
+  const safe = renderSlideMarkdown(
+    '<mark style="background-color:#fff176">light</mark> <mark style="background-color:#181818"><span style="color:#f1effe">dark</span></mark>',
+  );
+  expect(safe).toContain('style="background-color:#fff176;color:#000000"');
+  expect(safe).toContain('style="background-color:#181818;color:#ffffff"');
+  expect(safe).toContain('style="color:#f1effe"');
+  const unsafe = renderSlideMarkdown(
+    '<mark style="background-color:url(about:blank)">a</mark> <span style="color:#ffffff;position:absolute" onclick="alert(1)">b</span><span style="color:var(--ink)">c</span> <mark>d</mark>',
+  );
+  expect(unsafe).not.toMatch(/style|onclick|url|position|--ink|<mark/);
+  expect(unsafe.replace(/<[^>]*>/g, "").trim()).toBe("a bc d");
 });

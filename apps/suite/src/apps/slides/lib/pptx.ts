@@ -16,6 +16,7 @@ import {
   type Deck,
   type DeckLook,
   EXTRA_ACCENTS,
+  inkOnHighlight,
   mixColours,
   type Slide,
   type SlideObject,
@@ -61,6 +62,7 @@ import {
   columnShares,
   groupNote,
   INDENT,
+  INK_NOTE,
   isPptxTable,
   LINE_HEIGHT,
   markdownParts,
@@ -214,10 +216,15 @@ function runXml(run: PptxRun, paragraph: PptxParagraph, style: TextStyle): strin
     ...(run.italic ? ['i="1"'] : []),
     ...(run.strike ? ['strike="sngStrike"'] : []),
   ];
-  const colour = run.href || paragraph.heading === 3 ? "accent1" : (style.colour ?? "tx1");
+  const plain = run.href || paragraph.heading === 3 ? "accent1" : (style.colour ?? "tx1");
+  const colour = run.textColour ?? (run.highlight ? inkOnHighlight(run.highlight) : plain);
+  const highlight = run.highlight
+    ? `<a:highlight><a:srgbClr val="${run.highlight.slice(1).toUpperCase()}"/></a:highlight>`
+    : "";
+  const ink = run.textColour ? `<a:extLst><a:ext uri="${INK_NOTE}"/></a:extLst>` : "";
   const font = run.code ? "Courier New" : (style.font ?? "+mn-lt");
   const link = run.href ? `<a:hlinkClick r:id="${style.link?.(run.href)}"/>` : "";
-  return `<a:r><a:rPr lang="en-GB" ${flags.join(" ")} dirty="0">${fill(colour)}<a:latin typeface="${font}"/>${link}</a:rPr><a:t>${xmlText(run.text)}</a:t></a:r>`;
+  return `<a:r><a:rPr lang="en-GB" ${flags.join(" ")} dirty="0">${fill(colour)}${highlight}<a:latin typeface="${font}"/>${link}${ink}</a:rPr><a:t>${xmlText(run.text)}</a:t></a:r>`;
 }
 function paragraphXml(paragraph: PptxParagraph, index: number, style: TextStyle): string {
   const { marker, level, quote, row } = paragraph;
@@ -399,9 +406,10 @@ function objectXml(
   );
   const size = textSizeOf(object);
   const align = { center: "center", end: "right" } as const;
+  const colour = slotOf(object.textColour) ?? "tx1";
   const style: TextStyle = {
     size: ((size * emu) / EMU_PER_POINT) * (box ? 1 : pptxFit(paragraphs, room, size)),
-    colour: slotOf(object.textColour) ?? "tx1",
+    colour,
     link,
     width: room.w * emu,
     ...(object.textAlign && object.textAlign in align
@@ -428,7 +436,7 @@ function objectXml(
         `${side}Ins="${Math.round((side === "l" || side === "r" ? PADDING.x : PADDING.y) * emu)}"`,
     )
     .join(" ");
-  return `<p:sp><p:nvSpPr>${identity}<p:cNvSpPr${box ? ' txBox="1"' : ""}/><p:nvPr/></p:nvSpPr><p:spPr>${geometry(preset)}${ground ? fill(ground) : "<a:noFill/>"}${outline}</p:spPr><p:txBody><a:bodyPr wrap="square" ${inset} anchor="${box ? "t" : "ctr"}">${box ? "<a:spAutoFit/>" : "<a:normAutofit/>"}</a:bodyPr><a:lstStyle/>${
+  return `<p:sp><p:nvSpPr>${identity}<p:cNvSpPr${box ? ' txBox="1"' : ""}/><p:nvPr/></p:nvSpPr><p:spPr>${geometry(preset)}${ground ? fill(ground) : "<a:noFill/>"}${outline}</p:spPr><p:txBody><a:bodyPr wrap="square" ${inset} anchor="${box ? "t" : "ctr"}">${box ? "<a:spAutoFit/>" : "<a:normAutofit/>"}</a:bodyPr><a:lstStyle><a:lvl1pPr><a:defRPr>${fill(colour)}</a:defRPr></a:lvl1pPr></a:lstStyle>${
     paragraphs.map((paragraph, index) => paragraphXml(paragraph, index, style)).join("") || "<a:p/>"
   }</p:txBody></p:sp>`;
 }

@@ -33,6 +33,7 @@ import { ENTRANCE_PRESETS, THEME_SLOTS } from "../pptx";
 import {
   type BlockNote,
   blockNote,
+  INK_NOTE,
   OWN_PICTURE_NOTE,
   readGroupNote,
   readPlacedNote,
@@ -523,6 +524,19 @@ class PresentationReader {
           marks.push({ type: "link", attrs: { href: target.target, title: null } });
         else note("link");
       }
+      const fixed = (kind: string) => {
+        const value = kid(look, kind, "srgbClr")?.getAttribute("val") ?? "";
+        return /^[a-f0-9]{6}$/i.test(value) ? `#${value.toLowerCase()}` : undefined;
+      };
+      const highlight = fixed("highlight");
+      const ink = fixed("solidFill");
+      if (highlight) marks.push({ type: "highlight", attrs: { colour: highlight } });
+      if (
+        ink &&
+        (!this.own ||
+          kids(kid(look, "extLst"), "ext").some((entry) => entry.getAttribute("uri") === INK_NOTE))
+      )
+        marks.push({ type: "textColour", attrs: { colour: ink } });
       if (isOn(look?.getAttribute("b"))) marks.push({ type: "bold" });
       if (isOn(look?.getAttribute("i"))) marks.push({ type: "italic" });
       if (/^(?:sng|dbl)Strike$/.test(look?.getAttribute("strike") ?? ""))
@@ -865,7 +879,10 @@ class PresentationReader {
         .find((run) => !kid(run, "rPr", "hlinkClick"));
       // Another app's colours are for its own background, so what can be read goes first.
       const colour = this.own
-        ? colourIn(kid(plain, "rPr", "solidFill"))
+        ? colourIn(
+            kid(body, "lstStyle", "lvl1pPr", "defRPr", "solidFill") ??
+              kid(plain, "rPr", "solidFill"),
+          )
         : ground && isDark(ground)
           ? PALETTES.contrast.ink
           : ground && PALETTES.contrast.paper;
