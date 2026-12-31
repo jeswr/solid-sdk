@@ -543,7 +543,9 @@ function Question({
           {field.options && (
             <Choices
               field={field}
-              quiz={!!form.quiz && !form.quiz.unread && !field.rows && markable(field)}
+              quiz={
+                !!form.quiz && !form.quiz.unread && !field.rows && !field.manual && markable(field)
+              }
               update={update}
             />
           )}
@@ -696,10 +698,14 @@ function Question({
           {field.picture && pictures && (
             <FormPicture picture={field.picture} load={pictures.load} small />
           )}
-          <Sketch field={field} quiz={!!form.quiz} />
-          {form.quiz && !form.quiz.unread && markable(field) && (
+          <Sketch field={field} quiz={!!form.quiz && !field.manual} />
+          {form.quiz && !form.quiz.unread && (field.manual || markable(field)) && (
             <span className="fm-muted">
-              {worth ? marksText(worth) : "Not marked: no right answer chosen"}
+              {field.manual
+                ? `Mark by hand · ${marksText(worth)}`
+                : worth
+                  ? marksText(worth)
+                  : "Not marked: no right answer chosen"}
             </span>
           )}
         </div>

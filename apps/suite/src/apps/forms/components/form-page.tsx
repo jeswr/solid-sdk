@@ -22,7 +22,7 @@ import type { Inputs } from "../lib/answers";
 import { type ChosenFiles, newPictureName } from "../lib/files";
 import { picturesFolder } from "../lib/form-url";
 import type { FormModel } from "../lib/questions";
-import { type Score, score } from "../lib/quiz";
+import { assessment, type Score } from "../lib/quiz";
 import { openDraft } from "../state/autosave";
 import { AnswerForm } from "./answer-form";
 import { AnswersView, type AnswerView } from "./answers-view";
@@ -272,7 +272,7 @@ export function FormPage({
               }}
               submitLabel="Check answers"
               submit={(values) => {
-                const marks = score(model, values);
+                const marks = assessment(model, values);
                 if (marks) {
                   setChecked({ form: model, marks });
                   return;
@@ -307,6 +307,7 @@ export function FormPage({
         <TabsContent value="answers" className="fm-answers">
           <AnswersView
             entry={current}
+            canReview={status === "saved"}
             view={answerView}
             onView={(next) => go("answers", next)}
             share={() => setSharing(true)}

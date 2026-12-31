@@ -951,6 +951,167 @@ it("shows the author each test mark in Preview without storing an answer", async
   expect(requests.filter(({ method }) => ["PUT", "POST", "PATCH"].includes(method))).toEqual([]);
 });
 
+it("sets aside a suggested answer when the author chooses to mark by hand", () => {
+  const field = { ...newQuestion("1", "multiline"), right: ["Example"], marks: 3 };
+  const update = vi.fn();
+  const view = render(<RightAnswer field={field} update={update} />);
+  fireEvent.click(screen.getByRole("switch", { name: "Mark by hand" }));
+  expect(update).toHaveBeenCalledWith({ ...field, manual: true });
+  view.rerender(<RightAnswer field={update.mock.calls[0]?.[0]} update={update} />);
+  expect(screen.queryByDisplayValue("Example")).toBeNull();
+  expect(screen.getByDisplayValue("3")).toBeTruthy();
+  fireEvent.click(screen.getByRole("switch", { name: "Mark by hand" }));
+  expect(update).toHaveBeenLastCalledWith(field);
+  view.rerender(<RightAnswer field={newQuestion("2", "file")} update={update} />);
+  expect(screen.getByRole("switch", { name: "Mark by hand" })).toBeTruthy();
+  expect(screen.queryByLabelText("Right answer")).toBeNull();
+});
+
+async function pendingQuiz() {
+  const setupResult = await setup();
+  const { session, store, form, answer, access } = setupResult;
+  const made = await store.save(form, {
+    ...form.model,
+    quiz: { shown: false },
+    fields: form.model.fields.map((field) => ({ ...field, manual: true, marks: 5 })),
+  });
+  await access.open(made.model.shape, { kind: "anyone" });
+  await answer("essay", "The first response");
+  at.query = addressOf(made.url, store.formsFolder, "answers");
+  show(session);
+  const start = await screen.findByRole("button", { name: "Mark answers" });
+  expect(screen.getByText(/1 answer to mark/)).toBeTruthy();
+  expect(screen.queryByText("Average")).toBeNull();
+  fireEvent.click(start);
+  const dialog = within(await screen.findByRole("dialog", { name: /Mark answer/ }));
+  const input = () => dialog.getByLabelText("Marks for Name") as HTMLInputElement;
+  const save = () => dialog.getByRole("button", { name: "Save marks" }) as HTMLButtonElement;
+  const enter = (value: string) => fireEvent.change(input(), { target: { value } });
+  return { ...setupResult, made, dialog, input, save, enter };
+}
+
+it("holds the selected answer through arrivals and keeps unsaved marks ready to retry or undo", async () => {
+  const { store, dialog, input, save, enter, answer } = await pendingQuiz();
+  expect(input().value).toBe("");
+  enter("6");
+  expect(input().getAttribute("aria-invalid")).toBe("true");
+  expect(save().disabled).toBe(true);
+  enter("3");
+  expect(leavingNeedsWarning()).toBe(true);
+  await answer("other", "A newer response");
+  fireEvent(document, new Event("visibilitychange"));
+  expect(dialog.getByText("The first response")).toBeTruthy();
+  expect(dialog.queryByText("A newer response")).toBeNull();
+  vi.spyOn(store, "saveMarks").mockRejectedValueOnce(new Error("offline"));
+  fireEvent.click(save());
+  await dialog.findByText(/Couldn't save these marks/);
+  expect(input().value).toBe("3");
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Keep marking" }));
+  fireEvent.click(save());
+  await dialog.findByText("Marks saved");
+  expect(leavingNeedsWarning()).toBe(false);
+  fireEvent.click(dialog.getByRole("button", { name: "Undo" }));
+  expect(input().value).toBe("");
+  fireEvent.click(dialog.getByRole("button", { name: "Redo" }));
+  expect(input().value).toBe("3");
+  fireEvent.click(await dialog.findByRole("button", { name: "Next to mark" }));
+  await screen.findByText("A newer response", { selector: "[role=dialog] bdi" });
+  const next = within(screen.getByRole("dialog"));
+  fireEvent.click(next.getByRole("button", { name: "Full marks" }));
+  fireEvent.click(next.getByRole("button", { name: "Save marks" }));
+  await next.findByText("Marks saved");
+  expect(document.activeElement === next.getByRole("button", { name: "Done" })).toBe(true);
+  fireEvent.click(next.getByRole("button", { name: "Close" }));
+  await screen.findByText("Average");
+  await waitFor(() =>
+    expect(screen.getByText("Average").parentElement?.textContent).toBe("Average4"),
+  );
+});
+
+it("shows both decisions for a question and saves only after an explicit choice", async () => {
+  const { dialog, input, save, enter, store, made } = await pendingQuiz();
+  enter("2");
+  const other = (await store.answers(made.model)).answers[0];
+  if (!other) throw new Error("Expected a response");
+  await store.saveMarks(made, other, new Map([[made.model.fields[0]?.path as string, 4]]));
+  fireEvent.click(save());
+  const choose = await dialog.findByRole("button", { name: "Use mine (2)" });
+  expect(dialog.getByRole("button", { name: "Use saved (4)" })).toBeTruthy();
+  expect(save().disabled).toBe(true);
+  fireEvent.click(choose);
+  expect(input().value).toBe("2");
+  expect(document.activeElement === input()).toBe(true);
+  fireEvent.click(save());
+  await dialog.findByText("Marks saved");
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  await waitFor(() =>
+    expect(screen.getByText("Average").parentElement?.textContent).toBe("Average2"),
+  );
+});
+
+it("shows the chosen saved mark straight away when leaving a review", async () => {
+  const { dialog, input, save, enter, store, made } = await pendingQuiz();
+  enter("1");
+  const other = (await store.answers(made.model)).answers[0];
+  if (!other) throw new Error("Expected a response");
+  await store.saveMarks(made, other, new Map([[made.model.fields[0]?.path as string, 3]]));
+  fireEvent.click(save());
+  fireEvent.click(await dialog.findByRole("button", { name: "Use saved (3)" }));
+  expect(input().value).toBe("3");
+  expect(leavingNeedsWarning()).toBe(false);
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  await screen.findByText("Average");
+  expect(screen.getByText("Average").parentElement?.textContent).toBe("Average3");
+});
+
+it("moves between questions still waiting for a mark and skips automatically marked answers", async () => {
+  const { store, session, access, pod } = await setup();
+  const made = await store.create({
+    ...buildForm(
+      "https://x.example/a.ttl#form",
+      { label: "Autumn" },
+      [
+        ["text", "Season", { right: ["Autumn"] }],
+        ["multiline", "Colour", { manual: true, marks: 3 }],
+        ["multiline", "Sound", { manual: true, marks: 2 }],
+      ],
+      (() => {
+        let i = 0;
+        return () => String(++i);
+      })(),
+    ),
+    quiz: { shown: false },
+  });
+  const { model } = made;
+  await access.open(model.shape, { kind: "anyone" });
+  const url = `${answersFolder(model.shape)}essay.ttl`;
+  const { body } = await storeModule.writeAnswer(model, `${url}#response`, {
+    q_1: "Autumn",
+    q_2: "Red",
+    q_3: "Rustling",
+  });
+  await pod.fetch(url, { method: "PUT", headers: { "content-type": "text/turtle" }, body });
+  at.query = addressOf(made.url, store.formsFolder, "answers");
+  show(session);
+  fireEvent.click(await screen.findByRole("button", { name: "Mark answers" }));
+  const view = within(await screen.findByRole("dialog"));
+  const jump = () =>
+    fireEvent.click(view.getByRole("button", { name: /Go to next unmarked question/ }));
+  const colour = view.getByLabelText("Marks for Colour");
+  const sound = view.getByLabelText("Marks for Sound");
+  jump();
+  expect(document.activeElement === colour).toBe(true);
+  jump();
+  expect(document.activeElement === sound).toBe(true);
+  fireEvent.change(sound, { target: { value: "0" } });
+  jump();
+  expect(document.activeElement === colour).toBe(true);
+  fireEvent.change(colour, { target: { value: "3" } });
+  expect(view.queryByRole("button", { name: /Go to next unmarked question/ })).toBeNull();
+  expect(view.getByText("4 of 6 marks")).toBeTruthy();
+});
+
 it("offers a grid key after every row and choice has a distinct name", () => {
   const field = {
     ...newQuestion("1", "ticks"),

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // Opening a form for answers where access rules are ACP: Forms writes them as WAC through the view.
 
@@ -5,7 +6,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { Audience } from "../src/apps/forms/lib/data/access";
 import { openForms } from "../src/apps/forms/lib/data/open-store";
 import { eraseForm, trashForm } from "../src/apps/forms/lib/data/remove";
+import { writeAnswer } from "../src/apps/forms/lib/data/store";
 import { answersFolder, formDocument } from "../src/apps/forms/lib/form-url";
+import { score } from "../src/apps/forms/lib/quiz";
 import { buildForm } from "../src/apps/forms/lib/templates";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { ALICE, BOB, createWacPod, overAcp } from "./forms-pod";
@@ -57,6 +60,28 @@ async function setup({
   );
   return { access, store, pod: pod.pod, shape: model.shape, visitor: pod.as(), server, alice };
 }
+
+it("checks the effective policy on private quiz marks through the access view", async () => {
+  const { store, access, pod, visitor } = await setup();
+  const made = await store.create({
+    ...buildForm("https://x.example/quiz.ttl#form", { label: "Review" }, [
+      ["multiline", "Why?", { manual: true, marks: 4 }],
+    ]),
+    quiz: { shown: false },
+  });
+  const { model } = made;
+  const field = model.fields[0];
+  if (!field) throw new Error("Expected a question.");
+  await access.open(model.shape, anyone);
+  const url = `${answersFolder(model.shape)}essay.ttl`;
+  const { body } = await writeAnswer(model, `${url}#response`, { [field.key]: "A reason" });
+  await pod.fetch(url, { method: "PUT", headers: TTL, body });
+  const answer = (await store.answers(model)).answers[0];
+  if (!answer) throw new Error("Expected a response.");
+  const graded = await store.saveMarks(made, answer, new Map([[field.path, 2]]));
+  expect(score(model, graded.values)).toMatchObject({ got: 2, of: 4 });
+  expect((await visitor(made.url.replace("/forms/", "/forms/reviews/"))).ok).toBe(false);
+});
 
 it("keeps notes added to a closed answers folder after deletion", async () => {
   const library = await setup();

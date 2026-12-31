@@ -1,6 +1,5 @@
 // AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
-// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   AlertDialog,
@@ -23,7 +22,15 @@ import {
   TabsTrigger,
   toast,
 } from "@jeswr/suite-ui";
-import { ChevronLeft, ChevronRight, Download, RefreshCw, Sheet, Trash2 } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  PenLine,
+  RefreshCw,
+  Sheet,
+  Trash2,
+} from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { saveBlob } from "@/lib/native/save-file";
@@ -44,12 +51,13 @@ import { answersCsv, csvName } from "../lib/csv";
 import { type ReceivedAnswers, strongVersion, TooManyAnswersError } from "../lib/data/store";
 import { answersFolder } from "../lib/form-url";
 import { asked, cellsOf, type FormModel } from "../lib/questions";
-import { reviewFields, type Scores, score, scores } from "../lib/quiz";
+import { assessment, type Marked, reviewFields, type Scores, scores } from "../lib/quiz";
 import { markSeen } from "../lib/seen";
 import { answersWorkbook } from "../state/answers-workbook";
 import { FormPicture } from "./form-picture";
 import { type FormEntry, reportKept, useForms, useLibrary } from "./forms-context";
 import { Mark, RightList } from "./marks";
+import { ReviewDialog, type Selection } from "./review-dialog";
 import { SentFile } from "./sent-file";
 import { useContactNames } from "./use-contact-names";
 
@@ -121,7 +129,19 @@ function useAnswers(entry: FormEntry, page: number) {
       stop?.();
     };
   }, [refresh, session, shape]);
-  return { received, status, refresh };
+  function updateMarks(saved: Answer) {
+    setReceived(
+      (previous) =>
+        previous && {
+          ...previous,
+          answers: previous.answers.map((one) =>
+            one.urls.some((url) => saved.urls.includes(url)) ? saved : one,
+          ),
+        },
+    );
+    void refresh();
+  }
+  return { received, status, refresh, updateMarks };
 }
 
 export function AnswersView({
@@ -129,15 +149,19 @@ export function AnswersView({
   view,
   onView,
   share,
+  canReview,
 }: {
   entry: FormEntry;
   view: AnswerView;
   onView: (view: AnswerView) => void;
   share: () => void;
+  canReview: boolean;
 }) {
   const { store } = useLibrary();
   const [wanted, setWanted] = useState(0);
-  const { received, status, refresh } = useAnswers(entry, wanted);
+  const { received, status, refresh, updateMarks } = useAnswers(entry, wanted);
+  const [review, setReview] = useState<Selection>();
+  const returnTo = useRef<HTMLElement | null>(null);
   const [removing, setRemoving] = useState<{
     count: number;
     what: string;
@@ -147,7 +171,7 @@ export function AnswersView({
   const heading = useRef<HTMLHeadingElement>(null);
   const form = entry.model;
   const open = typeof entry.access === "object" && entry.access.status === "open";
-  if (status === "too-many")
+  if (status === "too-many" && !review)
     return (
       <EmptyState
         title="Too much was sent to this form to show it"
@@ -196,6 +220,15 @@ export function AnswersView({
   );
   const current = answers[at];
   const marks = scores(form, answers);
+  const pending = answers.filter(({ values }) => assessment(form, values)?.pending);
+  function mark(answer: Answer) {
+    if (!review) returnTo.current = document.activeElement as HTMLElement;
+    setChosen(idOf(answer));
+    setReview({ entry, answer, position: answers.indexOf(answer) + 1 });
+  }
+  const next =
+    review &&
+    pending.find((answer) => !answer.urls.some((url) => review.answer.urls.includes(url)));
   return (
     <section className="fm-stack" aria-label="Answers">
       <div className="fm-toolbar">
@@ -272,6 +305,12 @@ export function AnswersView({
           The right answers couldn't be read just now, so no marks are shown. Reload to try again.
         </p>
       )}
+      {received.reviewsUnread && (
+        <p className="fm-notice" role="status">
+          Couldn't check your private marks. Check for new answers to try again. Until then, marks
+          are left out.
+        </p>
+      )}
       {unreadable.length > 0 && (
         <div className="fm-notice">
           <p>
@@ -310,14 +349,34 @@ export function AnswersView({
             <TabsTrigger value="table">Table</TabsTrigger>
           </TabsList>
           <TabsContent value="summary" className="fm-stack">
-            {marks && <ScoresCard scores={marks} total={answers.length} />}
+            {(marks || pending.length > 0) && (
+              <section className="fm-card" aria-label="Marks">
+                <div className="fm-toolbar">
+                  <div>
+                    <h3>Marks</h3>
+                    {pending.length > 0 && (
+                      <p className="fm-muted">
+                        {plural(pending.length, "answer")} to mark. Only finished marks count
+                        towards the average.
+                      </p>
+                    )}
+                  </div>
+                  {pending[0] && (
+                    <Button disabled={!canReview} onClick={() => mark(pending[0] as Answer)}>
+                      <PenLine aria-hidden="true" /> Mark answers
+                    </Button>
+                  )}
+                </div>
+                {marks && <ScoresCard scores={marks} />}
+              </section>
+            )}
             {summarise(form, answers).map((summary) => (
               <SummaryCard
                 key={summary.field.key}
                 shape={form.shape}
                 summary={summary}
                 total={answers.length}
-                right={marks?.right}
+                marks={marks}
               />
             ))}
           </TabsContent>
@@ -346,13 +405,20 @@ export function AnswersView({
                       <ChevronRight className="suite-rtl-mirror" />
                     </IconButton>
                   </div>
-                  <IconButton
-                    variant="ghost"
-                    label="Delete this answer"
-                    onClick={() => void ask(allOf(current), "Answer")}
-                  >
-                    <Trash2 />
-                  </IconButton>
+                  <div className="fm-actions">
+                    {assessment(form, current.values) && (
+                      <Button variant="outline" disabled={!canReview} onClick={() => mark(current)}>
+                        <PenLine aria-hidden="true" /> Review marks
+                      </Button>
+                    )}
+                    <IconButton
+                      variant="ghost"
+                      label="Delete this answer"
+                      onClick={() => void ask(allOf(current), "Answer")}
+                    >
+                      <Trash2 />
+                    </IconButton>
+                  </div>
                 </div>
                 <p className="fm-muted">Arrived {sentText(current.sent)}</p>
                 <Sender sender={current.sender} />
@@ -364,6 +430,7 @@ export function AnswersView({
             <AnswersTable
               form={form}
               received={received}
+              mark={canReview ? mark : undefined}
               remove={(chosen) =>
                 void ask(
                   chosen.flatMap(allOf),
@@ -373,6 +440,27 @@ export function AnswersView({
             />
           </TabsContent>
         </Tabs>
+      )}
+      {review && (
+        <ReviewDialog
+          key={idOf(review.answer)}
+          selection={review}
+          saved={updateMarks}
+          close={() => {
+            setReview(undefined);
+            requestAnimationFrame(() =>
+              (returnTo.current?.isConnected ? returnTo.current : heading.current)?.focus(),
+            );
+          }}
+          {...(next && canReview && { next: () => mark(next) })}
+        >
+          {(control) => (
+            <>
+              <Sender sender={review.answer.sender} />
+              <OneAnswer form={review.entry.model} answer={review.answer} control={control} />
+            </>
+          )}
+        </ReviewDialog>
       )}
       <AlertDialog open={!!removing} onOpenChange={(value) => !value && setRemoving(undefined)}>
         <AlertDialogContent>
@@ -447,8 +535,16 @@ function Sender({ sender }: { sender: string | undefined }) {
   );
 }
 
-function OneAnswer({ form, answer }: { form: FormModel; answer: Answer }) {
-  const marks = score(form, answer.values);
+function OneAnswer({
+  form,
+  answer,
+  control,
+}: {
+  form: FormModel;
+  answer: Answer;
+  control?: (marked: Marked) => ReactNode;
+}) {
+  const marks = assessment(form, answer.values);
   const byKey = new Map(marks?.questions.map((one) => [one.field.key, one]));
   const shown = askedOf(form, answer.values);
   const named = new Set(
@@ -460,12 +556,10 @@ function OneAnswer({ form, answer }: { form: FormModel; answer: Answer }) {
   let pictures = 0;
   return (
     <dl className="fm-one">
-      {marks && (
+      {marks && !control && (
         <div>
           <dt>Marks</dt>
-          <dd>
-            {marks.got} of {marks.of}
-          </dd>
+          <dd>{marks.pending ? `${marks.pending} left to mark` : `${marks.got} of ${marks.of}`}</dd>
         </div>
       )}
       {asked(form).flatMap((question) => {
@@ -504,11 +598,7 @@ function OneAnswer({ form, answer }: { form: FormModel; answer: Answer }) {
                   {shown.has(question.key) || shown.has(field.key) ? "No answer" : "Not asked"}
                 </dd>
               )}
-              {marked && (
-                <dd>
-                  <Mark marked={marked} />
-                </dd>
-              )}
+              {marked && <dd>{control ? control(marked) : <Mark marked={marked} />}</dd>}
             </div>
           );
         });
@@ -576,23 +666,14 @@ function Texts({
 }
 
 /** How people did in a quiz. */
-function ScoresCard({
-  scores: { average, low, high, of },
-  total,
-}: {
-  scores: Scores;
-  total: number;
-}) {
+function ScoresCard({ scores: { average, low, high, of, count } }: { scores: Scores }) {
   return (
-    <section className="fm-card" aria-label="Marks">
-      <div>
-        <h3>Marks</h3>
-        <p className="fm-muted">
-          Out of {of}, from {plural(total, "answer")}
-        </p>
-      </div>
+    <>
+      <p className="fm-muted">
+        Out of {of}, from {plural(count, "answer")}
+      </p>
       <Numbers average={average} low={low} high={high} />
-    </section>
+    </>
   );
 }
 
@@ -618,10 +699,10 @@ function Numbers({ average, low, high }: { average: number; low: number; high: n
 /** How many people chose what in each row of a grid. The most chosen stands out. */
 function GridCounts({
   summary: { field, choices, rows, answered },
-  right,
+  marks,
 }: {
   summary: Summary & { kind: "grid" };
-  right: Scores["right"] | undefined;
+  marks: Scores | undefined;
 }) {
   const cells = cellsOf(field);
   return (
@@ -629,7 +710,7 @@ function GridCounts({
       {rows.map(({ label, counts }, index) => {
         const cell = cells[index];
         if (!cell) return null;
-        const correct = right?.get(cell.key);
+        const correct = marks?.right.get(cell.key);
         return (
           <li key={cell.key}>
             <h4 className="fm-label">
@@ -637,7 +718,13 @@ function GridCounts({
             </h4>
             {correct !== undefined && (
               <p className="fm-muted">
-                {correct} right. Right answer: <RightList field={cell} />
+                {marks?.reviewed.has(cell.key) ? (
+                  `${correct} with full marks`
+                ) : (
+                  <>
+                    {correct} right. Right answer: <RightList field={cell} />
+                  </>
+                )}
               </p>
             )}
             <Bars
@@ -655,28 +742,31 @@ function SummaryCard({
   shape,
   summary,
   total,
-  right,
+  marks,
 }: {
   shape: string;
   summary: Summary;
   total: number;
   /** In a quiz, how many people answered it right. */
-  right: Scores["right"] | undefined;
+  marks: Scores | undefined;
 }) {
   const { store } = useLibrary();
   const { field, answered } = summary;
-  const correct = right?.get(field.key);
+  const correct = marks?.right.get(field.key);
   return (
     <section className="fm-card" aria-label={field.label ?? "Question"}>
       <div>
         <h3 dir="auto">{field.label ?? "Question"}</h3>
         <p className="fm-muted">
           {answered} of {total} answered
-          {correct !== undefined && (
-            <>
-              , {correct} right. Right answer: <RightList field={field} />
-            </>
-          )}
+          {correct !== undefined &&
+            (marks?.reviewed.has(field.key) ? (
+              `, ${correct} with full marks`
+            ) : (
+              <>
+                , {correct} right. Right answer: <RightList field={field} />
+              </>
+            ))}
         </p>
       </div>
       {field.picture && (
@@ -705,7 +795,7 @@ function SummaryCard({
           )}
         </>
       ) : summary.kind === "grid" ? (
-        <GridCounts summary={summary} right={right} />
+        <GridCounts summary={summary} marks={marks} />
       ) : summary.kind === "numbers" ? (
         <Numbers average={summary.average} low={summary.low} high={summary.high} />
       ) : (
@@ -724,15 +814,17 @@ function SummaryCard({
 function AnswersTable({
   form,
   received,
+  mark,
   remove,
 }: {
   form: FormModel;
   received: ReceivedAnswers;
+  mark: ((answer: Answer) => void) | undefined;
   remove: (answers: Answer[]) => void;
 }) {
   const { answers, versions } = received;
   const fields = asked(form).flatMap(cellsOf);
-  const marks = answers.map(({ values }) => score(form, values));
+  const marks = answers.map(({ values }) => assessment(form, values));
   const nameOf = useContactNames(answers.some(({ sender }) => sender));
   // A tick covers the exact versions of all copies. Without a strong
   // version for each, it belongs only to the row from this read.
@@ -804,7 +896,21 @@ function AnswersTable({
                 </td>
                 <th scope="row">{sentText(answer.sent)}</th>
                 {marks.some(Boolean) && (
-                  <td>{marks[index] && `${marks[index].got} of ${marks[index].of}`}</td>
+                  <td>
+                    {marks[index]?.pending ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!mark}
+                        onClick={() => mark?.(answer)}
+                        aria-label={`Mark answer ${index + 1}`}
+                      >
+                        To mark
+                      </Button>
+                    ) : (
+                      marks[index] && `${marks[index].got} of ${marks[index].of}`
+                    )}
+                  </td>
                 )}
                 {fields.map((field) => {
                   const texts = answerTexts(field, answer.values, answer.files);

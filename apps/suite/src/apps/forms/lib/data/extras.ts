@@ -154,6 +154,16 @@ class Typed extends Said {
     this.setNode(RDF_TYPE, value);
   }
 }
+/** The author will assess this question after the answer arrives. */
+class Assessment extends Typed {
+  get question(): string | undefined {
+    return this.type === `${SCHEMA}AssessAction` ? this.node(`${SCHEMA}object`) : undefined;
+  }
+  set question(path: string) {
+    this.type = `${SCHEMA}AssessAction`;
+    this.setNode(`${SCHEMA}object`, path);
+  }
+}
 /** The choices have no fixed order for people answering. The SHACL list
  * still carries the order the author chose while editing. */
 class Choices extends Typed {
@@ -235,7 +245,7 @@ const pathId = (path: string) =>
 const besides = (
   document: string,
   path: string,
-  what: "grid" | "files" | "marks" | "right" | "picture" | "choices",
+  what: "grid" | "files" | "marks" | "right" | "picture" | "choices" | "assess" | "reference",
 ) => `${document}#${pathId(path)}-${what}`;
 const topOf = (shape: string) => `${documentOf(shape)}#picture`;
 const quizOf = (shape: string) => `${documentOf(shape)}#quiz`;
@@ -247,9 +257,12 @@ const inOrder = <T extends { value: string }>(all: Iterable<T>) =>
 /** The right answers to a quiz, in whichever document may hold them. */
 export function addRightAnswers(dataset: DatasetCore, document: string, form: FormModel): void {
   for (const field of form.fields.flatMap(cellsOf)) {
+    // A suggested answer kept for a later switch back to automatic marking
+    // belongs only in the key, under a name older readers won't publish.
+    if (field.manual && document === documentOf(form.shape)) continue;
     const right = rightAnswers(field);
     if (!right.length) continue;
-    const name = besides(document, field.path, "right");
+    const name = besides(document, field.path, field.manual ? "reference" : "right");
     const question = new Question(name, dataset, DataFactory);
     question.about = field.path;
     for (const [index, words] of right.entries()) {
@@ -264,10 +277,15 @@ export function readRightAnswers(
   dataset: DatasetCore,
   document: string,
   paths: Iterable<string>,
+  references?: ReadonlySet<string>,
 ): Map<string, string[]> {
   const right = new Map<string, string[]>();
   for (const path of paths) {
-    const question = new Question(besides(document, path, "right"), dataset, DataFactory);
+    const question = new Question(
+      besides(document, path, references?.has(path) ? "reference" : "right"),
+      dataset,
+      DataFactory,
+    );
     const answers = attempt(() =>
       question.about === path
         ? inOrder(question.accepted)
@@ -302,9 +320,10 @@ export function addExtras(dataset: DatasetCore, form: FormModel): void {
     shown.about = about;
   };
   if (form.picture) show(topOf(form.shape), form.shape, form.picture);
-  for (const { path, label, rows, files, picture, shuffle } of form.fields) {
-    const name = (what: "grid" | "files" | "marks" | "picture" | "choices") =>
+  for (const { path, label, rows, files, picture, shuffle, manual } of form.fields) {
+    const name = (what: "grid" | "files" | "marks" | "picture" | "choices" | "assess") =>
       besides(documentOf(form.shape), path, what);
+    if (form.quiz && manual) new Assessment(name("assess"), dataset, DataFactory).question = path;
     if (rows) {
       const grid = new Grid(name("grid"), dataset, DataFactory);
       grid.asGroup();
@@ -321,7 +340,12 @@ export function addExtras(dataset: DatasetCore, form: FormModel): void {
   }
   if (form.quiz) {
     for (const field of form.fields.flatMap(cellsOf)) {
-      if (!rightAnswers(field).length && (!form.quiz.unread || field.marks === undefined)) continue;
+      if (
+        !field.manual &&
+        !rightAnswers(field).length &&
+        (!form.quiz.unread || field.marks === undefined)
+      )
+        continue;
       const worth = new Worth(
         besides(documentOf(form.shape), field.path, "marks"),
         dataset,
@@ -364,6 +388,7 @@ export interface Extras {
   right: Map<string, string[]>;
   pictures: Map<string, Picture>;
   shuffled?: Set<string>;
+  manual?: Set<string>;
   /** The one at the top of the form. */
   picture?: Picture;
 }
@@ -404,11 +429,18 @@ export function readExtras(
   const marks: Extras["marks"] = new Map();
   const pictures: Extras["pictures"] = new Map();
   const shuffled = new Set<string>();
+  const manual = new Set<string>();
   const shown = (name: string) => attempt(() => new Shown(name, dataset, DataFactory).picture);
   for (const path of paths) {
     const base = path.replace(/-row-[\w-]+$/, "");
     // A grid's picture is beside the grid, not beside each of its rows.
     for (const at of new Set([path, base])) {
+      if (
+        attempt(
+          () => new Assessment(besides(document, at, "assess"), dataset, DataFactory).question,
+        ) === at
+      )
+        manual.add(at);
       const picture = pictures.has(at) ? undefined : shown(besides(document, at, "picture"));
       if (picture) pictures.set(at, picture);
       if (
@@ -453,6 +485,7 @@ export function readExtras(
     marks,
     pictures,
     ...(shuffled.size ? { shuffled } : {}),
+    ...(manual.size ? { manual } : {}),
     right: quiz?.shown ? readRightAnswers(dataset, document, paths) : new Map(),
   };
 }

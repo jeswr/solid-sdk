@@ -52,6 +52,8 @@ export interface FieldDescriptor extends Omit<ShapeField, "options"> {
   picture?: Picture;
   /** In a quiz: what a right answer is worth. */
   marks?: number;
+  /** Leave this for the author to mark, even if there is an answer key. */
+  manual?: true;
   /** In a quiz: the right answers to a question without choices. */
   right?: string[];
 }
@@ -125,9 +127,10 @@ export function cellsOf(field: FieldDescriptor): FieldDescriptor[] {
     const choices = options?.map(({ rightIn, right: _right, ...choice }) =>
       rightIn?.includes(id) ? { ...choice, right: true as const } : choice,
     );
-    const worth = choices?.some((option: Choice) => option.right)
-      ? (marks ?? saved ?? perRow)
-      : saved;
+    const worth =
+      field.manual || choices?.some((option: Choice) => option.right)
+        ? (marks ?? saved ?? perRow)
+        : saved;
     return {
       ...base,
       path: rowPath(field, id),
@@ -157,6 +160,7 @@ export function shapeOf(form: FormModel): ShapeForm {
       other,
       files: _files,
       marks: _marks,
+      manual: _manual,
       right: _right,
       picture: _picture,
       shuffle: _shuffle,
@@ -366,6 +370,7 @@ export function formFrom(dataset: DatasetCore, shape: string): FormModel {
           ...(stored.options && extras.shuffled?.has(stored.path) ? { shuffle: true } : {}),
           ...(files ? { files } : {}),
           ...(marks !== undefined ? { marks } : {}),
+          ...(extras.quiz && extras.manual?.has(stored.path) && { manual: true as const }),
           ...(picture ? { picture } : {}),
         },
         extras.right,
@@ -458,6 +463,7 @@ export function fromLocal(value: string): Date {
 }
 
 export function keyIssue(field: FieldDescriptor): string | undefined {
+  if (field.manual) return undefined;
   const value = field.right?.[0]?.trim();
   if (field.kind === "iri" && value && !webAnswer(value))
     return "Enter a web address without a username or password.";
@@ -475,7 +481,7 @@ export function changeType(field: FieldDescriptor, type: QuestionType): FieldDes
   const { path, key, name, label, description, order, group, options, other } = field;
   const next = newQuestion("", type);
   const { rows, marks, picture } = field;
-  const keepsMarks = marks !== undefined && markable(next);
+  const keepsMarks = marks !== undefined && (field.manual || markable(next));
   return {
     ...next,
     path,
@@ -499,6 +505,7 @@ export function changeType(field: FieldDescriptor, type: QuestionType): FieldDes
     ...(next.options && !next.rows && other ? { other } : {}),
     ...(next.rows && rows ? { rows } : {}),
     ...(keepsMarks ? { marks } : {}),
+    ...(field.manual && { manual: true }),
     ...(picture ? { picture } : {}),
   };
 }
@@ -745,6 +752,7 @@ const wholeMarks = (marks = 1) => Math.min(MAX_MARKS, Math.max(0, Math.round(mar
 /** What a right answer earns: a whole number, and nothing while no answer is the right one. */
 export function worthOf(field: FieldDescriptor): number {
   if (field.rows) return cellsOf(field).reduce((total, cell) => total + worthOf(cell), 0);
+  if (field.manual) return questionType(field) ? wholeMarks(field.marks) : 0;
   return markable(field) && !keyIssue(field) && rightAnswers(field).some((answer) => answer.trim())
     ? wholeMarks(field.marks)
     : 0;
@@ -791,6 +799,7 @@ export function storable(form: FormModel): FormModel {
         minLength,
         rows,
         marks,
+        manual,
         right,
         picture: beside,
         ...kept
@@ -832,7 +841,9 @@ export function storable(form: FormModel): FormModel {
         ...(lines
           ? { rows: lines.length ? lines : [{ id: rows?.[0]?.id ?? newRowId(), label: "Row 1" }] }
           : {}),
-        ...(marked && (rightAnswers(field).length || (lines && marks !== undefined))
+        ...(quiz && manual && { manual }),
+        ...((quiz && manual && !lines) ||
+        (marked && (rightAnswers(field).length || (lines && marks !== undefined)))
           ? { marks: wholeMarks(marks) }
           : quiz?.unread && marks !== undefined
             ? { marks }

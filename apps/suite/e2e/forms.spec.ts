@@ -653,6 +653,205 @@ test("a paragraph, an instant, a link and shuffled grid rows keep their marks ac
   ).toBeVisible();
 });
 
+async function writingQuiz(page: Page, another = false) {
+  await start(page, /^Blank form/);
+  const label = (name: string) => page.getByLabel(name, { exact: true });
+  await label("Form title").fill("Field notes");
+  await page.getByRole("switch", { name: "Mark the answers" }).press("Space");
+  await page.getByRole("switch", { name: /^Show people their marks/ }).press("Space");
+  await button(page, "Edit question 1: Untitled question").click();
+  await label("Question").fill("Describe the bird");
+  await pick(page, "Answer type", "Paragraph");
+  await label("Right answer").fill("Private example");
+  await page.getByRole("switch", { name: "Mark by hand" }).press("Space");
+  await label("Marks").fill("5");
+  await expect(label("Right answer")).toHaveCount(0);
+  await button(page, "Add question after this one").click();
+  await label("Question").fill("Which bird?");
+  await label("Right answers, one on each line").fill("Robin");
+  await label("Marks").fill("2");
+  if (another) {
+    await button(page, "Add question after this one").click();
+    await label("Question").fill("Where was it?");
+    await page.getByRole("switch", { name: "Mark by hand" }).press("Space");
+  }
+  await saved(page);
+  return openToAll(page);
+}
+
+async function writeNotes(page: Page, link: string, words: string) {
+  await page.goto(link);
+  await page.getByRole("textbox", { name: /^Describe the bird/ }).fill(words);
+  await page.getByRole("textbox", { name: /^Which bird/ }).fill("Robin");
+  await button(page, "Send answers").click();
+  const marks = page.getByRole("region", { name: "Your marks" });
+  await expect(marks).toContainText("Automatic marks: 2 of 2");
+  await expect(marks).toContainText("To mark by hand");
+  await expect(marks).not.toContainText("Private example");
+}
+
+test("hand marks and private corrections follow the selected answer from review to export", async ({
+  page,
+}) => {
+  const link = await writingQuiz(page);
+  const shape = new URL(link).searchParams.get("form") as string;
+  const form = formDocument(shape);
+  const source = await (await (await savedPod(page)).fetch(form)).text();
+  expect(source).not.toContain("Private example");
+  await writeNotes(page, link, "A bright red breast and a brown back.");
+  await writeNotes(
+    page,
+    link,
+    "I saw a small, round bird in the hedge.\nIt had a red breast and sang at dawn.",
+  );
+  await capture(page, "hand-sent");
+  await accessible(page);
+  await fits(page);
+  await list(page);
+  await page.getByRole("link", { name: "2 answers to Field notes", exact: true }).click();
+  await expect(page.getByText(/^2 answers to mark/)).toBeVisible();
+  await expect(page.getByText("Average", { exact: true })).toBeHidden();
+  await capture(page, "hand-summary");
+  await page.getByRole("tab", { name: "Table", exact: true }).click();
+  await expect(page.getByRole("table")).toContainText("To mark");
+  await button(page, "Mark answer 1").press("Enter");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: "Mark answer 1" })).toBeFocused();
+  await expect(dialog).toContainText("sang at dawn");
+  const input = dialog.getByLabel("Marks for Describe the bird", { exact: true });
+  await input.fill("6");
+  await expect(input).toHaveAttribute("aria-invalid", "true");
+  await expect(button(page, "Save marks")).toBeDisabled();
+  await capture(page, "hand-range");
+  await input.fill("3");
+  await input.press("Control+z");
+  await expect(input).toHaveValue("6");
+  await input.press("Control+Shift+z");
+  await expect(input).toHaveValue("3");
+  await capture(page, "hand-review");
+  await accessible(page);
+  await fits(page);
+  await expect
+    .poll(() => dialog.evaluate((element) => element.scrollWidth <= element.clientWidth))
+    .toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("alertdialog")).toBeVisible();
+  await capture(page, "hand-discard");
+  await button(page, "Keep marking").press("Enter");
+  const correction = dialog.getByLabel("Marks for Which bird?", { exact: true });
+  await correction.fill("1");
+  await correction.press("Control+Enter");
+  await expect(dialog.getByText("Marks saved")).toBeVisible();
+  await expect(dialog).toContainText("4 of 7 marks");
+  await dialog.getByRole("button", { name: "Undo", exact: true }).press("Enter");
+  await expect(input).toHaveValue("");
+  await dialog.getByRole("button", { name: "Redo", exact: true }).press("Enter");
+  await expect(input).toHaveValue("3");
+  await button(page, "Next to mark").press("Enter");
+  await expect(dialog).toContainText("a brown back");
+  await input.fill("0");
+  await button(page, "Save marks").press("Enter");
+  await expect(dialog.getByText("Marks saved")).toBeVisible();
+  await button(page, "Done").click();
+  await page.reload();
+  await expect(page.getByRole("table")).toContainText("4 of 7");
+  await expect(page.getByRole("table")).toContainText("2 of 7");
+  const download = page.waitForEvent("download");
+  await button(page, "Download as CSV").click();
+  const csv = Buffer.concat(await (await (await download).createReadStream()).toArray()).toString();
+  expect(csv).toContain('"4","7","I saw');
+  expect(csv).toContain('"2","7","A bright');
+  await page.getByRole("tab", { name: "One by one" }).click();
+  await expect(page.getByRole("article")).toContainText("Marked by hand · 3 of 5 marks");
+  await button(page, "Review marks").click();
+  await dialog.getByRole("button", { name: "Use automatic mark" }).click();
+  await expect(dialog).toContainText("5 of 7 marks");
+  await button(page, "Save marks").click();
+  await button(page, "Done").click();
+  await expect(page.getByRole("article")).toContainText("5 of 7");
+  await capture(page, "hand-each");
+  await accessible(page);
+  await fits(page);
+  const pod = await savedPod(page);
+  expect(await (await pod.fetch(form)).text()).toBe(source);
+  const reviews = await (await pod.fetch(form.replace("/forms/", "/forms/reviews/"))).text();
+  expect(reviews).toContain("ratingValue");
+  expect(reviews).not.toMatch(/Private example|sang at dawn|Robin|#response/);
+});
+
+test("the remaining count moves between unfinished questions and skips automatic results and zero", async ({
+  page,
+}) => {
+  const link = await writingQuiz(page, true);
+  await writeNotes(page, link, "A brown back");
+  await list(page);
+  await page.getByRole("link", { name: "1 answer to Field notes", exact: true }).click();
+  await button(page, "Mark answers").press("Enter");
+  const dialog = page.getByRole("dialog");
+  const input = dialog.getByLabel("Marks for Describe the bird", { exact: true });
+  const jump = dialog.getByRole("button", { name: /Go to next unmarked question/ });
+  await expect(jump).toContainText("2 left to mark");
+  await jump.press("Enter");
+  await expect(input).toBeFocused();
+  await page.keyboard.type("0");
+  await expect(jump).toContainText("1 left to mark");
+  await jump.press("Enter");
+  const last = dialog.getByLabel("Marks for Where was it?", { exact: true });
+  await expect(last).toBeFocused();
+  await expect(last).toBeInViewport();
+  await capture(page, "hand-jump");
+  await accessible(page);
+  await fits(page);
+  await last.press("Control+Enter");
+  await expect(dialog.getByText("Marks saved")).toBeVisible();
+  await expect(button(page, "Done")).toBeFocused();
+  await button(page, "Done").press("Enter");
+  await expect(button(page, "Mark answers")).toBeFocused();
+  await page.reload();
+  await button(page, "Mark answers").press("Enter");
+  await expect(input).toHaveValue("0");
+  await jump.press("Enter");
+  await expect(last).toBeFocused();
+  await last.fill("1");
+  await expect(jump).toBeHidden();
+  await last.press("Control+Enter");
+  await expect(button(page, "Done")).toBeFocused();
+  await expect(dialog).toContainText("3 of 8 marks");
+});
+
+test("two tabs can compare and choose a mark for the same response", async ({ page }) => {
+  const link = await writingQuiz(page);
+  await writeNotes(page, link, "A small bird with a red breast");
+  await list(page);
+  await page.getByRole("link", { name: "1 answer to Field notes", exact: true }).click();
+  await button(page, "Mark answers").click();
+  const other = await page.context().newPage();
+  try {
+    await other.goto(page.url());
+    await button(other, "Mark answers").click();
+    const mark = (tab: Page) => tab.getByLabel("Marks for Describe the bird", { exact: true });
+    await mark(page).fill("3");
+    await mark(other).fill("4");
+    await button(other, "Save marks").click();
+    await expect(other.getByText("Marks saved")).toBeVisible();
+    await page.bringToFront();
+    await button(page, "Save marks").click();
+    await expect(button(page, "Use mine (3)")).toBeFocused();
+    await expect(button(page, "Save marks")).toBeDisabled();
+    await capture(page, "hand-choice");
+    await accessible(page);
+    await fits(page);
+    await button(page, "Use saved (4)").press("Enter");
+    await expect(mark(page)).toHaveValue("4");
+    await page.keyboard.press("Escape");
+    await page.reload();
+    const summary = page.getByRole("region", { name: "Marks", exact: true });
+    await expect(summary).toContainText("Average6");
+  } finally {
+    await other.close();
+  }
+});
+
 test("a visitor in another time zone can retry a quiz and the author counts it once", async ({
   page,
   browser,

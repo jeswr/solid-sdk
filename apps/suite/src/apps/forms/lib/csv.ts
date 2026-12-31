@@ -3,7 +3,7 @@
 // AUTHORED-BY GPT-6.3 Astra
 import { type Answer, answerTexts } from "./answers";
 import { asked, cellsOf, type FormModel } from "./questions";
-import { score } from "./quiz";
+import { assessment } from "./quiz";
 
 /** What starts a formula, unless it is a plain negative number, which is data. */
 const FORMULA = String.raw`(?!-\d+(?:\.\d+)?\s*(?:$|[;\t\r\n]))[=+\-@|＝＋－＠]`;
@@ -29,7 +29,8 @@ export function answersCsv(
   { forSheets = false } = {},
 ): string {
   const fields = asked(form).flatMap(cellsOf);
-  const marked = answers.some(({ values }) => score(form, values));
+  const results = answers.map(({ values }) => assessment(form, values));
+  const marked = results.some(Boolean);
   const cell = (value: string) => {
     const safe = forSheets ? value : value.replace(AT_START, "'").replace(INSIDE, "'");
     return `"${safe.replaceAll('"', '""')}"`;
@@ -41,14 +42,15 @@ export function answersCsv(
       ...(marked ? ["Marks", "Out of"] : []),
       ...fields.map((field) => field.label ?? "Question"),
     ].map(cell),
-    ...answers.map(({ sent, sender, values, files }) => [
+    ...answers.map(({ sent, sender, values, files }, index) => [
       cell(sent ? (forSheets ? localTime(sent) : sent.toISOString()) : ""),
       cell(sender ?? ""),
       ...(marked
-        ? [score(form, values)].flatMap((all) => [
-            cell(`${all?.got ?? ""}`),
-            cell(`${all?.of ?? ""}`),
-          ])
+        ? [results[index]].flatMap((all) =>
+            all && !all.pending
+              ? [cell(String(all.got)), cell(String(all.of))]
+              : [cell(""), cell("")],
+          )
         : []),
       ...fields.map((field) => cell(answerTexts(field, values, files, true).join("; "))),
     ]),

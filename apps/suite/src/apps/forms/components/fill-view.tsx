@@ -26,7 +26,7 @@ import { dropDraft, keepDraft, loadDraft } from "../lib/device-draft";
 import type { ChosenFiles } from "../lib/files";
 import { answersFolder, formDocument, formParam, picturesFolder } from "../lib/form-url";
 import { type FormModel, type FormValues, hasClosed } from "../lib/questions";
-import { type Score, score } from "../lib/quiz";
+import { assessment, type Score } from "../lib/quiz";
 import { signalAnswers } from "../lib/seen";
 import { AnswerForm } from "./answer-form";
 import { Marks } from "./marks";
@@ -321,7 +321,7 @@ function Answering({
       fresh();
       chosen.clear();
       arrived.clear();
-      if (model.quiz?.shown) setMarks(score(model, stored));
+      if (model.quiz?.shown) setMarks(assessment(model, stored));
       setStatus("sent");
       if (route === "own") signalAnswers();
       if (copying) await keepCopy(stored, form);

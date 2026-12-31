@@ -1,14 +1,18 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
 import { refuseRedirects } from "@jeswr/guarded-fetch";
+import { checkOwnerOnlyAuto } from "@jeswr/pod-access";
+import { verifyPrivateDemoAccess } from "@jeswr/pod-access/roles";
 import { createPodClient } from "@jeswr/storage-client";
 import { folderReceipt } from "@/apps/drive/lib/client/server-gaps";
 import { containerExists } from "@/lib/existing-container";
 import { ownerOnlyContainers } from "@/lib/private-container";
 import { sessionCapabilitiesCache } from "@/lib/session/capabilities-cache";
+import { openPodClient } from "@/lib/session/pod-client";
 import type { PodSession } from "@/lib/session/pod-session";
 import { wacView } from "@/lib/wac-view";
 import { createFormAccess, type FormAccessControl } from "./access";
+import { recogniseOwner } from "./reviews";
 import { createFormsStore, type FormsStore } from "./store";
 
 const CONTAINER = '<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"';
@@ -54,6 +58,13 @@ export async function formReader(session: FormReaderSession) {
       return response;
     },
   });
+  recogniseOwner(storage, async (url) => {
+    if (session.mode === "demo") return verifyPrivateDemoAccess(session, url, session.webId);
+    // Inspect the server's own access rules, including inherited policies.
+    const native = await openPodClient(session);
+    return (await checkOwnerOnlyAuto({ storage: native.storage, ownerWebId: session.webId, url }))
+      .private;
+  });
   return { storage, access: createFormAccess(storage, viewed), parentVersions };
 }
 
@@ -84,6 +95,7 @@ async function openLibrary(session: PodSession): Promise<FormsLibrary> {
     formsFolder,
     copiesFolder: async () => (await ensure("forms/responses/")).url,
     keysFolder: async () => (await ensure("forms/marks/")).url,
+    reviewsFolder: async () => (await ensure("forms/reviews/")).url,
   });
   if (session.mode === "demo") {
     const { seedForms } = await import("../../demo/sample");

@@ -33,6 +33,10 @@ import {
 import { addEnvelope, addFileName, readEnvelope, readFileName } from "./envelope";
 import { addExtras, addRightAnswers, readRightAnswers } from "./extras";
 import { preserveProperties } from "./retained";
+import { ReviewError, reviewsFor } from "./reviews";
+import { clash, missing, stamp, strongVersion } from "./versions";
+
+export { strongVersion } from "./versions";
 
 export const validate = (form: FormModel, values: FormValues) =>
   validateShape(shapeOf(form), values);
@@ -65,6 +69,8 @@ export interface StoredForm {
 }
 export interface ReceivedAnswers {
   answers: Answer[];
+  /** Show the answers but no marks until the private reviews are available. */
+  reviewsUnread?: true;
   /** Versions belonging to this view, including its unreadable items and named uploads. */
   versions?: ReadonlyMap<string, string | null>;
   /** The store's exact retry keys in answer order, for readers joining several pages. */
@@ -114,11 +120,6 @@ export const MAX_FORM_BYTES = 1024 * 1024;
 /** Browsers refuse a request that outlives its page when its body is larger than this. */
 const MAX_KEEPALIVE_BYTES = 60 * 1024;
 
-/** Two writes met: the document is not, or no longer, what the writer took it for. */
-const clash = (error: unknown) =>
-  error instanceof StorageError &&
-  (error.code === "precondition-failed" || error.code === "conflict");
-const missing = (error: unknown) => error instanceof StorageError && error.code === "not-found";
 /** Remove a demo document. One that is already gone is fine. */
 export async function discard(storage: StorageClient, url: string) {
   try {
@@ -155,12 +156,8 @@ function fittingReceipt(turtle: string, receipt: string) {
   return receipt.length <= room ? receipt : EMPTY_RECEIPT;
 }
 
-export const strongVersion = (etag: string | null): etag is string =>
-  !!etag && /^"[^"\r\n]*"$/.test(etag);
 async function fileStamp(form: string, url: string, etag: string) {
-  const bytes = new TextEncoder().encode(JSON.stringify([form, url, etag]));
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return stamp([form, url, etag]);
 }
 async function deleteVersion(storage: StorageClient, url: string, etag: string) {
   try {
@@ -328,6 +325,12 @@ export interface FormsStore {
   arrivals(form: FormModel): Promise<(Date | undefined)[]>;
   /** One page of answers, newest first. A page past the end gives the last one. */
   answers(form: FormModel, page?: number): Promise<ReceivedAnswers>;
+  /** Only the marks changed by the author. A null clears the decision. */
+  saveMarks(
+    form: StoredForm,
+    answer: Answer,
+    changes: ReadonlyMap<string, number | null>,
+  ): Promise<Answer>;
   /** Bind the selection before asking for confirmation. Confirming returns the addresses kept. */
   prepareAnswerDeletion(
     urls: readonly string[],
@@ -349,8 +352,10 @@ export function createFormsStore(options: {
   copiesFolder: () => Promise<string>;
   /** The same for the right answers to their quizzes. */
   keysFolder: () => Promise<string>;
+  reviewsFolder?: () => Promise<string>;
 }): FormsStore {
   const { storage, formsFolder } = options;
+  const reviews = reviewsFor(options);
   /** The last thing this tab tried to save, to recognise its own save after a lost reply. */
   const attempts = new Map<string, Store>();
   /** A cached answer and its version must always come from the same read. */
@@ -499,6 +504,12 @@ export function createFormsStore(options: {
         key.graph,
         keyUrl(url),
         model.fields.flatMap(cellsOf).map(({ path }) => path),
+        new Set(
+          model.fields
+            .filter(({ manual }) => manual)
+            .flatMap(cellsOf)
+            .map(({ path }) => path),
+        ),
       );
     const stored: StoredForm & { source: NonNullable<StoredForm["source"]> } = {
       url,
@@ -530,6 +541,10 @@ export function createFormsStore(options: {
       return files;
     }
     const pictures = picturesFolder(model.shape);
+    // A quiz can have been turned off since the marks were saved.
+    const reviewUrl = reviews.address(model.shape);
+    const book = await reviews.read(model.shape).catch(() => ({ etag: null }));
+    if (book) files.set(reviewUrl, older ? null : book.etag);
     const shown = picturesOf(model);
     const readOlder = (older || form.erasing) && answerReader(model);
     const unverified = (folder: string, modified?: Date | null) =>
@@ -779,7 +794,11 @@ export function createFormsStore(options: {
     async create(draft, name = crypto.randomUUID(), pictures = new Map(), onKept) {
       let url = new URL(`${name}.ttl`, formsFolder).href;
       const shape = `${url}#form`;
-      if (draft.quiz && storage.protocol === "solid" && (await exists(storage, keyUrl(url))))
+      if (
+        draft.quiz &&
+        storage.protocol === "solid" &&
+        ((await exists(storage, keyUrl(url))) || (await exists(storage, reviews.address(shape))))
+      )
         throw new Error("Another quiz already uses these answers.");
       let folderTag: string | null = null;
       const cleanCopy = async () => {
@@ -1062,11 +1081,21 @@ export function createFormsStore(options: {
       const vanished = new Set<string>();
       const inspect = async ({ url, stamp }: (typeof possible)[number], display: boolean) => {
         const known = read.get(url);
-        if (stamp && known?.stamp === stamp && known.form === form && (!display || known.answer))
-          return known;
+        const cached =
+          stamp && known?.stamp === stamp && known.form === form && (!display || known.answer)
+            ? known
+            : undefined;
+        // The date and size in a listing can describe two different versions.
+        // Revalidate a quiz response before displaying a decision about it.
+        if (cached && (!form.quiz || !display)) return cached;
         let etag: string | null = null;
         try {
-          const file = await storage.readRdf(url, { maxBytes: MAX_ANSWER_BYTES, revalidate: true });
+          const file = await storage.readRdf(url, {
+            maxBytes: MAX_ANSWER_BYTES,
+            revalidate: true,
+            ...(cached?.etag && { ifNoneMatch: cached.etag }),
+          });
+          if (file.notModified && cached) return cached;
           etag = file.etag;
           const answer = readAnswer(file.dataset);
           const item = {
@@ -1130,7 +1159,7 @@ export function createFormsStore(options: {
               ),
             }),
           };
-          return { id, answer };
+          return { id, answer, subject };
         },
       );
       const found = results.filter((item) => item !== undefined);
@@ -1159,8 +1188,10 @@ export function createFormsStore(options: {
         observed.set(url, head.etag);
       });
       const arrivals = listed.filter(({ url }) => !copies.has(url));
+      const reviewed = await reviews.attach(form, found, observed);
       return {
         answers: found.map(({ answer }) => answer),
+        ...(!reviewed && { reviewsUnread: true }),
         versions: observed,
         retryKeys: found.map(({ id }) => id),
         ...(vanished.size ? { vanished: true } : {}),
@@ -1175,12 +1206,31 @@ export function createFormsStore(options: {
         ).length,
       };
     },
+    async saveMarks(form, answer, changes) {
+      const current = (await readForm(form.url)).stored;
+      if (
+        current.model.deleted ||
+        !strongVersion(form.etag) ||
+        current.etag !== form.etag ||
+        current.model.quiz?.unread ||
+        (current.key && !strongVersion(current.key.etag)) ||
+        current.key?.etag !== form.key?.etag
+      )
+        throw new ReviewError("The quiz has changed. Open it again before saving marks.");
+      return reviews.save(current, answer, changes);
+    },
     async prepareAnswerDeletion(urls, form, selection) {
       const folder = answersFolder(form.shape);
       if (!urls.every((url) => url.startsWith(folder)))
         throw new Error("Not an answer to this form");
       const selected = new Set(urls);
       const versions = new Map(selection.versions);
+      const whole = selection.answers.filter((answer) =>
+        answer.urls.every((url) => selected.has(url)),
+      );
+      const forget = selection.reviewsUnread
+        ? undefined
+        : await reviews.prepareRemoval(form, whole).catch(() => undefined);
       // Browsing answers must not request all the files. Check only uploads
       // named by the selected answers, before the confirmation opens.
       await mapConcurrent([...selected], async (url) => {
@@ -1207,6 +1257,12 @@ export function createFormsStore(options: {
           [...selected].filter((url) => fileOwner(url) && !kept.has(url)),
           remove,
         );
+        const gone = whole.filter((answer) => answer.urls.every((url) => !kept.has(url)));
+        if (gone.length) {
+          const keep = () => kept.add(reviews.address(form.shape));
+          if (forget) await forget(gone).catch(keep);
+          else keep();
+        }
         return [...kept];
       };
     },

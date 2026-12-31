@@ -85,7 +85,7 @@ function GridKey({ field, update }: KeyProps) {
 export function RightAnswer({ field, update }: KeyProps) {
   const id = useId();
   const type = questionType(field);
-  if (!markable(field))
+  if (!type)
     return (
       <p className="fm-muted">
         This kind of question isn't marked, because it has no right answer to compare with.
@@ -98,7 +98,26 @@ export function RightAnswer({ field, update }: KeyProps) {
   const paragraph = type === "multiline";
   return (
     <div className="fm-key">
-      {field.rows ? (
+      <Label htmlFor={`${id}-manual`} className="fm-switch">
+        <Switch
+          id={`${id}-manual`}
+          checked={!!field.manual}
+          onCheckedChange={(manual) => {
+            const { manual: _was, ...rest } = field;
+            update(manual ? { ...rest, manual: true } : rest);
+          }}
+        />
+        Mark by hand
+      </Label>
+      {field.manual ? (
+        <p className="fm-muted">
+          {field.rows ? "Give each row a mark" : "Give a mark"} in Answers. Only you see it.
+          {cellsOf(field).some((cell) => rightAnswers(cell).length > 0) &&
+            " Your right answer stays private in case you switch back."}
+        </p>
+      ) : !markable(field) ? (
+        <p className="fm-muted">Turn on hand marking to give marks for files.</p>
+      ) : field.rows ? (
         <GridKey field={field} update={update} />
       ) : type === "boolean" || type === "scale" ? (
         <div className="fm-field">
@@ -195,22 +214,24 @@ export function RightAnswer({ field, update }: KeyProps) {
           />
         </div>
       )}
-      <div className="fm-field">
-        <Label htmlFor={`${id}-marks`}>{field.rows ? "Marks per row" : "Marks"}</Label>
-        <Input
-          id={`${id}-marks`}
-          type="number"
-          min={1}
-          max={MAX_MARKS}
-          step={1}
-          value={field.marks ?? field.rows?.find((row) => row.marks !== undefined)?.marks ?? 1}
-          onChange={(event) => {
-            const marks = event.target.valueAsNumber;
-            const { marks: _old, ...rest } = field;
-            update(Number.isNaN(marks) ? { ...rest, marks: 0 } : { ...rest, marks });
-          }}
-        />
-      </div>
+      {(field.manual || markable(field)) && (
+        <div className="fm-field">
+          <Label htmlFor={`${id}-marks`}>{field.rows ? "Marks per row" : "Marks"}</Label>
+          <Input
+            id={`${id}-marks`}
+            type="number"
+            min={1}
+            max={MAX_MARKS}
+            step={1}
+            value={field.marks ?? field.rows?.find((row) => row.marks !== undefined)?.marks ?? 1}
+            onChange={(event) => {
+              const marks = event.target.valueAsNumber;
+              const { marks: _old, ...rest } = field;
+              update(Number.isNaN(marks) ? { ...rest, marks: 0 } : { ...rest, marks });
+            }}
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -247,7 +268,7 @@ export function QuizSettings({
               ? "The right answers couldn't be read just now, so they can't be changed. Reload to try again. To choose them afresh, turn this off and on."
               : total
                 ? `The questions are worth ${total} in all.`
-                : "Now open a question above and choose its right answer."}
+                : "Open a question above and choose a right answer or mark it by hand."}
           </p>
           <Label className="fm-switch" htmlFor={`${id}-shown`}>
             <Switch
@@ -262,10 +283,15 @@ export function QuizSettings({
             {quiz.shown
               ? "The right answers are sent along with the form, so someone who knows where to look could find them before answering. Leave this off for a real test."
               : "Only you see the marks. The right answers are kept where nobody else can open them."}
+            {quiz.shown &&
+              form.fields.some((field) => field.manual) &&
+              " People see only automatic marks. Marks you give by hand stay private."}
           </p>
         </>
       ) : (
-        <p className="fm-muted">Choose right answers, and each person's marks are added up.</p>
+        <p className="fm-muted">
+          Choose right answers or mark by hand. You can give partial marks in Answers.
+        </p>
       )}
     </section>
   );

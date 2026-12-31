@@ -32,14 +32,35 @@ function same(field: FieldDescriptor, value: FormValue, right: string): boolean 
   return String(value) === right;
 }
 
-export interface Marked {
-  field: FieldDescriptor;
-  right: boolean;
+export interface Award {
   got: number;
   of: number;
 }
+export interface Marked extends Award {
+  field: FieldDescriptor;
+  right: boolean;
+  /** Only a person can finish this one. Pending is distinct from a zero. */
+  pending?: true;
+  /** The previous decision, including its scale if the question has since changed. */
+  award?: Award;
+}
+
+/** Keep the author's decisions out of the sender's data, including all the
+ * string keys that a sender can supply. A refresh never changes an open review. */
+export type Awards = ReadonlyMap<string, Award>;
+const decisions = new WeakMap<FormValues, Awards | "unread">();
+export function withAwards(values: FormValues, awards: Awards | "unread"): FormValues {
+  const copy = { ...values };
+  decisions.set(copy, awards);
+  return copy;
+}
+
 /** Whether a question was answered right. Someone who ticks several has to tick every right one. */
-function mark(field: FieldDescriptor, values: FormValues): Marked {
+function mark(field: FieldDescriptor, values: FormValues, award?: Award): Marked {
+  const of = worthOf(field);
+  if (award?.of === of) return { field, of, got: award.got, right: award.got === of, award };
+  if (field.manual || award)
+    return { field, of, got: 0, right: false, pending: true, ...(award && { award }) };
   const value = Object.hasOwn(values, field.key) ? values[field.key] : undefined;
   const given = value === undefined ? [] : Array.isArray(value) ? value : [value];
   const answers = rightAnswers(field);
@@ -49,13 +70,13 @@ function mark(field: FieldDescriptor, values: FormValues): Marked {
     given.length > 0 &&
     given.every(isRight) &&
     (!several || answers.every((answer) => given.some((one) => same(field, one, answer))));
-  const of = worthOf(field);
   return { field, right, got: right ? of : 0, of };
 }
 
 export interface Score {
   got: number;
   of: number;
+  pending: number;
   questions: Marked[];
 }
 
@@ -75,25 +96,36 @@ export function reviewFields(field: FieldDescriptor): FieldDescriptor[] {
  * The marks for one set of answers, or undefined when nothing in them is marked. Sections that the
  * person was never shown don't count against them.
  */
-export function score(form: FormModel, values: FormValues): Score | undefined {
-  if (!form.quiz) return undefined;
+export function assessment(form: FormModel, values: FormValues): Score | undefined {
+  const awards = decisions.get(values);
+  if (!form.quiz || form.quiz.unread || awards === "unread") return undefined;
   const shown = askedOf(form, values);
   const questions = asked(form)
     .flatMap((field) =>
       reviewFields(field).filter((cell) => shown.has(field.key) || shown.has(cell.key)),
     )
     .filter(worthOf)
-    .map((field) => mark(field, values));
+    .map((field) => mark(field, values, awards?.get(field.path)));
   if (!questions.length) return undefined;
   const sum = (all: number[]) => all.reduce((a, b) => a + b, 0);
   return {
     got: sum(questions.map(({ got }) => got)),
     of: sum(questions.map(({ of }) => of)),
+    pending: questions.filter(({ pending }) => pending).length,
     questions,
   };
 }
 
+/** Only final marks belong in averages, downloads and connected spreadsheets. */
+export function score(form: FormModel, values: FormValues): Score | undefined {
+  const result = assessment(form, values);
+  return result?.pending ? undefined : result;
+}
+
 export interface Scores {
+  count: number;
+  /** The full marks count for these includes an author's own decision. */
+  reviewed: Set<string>;
   /** The most that anyone could get: people can be asked different questions. */
   of: number;
   average: number;
@@ -106,10 +138,15 @@ export function scores(form: FormModel, answers: readonly Answer[]): Scores | un
   const all = answers.flatMap(({ values }) => score(form, values) ?? []);
   if (!all.length) return undefined;
   const right = new Map<string, number>();
-  for (const { field, right: is } of all.flatMap(({ questions }) => questions))
+  const reviewed = new Set<string>();
+  for (const { field, right: is, award } of all.flatMap(({ questions }) => questions)) {
+    if (award) reviewed.add(field.key);
     right.set(field.key, (right.get(field.key) ?? 0) + (is ? 1 : 0));
+  }
   const got = all.map((one) => one.got);
   return {
+    count: all.length,
+    reviewed,
     of: all.reduce((most, one) => Math.max(most, one.of), 0),
     average: got.reduce((a, b) => a + b, 0) / got.length,
     low: got.reduce((a, b) => Math.min(a, b)),

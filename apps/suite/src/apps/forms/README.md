@@ -21,7 +21,8 @@ shape that other tools can use. Each question has a stable predicate
 | Its answers | `forms/<name>-answers/` | its owner. The audience can add (Append) while it is open, and nothing else |
 | Files that came with an answer | `forms/<name>-answers/<answer>-file-<id>` | its owner, like the answers |
 | Its pictures | `forms/<name>-pictures/` | its owner, and its audience (Read) while it is open |
-| A quiz's right answers | `forms/marks/<name>.ttl` | its owner. They are also in the form itself while people are shown their marks |
+| A quiz's right answers | `forms/marks/<name>.ttl` | its owner. Automatic keys are also in the form while people are shown their marks |
+| Marks given by hand | `forms/reviews/<name>.ttl` | its owner, even when people see the automatic marks |
 | Copies a person keeps of answers they sent | `forms/responses/` in their own storage | that person |
 
 **How a sender finds the answers folder.** `answersFolder` in `lib/form-url.ts` works it out from
@@ -66,10 +67,10 @@ opened again in Share after a later day is chosen, and the page says so.
 
 ## Quizzes (`lib/quiz.ts`)
 
-Choose **Mark the answers**, then edit a question to set its right answer and marks. Leave a
-question or grid row without a key to leave it out. A section that someone was never shown
+Choose **Mark the answers**, then edit a question to set its right answer and marks or choose
+**Mark by hand**. Leave a question or grid row without either to leave it out. A section that someone was never shown
 doesn't count towards their total. **Preview** → **Check answers** lets you try your key
-question by question without sending anything. Correcting a key recalculates everyone's marks.
+question by question without sending anything. Correcting a key recalculates automatic marks.
 
 - For a paragraph, enter the whole answer. It can run over several lines. As for short text,
   capital letters, line breaks and repeated spaces don't matter. The summary limits previews.
@@ -83,10 +84,38 @@ question by question without sending anything. Correcting a key recalculates eve
   The site name ignores case. The path, query and fragment matter. No link is visited.
 
 The form says what each question or row is worth. The right answers are kept privately under
-`forms/marks/`. Only **Show people their marks** puts them in the form as well, so the answer
+`forms/marks/`. Only **Show people their marks** puts automatic keys in the form as well, so the answer
 page can work out the result. Anyone who can read that form can then find the key before
 answering. The switch explains this. The key has a version of its own. Reopening the form,
 turning marking off and starting to show marks check it even when the form itself hasn't changed.
+
+### Marking by hand
+
+**Mark by hand** works on any question, including an upload. For a grid, give each row its
+own mark. A `schema:AssessAction` names the question in `schema:object`. A suggested answer
+stays in the private key for switching back. People who see their automatic marks after sending
+also see which questions are waiting. Their final marks stay with the author.
+
+In **Answers**, choose **Mark answers** to work through the page, or **One by one** →
+**Review marks** to change any mark, including an automatic one. Enter a whole number, including
+zero, or choose **Full marks**. Clear a box to leave it for later or return to automatic marking.
+Select the number left to mark to go straight to the next unfinished question.
+**Save marks** (Ctrl or Command and Enter) saves this response. Undo and Redo work in the
+dialog. After saving, Undo puts the previous marks back in the boxes for you to check and save.
+If saving fails, keep the dialog open and try again. Unsaved marks stay in this tab in memory.
+
+Only completed results enter the average, range, CSV totals and Sheets. A changed maximum
+puts a review back in the queue with the earlier mark for reference. A private
+`schema:ItemList` holds a `schema:Rating` per decision. The identifier is a fingerprint of
+the form, submission, claimed sender and values. The document contains no response text or
+sender address. Sending again after a lost reply keeps one result. Neither answers nor their
+attachments are changed by marking.
+
+Forms checks access on the reviews file itself. It checks versions of the form, private key,
+responses and saved marks. Concurrent changes to separate questions carry through. If two
+people using the same account give different marks for one question, the dialog shows both
+and asks which to keep. Missing or unreadable reviews never count as zero. The file has an
+8 MiB limit and is covered by the same version checks as other files in Trash.
 
 ## Pictures
 
