@@ -1281,11 +1281,16 @@ it("uses no yes for a question that ends while the status is read", async () => 
   const { f, bank, actionDigest, signed } = await namedQuestion();
   const reader = required(bank["statusAnswers"]);
   const read = reader.readAction.bind(reader);
+  let cancelled = false;
   vi.spyOn(reader, "readAction").mockImplementation(async (...args) => {
-    bank["cancelQuestion"](required(bank["state"].pending[actionDigest]), f.now().toISOString());
+    if (!cancelled) {
+      cancelled = true;
+      bank["cancelQuestion"](required(bank["state"].pending[actionDigest]), f.now().toISOString());
+    }
     return read(...args);
   });
   const result = await bank.submitOrganisationApproval(signed);
+  expect(cancelled).toBe(true);
   expect(result).toMatchObject({ disposition: "rejected", outbound: [] });
   const { pending, usedApprovals } = f.agents.bank.store.load();
   expect(pending[actionDigest]).toBeUndefined();
