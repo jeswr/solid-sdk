@@ -42,12 +42,12 @@ import {
   emptyPoint,
   phoneToStore,
 } from "../lib/form-schema";
-import { duplicateContacts } from "../lib/import-export";
+import { contactLookup } from "../lib/import-export";
 import type { ContactData, Snapshot } from "../lib/model";
 import { isStoredPhoto } from "../lib/model/photo";
 import { rootCause } from "../lib/model/transport";
 import type { PhoneRegion } from "../lib/phone";
-import { firstTypes, newTypes, type PointField } from "../lib/points";
+import { explicitPointTypes, firstTypes, newTypes, type PointField } from "../lib/points";
 import { profileAdditions } from "../lib/profile-contact";
 import { useContact, useContactMutations } from "../state/contacts-context";
 import { EditConflictError } from "../state/controller";
@@ -60,10 +60,17 @@ import {
   isStarredName,
 } from "../state/data";
 import { IntentRefusedError } from "../state/intents";
-import { contactEdits } from "../state/outbox";
+import {
+  contactEdits,
+  EDITED,
+  type EditChoice,
+  FORM_FIELDS,
+  formFields,
+  takeOther,
+} from "../state/outbox";
 import { clearScanned, scanned } from "../state/scanned";
 import { BirthdayField } from "./birthday-field";
-import { ContactConflict, EDITED, type Edited, FORM_FIELDS, formFields } from "./contact-conflict";
+import { ContactConflict } from "./contact-conflict";
 import { ContactLoadError } from "./contact-load-error";
 import { ContactPhotoField } from "./contact-photo-field";
 import { ownRegion, useProfileFill } from "./contact-profile";
@@ -186,8 +193,6 @@ function ContactDraft({
   // What the contact holds, as far as the person has seen: its details when the form opened, then
   // whatever they were asked about or saved. A field that holds something else changed elsewhere.
   const base = useRef<ContactData>(person?.data ?? { name: "" });
-  // Fields the contact may hold with a value other than the form's first, so they are always sent.
-  const moved = useRef(new Set<Edited>());
   // A new contact that is saved: saving again changes it.
   const added = useRef(false);
   const [region] = useState(ownRegion);
@@ -255,7 +260,7 @@ function ContactDraft({
   useEffect(() => {
     if (linking) formElement.current?.querySelector<HTMLElement>("#con-photo")?.focus();
   }, [linking]);
-  const [discard, setDiscard] = useState(false);
+  const [discard, setDiscard] = useState<string>();
   const [conflict, setConflict] = useState<{ error: EditConflictError; mine: ContactPatch }>();
   // A picture chosen here is stored only when the form is saved.
   const [picture, setPicture] = useState(handed?.picture);
@@ -288,6 +293,10 @@ function ContactDraft({
   const [url, setUrl] = useState(
     () => person?.url ?? new URL(`people/${crypto.randomUUID()}.ttl`, bookUrl).href,
   );
+  // Once the person chooses a copy, all retries address that copy, even if the old card returns.
+  const [copying, setCopying] = useState(false);
+  const missing = deleted && !copying;
+  const [savedDraft, setSavedDraft] = useState<string>();
   // Labels named here are made when the contact is saved.
   const [newLabels, setNewLabels] = useState<readonly string[]>(initialLabels.fresh);
   const [creatingLabel, setCreatingLabel] = useState<string>();
@@ -326,25 +335,56 @@ function ContactDraft({
     typeLabel("");
     return true;
   };
-  const title = person ? "Edit contact" : "New contact";
-  const destination = person ? `/contacts/c/${encodeContactRef(bookUrl, person.url)}` : "/contacts";
+  const title = person && !copying ? "Edit contact" : "New contact";
+  const destination =
+    person && !deleted ? `/contacts/c/${encodeContactRef(bookUrl, person.url)}` : "/contacts";
+  const values = form.watch();
   const dirty =
     handed !== undefined ||
     form.formState.isDirty ||
+    form.formState.isSubmitting ||
+    (savedDraft !== undefined && JSON.stringify(values) !== savedDraft) ||
+    copying ||
     picture !== undefined ||
     newLabels.length > 0 ||
     !!labelText.trim();
   const errors = form.formState.errors;
-  const values = form.watch();
   const validation = schema.safeParse(values);
   const errorCount =
     form.formState.submitCount && !validation.success ? validation.error.issues.length : 0;
   const account = values.webId.trim();
-  const accountTaken = account
-    ? state.data.people.find((other) => other.url !== url && other.data.webId === account)
-    : undefined;
+  const matches = useMemo(
+    () => contactLookup(state.data.people, url, region),
+    [state.data.people, url, region],
+  );
+  const alreadySaved = (field: PointField | "webId", value: string, message: string) =>
+    matches(field, value).map((match) => {
+      const href = `/contacts/c/${encodeContactRef(bookUrl, match.url)}`;
+      return (
+        <p className="con-duplicate" key={match.url}>
+          <Link
+            href={href}
+            onClick={(event) => {
+              if (
+                !dirty ||
+                event.button !== 0 ||
+                event.metaKey ||
+                event.ctrlKey ||
+                event.altKey ||
+                event.shiftKey
+              )
+                return;
+              event.preventDefault();
+              setDiscard(href);
+            }}
+          >
+            {match.data.name} {message}
+          </Link>
+        </p>
+      );
+    });
   const cancel = () => {
-    if (dirty) setDiscard(true);
+    if (dirty) setDiscard(destination);
     else router.replace(destination);
   };
   useEffect(() => {
@@ -355,8 +395,8 @@ function ContactDraft({
     return () => media.removeEventListener("change", sync);
   }, []);
   useEffect(() => warnBeforeLeaving(() => dirty && !submitted.current), [dirty]);
-  const save = async (values: ContactFormValues) => {
-    if (submitting.current) return;
+  const save = async (values: ContactFormValues, asCopy = false) => {
+    if (submitting.current || (missing && !asCopy)) return;
     // Keeping the keyboard open means the label field might never have blurred.
     if (!addLabel()) {
       formElement.current?.querySelector<HTMLInputElement>("#con-new-label")?.focus();
@@ -365,11 +405,36 @@ function ContactDraft({
     const labels = [...form.getValues("labels")];
     const creatingLabels = latestNew.current;
     submitting.current = true;
-    let typed = JSON.stringify(form.getValues());
+    const raw = form.getValues();
+    let typed = JSON.stringify(raw);
     const chosen = latestPicture.current;
+    // Compare what was on screen before trimming or formatting. Leave another device's
+    // values exactly as accepted, even if they differ from the form's original defaults.
+    const shown = contactFormDefaults(base.current, [], false);
+    const changed = FORM_FIELDS.filter(
+      (field) =>
+        (field === "photo" && chosen) ||
+        JSON.stringify(raw[field]) !== JSON.stringify(shown[field]),
+    );
     const data = contactFormData(chosen ? { ...values, photo: "" } : values, schema, phoneOptions);
-    let contactId = `${url}#this`;
+    let target = url;
+    if (asCopy) {
+      target = new URL(`people/${crypto.randomUUID()}.ttl`, bookUrl).href;
+      setUrl(target);
+      setCopying(true);
+      labelled.current.clear();
+    }
+    let contactId = `${target}#this`;
     const patch: ContactPatch = {};
+    const edit = (draft: ContactPatch) => {
+      const edited: ContactPatch = {};
+      for (const field of changed)
+        for (const own of EDITED[field]) Object.assign(edited, { [own]: draft[own] });
+      // On older contacts even “Mobile” can be a change from an unlabelled number.
+      const before = explicitPointTypes(base.current);
+      Object.assign(patch, contactEdits(before, applyContactPatch(before, edited)));
+      Object.assign(patch, firstTypes(base.current, patch as Partial<ContactData>));
+    };
     let problem = "";
     // The controller shows the change at once. The form stays until it is saved (offline: kept on
     // this device), so a save that fails loses nothing.
@@ -389,25 +454,20 @@ function ContactDraft({
         data.photo = stored;
         // Saving again after a failure uses the photo that is already stored.
         choosePicture(undefined);
-        moved.current.add("photo");
         setHeld((held) => [...held, { ...(held.at(-1) ?? defaults), photo: stored }]);
         form.setValue("photo", stored, { shouldDirty: true });
         if (unchanged) typed = JSON.stringify(form.getValues());
       }
-      if (person) {
-        for (const field of FORM_FIELDS)
-          if (form.formState.dirtyFields[field] || moved.current.has(field))
-            for (const own of EDITED[field]) Object.assign(patch, { [own]: data[own] });
-        Object.assign(patch, firstTypes(base.current, patch as Partial<ContactData>));
-      } else {
+      if (person && !asCopy && !copying) edit(data);
+      else {
         const { addresses: given, ...rest } = data;
         const created = applyContactPatch({ name: data.name }, rest);
         if (given.length) created.addresses = given;
         Object.assign(created, newTypes(created));
-        if (added.current) Object.assign(patch, contactEdits(base.current, created));
+        if (added.current) edit(created);
         else {
           try {
-            contactId = await mutations.create(created, url);
+            contactId = await mutations.create(created, target);
           } catch (error) {
             if (error instanceof EditConflictError && error.created) {
               setUrl(error.created.url);
@@ -426,8 +486,6 @@ function ContactDraft({
       if (Object.keys(patch).length) {
         await mutations.update(contactId, patch, base.current);
         base.current = applyContactPatch(base.current, patch);
-        for (const field of formFields(Object.keys(patch) as (keyof ContactPatch)[]))
-          moved.current.add(field);
       }
       problem = "The contact is saved, but its labels aren't. Try again.";
       for (const name of creatingLabels) {
@@ -454,11 +512,18 @@ function ContactDraft({
         pendingLabel.current ||
         latestNew.current.length ||
         JSON.stringify(form.getValues()) !== typed
-      )
+      ) {
+        if (mounted.current) setSavedDraft(typed);
         problem = "Saved, except for what you changed since. Save again to keep that too.";
+      }
     } catch (error) {
       if (error instanceof EditConflictError) {
-        if (mounted.current) setConflict({ error, mine: patch });
+        if (!mounted.current || submitted.current) return;
+        if (latestPicture.current || JSON.stringify(form.getValues()) !== typed)
+          form.setError("root", {
+            message: "This contact changed elsewhere. Save again to compare your latest changes.",
+          });
+        else setConflict({ error, mine: patch });
         return;
       }
       // A write to several documents can report which ones succeeded around the refusal.
@@ -483,23 +548,31 @@ function ContactDraft({
     // Going back from the contact returns to where the form was opened, not to the form.
     router.replace(`/contacts/c/${encodeContactRef(mutations.addressBookUrl, contactId)}`);
   };
-  /** The person has seen the values from elsewhere: keep their own, or take those. */
-  const settle = ({ error }: { error: EditConflictError }, mine: boolean) => {
-    const theirs = Object.fromEntries(error.fields.map((field) => [field, error.current[field]]));
+  // Wait for the form to accept any unusual values brought in from the other device.
+  const saveChoices = useRef(false);
+  useEffect(() => {
+    if (conflict || !saveChoices.current) return;
+    saveChoices.current = false;
+    formElement.current?.requestSubmit();
+  }, [conflict]);
+  /** A choice covers the versions shown and only those fields, including both parts of a birthday. */
+  const settle = ({ error }: { error: EditConflictError }, choice: EditChoice) => {
+    const reviewed = formFields(error.fields);
+    const theirs = Object.fromEntries(
+      reviewed.flatMap((field) => EDITED[field].map((key) => [key, error.current[key]])),
+    );
     base.current = applyContactPatch(base.current, theirs);
     setConflict(undefined);
-    if (mine) {
-      void form.handleSubmit(save, focusInvalid)();
+    const fields = reviewed.filter((field) => takeOther(choice, field));
+    if (!fields.length) {
+      void form.handleSubmit((values) => save(values), focusInvalid)();
       return;
     }
     const latest = contactFormDefaults(error.current, [], false);
-    const fields = formFields(error.fields);
     const taken = Object.fromEntries(fields.map((field) => [field, latest[field]]));
+    saveChoices.current = choice !== false;
     setHeld((held) => [...held, { ...(held.at(-1) ?? defaults), ...taken }]);
-    for (const field of fields) {
-      moved.current.add(field);
-      form.setValue(field, latest[field], { shouldDirty: true });
-    }
+    for (const field of fields) form.setValue(field, latest[field], { shouldDirty: true });
   };
   /** Adds what their profile says to what is filled in by now, leaving the focus where it is. */
   const addDetails = (details: ContactData) => {
@@ -617,7 +690,7 @@ function ContactDraft({
           ref={formElement}
           className="con-form"
           noValidate
-          onSubmit={form.handleSubmit(save, focusInvalid)}
+          onSubmit={form.handleSubmit((values) => save(values), focusInvalid)}
         >
           <div role="status" aria-live="polite" aria-atomic="true" className="con-form-summary">
             {errorCount
@@ -643,13 +716,7 @@ function ContactDraft({
             "url",
             "Their account address, starting with https://. Used to message them and share with them.",
           )}
-          {accountTaken && (
-            <p className="con-duplicate">
-              <Link href={`/contacts/c/${encodeContactRef(bookUrl, accountTaken.url)}`}>
-                {accountTaken.data.name} already has this account
-              </Link>
-            </p>
-          )}
+          {alreadySaved("webId", account, "already has this account")}
           {profileFill}
           <ContactPhotoField
             picture={picture}
@@ -684,11 +751,6 @@ function ContactDraft({
             <legend>Emails</legend>
             {emails.fields.map((field, index) => {
               const email = values.emails[index]?.value ?? "";
-              const duplicates = duplicateContacts(
-                { name: "", emails: [email] },
-                state.data.people.filter((other) => other.url !== url).map((other) => other.data),
-                false,
-              );
               return (
                 <div key={field.id}>
                   <div className="con-point-row">
@@ -703,18 +765,7 @@ function ContactDraft({
                       <X aria-hidden="true" size={16} />
                     </IconButton>
                   </div>
-                  {duplicates.map((duplicate) => {
-                    const match = state.data.people.find(
-                      (other) => other.data === duplicate,
-                    ) as Snapshot<ContactData>;
-                    return (
-                      <p className="con-duplicate" key={match.url}>
-                        <Link href={`/contacts/c/${encodeContactRef(bookUrl, match.url)}`}>
-                          {duplicate.name} already uses this email
-                        </Link>
-                      </p>
-                    );
-                  })}
+                  {alreadySaved("emails", email, "already uses this email")}
                 </div>
               );
             })}
@@ -764,6 +815,7 @@ function ContactDraft({
                       <X aria-hidden="true" size={16} />
                     </IconButton>
                   </div>
+                  {stored && alreadySaved("phones", stored, "already uses this phone number")}
                   {typed && !stored && (
                     <Button
                       type="button"
@@ -945,20 +997,28 @@ function ContactDraft({
             />
           </fieldset>
           <div className="con-form-actions" data-form-actions>
-            {deleted ? (
+            {missing ? (
               <p role="alert">
-                This contact was deleted, so your changes can't be saved. Copy anything you want to
-                keep before you leave.
+                This contact was deleted. You can save your changes as a new contact.
               </p>
             ) : (
               errors.root && <p role="alert">{errors.root.message}</p>
             )}
             <Button
-              type="submit"
+              type={missing ? "button" : "submit"}
+              onClick={
+                missing
+                  ? form.handleSubmit((values) => save(values, true), focusInvalid)
+                  : undefined
+              }
               onMouseDown={holdLabelField}
               aria-disabled={form.formState.isSubmitting}
             >
-              {form.formState.isSubmitting ? "Saving…" : "Save contact"}
+              {form.formState.isSubmitting
+                ? "Saving…"
+                : missing
+                  ? "Save as new contact"
+                  : "Save contact"}
             </Button>
             <Button variant="outline" type="button" onMouseDown={holdLabelField} onClick={cancel}>
               Cancel
@@ -978,7 +1038,12 @@ function ContactDraft({
         onClose={() => setConflict(undefined)}
         onChoose={(mine) => conflict && settle(conflict, mine)}
       />
-      <AlertDialog open={discard} onOpenChange={setDiscard}>
+      <AlertDialog
+        open={discard !== undefined}
+        onOpenChange={(open) => {
+          if (!open) setDiscard(undefined);
+        }}
+      >
         <AlertDialogContent>
           <AlertDialogTitle>Discard changes?</AlertDialogTitle>
           <AlertDialogDescription>Your unsaved changes will be lost.</AlertDialogDescription>
@@ -987,7 +1052,7 @@ function ContactDraft({
             <AlertDialogAction
               onClick={() => {
                 submitted.current = true;
-                router.replace(destination);
+                router.replace(discard ?? destination);
               }}
             >
               Discard changes

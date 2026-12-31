@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /** What a phone number or email address is for: "Mobile", "Work fax", "Home". */
 import type { ContactPointType, ContactPointTypes } from "@jeswr/solid-task-model/contacts";
 import type { ContactData } from "./model";
@@ -19,6 +20,18 @@ function nobodyChose({ created, phoneTypes, emailTypes }: ContactData): boolean 
     Object.values(types ?? {}).some((list) => list.length),
   );
   return !said && created !== undefined && created.getTime() < CHOSEN_SINCE;
+}
+/** The values the editor actually showed, including unlabelled numbers on older cards.
+ * Making those empty labels explicit on first save isn't an edit to the other field. */
+export function explicitPointTypes(data: ContactData): ContactData {
+  if (!nobodyChose(data)) return data;
+  const shown = { ...data };
+  for (const field of ["phones", "emails"] as const) {
+    const values = data[field];
+    if (values?.length && !data[TYPES_OF[field]])
+      shown[TYPES_OF[field]] = Object.fromEntries(values.map((value) => [value, []]));
+  }
+  return shown;
 }
 /** The types of one of a contact's phones or emails, as far as anyone chose them. */
 export function pointTypes(data: ContactData, field: PointField, value: string) {

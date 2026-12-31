@@ -812,6 +812,40 @@ describe("Add these to the contact, on the card", () => {
       phones: ["tel:+12025550101"],
     },
   };
+  it("distinguishes matching cards even when their first email and phone are shared", async () => {
+    const shared = "mailto:office@example.org";
+    const switchboard = "tel:+12025550100";
+    env.others = [
+      {
+        ...second,
+        data: {
+          ...second.data,
+          jobTitle: "Editor",
+          emails: [shared, ...second.data.emails],
+          phones: [switchboard, ...second.data.phones],
+        },
+      },
+    ];
+    const add = (await card({
+      name: "Bob Meadow",
+      webId: ME,
+      emails: [shared, "mailto:home@example.org"],
+      phones: [switchboard],
+    })) as HTMLButtonElement;
+    await click(add);
+    const links = document
+      .getElementById(add.getAttribute("aria-controls") as string)
+      ?.querySelectorAll("a");
+    expect(links).toHaveLength(2);
+    expect(links?.[0]?.textContent).toContain("home@example.org");
+    expect(links?.[0]?.textContent).toContain("+1 202 555 0100");
+    expect(links?.[1]?.textContent).toContain("Editor");
+    expect(links?.[1]?.textContent).toContain("work@example.org");
+    expect(links?.[1]?.textContent).toContain("+1 202 555 0101");
+    expect(
+      decodeContactRef(book, new URL(links?.[1]?.href as string).pathname.split("/")[3] as string),
+    ).toBe(second.url);
+  });
   it("lets someone choose between matching cards and saves only to the chosen one", async () => {
     env.others = [
       second,

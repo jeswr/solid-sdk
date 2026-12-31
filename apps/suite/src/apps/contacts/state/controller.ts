@@ -52,7 +52,7 @@ import {
   trashDocument,
   trashedPerson,
 } from "../lib/model/trash";
-import { newTypes } from "../lib/points";
+import { explicitPointTypes, newTypes } from "../lib/points";
 import {
   applyContactPatch,
   type ContactPatch,
@@ -87,15 +87,18 @@ import {
 } from "./merge";
 import type { ContactsReadCache } from "./offline-cache";
 import {
+  applyEdits,
   type ContactsOutbox,
   changedSince,
   conflictingFields,
   contactEdits,
   contactOf,
+  type EditChoice,
   editConflicts,
   type Field,
   type OutboxEntry,
   patchOf,
+  pausedDrafts,
   type RetryReview,
   retryReviews,
   type StoredFields,
@@ -161,8 +164,10 @@ export interface ContactsState {
   refreshError?: unknown;
   /** Who each change that stopped part-way is about. They are tried again on every full load. */
   unfinished?: string[];
-  /** A recovered contact and its queued draft changed in the same places. */
+  /** The saved contact and its queued draft changed in the same places. */
   reviews?: RetryReview[];
+  awaitingChoice?: boolean;
+  paused?: ReturnType<typeof pausedDrafts>;
 }
 const empty = (): ContactsData => ({
   book: null,
@@ -238,6 +243,15 @@ function addConflict(url: string, base: ContactData, patch: ContactPatch, curren
   if (fields.length) return new EditConflictError(fields, current, { url, base });
 }
 
+/** A concurrent write refused the contact itself. A partial write may already have saved it. */
+function retryContact(error: unknown, url: string) {
+  return (
+    error instanceof ContactsWriteError &&
+    error.url === url &&
+    (error.status === 412 || error.status === 409)
+  );
+}
+
 // AUTHORED-BY Claude Opus 5.5
 export const OFFLINE_MESSAGE =
   "You're offline. You can add, edit, label and delete contacts; reconnect to make other changes.";
@@ -266,7 +280,11 @@ export type ConflictReason = keyof typeof CONFLICT_REASONS;
 /** A change made offline was not saved (and was discarded): the reason says why. */
 export class OfflineChangeConflict extends Error {
   /** `partly`: part of a queued add reached the pod, so the next load finishes it. */
-  constructor(name: string, reason: ConflictReason, partly = false) {
+  constructor(
+    name: string,
+    readonly reason: ConflictReason,
+    partly = false,
+  ) {
     super(
       partly
         ? `Your offline change to “${name}” may still be saved: part of it was saved before it stopped, because ${CONFLICT_REASONS[reason]}`
@@ -389,6 +407,8 @@ export function writeMessage(error: unknown): string {
   )
     return error.message;
   if (error instanceof PartialWriteError) return writeMessage(error.cause);
+  if (classifyError(error) === "forbidden")
+    return "You don't have access to change this address book.";
   const reason = refusalReason(error);
   if (reason) return `Could not save this change: ${reason}`;
   return error instanceof ContactsWriteError && error.status === 412
@@ -547,6 +567,11 @@ export class ContactsController {
     const data = this.pending.reduce((data, mutation) => mutation.apply(data), this.baseline);
     const entries = this.outbox?.list() ?? [];
     const reviews = retryReviews(entries, this.baseline.people);
+    const paused = pausedDrafts(entries);
+    const waiting = new Set([
+      ...paused.map((item) => item.url),
+      ...reviews.map(({ entry }) => entry.url),
+    ]);
     const queued = entries.length;
     const failed = this.loadError !== undefined;
     const status = this.loaded ? "ready" : failed ? "error" : "loading";
@@ -563,6 +588,10 @@ export class ContactsController {
       ...(!failed ? {} : { [this.loaded ? "refreshError" : "error"]: this.loadError }),
       ...(unfinished.length ? { unfinished: unfinished.map(({ name }) => name) } : {}),
       ...(reviews.length ? { reviews } : {}),
+      ...(paused.length ? { paused } : {}),
+      ...(waiting.size && entries.every((entry) => waiting.has(entry.url))
+        ? { awaitingChoice: true }
+        : {}),
       ...(this.offline && status === "ready" ? { offline: true } : {}),
       ...(queued
         ? { queued, ...(this.online && !this.offline ? {} : { queuedOffline: true }) }
@@ -1078,8 +1107,18 @@ export class ContactsController {
   outboxChanged() {
     this.publish();
   }
-  resolveRetry(review: RetryReview, keepMine: boolean) {
-    return this.enqueue((outbox) => outbox.resolveRetry(review, keepMine));
+  resolveRetry(review: RetryReview, choice: EditChoice) {
+    return this.enqueue((outbox) => outbox.resolveRetry(review, choice));
+  }
+  retryDraft(id: string) {
+    if (!this.outbox?.pause(id)) this.onError(OUTBOX_MEMORY_MESSAGE);
+    return this.refresh();
+  }
+  private waitsForChoice(url: string) {
+    return (
+      this.current.reviews?.some((review) => review.entry.url === url) ||
+      this.current.paused?.some((draft) => draft.url === url)
+    );
   }
   /** Discard every change waiting on this device (one being saved now may still be saved). */
   discardQueued() {
@@ -1137,10 +1176,10 @@ export class ContactsController {
     });
   }
   /**
-   * Replay queued changes in order through the normal write paths, one at a time. A change that
-   * can never be saved (a conflict, a deleted contact, a refused or invalid request) is dropped
-   * and the person told. Only a failure to reach the pod, or a refusal that may pass (counted, up
-   * to `MAX_REPLAY_ATTEMPTS`), stops the pass and keeps the queue.
+   * Replay queued changes through the normal write paths, one at a time. Editor drafts which
+   * need a choice or a retry wait with the changes behind them for the same contact. Other
+   * permanent refusals are reported and dropped. Network failures or temporary refusals
+   * (counted up to `MAX_REPLAY_ATTEMPTS`) stop the pass and keep the queue.
    *
    * Saved changes stay shown from the queue until one reload of the address book after the pass,
    * not one per change. A change to a document this pass already wrote reloads first, so every
@@ -1176,11 +1215,7 @@ export class ContactsController {
         // Keep the draft and any changes behind it until the person chooses. Other cards can sync.
         const entry = outbox
           .list()
-          .find(
-            (item) =>
-              !done.includes(item.id) &&
-              !this.current.reviews?.some((review) => review.entry.url === item.url),
-          );
+          .find((item) => !done.includes(item.id) && !this.waitsForChoice(item.url));
         if (!entry || !this.online || this.offline) return;
         // Saved by another tab that has not reloaded yet: this pass's reload removes it.
         if (entry.saved) {
@@ -1236,8 +1271,14 @@ export class ContactsController {
             this.entryLock(entry.id),
             false,
             async () => {
-              const stored = outbox.list().find((item) => item.id === entry.id && !item.saved);
-              if (!stored) return "skipped";
+              const queued = outbox.list().find((item) => item.id === entry.id && !item.saved);
+              if (!queued) return "skipped";
+              if (queued.paused) {
+                this.publish();
+                return "skipped";
+              }
+              const { entry: stored, kept } = outbox.beginWrite(queued);
+              if (!kept) this.onError(OUTBOX_MEMORY_MESSAGE);
               const replayed = this.replayWrite(stored);
               await this.mutate(
                 {
@@ -1274,7 +1315,8 @@ export class ContactsController {
           // show from it. A change kept for later, or refused before writing, stops the pass.
           if (dropped) outbox.remove(entry.id);
           reloaded();
-          if (!dropped || this.loadError !== undefined) return;
+          if (this.loadError !== undefined) return;
+          if (!dropped && !this.waitsForChoice(entry.url)) return;
         } finally {
           this.replaying = undefined;
         }
@@ -1301,18 +1343,36 @@ export class ContactsController {
       );
     return this.replayedUpdate(entry);
   }
-  /** What a failed replay reports: a conflict (the change is dropped), or `KeptForLater`. */
+  /** Return `KeptForLater` to keep the entry, otherwise report the error and drop it. */
   private replayError(entry: OutboxEntry, error: unknown, network: boolean): Error {
     // A conflicting edit can arrive after the load. Reread it and offer both versions.
-    if (error instanceof EditConflictError) return new KeptForLater(error);
+    if (
+      error instanceof EditConflictError ||
+      (retryContact(error, entry.url) &&
+        (entry.kind === "update"
+          ? entry.source !== "background"
+          : entry.kind === "create" && entry.submitted))
+    )
+      return new KeptForLater(error);
     const verdict = replayFailure(error, network || !this.online);
-    if (verdict === "conflict") return error as Error;
     if (verdict === "wait") return new KeptForLater(error);
     if (
       verdict === "retry" &&
       (this.outbox as ContactsOutbox).attempt(entry.id) < MAX_REPLAY_ATTEMPTS
     )
       return new KeptForLater(error);
+    if (entry.source === "editor" && (entry.kind === "update" || entry.kind === "create")) {
+      const missing = error instanceof OfflineChangeConflict && error.reason === "deleted";
+      if (
+        !(this.outbox as ContactsOutbox).pause(
+          entry.id,
+          missing ? "missing" : verdict === "access" ? "access" : "refused",
+        )
+      )
+        this.onError(OUTBOX_MEMORY_MESSAGE);
+      return new KeptForLater(error);
+    }
+    if (verdict === "conflict") return error as Error;
     const reason = verdict === "retry" ? "failed" : verdict;
     if (entry.kind === "create")
       return new OfflineChangeConflict(
@@ -1365,24 +1425,30 @@ export class ContactsController {
     );
   }
   private replayedUpdate(entry: Extract<OutboxEntry, { kind: "update" }>): Mutation {
-    const patch = patchOf(entry.patch);
+    const base = contactOf(entry.base);
+    const patch = contactEdits(base, applyContactPatch(base, patchOf(entry.patch)));
     const id = `${entry.url}#this`;
     return {
       apply: (data) => data,
       write: async (data) => {
         const person = data.people.find((p) => `${p.url}#this` === id);
-        if (!person) throw new OfflineChangeConflict(contactOf(entry.base).name, "deleted");
-        if (conflictingFields(entry, person.data).length)
-          throw new OfflineChangeConflict(person.data.name, "changed");
-        const next = applyContactPatch(person.data, patch);
-        try {
-          validateContact(next, person.data);
-        } catch {
-          // The pod's current details (perhaps set by another app) plus this edit.
-          throw new OfflineChangeConflict(person.data.name, "invalid");
-        }
-        if (next.photo !== person.data.photo) this.release(person.data.photo);
-        await this.model.updateContact(this.book(data), person, next);
+        if (!person) throw new OfflineChangeConflict(base.name, "deleted");
+        await this.writeEdit(data, person, (current) => {
+          const fields = conflictingFields(entry, current);
+          if (fields.length) {
+            if (entry.source === "background")
+              throw new OfflineChangeConflict(current.name, "changed");
+            throw new EditConflictError(fields, current);
+          }
+          const next = applyEdits(current, patch);
+          try {
+            validateContact(next, current);
+          } catch {
+            // The pod's current details (perhaps set by another app) plus this edit.
+            throw new OfflineChangeConflict(current.name, "invalid");
+          }
+          return next;
+        });
       },
     };
   }
@@ -1548,13 +1614,12 @@ export class ContactsController {
     await this.listing;
   }
   /** Resolves with the new contact's identifier, which `named` gives unless the address book moved. */
-  create(
-    given: ContactData,
-    named = new URL(`people/${crypto.randomUUID()}.ttl`, this.bookUrl).href,
-  ): Promise<string> {
+  create(given: ContactData, named?: string): Promise<string> {
     if (this.needsBook() && !this.queues()) return this.withBook(() => this.create(given, named));
     const data = { ...given, ...newTypes(given) };
-    const url = this.inBook(named);
+    const url = this.inBook(
+      named ?? new URL(`people/${crypto.randomUUID()}.ttl`, this.bookUrl).href,
+    );
     const submitted = this.interruptedAdds.get(url);
     if (this.queues()) {
       const saved = submitted && this.current.data.people.find((person) => person.url === url);
@@ -1566,7 +1631,8 @@ export class ContactsController {
         if (!this.needsBook()) this.book(this.current.data);
         if (!this.queuedDocument(url)) throw new TypeError("Invalid contact reference");
         validateContact(data);
-        return outbox.queueCreate(url, data, submitted);
+        // The editor chooses a stable document for the draft and its retries.
+        return outbox.queueCreate(url, data, submitted, named ? "editor" : undefined);
       }).then(() => {
         this.interruptedAdds.delete(url);
         return `${url}#this`;
@@ -1816,27 +1882,48 @@ export class ContactsController {
           if (!base) return;
           const patch = edits ?? contactEdits(base, data);
           this.touched.add(url);
-          const conflict = addConflict(url, base, patch, saved.data);
-          if (conflict) throw conflict;
-          if (changedSince(wanted, saved.data).some((field) => field in patch)) {
-            const next = applyContactPatch(saved.data, patch);
-            if (next.photo !== saved.data.photo) this.release(saved.data.photo);
-            await this.model.updateContact(book, saved, next);
-          }
+          await this.writeEdit(current, saved, (latest) => {
+            const conflict = addConflict(url, base, patch, latest);
+            if (conflict) throw conflict;
+            return applyContactPatch(latest, patch);
+          });
         }
       },
     };
+  }
+  /** Retry only a refused write to the contact itself. Never repeat a partial index write. */
+  private async writeEdit(
+    data: ContactsData,
+    person: Snapshot<ContactData>,
+    change: (current: ContactData) => ContactData,
+    retry = true,
+  ) {
+    let current = person;
+    for (let attempt = 1; ; attempt++) {
+      const next = change(current.data);
+      if (retry && !changedSince(storedContact(current.data), next).length) return;
+      try {
+        await this.model.updateContact(this.book(data), current, next);
+        if (next.photo !== current.data.photo) this.release(current.data.photo);
+        return;
+      } catch (error) {
+        if (!retry || !retryContact(error, person.url) || attempt >= 3) throw error;
+        current = await this.live.loadContact(person.url);
+      }
+    }
   }
   /**
    * Change some fields. `base` is the contact as it was when the person began editing: a field
    * that holds yet another value now was changed elsewhere, and nothing is saved
    * (`EditConflictError`) until the person has chosen between them.
    */
-  update(id: string, patch: ContactPatch, base?: ContactData) {
+  update(id: string, changes: ContactPatch, base?: ContactData) {
+    const shown = base && explicitPointTypes(base);
+    const patch = shown ? contactEdits(shown, applyContactPatch(shown, changes)) : changes;
     const next = (current: ContactData) => {
       const fields = base ? editConflicts(patch, base, current) : [];
       if (fields.length) throw new EditConflictError(fields, current);
-      return applyContactPatch(current, patch);
+      return applyEdits(current, patch);
     };
     if (this.queues()) {
       const url = id.replace(/#this$/, "");
@@ -1848,38 +1935,24 @@ export class ContactsController {
       }
       return this.enqueue((outbox) => {
         if (!visible) throw new Error("Contact no longer exists.");
-        validateContact(applyContactPatch(visible.data, patch), visible.data);
-        return outbox.queueUpdate(url, patch, visible.data, this.busy());
+        validateContact(applyEdits(visible.data, patch), visible.data);
+        return outbox.queueUpdate(
+          url,
+          patch,
+          visible.data,
+          this.busy(),
+          base ? "editor" : "background",
+        );
       });
     }
     return this.mutate({
       apply: (data) => ({
         ...data,
         people: data.people.map((p) =>
-          `${p.url}#this` === id ? { ...p, data: applyContactPatch(p.data, patch) } : p,
+          `${p.url}#this` === id ? { ...p, data: applyEdits(p.data, patch) } : p,
         ),
       }),
-      write: async (data) => {
-        const person = this.person(data, id);
-        const save = async (current: Snapshot<ContactData>) => {
-          const changed = next(current.data);
-          if (changed.photo !== current.data.photo) this.release(current.data.photo);
-          await this.model.updateContact(this.book(data), current, changed);
-        };
-        try {
-          await save(person);
-        } catch (error) {
-          // Changed since it was last read. With a base, what changed decides.
-          if (
-            !base ||
-            !(error instanceof ContactsWriteError) ||
-            error.status !== 412 ||
-            error.url !== person.url
-          )
-            throw error;
-          await save(await this.model.loadContact(id));
-        }
-      },
+      write: (data) => this.writeEdit(data, this.person(data, id), next, !!base),
     });
   }
   /**

@@ -151,6 +151,16 @@
   flex: 1;
   min-width: 0;
 }
+.con-draft {
+  flex-wrap: wrap;
+}
+.con-draft p {
+  flex-basis: 18rem;
+  overflow-wrap: anywhere;
+}
+.con-draft button {
+  min-height: 44px;
+}
 .con-list-heading {
   display: flex;
   align-items: center;
@@ -828,6 +838,46 @@
   display: grid;
   gap: 8px;
   min-width: 0;
+}
+/* Even a long note must leave both versions and the choices reachable on a phone. */
+.con-conflict[data-slot="alert-dialog-content"] {
+  max-height: calc(100dvh - var(--keyboard-inset, 0px) - 2rem);
+  top: calc(50% - var(--keyboard-inset, 0px) / 2);
+  grid-template-rows: auto auto minmax(4rem, 1fr) auto;
+  overflow-y: auto;
+}
+.con-conflict-values {
+  min-width: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.con-conflict-values fieldset {
+  min-width: 0;
+  padding: 0 4px;
+  border: 0;
+}
+.con-conflict-values fieldset + fieldset {
+  margin-top: 1rem;
+}
+.con-conflict-values :is(legend, dt) {
+  font-weight: 600;
+}
+.con-conflict-values label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  min-height: 44px;
+}
+.con-conflict-values input {
+  flex: none;
+}
+.con-conflict [data-slot="alert-dialog-footer"] {
+  flex-wrap: wrap;
+}
+.con-conflict button {
+  min-height: 44px;
 }
 .con-form {
   gap: 20px;

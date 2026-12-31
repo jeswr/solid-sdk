@@ -204,6 +204,39 @@ test("announces validation, focuses the first error, hints duplicates and confir
   await expect(page).toHaveURL(/\/contacts$/);
 });
 
+test("checking a matching phone number protects an unfinished contact", async ({ page }) => {
+  await page.goto("/contacts/new");
+  const note = page.getByRole("textbox", { name: "Note", exact: true });
+  await page.getByRole("textbox", { name: "Full name", exact: true }).fill("New person");
+  await note.fill("Ask about the workshop");
+  await page.getByRole("textbox", { name: "Phone 1", exact: true }).fill("+1 (202) 555-0101");
+  const match = page.getByRole("link", { name: "Amir Vale already uses this phone number" });
+  await match.press("Enter");
+  const prompt = page.getByRole("alertdialog", { name: "Discard changes?" });
+  await prompt.getByRole("button", { name: "Keep editing" }).click();
+  await expect(note).toHaveValue("Ask about the workshop");
+  await match.click();
+  await prompt.getByRole("button", { name: "Discard changes" }).click();
+  await expect(page.getByRole("region", { name: "Contact details" })).toContainText("Amir Vale");
+});
+
+test("the phone sidebar asks before leaving a draft", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/contacts/new");
+  const name = page.getByRole("textbox", { name: "Full name", exact: true });
+  await name.fill("Robin Dale");
+  const menu = await openSidebar(page);
+  const answer = page.waitForEvent("dialog").then(async (dialog) => {
+    await dialog.dismiss();
+    return dialog.message();
+  });
+  await menu.getByRole("link", { name: /^All contacts/ }).click();
+  expect(await answer).toContain("Leave without saving");
+  await expect(page).toHaveURL(/\/contacts\/new$/);
+  if (await menu.isVisible()) await page.keyboard.press("Escape");
+  await expect(name).toHaveValue("Robin Dale");
+});
+
 test("imports only the two nonduplicate vCards with accessible source, preview and results", async ({
   page,
 }) => {

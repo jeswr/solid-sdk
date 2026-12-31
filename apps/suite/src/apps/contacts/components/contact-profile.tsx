@@ -136,6 +136,13 @@ function ProfileTargets({
         {action}
       </Link>
     );
+  // A shared inbox or switchboard may come first on every card.
+  const uses = new Map<string, number>();
+  for (const { data } of matches)
+    for (const value of new Set([...(data.emails ?? []), ...(data.phones ?? [])]))
+      uses.set(value, (uses.get(value) ?? 0) + 1);
+  const distinct = (values?: readonly string[]) =>
+    values?.find((value) => uses.get(value) === 1) ?? values?.[0];
   return (
     <>
       <button
@@ -156,10 +163,12 @@ function ProfileTargets({
         <p>Which contact would you like to update?</p>
         <ul>
           {matches.map(({ url, data, more }, index) => {
+            const phone = distinct(data.phones);
             const detail = [
+              data.jobTitle,
               data.organization,
-              data.emails?.[0]?.replace(/^mailto:/i, ""),
-              data.phones?.[0] && displayPhone(data.phones[0]),
+              distinct(data.emails)?.replace(/^mailto:/i, ""),
+              phone && displayPhone(phone),
             ]
               .filter(Boolean)
               .join(" · ");

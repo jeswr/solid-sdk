@@ -19,7 +19,10 @@
   `update(id, patch)` preserves omitted fields and clears optional fields explicitly set to
   `undefined`. With the values an editor opened with, `update(id, patch, base)` rejects with
   `EditConflictError` (`fields`, `current`) when a field in the patch has since changed elsewhere,
-  and writes nothing. `createMany(contacts, { onProgress })` adds several as one change with one
+  and writes nothing. A number or email and its labels count as one field, as do the two
+  forms of a birthday. A choice covers only the versions shown. After a failed contact
+  precondition, the editor reads the current document and checks again, up to three write
+  attempts. `createMany(contacts, { onProgress })` adds several as one change with one
   reload, and resolves with the IDs `created` and what `failed` (`index`, `reason`). It writes
   batches of 1, 1, 2, 4 … 64 (`import-batch.ts`): one journaled "import" record, the documents eight
   at a time, then one write of the people index. A later load finishes a batch that was cut short;
@@ -149,6 +152,9 @@ The unit tests are in `apps/suite/test` and the browser journeys in `apps/suite/
 | Scan a code, use a picture after camera refusal and check an existing contact | `contacts-scan.test.ts`, `contacts-scan.test.tsx`, `contacts-profile-fill.test.tsx` | `scan.spec.ts` |
 | Find a job title or organisation, filter inside a label and star a row on narrow and wide screens | `contacts-ui.test.ts`, `contacts-search-fields.test.ts` | `list.spec.ts`, `details.spec.ts` |
 | Edit with the phone keyboard open, validate and save | `contacts-form.test.ts` | `edit.spec.ts` |
+| Find a matching phone number and keep an unfinished draft when following a link | `contacts-import-export.test.ts`, `contacts-form.test.ts` | `edit.spec.ts` |
+| Edit the same contact on two devices, or review an offline edit on reconnect | `contacts-form.test.ts`, `contacts-recovery-notices.test.ts` | `concurrent.spec.ts` |
+| Keep a refused draft or save a copy after someone deletes the original | `contacts-notices.test.ts`, `contacts-form.test.ts`, `contacts-recovery-notices.test.ts` | `concurrent.spec.ts` |
 | Check direct shares on a card and manage them in Permissions | `contacts-sharing.test.tsx` | `details.spec.ts` |
 | Open recent mail and chat, or search Mail for the contact | `contacts-recent.test.ts`, `contacts-ui.test.ts` | `everyday.spec.ts` |
 | Dismiss the message or move contacts saved outside the address book | `contacts-ui.test.ts`, `contacts-state-controller.test.ts`, `contacts-crud.test.ts` | `list.spec.ts` |
@@ -217,16 +223,19 @@ confirmation counts it too.
 After a load that reached the pod (and when the shell's connection returns with changes queued),
 the controller replays the queue one entry at a time through the normal write queue: an add is
 the journaled `create` intent with the document URL chosen offline. An add already saved by
-another tab or before a reload needs no further write. A retry after an interrupted online
-save keeps the first submission with it so that later edits can be checked for conflicts and
+another tab or before a reload needs no further write. An editor's add keeps its first
+submission through an interrupted save so that later edits can be checked for conflicts and
 applied to the recovered card without replacing unrelated changes. If the same field has also
 changed elsewhere, the draft waits on this device for a choice in Contacts. Other contacts
-continue to sync. An edit is a conditional
-update of the freshly loaded person (`If-Match`); a label change is the label document's
-conditional membership write (a set add or remove, so it needs no base). Each edit remembers the value its fields had
-before it (`base`); a field the pod now holds with a third value was changed elsewhere, and the
-edit is dropped with `OfflineChangeConflict` ("wasn't saved: it was changed elsewhere"), as is an
-edit of a contact deleted meanwhile, and a label change whose contact or label was deleted.
+continue to sync. An edit is a conditional update of the freshly loaded person (`If-Match`).
+A label change is the label document's conditional membership write (a set add or remove,
+so it needs no base). Each edit remembers the previous values of its fields (`base`).
+If a saved value now differs from both versions, the draft and subsequent
+changes to that card wait for review. The person can choose separately for each field.
+Choosing a saved value removes that field from the patch. Choosing the draft checks against
+the saved value shown in the comparison on the next attempt. Calls to `update` without an
+editor's base keep their non-interactive `OfflineChangeConflict` behaviour. A missing label
+or contact prevents a queued membership change.
 
 The shell's sync status (offline pill, Sync sheet) lists the queue too: `ContactsProvider`
 reports `controller.queuedItems()` ("Add “Ann”", "Delete “Eve”", with the time each was
@@ -255,12 +264,18 @@ one whose freshly loaded fields differ from the snapshot was changed elsewhere a
 (`OfflineChangeConflict`, "changed elsewhere"). Queued edits of the contact replay first, so the
 trash keeps them; a later queued change of a label the contact was in reloads that label first.
 
-Retrying is the exception (`replayFailure`). Only two cases keep an entry and stop the pass: the
+An editor draft refused on reconnect stays in the queue on this device. A name and the edited
+fields can be saved as a vCard, even when the original contact has gone. A retry reads the
+address book first and checks for newer changes. No other contact waits on this choice.
+The editor identifies an add by its stable document address and an edit by its base. Background
+operations such as imports keep their existing failure reporting.
+
+Automatic retries (`replayFailure`) stop the pass in two cases. The
 pod could not be reached (a fetch `TypeError` during the attempt, or the device is offline; not
 counted, since waiting for a connection is the point of the queue), and a refusal that may pass
 (401, 408, 429, 5xx; counted in the entry's `attempts`, and after `MAX_REPLAY_ATTEMPTS` the entry
-is dropped as "your storage kept refusing it"). 401 is retried because the shell may still
-refresh the session; a lasting 401 ends in the sign-out flow, or the cap. Everything else drops
+is paused for an editor draft or dropped for a background operation). 401 is retried because the shell may still
+refresh the session. A lasting 401 ends in the sign-out flow or the cap. Other background failures drop
 the entry with an `OfflineChangeConflict` the person sees: 403 ("you can't change this address
 book any more"), 412 ("changed elsewhere"), an edit that with the pod's current details fails
 `validateContact` ("isn't a valid contact"; values the pod already holds are not checked again), and any other error, including plain `Error`s

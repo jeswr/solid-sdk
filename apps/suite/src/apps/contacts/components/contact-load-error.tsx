@@ -6,10 +6,12 @@
 import { classifyError } from "@jeswr/suite-sdk/errors";
 import { Button, ErrorState } from "@jeswr/suite-ui";
 import { useLayoutEffect, useState } from "react";
+import { usePodSessionState } from "@/lib/session/pod-session";
 import { AddressBookIndexError } from "../lib/model";
 import { useAddressBook, useContactMutations } from "../state/contacts-context";
 import type { RetryReview } from "../state/outbox";
 import { ContactConflict } from "./contact-conflict";
+import { saveContact } from "./contact-export";
 
 /**
  * A failed load, named by its category: only a network failure is described as a connection
@@ -85,7 +87,7 @@ function WaitingDraft({ review, bookUrl }: { review: RetryReview; bookUrl: strin
   // Keep the versions being compared still while the dialog is open.
   const [shown, setShown] = useState<RetryReview>();
   return (
-    <section className="con-migration" aria-label="Changes to review">
+    <section className="con-migration con-draft" aria-label="Changes to review">
       <p role="status">{review.mine.name} changed elsewhere. Choose which details to keep.</p>
       <Button variant="outline" size="sm" onClick={() => setShown(review)}>
         Review changes
@@ -104,13 +106,60 @@ function WaitingDraft({ review, bookUrl }: { review: RetryReview; bookUrl: strin
   );
 }
 
+function UnsentDraft({
+  draft,
+}: {
+  draft: NonNullable<ReturnType<typeof useAddressBook>["paused"]>[number];
+}) {
+  const mutations = useContactMutations();
+  const session = usePodSessionState();
+  const [retrying, setRetrying] = useState(false);
+  return (
+    <section
+      className="con-migration con-draft"
+      aria-label={`Unsaved changes to ${draft.data.name}`}
+    >
+      <p role="status">
+        {draft.reason === "access"
+          ? "You don't have access to save these changes."
+          : draft.reason === "missing"
+            ? "This contact was deleted. If it's in Trash, restore it before trying again."
+            : "These changes couldn't be saved."}{" "}
+        Your changes to {draft.data.name} are still on this device. The file includes the name and
+        the details you changed.
+      </p>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() =>
+          void saveContact(draft.data, session.status === "ready" ? session.session : undefined)
+        }
+      >
+        Save changes as a file
+      </Button>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={retrying}
+        onClick={() => {
+          setRetrying(true);
+          void mutations.retryDraft(draft.id).finally(() => setRetrying(false));
+        }}
+      >
+        Try saving again
+      </Button>
+    </section>
+  );
+}
+
 /**
  * Above contacts that are shown but may not be up to date: the last refresh failed, or a change
  * stopped part-way. The offline notice says enough on its own.
  */
 export function ContactNotices() {
   const state = useAddressBook();
-  if (state.offline || state.status !== "ready") return null;
+  const drafts = state.paused?.map((draft) => <UnsentDraft key={draft.id} draft={draft} />);
+  if (state.offline || state.status !== "ready") return drafts ?? null;
   const again = (
     <Button variant="outline" size="sm" onClick={() => void state.retry()}>
       Try again
@@ -123,11 +172,14 @@ export function ContactNotices() {
     return <ContactLoadError error={state.refreshError} onRetry={() => void state.retry()} />;
   return (
     <>
+      {drafts}
       {review && <WaitingDraft key={review.entry.id} review={review} bookUrl={state.bookUrl} />}
       {state.refreshError !== undefined && (
         <section className="con-migration" aria-label="Contacts not updated">
           <p role="status">
-            Your contacts couldn't be updated just now, so these may be out of date.
+            {classifyError(state.refreshError) === "forbidden"
+              ? "You don't have access to refresh these contacts. They may be out of date."
+              : "Your contacts couldn't be updated just now, so these may be out of date."}
           </p>
           {again}
         </section>

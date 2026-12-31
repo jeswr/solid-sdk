@@ -96,6 +96,39 @@ export function duplicateContacts(
     }),
   );
 }
+
+/** Look up a single detail as it is typed. Build once per address book change, not per keystroke. */
+export function contactLookup<T extends { url: string; data: ContactData }>(
+  people: readonly T[],
+  omit: string,
+  region?: PhoneRegion,
+) {
+  const index = new Map<string, T[]>();
+  const point = (field: PointField, value: string) => {
+    // As with scanning, compare local and international numbers including the extension.
+    const normal =
+      field === "phones" ? phoneToStore(shownPhone(value), { region }) : key(value, false);
+    return normal && `${field} ${normal}`;
+  };
+  const add = (value: string, person: T) => {
+    const matches = index.get(value);
+    if (matches) matches.push(person);
+    else index.set(value, [person]);
+  };
+  for (const person of people) {
+    if (person.url === omit) continue;
+    if (person.data.webId) add(`account ${person.data.webId}`, person);
+    for (const field of KEYED) {
+      const values = new Set(person.data[field]?.map((value) => point(field, value)));
+      for (const value of values) if (value) add(value, person);
+    }
+  }
+  return (field: PointField | "webId", value: string): readonly T[] => {
+    if (!value) return [];
+    const normal = field === "webId" ? `account ${value}` : point(field, value);
+    return normal ? (index.get(normal) ?? []) : [];
+  };
+}
 /** A stored number as it is shown, or its digits when its country's plan isn't known. */
 function displayNumber(number: string): string {
   try {

@@ -42,6 +42,7 @@ vi.mock("next/link", () => ({
     href,
     children,
     onClick,
+    onNavigate,
     prefetch,
     ...props
   }: {
@@ -49,6 +50,7 @@ vi.mock("next/link", () => ({
     prefetch?: boolean;
     children: ReactNode;
     onClick?: (event: React.MouseEvent<HTMLAnchorElement>) => void;
+    onNavigate?: (event: { preventDefault(): void }) => void;
   }) =>
     createElement(
       "a",
@@ -58,6 +60,7 @@ vi.mock("next/link", () => ({
         "data-prefetch": prefetch === false ? "off" : undefined,
         onClick: (event: React.MouseEvent<HTMLAnchorElement>) => {
           onClick?.(event);
+          if (!event.defaultPrevented) onNavigate?.(event);
           if (!event.defaultPrevented) {
             event.preventDefault();
             // Another app's page: noted, and the test stays in Contacts.
@@ -746,6 +749,37 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     const saved = await model.loadContact(person.url);
     expect(saved.data).toMatchObject({ name: "Ada Edited", organization: "Changed elsewhere" });
     await view.unmount();
+  });
+  it("keeps a phone draft when leaving by the sidebar or search is declined", async () => {
+    env.width = 375;
+    const view = await setup();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    try {
+      await act(async () => env.push("/contacts/new"));
+      const name = view.host.querySelector("#con-name") as HTMLInputElement;
+      await fill(name, "Robin Dale");
+      const all = view.host.querySelector('.con-sidebar a[href="/contacts"]') as Element;
+      await click(all);
+      expect(confirm).toHaveBeenCalledExactlyOnceWith("Leave without saving your changes?");
+      expect(env.href).toBe("/contacts/new");
+      expect(name.isConnected).toBe(true);
+      const box = view.host.querySelector("[data-global-search]") as HTMLInputElement;
+      await fill(box, "vale");
+      await act(async () => {
+        box.form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      });
+      expect(confirm).toHaveBeenCalledTimes(2);
+      expect(env.href).toBe("/contacts/new");
+      expect(name.value).toBe("Robin Dale");
+      expect(name.isConnected).toBe(true);
+      confirm.mockReturnValueOnce(true);
+      await click(all);
+      expect(env.href).toBe("/contacts");
+      expect(name.isConnected).toBe(false);
+    } finally {
+      confirm.mockRestore();
+      await view.unmount();
+    }
   });
   it("announces validation and focuses the first invalid field, then confirms dirty cancellation", async () => {
     env.width = 375;

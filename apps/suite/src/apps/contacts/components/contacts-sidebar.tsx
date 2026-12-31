@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   AlertDialog,
@@ -34,6 +35,7 @@ import {
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useMemo, useState } from "react";
+import { mayLeave } from "@/shell/lib/leave-warning";
 import type { ContactData, Snapshot } from "../lib/model";
 import {
   useAddressBook,
@@ -51,6 +53,11 @@ import { LabelDialog } from "./label-dialog";
 
 const ignoreFailure = () => {}; // The controller reports and reconciles write errors.
 const countText = (count: number) => (count === 1 ? "1 contact" : `${count} contacts`);
+// The phone drawer can be opened from an unfinished contact. Next only calls onNavigate
+// for a move in this tab, so following a link in another tab still leaves the form alone.
+function checkDraft(event: { preventDefault(): void }) {
+  if (!mayLeave()) event.preventDefault();
+}
 
 /** Emails everyone with a label. Rendered only while its menu is open. */
 function EmailLabel({ people }: { people: readonly Snapshot<ContactData>[] }) {
@@ -65,7 +72,7 @@ function EmailLabel({ people }: { people: readonly Snapshot<ContactData>[] }) {
   return (
     <DropdownMenuItem disabled={!href} asChild={href !== undefined}>
       {href ? (
-        <Link href={href} prefetch={false}>
+        <Link href={href} prefetch={false} onNavigate={checkDraft}>
           <Mail aria-hidden="true" />
           {text}
         </Link>
@@ -118,6 +125,7 @@ export function ContactsSidebar() {
     <Link
       className="con-nav-link"
       href={href}
+      onNavigate={checkDraft}
       aria-current={pathname === href ? "page" : undefined}
     >
       {icon}
@@ -128,7 +136,7 @@ export function ContactsSidebar() {
   return (
     <div className="con-sidebar">
       <Button asChild>
-        <Link href="/contacts/new">
+        <Link href="/contacts/new" onNavigate={checkDraft}>
           <Plus size={18} aria-hidden="true" />
           New contact
         </Link>

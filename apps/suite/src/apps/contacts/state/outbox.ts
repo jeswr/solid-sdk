@@ -6,7 +6,7 @@ import type { OutboxItem } from "@jeswr/suite-ui/sync";
 import { Store } from "n3";
 import type { ContactData, ContactGroupData } from "../lib/model";
 import type { Snapshot } from "../lib/model/transport";
-import { comparableTypes } from "../lib/points";
+import { comparableTypes, explicitPointTypes, firstTypes } from "../lib/points";
 import { applyContactPatch, type ContactPatch } from "./data";
 
 /**
@@ -22,7 +22,8 @@ import { applyContactPatch, type ContactPatch } from "./data";
  *
  * An edit remembers, for each field it changes, the value the saved copy had (`base`). On replay
  * a field that the pod now holds with a third value (neither `base` nor the edit's) was changed
- * elsewhere: the edit is not applied and the user is told (`OfflineChangeConflict`).
+ * elsewhere. The editor's draft waits for a choice. Non-interactive changes can ask to fail
+ * with `OfflineChangeConflict` instead.
  */
 export { CONTACTS_OUTBOX_PREFIX, contactsOutboxKey } from "./offline-cache";
 
@@ -43,17 +44,49 @@ export const FIELDS = [
   "photo",
 ] as const;
 export type Field = (typeof FIELDS)[number];
+/** A value and its type, or a birthday with or without a year, form one choice in the editor. */
+export const EDITED = {
+  name: ["name"],
+  organization: ["organization"],
+  jobTitle: ["jobTitle"],
+  emails: ["emails", "emailTypes"],
+  phones: ["phones", "phoneTypes"],
+  addresses: ["addresses"],
+  birthday: ["birthday", "birthdayMonthDay"],
+  websites: ["websites"],
+  webId: ["webId"],
+  note: ["note"],
+  photo: ["photo"],
+} as const satisfies Record<string, readonly Field[]>;
+export type Edited = keyof typeof EDITED;
+export const FORM_FIELDS = Object.keys(EDITED) as Edited[];
+export const formFields = (fields: readonly Field[]) =>
+  FORM_FIELDS.filter((field) => EDITED[field].some((own) => fields.includes(own)));
+/** Keep all my changes, none, or just these of the fields in dispute. */
+export type EditChoice = boolean | readonly Edited[];
+export const takeOther = (choice: EditChoice, field: Edited) =>
+  typeof choice === "boolean" ? !choice : !choice.includes(field);
+
 /** Field values as stored: `null` is a cleared field (JSON has no `undefined`). */
 export type StoredFields = Partial<Record<Field, unknown>>;
+type Source = "editor" | "background";
+type Pause = "access" | "missing" | "refused";
 /**
  * `attempts`: how many times the pod refused it with an error that may pass (a 5xx, 429…).
  * `at`: when it was queued (ISO 8601), for the shell's sync status.
  * `saved`: a tab saved it and will remove it after reloading; no tab writes or unqueues it again.
- * `submitted`: the first draft when retrying an interrupted online save.
+ * `submitted`: the draft at the first write, in case it lands without confirmation.
+ * `paused`: a refused editor draft. Keep it here until the person asks to retry or discard it.
  */
 export type OutboxEntry = (
   | { id: string; kind: "create"; url: string; data: StoredFields; submitted?: StoredFields }
-  | { id: string; kind: "update"; url: string; patch: StoredFields; base: StoredFields }
+  | {
+      id: string;
+      kind: "update";
+      url: string;
+      patch: StoredFields;
+      base: StoredFields;
+    }
   /** Add the contact at `url` to the label `label` (a group ID), or remove it. */
   | { id: string; kind: "label"; url: string; label: string; add: boolean }
   /**
@@ -61,7 +94,7 @@ export type OutboxEntry = (
    * deleting: a contact changed since (elsewhere) is not trashed, and the user is told.
    */
   | { id: string; kind: "delete"; url: string; snapshot: StoredFields }
-) & { attempts?: number; at?: string; saved?: true };
+) & { attempts?: number; at?: string; saved?: true; source?: Source; paused?: Pause };
 export type OutboxStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 const ADDRESS_KEYS = ["street", "locality", "region", "postalCode", "country"] as const;
@@ -100,6 +133,14 @@ function validEntry(value: unknown): value is OutboxEntry {
   if (entry.attempts !== undefined && !Number.isSafeInteger(entry.attempts)) return false;
   if (entry.at !== undefined && typeof entry.at !== "string") return false;
   if (entry.saved !== undefined && entry.saved !== true) return false;
+  if (entry.source !== undefined && entry.source !== "editor" && entry.source !== "background")
+    return false;
+  if (
+    entry.paused !== undefined &&
+    ((entry.kind !== "create" && entry.kind !== "update") ||
+      (entry.paused !== "access" && entry.paused !== "missing" && entry.paused !== "refused"))
+  )
+    return false;
   if (entry.kind === "create")
     return (
       validContact(entry.data) && (entry.submitted === undefined || validContact(entry.submitted))
@@ -155,23 +196,36 @@ function comparable(field: Field, value: unknown): string {
       .sort(),
   );
 }
-/** The fields of an offline edit that the pod now holds with a value neither side had. */
+/** Compare whole form fields. Two devices can change different parts of the same birthday. */
 export function conflictingFields(
   entry: { patch: StoredFields; base: StoredFields },
-  current: ContactData,
+  saved: ContactData,
 ): Field[] {
-  return (Object.keys(entry.patch) as Field[]).filter((field) => {
-    const now = comparable(field, current[field]);
-    return (
-      now !== comparable(field, entry.patch[field]) && now !== comparable(field, entry.base[field])
+  const current = explicitPointTypes(saved);
+  const mine = { ...entry.base, ...entry.patch };
+  return formFields(Object.keys(entry.patch) as Field[]).flatMap((field) => {
+    const keys = EDITED[field];
+    const changed = keys.filter(
+      (key) => comparable(key, mine[key]) !== comparable(key, entry.base[key]),
     );
+    return keys.some((key) => comparable(key, current[key]) !== comparable(key, entry.base[key])) &&
+      keys.some((key) => comparable(key, current[key]) !== comparable(key, mine[key]))
+      ? changed
+      : [];
   });
 }
 
 /** The fields of `patch` that `current` holds with a value other than `base`'s or the patch's. */
 export function editConflicts(patch: ContactPatch, base: ContactData, current: ContactData) {
-  const fields = FIELDS.filter((field) => field in patch);
-  return conflictingFields({ patch: stored(patch, fields), base: stored(base, fields) }, current);
+  return conflictingFields({ patch, base: explicitPointTypes(base) }, current);
+}
+
+/** Derive any implicit labels from the latest contact, after merging both edits. */
+export function applyEdits(current: ContactData, patch: ContactPatch) {
+  return applyContactPatch(current, {
+    ...patch,
+    ...firstTypes(current, patch as Partial<ContactData>),
+  });
 }
 
 /** The fields of `current` that differ from a delete's `snapshot` (changed since it was queued). */
@@ -181,36 +235,59 @@ export function changedSince(snapshot: StoredFields, current: ContactData): Fiel
   );
 }
 
-/** Only edits made since submitting a new contact, including fields cleared on the next try. */
+/** Only the fields actually edited, including clears and both parts of a paired value. */
 export function contactEdits(base: ContactData, draft: ContactData): ContactPatch {
   return Object.fromEntries(
-    changedSince(storedContact(base), draft).map((field) => [field, draft[field]]),
+    formFields(changedSince(storedContact(base), draft)).flatMap((field) =>
+      EDITED[field].map((key) => [key, draft[key]]),
+    ),
   );
 }
 
 export interface RetryReview {
-  entry: Extract<OutboxEntry, { kind: "create" }>;
+  entry: Extract<OutboxEntry, { kind: "create" | "update" }>;
   current: ContactData;
   mine: ContactData;
   fields: Field[];
 }
 
-/** Compare with the recovered card, before the queued changes are shown over it. */
+/** Compare the next edit of each card with the saved version, before showing queued changes. */
 export function retryReviews(
   entries: readonly OutboxEntry[],
   people: readonly Snapshot<ContactData>[],
 ): RetryReview[] {
   const reviews: RetryReview[] = [];
+  const seen = new Set<string>();
   for (const entry of entries) {
-    if (entry.kind !== "create" || !entry.submitted || entry.saved) continue;
+    if (seen.has(entry.url) || entry.kind === "label" || entry.kind === "delete") continue;
+    seen.add(entry.url);
+    if (entry.saved || entry.paused || entry.source === "background") continue;
+    const before = entry.kind === "create" ? entry.submitted : entry.base;
+    if (!before) continue;
     const current = people.find((person) => person.url === entry.url)?.data;
     if (!current) continue;
-    const base = contactOf(entry.submitted);
-    const mine = contactOf(entry.data);
-    const fields = editConflicts(contactEdits(base, mine), base, current);
+    const patch =
+      entry.kind === "update"
+        ? patchOf(entry.patch)
+        : contactEdits(contactOf(before), contactOf(entry.data));
+    const mine = applyEdits(current, patch);
+    const fields = conflictingFields({ base: before, patch }, current);
     if (fields.length) reviews.push({ entry, current, mine, fields });
   }
   return reviews;
+}
+
+/** Only the name and the edited details are held for an update, even after a refusal. */
+export function pausedDrafts(entries: readonly OutboxEntry[]) {
+  return entries.flatMap((entry) => {
+    if (!entry.paused || entry.saved || (entry.kind !== "create" && entry.kind !== "update"))
+      return [];
+    const data =
+      entry.kind === "create"
+        ? contactOf(entry.data)
+        : applyContactPatch({ name: String(entry.base.name) }, patchOf(entry.patch));
+    return [{ id: entry.id, url: entry.url, reason: entry.paused, data }];
+  });
 }
 
 /**
@@ -278,19 +355,55 @@ export class ContactsOutbox {
     }
   }
   /** A choice covers only the fields and versions shown, even if another tab edited the draft. */
-  resolveRetry({ entry, current, fields }: RetryReview, keepMine: boolean): boolean {
+  resolveRetry({ entry, current, fields }: RetryReview, choice: EditChoice): boolean {
     const entries = this.list();
     const index = entries.findIndex((item) => item.id === entry.id);
     if (JSON.stringify(entries[index]) !== JSON.stringify(entry)) return true;
-    const other = stored(current, fields);
-    entries[index] = {
-      ...entry,
-      submitted: { ...entry.submitted, ...other },
-      data: keepMine ? entry.data : { ...entry.data, ...other },
-    };
+    const groups = formFields(fields);
+    const accepted = explicitPointTypes(current);
+    const reviewed = stored(
+      accepted,
+      groups.flatMap((field) => EDITED[field]),
+    );
+    const taken = groups
+      .filter((field) => takeOther(choice, field))
+      .flatMap((field) => EDITED[field]);
+    if (entry.kind === "create") {
+      entries[index] = {
+        ...entry,
+        submitted: { ...entry.submitted, ...reviewed },
+        data: { ...entry.data, ...stored(accepted, taken) },
+      };
+    } else {
+      // Leave the other version alone, including any edits made since the dialog opened.
+      const patch = { ...entry.patch };
+      for (const key of taken) delete patch[key];
+      if (Object.keys(patch).length)
+        entries[index] = { ...entry, base: { ...entry.base, ...reviewed }, patch };
+      else entries.splice(index, 1);
+    }
     return this.save(entries);
   }
-  queueCreate(url: string, data: ContactData, submitted?: ContactData): boolean {
+  /** Refusals don't silently discard typed details or keep retrying on every refresh. */
+  pause(id: string, reason?: Pause): boolean {
+    return this.save(
+      this.list().map((entry) => {
+        if (entry.id !== id) return entry;
+        const { paused: _paused, attempts: _attempts, ...kept } = entry;
+        return reason ? { ...kept, paused: reason } : kept;
+      }),
+    );
+  }
+  /** An add may reach the contact but stop before the index. Keep what was sent so
+   * later edits can still be applied when the index is repaired, even after a reload. */
+  beginWrite(entry: OutboxEntry) {
+    if (entry.kind !== "create" || entry.source !== "editor" || entry.submitted)
+      return { entry, kept: true };
+    const started = { ...entry, submitted: entry.data };
+    const kept = this.save(this.list().map((item) => (item.id === entry.id ? started : item)));
+    return { entry: started, kept };
+  }
+  queueCreate(url: string, data: ContactData, submitted?: ContactData, source?: Source): boolean {
     return this.save([
       ...this.list().filter((entry) => entry.url !== url),
       {
@@ -299,6 +412,7 @@ export class ContactsOutbox {
         url,
         data: storedContact(data),
         at: now(),
+        ...(source && { source }),
         ...(submitted && { submitted: storedContact(submitted) }),
       },
     ]);
@@ -313,6 +427,7 @@ export class ContactsOutbox {
     patch: ContactPatch,
     shown: ContactData,
     busy: readonly string[] = [],
+    source?: Source,
   ): boolean {
     const fields = FIELDS.filter((field) => field in patch);
     const changes = stored(patch, fields);
@@ -325,10 +440,14 @@ export class ContactsOutbox {
         !busy.includes(entry.id),
     );
     const fold = (entry: Extract<OutboxEntry, { kind: "create" | "update" }>): OutboxEntry => {
+      if (source === "editor") {
+        entry = { ...entry, source };
+        delete entry.paused;
+      }
       if (entry.kind === "create")
         return { ...entry, data: storedContact(applyContactPatch(contactOf(entry.data), patch)) };
       // The first edit of a field keeps the value the user saw before it as its base.
-      const base = stored(shown, fields);
+      const base = stored(explicitPointTypes(shown), fields);
       return { ...entry, patch: { ...entry.patch, ...changes }, base: { ...base, ...entry.base } };
     };
     // The base always holds the name, so a dropped edit can say which contact it was.
@@ -341,7 +460,8 @@ export class ContactsOutbox {
             kind: "update",
             url,
             patch: changes,
-            base: stored(shown, [...new Set([...fields, "name" as const])]),
+            ...(source && { source }),
+            base: stored(explicitPointTypes(shown), [...new Set([...fields, "name" as const])]),
             at: now(),
           },
         ];
@@ -444,7 +564,7 @@ export class ContactsOutbox {
       let shown = person.data;
       for (const entry of entries) {
         if (entry.url !== person.url) continue;
-        if (entry.kind === "update") shown = applyContactPatch(shown, patchOf(entry.patch));
+        if (entry.kind === "update") shown = applyEdits(shown, patchOf(entry.patch));
         else if (entry.kind === "create" && entry.submitted)
           shown = applyContactPatch(
             shown,

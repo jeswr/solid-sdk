@@ -12,6 +12,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { sessionToast } from "@/lib/session/session-toast";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
+import { mayLeave } from "@/shell/lib/leave-warning";
 import { isShortcutLayerTarget } from "@/shell/lib/shortcuts";
 import { useAppSearchItems } from "@/shell/search/search-context";
 import { useShortcut } from "@/shell/shortcuts/provider";
@@ -350,7 +351,7 @@ function ContactsChrome({ children }: { children: ReactNode }) {
   const detail = ref ? (
     <ContactDetail contactRef={ref} onClose={close} onDeleted={leave} />
   ) : undefined;
-  const awaitingChoice = state.reviews !== undefined && state.reviews.length === state.queued;
+  const awaitingChoice = state.awaitingChoice;
   const filter = (text: string) => {
     setTyped(text);
     forget();
@@ -380,6 +381,7 @@ function ContactsChrome({ children }: { children: ReactNode }) {
         ...(formRoute ? {} : { onChange: filter }),
         suggest: true,
         onSubmit: (q) => {
+          if (formRoute && !mayLeave()) return;
           forget();
           // Enter keeps to the matches; Enter again opens the first of them.
           const again = q && q === entered.current;
@@ -420,10 +422,10 @@ function ContactsChrome({ children }: { children: ReactNode }) {
               {state.queued === 1
                 ? "1 change waits on this device"
                 : `${state.queued} changes wait on this device`}
-              {state.queuedOffline
-                ? " and will be saved when you're back online."
-                : awaitingChoice
-                  ? " for review."
+              {awaitingChoice
+                ? " for review."
+                : state.queuedOffline
+                  ? " and will be saved when you're back online."
                   : state.saving
                     ? state.queued === 1
                       ? " and is being saved."

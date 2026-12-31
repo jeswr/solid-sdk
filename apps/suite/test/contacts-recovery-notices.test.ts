@@ -37,7 +37,10 @@ const ID = `${ALICE}#this`;
 const NEW = `${ROOT}contacts/people/11111111-2222-4333-8444-555555555555.ttl`;
 const refuse = (status: number) => new Response(null, { status });
 
-async function harness(queue = false) {
+async function harness(
+  queue = false,
+  queueStorage: MemoryIntentStorage | null = new MemoryIntentStorage(),
+) {
   const { pod, model } = await setup();
   listContainers(pod);
   pod.seed(
@@ -53,7 +56,7 @@ async function harness(queue = false) {
   );
   const errors = vi.fn();
   const storage = new MemoryIntentStorage();
-  const outbox = new ContactsOutbox(new MemoryIntentStorage(), contactsOutboxKey(WEBID, ROOT));
+  const outbox = new ContactsOutbox(queueStorage, contactsOutboxKey(WEBID, ROOT));
   const make = () =>
     new ContactsController(
       // Read at call time, so a test can wrap it.
@@ -84,6 +87,14 @@ async function harness(queue = false) {
 }
 
 describe("a refused save never hides the contacts", () => {
+  it("says when the person has lost access to edit a contact", async () => {
+    const { controller, pod, alice, errors } = await harness();
+    pod.fail = (url, method) => (url === ALICE && method === "PUT" ? refuse(403) : undefined);
+    await expect(controller.update(ID, { note: "Keep this" }, alice())).rejects.toThrow();
+    expect(errors).toHaveBeenCalledExactlyOnceWith(
+      "You don't have access to change this address book.",
+    );
+  });
   it.each([
     ["the new contact", 403, NEW, "you don't have permission to change this address book."],
     ["the new contact", 507, NEW, "your storage is full."],
@@ -512,6 +523,213 @@ describe("saving reads only what it changed", () => {
 });
 
 describe("an edit of a field that changed elsewhere", () => {
+  it("rechecks both versions on every conditional retry and keeps unrelated changes", async () => {
+    const { controller, model, alice, elsewhere } = await harness();
+    const base = alice();
+    const update = controller.model.updateContact.bind(controller.model);
+    const writes = vi
+      .spyOn(controller.model, "updateContact")
+      .mockImplementationOnce(async (...args) => {
+        await elsewhere({ organization: "Observatory" });
+        return update(...args);
+      })
+      .mockImplementationOnce(async (...args) => {
+        await elsewhere({ jobTitle: "Guide" });
+        return update(...args);
+      });
+    await controller.update(ID, { note: "My note", organization: base?.organization }, base);
+    expect(writes).toHaveBeenCalledTimes(3);
+    expect((await model.loadContact(ALICE)).data).toMatchObject({
+      organization: "Observatory",
+      jobTitle: "Guide",
+      note: "My note",
+    });
+  });
+  it("tries a busy card again but never repeats a successful card write after an index error", async () => {
+    const { controller, pod, alice, model } = await harness();
+    let busy = true;
+    pod.fail = (url, method) => {
+      if (method !== "PUT") return;
+      if (url === ALICE && busy) {
+        busy = false;
+        return refuse(409);
+      }
+      if (url === PEOPLE) return refuse(412);
+    };
+    await expect(controller.update(ID, { name: "Alison" }, alice())).rejects.toThrow();
+    expect(pod.writes.filter(({ url }) => url === ALICE)).toHaveLength(2);
+    expect((await model.loadContact(ALICE)).data.name).toBe("Alison");
+  });
+  it("treats birthdays with and without the year as one field", async () => {
+    const { controller, model, alice, elsewhere } = await harness();
+    const base = alice();
+    await elsewhere({ birthday: "1990-05-02" });
+    await expect(
+      controller.update(ID, { birthdayMonthDay: "--10-07" }, base),
+    ).rejects.toMatchObject({
+      fields: ["birthdayMonthDay"],
+      current: { birthday: "1990-05-02" },
+    });
+    expect((await model.loadContact(ALICE)).data.birthday).toBe("1990-05-02");
+    await controller.update(ID, { birthdayMonthDay: "--10-07", birthday: undefined }, alice());
+    const saved = (await model.loadContact(ALICE)).data;
+    expect(saved.birthday).toBeUndefined();
+    expect(saved.birthdayMonthDay).toBe("--10-07");
+  });
+  it("asks before replacing a number whose type was changed on another device", async () => {
+    const { controller, alice, elsewhere } = await harness();
+    const base = alice();
+    await elsewhere({ phoneTypes: { "tel:+441234567": ["work"] } });
+    await expect(
+      controller.update(ID, { phones: ["tel:+44123456789"] }, base),
+    ).rejects.toMatchObject({
+      fields: ["phones"],
+      current: { phoneTypes: { "tel:+441234567": ["work"] } },
+    });
+  });
+  it.each([
+    false,
+    true,
+  ])("keeps the first phone and email labels on an old card (queued: %s)", async (queued) => {
+    const { controller, model, outbox, alice, elsewhere } = await harness(queued);
+    const email = "mailto:alice@example.org";
+    const phone = "tel:+441234567";
+    await elsewhere({ emailTypes: { [email]: ["home"] } });
+    await controller.refresh();
+    const base = alice();
+    expect(base?.emailTypes).toBeUndefined();
+    expect(base?.phoneTypes).toBeUndefined();
+    if (queued) controller.setOnline(false);
+    await elsewhere({ emailTypes: { [email]: ["work"] }, phoneTypes: { [phone]: [] } });
+    await controller.update(
+      ID,
+      {
+        phones: [phone],
+        phoneTypes: { [phone]: ["work"] },
+        emailTypes: { [email]: [] },
+      },
+      base,
+    );
+    if (queued) {
+      expect(outbox.list()[0]).toMatchObject({ base: { phoneTypes: { [phone]: [] } } });
+      controller.setOnline(true);
+      await vi.waitFor(() => expect(outbox.list()).toHaveLength(0));
+    }
+    expect((await model.loadContact(ALICE)).data).toMatchObject({
+      emailTypes: { [email]: ["work"] },
+      phoneTypes: { [phone]: ["work"] },
+    });
+  });
+  it("accepts an offline choice once when an older card still has no chosen labels", async () => {
+    const { controller, model, outbox, alice, elsewhere } = await harness(true);
+    const mine = "tel:+442079460018";
+    const remote = "tel:+442079460019";
+    await elsewhere({ emailTypes: { "mailto:alice@example.org": ["home"] } });
+    await controller.refresh();
+    controller.setOnline(false);
+    await controller.update(ID, { phones: [mine], phoneTypes: { [mine]: ["work"] } }, alice());
+    await elsewhere({ phones: [remote], phoneTypes: { [remote]: ["mobile"] } });
+    controller.setOnline(true);
+    await vi.waitFor(() => expect(controller.getSnapshot().reviews).toHaveLength(1));
+    const review = controller.getSnapshot().reviews?.[0];
+    if (!review) throw new Error("Missing comparison");
+    expect(review.current.phones).toEqual([remote]);
+    expect(review.current.phoneTypes).toBeUndefined();
+    await controller.resolveRetry(review, true);
+    await vi.waitFor(() => expect(outbox.list()).toHaveLength(0));
+    expect((await model.loadContact(ALICE)).data).toMatchObject({
+      phones: [mine],
+      phoneTypes: { [mine]: ["work"] },
+    });
+  });
+  it("doesn't write an identical change twice", async () => {
+    const { controller, pod, alice, elsewhere } = await harness();
+    const base = alice();
+    await elsewhere({ note: "Agreed" });
+    await controller.refresh();
+    await controller.update(ID, { note: "Agreed" }, base);
+    expect(pod.writes).toEqual([]);
+  });
+  it("stops retrying when the contact keeps changing, without dropping the queued draft", async () => {
+    const { controller, model, alice, outbox, pod } = await harness(true);
+    controller.setOnline(false);
+    await controller.update(ID, { note: "Still here" }, alice());
+    pod.fail = (url, method) => (url === ALICE && method === "PUT" ? refuse(412) : undefined);
+    controller.setOnline(true);
+    await vi.waitFor(() => {
+      expect(pod.writes.filter(({ url }) => url === ALICE)).toHaveLength(3);
+      expect(controller.getSnapshot().saving).toBe(false);
+    });
+    expect(outbox.list()).toHaveLength(1);
+    expect(alice()?.note).toBe("Still here");
+    expect((await model.loadContact(ALICE)).data.note).toBe("Met at Solid");
+    pod.fail = undefined;
+    await controller.refresh();
+    await vi.waitFor(() => expect(outbox.list()).toHaveLength(0));
+    expect((await model.loadContact(ALICE)).data.note).toBe("Still here");
+  });
+  it("keeps an offline edit for a choice after reopening, including a clear and a label", async () => {
+    const { controller, make, model, alice, elsewhere, outbox, errors } = await harness(true);
+    controller.setOnline(false);
+    await controller.update(ID, { note: undefined, jobTitle: "Guide" }, alice());
+    await controller.update(ID, { organization: "Mine" }, alice());
+    await controller.setLabel(ID, `${FRIENDS}#this`, false);
+    await elsewhere({ note: "Phone note", organization: "Phone", birthdayMonthDay: "--08-20" });
+    const next = make();
+    await next.refresh();
+    const review = next.getSnapshot().reviews?.[0];
+    if (!review) throw new Error("Lost the offline draft");
+    expect(review.fields).toEqual(["organization", "note"]);
+    expect(review.mine.note).toBeUndefined();
+    expect(review.mine.organization).toBe("Mine");
+    expect(next.getSnapshot().awaitingChoice).toBe(true);
+    expect(outbox.list()).toHaveLength(2);
+    expect((await model.loadContact(ALICE)).data.note).toBe("Phone note");
+    // Anything newer than the version offered for the organisation must also survive.
+    await elsewhere({ organization: "Tablet" });
+    await next.resolveRetry(review, ["note"]);
+    await vi.waitFor(() => expect(outbox.list()).toHaveLength(0));
+    const saved = (await model.loadContact(ALICE)).data;
+    expect(saved).toMatchObject({
+      jobTitle: "Guide",
+      organization: "Tablet",
+      birthdayMonthDay: "--08-20",
+    });
+    expect(saved.note).toBeUndefined();
+    expect((await model.loadGroup(FRIENDS)).data.members ?? []).not.toContain(ID);
+    expect(errors).not.toHaveBeenCalled();
+  });
+  it("checks an offline choice again on a late change, even after locking the entry", async () => {
+    const { controller, model, outbox, alice, elsewhere, errors } = await harness(true);
+    controller.setOnline(false);
+    await controller.update(ID, { note: "Mine" }, alice());
+    await controller.update(`${BOB}#this`, { jobTitle: "Editor" }, { name: "Bob" });
+    const update = controller.model.updateContact.bind(controller.model);
+    vi.spyOn(controller.model, "updateContact").mockImplementationOnce(async (...args) => {
+      await elsewhere({ note: "Phone" });
+      return update(...args);
+    });
+    controller.setOnline(true);
+    await vi.waitFor(() => expect(controller.getSnapshot().reviews).toHaveLength(1));
+    await vi.waitFor(() => expect(outbox.list()).toHaveLength(1));
+    expect((await model.loadContact(BOB)).data.jobTitle).toBe("Editor");
+    const review = controller.getSnapshot().reviews?.[0];
+    if (!review) throw new Error("Missing edit");
+    expect(review.current.note).toBe("Phone");
+    await elsewhere({ note: "Tablet" });
+    await controller.resolveRetry(review, true);
+    await vi.waitFor(() =>
+      expect(controller.getSnapshot().reviews?.[0]?.current.note).toBe("Tablet"),
+    );
+    const again = controller.getSnapshot().reviews?.[0];
+    if (!again) throw new Error("Missing newer version");
+    expect(again.mine.note).toBe("Mine");
+    await controller.resolveRetry(again, false);
+    expect(outbox.list()).toEqual([]);
+    expect(alice()?.note).toBe("Tablet");
+    expect((await model.loadContact(ALICE)).data.note).toBe("Tablet");
+    expect(errors).not.toHaveBeenCalled();
+  });
   it("is not saved over the newer value", async () => {
     const { pod, controller, errors, alice, elsewhere } = await harness();
     const base = alice() as { name: string };
@@ -556,6 +774,194 @@ describe("an edit of a field that changed elsewhere", () => {
     expect(outbox.list()).toEqual([]);
     await controller.update(ID, { name: "Alicia" }, base);
     expect(alice()).toMatchObject({ name: "Alicia", note: "door code 4411" });
+  });
+});
+
+describe("editor drafts that can't be saved on reconnect", () => {
+  it("recognises a paused draft but ignores invalid queue metadata", () => {
+    const storage = new MemoryIntentStorage();
+    const outbox = new ContactsOutbox(storage, contactsOutboxKey(WEBID, ROOT));
+    const edit = {
+      id: "draft",
+      url: ALICE,
+      kind: "update",
+      base: { name: "Alice" },
+      patch: { note: "Here" },
+      paused: "access",
+    };
+    storage.setItem(
+      outbox.key,
+      JSON.stringify([
+        edit,
+        { ...edit, paused: "typo" },
+        { ...edit, source: "unknown" },
+        { ...edit, kind: "label", label: FRIENDS, add: true },
+      ]),
+    );
+    expect(outbox.list()).toEqual([edit]);
+  });
+  it("honours another tab's refusal while waiting for it to finish saving", async () => {
+    const { controller, alice, outbox, pod } = await harness(true);
+    controller.setOnline(false);
+    await controller.update(ID, { note: "Wait here" }, alice());
+    const [draft] = outbox.list();
+    if (!draft) throw new Error("Missing edit");
+    const lock = `${outbox.key}\u0000${draft.id}`;
+    await navigator.locks.request(lock, async () => {
+      const requests = vi.spyOn(navigator.locks, "request");
+      try {
+        controller.setOnline(true);
+        await vi.waitFor(() =>
+          expect(requests.mock.calls.some(([name]) => name === lock)).toBe(true),
+        );
+        outbox.pause(draft.id, "access");
+      } finally {
+        requests.mockRestore();
+      }
+    });
+    await vi.waitFor(() => expect(controller.getSnapshot().paused?.[0]?.reason).toBe("access"));
+    expect(pod.writes.filter(({ url }) => url === ALICE)).toEqual([]);
+    expect(alice()?.note).toBe("Wait here");
+  });
+
+  it("keeps just the edited details after a 403, then checks for a new edit before retrying", async () => {
+    const { controller, make, alice, model, outbox, pod, errors, elsewhere } = await harness(true);
+    controller.setOnline(false);
+    await controller.update(ID, { note: "Keep my draft" }, alice());
+    await controller.update(`${BOB}#this`, { jobTitle: "Guide" }, { name: "Bob" });
+    pod.fail = (url, method) => (url === ALICE && method === "PUT" ? refuse(403) : undefined);
+    controller.setOnline(true);
+    await vi.waitFor(() => expect(controller.getSnapshot().paused).toHaveLength(1));
+    await vi.waitFor(() => expect(outbox.list()).toHaveLength(1));
+    expect((await model.loadContact(BOB)).data.jobTitle).toBe("Guide");
+    const next = make();
+    await next.refresh();
+    const draft = next.getSnapshot().paused?.[0];
+    if (!draft) throw new Error("Missing refused edit");
+    expect(draft.reason).toBe("access");
+    expect(draft.data).toEqual({ name: "Alice", note: "Keep my draft" });
+    expect(pod.writes.filter(({ url }) => url === ALICE)).toHaveLength(1);
+    expect(errors).not.toHaveBeenCalled();
+    pod.fail = undefined;
+    await elsewhere({ note: "Changed since", organization: "Observatory" });
+    await next.retryDraft(draft.id);
+    const review = next.getSnapshot().reviews?.[0];
+    if (!review) throw new Error("Missing comparison");
+    expect(review.current.note).toBe("Changed since");
+    await next.resolveRetry(review, true);
+    await vi.waitFor(() => expect(outbox.list()).toHaveLength(0));
+    expect((await model.loadContact(ALICE)).data).toMatchObject({
+      note: "Keep my draft",
+      organization: "Observatory",
+    });
+  });
+  it("keeps the next card's unsent changes when starting an offline add", async () => {
+    const { controller, alice, outbox, model } = await harness(true);
+    controller.setOnline(false);
+    await controller.create({ name: "Mira" }, NEW);
+    await controller.update(ID, { note: "Mind the step" }, alice());
+    expect(outbox.list().map((entry) => entry.url)).toEqual([NEW, ALICE]);
+    controller.setOnline(true);
+    await vi.waitFor(() => expect(outbox.list()).toHaveLength(0));
+    expect((await model.loadContact(NEW)).data.name).toBe("Mira");
+    expect((await model.loadContact(ALICE)).data.note).toBe("Mind the step");
+  });
+  it("uses the same document for a refused add and a subsequent edit", async () => {
+    const { controller, names, pod, make, model } = await harness(true);
+    controller.setOnline(false);
+    const draft = { name: "Mira", note: "First" };
+    await controller.create(draft, NEW);
+    pod.fail = (url, method) => (url === NEW && method === "PUT" ? refuse(403) : undefined);
+    controller.setOnline(true);
+    await vi.waitFor(() =>
+      expect(controller.getSnapshot().paused?.[0]).toMatchObject({
+        url: NEW,
+        reason: "access",
+        data: draft,
+      }),
+    );
+    const next = make();
+    await next.refresh();
+    expect(names(next)).toEqual(["Alice", "Bob", "Mira"]);
+    pod.fail = undefined;
+    await next.update(`${NEW}#this`, { note: "Edited" }, draft);
+    await vi.waitFor(() => expect(next.getSnapshot().queued).toBeUndefined());
+    expect((await model.loadContact(NEW)).data).toMatchObject({ name: "Mira", note: "Edited" });
+    expect(names(next)).toEqual(["Alice", "Bob", "Mira"]);
+  });
+  it("keeps later typing when an offline add reached the card but not the people list", async () => {
+    const { controller, pod, make, model, outbox, names } = await harness(true);
+    const original = { name: "Mira", note: "First" };
+    controller.setOnline(false);
+    await controller.create(original, NEW);
+    pod.fail = (url, method) => (url === PEOPLE && method === "PUT" ? refuse(403) : undefined);
+    controller.setOnline(true);
+    await vi.waitFor(() => expect(controller.getSnapshot().paused?.[0]?.reason).toBe("access"));
+    expect((await model.loadContact(NEW)).data.note).toBe("First");
+    controller.setOnline(false);
+    await controller.update(`${NEW}#this`, { note: "Second" }, original);
+    expect(outbox.list()).toHaveLength(1);
+    // Opening the address book finishes adding the original to the list before replay.
+    pod.fail = undefined;
+    const other = make();
+    await other.refresh();
+    await vi.waitFor(() => expect(outbox.list()).toHaveLength(0));
+    expect(names(other)).toEqual(["Alice", "Bob", "Mira"]);
+    expect((await model.loadContact(NEW)).data.note).toBe("Second");
+  });
+  it("warns when an interrupted add can be kept only in this tab", async () => {
+    const { controller, pod, errors, outbox, model } = await harness(true, null);
+    controller.setOnline(false);
+    await controller.create({ name: "Mira" }, NEW);
+    errors.mockClear();
+    pod.fail = (url, method) => (url === NEW && method === "PUT" ? refuse(503) : undefined);
+    controller.setOnline(true);
+    await vi.waitFor(() => expect(outbox.list()[0]?.attempts).toBe(1));
+    expect(errors).toHaveBeenCalledWith(expect.stringContaining("Keep this tab open"));
+    pod.fail = undefined;
+    await controller.refresh();
+    await vi.waitFor(() => expect(outbox.list()).toHaveLength(0));
+    expect((await model.loadContact(NEW)).data.name).toBe("Mira");
+  });
+  it("holds an offline note while the other device has the contact in Trash", async () => {
+    const { controller, make, alice, model, outbox } = await harness(true);
+    const other = make();
+    await other.refresh();
+    controller.setOnline(false);
+    const token = await other.delete(ID);
+    await controller.update(ID, { note: "Bring this back" }, alice());
+    controller.setOnline(true);
+    await vi.waitFor(() => expect(controller.getSnapshot().paused?.[0]?.reason).toBe("missing"));
+    const draft = controller.getSnapshot().paused?.[0];
+    if (!draft) throw new Error("Missing note");
+    expect(draft.data).toEqual({ name: "Alice", note: "Bring this back" });
+    expect(alice()).toBeUndefined();
+    await other.undo(token);
+    await controller.retryDraft(draft.id);
+    await vi.waitFor(() => expect(outbox.list()).toHaveLength(0));
+    expect((await model.loadContact(ALICE)).data.note).toBe("Bring this back");
+  });
+  it("can edit a refused update and keep it after storage stops working", async () => {
+    const { controller, alice, model, outbox, pod, errors } = await harness(true);
+    controller.setOnline(false);
+    await controller.update(ID, { note: "Draft" }, alice());
+    pod.fail = (url, method) => (url === ALICE && method === "PUT" ? refuse(400) : undefined);
+    const pause = outbox.pause.bind(outbox);
+    vi.spyOn(outbox, "pause").mockImplementation((...args) => {
+      pause(...args);
+      return false;
+    });
+    controller.setOnline(true);
+    await vi.waitFor(() => expect(controller.getSnapshot().paused?.[0]?.reason).toBe("refused"));
+    const draft = controller.getSnapshot().paused?.[0];
+    if (!draft) throw new Error("Missing draft");
+    await controller.retryDraft(draft.id);
+    await vi.waitFor(() => expect(controller.getSnapshot().paused?.[0]?.reason).toBe("refused"));
+    expect(errors).toHaveBeenCalledWith(expect.stringContaining("Keep this tab open"));
+    pod.fail = undefined;
+    await controller.update(ID, { note: "New words" }, alice());
+    await vi.waitFor(() => expect(outbox.list()).toHaveLength(0));
+    expect((await model.loadContact(ALICE)).data.note).toBe("New words");
   });
 });
 

@@ -6,11 +6,19 @@ import { act, click, h, mount } from "./drive-ui-dom";
 const env = vi.hoisted(() => ({ state: {} as Record<string, unknown> }));
 const mutations = vi.hoisted(() => ({
   resolveRetry: vi.fn(async () => {}),
+  retryDraft: vi.fn(async () => {}),
+  saveContact: vi.fn(),
   createLabel: vi.fn(),
   setLabel: vi.fn(),
   emptyTrash: vi.fn(),
 }));
 vi.mock("next/link", () => ({ default: "a" }));
+vi.mock("@/lib/session/pod-session", () => ({
+  usePodSessionState: () => ({ status: "ready", session: { id: "test" } }),
+}));
+vi.mock("../src/apps/contacts/components/contact-export", () => ({
+  saveContact: mutations.saveContact,
+}));
 vi.mock("../src/apps/contacts/state/contacts-context", () => ({
   useStarred: () => ({ stars: new Set(), toggle() {} }),
   useAddressBook: () => env.state,
@@ -61,6 +69,15 @@ it("says when contacts couldn't be updated and which changes aren't finished", a
   expect(host.textContent).toBe("");
 });
 
+it("explains lost access while the last copy remains on screen", async () => {
+  env.state.refreshError = { status: 403 };
+  const { host } = await mount(h(ContactNotices));
+  expect(host.textContent).toContain("You don't have access to refresh these contacts.");
+  expect(host.textContent).toContain("They may be out of date.");
+  await click(button("Try again"));
+  expect(retry).toHaveBeenCalledOnce();
+});
+
 it("offers to repair an address book whose lists were moved while it was open", async () => {
   const repair = vi.fn(async () => {});
   env.state = { ...env.state, refreshError: new AddressBookIndexError(repair) };
@@ -69,6 +86,23 @@ it("offers to repair an address book whose lists were moved while it was open", 
   await click(button("Repair address book"));
   expect(repair).toHaveBeenCalledOnce();
   await vi.waitFor(() => expect(retry).toHaveBeenCalledOnce());
+});
+
+it.each([
+  ["access", "You don't have access"],
+  ["missing", "restore it before trying again"],
+  ["refused", "couldn't be saved"],
+])("offers a file and a retry for a paused edit (%s)", async (reason, message) => {
+  const data = { name: "Mira", note: "Save me" };
+  env.state = { ...env.state, paused: [{ id: "held", data, reason }] };
+  const { host } = await mount(h(ContactNotices));
+  expect(host.textContent).toContain(message);
+  expect(host.textContent).toContain("Your changes to Mira are still on this device");
+  await click(button("Save changes as a file"));
+  expect(mutations.saveContact).toHaveBeenCalledExactlyOnceWith(data, { id: "test" });
+  expect(mutations.retryDraft).not.toHaveBeenCalled();
+  await click(button("Try saving again"));
+  expect(mutations.retryDraft).toHaveBeenCalledExactlyOnceWith("held");
 });
 
 it.each([

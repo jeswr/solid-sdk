@@ -11,8 +11,11 @@ import {
   AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogTitle,
+  Avatar,
+  AvatarImage,
   Button,
 } from "@jeswr/suite-ui";
+import { useId, useState } from "react";
 import type { ContactData } from "../lib/model";
 import { isStoredPhoto } from "../lib/model/photo";
 import {
@@ -22,27 +25,10 @@ import {
   displayAddress,
   displayPhone,
 } from "../state/data";
+import { type EditChoice, type Edited, formFields } from "../state/outbox";
+import { useStoredPhoto } from "../state/use-photo";
 import { pointsText } from "./contact-merge";
 
-/** The form's fields, each with the contact's fields it changes. */
-export const EDITED = {
-  name: ["name"],
-  organization: ["organization"],
-  jobTitle: ["jobTitle"],
-  emails: ["emails", "emailTypes"],
-  phones: ["phones", "phoneTypes"],
-  addresses: ["addresses"],
-  birthday: ["birthday", "birthdayMonthDay"],
-  websites: ["websites"],
-  webId: ["webId"],
-  note: ["note"],
-  photo: ["photo"],
-} as const satisfies Record<string, readonly (keyof ContactPatch)[]>;
-export type Edited = keyof typeof EDITED;
-export const FORM_FIELDS = Object.keys(EDITED) as Edited[];
-/** The form's fields that hold these of the contact's. */
-export const formFields = (fields: readonly (keyof ContactPatch)[]) =>
-  FORM_FIELDS.filter((field) => EDITED[field].some((own) => fields.includes(own)));
 const FIELD_NAMES: Record<Edited, string> = {
   name: "Full name",
   organization: "Organisation",
@@ -57,8 +43,9 @@ const FIELD_NAMES: Record<Edited, string> = {
   photo: "Photo",
 };
 /** One field's value as a line to compare. */
-function fieldText(data: ContactPatch, field: Edited, bookUrl: string): string {
-  if (field === "photo" && isStoredPhoto(bookUrl, data.photo)) return "a saved photo";
+function fieldText(data: ContactPatch, field: Edited, bookUrl: string) {
+  if (field === "photo" && isStoredPhoto(bookUrl, data.photo))
+    return <SavedPhoto url={data.photo} />;
   const whole: ContactData = applyContactPatch({ name: "" }, data);
   if (field === "emails")
     return pointsText(whole, "emails", (v) => v.replace(/^mailto:/i, "")).join(", ");
@@ -67,26 +54,44 @@ function fieldText(data: ContactPatch, field: Edited, bookUrl: string): string {
   if (field === "birthday") return birthdayText(whole);
   if (field === "addresses")
     return (data.addresses ?? [])
-      .map((address) => displayAddress(address, "").replaceAll("\n", ", "))
+      .map((address) => {
+        const text = displayAddress(address, "").replaceAll("\n", ", ");
+        return address.kind ? `${text} (${address.kind})` : text;
+      })
       .join("; ");
   return data[field] ?? "";
 }
+
+function SavedPhoto({ url }: { url: string | undefined }) {
+  const photo = useStoredPhoto(url);
+  return photo ? (
+    <Avatar className="con-avatar con-avatar-large">
+      <AvatarImage src={photo} alt="Saved photo" />
+    </Avatar>
+  ) : (
+    "a saved photo"
+  );
+}
+
+type Comparison = {
+  fields: readonly (keyof ContactPatch)[];
+  mine: ContactPatch;
+  current: ContactData;
+};
 
 /** Compare only the fields changed on both devices, including any cleared in the draft. */
 export function ContactConflict({
   conflict,
   bookUrl,
-  queued,
+  queued = false,
   onClose,
   onChoose,
 }: {
-  conflict:
-    | { fields: readonly (keyof ContactPatch)[]; mine: ContactPatch; current: ContactData }
-    | undefined;
+  conflict: Comparison | undefined;
   bookUrl: string;
   queued?: boolean;
   onClose(): void;
-  onChoose(keepMine: boolean): void;
+  onChoose(choice: EditChoice): void;
 }) {
   return (
     <AlertDialog
@@ -95,33 +100,87 @@ export function ContactConflict({
         if (!open) onClose();
       }}
     >
-      <AlertDialogContent>
-        <AlertDialogTitle>This contact was changed elsewhere</AlertDialogTitle>
-        <AlertDialogDescription>
-          {queued
-            ? "Choose which details to keep. Your other changes will be saved too."
-            : "Someone, or another device, changed what you were editing. Choose which to keep."}
-        </AlertDialogDescription>
-        <dl>
-          {formFields(conflict?.fields ?? []).map((field) => (
-            <div key={field} className="con-field">
-              <dt>{FIELD_NAMES[field]}</dt>
-              <dd>Yours: {(conflict && fieldText(conflict.mine, field, bookUrl)) || "(empty)"}</dd>
-              <dd>
-                Changed elsewhere:{" "}
-                {(conflict && fieldText(conflict.current, field, bookUrl)) || "(empty)"}
-              </dd>
-            </div>
-          ))}
-        </dl>
-        <AlertDialogFooter>
-          <AlertDialogCancel>{queued ? "Decide later" : "Keep editing"}</AlertDialogCancel>
-          <Button variant="outline" onClick={() => onChoose(false)}>
-            Use the other version
-          </Button>
-          <AlertDialogAction onClick={() => onChoose(true)}>Save mine</AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
+      {conflict && (
+        <Choices conflict={conflict} bookUrl={bookUrl} queued={queued} onChoose={onChoose} />
+      )}
     </AlertDialog>
+  );
+}
+
+function Choices({
+  conflict,
+  bookUrl,
+  queued,
+  onChoose,
+}: {
+  conflict: Comparison;
+  bookUrl: string;
+  queued: boolean;
+  onChoose(choice: EditChoice): void;
+}) {
+  const id = useId();
+  const fields = formFields(conflict.fields);
+  const [chosen, setChosen] = useState<Partial<Record<Edited, boolean>>>({});
+  const choosing = Object.keys(chosen).length > 0;
+  return (
+    <AlertDialogContent className="con-conflict">
+      <AlertDialogTitle>This contact was changed elsewhere</AlertDialogTitle>
+      <AlertDialogDescription>
+        {fields.length > 1
+          ? "Choose which version to keep for each detail, or keep one version for all of them."
+          : "Choose which version to keep."}{" "}
+        Your other changes will be kept too.
+      </AlertDialogDescription>
+      <div className="con-conflict-values">
+        {fields.map((field) => {
+          const mine = <>Yours: {fieldText(conflict.mine, field, bookUrl) || "(empty)"}</>;
+          const other = (
+            <>Changed elsewhere: {fieldText(conflict.current, field, bookUrl) || "(empty)"}</>
+          );
+          if (fields.length === 1)
+            return (
+              <dl key={field} className="con-field">
+                <dt>{FIELD_NAMES[field]}</dt>
+                <dd>{mine}</dd>
+                <dd>{other}</dd>
+              </dl>
+            );
+          return (
+            <fieldset key={field}>
+              <legend>{FIELD_NAMES[field]}</legend>
+              {[true, false].map((own) => (
+                <label key={String(own)}>
+                  <input
+                    type="radio"
+                    name={`${id}-${field}`}
+                    checked={chosen[field] === own}
+                    onChange={() => setChosen({ ...chosen, [field]: own })}
+                  />
+                  <span>{own ? mine : other}</span>
+                </label>
+              ))}
+            </fieldset>
+          );
+        })}
+      </div>
+      <AlertDialogFooter>
+        <AlertDialogCancel>{queued ? "Decide later" : "Keep editing"}</AlertDialogCancel>
+        {choosing ? (
+          <AlertDialogAction
+            disabled={fields.some((field) => chosen[field] === undefined)}
+            onClick={() => onChoose(fields.filter((field) => chosen[field]))}
+          >
+            Save choices
+          </AlertDialogAction>
+        ) : (
+          <>
+            <Button variant="outline" onClick={() => onChoose(false)}>
+              Use the other version
+            </Button>
+            <AlertDialogAction onClick={() => onChoose(true)}>Save mine</AlertDialogAction>
+          </>
+        )}
+      </AlertDialogFooter>
+    </AlertDialogContent>
   );
 }

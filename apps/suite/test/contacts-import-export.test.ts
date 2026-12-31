@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 import { describe, expect, it, vi } from "vitest";
 import {
+  contactLookup,
   duplicateContacts,
   exportContacts,
   fileLabels,
@@ -21,6 +23,31 @@ const card = (name: string, fields = "") =>
   `BEGIN:VCARD\r\nVERSION:4.0\r\nFN:${name}\r\n${fields}END:VCARD\r\n`;
 
 const previewVcards = (...args: Parameters<typeof previewFile>) => previewFile(...args).rows;
+
+it("looks up a shared detail once per card, keeping extensions and Solid accounts distinct", () => {
+  const webId = "https://mira.example/#me";
+  const first = {
+    url: "1",
+    data: {
+      name: "Mira",
+      emails: ["mailto:MIRA@example.org", "mira@example.org"],
+      webId,
+      phones: ["tel:+12025550123;ext=14", "bad"],
+    },
+  };
+  const second = { url: "2", data: { name: "Mira", webId, phones: ["tel:+12025550123"] } };
+  const matches = contactLookup([first, second, { ...first, url: "mine" }], "mine");
+  expect(matches("emails", "Mira@example.org")).toEqual([first]);
+  expect(matches("phones", "+1 (202) 555-0123")).toEqual([second]);
+  expect(matches("phones", "+12025550123;ext=14")).toEqual([first]);
+  expect(matches("phones", "+12025550123;ext=15")).toEqual([]);
+  expect(contactLookup([second], "", "US")("phones", "(202) 555-0123")).toEqual([second]);
+  expect(matches("webId", webId)).toEqual([first, second]);
+  expect(matches("webId", webId.toUpperCase())).toEqual([]);
+  expect(matches("phones", "bad")).toEqual([]);
+  expect(matches("emails", "")).toEqual([]);
+  expect(contactLookup([{ url: "3", data: { name: "Ann" } }], "")("webId", webId)).toEqual([]);
+});
 
 describe("vCard preview and export", () => {
   it.each([

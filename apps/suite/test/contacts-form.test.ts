@@ -397,6 +397,22 @@ it("leaves the other numbers of an old contact without a label when one gets its
   });
 });
 
+it("keeps an explicit Mobile label on a previously unlabelled number", async () => {
+  env.contact = person("mira", {
+    name: "Mira",
+    created: new Date("2026-03-01T00:00:00Z"),
+    phones: ["tel:+442079460018"],
+  });
+  const view = await editor(375, "mira");
+  expect(view.field("phones.0.kind").value).toBe("");
+  await choose(view.field("phones.0.kind"), "mobile");
+  await submit(view.form);
+  expect(mutations.update.mock.calls[0]?.[1]).toEqual({
+    phones: ["tel:+442079460018"],
+    phoneTypes: { "tel:+442079460018": ["mobile", "voice"] },
+  });
+});
+
 it("changes labels with plain check boxes", async () => {
   const id = `${BOOK}people/mira.ttl#this`;
   env.contact = person("mira", { name: "Mira" });
@@ -429,6 +445,41 @@ const dialogButton = (text: string) =>
   [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find(
     (button) => button.textContent === text,
   ) as HTMLButtonElement;
+
+it.each([
+  375, 1280,
+])("finds an existing phone and protects the draft before following it at %spx", async (width) => {
+  const reader = vi.fn(() => ["tel:+12025550101"]);
+  env.people = [
+    person("amir", {
+      name: "Amir",
+      get phones() {
+        return reader();
+      },
+    }),
+  ];
+  const view = await editor(width);
+  await fill(view.field("phones.0.value"), "+1 (202) 555-0101");
+  const match = view.form.querySelector<HTMLAnchorElement>(".con-duplicate a") as HTMLAnchorElement;
+  expect(match.textContent).toBe("Amir already uses this phone number");
+  const timesRead = reader.mock.calls.length;
+  await fill(view.field("note"), "Don't lose this");
+  expect(reader).toHaveBeenCalledTimes(timesRead);
+  const follow = async () =>
+    act(async () => {
+      expect(
+        match.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })),
+      ).toBe(false);
+    });
+  await follow();
+  await click(dialogButton("Keep editing"));
+  expect(view.field("note").value).toBe("Don't lose this");
+  expect(replace).not.toHaveBeenCalled();
+  await follow();
+  await click(dialogButton("Discard changes"));
+  expect(replace).toHaveBeenCalledExactlyOnceWith(match.getAttribute("href"));
+  expect(mutations.create).not.toHaveBeenCalled();
+});
 
 it("stays open with what was typed when an edit fails to save, and saves it on the next try", async () => {
   env.contact = person("mira", { name: "Mira", note: "Old" });
@@ -658,6 +709,106 @@ it("changes nothing when the person goes back to editing", async () => {
   );
 });
 
+it.each([
+  375, 1280,
+])("keeps one version per detail and the rest of the draft at %spx", async (width) => {
+  env.contact = person("mira", { name: "Mira", organization: "Old", note: "First" });
+  const view = await editor(width, "mira");
+  await fill(view.field("organization"), "Mine");
+  await fill(view.field("note"), "My words");
+  await fill(view.field("jobTitle"), "Writer");
+  mutations.update.mockRejectedValueOnce(
+    new EditConflictError(["organization", "note"], { ...theirs, organization: "Phone" }),
+  );
+  await submit(view.form);
+  const radios = [
+    ...document.querySelectorAll<HTMLInputElement>('[role="alertdialog"] input[type="radio"]'),
+  ];
+  expect(radios.map((radio) => radio.parentElement?.textContent)).toEqual([
+    "Yours: Mine",
+    "Changed elsewhere: Phone",
+    "Yours: My words",
+    "Changed elsewhere: From my phone",
+  ]);
+  await act(async () => radios[1]?.click());
+  expect(dialogButton("Save choices").disabled).toBe(true);
+  await act(async () => radios[2]?.click());
+  expect(dialogButton("Save choices").disabled).toBe(false);
+  await click(dialogButton("Save choices"));
+  await settled();
+  expect(mutations.update).toHaveBeenLastCalledWith(
+    mira,
+    { jobTitle: "Writer", note: "My words" },
+    { name: "Mira", organization: "Phone", note: "From my phone" },
+  );
+  expect(replace).toHaveBeenCalledOnce();
+});
+
+it("compares the latest typing after an edit collides during a slow save", async () => {
+  env.contact = person("mira", { name: "Mira", note: "Old" });
+  const view = await editor(375, "mira");
+  await fill(view.field("note"), "Mine");
+  const pending = Promise.withResolvers<void>();
+  mutations.update.mockReturnValueOnce(pending.promise);
+  await submit(view.form);
+  await fill(view.field("note"), "Still typing");
+  const error = new EditConflictError(["note"], theirs);
+  await act(async () => pending.reject(error));
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+  expect(alert(view)).toContain("compare your latest changes");
+  expect(view.field("note").value).toBe("Still typing");
+  mutations.update.mockRejectedValueOnce(error);
+  await submit(view.form);
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
+    "Yours: Still typing",
+  );
+  await click(dialogButton("Save mine"));
+  await settled();
+  expect(mutations.update).toHaveBeenLastCalledWith(
+    mira,
+    { note: "Still typing" },
+    { name: "Mira", note: "From my phone" },
+  );
+});
+
+it("keeps an accepted note exactly as the other device saved it", async () => {
+  const note = "  Keep the indentation\nSecond line  ";
+  env.contact = person("mira", { name: "Mira", note: "Old" });
+  const view = await editor(375, "mira");
+  await fill(view.field("note"), "From here");
+  await fill(view.field("jobTitle"), "Guide");
+  mutations.update.mockRejectedValueOnce(new EditConflictError(["note"], { name: "Mira", note }));
+  await submit(view.form);
+  await click(dialogButton("Use the other version"));
+  expect(view.field("note").value).toBe(note);
+  await submit(view.form);
+  expect(mutations.update).toHaveBeenLastCalledWith(
+    mira,
+    { jobTitle: "Guide" },
+    { name: "Mira", note },
+  );
+});
+
+it("doesn't send a birthday taken from elsewhere back over a later change", async () => {
+  env.contact = person("mira", { name: "Mira", birthday: "1990-04-21" });
+  const view = await editor(375, "mira");
+  await fill(part("year"), "1991");
+  await fill(view.field("note"), "Keep this");
+  mutations.update.mockRejectedValueOnce(
+    new EditConflictError(["birthday"], { name: "Mira", birthdayMonthDay: "--04-22" }),
+  );
+  await submit(view.form);
+  await click(dialogButton("Use the other version"));
+  expect(part("year").value).toBe("");
+  expect(part("day").value).toBe("22");
+  await submit(view.form);
+  expect(mutations.update).toHaveBeenLastCalledWith(
+    mira,
+    { note: "Keep this" },
+    { name: "Mira", birthdayMonthDay: "--04-22" },
+  );
+});
+
 it("keeps the form when the contact is deleted or can't be read meanwhile", async () => {
   env.contact = person("mira", { name: "Mira" });
   const view = await editor(375, "mira");
@@ -673,6 +824,69 @@ it("keeps the form when the contact is deleted or can't be read meanwhile", asyn
     expect(view.field("name").value).toBe("Mira Vance");
   }
   expect(alert(view)).toContain("This contact was deleted");
+});
+
+it.each([
+  375, 1280,
+])("saves a copy only when asked after a deletion, even if the old card returns at %spx", async (width) => {
+  const original = person("mira", {
+    name: "Mira",
+    note: "Old",
+    emails: ["mailto:mira@example.org"],
+    birthdayMonthDay: "--05-17",
+  });
+  const group = { url: `${BOOK}groups/family.ttl`, data: { name: "Family", members: [mira] } };
+  env.contact = original;
+  env.groups = [group];
+  const view = await editor(width, "mira");
+  await fill(view.field("note"), "Keep these directions");
+  env.contact = undefined;
+  env.groups = [{ ...group, data: { name: "Family", members: [] } }];
+  await view.render(h(ContactEditor, { contactRef: "mira" }));
+  await submit(view.form);
+  expect(mutations.update).not.toHaveBeenCalled();
+  expect(mutations.create).not.toHaveBeenCalled();
+  mutations.create.mockRejectedValueOnce(new ContactsWriteError(403, BOOK, null));
+  await click(view.button("Save as new contact"));
+  expect(alert(view)).toContain("You don't have access");
+  expect(view.field("note").value).toBe("Keep these directions");
+  const url = mutations.create.mock.calls[0]?.[1];
+  expect(url).toMatch(/\/people\/[\da-f-]+\.ttl$/);
+  expect(url).not.toBe(original.url);
+  env.contact = original;
+  await view.render(h(ContactEditor, { contactRef: "mira" }));
+  await submit(view.form);
+  expect(mutations.update).not.toHaveBeenCalled();
+  expect(mutations.create).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      name: "Mira",
+      note: "Keep these directions",
+      emails: ["mailto:mira@example.org"],
+      birthdayMonthDay: "--05-17",
+    }),
+    url,
+  );
+  expect(mutations.setLabel).toHaveBeenCalledExactlyOnceWith(
+    `${url}#this`,
+    `${group.url}#this`,
+    true,
+  );
+  expect(replace).toHaveBeenCalledOnce();
+});
+
+it("asks before discarding a change back to the original name during Save", async () => {
+  env.contact = person("mira", { name: "Mira" });
+  const view = await editor(375, "mira");
+  await fill(view.field("name"), "Mira Vance");
+  const pending = Promise.withResolvers<void>();
+  mutations.update.mockReturnValueOnce(pending.promise);
+  await submit(view.form);
+  await fill(view.field("name"), "Mira");
+  await act(async () => pending.resolve());
+  await click(view.button("Cancel"));
+  await click(dialogButton("Keep editing"));
+  expect(replace).not.toHaveBeenCalled();
+  expect(view.field("name").value).toBe("Mira");
 });
 
 it("renames a contact that holds an unusual number and email", async () => {
