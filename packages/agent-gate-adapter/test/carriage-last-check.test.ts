@@ -96,3 +96,93 @@ it("fences the default HTTP exchange after DNS and before transport dispatch", a
   expect(lastCheck).toHaveBeenCalledOnce();
   expect(transport.fetch).not.toHaveBeenCalled();
 });
+
+it.each([
+  ["an error for an unknown method", 404, { error: { code: -32601, message: "no" } }, " (-32601)"],
+  ["another error", 500, { error: { code: -32603, message: "no" } }, " (-32603)"],
+  ["an error whose code is a text", 404, { error: { code: "-32601", message: "no" } }, ""],
+  [
+    "an error beside an empty result (control)",
+    200,
+    { result: {}, error: { code: -32601, message: "no" } },
+    " (-32601)",
+  ],
+  ["an error for another request (control)", 404, { id: "other", error: { code: 1 } }, undefined],
+  ["a result (control)", 500, { result: {} }, undefined],
+])("takes %s in an HTTP answer for an uncertain send", async (_name, status, answer, expected) => {
+  const endpoint = "https://peer.example/a2a";
+  const out = {
+    id: "urn:message:refused",
+    toActor: "urn:agent:peer",
+    endpoints: [endpoint],
+    message: {},
+    wire: { format: "awp-unsigned-json/0.1", payload: "{}" },
+  } as unknown as OutboundMessage;
+  let outcome: string | undefined;
+  const rt = {
+    holdsForAgreementUnder: () => false,
+    principalControl: () => ({ stopped: false }),
+    transmit: async (_req: unknown, io: TransmissionIo) => {
+      outcome = await io
+        .send(out, () => {})
+        .then(
+          (sent) => sent.outcome,
+          (error: Error) => error.message,
+        );
+      return { status: "uncertain" };
+    },
+  } as unknown as AgentRuntime;
+  transport.fetch.mockImplementationOnce(
+    async () =>
+      new Response(JSON.stringify({ jsonrpc: "2.0", id: out.id, ...answer }), {
+        status,
+        headers: { "Content-Type": "application/json" },
+      }),
+  );
+  const carried = await peerCarriage({ kind: "a2a", actor: out.toActor as string, endpoint })(
+    rt,
+    out,
+  ).catch(() => "thrown");
+  // Only an error that the peer gave to this request is an answer to it.
+  if (expected === undefined) expect(outcome).toMatch(/correlate|JSON response/);
+  else expect(outcome).toBe(`Peer returned an error${expected}`);
+  expect(carried).toBe(expected === undefined ? "thrown" : "uncertain");
+});
+
+it.each([
+  "server/discover",
+  "tools/list",
+])("sends nothing when %s is answered with an error", async (method) => {
+  const endpoint = "https://peer.example/mcp";
+  const out = {
+    id: "urn:message:undiscovered",
+    toActor: "urn:agent:peer",
+    endpoints: [endpoint],
+    message: {},
+    wire: { format: "awp-unsigned-json/0.1", payload: "{}" },
+  } as unknown as OutboundMessage;
+  const transmit = vi.fn();
+  const rt = {
+    holdsForAgreementUnder: () => false,
+    principalControl: () => ({ stopped: false }),
+    transmit,
+  } as unknown as AgentRuntime;
+  const carry = peerCarriage(
+    {
+      kind: "mcp",
+      actor: out.toActor as string,
+      endpoint,
+      token: { resource: endpoint, issuer: "https://issuer.example", value: "synthetic" },
+    },
+    async (_url, frame) => {
+      const request = envelopeJson(frame.body) as { id: string; method: string };
+      const answer =
+        request.method === "server/discover" ? mcpDiscovery(request.id) : mcpToolList(request.id);
+      // A good result beside the error doesn't count either.
+      const failed = request.method === method && { error: { code: -32603, message: "no" } };
+      return { ...frame, body: envelopeBytes({ ...answer, ...failed } as never) };
+    },
+  );
+  await expect(carry(rt, out)).rejects.toThrow("Peer returned an error (-32603)");
+  expect(transmit).not.toHaveBeenCalled();
+});
