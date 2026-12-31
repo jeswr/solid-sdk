@@ -238,3 +238,100 @@ it("round trips a tagged name and an ordinary nickname in Turtle", async () => {
     language: "en",
   });
 });
+
+const org = "http://www.w3.org/ns/org#";
+// Resume in profile-pane 4.1.0. These links point back to the same card.
+const job = `
+  <#job> a solid:CurrentRole; org:member <#me>; vcard:role "Surveyor";
+    schema:description "Tide surveys.";
+    schema:startDate "2023-05-01"^^<http://www.w3.org/2001/XMLSchema#date>;
+    org:organization <#company>.
+  <#company> a schema:Corporation, vcard:Organization; schema:name "West Coast Maps";
+    schema:uri "https://maps.example.invalid/"; org:location "Bath".
+  <#past> a solid:PastRole; org:member <#me>; vcard:role "Clerk";
+    schema:endDate "2012-05-01"^^<http://www.w3.org/2001/XMLSchema#date>.
+`;
+describe("SolidOS Resume and Friends", () => {
+  it("reads and changes a job in place, leaving history, links and contact details alone", async () => {
+    const card = await parse(heading+job);
+    const before = [...card].filter(({subject, predicate}) =>
+      !(subject.value === doc+"#job" && predicate.value === vc+"role") &&
+      !(subject.value === doc+"#company" && predicate.value === schema+"name"),
+    );
+    const current = readEditableProfile(id,card);
+    expect(current).toMatchObject({role:"Surveyor", organisation:"West Coast Maps"});
+    applyEditableProfile(id,card,{...current, role:"Survey lead", organisation:"Severn Maps"});
+    expect(values(card, vc+"role",doc+"#job")).toEqual(["Survey lead"]);
+    expect(values(card, schema+"name",doc+"#company")).toEqual(["Severn Maps"]);
+    for (const quad of before) expect(card.has(quad)).toBe(true);
+    expect(card.size).toBe(before.length+2);
+  });
+
+  it("makes a linked current job for a new profile and keeps the Friends fields", async () => {
+    const card = await parse('<#me> a foaf:Person.');
+    const edit = {name:"Alice", role:"Surveyor", organisation:"West Coast Maps"};
+    applyEditableProfile(id,card,edit);
+    const memberships = [...card.match(null, namedNode(org+"member"), namedNode(id))];
+    expect(memberships).toHaveLength(1);
+    const member = memberships[0].subject.value;
+    expect(member.startsWith(doc+"#")).toBe(true);
+    expect(values(card, "http://www.w3.org/1999/02/22-rdf-syntax-ns#type", member)).toEqual([sol+"CurrentRole"]);
+    expect(values(card, vc+"role",member)).toEqual(["Surveyor"]);
+    const company = values(card, org+"organization",member)[0];
+    expect(company.startsWith(doc+"#")).toBe(true);
+    expect(values(card, schema+"name",company)).toEqual(["West Coast Maps"]);
+    expect(values(card,vc+"role")).toEqual(["Surveyor"]);
+    expect(values(card,vc+"organization-name")).toEqual(["West Coast Maps"]);
+    const count = card.size;
+    applyEditableProfile(id,card,edit);
+    expect(card.size).toBe(count);
+    applyEditableProfile(id,card,{...edit, role:"Lead",organisation:"Avon Maps"});
+    expect(values(card,vc+"role",member)).toEqual(["Lead"]);
+    expect(values(card,vc+"organization-name")).toEqual(["Avon Maps"]);
+    applyEditableProfile(id,card,{...edit, role:"",organisation:""});
+    expect(values(card,vc+"role",member)).toEqual([]);
+    expect(values(card,schema+"name",company)).toEqual([]);
+    expect(readEditableProfile(id,card)).toMatchObject({role:undefined,organisation:undefined});
+  });
+
+  it("reads the job before the card, but never overwrites a distinct direct field", async () => {
+    const card = await parse(heading+job+'<#me> vcard:role "Scholar"; vcard:organization-name "Society".');
+    const form = readEditableProfile(id, card);
+    expect(form).toMatchObject({role:"Surveyor",organisation:"West Coast Maps"});
+    applyEditableProfile(id,card,{...form,role:"Survey lead",organisation:"Avon Maps"});
+    expect(values(card,vc+"role")).toEqual(["Scholar"]);
+    expect(values(card,vc+"organization-name")).toEqual(["Society"]);
+  });
+
+  it("keeps a past job unchanged when an old card gains an employer", async () => {
+    const card = await parse(`<#me> vcard:role "Writer".
+      <#past> a solid:PastRole; org:member <#me>; vcard:role "Teacher".`);
+    applyEditableProfile(id,card,{name:"Alice",organisation:"Avon Books"});
+    expect(values(card,vc+"role",doc+"#past")).toEqual(["Teacher"]);
+    expect(readEditableProfile(id,card)).toMatchObject({role:"Writer",organisation:"Avon Books"});
+    expect([...card.match(null,namedNode(org+"member"),namedNode(id))]).toHaveLength(2);
+  });
+
+  it.each([
+    ["several employers", '<#job> org:organization <#second>.'],
+    ["a shared employer", '<#other> org:organization <#company>.'],
+    ["a public organisation", '<#company> solid:publicId <#organisation>. <#organisation> schema:name "University".'],
+    ["several members", '<#job> org:member <#other>.'],
+    ["several jobs", '<#other> org:member <#me>; vcard:role "Editor".'],
+  ])("does not guess when there are %s", async (_, extra) => {
+    const card = await parse(heading+job+extra);
+    const initial = [...card];
+    const form = readEditableProfile(id,card);
+    expect(() => applyEditableProfile(id,card,{...form,organisation:"Changed"})).toThrow();
+    expect(card.size).toBe(initial.length);
+    for (const quad of initial) expect(card.has(quad)).toBe(true);
+    applyEditableProfile(id,card,{...form,nickname:"Tess"});
+    expect(readEditableProfile(id,card).nickname).toBe("Tess");
+  });
+
+  it("does not edit a job on a remote subject or a shared node", async () => {
+    const card = await parse(heading+job.replace("<#job>","<https://elsewhere.example/#job>"));
+    expect(() => applyEditableProfile(id,card,{name:"Alice Beck",role:"Editor"})).toThrow();
+    expect(readEditableProfile(id,card).role).toBe("Surveyor");
+  });
+});

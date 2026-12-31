@@ -14,8 +14,7 @@
  *   - name        — `vcard:fn` + `foaf:name` (kept in step so both ecosystems read it)
  *   - nickname    — `vcard:nickname` + `foaf:nick`
  *   - photo       — `vcard:hasPhoto` (IRI)
- *   - role        — `vcard:role`
- *   - organisation— `vcard:organization-name`
+ *   - role, organisation — the current job in Resume, or the older direct vCard fields
  *   - pronouns    — Solid subject and object pronouns and the older free text
  *   - description — `vcard:note`
  *   - homepage    — `foaf:homepage` (IRI)
@@ -32,7 +31,8 @@
  * same read-modify-write discipline against the card.
  */
 import { isStrongEtag } from "@jeswr/pod-connectors/core/pod-writer-policy";
-import type { DatasetCore } from "@rdfjs/types";
+import { currentProfileJobs } from "@jeswr/solid-task-model/contacts";
+import type { DatasetCore, Term } from "@rdfjs/types";
 import { SetFrom, TermAs, TermFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
 import { freshRdf } from "./rdf-read.js";
@@ -41,6 +41,9 @@ import { writeResource } from "./pod-data.js";
 const FOAF = "http://xmlns.com/foaf/0.1/";
 const VCARD = "http://www.w3.org/2006/vcard/ns#";
 const SOLID = "http://www.w3.org/ns/solid/terms#";
+const ORG = "http://www.w3.org/ns/org#";
+const TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
+const ORG_NAME = "http://schema.org/name";
 
 /** Turtle prefixes for a readable profile document. */
 export const PROFILE_PREFIXES = {
@@ -131,6 +134,62 @@ export class ProfileCard extends TermWrapper {
   set organisation(v: string | undefined) {
     this.replace(`${VCARD}organization-name`, v);
   }
+
+  get employment() {
+    const jobs = currentProfileJobs(this.value, this.dataset);
+    const job = jobs[0];
+    return {
+      job, multiple: jobs.length > 1,
+      role: job?.role ?? job?.title ?? this.role,
+      organisation: job?.organizationName ?? this.organisation,
+    };
+  }
+
+  /** Resume uses an inverse membership. Friends reads the direct fields. */
+  editEmployment(edit: EditableProfile) {
+    const old = this.employment;
+    const role = "role" in edit ? clean(edit.role) : old.role;
+    const organisation = "organisation" in edit ? clean(edit.organisation) : old.organisation;
+    const changeRole = role !== clean(old.role);
+    const changeOrg = organisation !== clean(old.organisation);
+    if (!changeRole && !changeOrg) return;
+
+    const { job } = old;
+    const doc = profileDocUrl(this.value);
+    const local = (term: Term) =>
+      term.termType === "BlankNode" ||
+      (term.termType === "NamedNode" && term.value.startsWith(`${doc}#`) && term.value !== this.value);
+    const ambiguous = () => {
+      throw new Error("This job has other links. Edit it in SolidOS.");
+    };
+    if (old.multiple || (job && !local(job.membership))) ambiguous();
+    const newNode = () => DataFactory.namedNode(`${doc}#id-${crypto.randomUUID()}`);
+    const entry = new ProfileCard(job?.membership ?? newNode(), this.dataset, DataFactory);
+    const members = entry.terms(`${ORG}member`);
+    if (job && members.size !== 1) ambiguous();
+    const employers = entry.terms(`${ORG}organization`);
+    const employer = new ProfileCard(job?.organization ?? newNode(), this.dataset, DataFactory);
+    if (changeOrg && employers.size && (
+      employers.size !== 1 || !job?.organization || !local(job.organization) ||
+      this.dataset.match(null, null, job.organization).size !== 1 ||
+      employer.terms(`${SOLID}publicId`).size
+    )) ambiguous();
+
+    if (!job && role) {
+      members.add(DataFactory.namedNode(this.value));
+      entry.terms(TYPE).add(DataFactory.namedNode(`${SOLID}CurrentRole`));
+    }
+    if (changeRole || !job) entry.role = role;
+    if ((changeOrg || !job) && (job || role)) {
+      if (!employers.size && organisation) {
+        employers.add(employer as Term);
+        employer.terms(TYPE).add(DataFactory.namedNode(`${VCARD}Organization`));
+      }
+      employer.replace(ORG_NAME, organisation);
+    }
+    if (changeRole && (!job || this.role === old.role)) this.role = role;
+    if (changeOrg && (!job || this.organisation === old.organisation)) this.organisation = organisation;
+  }
   get pronouns(): string | undefined {
     const subject = this.displayed(`${SOLID}preferredSubjectPronoun`)?.value;
     const object = this.displayed(`${SOLID}preferredObjectPronoun`)?.value;
@@ -179,14 +238,15 @@ export function readEditableProfile(
   dataset: DatasetCore,
 ): EditableProfile {
   const card = new ProfileCard(webId, dataset, DataFactory);
+  const { role, organisation } = card.employment;
   // Name display follows the read fallback chain (vcard:fn → foaf:name) so the
   // form is pre-filled even on a card that only carries one of them.
   return {
     name: card.vcardFn ?? card.foafName ?? "",
     nickname: card.nickname,
     photo: card.photo,
-    role: card.role,
-    organisation: card.organisation,
+    role,
+    organisation,
     pronouns: card.pronouns,
     description: card.description,
     homepage: card.homepage,
@@ -205,6 +265,7 @@ export function applyEditableProfile(
   edit: EditableProfile,
 ): void {
   const card = new ProfileCard(webId, dataset, DataFactory);
+  card.editEmployment(edit);
   const name = clean(edit.name);
   const displayed = card.vcardFn ?? card.foafName;
   if (name !== clean(displayed)) {
@@ -212,7 +273,7 @@ export function applyEditableProfile(
     card.vcardFn = name;
   }
   for (const field of [
-    "nickname", "photo", "role", "organisation", "pronouns", "description", "homepage",
+    "nickname", "photo", "pronouns", "description", "homepage",
   ] as const) {
     if (field in edit && clean(card[field]) !== clean(edit[field])) card[field] = clean(edit[field]);
   }

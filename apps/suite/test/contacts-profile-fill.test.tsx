@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 import { serialize } from "@jeswr/rdf-serialize";
 import { Contact } from "@jeswr/solid-task-model/contacts";
 import { DataFactory, Parser, Store } from "n3";
@@ -1153,5 +1154,23 @@ describe("reading the picture of a profile", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+// mashlib 3.1.2, profile-pane 4.1.0 Resume, as saved on a CSS profile.
+describe("a job in a SolidOS profile", () => {
+  const entry = `<#job> a <http://www.w3.org/ns/solid/terms#CurrentRole>;
+      <http://www.w3.org/ns/org#member> <${ME}>; v:role "Surveyor";
+      <http://www.w3.org/ns/org#organization> <#company>.
+    <#company> a v:Organization;
+      <http://schema.org/name> "West Coast Maps"; <http://www.w3.org/ns/org#location> "Bath"`;
+
+  it("fills title and organisation from the linked job, leaving direct fields first", () => {
+    const found = read(`v:fn "Alice". ${entry}`);
+    expect(found).toMatchObject({ jobTitle: "Surveyor", organization: "West Coast Maps" });
+    expect(read(`v:title "Director"; v:organization-name "Company". ${entry}`)).toMatchObject({
+      jobTitle:"Director", organization:"Company",
+    });
+    expect(read(`v:fn "Alice". ${entry.replace("Surveyor", "a".repeat(201))}`).jobTitle).toBeUndefined();
   });
 });
