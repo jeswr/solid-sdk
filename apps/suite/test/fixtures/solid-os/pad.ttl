@@ -1,0 +1,25 @@
+# AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
+# Saved by mashlib 3.1.2 on CSS 7. Local server replaced with pod.example.
+@prefix : <https://pod.example/alice/Wetland%20diary/index.ttl#>.
+@prefix dc: <http://purl.org/dc/elements/1.1/>.
+@prefix pad: <http://www.w3.org/ns/pim/pad#>.
+@prefix sioc: <http://rdfs.org/sioc/ns#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+@prefix card: <https://pod.example/alice/profile/card#>.
+
+<#this> a pad:Notepad;
+    dc:author <../profile/card#me>;
+    dc:created "2026-12-30T23:39:08Z"^^xsd:dateTime;
+    dc:title "Shared Notes";
+    pad:next <#this_line0>;
+    <http://www.w3.org/2005/01/wf/flow#participation> <#id1798673949102>.
+<#this_line0> dc:author <../profile/card#me>;
+    pad:next <#id1798673959756>;
+    sioc:content "Wetland survey".
+<#id1798673949102> <http://www.w3.org/2005/01/wf/flow#participant> <../profile/card#me>;
+    <http://www.w3.org/2002/12/cal/ical#dtstart> "2026-12-30T23:39:09Z"^^xsd:dateTime;
+    <http://www.w3.org/ns/ui#backgroundColor> "#ccd4d8".
+<#id1798673959756> dc:author <../profile/card#me>;
+    pad:next <#this>;
+    sioc:content "A curlew on the bank";
+    pad:indent 1.
