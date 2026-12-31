@@ -17,7 +17,7 @@ import { type SigningKey, signCompact } from "../src/mechanisms/jws.js";
 import { signApproval } from "../src/mechanisms/mandate.js";
 import { LocalDocumentResolver } from "../src/mechanisms/organizations.js";
 import { unverifiedEvidenceClaim } from "../src/mechanisms/selective.js";
-import { TYP } from "../src/mechanisms/statements.js";
+import { signPrincipalInstruction, TYP } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { MessageNode } from "../src/model/message-nodes.js";
 import { SnapshotMemo } from "../src/model/store/state.js";
@@ -58,7 +58,13 @@ import { InboundRootResolver } from "../src/trust/roots/inbound.js";
 import { writeMessagePacket } from "../src/wire/message-packet.js";
 import { RecordedMessageRestore } from "../src/wire/recorded-message.js";
 import { deferred } from "./helpers/deferred.js";
-import { controlsFixture, operation, principal, required } from "./helpers/runtime-controls.js";
+import {
+  controlsFixture,
+  operation,
+  pausePoint,
+  principal,
+  required,
+} from "./helpers/runtime-controls.js";
 
 const delegated = { actor: WEB.bankAgent, onBehalfOf: WEB.bank };
 const from = { actor: WEB.bank, onBehalfOf: WEB.bank };
@@ -1657,7 +1663,11 @@ describe("trust roots for mandates", () => {
     expect(world.web.requests).toEqual([]);
   });
 
-  it.each(["ordinary", "changed document"])("checks a named approver (%s)", async (mode) => {
+  it.each([
+    "ordinary",
+    "changed document",
+    "stopped",
+  ])("checks a named approver (%s)", async (mode) => {
     const world = await TrustWorld.create();
     const f = await chainFixture(world);
     const changed = mode === "changed document";
@@ -1708,6 +1718,40 @@ describe("trust roots for mandates", () => {
       expect(await restarted.receive(await f.signed(next))).toMatchObject({
         reason: "representation-invalid",
       });
+      return;
+    }
+    if (mode === "stopped") {
+      const stop = await signPrincipalInstruction(f.ownerKey, {
+        type: "PrincipalInstruction",
+        action: "stop",
+        sequence: 1,
+        issuer: principal.party,
+        actor: principal.actor,
+        issuedAt: START,
+        validUntil,
+      });
+      const yes = await answer(world.key("robin"));
+      // A message that is being checked keeps the queue busy.
+      const begin = world.web.begin.bind(world.web);
+      const lookup = pausePoint();
+      vi.spyOn(world.web, "begin").mockImplementationOnce((sender) => {
+        const made = begin(sender);
+        return {
+          ...made,
+          async document(address) {
+            await lookup.here();
+            return made.document(address);
+          },
+        };
+      });
+      const received = runtime.receive(f.wire);
+      const submitted = runtime.submitOrganisationApproval(yes);
+      const stopped = await lookup.during(() => runtime.stop(stop));
+      await received;
+      const { length } = world.web.requests;
+      expect(await submitted).toMatchObject({ reason: "stopped-by-principal", outbound: [] });
+      expect(world.web.requests).toHaveLength(length);
+      expect(await stopped()).toMatchObject({ disposition: "local" });
       return;
     }
     expect(await submit(world.key("bank"))).toMatchObject({ reason: "unknown-key" });

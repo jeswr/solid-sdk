@@ -1044,6 +1044,9 @@ export class RejectError extends Error {
   }
 }
 
+/** A stop reached a lookup for something this agent wants to send or use. */
+class StoppedLookup extends Error {}
+
 export class UnsupportedHostAgreementVersion extends Error {
   constructor() {
     super("This host does not support version 0.2 of the agreement rules yet.");
@@ -2132,8 +2135,10 @@ export class AgentRuntime {
         checkRootLookup: (begins) => {
           this.assertOpen();
           this.throwIfSnapshotNotSynced();
-          // A stopped agent looks nothing up for a message that comes in.
-          if (begins && this.stopped && this.inboundWindows) {
+          // A stopped agent asks no further address.
+          if (!begins || !this.stopped) return;
+          if (this.ownLookup) throw new StoppedLookup();
+          if (this.inboundWindows) {
             const detail = "The principal stopped the agent.";
             if (this.admission) this.reject("stopped-by-principal", detail);
             throw new RejectError("stopped-by-principal", detail);
@@ -3211,6 +3216,29 @@ export class AgentRuntime {
       .sort((a, b) => Date.parse(a) - Date.parse(b))[0];
   }
 
+  /** Whether the lookup under way is for a recipient or for the proof of an answer, not for a message
+   * that comes in. */
+  private ownLookup = false;
+
+  /** Look something up that this agent needs itself. A stop ends it before the next fetch. */
+  private async lookUpOwn<T>(run: () => Promise<T>): Promise<T | "stopped-by-principal"> {
+    this.ownLookup = true;
+    try {
+      return await run();
+    } catch (error) {
+      if (error instanceof StoppedLookup) return "stopped-by-principal";
+      throw error;
+    } finally {
+      this.ownLookup = false;
+    }
+  }
+
+  /** The release that asked records the stop. */
+  private async refreshRecipient(): Promise<void> {
+    const roots = this.outboundRoots;
+    if (roots && !this.stopped) await this.lookUpOwn(() => roots.refresh());
+  }
+
   private get stopped(): boolean {
     return this.state.principalControl?.stopped === true || this.waitingStops.size > 0;
   }
@@ -3370,7 +3398,8 @@ export class AgentRuntime {
     at: string,
   ): void {
     this.state.principalControl = control;
-    const pending: UnfinishedStop = { ...applied, verification, at: this.stopArrivedAt() ?? at };
+    const arrived = this.inbound.roots && this.stopArrivedAt();
+    const pending: UnfinishedStop = { ...applied, verification, at: arrived ?? at };
     this.setDomain(UNFINISHED_STOP_KEY, pending as unknown as Json);
     for (const stop of stops) this.waitingStops.delete(stop);
     this.saveState();
@@ -17978,14 +18007,16 @@ export class AgentRuntime {
     if (this.stopped)
       throw new RejectError("stopped-by-principal", "A stopped agent looks nobody up.");
     const roots = this.outboundRoots!;
-    const reason = await roots.prepare(
-      intent.conversation,
-      { party: intent.recipient },
-      intent.operation,
-      intent.purpose,
-      this.releaseEvidence(),
-      intent.recipient,
-      "party",
+    const reason = await this.lookUpOwn(() =>
+      roots.prepare(
+        intent.conversation,
+        { party: intent.recipient },
+        intent.operation,
+        intent.purpose,
+        this.releaseEvidence(),
+        intent.recipient,
+        "party",
+      ),
     );
     if (
       reason ||
@@ -17993,7 +18024,9 @@ export class AgentRuntime {
     )
       throw new RejectError(
         reason ?? "approval-mismatch",
-        "The effect recipient is not established.",
+        reason === "stopped-by-principal"
+          ? "The principal stopped the agent."
+          : "The effect recipient is not established.",
       );
     return roots.bind(intent);
   }
@@ -18024,7 +18057,11 @@ export class AgentRuntime {
   ): Promise<OutboundMessage[]> {
     // The release records the stop.
     if (this.outboundRoots && !this.stopped) {
-      const intent = await this.prepareEffect(plan.intent);
+      const intent = await this.prepareEffect(plan.intent).catch((error) => {
+        if (error instanceof RejectError && error.reason === "stopped-by-principal")
+          return plan.intent;
+        throw error;
+      });
       plan = { ...plan, intent };
     }
     return this.evaluated(actionDigest(plan.intent), () =>
@@ -18303,7 +18340,7 @@ export class AgentRuntime {
       payment?.release("source-not-authoritative");
       return refused(authorityRefusal ?? "source-not-authoritative");
     }
-    if (this.outboundRoots && !this.stopped) await this.outboundRoots.refresh();
+    await this.refreshRecipient();
     let checked: ReturnType<AgentRuntime["finalEffectCheck"]>;
     try {
       checked = this.finalEffectCheck(plan, planned, authorization, recordContent);
@@ -21739,13 +21776,16 @@ export class AgentRuntime {
       [],
       { purpose, actions: [operation], claimTypes: [] },
     );
-    const verified = await proofs.verify(
-      jws,
-      ORGANISATION_APPROVAL_TYP,
-      organisationApprovalSchema,
-      hint.signer,
-      named ? "party" : "issuer",
+    const verified = await this.lookUpOwn(() =>
+      proofs.verify(
+        jws,
+        ORGANISATION_APPROVAL_TYP,
+        organisationApprovalSchema,
+        hint.signer,
+        named ? "party" : "issuer",
+      ),
     );
+    if (verified === "stopped-by-principal") return reject(verified);
     const failure = proofs.current();
     if (failure) return reject(failure);
     const approval = verified.payload;
@@ -22399,15 +22439,18 @@ export class AgentRuntime {
           const pending = this.state.pending[verified.approval.actionDigest];
           const conv = pending && this.state.conversations[pending.conversation];
           if (!pending || !pending.intent.recipientKey) return this.unsupportedRoots();
-          if (verified.approval.decision === "approve") {
+          // Once the agent is stopped, only the step below still refuses the answer and records it.
+          if (verified.approval.decision === "approve" && !this.stopped) {
             const cont = pending.continuation as unknown as Continuation;
             if (cont.type === "effect") {
               try {
                 await this.prepareEffect(pending.intent);
               } catch (error) {
                 if (!(error instanceof RejectError)) throw error;
-                this.outbound.refuseRecipient(pending.intent, error.reason);
-                return this.result("rejected", { reason: error.reason, outbound: [] });
+                if (error.reason !== "stopped-by-principal") {
+                  this.outbound.refuseRecipient(pending.intent, error.reason);
+                  return this.result("rejected", { reason: error.reason, outbound: [] });
+                }
               }
             } else if (!conv) return this.unsupportedRoots();
             else {
@@ -22432,12 +22475,19 @@ export class AgentRuntime {
                         ? { kind: cont.type, body: cont }
                         : undefined;
               if (!payload) return this.unsupportedRoots();
-              await this.prepareRecipient(conv, pending.intent, evidence, payload);
+              try {
+                await this.prepareRecipient(conv, pending.intent, evidence, payload);
+              } catch (error) {
+                const stopped =
+                  error instanceof MessageReleaseError &&
+                  error.result.reason === "stopped-by-principal";
+                if (!stopped) throw error;
+              }
             }
             if (actionDigest(pending.intent) !== pending.actionDigest)
               return this.result("rejected", { reason: "approval-mismatch", outbound: [] });
             const result = this.outboundRoots!.current();
-            if (result?.verdict !== "pass") {
+            if (result?.verdict !== "pass" && !this.stopped) {
               const reason = result?.reason ?? "lookup-failed";
               this.outbound.refuseRecipient(pending.intent, reason);
               return this.result("rejected", { reason, outbound: [] });
@@ -23591,10 +23641,13 @@ export class AgentRuntime {
   ) {
     const roots = this.outboundRoots!;
     const subject = "id" in payload ? String(payload.id) : intent ? actionDigest(intent) : conv.id;
-    if (this.outbound.stopBoundary(subject, conv.id))
-      throw new MessageReleaseError(
-        this.result("rejected", { reason: "stopped-by-principal", outbound: [] }),
-      );
+    const stopHere = () => {
+      if (this.outbound.stopBoundary(subject, conv.id))
+        throw new MessageReleaseError(
+          this.result("rejected", { reason: "stopped-by-principal", outbound: [] }),
+        );
+    };
+    stopHere();
     const operation = intent?.operation ?? this.operationOf(conv);
     const purpose = intent?.purpose ?? this.purposeOf(conv.id);
     const party = conv.peer.party ?? conv.peer.actor;
@@ -23609,16 +23662,19 @@ export class AgentRuntime {
       (intent && (intent.recipient !== party || intent.conversation !== conv.id));
     const reason = mismatch
       ? "sender-key-mismatch"
-      : await roots.prepare(
-          conv.id,
-          address,
-          operation,
-          purpose,
-          this.releaseEvidence(evidence),
-          intent?.recipient,
-          "actor",
-          { ...payload, ...this.releaseContent(conv, payload.body, payload.kind) },
+      : await this.lookUpOwn(() =>
+          roots.prepare(
+            conv.id,
+            address,
+            operation,
+            purpose,
+            this.releaseEvidence(evidence),
+            intent?.recipient,
+            "actor",
+            { ...payload, ...this.releaseContent(conv, payload.body, payload.kind) },
+          ),
         );
+    if (reason === "stopped-by-principal") stopHere();
     if (reason) throw new MessageReleaseError(this.result("rejected", { reason, outbound: [] }));
     if (intent?.recipientKey && !roots.matches(intent)) {
       const refusal = roots.current()?.reason ?? "approval-mismatch";
@@ -25167,7 +25223,7 @@ export class AgentRuntime {
       const reason = stopped ? "stopped-by-principal" : "record-unavailable";
       throw new MessageReleaseError(this.result("rejected", { reason, outbound: [] }));
     }
-    if (this.outboundRoots && !this.stopped) await this.outboundRoots.refresh();
+    await this.refreshRecipient();
     const waitFailure = recheckBindings(message);
     if (waitFailure) refuseBinding(waitFailure.reason, waitFailure.path);
     const signing = cfg.integrity;
@@ -25960,7 +26016,7 @@ export class AgentRuntime {
           }
           throw new MessageReleaseError(this.result("rejected", { ...failure, outbound: [] }));
         }
-        if (this.outboundRoots && !this.stopped) await this.outboundRoots.refresh();
+        await this.refreshRecipient();
         if (withdrawal) await refuseStagedRelease(releaseRefusal(entry));
       }
       if (pointers) refuseRelease(releaseRefusal(entry));

@@ -7,7 +7,7 @@ import { syncBuiltinESMExports } from "module";
 import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 import { digestContent, digestOf } from "../src/core/canonical.js";
 import type { AnyMessage } from "../src/core/types.js";
@@ -15,6 +15,7 @@ import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { mandateOf, permit } from "../src/fixtures/credentials.js";
 import type { GateContext } from "../src/gates/common.js";
 import { signCompact } from "../src/mechanisms/jws.js";
+import * as mandates from "../src/mechanisms/mandate.js";
 import { signApproval } from "../src/mechanisms/mandate.js";
 import { signPrincipalInstruction, TYP } from "../src/mechanisms/statements.js";
 import { MessageNode } from "../src/model/message-nodes.js";
@@ -537,6 +538,195 @@ describe("outbound trust roots", () => {
     expect(await f.approve()).toMatchObject({ reason: "lookup-failed", outbound: [] });
     f.world.web.outage(WEB.register, undefined);
     expect((await f.approve()).outbound).toHaveLength(1);
+  });
+
+  const stop = (f: Awaited<ReturnType<typeof fixture>>) =>
+    signPrincipalInstruction(f.receiver.ownerKey, {
+      type: "PrincipalInstruction",
+      action: "stop",
+      sequence: 1,
+      issuer: principal.party,
+      actor: principal.actor,
+      issuedAt: f.world.at,
+      validUntil: later(f.world.at, 7200),
+    });
+  /** The first document of the next lookup waits. */
+  const pauseLookup = ({ web }: TrustWorld) => {
+    const begin = web.begin.bind(web);
+    const lookup = pausePoint();
+    vi.spyOn(web, "begin").mockImplementationOnce((sender) => {
+      const made = begin(sender);
+      return {
+        ...made,
+        async document(address) {
+          const result = await made.document(address);
+          await lookup.here();
+          return result;
+        },
+      };
+    });
+    return lookup;
+  };
+
+  const task = (adapter: string, id = "urn:task:effect") => ({
+    taskId: id,
+    kind: "catalogue",
+    plan: {
+      key: id,
+      adapter,
+      activityType: "catalogue",
+      params: {},
+      intent: {
+        action: "use" as const,
+        target: operation.id,
+        operation: operation.id,
+        purpose: PURPOSE,
+        recipient: WEB.bank,
+        conversation: id,
+        parameters: {},
+      },
+    },
+  });
+
+  it.each([
+    ["message", "before the lookup"],
+    ["message", "during the lookup"],
+    ["effect", "before the lookup"],
+    ["effect", "during the lookup"],
+  ])("records a signed yes about a %s when a stop is verified %s", async (about, when) => {
+    const f = await fixture(true);
+    const execute = vi.fn();
+    const adapter = { id: "urn:adapter:catalogue", execute, reconcile: vi.fn() };
+    const agent = about === "effect" ? await f.make({ effects: [adapter] }) : f.runtime;
+    const asked = about === "effect" ? await agent.runTask(task(adapter.id)) : await f.start();
+    expect(asked.pendingApproval).toBeDefined();
+    const requests = f.world.web.requests.length;
+    const instruction = await stop(f);
+    let pause: ReturnType<typeof pausePoint>;
+    if (when === "during the lookup") pause = pauseLookup(f.world);
+    else {
+      pause = pausePoint();
+      const verify = mandates.verifyApproval;
+      let calls = 0;
+      const spy = vi.spyOn(mandates, "verifyApproval");
+      onTestFinished(() => spy.mockRestore());
+      spy.mockImplementation(async (...args) => {
+        calls += 1;
+        // The first call belongs to the preflight.
+        if (calls === 2) await pause.here();
+        return verify(...args);
+      });
+    }
+    const answered = f.approve(agent);
+    const stopped = await pause.during(() => agent.stop(instruction));
+    expect(await answered).toMatchObject({ reason: "stopped-by-principal", outbound: [] });
+    expect(await stopped()).toMatchObject({ disposition: "local" });
+    expect(f.world.web.requests).toHaveLength(requests + (when === "during the lookup" ? 1 : 0));
+    const rows = f.ledger.entries().map(({ record }) => record);
+    expect(rows.filter(({ type }) => type === "approval-refused")).toMatchObject([
+      { decision: "approve", reason: "stopped-by-principal" },
+    ]);
+    expect(f.store.load().usedApprovals).toEqual({});
+    expect(f.store.load().outbox).toEqual({});
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it("runs no effect when a stop is verified while its recipient is looked up", async () => {
+    const f = await fixture();
+    const execute = vi.fn();
+    const adapter = { id: "urn:adapter:catalogue", execute, reconcile: vi.fn() };
+    const agent = await f.make({ effects: [adapter] });
+    const instruction = await stop(f);
+    const lookup = pauseLookup(f.world);
+    const run = agent.runTask(task(adapter.id));
+    const stopped = await lookup.during(() => agent.stop(instruction));
+    expect((await run).effect?.status).not.toBe("completed");
+    await stopped();
+    expect(execute).not.toHaveBeenCalled();
+    expect(f.world.web.requests).toHaveLength(1);
+    const rows = f.ledger.entries().map(({ record }) => record);
+    expect(rows.filter(({ type }) => type === "action-stopped")).toHaveLength(1);
+  });
+
+  it("asks no further address for a recipient once a stop is verified", async () => {
+    const f = await fixture();
+    const instruction = await stop(f);
+    const lookup = pauseLookup(f.world);
+    const started = f.start();
+    const stopped = await lookup.during(() => f.runtime.stop(instruction));
+    expect(await started).toMatchObject({ reason: "stopped-by-principal", outbound: [] });
+    await stopped();
+    expect(f.world.web.requests).toHaveLength(1);
+    const rows = f.ledger.entries().map(({ record }) => record);
+    expect(rows.filter(({ type }) => type === "action-stopped")).toHaveLength(1);
+  });
+
+  it("asks no further address in the second lookup of a release once a stop is verified", async () => {
+    let waiting = false;
+    let lookup: ReturnType<typeof pausePoint> | undefined;
+    let first = 0;
+    const reached = deferred();
+    const f = await fixture(false, 16, async () => {
+      if (waiting) {
+        waiting = false;
+        f.world.pass(10);
+        f.world.accept(root);
+        first = f.world.web.requests.length;
+        lookup = pauseLookup(f.world);
+        reached.resolve();
+      }
+      return true;
+    });
+    f.world.accept({ ...root, expiresAt: later(START, 10) });
+    const instruction = await stop(f);
+    waiting = true;
+    const started = f.start();
+    await reached.promise;
+    const stopped = await required(lookup).during(() => f.runtime.stop(instruction));
+    expect(await started).toMatchObject({ reason: "stopped-by-principal", outbound: [] });
+    await stopped();
+    expect(f.world.web.requests).toHaveLength(first + 1);
+    expect(f.store.load().outbox).toEqual({});
+  });
+
+  it("dates a stop from its arrival, also for a question that ends meanwhile", async () => {
+    const f = await fixture(true);
+    const ledger = new MemoryLedger();
+    const store = new MemoryStateStore();
+    const runtime = await f.make({ ledger, store, recordPolicy: { period: "P30D" } });
+    const start = (peer: Peer) =>
+      runtime.startInvocation({
+        peer,
+        operation,
+        input: {},
+        basis: { kind: "public" },
+        purpose: PURPOSE,
+        models: [],
+        configuration: CONFIG_ED25519,
+        discover: false,
+      });
+    expect((await start(bank)).pendingApproval).toBeDefined();
+    const stoppedAt = f.world.at;
+    const instruction = await stop(f);
+    // Another start keeps the queue busy.
+    const turn = pauseLookup(f.world);
+    const busy = start(robin);
+    const stopped = await turn.during(async () => {
+      const result = runtime.stop(instruction);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(runtime["waitingStops"].size).toBe(1);
+      f.world.pass(30 * 86_400);
+      return result;
+    });
+    await busy;
+    expect(await stopped()).toMatchObject({ disposition: "local" });
+    const rows = ledger.entries().map(({ record }) => record);
+    expect(rows.filter(({ type }) => type === "question-dropped")).toMatchObject([
+      { reason: "stopped-by-principal" },
+    ]);
+    expect(rows.filter(({ type }) => type === "principal-instruction")).toMatchObject([
+      { action: "stop", at: stoppedAt },
+    ]);
   });
 
   const statement = async (w: TrustWorld) => ({

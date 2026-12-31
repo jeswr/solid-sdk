@@ -823,11 +823,45 @@ it("announces each instruction in the order of the queue", async () => {
   const runtime = await f.make();
   const resume = await f.instruction("resume", 2);
   const stop = await f.instruction("stop", 1);
-  const results = await Promise.all([runtime.resume(resume), runtime.stop(stop)]);
+  const turn = pausePoint();
+  const busy = runtime["exclusive"](() => turn.here());
+  const both = await turn.during(async () => {
+    const results = Promise.all([runtime.resume(resume), runtime.stop(stop)]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(runtime["waitingStops"].size).toBe(1);
+    return results;
+  });
+  await busy;
+  const results = await both();
   expect(results.map(({ disposition }) => disposition)).toEqual(["local", "rejected"]);
   expect(applied(f.ledger)).toEqual(["resume 2"]);
   expect(f.trace.events().filter((event) => event.kind === "principal-instruction")).toHaveLength(
     1,
   );
   expect(runtime.principalControl()).toMatchObject({ stopped: false, sequence: 2 });
+});
+
+it("applies a stop when its turn comes, also to a question that ends meanwhile", async () => {
+  const f = await controlsFixture(true, false);
+  const runtime = await f.make({ recordPolicy: { period: "P30D" } });
+  expect((await f.start(runtime)).pendingApproval).toBeDefined();
+  const stop = await f.instruction("stop", 1);
+  const turn = pausePoint();
+  const busy = runtime["exclusive"](() => turn.here());
+  const stopped = await turn.during(async () => {
+    const result = runtime.stop(stop);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(runtime["waitingStops"].size).toBe(1);
+    f.advance(30 * 86_400_000);
+    return result;
+  });
+  await busy;
+  expect(await stopped()).toMatchObject({ disposition: "local" });
+  const rows = f.ledger.entries().map(({ record }) => record);
+  expect(rows.filter(({ type }) => type === "question-dropped")).toMatchObject([
+    { reason: "expired" },
+  ]);
+  expect(rows.filter(({ type }) => type === "principal-instruction")).toMatchObject([
+    { action: "stop", at: f.now().toISOString() },
+  ]);
 });
