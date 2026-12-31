@@ -167,28 +167,12 @@ describe("CF-7 gate runs", () => {
     expect(judged([message("a", "accept", { proposal: "another" }), ...held])).toEqual([
       "case-facts",
     ]);
+    // Whether the first one still waits is not judged from these messages.
     const closed = run("a", first, check("source", "fail", "source-unknown"), {
       ...decision("fail"),
       outcome: "refuse",
     } as OutlineEntry);
-    expect(judged([waiting, ...closed])).toEqual(["case-facts"]);
-    // An answer is bound by what it replies to. The digests and references in it are other facts.
-    const out = (kind: string, inReplyTo: string, ref: string) =>
-      message("r", kind, { ref }, "message-out", inReplyTo);
-    for (const kind of ["receipt", "refuse"])
-      expect(judged([waiting, ...held, out(kind, "a", "sha-256:x")])).toEqual(["case-facts"]);
-    expect(judged([waiting, ...held, out("receipt", "z", "a")])).toEqual([]);
-    expect(judged([waiting, ...held, out("indeterminate", "a", "a")])).toEqual([]);
-    // The end of the hold is a decision of its own, which may give only its verdict.
-    const [end] = run("a", { ...decision("fail"), reason: "approval-denied" });
-    expect(judged([waiting, ...held, { ...end, gateRun: 3 } as OutlineEntry])).toEqual([
-      "case-facts",
-    ]);
-    // A repeat of the first one gets a provisional answer too, and it still waits.
-    const repeated = run("a", first, waits, { ...decision("fail"), reason: "missing-context" });
-    expect(
-      judged([waiting, ...held, ...repeated.map((entry) => ({ ...entry, gateRun: 3 }))]),
-    ).toEqual([]);
+    expect(judged([waiting, ...closed])).toEqual([]);
     // Another acceptance without its proposal may be the one that waits.
     expect(judged([message("a", "accept", {}), ...held])).toEqual([]);
     expect(

@@ -610,8 +610,6 @@ export function transition(
       if (!request || request.by === by || request.delivered) {
         return fail("protocol-violation", "delivery does not answer an outstanding peer request");
       }
-      if (request.replacementUntil && Date.parse(request.replacementUntil) <= Date.parse(event.at))
-        return fail("expired", "delivery replacement window expired");
       if (
         request.operation.id !== message.body.operation.id ||
         request.operation.version !== message.body.operation.version
@@ -627,6 +625,11 @@ export function transition(
           : basis.kind === "invocation" && basis.invocation === message.body.ref;
       if (!basisMatches)
         return fail("protocol-violation", "delivery basis differs from the recorded request");
+      // A correction answers the challenge that opened the request again (CORE-M-11).
+      if (request.replacementChallenge && message.inReplyTo !== request.replacementChallenge)
+        return fail("protocol-violation", "the correction does not answer the challenge");
+      if (request.replacementUntil && Date.parse(request.replacementUntil) <= Date.parse(event.at))
+        return fail("expired", "delivery replacement window expired");
       if (phase === "invoked") {
         if (message.body.ref !== state.invocation) {
           return fail("protocol-violation", "delivery does not answer the invocation");

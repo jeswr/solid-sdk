@@ -240,7 +240,12 @@ export function observations(trace: Trace): Observations {
       );
       const [only] = about;
       const { id, kind, body } = only?.message ?? {};
-      if (about.length === 1 && only?.waits && isWait(recorded.kind, recorded.body.reason)) {
+      if (
+        about.length === 1 &&
+        only?.waits &&
+        recorded.inReplyTo === recorded.body.ref &&
+        isWait(recorded.kind, recorded.body.reason)
+      ) {
         provisional.add(identity(event, recorded));
         continue;
       }

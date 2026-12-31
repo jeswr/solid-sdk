@@ -172,27 +172,11 @@ const endsRun = (gate: Gate, check?: string, verdict?: string) =>
 const caseOf = (gate: Gate, check?: string, verdict?: string) =>
   gate.cases.find((item) => item.check === check && item.verdict === verdict);
 
-/** Whether the trace shows that the agent has decided on this message for good. */
-function decidedOn(own: readonly Entry[], id: string | undefined, provisional: string) {
-  return own.some((event) => {
-    if (event.kind === "message-out" && event.packet) {
-      const header = event.packet.layers.header?.raw as { inReplyTo?: unknown } | undefined;
-      // The provisional answer to a repeat is an `indeterminate`.
-      return ["receipt", "refuse"].includes(event.packet.kind) && header?.inReplyTo === id;
-    }
-    if (event.kind !== "decision" || event.part !== "inbound-gate" || event.messageId !== id)
-      return false;
-    return (
-      event.reason !== provisional &&
-      ["refuse", "ask-more", "fail"].includes(String(event.outcome ?? event.verdict))
-    );
-  });
-}
-
-/** What the trace shows against the case: the kind of the message, or that nothing was waiting.
- * Where it leaves out the message or what came before, there is nothing to report. */
+/** What the messages of the trace show against the case: the kind of the message, or that no other
+ * one has the same member. Whether that other one still waits is not judged here, and where the
+ * trace leaves out the message or what came before, there is nothing to report. */
 function contradicts(
-  { reason, waitsBehind: { kind, member } }: VerdictCase,
+  { waitsBehind: { kind, member } }: VerdictCase,
   earlier: readonly Entry[],
   { agent, messageId }: Entry,
 ): string | undefined {
@@ -218,11 +202,9 @@ function contradicts(
     others.some((other) => memberOf(other) === undefined)
   )
     return undefined;
-  const same = others.filter((other) => memberOf(other) === value);
-  if (same.length === 0) return `no earlier ${kind} has the same ${member}`;
-  return same.every(({ id }) => decidedOn(own, id, reason))
-    ? `every earlier ${kind} with this ${member} has been decided`
-    : undefined;
+  return others.some((other) => memberOf(other) === value)
+    ? undefined
+    : `no earlier ${kind} has the same ${member}`;
 }
 
 export interface Violation {

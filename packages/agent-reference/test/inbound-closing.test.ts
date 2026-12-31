@@ -587,6 +587,30 @@ it("names the missing agreement before the message limit", async () => {
   expect(verdicts).toEqual([["fail", "no-agreement"]]);
 });
 
+it("names the round limit before the message limit", async () => {
+  const f = await controlsFixture();
+  const offer = f.message(1).id;
+  const rounds = DEFAULT_LIMITS.maxProposalRounds;
+  const { result, verdicts } = await misfits(
+    () => proposal(rounds + 1, {}, { counters: offer }),
+    ongoing,
+    (runtime) => {
+      const [conv] = Object.values(runtime["state"].conversations);
+      runtime["state"].conversations[conv!.id] = {
+        ...conv!,
+        configuration: CONFIG_ED25519,
+        phase: "negotiating",
+        operation,
+        messageCount: DEFAULT_LIMITS.maxMessagesPerConversation,
+        openProposal: { id: offer, by: "self", round: rounds, termsDigest: digestOf({}) } as never,
+      };
+    },
+  );
+  // The proposal fits the conversation, and the profile's own limit refuses it.
+  expect(verdicts).toEqual([["pass", "fits-conversation"]]);
+  expect(result).toMatchObject({ reason: "round-limit" });
+});
+
 it.each([
   ["in time", 1, [["pass", "fits-conversation"]]],
   ["after its deadline", 0, [["fail", "expired"]]],
@@ -745,6 +769,50 @@ it.each([
         invocation: request,
         requests: { [request]: { operation, basis: { kind: "public" }, by: "self" } },
         history: [{ id: request, kind: "invoke", direction: "out", phaseAfter: "invoked" }],
+      };
+    },
+  );
+  expect(verdicts).toEqual([verdict]);
+});
+
+it.each([
+  ["the challenge in time", "urn:test:challenge", 60_000, ["pass", "fits-conversation"]],
+  ["the challenge too late", "urn:test:challenge", -1, ["fail", "expired"]],
+  ["the request in time", "urn:test:request", 60_000, ["fail", "protocol-violation"]],
+  ["the request too late", "urn:test:request", -1, ["fail", "protocol-violation"]],
+] as const)("checks a correction that answers %s", async (_, inReplyTo, left, verdict) => {
+  const request = "urn:test:request";
+  const { verdicts } = await misfits(
+    () => ({
+      kind: "deliver",
+      inReplyTo,
+      body: {
+        ref: request,
+        operation,
+        basis: { kind: "invocation", invocation: request },
+        output: {},
+      },
+    }),
+    (f) => ({ ...ongoing(f), role: "initiator" }),
+    (runtime) => {
+      const [conv] = Object.values(runtime["state"].conversations);
+      const step = (id: string, kind: "invoke" | "challenge") =>
+        ({ id, kind, direction: "out", phaseAfter: "invoked" }) as const;
+      runtime["state"].conversations[conv!.id] = {
+        ...conv!,
+        phase: "invoked",
+        operation,
+        invocation: request,
+        requests: {
+          [request]: {
+            operation,
+            basis: { kind: "public" },
+            by: "self",
+            replacementUntil: new Date(Date.parse(runtime["now"]()) + left).toISOString(),
+            replacementChallenge: "urn:test:challenge",
+          },
+        },
+        history: [step(request, "invoke"), step("urn:test:challenge", "challenge")],
       };
     },
   );

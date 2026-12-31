@@ -21,6 +21,10 @@ suite's full document digest, including after restart. Every scenario packet inc
 the document and its RDF graph. See `ENGINE-REPORT.md` and `RDF-PIPELINE-STATUS.json` for exact limits, completed
 parts, remaining boundaries and validation results.
 
+The engine follows Answerable Core as [`conformance/01-core.json`](conformance/01-core.json) records it,
+clause by clause: a row marked `partly` or `not-met` names what is still missing. The list of checks 0.2
+and the reason codes 0.2 are implemented, and an agent uses them only when its configuration selects them.
+
 The reference agent runtime of the accountable agent architecture. It began as the September
 pilot runtime lifted from `@jeswr/personal-agent/pilot`, and now executes profile/scenario
 data through the same checked runtime:
