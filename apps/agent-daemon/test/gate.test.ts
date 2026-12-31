@@ -4,7 +4,7 @@ import { CONFIG_ED25519, PILOT_PROFILE } from "@jeswr/agent-reference";
 import { Cast, craftSigned, mandateOf } from "@jeswr/agent-reference/scenarios/common";
 import { BASELINE } from "@jeswr/agent-reference/suites/baseline";
 import { describe, expect, it, vi } from "vitest";
-import { createGate, type StoredVerdict, storedVerdict } from "../src/gate.js";
+import { createGate, inboundDecision, type StoredVerdict, storedVerdict } from "../src/gate.js";
 
 it.each([
   false,
@@ -232,4 +232,17 @@ it("keeps a refusal for the sender's rate only until the window ends", async () 
   expect(await send()).toMatchObject({ outcome: "admitted", messageId: "urn:test:message" });
   expect(await send()).toMatchObject({ outcome: "admitted", messageId: "urn:test:message" });
   expect(receive).toHaveBeenCalledTimes(2);
+});
+
+it("gives a peer the code that is meant for it, not the owner's own reason", () => {
+  for (const disposition of ["accepted", "rejected"] as const)
+    expect(
+      inboundDecision({
+        disposition,
+        reason: "limit-exceeded",
+        peerReason: "not-authorised",
+        outbound: [],
+        decisions: [],
+      }),
+    ).toEqual({ outcome: "refused", reason: "not-authorised" });
 });

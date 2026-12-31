@@ -479,6 +479,27 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
     expect(loopbackEndpoint("http://[::1]:4000/a2a/jsonrpc").hostname).toBe("[::1]");
   }, 60_000);
 
+  it("tells a peer only the reason that it may see", async (ctx) => {
+    await needs("listen")(ctx);
+    const env = await setup();
+    const alice = await host(env, "alice", { auto: false });
+    const bob = await host(env, "bob", { auto: false });
+    await propose(alice, "bob");
+    const [out] = alice.h.undelivered(IDS.bob[1]);
+    const bobPeer = readA2aPeers(alice.a.dir).find((p) => p.actor === IDS.bob[1]);
+    if (!out || !bobPeer) throw new Error("no signed outbound for bob");
+    const receive = bob.a.rt.receive.bind(bob.a.rt);
+    bob.a.rt.receive = async (...args) => ({
+      ...(await receive(...args)),
+      reason: "limit-exceeded",
+      peerReason: "not-authorised",
+    });
+    expect(await sendEnvelope(bobPeer, out)).toMatchObject({
+      kind: "processed",
+      ack: { reason: "not-authorised" },
+    });
+  });
+
   it("verifies carried envelopes like any binding: tamper, wrong audience and replay", async (ctx) => {
     await needs("listen")(ctx);
     const env = await setup();

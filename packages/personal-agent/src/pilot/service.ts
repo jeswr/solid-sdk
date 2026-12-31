@@ -121,6 +121,8 @@ export interface ProcessReport {
   readonly step?: {
     readonly disposition: string;
     readonly reason?: string;
+    /** What a peer may be told, where the reason itself stays with the owner. */
+    readonly peerReason?: string;
     readonly detail?: string;
     readonly messageId?: Iri;
     readonly kind?: string;
@@ -145,6 +147,7 @@ export function summariseStep(step: StepResult): NonNullable<ProcessReport["step
   return {
     disposition: step.disposition,
     ...(step.reason ? { reason: step.reason } : {}),
+    ...(step.peerReason ? { peerReason: step.peerReason } : {}),
     ...(step.detail ? { detail: step.detail } : {}),
     ...(step.messageId ? { messageId: step.messageId } : {}),
     ...(step.kind ? { kind: step.kind } : {}),
